@@ -3,3 +3,4 @@ __pycache__/
 .pytest_cache/
 tests/_sample_clip.mp4
 wheelhouse/*.whl
+wheelhouse-dev/*.whl

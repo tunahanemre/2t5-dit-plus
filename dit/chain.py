@@ -65,6 +65,7 @@ class Hub:
         self.last_wake = None
         self.tasks = {}                       # reverify / index tasks
         self.indexer = None
+        self._stop = threading.Event()
 
     # ---- lifecycle -------------------------------------------------------
     def start(self):
@@ -75,14 +76,28 @@ class Hub:
         notify.start()
         self.watcher = volumes.Watcher(self.on_change, self.volumes_dir)
         self.watcher.start()
-        threading.Thread(target=self._housekeeping, daemon=True, name="dit-house").start()
+        self.house = threading.Thread(target=self._housekeeping, daemon=True, name="dit-house")
+        self.house.start()
+
+    def stop(self):
+        """Used by tests and clean shutdown: stop the background threads (jobs in flight are paused, not abandoned)."""
+        self._stop.set()
+        for r in list(self.running.values()):
+            r["stop"].set()
+        if self.watcher:
+            self.watcher.stop.set()
+        notify.stop()
 
     def _housekeeping(self):
-        while True:
-            time.sleep(20)
+        last_gear = 0
+        while not self._stop.wait(20):
             try:
                 self.low_space_check()
                 self.reconcile_jobs()
+                if time.time() - last_gear > float(db.get_setting("gear_refresh_min", 30)) * 60:
+                    last_gear = time.time()
+                    gear.refresh()                 # offline: the cached list stays; new gear added on set is pushed to Assets when it can be reached
+                    gear.push_new()
             except Exception:
                 log.exception("housekeeping")
 

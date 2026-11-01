@@ -217,10 +217,20 @@ class Watcher(threading.Thread):
             log.warning("kqueue unavailable (%s): falling back to 1 s reconcile", e)
             kq = None
         self._reconcile("start")
+        try:
+            self._loop(kq)
+        finally:
+            for c in (kq,):
+                try: c and c.close()
+                except OSError: pass
+            try: fd is not None and os.close(fd)
+            except OSError: pass
+
+    def _loop(self, kq):
         while not self.stop.is_set():
             try:
                 if kq is not None:
-                    got = kq.control(None, 8, self.tick)
+                    got = kq.control(None, 8, 1.0 if self.stop.is_set() else self.tick)
                 else:
                     time.sleep(1.0); got = []
                 now = time.time()
@@ -229,10 +239,9 @@ class Watcher(threading.Thread):
                 if woke:
                     self.woke_at = now
                     time.sleep(1.5)                       # let the readers re-enumerate after wake
-                if got or woke or True:
-                    if got:
-                        time.sleep(0.4)                   # debounce: a mount fires several events
-                    self._reconcile("wake" if woke else ("event" if got else "tick"))
+                if got:
+                    time.sleep(0.4)                       # debounce: a mount fires several events
+                self._reconcile("wake" if woke else ("event" if got else "tick"))
             except Exception:
                 log.exception("watcher loop")
                 time.sleep(1)

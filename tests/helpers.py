@@ -144,7 +144,7 @@ class FakeTelegram:
         return [urllib.parse.parse_qs(b)["text"][0] for _, b in self.msgs]
 
     def stop(self):
-        self.srv.shutdown()
+        self.srv.shutdown(); self.srv.server_close()
 
 
 def wait_for(fn, timeout=60, step=0.25, what="condition"):

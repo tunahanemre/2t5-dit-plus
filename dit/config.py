@@ -32,6 +32,8 @@ DEFAULTS = {
     "auto_open_day": True,
     "fps_standard": 25,
     "keep_awake": True,
+    "assets_url": "https://mini.tailnet-example.ts.net:8450",   # 2T5 Assets over the tailnet (read-through cache; offline = cached list)
+    "gear_refresh_min": 30,
 }
 
 def ensure_dirs():

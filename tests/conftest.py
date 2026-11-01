@@ -5,6 +5,13 @@ from helpers import Imgs, FakeTelegram, SANDBOX
 from dit import config, db, chain, notify, projects, volumes
 
 
+import resource
+try:
+    resource.setrlimit(resource.RLIMIT_NOFILE, (8192, resource.getrlimit(resource.RLIMIT_NOFILE)[1]))
+except (ValueError, OSError):
+    pass
+
+
 class World:
     pass
 
@@ -31,12 +38,13 @@ def w():
     w.hub = chain.Hub(volumes_dir=w.imgs.vols)
     w.hub.start()
     yield w
-    try:
-        w.hub.watcher.stop.set()
-    except Exception:
-        pass
+    w.hub.stop()
+    w.hub.watcher.join(6)
+    w.hub.house.join(1)
     w.tg.stop()
     w.imgs.cleanup()
+    if os.environ.get("DIT_FD_LOG"):
+        open(os.environ["DIT_FD_LOG"], "a").write("%d fds, %d threads after teardown\n" % (len(os.listdir("/dev/fd")), threading.active_count()))
     shutil.rmtree(root, ignore_errors=True)
 
 

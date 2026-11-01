@@ -104,8 +104,11 @@ def _flush():
     return sent
 
 
+_stop = threading.Event()
+
+
 def _loop():
-    while True:
+    while not _stop.is_set():
         _wake.wait(timeout=30)
         _wake.clear()
         try:
@@ -115,4 +118,11 @@ def _loop():
 
 
 def start():
-    threading.Thread(target=_loop, daemon=True, name="dit-telegram").start()
+    _stop.clear()
+    t = threading.Thread(target=_loop, daemon=True, name="dit-telegram")
+    t.start()
+    return t
+
+
+def stop():
+    _stop.set(); _wake.set()

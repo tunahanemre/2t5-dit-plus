@@ -16,6 +16,17 @@ log = logging.getLogger("dit.http")
 
 
 def tailnet_ip():
+    """This machine's tailnet address: the 100.64.0.0/10 address on a local interface (no CLI, no GUI session needed),
+    else the Tailscale CLI. None when the tailnet is down."""
+    import ipaddress
+    try:
+        out = subprocess.run(["/sbin/ifconfig"], capture_output=True, text=True, timeout=5).stdout
+        for m in re.finditer(r"inet (\d+\.\d+\.\d+\.\d+)", out):
+            a = ipaddress.ip_address(m.group(1))
+            if a in ipaddress.ip_network("100.64.0.0/10"):
+                return str(a)
+    except Exception:
+        pass
     for exe in ("/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale"):
         if os.path.exists(exe):
             try:
@@ -287,7 +298,10 @@ def serve(host, port, handler):
 
 def main():
     global HUB, IDX
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+    from logging.handlers import RotatingFileHandler
+    config.ensure_dirs()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s",
+                        handlers=[RotatingFileHandler(config.path("logs", "server.log"), maxBytes=5_000_000, backupCount=3), logging.StreamHandler()])
     HUB = chain.Hub()
     HUB.start()
     IDX = diskindex.DiskIndex()

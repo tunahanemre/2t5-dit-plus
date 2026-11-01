@@ -15,7 +15,7 @@ GROUPS = {"Cameras": "camera", "Lenses": "lens", "Media": "media", "Cards": "med
 
 
 def assets_url():
-    return db.get_setting("assets_url", "http://127.0.0.1:8450").rstrip("/")
+    return str(db.get_setting("assets_url")).rstrip("/")
 
 
 def _get(path, timeout=8):
