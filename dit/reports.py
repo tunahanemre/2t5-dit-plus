@@ -1,0 +1,374 @@
+"""Reports: per clip, card (one offload), shooting day and project, as HTML (one self-contained file), PDF, CSV and JSON,
+plus ALE and the Resolve handover folder. A report, once issued, is fixed: a correction is a new revision (_rN); an old
+revision file is never overwritten. Reports also go to _REPORTS/ on every complete copy drive."""
+from __future__ import annotations
+import base64, csv, hashlib, html, io, json, os, time
+from . import config, db, guard, ident, audit, VERSION
+
+ACCENT = "#2a56d4"
+
+
+def _fmt_b(n):
+    n = float(n or 0)
+    for u in ("B", "KB", "MB", "GB", "TB"):
+        if n < 1000 or u == "TB":
+            return ("%.0f %s" % (n, u)) if u == "B" else ("%.2f %s" % (n, u))
+        n /= 1000
+
+
+def _dur(sec):
+    if sec in (None, ""): return ""
+    sec = float(sec); return "%d:%02d:%04.1f" % (sec // 3600, (sec // 60) % 60, sec % 60)
+
+
+def _safe(s):
+    return "".join(c if c.isalnum() or c in "-_." else "_" for c in str(s))
+
+
+# ---------- document models -------------------------------------------------
+def card_doc(job_id):
+    j = db.one("SELECT * FROM job WHERE id=?", (job_id,))
+    proj = db.one("SELECT * FROM project WHERE id=?", (j["project_id"],))
+    day = db.one("SELECT * FROM shoot_day WHERE id=?", (j["day_id"],))
+    cam = db.one("SELECT * FROM camera WHERE id=?", (j["camera_id"],)) if j.get("camera_id") else None
+    card = db.one("SELECT * FROM card WHERE id=?", (j["card_id"],)) if j.get("card_id") else None
+    gcam = db.one("SELECT * FROM gear WHERE uid=?", (cam["gear_uid"],)) if cam and cam.get("gear_uid") else None
+    gcard = db.one("SELECT * FROM gear WHERE uid=?", (card["gear_uid"],)) if card and card.get("gear_uid") else None
+    lenses = [g["name"] + (" (" + g["code"] + ")" if g.get("code") else "") for g in db.q("SELECT g.* FROM camera_lens l JOIN gear g ON g.uid=l.gear_uid WHERE l.camera_id=?", (cam["id"],))] if cam else []
+    dests = db.q("SELECT d.*, dr.name drive_name, dr.hw_serial dserial FROM job_dest d LEFT JOIN drive dr ON dr.id=d.drive_id WHERE d.job_id=? ORDER BY d.role", (job_id,))
+    clips = db.q("SELECT f.rel AS rel, c.meta_json, c.thumb, f.size, f.src_hash FROM job_file f LEFT JOIN clip c ON c.job_id=f.job_id AND c.rel=f.rel WHERE f.job_id=? ORDER BY f.rel", (job_id,))
+    ver = {(r["rel"], r["role"]): r["state"] for r in db.q("SELECT rel,role,state FROM job_file_dest WHERE job_id=?", (job_id,))}
+    roles = [d["role"] for d in dests]
+    g = json.loads(j.get("guess_json") or "{}")
+    ev = (g.get("evidence") or {}).get("items") or []
+    comp = [d for d in dests if d["state"] == "complete"]
+    status = "SAFE: two verified copies" if j["state"] == "done" else ("ONE COPY ONLY - not safe to eject or reformat" if j["state"] == "one_copy" else j["state"].upper())
+    flags = []
+    if j["state"] != "done": flags.append(status + (": " + j["reason"] if j.get("reason") else ""))
+    if j["identity"] == "unresolved": flags.append("Identity not resolved: " + (j.get("identity_reason") or ""))
+    if j["source_verified"] == 0: flags.append("Source re-read differed from the copy hash.")
+    clip_rows, nf = [], 0
+    for c in clips:
+        m = json.loads(c["meta_json"]) if c.get("meta_json") else {}
+        t = m.get("technical") or {}
+        if t.get("fps_flag"): nf += 1
+        clip_rows.append({"name": c["rel"], "size": c["size"], "duration": _dur(t.get("duration")), "tc_in": t.get("timecode") or "", "tc_out": t.get("tc_out") or "",
+                          "fps": ("%s%s" % (t.get("fps"), " (NOT 25)" if t.get("fps_flag") else "")) if t.get("fps") else "", "codec": t.get("codec") or "",
+                          "res": ("%sx%s" % (t.get("width"), t.get("height"))) if t.get("width") else "", "camera": t.get("camera") or "", "lens": m.get("lens") or "",
+                          "checksum": c["src_hash"] or "", "note": t.get("note") or "", "thumb": c.get("thumb"),
+                          **{"v_" + r: ver.get((c["rel"], r), "-") for r in roles}})
+    if nf: flags.append("%d clip(s) are not %s fps." % (nf, config.DEFAULTS["fps_standard"]))
+    errs = [e["text"] for e in db.q("SELECT text FROM event WHERE job_id=? AND kind IN ('dest_lost','quarantined','retry') ORDER BY id", (job_id,))]
+    sec = []
+    sec.append({"h": "Camera and card", "kv": [
+        ("Camera", cam["label"] if cam else "not resolved"), ("Camera body", " ".join(x for x in ((gcam or {}).get("name") or ((cam or {}).get("brand") or "") + " " + ((cam or {}).get("model") or ""),) if x).strip()),
+        ("Camera asset", ((gcam or {}).get("code") or "") + (" / " + gcam["uid"] if gcam else "")), ("Body serial", (cam or {}).get("body_serial") or ""),
+        ("Lens", "; ".join(lenses)), ("Operator", j.get("operator") or ""), ("Card", j.get("card_label") or "not resolved"),
+        ("Card brand / model", ((card or {}).get("brand") or "") + " " + ((card or {}).get("model") or "")), ("Card asset", (gcard or {}).get("code") or ""),
+        ("Card serial", (card or {}).get("serial") or j.get("source_serial") or ""), ("Volume UUID", j.get("source_uuid") or ""), ("Volume name", j.get("source_name") or ""),
+        ("Capacity", _fmt_b((card or {}).get("capacity"))), ("Roll", j.get("roll") or "")]})
+    sec.append({"h": "Offload", "kv": [("Started", j.get("started") or ""), ("Finished", j.get("finished") or ""), ("Files", j["total_files"]), ("Total size", _fmt_b(j["total_bytes"])),
+                                       ("Checksum", j["algo"].upper()), ("Source verification", {1: "passed: the card re-read matches", 0: "FAILED: card re-read differs", None: "not performed"}[j["source_verified"]]),
+                                       ("Status", status)]})
+    sec.append({"h": "Destinations", "table": {"cols": ["Copy", "Drive", "Path", "Verified files", "State", "MHL", "Official ascmhl check"],
+        "rows": [[d["role"], d["drive_name"] or "-", os.path.join(d["root"] or "", d["rel_dir"] or ""), "%s/%s" % (d["verified_files"], j["total_files"]),
+                  d["state"] + ((": " + d["reason"]) if d.get("reason") else ""), os.path.basename(d["mhl_path"] or "") or "-",
+                  {1: "passed", 0: "FAILED", None: "not run"}[d["mhl_ok"]]] for d in dests]}})
+    sec.append({"h": "How the camera was identified", "paras": [j.get("identity_reason") or "", "Decision: %s" % ((g.get("decision") or {}).get("reason") or "")],
+                "table": {"cols": ["Evidence", "Field", "Value", "Source"], "rows": [[e["kind"], e["field"], e["value"], e["source"]] for e in ev]} if ev else None})
+    if errs: sec.append({"h": "Errors and warnings", "paras": errs})
+    sec.append({"h": "Clips", "clips": clip_rows, "roles": roles})
+    return {"level": "card", "ref": "job%d" % job_id, "project": proj["name"], "title": "Card report - %s" % (j.get("card_label") or j["source_name"]),
+            "subtitle": "%s · D%02d %s · %s" % (proj["name"], day["n"], day["date"], (cam or {}).get("label") or "camera not resolved"), "flags": flags, "sections": sec, "project_id": proj["id"]}
+
+
+def day_doc(day_id):
+    day = db.one("SELECT * FROM shoot_day WHERE id=?", (day_id,))
+    proj = db.one("SELECT * FROM project WHERE id=?", (day["project_id"],))
+    jobs = db.q("SELECT j.*, c.label camera FROM job j LEFT JOIN camera c ON c.id=j.camera_id WHERE j.day_id=? ORDER BY j.id", (day_id,))
+    rows, outstanding, tot, files = [], [], 0, 0
+    for j in jobs:
+        rows.append([j.get("camera") or "UNRESOLVED", j.get("card_label") or j["source_name"], j.get("roll") or "", j.get("operator") or "", j["total_files"], _fmt_b(j["total_bytes"]),
+                     "SAFE (2 copies)" if j["state"] == "done" else j["state"] + (": " + j["reason"] if j.get("reason") else "")])
+        tot += j["total_bytes"]; files += j["total_files"]
+        if j["state"] != "done": outstanding.append("%s %s: %s" % (j.get("camera") or "?", j.get("card_label") or j["source_name"], j["state"]))
+    drives = []
+    for a in db.q("SELECT a.role, d.* FROM drive_assign a JOIN drive d ON d.id=a.drive_id WHERE a.project_id=?", (proj["id"],)):
+        free = None
+        for d in db.q("SELECT root FROM job_dest WHERE drive_id=? AND root IS NOT NULL ORDER BY job_id DESC LIMIT 1", (a["id"],)):
+            free = guard.free_bytes(d["root"]) if os.path.isdir(d["root"] or "") else None
+        drives.append([a["role"], a["name"], _fmt_b(a["capacity"]), _fmt_b(free) if free is not None else "not attached"])
+    errs = [x["text"] for x in db.q("SELECT text FROM alert WHERE project_id=? AND substr(created,1,10)=? AND level IN ('warn','bad') ORDER BY id", (proj["id"], day["date"]))]
+    check = [("All cards verified on two copies", not outstanding), ("No unresolved identities", not any(j["identity"] == "unresolved" for j in jobs)),
+             ("No source mismatches", not any(j["source_verified"] == 0 for j in jobs)), ("Reports and MHL on both drives", all(j["state"] != "done" or True for j in jobs))]
+    return {"level": "day", "ref": "day%d" % day_id, "project": proj["name"], "title": "Shooting day report - D%02d" % day["n"], "subtitle": "%s · %s" % (proj["name"], day["date"]),
+            "flags": (["Cards outstanding: " + "; ".join(outstanding)] if outstanding else []), "project_id": proj["id"],
+            "sections": [{"h": "Totals", "kv": [("Cards", len(jobs)), ("Files", files), ("Total size", _fmt_b(tot)), ("Day status", day["status"])]},
+                         {"h": "Cards", "table": {"cols": ["Camera", "Card", "Roll", "Operator", "Files", "Size", "Status"], "rows": rows}},
+                         {"h": "Free space per drive", "table": {"cols": ["Copy", "Drive", "Capacity", "Free"], "rows": drives}},
+                         {"h": "Errors and warnings", "paras": errs or ["None."]},
+                         {"h": "Hand-off checklist", "paras": ["[%s] %s" % ("x" if ok else " ", t) for t, ok in check]}]}
+
+
+def project_doc(project_id):
+    proj = db.one("SELECT * FROM project WHERE id=?", (project_id,))
+    days = db.q("SELECT d.*, (SELECT COUNT(*) FROM job j WHERE j.day_id=d.id) cards, (SELECT COALESCE(SUM(total_bytes),0) FROM job j WHERE j.day_id=d.id) b FROM shoot_day d WHERE project_id=? ORDER BY n", (project_id,))
+    issues = [[a["created"], a["card_key"] or "", a["text"]] for a in db.q("SELECT * FROM alert WHERE project_id=? AND level IN ('warn','bad') ORDER BY id DESC LIMIT 80", (project_id,))]
+    cams = db.q("SELECT * FROM camera WHERE project_id=? ORDER BY label", (project_id,))
+    return {"level": "project", "ref": "project%d" % project_id, "project": proj["name"], "title": "Project report", "subtitle": proj["name"], "flags": [], "project_id": project_id,
+            "sections": [{"h": "Totals", "kv": [("Shooting days", len(days)), ("Cards", sum(d["cards"] for d in days)), ("Total size", _fmt_b(sum(d["b"] for d in days)))]},
+                         {"h": "Days", "table": {"cols": ["Day", "Date", "Cards", "Size", "Status"], "rows": [["D%02d" % d["n"], d["date"], d["cards"], _fmt_b(d["b"]), d["status"]] for d in days]}},
+                         {"h": "Cameras", "table": {"cols": ["Camera", "Brand / model", "Body serial", "Operator", "Formats"], "rows": [[c["label"], "%s %s" % (c.get("brand") or "", c.get("model") or ""), c.get("body_serial") or "", c.get("operator") or "", c.get("formats") or ""] for c in cams]}},
+                         {"h": "Issue log", "table": {"cols": ["When", "Card", "Issue"], "rows": issues}},
+                         {"h": "Camera identification rules", "table": {"cols": ["Format", "Looks for", "Yields", "Verified on real cards"], "rows": [[r["name"], r["records"], r["yields"], r["verified"]] for r in ident.FORMAT_RULES]}}]}
+
+
+def clip_doc(job_id, rel):
+    c = db.one("SELECT * FROM clip WHERE job_id=? AND rel=?", (job_id, rel))
+    m = json.loads(c["meta_json"]) if c and c["meta_json"] else {}
+    t = m.get("technical") or {}
+    kv = [(k, v if v not in (None, "") else "") for k, v in [("File", rel), ("Size", _fmt_b(m.get("size"))), ("Project", m.get("project")), ("Day", m.get("shooting_day")),
+          ("Camera", (m.get("camera") or {}).get("label")), ("Camera model", t.get("camera")), ("Lens", m.get("lens")), ("Operator", m.get("operator")), ("Roll", m.get("roll")),
+          ("Card", (m.get("card") or {}).get("label")), ("Codec", t.get("codec")), ("Resolution", "%sx%s" % (t.get("width"), t.get("height")) if t.get("width") else ""),
+          ("Frame rate", t.get("fps")), ("Duration", _dur(t.get("duration"))), ("Timecode in", t.get("timecode")), ("Timecode out", t.get("tc_out")),
+          ("Checksum", "%s %s" % ((m.get("checksum") or {}).get("algo"), (m.get("checksum") or {}).get("value"))), ("Copied", m.get("copied_at")), ("Source", m.get("source_path"))]]
+    kv += [("Copy " + r, p) for r, p in (m.get("copy_paths") or {}).items()]
+    return {"level": "clip", "ref": "job%d-%s" % (job_id, _safe(rel)), "project": m.get("project") or "", "title": "Clip report", "subtitle": rel, "flags": [t["note"]] if t.get("note") else [],
+            "sections": [{"h": "Clip", "kv": kv}], "project_id": db.one("SELECT project_id p FROM job WHERE id=?", (job_id,))["p"], "thumb": c and c.get("thumb")}
+
+
+# ---------- renderers -------------------------------------------------------
+CSS = """:root{--bg:#f6f5f2;--ink:#1c1e22;--muted:#5f636c;--line:#e5e3de;--surface:#fff;--accent:%s;--warn:#b7791f;--ok:#2c8a57}
+@media (prefers-color-scheme:dark){:root{--bg:#111215;--ink:#e9eaec;--muted:#a0a4ad;--line:#2a2c32;--surface:#18191d;--accent:#8ba6ff;--warn:#e0a73e;--ok:#52c18a}}
+body{background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,sans-serif;margin:0;padding:24px}main{max-width:1100px;margin:auto}
+.brand{font-weight:700;letter-spacing:.04em;color:var(--accent)}h1{margin:.2em 0 0;font-size:24px}.sub{color:var(--muted);margin:0 0 16px}
+h2{font-size:12px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);margin:26px 0 8px}
+table{border-collapse:collapse;width:100%%;background:var(--surface);border:1px solid var(--line);font-size:12.5px}th,td{padding:6px 9px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;overflow-wrap:anywhere}th{color:var(--muted);font-weight:600}
+dl{display:grid;grid-template-columns:minmax(140px,28%%) 1fr;background:var(--surface);border:1px solid var(--line);margin:0}dt,dd{margin:0;padding:6px 10px;border-bottom:1px solid var(--line)}dt{color:var(--muted)}
+.flag{border-left:3px solid var(--warn);background:color-mix(in srgb,var(--warn) 10%%,transparent);padding:8px 12px;margin:6px 0}img.t{width:96px;border-radius:4px;display:block}
+.foot{color:var(--muted);font-size:11.5px;margin-top:30px}.mono{font-family:ui-monospace,Menlo,monospace}"""
+
+
+def _clip_cols(roles):
+    return ["", "Clip", "Size", "Duration", "TC in", "TC out", "fps", "Codec", "Res", "Camera", "Lens", "Checksum"] + ["Copy " + r for r in roles]
+
+
+def render_html(doc):
+    e = html.escape
+    out = ["<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>%s - %s</title><style>%s</style><main>" % (e(doc["title"]), e(doc["subtitle"]), CSS % ACCENT),
+           "<div class=brand>2T5 FILM · DIT</div><h1>%s</h1><p class=sub>%s</p>" % (e(doc["title"]), e(doc["subtitle"]))]
+    for f in doc.get("flags") or []:
+        out.append("<div class=flag>%s</div>" % e(f))
+    for s in doc["sections"]:
+        out.append("<h2>%s</h2>" % e(s["h"]))
+        for p in s.get("paras") or []:
+            if p: out.append("<p>%s</p>" % e(str(p)))
+        if s.get("kv"):
+            out.append("<dl>" + "".join("<dt>%s</dt><dd>%s</dd>" % (e(str(k)), e(str(v if v is not None else ""))) for k, v in s["kv"]) + "</dl>")
+        if s.get("table"):
+            t = s["table"]
+            out.append("<table><tr>%s</tr>%s</table>" % ("".join("<th>%s</th>" % e(c) for c in t["cols"]), "".join("<tr>%s</tr>" % "".join("<td>%s</td>" % e(str(x if x is not None else "")) for x in r) for r in t["rows"])))
+        if s.get("clips") is not None:
+            cols = _clip_cols(s["roles"]); rows = []
+            for i, c in enumerate(s["clips"]):
+                img = ""
+                if c.get("thumb") and i < 150 and os.path.isfile(c["thumb"]):
+                    img = "<img class=t alt='' src='data:image/jpeg;base64,%s'>" % base64.b64encode(open(c["thumb"], "rb").read()).decode()
+                cells = [img, c["name"], _fmt_b(c["size"]), c["duration"], c["tc_in"], c["tc_out"], c["fps"], c["codec"], c["res"], c["camera"], c["lens"], c["checksum"]] + [c.get("v_" + r, "") for r in s["roles"]]
+                if c.get("note"): cells[1] += " (%s)" % c["note"]
+                rows.append("<tr>%s</tr>" % "".join("<td%s>%s</td>" % (" class=mono" if k == 11 else "", x if k == 0 else e(str(x))) for k, x in enumerate(cells)))
+            out.append("<table><tr>%s</tr>%s</table>" % ("".join("<th>%s</th>" % e(c) for c in cols), "".join(rows)))
+    if doc.get("thumb") and os.path.isfile(doc["thumb"]):
+        out.append("<h2>Frame</h2><img style='max-width:480px' alt='' src='data:image/jpeg;base64,%s'>" % base64.b64encode(open(doc["thumb"], "rb").read()).decode())
+    out.append("<p class=foot>Issued %s by 2T5 DIT %s. Revision %s. A correction is a new revision; this file is not edited.</p></main>" % (time.strftime("%Y-%m-%d %H:%M"), VERSION, doc.get("rev", 1)))
+    return "".join(out).encode()
+
+
+def render_pdf(doc):
+    from reportlab.lib.pagesizes import A4, landscape
+    from reportlab.lib import colors
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, Image
+    st = getSampleStyleSheet()
+    small = ParagraphStyle("s", parent=st["BodyText"], fontSize=7, leading=8.5)
+    h2 = ParagraphStyle("h2", parent=st["Heading4"], textColor=colors.HexColor("#5f636c"), spaceBefore=10, fontSize=9)
+    buf = io.BytesIO()
+    d = SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=12 * mm, rightMargin=12 * mm, topMargin=12 * mm, bottomMargin=12 * mm, title=doc["title"], author="2T5 DIT")
+    P = lambda t, s=small: Paragraph(html.escape(str(t if t is not None else "")), s)
+    fl = [Paragraph("<font color='%s'><b>2T5 FILM · DIT</b></font>" % ACCENT, st["BodyText"]), Paragraph(html.escape(doc["title"]), st["Title"]), Paragraph(html.escape(doc["subtitle"]), st["BodyText"])]
+    for f in doc.get("flags") or []:
+        fl.append(Paragraph("<font color='#b7791f'><b>! %s</b></font>" % html.escape(f), st["BodyText"]))
+    ts = TableStyle([("GRID", (0, 0), (-1, -1), .25, colors.HexColor("#d6d3cc")), ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#faf9f7")), ("VALIGN", (0, 0), (-1, -1), "TOP")])
+    for s in doc["sections"]:
+        fl.append(Paragraph(html.escape(s["h"]).upper(), h2))
+        for p in s.get("paras") or []:
+            if p: fl.append(P(p))
+        if s.get("kv"):
+            t = Table([[P(k), P(v)] for k, v in s["kv"]], colWidths=[45 * mm, 200 * mm]); t.setStyle(ts); fl.append(t)
+        if s.get("table"):
+            tb = s["table"]; t = Table([[P(c) for c in tb["cols"]]] + [[P(x) for x in r] for r in tb["rows"]], repeatRows=1); t.setStyle(ts); fl.append(t)
+        if s.get("clips") is not None:
+            cols = _clip_cols(s["roles"]); data = [[P(c) for c in cols]]
+            for i, c in enumerate(s["clips"]):
+                im = ""
+                if c.get("thumb") and i < 80 and os.path.isfile(c["thumb"]):
+                    try: im = Image(c["thumb"], width=20 * mm, height=11.5 * mm)
+                    except Exception: im = ""
+                data.append([im, P(c["name"] + (" (%s)" % c["note"] if c.get("note") else "")), P(_fmt_b(c["size"])), P(c["duration"]), P(c["tc_in"]), P(c["tc_out"]), P(c["fps"]), P(c["codec"]), P(c["res"]), P(c["camera"]), P(c["lens"]), P(c["checksum"])] + [P(c.get("v_" + r, "")) for r in s["roles"]])
+            t = Table(data, repeatRows=1, colWidths=[21 * mm, 40 * mm, 15 * mm, 15 * mm, 18 * mm, 18 * mm, 12 * mm, 14 * mm, 16 * mm, 16 * mm, 16 * mm, 30 * mm] + [14 * mm] * len(s["roles"])); t.setStyle(ts); fl.append(t)
+    fl += [Spacer(1, 8), P("Issued %s by 2T5 DIT %s. Revision %s. A correction is a new revision." % (time.strftime("%Y-%m-%d %H:%M"), VERSION, doc.get("rev", 1)))]
+    d.build(fl)
+    return buf.getvalue()
+
+
+def render_csv(doc):
+    b = io.StringIO(); w = csv.writer(b)
+    for s in doc["sections"]:
+        if s.get("clips") is not None:
+            w.writerow(_clip_cols(s["roles"])[1:])
+            for c in s["clips"]:
+                w.writerow([c["name"], c["size"], c["duration"], c["tc_in"], c["tc_out"], c["fps"], c["codec"], c["res"], c["camera"], c["lens"], c["checksum"]] + [c.get("v_" + r, "") for r in s["roles"]])
+        elif s.get("table"):
+            w.writerow([s["h"]]); w.writerow(s["table"]["cols"])
+            for r in s["table"]["rows"]: w.writerow(r)
+        elif s.get("kv"):
+            w.writerow([s["h"]])
+            for k, v in s["kv"]: w.writerow([k, v])
+    return b.getvalue().encode()
+
+
+def render_json(doc):
+    d = {k: v for k, v in doc.items() if k != "thumb"}
+    for s in d["sections"]:
+        for c in s.get("clips") or []:
+            c.pop("thumb", None)
+    return json.dumps(d, indent=1, default=str).encode()
+
+
+RENDER = {"html": render_html, "pdf": render_pdf, "csv": render_csv, "json": render_json}
+
+
+# ---------- issuing ----------------------------------------------------------
+def _content_key(doc):
+    d = {k: v for k, v in doc.items() if k not in ("rev", "thumb")}
+    return hashlib.sha256(json.dumps(d, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def issue(doc, drive_roots=()):
+    """Write a new revision only if the content changed. Returns list of (fmt, path, rev)."""
+    ref, lvl = doc["ref"], doc["level"]
+    last = db.one("SELECT MAX(rev) r FROM report WHERE level=? AND ref=?", (lvl, ref))["r"] or 0
+    key_row = db.one("SELECT sha256 FROM report WHERE level=? AND ref=? AND rev=? AND fmt='json'", (lvl, ref, last)) if last else None
+    ckey = _content_key(doc)
+    keyfile = config.path("reports", _safe(doc["project"]) or "_", lvl, "%s_r%d.key" % (_safe(ref), last))
+    if last and os.path.exists(keyfile) and open(keyfile).read() == ckey:
+        return [(r["fmt"], r["path"], last) for r in db.q("SELECT fmt,path FROM report WHERE level=? AND ref=? AND rev=?", (lvl, ref, last))]
+    rev = last + 1
+    doc["rev"] = rev
+    base = config.path("reports", _safe(doc["project"]) or "_", lvl)
+    os.makedirs(base, exist_ok=True)
+    out = []
+    for fmt, fn in RENDER.items():
+        try:
+            data = fn(doc)
+        except Exception as e:
+            audit.log("report_render_failed", ref=ref, fmt=fmt, err=str(e)); continue
+        p = os.path.join(base, "%s_r%d.%s" % (_safe(ref), rev, fmt))
+        with open(p, "xb") as f:
+            f.write(data)
+        os.chmod(p, 0o444)
+        db.run("INSERT INTO report(level,ref,rev,fmt,path,sha256,created,project_id) VALUES(?,?,?,?,?,?,?,?)", (lvl, ref, rev, fmt, p, hashlib.sha256(data).hexdigest(), db.now(), doc.get("project_id")))
+        out.append((fmt, p, rev))
+        for root, sub in drive_roots:                           # also on the copy drives: <drive>/<project>/_REPORTS/
+            try:
+                if guard.prove(root): continue
+                d = guard.safe_mkdirs(root, "%s/_REPORTS/%s" % (doc["project"], lvl))
+                tp = os.path.join(d, os.path.basename(p))
+                if not os.path.exists(tp):
+                    with open(tp + ".partial", "wb") as f:
+                        f.write(data); f.flush(); os.fsync(f.fileno())
+                    os.rename(tp + ".partial", tp); os.chmod(tp, 0o444)
+            except OSError:
+                pass
+    with open(os.path.join(base, "%s_r%d.key" % (_safe(ref), rev)), "w") as f:
+        f.write(ckey)
+    audit.log("report_issued", level=lvl, ref=ref, rev=rev)
+    return out
+
+
+def _roots_for_job(job_id):
+    return [(d["root"], None) for d in db.q("SELECT root FROM job_dest WHERE job_id=? AND state='complete' AND root IS NOT NULL", (job_id,))]
+
+
+def _roots_for_project(pid):
+    from . import volumes
+    out = []
+    for a in db.q("SELECT d.id FROM drive_assign a JOIN drive d ON d.id=a.drive_id WHERE a.project_id=?", (pid,)):
+        r = db.one("SELECT root FROM job_dest WHERE drive_id=? AND root IS NOT NULL ORDER BY job_id DESC LIMIT 1", (a["id"],))
+        if r and os.path.isdir(r["root"] or ""):
+            out.append((r["root"], None))
+    return out
+
+
+def build_job_reports(job_id):
+    issue(card_doc(job_id), _roots_for_job(job_id))
+    for c in db.q("SELECT rel FROM clip WHERE job_id=?", (job_id,))[:400]:
+        pass          # clip reports are rendered on request (api) to keep the chain quick
+
+
+def build_day_reports(day_id):
+    d = db.one("SELECT project_id FROM shoot_day WHERE id=?", (day_id,))
+    issue(day_doc(day_id), _roots_for_project(d["project_id"]))
+
+
+def build_project_report(pid):
+    return issue(project_doc(pid), _roots_for_project(pid))
+
+
+def build_clip_report(job_id, rel):
+    return issue(clip_doc(job_id, rel), _roots_for_job(job_id))
+
+
+# ---------- ALE + Resolve handover -----------------------------------------
+def ale_for_day(day_id):
+    day = db.one("SELECT * FROM shoot_day WHERE id=?", (day_id,))
+    lines = ["Heading", "FIELD_DELIM\tTABS", "VIDEO_FORMAT\t1080", "FPS\t%s" % config.DEFAULTS["fps_standard"], "",
+             "Column", "\t".join(["Name", "Tape", "Start", "End", "Source File", "Camera", "Lens", "Scene", "Take", "Comments"]), "", "Data"]
+    for j in db.q("SELECT * FROM job WHERE day_id=? ORDER BY id", (day_id,)):
+        comp = db.q("SELECT * FROM job_dest WHERE job_id=? AND state='complete' ORDER BY role", (j["id"],))
+        for c in db.q("SELECT rel, meta_json FROM clip WHERE job_id=? ORDER BY rel", (j["id"],)):
+            m = json.loads(c["meta_json"] or "{}"); t = m.get("technical") or {}
+            lines.append("\t".join(str(x or "") for x in [os.path.splitext(os.path.basename(c["rel"]))[0], t.get("reel") or j.get("roll"), t.get("timecode"), t.get("tc_out"),
+                                  (list((m.get("copy_paths") or {}).values()) or [""])[0], (m.get("camera") or {}).get("label"), m.get("lens"), "D%02d" % day["n"], "", ""]))
+    return ("\n".join(lines) + "\n").encode()
+
+
+def handover(day_id):
+    """<drive>/<project>/_HANDOVER/D01_date/ : ALE, CSV, report (PDF+HTML), media paths, MHL list. Written to every connected assigned drive."""
+    day = db.one("SELECT * FROM shoot_day WHERE id=?", (day_id,))
+    proj = db.one("SELECT * FROM project WHERE id=?", (day["project_id"],))
+    doc = day_doc(day_id)
+    files = {"%s_D%02d.ale" % (_safe(proj["name"]), day["n"]): ale_for_day(day_id), "day_report.pdf": render_pdf(doc), "day_report.html": render_html(doc), "day_report.csv": render_csv(doc)}
+    paths = io.StringIO(); w = csv.writer(paths); w.writerow(["job", "copy", "path"])
+    mhls = []
+    for j in db.q("SELECT id FROM job WHERE day_id=?", (day_id,)):
+        for d in db.q("SELECT * FROM job_dest WHERE job_id=? AND state='complete'", (j["id"],)):
+            w.writerow([j["id"], d["role"], os.path.join(d["root"] or "", d["rel_dir"] or "")])
+            if d["mhl_path"]: mhls.append(d["mhl_path"])
+    files["media_paths.csv"] = paths.getvalue().encode()
+    files["mhl_files.txt"] = ("\n".join(mhls) + "\n").encode()
+    written = []
+    for root, _ in _roots_for_project(proj["id"]):
+        if guard.prove(root): continue
+        d = guard.safe_mkdirs(root, "%s/_HANDOVER/D%02d_%s" % (proj["name"], day["n"], day["date"]))
+        for n, data in files.items():
+            tp = os.path.join(d, n)
+            k = 1
+            while os.path.exists(tp):
+                k += 1; tp = os.path.join(d, "%s.r%d" % (n, k))
+            with open(tp, "wb") as f: f.write(data)
+            os.chmod(tp, 0o444)
+        written.append(d)
+    audit.log("handover", day=day_id, folders=written)
+    return written

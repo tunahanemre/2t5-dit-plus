@@ -1,0 +1,76 @@
+import os, sys, tempfile, shutil, time, json, threading, pytest
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from helpers import Imgs, FakeTelegram, SANDBOX
+from dit import config, db, chain, notify, projects, volumes
+
+
+class World:
+    pass
+
+
+@pytest.fixture
+def w():
+    os.makedirs(SANDBOX, exist_ok=True)
+    root = tempfile.mkdtemp(prefix="t-", dir=SANDBOX)
+    w = World()
+    w.root = root
+    w.imgs = Imgs(os.path.join(root, "img"))
+    w.tg = FakeTelegram()
+    config.DATA = os.path.join(root, "data")
+    config.TELEGRAM_API = w.tg.url
+    env = os.path.join(root, "dit-telegram.env")
+    open(env, "w").write("DIT_TG_TOKEN=TESTTOKEN123\nDIT_TG_CHAT_ID=42\n")
+    os.chmod(env, 0o600)
+    config.SECRETS = env
+    config.ensure_dirs()
+    db._path = None
+    db._local = threading.local()
+    db.init(os.path.join(config.DATA, "dit.db"))
+    db.set_setting('warn_free_gb', 0)
+    w.hub = chain.Hub(volumes_dir=w.imgs.vols)
+    w.hub.start()
+    yield w
+    try:
+        w.hub.watcher.stop.set()
+    except Exception:
+        pass
+    w.tg.stop()
+    w.imgs.cleanup()
+    shutil.rmtree(root, ignore_errors=True)
+
+
+def new_project(w, cams=(("Cam A", "Sony", "ILME-FX6", "4201234", "Ayse"),), name="2026-11-TEST-DIT"):
+    pid = projects.create_project(name, "TEST")
+    projects.set_active(pid)
+    ids = {}
+    for label, brand, model, serial, op in cams:
+        ids[label] = projects.add_camera(pid, label, brand, model, serial, operator=op)
+    w.pid, w.cams = pid, ids
+    return pid
+
+
+def drive(w, name, role, mb=96, fs="Journaled HFS+"):
+    """Create + attach a backup drive image, prepare it (sentinel) and assign it as Copy A/B."""
+    w.imgs.make(name, mb, fs)
+    mp = w.imgs.attach(name)
+    time.sleep(0.2)
+    from helpers import wait_for
+    wait_for(lambda: mp in w.hub.vols, 20, what="drive seen")
+    w.hub.prepare_drive(mp)
+    v = w.hub.vols[mp]
+    assert v["kind"] == "drive", v
+    projects.assign_drive(v["drive_id"], w.pid, role)
+    return mp
+
+
+def card(w, name, serial="4201234", clips=3, size_kb=300, mb=64, fill=True, seed=1):
+    from helpers import fill_sony_card
+    w.imgs.make(name, mb, "ExFAT")
+    if fill:
+        w.imgs.prefill(name, lambda mp: fill_sony_card(mp, serial, clips, size_kb, seed))
+    return name
+
+
+def plug(w, name):
+    return w.imgs.attach(name)

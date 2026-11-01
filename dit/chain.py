@@ -1,0 +1,746 @@
+"""The automatic chain. Plugging a card in is enough:
+
+  mount event -> classify -> (card) read-only remount -> identify (card identity + what is on it) -> job ->
+  copy to every connected assigned drive, reading the card once -> read-back verify -> source check -> MHL -> metadata ->
+  reports -> alerts -> 'safe to eject' (only with two verified copies).
+
+Identity never blocks footage safety: an unknown card or disagreeing evidence is copied into <project>/_UNRESOLVED/ and
+the user resolves it later with one choice (a rename on the same drive; checksums kept, nothing re-copied).
+Only an inactive project or no connected assigned drive holds a job back; it then starts by itself when a drive arrives.
+"""
+from __future__ import annotations
+import json, logging, os, re, subprocess, threading, time
+from . import config, db, guard, volumes, engine, ident, notify, audit, mhl, clipmeta, meta, gear
+
+log = logging.getLogger("dit.chain")
+TERMINAL = ("done",)
+OPEN_STATES = ("queued", "waiting", "running", "paused", "blocked", "one_copy", "attention", "failed")
+PROJECT_RE = re.compile(r"^\d{4}-\d{2}-[A-Z0-9]{2,10}(-[A-Z0-9]+)*$")
+
+
+def slug(s):
+    return re.sub(r"[^A-Za-z0-9]+", "", (s or "").title()) or "X"
+
+
+class KeepAwake:
+    """No idle sleep while a job runs (caffeinate -i -s: -s holds on AC power). A closed lid on battery still sleeps."""
+    def __init__(self):
+        self.n, self.p, self.lock = 0, None, threading.Lock()
+
+    def acquire(self):
+        with self.lock:
+            self.n += 1
+            if self.n == 1 and db.get_setting("keep_awake", True):
+                try:
+                    self.p = subprocess.Popen(["/usr/bin/caffeinate", "-i", "-s", "-m"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                except OSError:
+                    self.p = None
+
+    def release(self):
+        with self.lock:
+            self.n = max(0, self.n - 1)
+            if self.n == 0 and self.p:
+                self.p.terminate(); self.p = None
+
+    @property
+    def active(self):
+        return self.n > 0
+
+
+class Hub:
+    def __init__(self, volumes_dir=None, hooks=None):
+        self.volumes_dir = volumes_dir or config.VOLUMES
+        self.vols = {}
+        self.running = {}
+        self.hooks = hooks or {}
+        self.lock = threading.RLock()
+        self.ignore = {}
+        self.keep = KeepAwake()
+        self.watcher = None
+        self.last_wake = None
+        self.tasks = {}                       # reverify / index tasks
+        self.indexer = None
+
+    # ---- lifecycle -------------------------------------------------------
+    def start(self):
+        db.init()
+        config.ensure_dirs()
+        for j in db.q("SELECT id FROM job WHERE state='running'"):
+            db.run("UPDATE job SET state='paused', reason='the server restarted; resumes by itself' WHERE id=?", (j["id"],))
+        notify.start()
+        self.watcher = volumes.Watcher(self.on_change, self.volumes_dir)
+        self.watcher.start()
+        threading.Thread(target=self._housekeeping, daemon=True, name="dit-house").start()
+
+    def _housekeeping(self):
+        while True:
+            time.sleep(20)
+            try:
+                self.low_space_check()
+                self.reconcile_jobs()
+            except Exception:
+                log.exception("housekeeping")
+
+    def on_change(self, added, removed, why):
+        if why == "wake":
+            self.last_wake = time.time()
+            audit.log("wake", note="reconciling cards and drives")
+        for m in removed:
+            self._detach(m)
+        for m in added:
+            threading.Thread(target=self._safe, args=(self._attach, m), daemon=True).start()
+        if why == "wake" and not added:
+            threading.Thread(target=self._safe, args=(self.reconcile_jobs,), daemon=True).start()
+
+    def _safe(self, fn, *a):
+        try:
+            fn(*a)
+        except Exception:
+            log.exception("handler %s", getattr(fn, "__name__", fn))
+
+    # ---- helpers ---------------------------------------------------------
+    def active_project(self):
+        pid = db.get_setting("active_project_id")
+        return db.one("SELECT * FROM project WHERE id=? AND status='open'", (pid,)) if pid else None
+
+    def active_day(self, project, create=True):
+        today = time.strftime("%Y-%m-%d")
+        d = db.one("SELECT * FROM shoot_day WHERE project_id=? AND status='open' ORDER BY n DESC LIMIT 1", (project["id"],))
+        if d and d["date"] == today:
+            return d
+        if d and not db.get_setting("auto_open_day", True):
+            return d
+        if not create:
+            return d
+        if d:                                 # yesterday's day is still open: close it, open today's
+            db.run("UPDATE shoot_day SET status='closed', closed=? WHERE id=?", (db.now(), d["id"]))
+        n = (db.one("SELECT COALESCE(MAX(n),0) m FROM shoot_day WHERE project_id=?", (project["id"],))["m"]) + 1
+        did = db.run("INSERT INTO shoot_day(project_id,n,date,label) VALUES(?,?,?,?)", (project["id"], n, today, "opened automatically by the first card"))
+        audit.log("day_open", project=project["name"], n=n)
+        return db.one("SELECT * FROM shoot_day WHERE id=?", (did,))
+
+    def card_key(self, job):
+        bits = [b for b in (job.get("camera_label"), job.get("card_label"), job.get("roll") and "roll " + job["roll"]) if b]
+        return " · ".join(bits) or job.get("source_name") or "card"
+
+    def job_view_key(self, job_id):
+        j = db.one("SELECT j.*, c.label camera_label FROM job j LEFT JOIN camera c ON c.id=j.camera_id WHERE j.id=?", (job_id,))
+        return self.card_key(j) if j else "card"
+
+    # ---- drives ----------------------------------------------------------
+    def register_drive(self, v):
+        row = None
+        if v.get("hw_serial") or v.get("volume_uuid"):
+            for r in db.q("SELECT * FROM drive"):
+                if (v.get("volume_uuid") and r["volume_uuid"] == v["volume_uuid"]) or \
+                   (v.get("hw_serial") and r["hw_serial"] == v["hw_serial"] and (not r["volume_uuid"] or not v.get("volume_uuid") or r["volume_uuid"] == v["volume_uuid"]) and r["name"] == v["name"]):
+                    row = r; break
+        if row is None:
+            for r in db.q("SELECT * FROM drive WHERE name=?", (v["name"],)):
+                if not r["hw_serial"] and not r["volume_uuid"]:
+                    row = r; break
+        tok = guard.sentinel_of(v["mount"])
+        sid = None
+        if tok:
+            try: sid = open(os.path.join(v["mount"], tok)).read().strip()[:80]
+            except OSError: pass
+        if row is None:
+            did = db.run("INSERT INTO drive(name,hw_serial,volume_uuid,capacity,sentinel_id,first_seen,last_seen) VALUES(?,?,?,?,?,?,?)",
+                         (v["name"], v.get("hw_serial"), v.get("volume_uuid"), v.get("capacity"), sid, db.now(), db.now()))
+        else:
+            did = row["id"]
+            db.run("UPDATE drive SET name=?, hw_serial=COALESCE(?,hw_serial), volume_uuid=COALESCE(?,volume_uuid), capacity=?, sentinel_id=COALESCE(?,sentinel_id), last_seen=? WHERE id=?",
+                   (v["name"], v.get("hw_serial"), v.get("volume_uuid"), v.get("capacity"), sid, db.now(), did))
+        return db.one("SELECT * FROM drive WHERE id=?", (did,))
+
+    def vol_of_drive(self, drive):
+        for m, v in self.vols.items():
+            if v.get("kind") == "drive" and v.get("drive_id") == drive["id"] and os.path.isdir(m):
+                return v
+        return None
+
+    def assignments(self, project_id):
+        out = {"A": None, "B": None}
+        for a in db.q("SELECT a.role, d.* FROM drive_assign a JOIN drive d ON d.id=a.drive_id WHERE a.project_id=?", (project_id,)):
+            out[a["role"]] = a
+        return out
+
+    def prepare_drive(self, mount):
+        """Write the drive sentinel once, on the user's click, then classify the volume again."""
+        import uuid
+        tok = "2T5-DRIVE-" + uuid.uuid4().hex[:12]
+        volumes.prepare_drive(mount, tok)
+        audit.log("drive_prepared", mount=mount, token=tok)
+        self.ignore.pop(mount, None)
+        self._attach(mount)
+
+    def mark_card(self, mount):
+        """The user says an unclassified volume is a card."""
+        v = self.vols.get(mount)
+        if v:
+            v["kind"] = "card"; v["family"] = "marked by you"
+            audit.log("marked_card", mount=mount)
+            self._on_card(v)
+
+    def drive_roles(self, drive_id):
+        return db.q("SELECT a.role, p.id project_id, p.name project FROM drive_assign a JOIN project p ON p.id=a.project_id WHERE a.drive_id=?", (drive_id,))
+
+    # ---- mount events ----------------------------------------------------
+    def _attach(self, mount):
+        if self.ignore.get(mount, 0) > time.time():
+            return
+        v = volumes.probe(mount)
+        if not v:
+            return
+        kind, why = volumes.classify(v)
+        v.update(kind=kind, why=why, seen=db.now())
+        with self.lock:
+            self.vols[mount] = v
+        if kind == "system":
+            return
+        if kind == "drive":
+            row = self.register_drive(v)
+            v["drive_id"] = row["id"]
+            audit.log("drive_attached", drive=row["name"], serial=v.get("hw_serial"), mount=mount)
+            self._drive_ready(v, row)
+        elif kind == "card":
+            audit.log("card_attached", name=v["name"], uuid=v.get("volume_uuid"), serial=v.get("hw_serial"), mount=mount)
+            self._on_card(v)
+        else:
+            notify.alert("unclassified", "%s was plugged in but is neither a camera card nor a prepared backup drive. Nothing was done to it. "
+                         "Mark it as a card or Prepare it as a backup drive on the page." % v["name"], card_key=v["name"], level="info", dedupe="unclass:" + (v.get("volume_uuid") or v["name"]), telegram=False)
+
+    def _detach(self, mount):
+        if self.ignore.get(mount, 0) > time.time():
+            return
+        v = self.vols.pop(mount, None)
+        if not v:
+            return
+        audit.log("detached", name=v["name"], kind=v.get("kind"), mount=mount)
+        for jid, r in list(self.running.items()):
+            j = db.one("SELECT * FROM job WHERE id=?", (jid,))
+            if j and j.get("source_path") == mount:
+                notify.alert("card_removed", "The card was removed while copying. Plug it back in: the copy resumes by itself and only unfinished files are redone.",
+                             card_key=self.job_view_key(jid), level="warn", dedupe="cardgone:%s" % jid, job_id=jid)
+
+    def _drive_ready(self, v, row):
+        roles = self.drive_roles(row["id"])
+        proj = self.active_project()
+        mine = [r for r in roles if proj and r["project_id"] == proj["id"]]
+        if roles and not mine and proj:
+            notify.alert("drive_other_project", "%s belongs to %s, not to the active project %s. It will not be used." % (row["name"], roles[0]["project"], proj["name"]),
+                         card_key=row["name"], level="info", dedupe="otherproj:%s:%s" % (row["id"], proj["id"]), telegram=False)
+        for r in roles:
+            notify.resolve("drivemissing:%s:%s" % (r["project_id"], r["role"]))
+        threading.Thread(target=self._safe, args=(self.spot_check, row, v), daemon=True).start()
+        self._free_alert(v, row)
+        self.reconcile_jobs()
+
+    def _free_alert(self, v, row):
+        free_gb = guard.free_bytes(v["mount"]) / 1e9
+        if free_gb < float(db.get_setting("warn_free_gb", 15)):
+            notify.alert("disk_nearly_full", "%s has only %.0f GB free." % (row["name"], free_gb), card_key=row["name"], level="warn",
+                         dedupe="lowspace:%s:%d" % (row["id"], int(free_gb // 5)))
+
+    def low_space_check(self):
+        import shutil
+        u = shutil.disk_usage(config.DATA)
+        pct = u.free / u.total if u.total else 1
+        if u.free / 1e9 < float(db.get_setting("warn_free_gb", 15)) or pct < 0.10:
+            notify.alert("internal_low", "The MacBook's internal disk has %.0f GB free; the job journal and reports live there." % (u.free / 1e9),
+                         card_key="internal disk", level="warn", dedupe="internal-low:%d" % int(u.free / 1e9 // 5))
+        for m, v in list(self.vols.items()):
+            if v.get("kind") == "drive" and v.get("drive_id"):
+                self._free_alert(v, db.one("SELECT * FROM drive WHERE id=?", (v["drive_id"],)))
+
+    # ---- the card --------------------------------------------------------
+    def match_roster(self, v, project_id):
+        tok = volumes.read_card_id(v["mount"])
+        cards = db.q("SELECT * FROM card WHERE project_id=?", (project_id,))
+        for c in cards:
+            if tok and c["id_token"] == tok:
+                return c, "card id file"
+        for c in cards:
+            if v.get("volume_uuid") and c["volume_uuid"] == v["volume_uuid"]:
+                return c, "volume UUID"
+        for c in cards:
+            if v.get("hw_serial") and c["serial"] == v["hw_serial"] and c["volume_name"] == v["name"]:
+                return c, "reader serial + volume name"
+        return None, None
+
+    def find_job_for(self, v):
+        for j in db.q("SELECT * FROM job WHERE state IN ('paused','waiting','blocked','one_copy','attention','queued') ORDER BY id DESC"):
+            if j["source_uuid"] and v.get("volume_uuid") and j["source_uuid"] == v["volume_uuid"] and j["source_name"] == v["name"]:
+                return j
+            if not j["source_uuid"] and j["source_name"] == v["name"] and j["source_serial"] == v.get("hw_serial"):
+                return j
+        return None
+
+    def _on_card(self, v):
+        if db.get_setting("ro_remount", True) and not v.get("readonly_mount"):
+            self.ignore[v["mount"]] = time.time() + 40
+            ok, note = volumes.remount_readonly(v)
+            audit.log("remount_readonly", mount=v["mount"], ok=ok, note=note)
+            time.sleep(0.5)
+            nv = volumes.probe(v["mount"]) or v
+            nv.update(kind="card", why=v.get("why"), seen=db.now(), family=v.get("family"), ro_note=note, ro_ok=ok)
+            v = nv
+            self.vols[v["mount"]] = v
+            if not ok:
+                notify.alert("ro_failed", "Could not make %s read-only (%s). The copy still opens it read-only; macOS may add hidden index files to the card." % (v["name"], note),
+                             card_key=v["name"], level="info", dedupe="rofail:%s" % v["name"], telegram=False)
+        old = self.find_job_for(v)
+        if old:
+            db.run("UPDATE job SET source_path=? WHERE id=?", (v["mount"], old["id"]))
+            audit.log("card_returned", job=old["id"])
+            notify.resolve("cardgone:%s" % old["id"])
+            self.schedule(old["id"])
+            return
+        proj = self.active_project()
+        if not proj:
+            notify.alert("no_project", "A card (%s) was plugged in but no project is active. Pick or create the project on the page; the card will start by itself."
+                         % v["name"], card_key=v["name"], level="warn", dedupe="noproj:" + v["name"])
+            return
+        self.vols[v["mount"]]["pending_project"] = True
+        ev = ident.read_evidence(v["mount"])
+        cameras = db.q("SELECT * FROM camera WHERE project_id=?", (proj["id"],))
+        card, how = self.match_roster(v, proj["id"])
+        dec = ident.decide(ev, cameras, card["camera_id"] if card else None)
+        if card is None and dec["action"] == "start" and dec["camera"]:
+            cam = dec["camera"]
+            label = "auto-" + (v.get("volume_uuid") or v["name"])[-6:]
+            cid = db.run("INSERT INTO card(project_id,camera_id,operator,card_label,serial,capacity,volume_uuid,volume_name,created) VALUES(?,?,?,?,?,?,?,?,?)",
+                         (proj["id"], cam["id"], cam.get("operator"), label, v.get("hw_serial"), v.get("capacity"), v.get("volume_uuid"), v["name"], db.now()))
+            card = db.one("SELECT * FROM card WHERE id=?", (cid,))
+            how = "files: " + dec["reason"]
+        resolved = dec["action"] == "start" and (card is not None)
+        cam_row = dec["camera"] if resolved else None
+        if resolved and card and card.get("camera_id") and (not cam_row or cam_row["id"] != card["camera_id"]):
+            cam_row = db.one("SELECT * FROM camera WHERE id=?", (card["camera_id"],))
+        day = self.active_day(proj)
+        jid = self.create_job(proj, day, v, card if resolved else None, cam_row if resolved else None, ev, dec, how, resolved)
+        self.vols[v["mount"]].pop("pending_project", None)
+        if not resolved:
+            notify.alert("unresolved_identity", "Copying anyway into _UNRESOLVED: %s. Choose the camera on the page to file it (no re-copy)." % dec["reason"],
+                         card_key=self.job_view_key(jid), level="warn", dedupe="unres:%s" % jid, job_id=jid)
+        self.schedule(jid)
+
+    def create_job(self, proj, day, v, card, cam, ev, dec, how, resolved):
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        cardid = slug(v["name"]) + (("-" + v["volume_uuid"][-4:]) if v.get("volume_uuid") else "")
+        roll = None
+        if resolved and card:
+            n = card["next_roll"]
+            letter = ident.letter_of(cam["label"]) if cam else None
+            roll = "%s%03d" % (letter or "R", n)
+            db.run("UPDATE card SET next_roll=next_roll+1 WHERE id=?", (card["id"],))
+        operator = (card or {}).get("operator") or (cam or {}).get("operator") if resolved else None
+        jid = db.run("INSERT INTO job(project_id,day_id,card_id,state,source_path,source_uuid,source_name,source_serial,roll,algo,created,guess_json,camera_id,operator,card_label,identity,identity_reason) "
+                     "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                     (proj["id"], day["id"], card["id"] if card and resolved else None, "queued", v["mount"], v.get("volume_uuid"), v["name"], v.get("hw_serial"), roll,
+                      db.get_setting("algo", "xxh64"), db.now(), json.dumps({"evidence": ev, "decision": {k: dec[k] for k in ("action", "level", "reason")}, "how": how, "unresolved_stamp": "%s-%s" % (stamp, cardid)}),
+                      cam["id"] if cam and resolved else None, operator, card["card_label"] if card and resolved else None,
+                      "resolved" if resolved else "unresolved", dec["reason"] if not resolved else (how or dec["reason"])))
+        audit.log("job_created", job=jid, project=proj["name"], identity="resolved" if resolved else "unresolved", reason=dec["reason"])
+        return jid
+
+    def layout(self, job):
+        proj = db.one("SELECT name FROM project WHERE id=?", (job["project_id"],))
+        day = db.one("SELECT * FROM shoot_day WHERE id=?", (job["day_id"],))
+        if job["identity"] == "resolved" and job.get("camera_id"):
+            cam = db.one("SELECT label FROM camera WHERE id=?", (job["camera_id"],))
+            base = "%s/D%02d_%s/%s_%s" % (proj["name"], day["n"], day["date"], slug(cam["label"]), slug(job.get("operator") or "NoOperator"))
+            roll = job["roll"] or "ROLL"
+        else:
+            g = json.loads(job["guess_json"] or "{}")
+            base = "%s/_UNRESOLVED/%s" % (proj["name"], g.get("unresolved_stamp") or "card")
+            roll = "CARD"
+        return base + "/" + roll
+
+    def unique_rel_dir(self, job, root, want, own_rel):
+        """A name clash never replaces anything: if <root>/<want> exists and is not this job's own, use -2, -3 ..."""
+        cand, k = want, 1
+        while os.path.exists(os.path.join(root, cand)) and cand != own_rel:
+            k += 1; cand = "%s-%d" % (want, k)
+        return cand
+
+    # ---- scheduling ------------------------------------------------------
+    def schedule(self, job_id):
+        with self.lock:
+            if job_id in self.running:
+                return
+            job = db.one("SELECT * FROM job WHERE id=?", (job_id,))
+            if not job or job["state"] == "done":
+                return
+            proj = db.one("SELECT * FROM project WHERE id=?", (job["project_id"],))
+            key = self.job_view_key(job_id)
+            if proj["status"] != "open" or (self.active_project() and self.active_project()["id"] != proj["id"] and job["state"] == "queued"):
+                db.run("UPDATE job SET state='blocked', reason='the project is not active' WHERE id=?", (job_id,))
+                return
+            import shutil
+            if shutil.disk_usage(config.DATA).free / 1e9 < float(db.get_setting("min_free_block_gb", 5)):
+                db.run("UPDATE job SET state='blocked', reason='the internal disk is nearly full (job journal needs room)' WHERE id=?", (job_id,))
+                notify.alert("internal_full", "Not starting: the internal disk has under 5 GB free.", card_key=key, level="bad", dedupe="intfull:%s" % job_id, job_id=job_id)
+                return
+            assign = self.assignments(job["project_id"])
+            conn, notes = {}, {}
+            for role in ("A", "B"):
+                row = assign[role]
+                if not row:
+                    notes[role] = "Copy %s is not assigned to this project" % role
+                    continue
+                v = self.vol_of_drive(row)
+                if not v:
+                    notes[role] = "Copy %s drive (%s) is not connected" % (role, row["name"])
+                    continue
+                why = guard.prove(v["mount"])
+                if why:
+                    notes[role] = "Copy %s drive %s: %s" % (role, row["name"], why)
+                    continue
+                conn[role] = (row, v)
+            if len(conn) == 2 and volumes.physical_disk(conn["A"][1]["mount"]) == volumes.physical_disk(conn["B"][1]["mount"]) and volumes.physical_disk(conn["A"][1]["mount"]):
+                notes["B"] = "Copy B is on the same physical disk as Copy A; it was refused (two copies must be on two disks)"
+                del conn["B"]
+            existing = {d["role"]: d for d in db.q("SELECT * FROM job_dest WHERE job_id=?", (job_id,))}
+            for role in ("A", "B"):
+                if existing.get(role, {}).get("state") == "complete":
+                    conn.pop(role, None)
+            need_roles = [r for r in ("A", "B") if existing.get(r, {}).get("state") != "complete" and r in conn]
+            incomplete_missing = [r for r in ("A", "B") if existing.get(r, {}).get("state") != "complete" and r not in conn]
+            for role in ("A", "B"):
+                if role in conn:
+                    continue
+                if existing.get(role, {}).get("state") != "complete":
+                    db.run("INSERT INTO job_dest(job_id,role,state,reason) VALUES(?,?,?,?) ON CONFLICT(job_id,role) DO UPDATE SET state='missing', reason=excluded.reason",
+                           (job_id, role, "missing", notes.get(role, "not connected")))
+            if not need_roles:
+                done_roles = [r for r in ("A", "B") if existing.get(r, {}).get("state") == "complete"]
+                if done_roles:
+                    self._settle(job_id, db.one("SELECT * FROM job WHERE id=?", (job_id,)), None, notes)
+                else:
+                    reason = "no backup drive connected: " + "; ".join(notes.values())
+                    db.run("UPDATE job SET state='waiting', reason=? WHERE id=?", (reason, job_id))
+                    notify.alert("no_drive", "Nothing was copied: no backup drive is connected. " + "; ".join(notes.values()) + ". It starts by itself when a drive is plugged in.",
+                                 card_key=key, level="bad", dedupe="nodrive:%s" % job_id, job_id=job_id)
+                return
+            # card needed?
+            pending = db.one("SELECT COUNT(*) n FROM job_file_dest WHERE job_id=? AND state NOT IN ('verified') AND role IN (%s)" % ",".join("?" * len(need_roles)), [job_id] + need_roles)["n"]
+            have_files = db.one("SELECT COUNT(*) n FROM job_file WHERE job_id=?", (job_id,))["n"]
+            src_ok = bool(job["source_path"] and os.path.isdir(job["source_path"]) and any(m == job["source_path"] for m in self.vols))
+            if have_files == 0 and not src_ok:
+                db.run("UPDATE job SET state='paused', reason='the card is not connected' WHERE id=?", (job_id,))
+                return
+            dests = {}
+            rel_first = self.layout(job)
+            for role in ("A", "B"):
+                done = existing.get(role, {}).get("state") == "complete"
+                if role in need_roles or done:
+                    row, v = (conn[role] if role in conn else (None, None))
+                    if done and role not in conn:
+                        drow = assign[role]; v = self.vol_of_drive(drow) if drow else None
+                        if not v:
+                            continue
+                        row = drow
+                    cur = existing.get(role, {}).get("rel_dir")
+                    rel = cur or self.unique_rel_dir(job, v["mount"], rel_first, None)
+                    dests[role] = {"root": v["mount"], "rel_dir": rel, "drive_id": row["id"], "skip": done}
+                    db.run("INSERT INTO job_dest(job_id,role,drive_id,root,state,rel_dir) VALUES(?,?,?,?,?,?) ON CONFLICT(job_id,role) DO UPDATE SET "
+                           "drive_id=excluded.drive_id, root=excluded.root, rel_dir=excluded.rel_dir, state=CASE WHEN job_dest.state='complete' THEN 'complete' ELSE 'pending' END, reason=NULL",
+                           (job_id, role, row["id"], v["mount"], "pending", rel))
+                    if not done:
+                        db.run("UPDATE job_file_dest SET state='pending', error=NULL WHERE job_id=? AND role=? AND state IN ('failed','copying','mismatch')", (job_id, role))
+            if not dests:
+                return
+            db.run("UPDATE job SET rel_dest=?, state='running', reason=NULL, started=COALESCE(started,?) WHERE id=?", (next(iter(dests.values()))["rel_dir"], db.now(), job_id))
+            prog = engine.Progress()
+            stop = threading.Event()
+            self.running[job_id] = {"progress": prog, "stop": stop, "roles": [r for r in dests if not dests[r].get("skip")]}
+            t = threading.Thread(target=self._safe, args=(self._run_job, job_id, dests, notes, prog, stop), daemon=True, name="job-%d" % job_id)
+            self.running[job_id]["thread"] = t
+            t.start()
+
+    def _run_job(self, job_id, dests, notes, prog, stop):
+        self.keep.acquire()
+        try:
+            job = db.one("SELECT * FROM job WHERE id=?", (job_id,))
+            key = self.job_view_key(job_id)
+            miss = [r for r in ("A", "B") if r not in dests]
+            if miss:
+                notify.alert("one_copy", "ONE COPY ONLY - %s. Not safe to eject or reformat yet. It completes by itself when the missing drive is plugged in." %
+                             "; ".join(notes.get(r, "Copy %s not connected" % r) for r in miss), card_key=key, level="bad", dedupe="onecopy:%s" % job_id, job_id=job_id)
+                for r in miss:
+                    pj = self.assignments(job["project_id"]).get(r)
+                    if pj:
+                        notify.alert("drive_missing", "Copy %s drive %s is not connected." % (r, pj["name"]), card_key=pj["name"], level="warn", dedupe="drivemissing:%s:%s" % (job["project_id"], r))
+            notify.resolve("nodrive:%s" % job_id)
+            src = job["source_path"] if job["source_path"] and os.path.isdir(job["source_path"]) else None
+            settings = {k: db.get_setting(k) for k in ("source_verify", "free_margin")}
+            eng = engine.Offload(job_id, src, dests, job["algo"], prog, stop, self.hooks, settings)
+            try:
+                src_ok = eng.run()
+            except engine.SourceLost as e:
+                db.run("UPDATE job SET state='paused', reason=? WHERE id=?", ("card removed or unreadable: %s" % e, job_id))
+                notify.alert("card_removed", "Copy paused: the card was removed or stopped reading (%s). Plug it back; it resumes and only unfinished files are redone." % e,
+                             card_key=key, level="warn", dedupe="cardgone:%s" % job_id, job_id=job_id)
+                return
+            except engine.Stopped:
+                db.run("UPDATE job SET state='paused', reason='paused by you' WHERE id=?", (job_id,))
+                return
+            except engine.Blocked as e:
+                db.run("UPDATE job SET state='blocked', reason=? WHERE id=?", (str(e), job_id))
+                notify.alert("blocked", "Copy stopped: %s" % e, card_key=key, level="bad", dedupe="blocked:%s:%s" % (job_id, str(e)[:30]), job_id=job_id)
+                return
+            self._finalize(job_id, eng, src_ok, dests, notes)
+        except Exception as e:
+            log.exception("job %s", job_id)
+            db.run("UPDATE job SET state='failed', reason=? WHERE id=?", ("internal error: %s" % e, job_id))
+            notify.alert("copy_error", "Copy error: %s" % e, card_key=self.job_view_key(job_id), level="bad", dedupe="err:%s" % job_id, job_id=job_id)
+        finally:
+            self.running.pop(job_id, None)
+            self.keep.release()
+            threading.Thread(target=self._safe, args=(self.reconcile_jobs,), daemon=True).start()
+
+    # ---- finishing -------------------------------------------------------
+    def _finalize(self, job_id, eng, src_ok, dests, notes):
+        job = db.one("SELECT * FROM job WHERE id=?", (job_id,))
+        key = self.job_view_key(job_id)
+        eng.progress.phase = "finalizing"
+        db.run("UPDATE job SET source_verified=? WHERE id=?", (None if src_ok is None else int(src_ok), job_id))
+        for role, d in dests.items():
+            if d.get("skip"):
+                continue
+            s = eng.dest_summary(role)
+            if s["complete"]:
+                self._seal(job_id, role, d, eng)
+                db.run("UPDATE job_dest SET state='complete', reason=NULL, verified_files=?, finished=? WHERE job_id=? AND role=?", (s["verified"], db.now(), job_id, role))
+            else:
+                bad = db.q("SELECT rel,error FROM job_file_dest WHERE job_id=? AND role=? AND state!='verified' LIMIT 3", (job_id, role))
+                why = eng.dead.get(role) or "; ".join("%s: %s" % (b["rel"], b["error"] or "not verified") for b in bad) or "incomplete"
+                db.run("UPDATE job_dest SET state='failed', reason=? WHERE job_id=? AND role=?", (why, job_id, role))
+                notify.alert("verification_failed" if any("hash" in (b["error"] or "") for b in bad) else "copy_error",
+                             "Copy %s did not verify: %s" % (role, why), card_key=key, level="bad", dedupe="destfail:%s:%s" % (job_id, role), job_id=job_id)
+        self._settle(job_id, db.one("SELECT * FROM job WHERE id=?", (job_id,)), eng, notes, src_ok)
+
+    def _seal(self, job_id, role, d, eng):
+        """MHL + official completeness check for one finished destination."""
+        root = os.path.join(d["root"], d["rel_dir"])
+        known = {os.path.join(root, r["rel"]): r["hash"] for r in db.q("SELECT rel,hash FROM job_file_dest WHERE job_id=? AND role=? AND state='verified'", (job_id, role))}
+        job = db.one("SELECT * FROM job WHERE id=?", (job_id,))
+        mhl_path, ok, note = None, None, None
+        try:
+            mhl_path = mhl.write_generation(root, known, job["algo"], comment="2T5 DIT job %d card %s" % (job_id, job.get("card_label") or job["source_name"]))
+            total_gb = job["total_bytes"] / 1e9
+            if db.get_setting("mhl_official_check", True) and total_gb <= float(db.get_setting("mhl_check_max_gb", 20)):
+                ok, note = mhl.official_check(root)
+            audit.log("mhl_written", job=job_id, role=role, path=mhl_path, official_check=ok)
+        except BaseException as e:
+            note = "MHL failed: %s" % e
+            ok = False
+            notify.alert("mhl_failed", "ASC MHL could not be written for Copy %s: %s" % (role, e), card_key=self.job_view_key(job_id), level="bad", dedupe="mhl:%s:%s" % (job_id, role), job_id=job_id)
+        db.run("UPDATE job_dest SET mhl_ok=?, mhl_path=? WHERE job_id=? AND role=?", (None if ok is None else int(ok), mhl_path, job_id, role))
+
+    def _settle(self, job_id, job, eng, notes, src_ok="unset"):
+        key = self.job_view_key(job_id)
+        comp = [d for d in db.q("SELECT * FROM job_dest WHERE job_id=?", (job_id,)) if d["state"] == "complete"]
+        # metadata, reports (best effort: they never change the copy's status)
+        try:
+            if comp and (not job.get("meta_done") or {d["role"] for d in comp} != set(json.loads(job.get("mhl_json") or "[]"))):
+                first = comp[0]
+                recs = clipmeta.build(job_id, os.path.join(first["root"], first["rel_dir"]))
+                for d in comp:
+                    clipmeta.write_to_drive(job_id, d["role"], recs)
+                self._camera_agreement(job_id, recs)
+                db.run("UPDATE job SET meta_done=1, mhl_json=? WHERE id=?", (json.dumps([d["role"] for d in comp]), job_id))
+        except Exception as e:
+            log.exception("metadata")
+            notify.alert("meta_failed", "Metadata could not be written: %s" % e, card_key=key, level="info", dedupe="meta:%s" % job_id, telegram=False)
+        job = db.one("SELECT * FROM job WHERE id=?", (job_id,))
+        sv = job["source_verified"]
+        no_mhl = [d["role"] for d in comp if not d.get("mhl_path") or d.get("mhl_ok") == 0]
+        if len(comp) >= 2 and sv != 0 and not no_mhl:
+            state, unsafe, reason = "done", 0, None
+        elif len(comp) >= 2 and sv != 0:
+            state, unsafe, reason = "attention", 1, "both copies verified, but the ASC MHL for copy %s is missing or failed its official check. Not marked safe." % ",".join(no_mhl)
+        elif len(comp) >= 2:
+            state, unsafe, reason = "attention", 1, job_id and "two copies verified, but re-reading the card gave different bytes (flaky card or reader). Do NOT clear the card."
+        elif len(comp) == 1:
+            miss = [r for r in ("A", "B") if r not in [d["role"] for d in comp]]
+            state, unsafe = "one_copy", 1
+            reason = "ONE COPY ONLY - " + "; ".join(db.one("SELECT COALESCE(reason,'missing') r FROM job_dest WHERE job_id=? AND role=?", (job_id, m))["r"] if db.one("SELECT 1 FROM job_dest WHERE job_id=? AND role=?", (job_id, m)) else "Copy %s not connected" % m for m in miss)
+        else:
+            state, unsafe, reason = "failed", 1, "no copy verified"
+        db.run("UPDATE job SET state=?, unsafe=?, reason=?, finished=? WHERE id=?", (state, unsafe, reason, db.now() if state == "done" else None, job_id))
+        audit.log("job_" + state, job=job_id, copies=len(comp))
+        try:
+            from . import reports
+            reports.build_job_reports(job_id)
+            reports.build_day_reports(job["day_id"])
+        except Exception as e:
+            log.exception("reports")
+            notify.alert("report_failed", "Report could not be built: %s" % e, card_key=key, level="warn", dedupe="rep:%s" % job_id, telegram=False)
+        notify.resolve("onecopy:%s" % job_id) if state == "done" else None
+        notify.resolve("nodrive:%s" % job_id)
+        self.sync_layout(job_id)
+        if state == "done":
+            tail = ""
+            if job["identity"] == "unresolved":
+                tail = " Identity needs you: filed under _UNRESOLVED (%s)." % (job["identity_reason"] or "")
+            notify.alert("safe", "Safe to eject: 2 verified copies, %d files, %.1f GB.%s" % (job["total_files"], job["total_bytes"] / 1e9, tail), card_key=key,
+                         level="ok" if not tail else "warn", dedupe="safe:%s:%d" % (job_id, len(comp)), job_id=job_id)
+            notify.resolve_job(job_id, ("one_copy", "no_drive", "blocked", "card_removed", "copy_error"))
+        elif state == "one_copy":
+            notify.alert("one_copy", reason + ". Not safe to eject or reformat yet.", card_key=key, level="bad", dedupe="onecopy:%s" % job_id, job_id=job_id)
+        elif state == "attention":
+            notify.alert("source_mismatch", reason, card_key=key, level="bad", dedupe="srcmm:%s" % job_id, job_id=job_id)
+        elif state == "failed":
+            notify.alert("copy_error", "No copy verified. Do not clear the card.", card_key=key, level="bad", dedupe="failed:%s" % job_id, job_id=job_id)
+
+    def _camera_agreement(self, job_id, recs):
+        job = db.one("SELECT * FROM job WHERE id=?", (job_id,))
+        cam = db.one("SELECT * FROM camera WHERE id=?", (job["camera_id"],)) if job.get("camera_id") else None
+        if not cam:
+            return
+        serials = {r["technical"].get("body_serial") for r in recs if r["technical"].get("body_serial")}
+        models = {r["technical"].get("camera") for r in recs if r["technical"].get("camera")}
+        bad = []
+        if cam.get("body_serial") and serials and any(ident.norm(s) != ident.norm(cam["body_serial"]) for s in serials):
+            bad.append("clips carry serial %s but %s is %s" % (", ".join(sorted(serials)), cam["label"], cam["body_serial"]))
+        if cam.get("model") and models and not any(ident.norm(cam["model"]) in ident.norm(m) or ident.norm(m) in ident.norm(cam["model"]) for m in models) and not any(str(m).lower().startswith("lav") for m in models):
+            bad.append("clips say %s but %s is %s" % (", ".join(sorted(models)), cam["label"], cam["model"]))
+        if bad:
+            notify.alert("camera_mismatch", "The clips on this card seem to come from a different camera than assigned: " + "; ".join(bad), card_key=self.job_view_key(job_id),
+                         level="warn", dedupe="cammm:%s" % job_id, job_id=job_id)
+
+    # ---- resolving -------------------------------------------------------
+    def resolve_identity(self, job_id, camera_id, card_label=None, operator=None, write_id_file=False):
+        job = db.one("SELECT * FROM job WHERE id=?", (job_id,))
+        if not job or job["identity"] != "unresolved":
+            raise ValueError("this job is not waiting for an identity")
+        cam = db.one("SELECT * FROM camera WHERE id=? AND project_id=?", (camera_id, job["project_id"]))
+        if not cam:
+            raise ValueError("pick one of this project's cameras")
+        operator = operator or cam.get("operator")
+        label = card_label or ("card-" + (job["source_name"] or "x"))
+        card = db.one("SELECT * FROM card WHERE project_id=? AND card_label=?", (job["project_id"], label))
+        if not card:
+            tok = None
+            if write_id_file:
+                src = job["source_path"]
+                if src and os.path.isdir(src):
+                    try: tok = volumes.write_card_id(src, "2T5-%s-%d" % (label, int(time.time())))
+                    except OSError as e: raise ValueError("could not write the id file: %s" % e)
+            cid = db.run("INSERT INTO card(project_id,camera_id,operator,card_label,serial,volume_uuid,volume_name,id_token,created) VALUES(?,?,?,?,?,?,?,?,?)",
+                         (job["project_id"], cam["id"], operator, label, job["source_serial"], job["source_uuid"], job["source_name"], tok, db.now()))
+            card = db.one("SELECT * FROM card WHERE id=?", (cid,))
+        letter = ident.letter_of(cam["label"])
+        roll = "%s%03d" % (letter or "R", card["next_roll"])
+        db.run("UPDATE card SET next_roll=next_roll+1 WHERE id=?", (card["id"],))
+        db.run("UPDATE job SET camera_id=?, operator=?, card_id=?, card_label=?, identity='resolved', identity_reason=?, roll=?, meta_done=0 WHERE id=?",
+               (cam["id"], operator, card["id"], label, "resolved by you: %s" % cam["label"], roll, job_id))
+        audit.log("resolve", job=job_id, camera=cam["label"], operator=operator, card=label)
+        notify.resolve("unres:%s" % job_id)
+        self.sync_layout(job_id)
+        j = db.one("SELECT * FROM job WHERE id=?", (job_id,))
+        if j["state"] in ("done", "one_copy", "attention"):
+            self._settle(job_id, j, None, {})
+        return db.one("SELECT * FROM job WHERE id=?", (job_id,))
+
+    def sync_layout(self, job_id):
+        """Move a resolved job's folders from _UNRESOLVED into place on every connected drive. A rename on the same drive:
+        checksums unchanged, nothing re-copied, a taken name gets a new folder (-2)."""
+        job = db.one("SELECT * FROM job WHERE id=?", (job_id,))
+        if job["identity"] != "resolved" or job_id in self.running:
+            return
+        want = self.layout(job)
+        for d in db.q("SELECT * FROM job_dest WHERE job_id=? AND state='complete' AND root IS NOT NULL", (job_id,)):
+            if d["rel_dir"] == want or "/_UNRESOLVED/" not in "/" + (d["rel_dir"] or ""):
+                continue
+            if guard.prove(d["root"]):
+                continue
+            tgt = self.unique_rel_dir(job, d["root"], want, None)
+            try:
+                guard.safe_mkdirs(d["root"], os.path.dirname(tgt))
+                os.rename(os.path.join(d["root"], d["rel_dir"]), os.path.join(d["root"], tgt))
+                old_meta, new_meta = clipmeta.meta_rel(d["rel_dir"]), clipmeta.meta_rel(tgt)
+                if os.path.isdir(os.path.join(d["root"], old_meta)):
+                    guard.safe_mkdirs(d["root"], os.path.dirname(new_meta))
+                    os.rename(os.path.join(d["root"], old_meta), os.path.join(d["root"], new_meta))
+                db.run("UPDATE job_dest SET rel_dir=? WHERE job_id=? AND role=?", (tgt, job_id, d["role"]))
+                db.run("UPDATE job SET rel_dest=? WHERE id=?", (tgt, job_id))
+                audit.log("move", job=job_id, role=d["role"], src=d["rel_dir"], dst=tgt, rechecked_checksums=False)
+            except OSError as e:
+                notify.alert("move_failed", "Could not file the card on %s: %s" % (d["role"], e), card_key=self.job_view_key(job_id), level="warn", dedupe="mv:%s:%s" % (job_id, d["role"]), job_id=job_id)
+        if db.one("SELECT meta_done FROM job WHERE id=?", (job_id,))["meta_done"] == 0:
+            j = db.one("SELECT * FROM job WHERE id=?", (job_id,))
+            comp = db.q("SELECT * FROM job_dest WHERE job_id=? AND state='complete'", (job_id,))
+            if comp:
+                recs = clipmeta.build(job_id, os.path.join(comp[0]["root"], comp[0]["rel_dir"]))
+                for c in comp:
+                    clipmeta.write_to_drive(job_id, c["role"], recs)
+                db.run("UPDATE job SET meta_done=1 WHERE id=?", (job_id,))
+                try:
+                    from . import reports
+                    reports.build_job_reports(job_id); reports.build_day_reports(j["day_id"])
+                except Exception:
+                    log.exception("reports after resolve")
+
+    # ---- reconcile / controls -------------------------------------------
+    def reconcile_jobs(self):
+        for j in db.q("SELECT id,state FROM job WHERE state IN ('waiting','paused','blocked','one_copy','attention','queued') ORDER BY id"):
+            if j["id"] in self.running:
+                continue
+            if j["state"] == "paused" and (db.one("SELECT reason FROM job WHERE id=?", (j["id"],)) or {}).get("reason") == "paused by you":
+                continue
+            self.schedule(j["id"])
+        for j in db.q("SELECT id FROM job WHERE identity='resolved' AND state IN ('done','one_copy')"):
+            self.sync_layout(j["id"])
+
+    def pause(self, job_id):
+        r = self.running.get(job_id)
+        if r:
+            r["stop"].set()
+
+    def retry(self, job_id):
+        db.run("UPDATE job_file_dest SET state='pending', error=NULL WHERE job_id=? AND state IN ('failed','mismatch')", (job_id,))
+        db.run("UPDATE job SET state='queued', reason=NULL WHERE id=? AND state NOT IN ('running','done')", (job_id,))
+        audit.log("retry", job=job_id)
+        self.schedule(job_id)
+
+    # ---- re-verify / spot check -----------------------------------------
+    def reverify(self, job_ids, full=True, sample=None, who="user"):
+        """Re-read every verified file on every connected copy and compare with the recorded hash; plus the official MHL check."""
+        out = {"checked": 0, "bad": [], "missing": [], "mhl": {}}
+        import random
+        for jid in job_ids:
+            job = db.one("SELECT * FROM job WHERE id=?", (jid,))
+            for d in db.q("SELECT * FROM job_dest WHERE job_id=? AND state='complete'", (jid,)):
+                if not d["root"] or guard.prove(d["root"]) or not os.path.isdir(os.path.join(d["root"], d["rel_dir"])):
+                    out["missing"].append("job %d copy %s not connected" % (jid, d["role"])); continue
+                rows = db.q("SELECT rel,hash FROM job_file_dest WHERE job_id=? AND role=? AND state='verified'", (jid, d["role"]))
+                if sample:
+                    rows = random.sample(rows, min(sample, len(rows)))
+                for r in rows:
+                    p = os.path.join(d["root"], d["rel_dir"], r["rel"])
+                    try:
+                        h = engine.hash_file(p, job["algo"])
+                    except OSError:
+                        out["bad"].append("%s (copy %s): missing or unreadable" % (r["rel"], d["role"])); continue
+                    out["checked"] += 1
+                    if h != r["hash"]:
+                        out["bad"].append("%s (copy %s): hash differs" % (r["rel"], d["role"]))
+                if full and mhl.available():
+                    ok, txt = mhl.official_check(os.path.join(d["root"], d["rel_dir"]))
+                    out["mhl"]["%d%s" % (jid, d["role"])] = ok
+        audit.log("reverify", who=who, jobs=job_ids, checked=out["checked"], bad=len(out["bad"]), sample=sample)
+        if out["bad"]:
+            notify.alert("verification_failed", "Re-verification found %d problem(s): %s" % (len(out["bad"]), "; ".join(out["bad"][:3])), card_key="re-verify", level="bad",
+                         dedupe="reverify:%s" % ",".join(map(str, job_ids)))
+        return out
+
+    def spot_check(self, drive_row, v):
+        if any(db.one("SELECT 1 FROM job_dest WHERE job_id=? AND drive_id=?", (jid, drive_row["id"])) for jid in self.running):
+            return
+        jobs = [r["job_id"] for r in db.q("SELECT job_id FROM job_dest WHERE drive_id=? AND state='complete' ORDER BY job_id DESC LIMIT 5", (drive_row["id"],))]
+        if jobs:
+            res = self.reverify(jobs, full=False, sample=6, who="spot-check on plug-in")
+            self.tasks["spot:%d" % drive_row["id"]] = res

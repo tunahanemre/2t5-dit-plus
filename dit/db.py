@@ -1,0 +1,133 @@
+"""SQLite state: one file on the internal disk, WAL, one connection per thread, serialised writes."""
+from __future__ import annotations
+import json, os, sqlite3, threading, time
+from . import config
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS setting(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS project(
+  id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, client TEXT, descr TEXT, created TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open', daily_gb REAL NOT NULL DEFAULT 200, notes TEXT);
+CREATE TABLE IF NOT EXISTS shoot_day(
+  id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES project(id), n INTEGER NOT NULL, date TEXT NOT NULL,
+  label TEXT, status TEXT NOT NULL DEFAULT 'open', closed TEXT, UNIQUE(project_id,n));
+CREATE TABLE IF NOT EXISTS camera(
+  id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES project(id), label TEXT NOT NULL,
+  brand TEXT, model TEXT, body_serial TEXT, body_match_ok INTEGER NOT NULL DEFAULT 0,
+  gear_uid TEXT, operator TEXT, formats TEXT, colour TEXT, notes TEXT, UNIQUE(project_id,label));
+CREATE TABLE IF NOT EXISTS camera_lens(camera_id INTEGER NOT NULL REFERENCES camera(id), gear_uid TEXT NOT NULL, PRIMARY KEY(camera_id,gear_uid));
+CREATE TABLE IF NOT EXISTS gear(
+  uid TEXT PRIMARY KEY, code TEXT, category TEXT, grp TEXT, name TEXT NOT NULL, brand TEXT, model TEXT, serial TEXT,
+  status TEXT, location TEXT, lend_json TEXT, specs_json TEXT, ids_json TEXT, assets_updated TEXT,
+  origin TEXT NOT NULL DEFAULT 'assets', sync_state TEXT NOT NULL DEFAULT 'synced', sync_note TEXT, fetched TEXT);
+CREATE INDEX IF NOT EXISTS ix_gear_grp ON gear(grp);
+CREATE TABLE IF NOT EXISTS card(
+  id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES project(id), camera_id INTEGER REFERENCES camera(id),
+  operator TEXT, card_label TEXT NOT NULL, brand TEXT, model TEXT, serial TEXT, capacity INTEGER,
+  volume_uuid TEXT, volume_name TEXT, id_token TEXT, gear_uid TEXT, next_roll INTEGER NOT NULL DEFAULT 1, created TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS drive(
+  id INTEGER PRIMARY KEY, name TEXT, hw_serial TEXT, volume_uuid TEXT, capacity INTEGER, sentinel_id TEXT,
+  first_seen TEXT NOT NULL, last_seen TEXT);
+CREATE TABLE IF NOT EXISTS drive_assign(
+  drive_id INTEGER NOT NULL REFERENCES drive(id), project_id INTEGER NOT NULL REFERENCES project(id),
+  role TEXT NOT NULL CHECK(role IN ('A','B')), created TEXT NOT NULL, PRIMARY KEY(project_id,role));
+CREATE TABLE IF NOT EXISTS job(
+  id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, day_id INTEGER NOT NULL, card_id INTEGER REFERENCES card(id),
+  state TEXT NOT NULL, reason TEXT, source_path TEXT, source_uuid TEXT, source_name TEXT, source_serial TEXT,
+  roll TEXT, rel_dest TEXT, algo TEXT NOT NULL DEFAULT 'xxh64', created TEXT NOT NULL, started TEXT, finished TEXT,
+  total_files INTEGER NOT NULL DEFAULT 0, total_bytes INTEGER NOT NULL DEFAULT 0, source_verified INTEGER,
+  unsafe INTEGER NOT NULL DEFAULT 0, guess_json TEXT, mhl_json TEXT, notes TEXT, body_serial TEXT,
+  camera_id INTEGER, operator TEXT, card_label TEXT, identity TEXT NOT NULL DEFAULT 'resolved', identity_reason TEXT, meta_done INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS job_dest(
+  job_id INTEGER NOT NULL REFERENCES job(id), role TEXT NOT NULL, drive_id INTEGER, root TEXT,
+  state TEXT NOT NULL DEFAULT 'pending', reason TEXT, verified_files INTEGER NOT NULL DEFAULT 0,
+  mhl_ok INTEGER, mhl_path TEXT, finished TEXT, rel_dir TEXT, PRIMARY KEY(job_id,role));
+CREATE TABLE IF NOT EXISTS job_file(
+  job_id INTEGER NOT NULL REFERENCES job(id), rel TEXT NOT NULL, size INTEGER NOT NULL, mtime_ns INTEGER,
+  src_hash TEXT, state TEXT NOT NULL DEFAULT 'pending', error TEXT, PRIMARY KEY(job_id,rel));
+CREATE TABLE IF NOT EXISTS job_file_dest(
+  job_id INTEGER NOT NULL, rel TEXT NOT NULL, role TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending',
+  hash TEXT, error TEXT, verified_at TEXT, PRIMARY KEY(job_id,rel,role));
+CREATE INDEX IF NOT EXISTS ix_jfd_state ON job_file_dest(job_id,role,state);
+CREATE TABLE IF NOT EXISTS clip(
+  job_id INTEGER NOT NULL, rel TEXT NOT NULL, meta_json TEXT, thumb TEXT, PRIMARY KEY(job_id,rel));
+CREATE TABLE IF NOT EXISTS report(
+  id INTEGER PRIMARY KEY, level TEXT NOT NULL, ref TEXT NOT NULL, rev INTEGER NOT NULL, fmt TEXT NOT NULL,
+  path TEXT NOT NULL, sha256 TEXT, created TEXT NOT NULL, project_id INTEGER, UNIQUE(level,ref,rev,fmt));
+CREATE TABLE IF NOT EXISTS alert(
+  id INTEGER PRIMARY KEY, dedupe TEXT, card_key TEXT, kind TEXT NOT NULL, level TEXT NOT NULL DEFAULT 'info',
+  text TEXT NOT NULL, created TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, tg_state TEXT NOT NULL DEFAULT 'pending',
+  tg_sent TEXT, tg_tries INTEGER NOT NULL DEFAULT 0, job_id INTEGER, project_id INTEGER);
+CREATE INDEX IF NOT EXISTS ix_alert_dedupe ON alert(dedupe);
+CREATE TABLE IF NOT EXISTS event(
+  id INTEGER PRIMARY KEY, ts TEXT NOT NULL, kind TEXT NOT NULL, job_id INTEGER, text TEXT);
+"""
+
+_local = threading.local()
+_wlock = threading.RLock()
+_path = None
+
+def now():
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime())
+
+def init(path=None):
+    global _path
+    _path = path or config.path("dit.db")
+    os.makedirs(os.path.dirname(_path), exist_ok=True)
+    c = conn()
+    c.executescript(SCHEMA)
+    c.commit()
+
+def conn():
+    c = getattr(_local, "c", None)
+    if c is None or getattr(_local, "p", None) != _path:
+        c = sqlite3.connect(_path, timeout=30, isolation_level=None, check_same_thread=False)
+        c.row_factory = sqlite3.Row
+        c.execute("PRAGMA journal_mode=WAL")
+        c.execute("PRAGMA synchronous=NORMAL")
+        c.execute("PRAGMA foreign_keys=OFF")
+        _local.c, _local.p = c, _path
+    return c
+
+def q(sql, args=()):
+    return [dict(r) for r in conn().execute(sql, args).fetchall()]
+
+def one(sql, args=()):
+    r = conn().execute(sql, args).fetchone()
+    return dict(r) if r else None
+
+def run(sql, args=()):
+    with _wlock:
+        cur = conn().execute(sql, args)
+        return cur.lastrowid
+
+def many(sql, rows):
+    with _wlock:
+        conn().executemany(sql, rows)
+
+def tx(fn):
+    with _wlock:
+        c = conn()
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            r = fn(c)
+            c.execute("COMMIT")
+            return r
+        except BaseException:
+            c.execute("ROLLBACK")
+            raise
+
+def get_setting(key, default=None):
+    r = one("SELECT value FROM setting WHERE key=?", (key,))
+    if r is None:
+        return config.DEFAULTS.get(key, default)
+    try:
+        return json.loads(r["value"])
+    except ValueError:
+        return r["value"]
+
+def set_setting(key, value):
+    run("INSERT INTO setting(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, json.dumps(value)))
+
+def event(kind, text="", job_id=None):
+    run("INSERT INTO event(ts,kind,job_id,text) VALUES(?,?,?,?)", (now(), kind, job_id, text))
