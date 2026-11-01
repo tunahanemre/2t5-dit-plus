@@ -160,7 +160,10 @@ def check_token(headers):
 
 def note_pull(headers, after=None):
     PULL["at"], PULL["node"] = time.time(), headers.get("X-DIT-Node")
-    if after is not None:
+    a = headers.get("X-DIT-Applied")
+    if a and a.isdigit():
+        PULL["after"] = int(a)
+    elif after is not None:
         PULL["after"] = after
 
 
@@ -335,8 +338,13 @@ def peer_call(base, method, path, body=None, timeout=4.0, raw=False):
     if not base or not tok:
         raise PeerDown("no peer or token configured")
     data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(base.rstrip("/") + path, data=data, method=method,
-                                 headers={"Authorization": "Bearer " + tok, "X-DIT-Node": role.node_id(), "Content-Type": "application/json"})
+    hdr = {"Authorization": "Bearer " + tok, "X-DIT-Node": role.node_id(), "Content-Type": "application/json"}
+    if role.role() == "standby":
+        try:
+            hdr["X-DIT-Applied"] = str(int(meta_get("applied_seq", 0) or 0))          # lets the primary show "behind by N" without a pull
+        except Exception:
+            pass
+    req = urllib.request.Request(base.rstrip("/") + path, data=data, method=method, headers=hdr)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             b = r.read()
