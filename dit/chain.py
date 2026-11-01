@@ -18,6 +18,11 @@ OPEN_STATES = ("queued", "waiting", "running", "paused", "blocked", "one_copy", 
 PROJECT_RE = re.compile(r"^\d{4}-\d{2}-[A-Z0-9]{2,10}(-[A-Z0-9]+)*$")
 
 
+def base_name(n):
+    """macOS names a re-plugged volume 'NAME 1', 'NAME 2' when the old mount point lingers; the card is still NAME."""
+    return re.sub(r" \d+$", "", n or "")
+
+
 def slug(s):
     return re.sub(r"[^A-Za-z0-9]+", "", (s or "").title()) or "X"
 
@@ -264,24 +269,30 @@ class Hub:
             if v.get("volume_uuid") and c["volume_uuid"] == v["volume_uuid"]:
                 return c, "volume UUID"
         for c in cards:
-            if v.get("hw_serial") and c["serial"] == v["hw_serial"] and c["volume_name"] == v["name"]:
+            if v.get("hw_serial") and c["serial"] == v["hw_serial"] and base_name(c["volume_name"]) == base_name(v["name"]):
                 return c, "reader serial + volume name"
+        for c in cards:                       # registered by hand with only a label: the weakest tier; the files can still overrule it
+            if not (c["volume_uuid"] or c["serial"] or c["id_token"]) and c["volume_name"] and base_name(c["volume_name"]) == base_name(v["name"]):
+                return c, "volume name (registered by label only)"
         return None, None
 
     def find_job_for(self, v):
         for j in db.q("SELECT * FROM job WHERE state IN ('paused','waiting','blocked','one_copy','attention','queued') ORDER BY id DESC"):
-            if j["source_uuid"] and v.get("volume_uuid") and j["source_uuid"] == v["volume_uuid"] and j["source_name"] == v["name"]:
-                return j
-            if not j["source_uuid"] and j["source_name"] == v["name"] and j["source_serial"] == v.get("hw_serial"):
+            if j["source_uuid"] and v.get("volume_uuid"):
+                if j["source_uuid"] == v["volume_uuid"]:
+                    return j                                        # the volume UUID is authoritative, whatever macOS calls the mount
+                continue
+            if base_name(j["source_name"]) == base_name(v["name"]) and j["source_serial"] == v.get("hw_serial"):
                 return j
         return None
 
     def _on_card(self, v):
         if db.get_setting("ro_remount", True) and not v.get("readonly_mount"):
-            self.ignore[v["mount"]] = time.time() + 40
+            self.ignore[v["mount"]] = time.time() + 60
             ok, note = volumes.remount_readonly(v)
             audit.log("remount_readonly", mount=v["mount"], ok=ok, note=note)
             time.sleep(0.5)
+            self.ignore[v["mount"]] = time.time() + 4         # swallow the unmount/mount churn we just caused, nothing longer
             nv = volumes.probe(v["mount"]) or v
             nv.update(kind="card", why=v.get("why"), seen=db.now(), family=v.get("family"), ro_note=note, ro_ok=ok)
             v = nv

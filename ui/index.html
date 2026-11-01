@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>2T5 DIT</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%232a56d4'/%3E%3Cpath d='M4 8l3 3 5-6' stroke='white' stroke-width='1.8' fill='none'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <span class="brand">2T5 DIT</span>
+    <span class="tag" id="ver"></span>
+    <button class="chip" id="proj" title="Active project"></button>
+    <span class="chip" id="dayc"></span>
+    <span class="grow"></span>
+    <span class="chip" id="tg"></span>
+    <span class="chip" id="free"></span>
+    <button class="btn ghost" id="theme" aria-label="Toggle light and dark">Theme</button>
+  </header>
+  <nav class="tabs" role="tablist" id="tabs">
+    <button class="tab" role="tab" data-v="offload" aria-selected="true">Offload</button>
+    <button class="tab" role="tab" data-v="library">Library</button>
+    <button class="tab" role="tab" data-v="reports">Reports</button>
+    <button class="tab" role="tab" data-v="setup">Setup</button>
+    <button class="tab" role="tab" data-v="disks">Disks</button>
+    <button class="tab" role="tab" data-v="alerts">Alerts <small id="nal"></small></button>
+    <button class="tab" role="tab" data-v="system">System</button>
+  </nav>
+  <div class="ro" id="rob" hidden>This page is read-only from here. Act from the MacBook itself.</div>
+  <main id="main"></main>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</div>
+<script src="/app.js"></script>
+</body>
+</html>

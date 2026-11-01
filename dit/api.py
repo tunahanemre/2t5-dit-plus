@@ -1,0 +1,118 @@
+"""Everything the page and agents see, as plain functions returning JSON-able data."""
+from __future__ import annotations
+import json, os, shutil, time
+from . import config, db, guard, notify, audit, ident, gear as gearmod, projects, reports, chain, VERSION
+
+
+def fmt_free():
+    u = shutil.disk_usage(config.DATA if os.path.isdir(config.DATA) else "/")
+    return {"free": u.free, "total": u.total, "pct": round(u.free / u.total * 100, 1)}
+
+
+def _job_progress(hub, jid):
+    r = hub.running.get(jid)
+    return r["progress"].snapshot() if r else None
+
+
+def job_card(hub, j):
+    cam = db.one("SELECT * FROM camera WHERE id=?", (j["camera_id"],)) if j.get("camera_id") else None
+    gcam = db.one("SELECT code,uid,name FROM gear WHERE uid=?", (cam["gear_uid"],)) if cam and cam.get("gear_uid") else None
+    dests = db.q("SELECT d.role, d.state, d.reason, d.verified_files, d.mhl_ok, dr.name drive FROM job_dest d LEFT JOIN drive dr ON dr.id=d.drive_id WHERE d.job_id=? ORDER BY d.role", (j["id"],))
+    g = json.loads(j.get("guess_json") or "{}")
+    prog = _job_progress(hub, j["id"])
+    alerts = db.q("SELECT id,kind,level,text FROM alert WHERE job_id=? AND active=1 ORDER BY id", (j["id"],))
+    state = j["state"]
+    label = {"done": "Verified: safe to eject", "one_copy": "ONE COPY ONLY: not safe to eject or reformat", "running": (prog or {}).get("phase", "working"), "waiting": "Waiting for a backup drive",
+             "paused": "Paused", "blocked": "Blocked", "attention": "Needs attention: do not clear the card", "failed": "Failed", "queued": "Starting"}.get(state, state)
+    return {"job_id": j["id"], "state": state, "label": label, "reason": j.get("reason"), "camera": cam["label"] if cam else None, "camera_model": ((cam or {}).get("brand") or "") + " " + ((cam or {}).get("model") or ""),
+            "camera_code": gcam and gcam.get("code"), "operator": j.get("operator"), "card_label": j.get("card_label"), "roll": j.get("roll"), "source_name": j["source_name"],
+            "identity": j["identity"], "identity_reason": j.get("identity_reason"), "evidence": ((g.get("evidence") or {}).get("items") or [])[:12], "decision": g.get("decision"),
+            "progress": prog, "files": j["total_files"], "bytes": j["total_bytes"], "copies": dests, "safe": state == "done", "unsafe": bool(j["unsafe"]),
+            "source_verified": j["source_verified"], "alerts": alerts, "started": j.get("started"), "finished": j.get("finished"), "day_id": j["day_id"], "project_id": j["project_id"],
+            "can_resolve": j["identity"] == "unresolved"}
+
+
+def drive_card(hub, v=None, row=None):
+    row = row or db.one("SELECT * FROM drive WHERE id=?", (v["drive_id"],))
+    roles = hub.drive_roles(row["id"])
+    proj = hub.active_project()
+    mount = v["mount"] if v else None
+    free = guard.free_bytes(mount) if v else None
+    used_by = []
+    for r in roles:
+        b = db.one("SELECT COALESCE(SUM(j.total_bytes),0) b FROM job_dest d JOIN job j ON j.id=d.job_id WHERE d.drive_id=? AND j.project_id=?", (row["id"], r["project_id"]))["b"]
+        used_by.append({"project": r["project"], "role": r["role"], "bytes": b})
+    mine = next((r for r in roles if proj and r["project_id"] == proj["id"]), None)
+    left, est = (projects.days_left(row["id"], proj["id"], free) if (proj and mine and free is not None) else (None, None))
+    state = "Not attached" if not v else ("Not proven (no sentinel)" if v["kind"] != "drive" else ("Assigned" if mine else ("Belongs to another project" if roles else "Unassigned")))
+    if v and free is not None and free < float(db.get_setting("min_free_block_gb", 5)) * 1e9:
+        state = "Full"
+    return {"drive_id": row["id"], "name": row["name"], "serial": row["hw_serial"], "uuid": row["volume_uuid"], "capacity": row["capacity"], "free": free, "attached": bool(v),
+            "role": mine["role"] if mine else None, "state": state, "used_by": used_by, "days_left": left, "days_estimate": est, "mount": mount, "other_projects": [r["project"] for r in roles if not mine]}
+
+
+def state(hub):
+    proj = hub.active_project()
+    day = hub.active_day(proj, create=False) if proj else None
+    cards = []
+    seen_jobs = set()
+    for m, v in sorted(hub.vols.items()):
+        k = v.get("kind")
+        if k == "system":
+            continue
+        if k == "drive":
+            cards.append({"key": "d:%s" % v["drive_id"], "type": "drive", **drive_card(hub, v)})
+        elif k == "card":
+            if v.get("volume_uuid"):
+                j = db.one("SELECT * FROM job WHERE source_uuid=? ORDER BY id DESC LIMIT 1", (v["volume_uuid"],))
+            else:
+                j = db.one("SELECT * FROM job WHERE source_uuid IS NULL AND (source_name=? OR source_name=?) ORDER BY id DESC LIMIT 1", (v["name"], chain.base_name(v["name"])))
+            c = {"key": "c:%s" % (v.get("volume_uuid") or v["name"]), "type": "card", "name": v["name"], "serial": v.get("hw_serial"), "capacity": v.get("capacity"), "uuid": v.get("volume_uuid"),
+                 "family": v.get("family"), "read_only": bool(v.get("readonly_mount")), "ro_note": v.get("ro_note")}
+            if j:
+                seen_jobs.add(j["id"]); c.update(job_card(hub, j))
+            elif v.get("pending_project") or not proj:
+                c.update({"state": "waiting", "label": "No active project: pick one and it starts by itself" if not proj else "Identifying"})
+            else:
+                c.update({"state": "queued", "label": "Identifying"})
+            cards.append(c)
+        else:
+            cards.append({"key": "u:%s" % (v.get("volume_uuid") or v["name"]), "type": "unclassified", "name": v["name"], "serial": v.get("hw_serial"), "capacity": v.get("capacity"), "free": v.get("free"), "mount": m, "why": v.get("why")})
+    attached_ids = {v.get("drive_id") for v in hub.vols.values() if v.get("kind") == "drive"}
+    if proj:
+        for role, row in hub.assignments(proj["id"]).items():
+            if row and row["id"] not in attached_ids:
+                cards.append({"key": "d:%s" % row["id"], "type": "drive", **drive_card(hub, None, row)})
+    recent = [job_card(hub, j) for j in db.q("SELECT * FROM job ORDER BY id DESC LIMIT 30") if j["id"] not in seen_jobs]
+    alerts = db.q("SELECT id,kind,level,text,card_key,created,tg_state FROM alert WHERE active=1 ORDER BY id DESC LIMIT 40")
+    return {"version": VERSION, "now": db.now(), "project": proj, "day": day, "cards": cards, "recent_jobs": recent, "alerts": alerts, "internal": fmt_free(), "telegram": notify.status(),
+            "keep_awake": hub.keep.active, "last_wake": hub.last_wake, "link": {"role": "primary", "note": "this machine runs the offloads"}, "settings": {k: db.get_setting(k) for k in config.DEFAULTS}}
+
+
+def project_detail(pid):
+    p = db.one("SELECT * FROM project WHERE id=?", (pid,))
+    return {"project": p, "days": db.q("SELECT d.*, (SELECT COUNT(*) FROM job j WHERE j.day_id=d.id) cards FROM shoot_day d WHERE project_id=? ORDER BY n DESC", (pid,)),
+            "cameras": [{**c, "lenses": db.q("SELECT g.uid,g.code,g.name FROM camera_lens l JOIN gear g ON g.uid=l.gear_uid WHERE l.camera_id=?", (c["id"],)),
+                         "gear": db.one("SELECT uid,code,name FROM gear WHERE uid=?", (c["gear_uid"],)) if c.get("gear_uid") else None} for c in db.q("SELECT * FROM camera WHERE project_id=? ORDER BY label", (pid,))],
+            "cards": db.q("SELECT c.*, cam.label camera FROM card c LEFT JOIN camera cam ON cam.id=c.camera_id WHERE c.project_id=? ORDER BY c.card_label", (pid,)),
+            "drives": db.q("SELECT a.role, d.* FROM drive_assign a JOIN drive d ON d.id=a.drive_id WHERE a.project_id=?", (pid,))}
+
+
+def library(q=None, limit=300):
+    rows = db.q("SELECT c.job_id, c.rel, c.meta_json, c.thumb, j.project_id FROM clip c JOIN job j ON j.id=c.job_id ORDER BY c.job_id DESC, c.rel LIMIT 3000")
+    out = []
+    ql = (q or "").lower().split()
+    for r in rows:
+        m = json.loads(r["meta_json"] or "{}")
+        hay = json.dumps(m).lower()
+        if ql and not all(t in hay for t in ql):
+            continue
+        t = m.get("technical") or {}
+        dests = db.q("SELECT role,state FROM job_file_dest WHERE job_id=? AND rel=?", (r["job_id"], r["rel"]))
+        out.append({"job_id": r["job_id"], "rel": r["rel"], "name": m.get("name"), "camera": (m.get("camera") or {}).get("label"), "lens": m.get("lens"), "operator": m.get("operator"), "roll": m.get("roll"),
+                    "day": m.get("shooting_day"), "codec": t.get("codec"), "res": ("%sx%s" % (t.get("width"), t.get("height"))) if t.get("width") else None, "fps": t.get("fps"), "fps_flag": t.get("fps_flag"),
+                    "duration": t.get("duration"), "tc": t.get("timecode"), "checksum": (m.get("checksum") or {}).get("value"), "size": m.get("size"), "thumb": bool(r["thumb"]),
+                    "copies": {d["role"]: d["state"] for d in dests}, "note": t.get("note")})
+        if len(out) >= limit:
+            break
+    return out

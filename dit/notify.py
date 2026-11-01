@@ -12,6 +12,7 @@ from . import config, db
 
 log = logging.getLogger("dit.notify")
 _wake = threading.Event()
+_flush_lock = threading.Lock()
 _stats = {"configured": False, "last_ok": None, "last_error": None}
 
 
@@ -68,6 +69,11 @@ def _fmt(a):
 
 def flush():
     """Send what is queued. Returns number sent. Safe to call any time; no-ops when not configured or offline."""
+    with _flush_lock:
+        return _flush()
+
+
+def _flush():
     t, c = creds()
     _stats["configured"] = bool(t)
     if not t:
