@@ -120,7 +120,7 @@ def project_doc(project_id):
                          {"h": "Days", "table": {"cols": ["Day", "Date", "Cards", "Size", "Status"], "rows": [["D%02d" % d["n"], d["date"], d["cards"], _fmt_b(d["b"]), d["status"]] for d in days]}},
                          {"h": "Cameras", "table": {"cols": ["Camera", "Brand / model", "Body serial", "Operator", "Formats"], "rows": [[c["label"], "%s %s" % (c.get("brand") or "", c.get("model") or ""), c.get("body_serial") or "", c.get("operator") or "", c.get("formats") or ""] for c in cams]}},
                          {"h": "Issue log", "table": {"cols": ["When", "Card", "Issue"], "rows": issues}},
-                         {"h": "Camera identification rules", "table": {"cols": ["Format", "Looks for", "Yields", "Verified on real cards"], "rows": [[r["name"], r["records"], r["yields"], r["verified"]] for r in ident.FORMAT_RULES]}}]}
+                         {"h": "Camera identification rules", "table": {"cols": ["Format", "Looks for", "Yields", "File systems", "Evidence"], "rows": [[r["name"], r["records"], r["yields"], r.get("fs", ""), r["verified"]] for r in ident.FORMAT_RULES]}}]}
 
 
 def clip_doc(job_id, rel):

@@ -76,6 +76,10 @@ def init(path=None):
     os.makedirs(os.path.dirname(_path), exist_ok=True)
     c = conn()
     c.executescript(SCHEMA)
+    have = {r[1] for r in c.execute("PRAGMA table_info(camera)")}
+    for col, ddl in (("model_id", "TEXT"), ("rented", "INTEGER NOT NULL DEFAULT 0")):     # catalogue model + hired unit flag (2026-11-01)
+        if col not in have:
+            c.execute("ALTER TABLE camera ADD COLUMN %s %s" % (col, ddl))
     c.commit()
 
 def conn():

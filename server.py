@@ -6,7 +6,7 @@ import json, logging, mimetypes, os, re, socket, subprocess, sys, threading, tim
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from dit import config, db, chain, notify, api, projects, reports, gear, audit, ident, diskindex, volumes, guard, VERSION
+from dit import config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, VERSION
 
 PORT = int(os.environ.get("DIT_PORT", "2560"))
 UI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
@@ -173,6 +173,9 @@ def _alerts(q, body, h): return {"alerts": db.q("SELECT * FROM alert ORDER BY id
 @route("GET", "/api/audit")
 def _audit(q, body, h): return {"chain": audit.verify_chain(), "tail": audit.tail(int(q.get("n", 100)))}
 
+@route("GET", "/api/camera-catalogue")
+def _catalogue(q, body, h): return cameras.listing()
+
 @route("GET", "/api/camera-rules")
 def _rules(q, body, h): return {"rules": ident.FORMAT_RULES}
 
@@ -216,7 +219,7 @@ def _dayclose(q, body, h):
 @route("POST", "/api/camera")
 def _cam(q, body, h):
     return {"id": projects.add_camera(int(body["project_id"]), body["label"], body.get("brand", ""), body.get("model", ""), body.get("body_serial", ""), body.get("gear_uid"), body.get("operator", ""),
-                                        body.get("formats", ""), body.get("colour", ""), body.get("body_match_ok", False), body.get("lenses", []))}
+                                        body.get("formats", ""), body.get("colour", ""), body.get("body_match_ok", False), body.get("lenses", []), body.get("model_id") or None, bool(body.get("rented")))}
 
 @route("POST", "/api/card")
 def _card(q, body, h):
