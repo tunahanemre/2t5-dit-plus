@@ -150,7 +150,10 @@ class FakeTelegram:
 def wait_for(fn, timeout=60, step=0.25, what="condition"):
     t = time.time()
     while time.time() - t < timeout:
-        v = fn()
+        try:
+            v = fn()
+        except (OSError, ValueError, KeyError):
+            v = None
         if v:
             return v
         time.sleep(step)

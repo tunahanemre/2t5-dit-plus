@@ -162,7 +162,7 @@ def _alerts(q, body, h): return {"alerts": db.q("SELECT * FROM alert ORDER BY id
 @route("GET", "/api/audit")
 def _audit(q, body, h): return {"chain": audit.verify_chain(), "tail": audit.tail(int(q.get("n", 100)))}
 
-@route("GET", "/api/format-rules")
+@route("GET", "/api/camera-rules")
 def _rules(q, body, h): return {"rules": ident.FORMAT_RULES}
 
 @route("GET", "/api/index/drives")
