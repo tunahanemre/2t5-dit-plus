@@ -28,10 +28,13 @@
     <button class="tab" role="tab" data-v="alerts">Alerts <small id="nal"></small></button>
     <button class="tab" role="tab" data-v="system">System</button>
   </nav>
+  <div class="linkbar" id="linkbar" role="status" aria-live="polite"><span class="chip" id="lrole">...</span><span id="ltext" class="ltext"></span><span class="grow"></span><button class="btn" id="lbtn" hidden></button></div>
+  <div class="sheet" id="lsheet" hidden></div>
   <div class="ro" id="rob" hidden>This page is read-only from here. Act from the MacBook itself.</div>
   <main id="main"></main>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 </div>
 <script src="/app.js"></script>
+<script src="/repl.js"></script>
 </body>
 </html>

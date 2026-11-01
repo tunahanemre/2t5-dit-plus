@@ -1,7 +1,7 @@
 """Everything the page and agents see, as plain functions returning JSON-able data."""
 from __future__ import annotations
 import json, os, shutil, time
-from . import config, db, guard, notify, audit, ident, gear as gearmod, projects, reports, chain, VERSION
+from . import config, db, guard, notify, audit, ident, gear as gearmod, projects, reports, chain, takes, repl, VERSION
 
 
 def fmt_free():
@@ -86,7 +86,7 @@ def state(hub):
     recent = [job_card(hub, j) for j in db.q("SELECT * FROM job ORDER BY id DESC LIMIT 30") if j["id"] not in seen_jobs]
     alerts = db.q("SELECT id,kind,level,text,card_key,created,tg_state FROM alert WHERE active=1 ORDER BY id DESC LIMIT 40")
     return {"version": VERSION, "now": db.now(), "project": proj, "day": day, "cards": cards, "recent_jobs": recent, "alerts": alerts, "internal": fmt_free(), "telegram": notify.status(),
-            "keep_awake": hub.keep.active, "last_wake": hub.last_wake, "link": {"role": "primary", "note": "this machine runs the offloads"}, "settings": {k: db.get_setting(k) for k in config.DEFAULTS}}
+            "keep_awake": hub.keep.active, "last_wake": hub.last_wake, "link": repl.link_info(hub), "live": getattr(hub, "live", True), "settings": {k: db.get_setting(k) for k in config.DEFAULTS}}
 
 
 def project_detail(pid):
@@ -99,20 +99,38 @@ def project_detail(pid):
 
 
 def library(q=None, limit=300):
-    rows = db.q("SELECT c.job_id, c.rel, c.meta_json, c.thumb, j.project_id FROM clip c JOIN job j ON j.id=c.job_id ORDER BY c.job_id DESC, c.rel LIMIT 3000")
+    """One entry per TAKE (split and chaptered files grouped, see takes.py). A card offloaded twice is listed once (matched by card, never by
+    file name); the same file name on two different cards stays two clips."""
+    rows = db.q("SELECT c.job_id, c.rel, c.meta_json, c.thumb, j.project_id, j.source_uuid, j.card_label, j.source_name FROM clip c JOIN job j ON j.id=c.job_id ORDER BY c.job_id DESC, c.rel LIMIT 5000")
+    metas = {(r["job_id"], r["rel"]): json.loads(r["meta_json"] or "{}") for r in rows}
+    keep = takes.dedupe_by_card([{"card_key": takes.card_key(r), "rel": r["rel"], "job_id": r["job_id"], "checksum": (metas[(r["job_id"], r["rel"])].get("checksum") or {}).get("value"), "row": r} for r in rows])
+    per = {}
+    for k in keep:
+        per.setdefault(k["job_id"], []).append(k["row"])
     out = []
     ql = (q or "").lower().split()
-    for r in rows:
-        m = json.loads(r["meta_json"] or "{}")
-        hay = json.dumps(m).lower()
-        if ql and not all(t in hay for t in ql):
-            continue
-        t = m.get("technical") or {}
-        dests = db.q("SELECT role,state FROM job_file_dest WHERE job_id=? AND rel=?", (r["job_id"], r["rel"]))
-        out.append({"job_id": r["job_id"], "rel": r["rel"], "name": m.get("name"), "camera": (m.get("camera") or {}).get("label"), "lens": m.get("lens"), "operator": m.get("operator"), "roll": m.get("roll"),
-                    "day": m.get("shooting_day"), "codec": t.get("codec"), "res": ("%sx%s" % (t.get("width"), t.get("height"))) if t.get("width") else None, "fps": t.get("fps"), "fps_flag": t.get("fps_flag"),
-                    "duration": t.get("duration"), "tc": t.get("timecode"), "checksum": (m.get("checksum") or {}).get("value"), "size": m.get("size"), "thumb": bool(r["thumb"]),
-                    "copies": {d["role"]: d["state"] for d in dests}, "note": t.get("note")})
-        if len(out) >= limit:
-            break
+    for jid in sorted(per, reverse=True):
+        rs = {r["rel"]: r for r in per[jid]}
+        tks = takes.group([{"rel": rel, "size": metas[(jid, rel)].get("size") or 0, "tech": metas[(jid, rel)].get("technical") or {}} for rel in sorted(rs)])
+        for tk in tks:
+            r = rs[tk["members"][0]]
+            m = metas[(jid, r["rel"])]
+            allr = [x for x in tk["members"] + tk["sidecars"] if x in rs]
+            hay = " ".join(json.dumps(metas[(jid, x)]).lower() for x in allr)
+            if ql and not all(t in hay for t in ql):
+                continue
+            t = m.get("technical") or {}
+            dests = db.q("SELECT role,state FROM job_file_dest WHERE job_id=? AND rel IN (%s)" % ",".join("?" * len(allr)), (jid, *allr))
+            copies = {}
+            for d in dests:
+                copies[d["role"]] = d["state"] if copies.get(d["role"], d["state"]) == d["state"] else "mixed"
+            durs = [metas[(jid, x)].get("technical", {}).get("duration") for x in tk["members"] if x in rs and metas[(jid, x)].get("technical", {}).get("duration")]
+            out.append({"job_id": jid, "rel": r["rel"], "name": takes.title(tk) if len(allr) > 1 else m.get("name"), "parts": len(allr), "take": tk["kind"] if len(allr) > 1 else None,
+                        "camera": (m.get("camera") or {}).get("label"), "lens": m.get("lens"), "operator": m.get("operator"), "roll": m.get("roll"),
+                        "day": m.get("shooting_day"), "codec": t.get("codec"), "res": ("%sx%s" % (t.get("width"), t.get("height"))) if t.get("width") else None, "fps": t.get("fps"), "fps_flag": t.get("fps_flag"),
+                        "duration": sum(float(d) for d in durs) if len(durs) > 1 else t.get("duration"), "tc": t.get("timecode"), "checksum": (m.get("checksum") or {}).get("value"),
+                        "size": sum(metas[(jid, x)].get("size") or 0 for x in allr), "thumb": bool(r["thumb"]), "copies": copies,
+                        "note": "; ".join(x for x in (t.get("note"), tk["basis"] if len(allr) > 1 else None, tk["note"] or None) if x) or None})
+            if len(out) >= limit:
+                return out
     return out

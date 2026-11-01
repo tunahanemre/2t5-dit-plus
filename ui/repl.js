@@ -1,0 +1,75 @@
+'use strict';
+/* Role and replication bar. Separate file on purpose: it polls /api/repl/link by itself and touches nothing in app.js.
+   No native dialogs: the confirmation is an inline sheet. Promotion is one deliberate button on the standby's own address. */
+(() => {
+  const q = (s) => document.querySelector(s);
+  const bar = q('#linkbar'), role = q('#lrole'), text = q('#ltext'), btn = q('#lbtn'), sheet = q('#lsheet');
+  let L = null, plan = null, busy = false, open = false;
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const call = async (path, body) => {
+    const r = await fetch('/api/repl' + path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || r.statusText);
+    return j;
+  };
+  const NAMES = { primary: 'PRIMARY', standby: 'STANDBY', fenced: 'FENCED', unconfigured: 'NO ROLE' };
+  function paint() {
+    if (!L) return;
+    const r = L.role || 'unconfigured';
+    bar.className = 'linkbar ' + (r === 'unconfigured' ? 'norole' : r);
+    role.textContent = NAMES[r] || r; role.className = 'chip ' + (r === 'primary' ? 'ok' : r === 'standby' ? '' : 'bad');
+    text.textContent = L.text || '';
+    const ro = q('#rob');
+    if (r === 'standby' && ro) ro.textContent = 'This is the standby. It is read-only while the MacBook is the primary; browse projects, library, reports and disks any time.';
+    const standbyOffline = r === 'standby';
+    btn.hidden = !(standbyOffline || r === 'fenced') || busy;
+    btn.textContent = r === 'fenced' ? 'Re-join as standby...' : 'Promote to primary...';
+    btn.className = 'btn' + (r === 'fenced' ? '' : ' pri');
+    if (!open) sheet.hidden = true;
+  }
+  async function poll() {
+    try { L = await call('/link'); } catch (e) { L = L || { role: 'unconfigured', text: 'Cannot reach the server' }; L = { ...L, text: 'Cannot reach the server: ' + e.message }; }
+    paint();
+  }
+  function paintSheet() {
+    sheet.hidden = !open;
+    if (!open) return;
+    const r = L.role;
+    if (r === 'fenced') {
+      sheet.innerHTML = `<div><b>Re-join as standby.</b> This machine was superseded (${esc((L.fenced_by || {}).reason || '')}, epoch ${esc((L.fenced_by || {}).epoch)}). Its database is archived (renamed, never deleted) and it starts again as a standby that copies the new primary. Anything offloaded here after the other machine took over is NOT merged; it stays in the archived database.</div>
+      <div class="row"><button class="btn dng" id="lgo">Re-join as standby</button><button class="btn ghost" id="lcancel">Cancel</button></div><div class="muted" id="lerr"></div>`;
+    } else if (plan) {
+      sheet.innerHTML = `<div><b>${esc(plan.button || 'Promote')}</b></div><div>${esc(plan.text || plan.why || '')}</div>
+      <div class="muted">Replicated up to change ${esc(plan.applied_seq)}${plan.behind ? ' (' + esc(plan.behind) + ' newer changes were not received)' : ''}. Only one machine may be primary at a time: after this, the MacBook is told to stay out of offloads whenever it is reachable.</div>
+      ${plan.needs_attest ? '<label><input type="checkbox" id="lattest"> The MacBook is switched off or lost. I understand that if it is still running unseen, both would offload until they can talk to each other.</label>' : ''}
+      <div class="row"><button class="btn dng" id="lgo" ${plan.allowed ? '' : 'disabled'}>${esc(plan.button || 'Promote')}</button><button class="btn ghost" id="lcancel">Cancel</button></div><div class="muted" id="lerr"></div>`;
+    } else sheet.innerHTML = '<div class="muted">Checking the MacBook...</div>';
+  }
+  btn.addEventListener('click', async () => {
+    open = !open; plan = null; paintSheet();
+    if (open && L.role === 'standby') { try { plan = await call('/promote-plan'); } catch (e) { plan = { allowed: false, why: e.message }; } paintSheet(); }
+  });
+  sheet.addEventListener('click', async (e) => {
+    const id = e.target.id;
+    if (id === 'lcancel') { open = false; return paintSheet(); }
+    if (id !== 'lgo') return;
+    const err = q('#lerr'); err.textContent = '';
+    try {
+      busy = true; e.target.disabled = true;
+      if (L.role === 'fenced') await call('/rejoin', { confirm: 'REJOIN' });
+      else {
+        const at = q('#lattest');
+        if (plan.needs_attest && !(at && at.checked)) throw new Error('Tick the box to confirm the MacBook is lost.');
+        await call('/promote', { confirm: 'PROMOTE', attest_lost: !!(at && at.checked), take_over: plan.mode === 'take_over' });
+      }
+      sheet.innerHTML = '<div><b>Restarting in the new role...</b></div>'; text.textContent = 'Restarting...';
+      const want = L.role === 'fenced' ? 'standby' : 'primary';
+      for (let i = 0; i < 60; i++) {
+        await new Promise((r) => setTimeout(r, 1500));
+        try { const h = await (await fetch('/api/health')).json(); if (h.ok && h.role === want && h.live === (want === 'primary')) { location.reload(); return; } } catch (x) {}
+      }
+      err.textContent = 'Not back yet; reload the page in a moment.';
+    } catch (x) { busy = false; if (err) err.textContent = x.message; const g = q('#lgo'); if (g) g.disabled = false; }
+  });
+  poll(); setInterval(poll, 3000);
+})();

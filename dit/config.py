@@ -5,6 +5,10 @@ import os, json, threading
 HOME = os.path.expanduser("~")
 DATA = os.environ.get("DIT_DATA") or os.path.join(HOME, "Library", "Application Support", "2T5-DIT")
 VOLUMES = os.environ.get("DIT_VOLUMES", "/Volumes")
+STATE_DIR = os.environ.get("DIT_STATE_DIR") or os.path.join(HOME, "Library", "Application Support", "2T5-DIT-state")   # role.json: INTERNAL disk on every machine
+DATA_GUARD = os.environ.get("DIT_DATA_GUARD") or None      # mount root that must be proven (device != / AND sentinel) before DATA is touched (the mini: /Volumes/STUDIO-SYS-01)
+PEER = os.environ.get("DIT_PEER") or None                  # the other machine's base URL (replication / fencing)
+REPL_TOKEN_FILE = os.environ.get("DIT_REPL_TOKEN_FILE") or os.path.join(HOME, ".private-config", "dit-repl.env")
 SECRETS = os.environ.get("DIT_TELEGRAM_ENV") or os.path.join(HOME, ".private-config", "dit-telegram.env")
 TELEGRAM_API = os.environ.get("DIT_TELEGRAM_API", "https://api.telegram.org")
 DRIVE_SENTINEL = ".2t5-dit-drive"
@@ -37,8 +41,34 @@ DEFAULTS = {
 }
 
 def ensure_dirs():
+    """Create the data folders. With a DATA_GUARD (data on an external volume) every folder is made one level at a time BELOW the proven
+    mount root, never with a bare makedirs: an unmounted mount point is a plain folder on the boot disk."""
+    if DATA_GUARD:
+        from . import guard
+        why = guard.prove(DATA_GUARD)
+        if why:
+            raise OSError("data volume %s not usable: %s" % (DATA_GUARD, why))
+        rel = os.path.relpath(DATA, DATA_GUARD)
+        if rel.startswith(".."):
+            raise OSError("DATA %s is outside the guarded volume %s" % (DATA, DATA_GUARD))
+        for d in ("", "reports", "thumbs", "logs", "index"):
+            guard.safe_mkdirs(DATA_GUARD, (rel + "/" + d).strip("/"))
+        return
     for d in ("", "reports", "thumbs", "logs", "index"):
         os.makedirs(os.path.join(DATA, d), exist_ok=True)
+
+def makedirs(p):
+    """os.makedirs that cannot create a path on the boot disk when the guarded data volume has gone away."""
+    if os.path.isdir(p):
+        return
+    if DATA_GUARD and os.path.abspath(p).startswith(os.path.abspath(DATA_GUARD) + os.sep):
+        from . import guard
+        why = guard.prove(DATA_GUARD)
+        if why:
+            raise OSError("data volume %s not usable: %s" % (DATA_GUARD, why))
+        guard.safe_mkdirs(DATA_GUARD, os.path.relpath(p, DATA_GUARD))
+        return
+    os.makedirs(p, exist_ok=True)
 
 def path(*a):
     return os.path.join(DATA, *a)

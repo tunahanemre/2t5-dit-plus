@@ -54,32 +54,47 @@ def test_gopro_chapters_and_insta_pairs_are_visible_as_one_take(tmp_path):
     assert "gopro" in ident.read_evidence(str(tmp_path))["formats"]
 
 
-def test_owned_units_come_from_assets_and_hired_ones_stay_selectable(w):
+def test_assets_units_are_a_shortcut_and_every_model_is_in_one_list(w):
     new_project(w)
     from dit import gear
     gear.upsert_items(ITEMS + [{"uid": "A-0037x", "code": "FLM-01-010", "category": "Filming", "group": "Cameras", "name": "Blackmagic Pocket Cinema Camera 6K Pro",
                                  "status": "CONFIRMED", "ids": [], "specs": []}])
     L = cameras.listing()
     fx6 = next(m for m in L["models"] if m["id"] == "sony-fx6")
-    assert fx6["owned"] and fx6["owned"][0]["serial"] == "4201234" and fx6["owned"][0]["code"] == "FLM-01-010"
+    assert fx6["units"] and fx6["units"][0]["serial"] == "4201234" and fx6["units"][0]["code"] == "FLM-01-010"
     bm = next(m for m in L["models"] if m["id"] == "bmd-pocket-6k-pro")
-    assert bm["owned"][0]["serial"] is None                                          # Assets has no serial for it: the UI says so
-    assert next(m for m in L["models"] if m["id"] == "canon-c70")["owned"] == [] and all(m["hired_ok"] for m in L["models"])
+    assert bm["units"][0]["serial"] is None                                          # Assets has no serial for it: the UI says so
+    assert next(m for m in L["models"] if m["id"] == "canon-c70")["units"] == []
+    assert not any(k in m for m in L["models"] for k in ("owned", "hired_ok", "rented")) and "other_owned" not in L
 
 
-def test_rented_camera_needs_a_serial_and_is_not_an_assets_item(w):
+def test_camera_is_model_plus_name_serial_optional_and_nothing_written_to_assets(w):
     pid = new_project(w)
-    with pytest.raises(projects.Refused):
-        projects.add_camera(pid, "Cam R", model_id="canon-c70", rented=True)
-    with pytest.raises(projects.Refused):
-        projects.add_camera(pid, "Cam R", model_id="canon-c70", rented=True, body_serial="X1", gear_uid="A-0001")
+    from dit import gear
+    gear.upsert_items(ITEMS)
+    before = db.q("SELECT * FROM gear ORDER BY uid")
     with pytest.raises(projects.Refused):
         projects.add_camera(pid, "Cam R", model_id="nope")
-    before = db.one("SELECT COUNT(*) n FROM gear")["n"]
-    cid = projects.add_camera(pid, "Cam R", model_id="canon-c70", rented=True, body_serial="RENT-123")
+    with pytest.raises(TypeError):
+        projects.add_camera(pid, "Cam R", model_id="canon-c70", rented=True)                  # there is no rented flag any more
+    cid = projects.add_camera(pid, "Cam R", model_id="canon-c70")                              # no serial, no inventory pick: fine
     r = db.one("SELECT * FROM camera WHERE id=?", (cid,))
-    assert (r["brand"], r["model_id"], r["rented"], r["body_serial"], r["gear_uid"]) == ("Canon", "canon-c70", 1, "RENT-123", None) and "XF-AVC" in r["formats"]
-    assert db.one("SELECT COUNT(*) n FROM gear")["n"] == before
+    assert (r["brand"], r["model_id"], r["body_serial"], r["gear_uid"]) == ("Canon", "canon-c70", None, None) and "XF-AVC" in r["formats"]
+    fx = next(m for m in cameras.listing()["models"] if m["id"] == "sony-fx6")["units"][0]
+    c2 = projects.add_camera(pid, "Cam S", model_id="sony-fx6", gear_uid=fx["uid"])           # an Assets unit fills in the serial
+    assert db.one("SELECT body_serial FROM camera WHERE id=?", (c2,))["body_serial"] == "4201234"
+    assert db.q("SELECT * FROM gear ORDER BY uid") == before and db.one("SELECT COUNT(*) n FROM gear WHERE sync_state='new'")["n"] == 0
+
+
+def test_serial_is_learnt_from_the_clips_when_the_camera_has_none(w):
+    pid = new_project(w, cams=(("Cam A", "Sony", "ILME-FX6", "", "Ayse"),))
+    jid = db.run("INSERT INTO job(project_id,day_id,state,created,camera_id,identity,source_name) VALUES(?,?,?,?,?,?,?)", (pid, 1, "done", db.now(), w.cams["Cam A"], "resolved", "X"))
+    w.hub._camera_agreement(jid, [{"technical": {"body_serial": "4201234", "camera": "ILME-FX6"}}])
+    assert db.one("SELECT body_serial FROM camera WHERE id=?", (w.cams["Cam A"],))["body_serial"] == "4201234"
+    jid2 = db.run("INSERT INTO job(project_id,day_id,state,created,camera_id,identity,source_name) VALUES(?,?,?,?,?,?,?)", (pid, 1, "done", db.now(), w.cams["Cam A"], "resolved", "Y"))
+    w.hub._camera_agreement(jid2, [{"technical": {"body_serial": "9999999", "camera": "ILME-FX6"}}])       # a different serial later is a mismatch, never overwritten
+    assert db.one("SELECT body_serial FROM camera WHERE id=?", (w.cams["Cam A"],))["body_serial"] == "4201234"
+    assert db.q("SELECT 1 FROM alert WHERE kind='camera_mismatch'")
 
 
 def test_hfs_plus_card_remounts_read_only_and_locks_nothing_on_the_source(w):

@@ -46,3 +46,10 @@ label.f{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--mu
 .mono{font-family:var(--mono);font-size:11.5px}.muted{color:var(--muted)}.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 @media (max-width:640px){main{padding:12px}.grid{grid-template-columns:1fr}.top{padding:0 12px}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+
+/* replication / role bar (phase 3) */
+.linkbar{display:flex;align-items:center;gap:10px;padding:6px 16px;background:var(--surface2);border-bottom:1px solid var(--line);font-size:12.5px;flex-wrap:wrap}
+.linkbar .ltext{color:var(--muted)}.linkbar.fenced,.linkbar.norole{background:color-mix(in srgb,var(--bad) 9%,var(--surface2))}.linkbar.standby{background:var(--accent-soft)}
+.sheet{padding:12px 16px;background:var(--surface);border-bottom:1px solid var(--line);font-size:13px;display:flex;flex-direction:column;gap:8px}
+.sheet label{display:flex;gap:8px;align-items:flex-start}.sheet .btn.dng{background:var(--bad);border-color:var(--bad);color:var(--accent-ink)}
+.sheet[hidden],.linkbar[hidden]{display:none}

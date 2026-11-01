@@ -5,7 +5,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import Imgs, fill_sony_card, wait_for, sh
 HOME = os.path.expanduser("~"); UID = os.getuid()
 ROOT = os.path.join(HOME, ".2t5-dit", "_selftest", "launchd"); os.makedirs(ROOT, exist_ok=True)
-LABEL = "com.2t5.dit-server-selftest"; PORT = 2561; PLIST = os.path.join(ROOT, LABEL + ".plist")
+LABEL = "com.2t5.dit-server-selftest"; PORT = 2568; PLIST = os.path.join(ROOT, LABEL + ".plist")
 imgs = Imgs(os.path.join(ROOT, "img"))
 def call(method, path, body=None):
     r = urllib.request.Request("http://127.0.0.1:%d/api%s" % (PORT, path), method=method, data=json.dumps(body).encode() if body is not None else None, headers={"Content-Type": "application/json"})
@@ -17,7 +17,7 @@ def attach_real(name):                       # into the real /Volumes, hidden fr
 out = {"ok": False}
 try:
     plistlib.dump({"Label": LABEL, "ProgramArguments": [HOME + "/.2t5-dit/venv/bin/python", HOME + "/.2t5-dit/app/server.py"],
-                   "EnvironmentVariables": {"PATH": "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin", "DIT_PORT": str(PORT), "DIT_DATA": ROOT + "/data", "DIT_TELEGRAM_ENV": ROOT + "/none.env"},
+                   "EnvironmentVariables": {"PATH": "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin", "DIT_PORT": str(PORT), "DIT_ROLE": "primary", "DIT_STATE_DIR": ROOT + "/state", "DIT_BIND_TAILNET": "0", "DIT_DATA": ROOT + "/data", "DIT_TELEGRAM_ENV": ROOT + "/none.env"},
                    "RunAtLoad": True, "KeepAlive": False, "StandardErrorPath": ROOT + "/err.log", "StandardOutPath": ROOT + "/out.log", "ProcessType": "Interactive"}, open(PLIST, "wb"))
     sh("launchctl", "bootstrap", "gui/%d" % UID, PLIST)
     wait_for(lambda: call("GET", "/health"), 20, what="selftest server under launchd")

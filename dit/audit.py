@@ -33,7 +33,7 @@ def _tail_hash(p):
 def log(action, **kw):
     p = _path()
     with _lock:
-        os.makedirs(os.path.dirname(p), exist_ok=True)
+        config.makedirs(os.path.dirname(p))
         if _last["path"] != p:
             _last["h"], _last["path"] = _tail_hash(p), p
         rec = {"t": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "a": action, **kw, "prev": _last["h"]}

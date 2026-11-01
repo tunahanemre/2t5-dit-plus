@@ -30,6 +30,8 @@ def test_plug_in_alone_makes_two_verified_copies_and_a_report(w):
     la, lc = set(tree_listing(ra)), set(tree_listing(mp))
     assert la - {"ascmhl/"} - {x for x in la if x.startswith("ascmhl/")} == {x for x in lc if not x.startswith((".Spotlight", ".fseventsd", ".Trashes", ".metadata", ".TemporaryItems")) and "/._" not in "/" + x}, (la ^ lc)
     # reports exist, on disk and on the drives
+    # the job flips to done first and the reports follow a moment later (best effort, they never change the copy's status): wait for them
+    wait_for(lambda: {r["fmt"] for r in db.q("SELECT fmt FROM report WHERE level='card'")} >= {"html", "pdf", "csv", "json"}, 60, what="card reports")
     reps = db.q("SELECT * FROM report WHERE level='card'")
     assert {r["fmt"] for r in reps} >= {"html", "pdf", "csv", "json"}
     proj = db.one("SELECT name FROM project")["name"]

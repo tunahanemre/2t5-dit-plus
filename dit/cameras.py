@@ -1,13 +1,14 @@
 """Built-in camera model catalogue.
 
-One row per camera model we shoot with or may hire. Each row says what goes on the card (slots, file systems, whether the maker lists
+One row per camera model we may shoot with. Each row says what goes on the card (slots, file systems, whether the maker lists
 HFS+), which FORMAT_RULES entry reads its card (`rule`) and where evidence for each claim comes from. Evidence words are the only
 three used anywhere in the rule table:  "official doc" (maker manual / spec page read), "sample file" (a real card or clip from that
 camera was opened), "unverified" (knowledge or third-party only; synthetic hand-made samples count as unverified).
 No real camera sample has been seen yet, so no field below may say "sample file".
 
-Owned units come from the Assets gear cache (`gear` table, grp Cameras), matched on brand/model words. A model we do not own stays in the
-list so a hired camera can be picked; a rented unit is entered per project with its serial and is NOT written to Assets.
+Ownership is not part of the setup: a project camera is a model from this list + a name + operator, lens and cards; the serial is optional
+and is read from the clips when they carry one. Units in the Assets gear cache (`gear` table, grp Cameras) are only a SHORTCUT that fills in
+the serial, matched on brand/model words. Nothing per-project is ever written to Assets.
 """
 from __future__ import annotations
 import re
@@ -54,7 +55,7 @@ def _m(id, brand, model, fam, **over):
 
 
 CATALOGUE = [
-    _m("bmd-pocket-6k-pro", "Blackmagic Design", "Pocket Cinema Camera 6K Pro", _BMD, match=r"pocket cinema camera 6k pro|bmpcc6k", owned_hint=True),
+    _m("bmd-pocket-6k-pro", "Blackmagic Design", "Pocket Cinema Camera 6K Pro", _BMD, match=r"pocket cinema camera 6k pro|bmpcc6k"),
     _m("sony-fx3", "Sony", "ILME-FX3 (FX3)", _SONY_A, match=r"\bfx3\b"),
     _m("sony-fx30", "Sony", "ILME-FX30 (FX30)", _SONY_A, match=r"\bfx30\b", ev=dict(cards=UNVERIFIED, fs=UNVERIFIED, split=UNVERIFIED), src="FX3 help guide used as sibling; FX30 guide not read"),
     _m("sony-fx6", "Sony", "ILME-FX6 (FX6)", _SONY_X, match=r"\bfx6\b", slots="CFexpress Type A + SD (unverified)"),
@@ -97,8 +98,8 @@ def by_id(mid):
     return next((c for c in CATALOGUE if c["id"] == mid), None)
 
 
-def owned_units():
-    """Assets gear-cache cameras matched to a catalogue model -> {model_id: [{'uid','code','name','serial'}]}; unmatched ones under ''."""
+def assets_units():
+    """Assets gear-cache cameras matched to a catalogue model -> {model_id: [{'uid','code','name','serial'}]}; unmatched ones under ''. A shortcut, not a list of what we own."""
     out = {}
     for g in db.q("SELECT uid,code,name,brand,model,serial FROM gear WHERE grp='Cameras' AND (status IS NULL OR status NOT IN ('REMOVED','DEAD','NOT OWNED'))"):
         text = " ".join(filter(None, [g["brand"], g["model"], g["name"]])).lower()
@@ -108,6 +109,6 @@ def owned_units():
 
 
 def listing():
-    own = owned_units()
-    rows = [{**{k: v for k, v in c.items() if k != "match"}, "owned": own.get(c["id"], []), "hired_ok": True} for c in CATALOGUE]
-    return {"models": rows, "other_owned": own.get("", []), "evidence_words": [OFFICIAL, SAMPLE, UNVERIFIED]}
+    units = assets_units()
+    rows = [{**{k: v for k, v in c.items() if k != "match"}, "units": units.get(c["id"], [])} for c in CATALOGUE]
+    return {"models": rows, "other_units": units.get("", []), "evidence_words": [OFFICIAL, SAMPLE, UNVERIFIED]}

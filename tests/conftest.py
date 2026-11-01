@@ -2,8 +2,13 @@ import os, sys, tempfile, shutil, time, json, threading, pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import Imgs, FakeTelegram, SANDBOX
-from dit import config, db, chain, notify, projects, volumes
+from dit import config, db, chain, notify, projects, volumes, role
 
+
+try:
+    import ascmhl  # noqa: F401
+except ImportError:      # without it every job ends in `attention` (no MHL) and the whole suite fails in confusing ways
+    pytest.exit("ascmhl is not installed in this Python (%s). Run the suite with the project venv: bin/test.sh" % sys.executable, returncode=2)
 
 import resource
 try:
@@ -30,11 +35,16 @@ def w():
     open(env, "w").write("DIT_TG_TOKEN=TESTTOKEN123\nDIT_TG_CHAT_ID=42\n")
     os.chmod(env, 0o600)
     config.SECRETS = env
+    config.STATE_DIR = os.path.join(root, "state")
+    role.reset_cache()
+    role.seed("primary")
     config.ensure_dirs()
     db._path = None
     db._local = threading.local()
     db.init(os.path.join(config.DATA, "dit.db"))
     db.set_setting('warn_free_gb', 0)
+    from dit import repl
+    repl.prepare_for_role("primary", 1)          # the whole suite runs WITH the change-log triggers on the primary's write path
     w.hub = chain.Hub(volumes_dir=w.imgs.vols)
     w.hub.start()
     yield w

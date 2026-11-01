@@ -73,7 +73,7 @@ def now():
 def init(path=None):
     global _path
     _path = path or config.path("dit.db")
-    os.makedirs(os.path.dirname(_path), exist_ok=True)
+    config.makedirs(os.path.dirname(_path))
     c = conn()
     c.executescript(SCHEMA)
     have = {r[1] for r in c.execute("PRAGMA table_info(camera)")}

@@ -6,13 +6,45 @@ import json, logging, mimetypes, os, re, socket, subprocess, sys, threading, tim
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from dit import config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, VERSION
+from dit import config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, VERSION
 
 PORT = int(os.environ.get("DIT_PORT", "2560"))
 UI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
 HUB = None
 IDX = None
+READY = True                      # main() sets it False until the data volume is proven and the role's parts are running
+BOOT = {"why": ""}
 log = logging.getLogger("dit.http")
+TOKEN_POST = {"/api/repl/fence", "/api/repl/stepdown"}                       # machine-to-machine, bearer token, allowed on the tailnet listener
+OWNER_POST = {"/api/repl/promote", "/api/repl/rejoin", "/api/repl/reseed"}   # the owner, on THIS machine's loopback listener only
+
+
+def _live():
+    """True only for a process that may act: a real Hub AND the primary role (a fenced machine is read-only from the moment it is fenced)."""
+    return bool(getattr(HUB, "live", True)) and role.role() == "primary"
+
+
+class ReadOnlyHub(chain.Hub):
+    """The Hub of a process that must not offload (standby, fenced, no role): same read API for the page, nothing started."""
+    live = False
+
+    class _NoWatcher:
+        @staticmethod
+        def is_alive(): return False
+
+    def __init__(self):
+        super().__init__(volumes_dir=config.VOLUMES)
+        self.watcher = self._NoWatcher()
+
+    def start(self):
+        db.init()
+
+    def stop(self):
+        pass
+
+    def active_project(self):
+        pid = (repl.REPLICATOR.active_project_id if repl.REPLICATOR else None) or db.get_setting("active_project_id")
+        return db.one("SELECT * FROM project WHERE id=? AND status='open'", (pid,)) if pid else None
 
 
 def tailnet_ip():
@@ -77,6 +109,8 @@ class Handler(BaseHTTPRequestHandler):
     def _dispatch(self, method):
         u = urllib.parse.urlparse(self.path)
         path, qs = u.path, {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+        if not READY and path != "/api/health":
+            return self._send(503, {"error": "starting: %s" % (BOOT["why"] or "please wait")}) if path.startswith("/api/") else self._static(path)
         if method == "GET" and not path.startswith("/api/"):
             return self._static(path)
         if method not in ("GET", "POST"):
@@ -85,8 +119,16 @@ class Handler(BaseHTTPRequestHandler):
             origin = self.headers.get("Origin")
             if origin and urllib.parse.urlparse(origin).netloc != self.headers.get("Host"):
                 return self._send(403, {"error": "cross-origin request refused"})
-            if self.read_only and not db.get_setting("remote_actions", False):
-                return self._send(403, {"error": "this address is read-only; act from the MacBook itself (or switch 'remote actions' on there)"})
+            live = _live() or (role.role() == "fenced" and bool(re.match(r"^/api/job/\d+/pause$", path)))      # a fenced machine may still PAUSE a running copy, nothing else
+            if path in TOKEN_POST:
+                pass
+            elif path in OWNER_POST and self.read_only:
+                return self._send(403, {"error": "this is an owner action: do it on this machine itself (its own address), not over the tailnet"})
+            else:
+                if self.read_only and not db.get_setting("remote_actions", False):
+                    return self._send(403, {"error": "this address is read-only; act from the MacBook itself (or switch 'remote actions' on there)"})
+                if not live and path not in OWNER_POST:
+                    return self._send(409, {"error": "this machine is not the primary (role: %s): it is read-only and starts no offload" % role.role()})
         for m, rx, fn in ROUTES:
             if m == method:
                 mt = rx.match(path)
@@ -96,6 +138,12 @@ class Handler(BaseHTTPRequestHandler):
                         res = fn(*mt.groups(), q=qs, body=body, h=self)
                         if isinstance(res, tuple): return self._send(*res)
                         return self._send(200, res)
+                    except repl.AuthError as e:
+                        return self._send(401, {"error": str(e)})
+                    except repl.Busy as e:
+                        return self._send(429, {"error": str(e)})
+                    except repl.Refused as e:
+                        return self._send(409, {"error": str(e)})
                     except projects.Refused as e:
                         return self._send(400, {"error": str(e)})
                     except (ValueError, KeyError) as e:
@@ -126,10 +174,12 @@ class RO(Handler):
 
 # ---------------- read routes ------------------------------------------------
 @route("GET", "/api/health")
-def _health(q, body, h): return {"ok": True, "version": VERSION, "now": db.now(), "watcher": HUB.watcher.is_alive(), "ascmhl": __import__("dit.mhl", fromlist=["x"]).available(), "volumes": len(HUB.vols), "running": list(HUB.running)}
+def _health(q, body, h):
+    if not READY: return {"ok": False, "starting": BOOT["why"] or True, "version": VERSION, "role": role.role()}
+    return {"ok": True, "version": VERSION, "role": role.role(), "live": bool(getattr(HUB, "live", True)), "epoch": role.get().get("epoch"), "now": db.now(), "watcher": HUB.watcher.is_alive(), "ascmhl": __import__("dit.mhl", fromlist=["x"]).available(), "volumes": len(HUB.vols), "running": list(HUB.running)}
 
 @route("GET", "/api/state")
-def _state(q, body, h): return {**api.state(HUB), "read_only": bool(h.read_only and not db.get_setting("remote_actions", False))}
+def _state(q, body, h): return {**api.state(HUB), "read_only": bool((h.read_only and not db.get_setting("remote_actions", False)) or not _live()), "role": role.role()}
 
 @route("GET", "/api/projects")
 def _projects(q, body, h): return {"projects": db.q("SELECT * FROM project ORDER BY name DESC"), "active": db.get_setting("active_project_id")}
@@ -219,7 +269,7 @@ def _dayclose(q, body, h):
 @route("POST", "/api/camera")
 def _cam(q, body, h):
     return {"id": projects.add_camera(int(body["project_id"]), body["label"], body.get("brand", ""), body.get("model", ""), body.get("body_serial", ""), body.get("gear_uid"), body.get("operator", ""),
-                                        body.get("formats", ""), body.get("colour", ""), body.get("body_match_ok", False), body.get("lenses", []), body.get("model_id") or None, bool(body.get("rented")))}
+                                        body.get("formats", ""), body.get("colour", ""), body.get("body_match_ok", False), body.get("lenses", []), body.get("model_id") or None)}
 
 @route("POST", "/api/card")
 def _card(q, body, h):
@@ -291,6 +341,97 @@ def _set(q, body, h):
 def _ad(aid, q, body, h): db.run("UPDATE alert SET active=0 WHERE id=?", (int(aid),)); return {"ok": True}
 
 
+# ---------------- replication (MacBook primary -> Mac mini standby) ----------------------------------------------
+# Token-checked, read-only on the primary, isolated from the offload path (dit/repl.py). The standby asks; the primary never calls out
+# except from its own threads (peer watch, fence notifier).
+def _tok(h): repl.check_token(h.headers)
+
+def _need_primary():
+    if role.role() != "primary": raise repl.Refused("this machine is %s, not the primary: nothing to replicate from here" % role.role())
+
+@route("GET", "/api/repl/status")
+def _rstatus(q, body, h): _tok(h); repl.note_pull(h.headers); return repl.status(HUB)
+
+@route("GET", "/api/repl/changes")
+def _rchanges(q, body, h):
+    _tok(h); _need_primary(); after = int(q.get("after", 0)); repl.note_pull(h.headers, after)
+    return repl.changes(after, max(1, min(int(q.get("limit", repl.BATCH)), repl.BATCH)))
+
+@route("GET", "/api/repl/file")
+def _rfile(q, body, h):
+    _tok(h); _need_primary()
+    try: b, sha = repl.file_bytes(q.get("rel", ""))
+    except FileNotFoundError: return 404, {"error": "no such file"}
+    except ValueError as e: return 400, {"error": str(e)}
+    return 200, b, "application/octet-stream", [("X-Sha256", sha)]
+
+@route("GET", "/api/repl/index/manifest")
+def _rixm(q, body, h): _tok(h); _need_primary(); return repl.index_manifest()
+
+@route("GET", "/api/repl/index/drive")
+def _rixd(q, body, h): _tok(h); _need_primary(); return repl.index_page(q["key"], int(q.get("offset", 0)), min(int(q.get("limit", 20000)), 50000), q.get("sig"))
+
+@route("GET", "/api/repl/audit")
+def _raud(q, body, h):
+    _tok(h); _need_primary(); b, total = repl.audit_chunk(int(q.get("offset", 0)))
+    return 200, b, "application/octet-stream", [("X-Total", str(total))]
+
+@route("GET", "/api/repl/link")
+def _rlink(q, body, h): return repl.link_info(HUB)
+
+@route("GET", "/api/repl/promote-plan")
+def _rplan(q, body, h): return repl.promote_plan()
+
+@route("POST", "/api/repl/fence")
+def _rfence(q, body, h):
+    _tok(h)
+    r = role.fence(int(body["epoch"]), body.get("node"), body.get("url") or config.PEER, body.get("reason") or "peer")
+    return {"ok": True, "role": r["role"], "epoch": r.get("epoch")}
+
+@route("POST", "/api/repl/stepdown")
+def _rstep(q, body, h):
+    _tok(h)
+    return repl.stepdown(int(body["epoch"]), body.get("node"), body.get("url") or config.PEER, HUB)
+
+def restart_process():
+    """Re-exec this process (same PID, so launchd sees nothing): the role's normal boot path then runs from scratch."""
+    def go():
+        time.sleep(0.6)
+        os.execv(sys.executable, [sys.executable] + sys.argv)
+    threading.Thread(target=go, daemon=True, name="dit-restart").start()
+
+def _confirm(body, word):
+    if body.get("confirm") != word: raise repl.Refused("send confirm=%s" % word)
+
+@route("POST", "/api/repl/promote")
+def _rpromote(q, body, h):
+    _confirm(body, "PROMOTE")
+    return repl.promote(bool(body.get("attest_lost")), bool(body.get("take_over")), restart=restart_process)
+
+@route("POST", "/api/repl/rejoin")
+def _rrejoin(q, body, h):
+    _confirm(body, "REJOIN")
+    r = role.get()
+    if r["role"] != "fenced": raise repl.Refused("only a fenced machine can re-join as a standby (this one is %s)" % r["role"])
+    if getattr(HUB, "running", None): raise repl.Refused("a copy is still running here; wait for it to finish")
+    peer = (r.get("fenced_by") or {}).get("url") or r.get("peer") or config.PEER
+    if not peer: raise repl.Refused("no address for the new primary is known: set DIT_PEER")
+    names = repl.archive_database("superseded-epoch%s" % r.get("epoch"))
+    role.become_standby(peer, "owner re-join after fencing; old database archived (renamed, kept): %s" % ", ".join(os.path.basename(n) for n in names))
+    role.update(epoch=(r.get("fenced_by") or {}).get("epoch", r.get("epoch")))
+    restart_process()
+    return {"ok": True, "archived": names, "restarting": True}
+
+@route("POST", "/api/repl/reseed")
+def _rreseed(q, body, h):
+    _confirm(body, "RESEED")
+    if role.role() != "standby": raise repl.Refused("only a standby can be re-seeded")
+    if repl.REPLICATOR: repl.REPLICATOR.stop.set()
+    names = repl.archive_database("reseeded")
+    restart_process()
+    return {"ok": True, "archived": names, "restarting": True}
+
+
 def serve(host, port, handler):
     srv = ThreadingHTTPServer((host, port), handler)
     srv.daemon_threads = True
@@ -299,28 +440,8 @@ def serve(host, port, handler):
     return srv
 
 
-def main():
-    global HUB, IDX
-    from logging.handlers import RotatingFileHandler
-    config.ensure_dirs()
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s",
-                        handlers=[RotatingFileHandler(config.path("logs", "server.log"), maxBytes=5_000_000, backupCount=3), logging.StreamHandler()])
-    HUB = chain.Hub()
-    HUB.start()
-    IDX = diskindex.DiskIndex()
-    HUB.indexer = IDX
-    orig = HUB._attach
-    def attach_and_index(mount):
-        orig(mount)
-        v = HUB.vols.get(mount)
-        if v and v.get("kind") in ("card", "drive"):
-            key = IDX.see(v, v["kind"])
-            busy = lambda m: any(db.one("SELECT 1 FROM job_dest WHERE job_id=? AND root=?", (jid, m)) for jid in HUB.running)
-            threading.Timer(15.0, lambda: IDX.reindex(key, busy)).start()
-    HUB._attach = attach_and_index
-    orig_d = HUB._detach
-    HUB._detach = lambda m: (IDX.gone(m), orig_d(m))
-    serve("127.0.0.1", PORT, Handler)
+def tailnet_loop():
+    """Bind the tailnet address (read-only listener) whenever it exists. Never 0.0.0.0, never Funnel, no Tailscale configuration touched."""
     bound = None
     while True:
         ip = tailnet_ip()
@@ -330,6 +451,73 @@ def main():
             except OSError as e:
                 log.warning("tailnet bind %s failed: %s", ip, e)
         time.sleep(30)
+
+
+def boot():
+    """Everything that needs the data volume and the role. Runs after the listeners are up; READY flips when it is done."""
+    global HUB, IDX, READY
+    from logging.handlers import RotatingFileHandler
+    while True:                                           # a guarded data volume that is not mounted: wait, never create anything
+        try:
+            config.ensure_dirs(); break
+        except OSError as e:
+            BOOT["why"] = str(e); log.warning("waiting for the data volume: %s", e); time.sleep(10)
+    logging.getLogger().addHandler(RotatingFileHandler(config.path("logs", "server.log"), maxBytes=5_000_000, backupCount=3))
+    if role.role() == "primary" and (role.get().get("peer") or config.PEER) and role.token():
+        repl.PeerWatch().once(timeout=2.0)                # ONE bounded look at the other machine BEFORE the copier starts: a returning old primary must not offload first
+    mode = role.role()
+    r = role.get()
+    db.init()
+    repl.prepare_for_role(mode, r.get("epoch", 0))        # BEFORE anything else writes: primary gets the change-log triggers, everyone else none
+    if mode == "primary":
+        if repl.meta_get("promoted_boot_epoch") != str(r["epoch"]) and r.get("promoted_from_seq") is not None and r.get("promoted_at"):
+            repl.on_promoted_boot(); repl.meta_set("promoted_boot_epoch", r["epoch"])
+        HUB = chain.Hub()
+        HUB.start()
+        IDX = diskindex.DiskIndex()
+        HUB.indexer = IDX
+        orig = HUB._attach
+        def attach_and_index(mount):
+            orig(mount)
+            v = HUB.vols.get(mount)
+            if v and v.get("kind") in ("card", "drive"):
+                key = IDX.see(v, v["kind"])
+                busy = lambda m: any(db.one("SELECT 1 FROM job_dest WHERE job_id=? AND root=?", (jid, m)) for jid in HUB.running)
+                threading.Timer(15.0, lambda: IDX.reindex(key, busy)).start()
+        HUB._attach = attach_and_index
+        orig_d = HUB._detach
+        HUB._detach = lambda m: (IDX.gone(m), orig_d(m))
+        repl.PeerWatch().start()
+        if r.get("fence_pending"):
+            repl.FenceNotifier().start()
+    else:
+        HUB = ReadOnlyHub()
+        HUB.start()
+        IDX = diskindex.DiskIndex()
+        if mode == "standby":
+            repl.init_standby_schema()
+            if config.PEER and role.token():
+                repl.REPLICATOR = repl.Replicator(r.get("peer") or config.PEER)
+                repl.REPLICATOR.start()
+            else:
+                BOOT["why"] = "standby without a peer address or token: nothing will replicate"
+    READY = True
+    log.info("ready: role=%s epoch=%s data=%s", mode, r.get("epoch"), config.DATA)
+
+
+def main():
+    global READY
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", handlers=[logging.StreamHandler()])
+    if role.role() == "unconfigured" and os.environ.get("DIT_ROLE") in ("primary", "standby"):
+        role.seed(os.environ["DIT_ROLE"], config.PEER)    # first start only; the role FILE wins from then on
+    READY = False
+    BOOT["why"] = "starting"
+    serve("127.0.0.1", PORT, Handler)
+    if os.environ.get("DIT_BIND_TAILNET", "1") != "0":
+        threading.Thread(target=tailnet_loop, daemon=True, name="tailnet").start()
+    boot()
+    while True:
+        time.sleep(3600)
 
 
 if __name__ == "__main__":

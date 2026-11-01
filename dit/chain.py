@@ -10,7 +10,7 @@ Only an inactive project or no connected assigned drive holds a job back; it the
 """
 from __future__ import annotations
 import json, logging, os, re, subprocess, threading, time
-from . import config, db, guard, volumes, engine, ident, notify, audit, mhl, clipmeta, meta, gear
+from . import config, db, guard, volumes, engine, ident, notify, audit, mhl, clipmeta, meta, gear, role as rolemod
 
 log = logging.getLogger("dit.chain")
 TERMINAL = ("done",)
@@ -69,6 +69,8 @@ class Hub:
 
     # ---- lifecycle -------------------------------------------------------
     def start(self):
+        if not rolemod.may_offload():
+            raise RuntimeError("this machine's role is %r, not primary: it never starts the copier (see dit/role.py)" % rolemod.role())
         db.init()
         config.ensure_dirs()
         for j in db.q("SELECT id FROM job WHERE state='running'"):
@@ -315,6 +317,10 @@ class Hub:
             if not ok:
                 notify.alert("ro_failed", "Could not make %s read-only (%s). The copy still opens it read-only; macOS may add hidden index files to the card." % (v["name"], note),
                              card_key=v["name"], level="info", dedupe="rofail:%s" % v["name"], telegram=False)
+        if not rolemod.may_offload():                  # fenced / not primary: the card is protected (read-only) but no copy starts here
+            notify.alert("not_primary", "%s was plugged in, but this machine is not the primary (role: %s). Nothing was copied. Plug it into the primary." % (v["name"], rolemod.role()),
+                         card_key=v["name"], level="bad", dedupe="notprimary:%s" % (v.get("volume_uuid") or v["name"]))
+            return
         old = self.find_job_for(v)
         if old:
             db.run("UPDATE job SET source_path=? WHERE id=?", (v["mount"], old["id"]))
@@ -392,6 +398,8 @@ class Hub:
 
     # ---- scheduling ------------------------------------------------------
     def schedule(self, job_id):
+        if not rolemod.may_offload():
+            return                                  # a fenced machine lets a running copy finish but starts no new one
         with self.lock:
             if job_id in self.running:
                 return
@@ -628,6 +636,11 @@ class Hub:
             return
         serials = {r["technical"].get("body_serial") for r in recs if r["technical"].get("body_serial")}
         models = {r["technical"].get("camera") for r in recs if r["technical"].get("camera")}
+        if not cam.get("body_serial") and len(serials) == 1 and job.get("identity") == "resolved":      # serial is optional: learn it from the clips
+            learnt = next(iter(serials))
+            db.run("UPDATE camera SET body_serial=? WHERE id=? AND body_serial IS NULL", (learnt, cam["id"]))
+            audit.log("camera_serial_from_clips", camera=cam["label"], serial=learnt, job=job_id)
+            cam = dict(cam, body_serial=learnt)
         bad = []
         if cam.get("body_serial") and serials and any(ident.norm(s) != ident.norm(cam["body_serial"]) for s in serials):
             bad.append("clips carry serial %s but %s is %s" % (", ".join(sorted(serials)), cam["label"], cam["body_serial"]))

@@ -37,7 +37,7 @@ def add_day(pid, date=None, label=""):
     return did
 
 
-def add_camera(pid, label, brand="", model="", body_serial="", gear_uid=None, operator="", formats="", colour="", body_match_ok=False, lenses=(), model_id=None, rented=False):
+def add_camera(pid, label, brand="", model="", body_serial="", gear_uid=None, operator="", formats="", colour="", body_match_ok=False, lenses=(), model_id=None):
     label = (label or "").strip()
     if not label: raise Refused("a camera needs a name such as Cam A")
     if db.one("SELECT 1 FROM camera WHERE project_id=? AND label=?", (pid, label)): raise Refused("that camera name is taken in this project")
@@ -46,13 +46,14 @@ def add_camera(pid, label, brand="", model="", body_serial="", gear_uid=None, op
     if model_id and not cm: raise Refused("unknown camera model " + str(model_id))
     if cm:                                                   # picked from the built-in catalogue: fill what was left blank
         brand, model, formats = brand or cm["brand"], model or cm["model"], formats or cm["formats"]
-    if rented and gear_uid: raise Refused("a rented camera is not an Assets item: leave the inventory pick empty and enter its serial")
-    if rented and not (body_serial or "").strip(): raise Refused("a rented camera needs its body serial, it is the only way to tell it from ours")
-    cid = db.run("INSERT INTO camera(project_id,label,brand,model,body_serial,body_match_ok,gear_uid,operator,formats,colour,model_id,rented) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-                 (pid, label, brand, model, body_serial or None, int(bool(body_match_ok)), gear_uid, operator, formats, colour, model_id or None, int(bool(rented))))
+    if gear_uid and not (body_serial or "").strip():             # an Assets unit is a shortcut: it fills in the serial when Assets has one
+        g = db.one("SELECT serial FROM gear WHERE uid=?", (gear_uid,))
+        body_serial = (g or {}).get("serial") or ""
+    cid = db.run("INSERT INTO camera(project_id,label,brand,model,body_serial,body_match_ok,gear_uid,operator,formats,colour,model_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                 (pid, label, brand, model, (body_serial or "").strip() or None, int(bool(body_match_ok)), gear_uid, operator, formats, colour, model_id or None))
     for l in lenses:
         db.run("INSERT OR IGNORE INTO camera_lens(camera_id,gear_uid) VALUES(?,?)", (cid, l))
-    audit.log("camera_added", project_id=pid, label=label, model_id=model_id, rented=bool(rented))
+    audit.log("camera_added", project_id=pid, label=label, model_id=model_id)
     return cid
 
 

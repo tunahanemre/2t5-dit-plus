@@ -3,7 +3,7 @@ plus ALE and the Resolve handover folder. A report, once issued, is fixed: a cor
 revision file is never overwritten. Reports also go to _REPORTS/ on every complete copy drive."""
 from __future__ import annotations
 import base64, csv, hashlib, html, io, json, os, time
-from . import config, db, guard, ident, audit, VERSION
+from . import config, db, guard, ident, audit, takes, VERSION
 
 ACCENT = "#2a56d4"
 
@@ -48,15 +48,35 @@ def card_doc(job_id):
     if j["identity"] == "unresolved": flags.append("Identity not resolved: " + (j.get("identity_reason") or ""))
     if j["source_verified"] == 0: flags.append("Source re-read differed from the copy hash.")
     clip_rows, nf = [], 0
+    info = {}
     for c in clips:
         m = json.loads(c["meta_json"]) if c.get("meta_json") else {}
-        t = m.get("technical") or {}
+        info[c["rel"]] = (c, m, m.get("technical") or {})
+    # split and chaptered files are ONE take (docs/TAKES.md); every file keeps its own hash and copy status under it
+    tks = takes.group([{"rel": r, "size": i[0]["size"], "tech": i[2]} for r, i in info.items()])
+    def _row(c, m, t):
+        return {"name": c["rel"], "size": c["size"], "duration": _dur(t.get("duration")), "tc_in": t.get("timecode") or "", "tc_out": t.get("tc_out") or "",
+                "fps": ("%s%s" % (t.get("fps"), " (NOT 25)" if t.get("fps_flag") else "")) if t.get("fps") else "", "codec": t.get("codec") or "",
+                "res": ("%sx%s" % (t.get("width"), t.get("height"))) if t.get("width") else "", "camera": t.get("camera") or "", "lens": m.get("lens") or "",
+                "checksum": c["src_hash"] or "", "note": t.get("note") or "", "thumb": c.get("thumb"),
+                **{"v_" + r: ver.get((c["rel"], r), "-") for r in roles}}
+    for tk in tks:
+        mem = tk["members"]
+        c, m, t = info[mem[0]]
+        row = _row(c, m, t)
         if t.get("fps_flag"): nf += 1
-        clip_rows.append({"name": c["rel"], "size": c["size"], "duration": _dur(t.get("duration")), "tc_in": t.get("timecode") or "", "tc_out": t.get("tc_out") or "",
-                          "fps": ("%s%s" % (t.get("fps"), " (NOT 25)" if t.get("fps_flag") else "")) if t.get("fps") else "", "codec": t.get("codec") or "",
-                          "res": ("%sx%s" % (t.get("width"), t.get("height"))) if t.get("width") else "", "camera": t.get("camera") or "", "lens": m.get("lens") or "",
-                          "checksum": c["src_hash"] or "", "note": t.get("note") or "", "thumb": c.get("thumb"),
-                          **{"v_" + r: ver.get((c["rel"], r), "-") for r in roles}})
+        if len(mem) > 1 or tk["sidecars"]:
+            allr = mem + tk["sidecars"]
+            durs = [info[r][2].get("duration") for r in mem if info[r][2].get("duration")]
+            row.update(name=takes.title(tk), size=sum(info[r][0]["size"] or 0 for r in allr), duration=_dur(sum(float(d) for d in durs)) if durs else row["duration"],
+                       tc_out=info[mem[-1]][2].get("tc_out") or row["tc_out"], checksum=info[mem[0]][0]["src_hash"] or "",
+                       note="one take, %d files: %s; %s%s" % (len(allr), ", ".join(os.path.basename(r) for r in allr), tk["basis"], ("; " + tk["note"]) if tk["note"] else ""))
+            for r in roles:
+                st = {ver.get((x, r), "-") for x in allr}
+                row["v_" + r] = "verified" if st == {"verified"} else "; ".join(sorted(st))
+            row["files_list"] = ["%s %s %s" % (os.path.basename(x), info[x][0]["size"], info[x][0]["src_hash"] or "") for x in allr]
+        clip_rows.append(row)
+    n_files = len(info)
     if nf: flags.append("%d clip(s) are not %s fps." % (nf, config.DEFAULTS["fps_standard"]))
     errs = [e["text"] for e in db.q("SELECT text FROM event WHERE job_id=? AND kind IN ('dest_lost','quarantined','retry') ORDER BY id", (job_id,))]
     sec = []
@@ -67,7 +87,7 @@ def card_doc(job_id):
         ("Card brand / model", ((card or {}).get("brand") or "") + " " + ((card or {}).get("model") or "")), ("Card asset", (gcard or {}).get("code") or ""),
         ("Card serial", (card or {}).get("serial") or j.get("source_serial") or ""), ("Volume UUID", j.get("source_uuid") or ""), ("Volume name", j.get("source_name") or ""),
         ("Capacity", _fmt_b((card or {}).get("capacity"))), ("Roll", j.get("roll") or "")]})
-    sec.append({"h": "Offload", "kv": [("Started", j.get("started") or ""), ("Finished", j.get("finished") or ""), ("Files", j["total_files"]), ("Total size", _fmt_b(j["total_bytes"])),
+    sec.append({"h": "Offload", "kv": [("Started", j.get("started") or ""), ("Finished", j.get("finished") or ""), ("Files", j["total_files"]), ("Takes", ("%d (%d files: split, chaptered and paired files grouped)" % (len(tks), n_files)) if len(tks) != n_files else str(len(tks))), ("Total size", _fmt_b(j["total_bytes"])),
                                        ("Checksum", j["algo"].upper()), ("Source verification", {1: "passed: the card re-read matches", 0: "FAILED: card re-read differs", None: "not performed"}[j["source_verified"]]),
                                        ("Status", status)]})
     sec.append({"h": "Destinations", "table": {"cols": ["Copy", "Drive", "Path", "Verified files", "State", "MHL", "Official ascmhl check"],
@@ -226,9 +246,10 @@ def render_csv(doc):
     b = io.StringIO(); w = csv.writer(b)
     for s in doc["sections"]:
         if s.get("clips") is not None:
-            w.writerow(_clip_cols(s["roles"])[1:])
+            w.writerow(_clip_cols(s["roles"])[1:] + ["Files in this take (name size hash)"])
             for c in s["clips"]:
-                w.writerow([c["name"], c["size"], c["duration"], c["tc_in"], c["tc_out"], c["fps"], c["codec"], c["res"], c["camera"], c["lens"], c["checksum"]] + [c.get("v_" + r, "") for r in s["roles"]])
+                w.writerow([c["name"], c["size"], c["duration"], c["tc_in"], c["tc_out"], c["fps"], c["codec"], c["res"], c["camera"], c["lens"], c["checksum"]] + [c.get("v_" + r, "") for r in s["roles"]]
+                           + [" | ".join(c.get("files_list") or [])])
         elif s.get("table"):
             w.writerow([s["h"]]); w.writerow(s["table"]["cols"])
             for r in s["table"]["rows"]: w.writerow(r)
