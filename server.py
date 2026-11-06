@@ -6,7 +6,7 @@ import json, logging, mimetypes, os, re, socket, subprocess, sys, threading, tim
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from dit import config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, VERSION
+from dit import config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, VERSION
 
 PORT = int(os.environ.get("DIT_PORT", "2560"))
 UI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
@@ -15,13 +15,13 @@ IDX = None
 READY = True                      # main() sets it False until the data volume is proven and the role's parts are running
 BOOT = {"why": ""}
 log = logging.getLogger("dit.http")
-TOKEN_POST = {"/api/repl/fence", "/api/repl/stepdown"}                       # machine-to-machine, bearer token, allowed on the tailnet listener
-OWNER_POST = {"/api/repl/promote", "/api/repl/rejoin", "/api/repl/reseed"}   # the owner, on THIS machine's loopback listener only
+TOKEN_POST = {"/api/repl/fence", "/api/repl/stepdown", "/api/node/accept"}                       # machine-to-machine, bearer token, allowed on the tailnet listener
+OWNER_POST = {"/api/repl/promote", "/api/repl/rejoin", "/api/repl/reseed", "/api/node/choose"}   # the owner, on THIS machine's loopback listener only
 
 
 def _live():
     """True only for a process that may act: a real Hub AND the primary role (a fenced machine is read-only from the moment it is fenced)."""
-    return bool(getattr(HUB, "live", True)) and role.role() == "primary"
+    return bool(getattr(HUB, "live", True)) and role.may_offload()
 
 
 class ReadOnlyHub(chain.Hub):
@@ -182,7 +182,10 @@ def _health(q, body, h):
 def _state(q, body, h): return {**api.state(HUB), "read_only": bool((h.read_only and not db.get_setting("remote_actions", False)) or not _live()), "role": role.role()}
 
 @route("GET", "/api/projects")
-def _projects(q, body, h): return {"projects": db.q("SELECT * FROM project ORDER BY name DESC"), "active": db.get_setting("active_project_id")}
+def _projects(q, body, h):
+    if node.configured():
+        return {"projects": db.q("SELECT * FROM project WHERE %s AND id NOT IN (SELECT alias_id FROM alias WHERE tbl='project') ORDER BY name DESC" % dual.LIVE), "active": db.get_setting("active_project_id")}
+    return {"projects": db.q("SELECT * FROM project ORDER BY name DESC"), "active": db.get_setting("active_project_id")}
 
 @route("GET", "/api/project/(\\d+)")
 def _project(pid, q, body, h): return api.project_detail(int(pid))
@@ -205,6 +208,8 @@ def _thumb(jid, rel, q, body, h):
 
 @route("GET", "/api/reports")
 def _reports(q, body, h):
+    if node.configured():
+        return {"reports": db.q("SELECT id,level,ref,rev,fmt,sha256,created,project_id,rslot FROM report WHERE %s ORDER BY created DESC, id DESC LIMIT 300" % dual.LIVE)}
     return {"reports": db.q("SELECT id,level,ref,rev,fmt,sha256,created,project_id FROM report ORDER BY id DESC LIMIT 300")}
 
 @route("GET", "/api/report/(\\d+)")
@@ -376,6 +381,69 @@ def _raud(q, body, h):
     _tok(h); _need_primary(); b, total = repl.audit_chunk(int(q.get("offset", 0)))
     return 200, b, "application/octet-stream", [("X-Total", str(total))]
 
+# ---------------- dual-active node API (dit/dual.py): token-checked, read-only except accept / choose / delete ----------------
+def _need_node():
+    if role.role() != "node": raise repl.Refused("this machine is not a dual-active node")
+
+@route("GET", "/api/node/status")
+def _nstatus(q, body, h):
+    _tok(h); _need_node(); st = dual.status()
+    st["you"] = dual.note_peer(h.headers.get("X-DIT-Slot"), h.headers.get("X-DIT-Uuid"), h.headers.get("X-DIT-Name"))
+    return st
+
+@route("GET", "/api/node/changes")
+def _nchanges(q, body, h):
+    _tok(h); _need_node()
+    return dual.changes(int(q.get("cls", 0)), int(q.get("after", 0)), max(1, min(int(q.get("limit", dual.BATCH)), dual.BATCH)))
+
+@route("GET", "/api/node/recovery")
+def _nrecovery(q, body, h):
+    _tok(h); _need_node()
+    return dual.recovery_rows(q["tbl"], int(q.get("after", 0)), int(q["slot"]))
+
+@route("GET", "/api/node/filemeta")
+def _nfilemeta(q, body, h):
+    _tok(h); _need_node()
+    try: return dual.file_meta(q.get("rel", ""))
+    except FileNotFoundError: return 404, {"error": "no such file"}
+    except ValueError as e: return 400, {"error": str(e)}
+
+@route("GET", "/api/node/file")
+def _nfile(q, body, h):
+    _tok(h); _need_node()
+    try: b, total = dual.file_range(q.get("rel", ""), int(q.get("off", 0)), int(q.get("len", dual.CHUNK)))
+    except FileNotFoundError: return 404, {"error": "no such file"}
+    except ValueError as e: return 400, {"error": str(e)}
+    return 200, b, "application/octet-stream", [("X-Total", str(total))]
+
+@route("GET", "/api/node/audit")
+def _naudit(q, body, h):
+    _tok(h); _need_node(); b, total = dual.audit_chunk(int(q.get("offset", 0)), q.get("of"))
+    return 200, b, "application/octet-stream", [("X-Total", str(total))]
+
+@route("POST", "/api/node/accept")
+def _naccept(q, body, h):
+    _tok(h); _need_node(); dual.accept_peer(h.headers.get("X-DIT-Slot"), h.headers.get("X-DIT-Uuid")); return {"ok": True}
+
+@route("POST", "/api/node/choose")
+def _nchoose(q, body, h):
+    _need_node(); return {"ok": True, "node": dual.choose(bool(body.get("restore")))}
+
+@route("GET", "/api/node/link")
+def _nlink(q, body, h): return dual.link_info(HUB)
+
+@route("POST", "/api/project/(\\d+)/delete")
+def _pdel(pid, q, body, h): dual.delete_project(int(pid)); return {"ok": True, "undo": "/api/project/%s/restore" % pid}
+
+@route("POST", "/api/project/(\\d+)/restore")
+def _prest(pid, q, body, h): dual.restore_project(int(pid)); return {"ok": True}
+
+@route("POST", "/api/report/(\\d+)/delete")
+def _rdel(rid, q, body, h): dual.delete_report(int(rid)); return {"ok": True, "undo": "/api/report/%s/restore" % rid}
+
+@route("POST", "/api/report/(\\d+)/restore")
+def _rrest(rid, q, body, h): dual.restore_report(int(rid)); return {"ok": True}
+
 @route("GET", "/api/repl/link")
 def _rlink(q, body, h): return repl.link_info(HUB)
 
@@ -467,10 +535,15 @@ def boot():
         repl.PeerWatch().once(timeout=2.0)                # ONE bounded look at the other machine BEFORE the copier starts: a returning old primary must not offload first
     mode = role.role()
     r = role.get()
+    if mode == "node" and not node.configured():
+        node.seed(int(os.environ.get("DIT_SLOT", "0")), name=os.environ.get("DIT_NODE_NAME"), peer=config.PEER, recovering=os.environ.get("DIT_NODE_RECOVERING", "1") != "0")
     db.init()
-    repl.prepare_for_role(mode, r.get("epoch", 0))        # BEFORE anything else writes: primary gets the change-log triggers, everyone else none
-    if mode == "primary":
-        if repl.meta_get("promoted_boot_epoch") != str(r["epoch"]) and r.get("promoted_from_seq") is not None and r.get("promoted_at"):
+    if mode == "node":
+        dual.migrate(backup_dir=config.path("backups"))        # idempotent; VACUUM INTO copy first when the database already has data
+    else:
+        repl.prepare_for_role(mode, r.get("epoch", 0))        # BEFORE anything else writes: primary gets the change-log triggers, everyone else none
+    if mode in ("primary", "node"):
+        if mode == "primary" and repl.meta_get("promoted_boot_epoch") != str(r["epoch"]) and r.get("promoted_from_seq") is not None and r.get("promoted_at"):
             repl.on_promoted_boot(); repl.meta_set("promoted_boot_epoch", r["epoch"])
         HUB = chain.Hub()
         HUB.start()
@@ -487,9 +560,14 @@ def boot():
         HUB._attach = attach_and_index
         orig_d = HUB._detach
         HUB._detach = lambda m: (IDX.gone(m), orig_d(m))
-        repl.PeerWatch().start()
-        if r.get("fence_pending"):
-            repl.FenceNotifier().start()
+        if mode == "node":
+            peers = [x.strip() for x in (os.environ.get("DIT_PEERS") or config.PEER or "").split(",") if x.strip()]
+            dual.SYNC = dual.NodeSync(peers)
+            dual.SYNC.start()
+        else:
+            repl.PeerWatch().start()
+            if r.get("fence_pending"):
+                repl.FenceNotifier().start()
     else:
         HUB = ReadOnlyHub()
         HUB.start()
@@ -508,7 +586,7 @@ def boot():
 def main():
     global READY
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", handlers=[logging.StreamHandler()])
-    if role.role() == "unconfigured" and os.environ.get("DIT_ROLE") in ("primary", "standby"):
+    if role.role() == "unconfigured" and os.environ.get("DIT_ROLE") in ("primary", "standby", "node"):
         role.seed(os.environ["DIT_ROLE"], config.PEER)    # first start only; the role FILE wins from then on
     READY = False
     BOOT["why"] = "starting"

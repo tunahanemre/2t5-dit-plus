@@ -95,6 +95,10 @@ def classify(v):
         return "system", "unreadable"
     if v["internal"] and not v.get("disk_image"):
         return "system", "internal disk"
+    if v.get("name") in config.SYSTEM_VOLUMES:       # STUDIO-SYS-02/03/04: never a card, and the top level is not scanned; a destination only after an explicit Prepare
+        if guard.sentinel_of(m):
+            return "drive", "system volume with a drive sentinel (written only under its dedicated folder)"
+        return "unclassified", "system volume: never a card; Prepare it as a destination to use it"
     if guard.sentinel_of(m):
         return "drive", "has a drive sentinel"
     fam = camera_family(m)

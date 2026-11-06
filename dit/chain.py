@@ -139,6 +139,8 @@ class Hub:
         n = (db.one("SELECT COALESCE(MAX(n),0) m FROM shoot_day WHERE project_id=?", (project["id"],))["m"]) + 1
         did = db.run("INSERT INTO shoot_day(project_id,n,date,label) VALUES(?,?,?,?)", (project["id"], n, today, "opened automatically by the first card"))
         audit.log("day_open", project=project["name"], n=n)
+        from . import dual
+        dual.renumber_days(project["id"])
         return db.one("SELECT * FROM shoot_day WHERE id=?", (did,))
 
     def card_key(self, job):
@@ -190,6 +192,11 @@ class Hub:
     def prepare_drive(self, mount):
         """Write the drive sentinel once, on the user's click, then classify the volume again."""
         import uuid
+        nm = os.path.basename(mount.rstrip("/"))
+        if nm in config.EXCLUDED_VOLUMES:
+            raise ValueError("%s is excluded: it is never a card and never a target" % nm)
+        if nm == config.DRIVE_COPY_VOLUME and not db.get_setting("drive_copy_enabled", False):
+            raise ValueError("Drive copy (%s) opens after Show: it is locked until the setting 'drive_copy_enabled' is switched on" % nm)
         tok = "2T5-DRIVE-" + uuid.uuid4().hex[:12]
         volumes.prepare_drive(mount, tok)
         audit.log("drive_prepared", mount=mount, token=tok)
@@ -199,6 +206,8 @@ class Hub:
     def mark_card(self, mount):
         """The user says an unclassified volume is a card."""
         v = self.vols.get(mount)
+        if v and (v.get("name") in config.SYSTEM_VOLUMES or v.get("name") in config.EXCLUDED_VOLUMES or guard.sentinel_of(mount)):
+            raise ValueError("%s is a system or drive volume: it can never be a card" % v.get("name"))
         if v:
             v["kind"] = "card"; v["family"] = "marked by you"
             audit.log("marked_card", mount=mount)
@@ -210,6 +219,10 @@ class Hub:
     # ---- mount events ----------------------------------------------------
     def _attach(self, mount):
         if self.ignore.get(mount, 0) > time.time():
+            return
+        if os.path.basename(mount.rstrip("/")) in config.EXCLUDED_VOLUMES:
+            with self.lock:                                   # STUDIO-SYS-01 is excluded ALWAYS: not probed, not classified, never read or written
+                self.vols[mount] = {"name": os.path.basename(mount), "mount": mount, "kind": "system", "why": "excluded volume (never a card, never a target)", "seen": db.now()}
             return
         v = volumes.probe(mount)
         if not v:
@@ -389,6 +402,12 @@ class Hub:
             roll = "CARD"
         return base + "/" + roll
 
+    def dest_prefix(self, v):
+        """STUDIO-SYS-02/03/04 are written only under ONE dedicated folder (setting system_volume_folder), never at the volume root (mount guard first)."""
+        if v.get("name") in config.SYSTEM_VOLUMES:
+            return (db.get_setting("system_volume_folder", "_DIT-OFFLOADS") or "_DIT-OFFLOADS").strip("/") + "/"
+        return ""
+
     def unique_rel_dir(self, job, root, want, own_rel):
         """A name clash never replaces anything: if <root>/<want> exists and is not this job's own, use -2, -3 ..."""
         cand, k = want, 1
@@ -476,7 +495,7 @@ class Hub:
                             continue
                         row = drow
                     cur = existing.get(role, {}).get("rel_dir")
-                    rel = cur or self.unique_rel_dir(job, v["mount"], rel_first, None)
+                    rel = cur or self.unique_rel_dir(job, v["mount"], self.dest_prefix(v) + rel_first, None)
                     dests[role] = {"root": v["mount"], "rel_dir": rel, "drive_id": row["id"], "skip": done}
                     db.run("INSERT INTO job_dest(job_id,role,drive_id,root,state,rel_dir) VALUES(?,?,?,?,?,?) ON CONFLICT(job_id,role) DO UPDATE SET "
                            "drive_id=excluded.drive_id, root=excluded.root, rel_dir=excluded.rel_dir, state=CASE WHEN job_dest.state='complete' THEN 'complete' ELSE 'pending' END, reason=NULL",

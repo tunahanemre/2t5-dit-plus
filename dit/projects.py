@@ -34,6 +34,8 @@ def add_day(pid, date=None, label=""):
     db.run("UPDATE shoot_day SET status='closed', closed=? WHERE project_id=? AND status='open' AND date!=?", (db.now(), pid, date))
     did = db.run("INSERT INTO shoot_day(project_id,n,date,label) VALUES(?,?,?,?)", (pid, n, date, label))
     audit.log("day_added", project_id=pid, n=n, date=date)
+    from . import dual
+    dual.renumber_days(pid)                                  # dual-active: day number is derived from the date
     return did
 
 
@@ -66,9 +68,15 @@ def add_card(pid, camera_id, card_label, operator="", serial="", volume_uuid="",
 
 
 def assign_drive(drive_id, pid, role, force=False):
-    if role not in ("A", "B"): raise Refused("role is A or B")
+    if role not in ("A", "B", "D"): raise Refused("role is A, B or D (Drive copy)")
     d = db.one("SELECT * FROM drive WHERE id=?", (drive_id,))
     if not d: raise Refused("unknown drive")
+    from . import config
+    if d["name"] in config.EXCLUDED_VOLUMES: raise Refused("%s is excluded: never a card, never a target" % d["name"])
+    if (role == "D") != (d["name"] == config.DRIVE_COPY_VOLUME):
+        raise Refused("role D (Drive copy) is for %s only, and %s can only be the Drive copy" % (config.DRIVE_COPY_VOLUME, config.DRIVE_COPY_VOLUME))
+    if d["name"] == config.DRIVE_COPY_VOLUME and not db.get_setting("drive_copy_enabled", False):
+        raise Refused("Drive copy (STUDIO-SYS-02) opens after Show")
     other = db.one("SELECT p.name FROM drive_assign a JOIN project p ON p.id=a.project_id WHERE a.drive_id=? AND a.project_id!=?", (drive_id, pid))
     if other and not force:
         raise Refused("%s belongs to %s. Assign it here anyway only if that project is finished (the reason is logged)." % (d["name"], other["name"]))

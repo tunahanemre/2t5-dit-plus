@@ -1,7 +1,7 @@
 """SQLite state: one file on the internal disk, WAL, one connection per thread, serialised writes."""
 from __future__ import annotations
-import json, os, sqlite3, threading, time
-from . import config
+import json, os, re, sqlite3, threading, time
+from . import config, node
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS setting(key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -90,6 +90,8 @@ def conn():
         c.execute("PRAGMA journal_mode=WAL")
         c.execute("PRAGMA synchronous=NORMAL")
         c.execute("PRAGMA foreign_keys=OFF")
+        from . import dual
+        dual.register_functions(c, _local)            # dit_applying / dit_slot / dit_stamp: used only by the dual-active triggers
         _local.c, _local.p = c, _path
     return c
 
@@ -100,9 +102,26 @@ def one(sql, args=()):
     r = conn().execute(sql, args).fetchone()
     return dict(r) if r else None
 
+_ID_TABLES = ("project", "shoot_day", "camera", "card", "drive", "job", "report", "alert", "event")
+_INS = re.compile(r"^\s*INSERT\s+INTO\s+(\w+)\s*\(([^)]*)\)\s*VALUES\s*\(", re.I)
+
+
+def _with_id(sql):
+    """Dual-active: a new row of an id table gets its id inside the same statement, MAX(id)+1 within this Mac's id range, so it heals
+    itself after any restore and cannot land in the other Mac's range. No-op unless this Mac has a node identity."""
+    if node.slot() < 0:
+        return sql
+    m = _INS.match(sql)
+    if not m or m.group(1) not in _ID_TABLES or "id" in [x.strip() for x in m.group(2).split(",")]:
+        return sql
+    lo, hi = node.id_range()
+    t = m.group(1)
+    return "INSERT INTO %s(id,%s) VALUES((SELECT COALESCE(MAX(id)+1,%d) FROM %s WHERE id>=%d AND id<%d)," % (t, m.group(2), lo, t, lo, hi) + sql[m.end():]
+
+
 def run(sql, args=()):
     with _wlock:
-        cur = conn().execute(sql, args)
+        cur = conn().execute(_with_id(sql), args)
         return cur.lastrowid
 
 def many(sql, rows):

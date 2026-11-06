@@ -3,7 +3,7 @@ plus ALE and the Resolve handover folder. A report, once issued, is fixed: a cor
 revision file is never overwritten. Reports also go to _REPORTS/ on every complete copy drive."""
 from __future__ import annotations
 import base64, csv, hashlib, html, io, json, os, time
-from . import config, db, guard, ident, audit, takes, VERSION
+from . import config, db, guard, ident, audit, takes, node, VERSION
 
 ACCENT = "#2a56d4"
 
@@ -277,16 +277,26 @@ def _content_key(doc):
 
 
 def issue(doc, drive_roots=()):
-    """Write a new revision only if the content changed. Returns list of (fmt, path, rev)."""
+    """Write a new revision only if the content changed. Returns list of (fmt, path, rev).
+    Dual-active (node mode): the key is (level, ref, author slot, rev, fmt); the content key lives in report.ckey (replicated) and is compared with
+    the latest LIVE report of that ref from either Mac; a deleted revision is skipped in both lookups."""
     ref, lvl = doc["ref"], doc["level"]
-    last = db.one("SELECT MAX(rev) r FROM report WHERE level=? AND ref=?", (lvl, ref))["r"] or 0
-    key_row = db.one("SELECT sha256 FROM report WHERE level=? AND ref=? AND rev=? AND fmt='json'", (lvl, ref, last)) if last else None
     ckey = _content_key(doc)
-    keyfile = config.path("reports", _safe(doc["project"]) or "_", lvl, "%s_r%d.key" % (_safe(ref), last))
-    if last and os.path.exists(keyfile) and open(keyfile).read() == ckey:
-        return [(r["fmt"], r["path"], last) for r in db.q("SELECT fmt,path FROM report WHERE level=? AND ref=? AND rev=?", (lvl, ref, last))]
+    slot = node.slot()
+    if slot >= 0:
+        live = "(deleted_at IS NULL OR (restored_at IS NOT NULL AND restored_at >= deleted_at))"
+        latest = db.one("SELECT ckey,rslot,rev FROM report WHERE level=? AND ref=? AND fmt='json' AND %s ORDER BY created DESC, id DESC LIMIT 1" % live, (lvl, ref))
+        if latest and latest["ckey"] == ckey:
+            return [(r["fmt"], r["path"], latest["rev"]) for r in db.q("SELECT fmt,path FROM report WHERE level=? AND ref=? AND rslot=? AND rev=? AND %s" % live, (lvl, ref, latest["rslot"], latest["rev"]))]
+        last = db.one("SELECT MAX(rev) r FROM report WHERE level=? AND ref=? AND rslot=?", (lvl, ref, slot))["r"] or 0
+    else:
+        last = db.one("SELECT MAX(rev) r FROM report WHERE level=? AND ref=?", (lvl, ref))["r"] or 0
+        keyfile = config.path("reports", _safe(doc["project"]) or "_", lvl, "%s_r%d.key" % (_safe(ref), last))
+        if last and os.path.exists(keyfile) and open(keyfile).read() == ckey:
+            return [(r["fmt"], r["path"], last) for r in db.q("SELECT fmt,path FROM report WHERE level=? AND ref=? AND rev=?", (lvl, ref, last))]
     rev = last + 1
     doc["rev"] = rev
+    sfx = "" if slot <= 0 else "_s%d" % slot                 # slot 0 keeps its historical file names; other Macs' files can never collide with them
     base = config.path("reports", _safe(doc["project"]) or "_", lvl)
     os.makedirs(base, exist_ok=True)
     out = []
@@ -295,16 +305,23 @@ def issue(doc, drive_roots=()):
             data = fn(doc)
         except Exception as e:
             audit.log("report_render_failed", ref=ref, fmt=fmt, err=str(e)); continue
-        p = os.path.join(base, "%s_r%d.%s" % (_safe(ref), rev, fmt))
+        p = os.path.join(base, "%s%s_r%d.%s" % (_safe(ref), sfx, rev, fmt))
         with open(p, "xb") as f:
             f.write(data)
         os.chmod(p, 0o444)
-        db.run("INSERT INTO report(level,ref,rev,fmt,path,sha256,created,project_id) VALUES(?,?,?,?,?,?,?,?)", (lvl, ref, rev, fmt, p, hashlib.sha256(data).hexdigest(), db.now(), doc.get("project_id")))
+        if slot >= 0:
+            db.run("INSERT INTO report(level,ref,rev,fmt,path,sha256,created,project_id,ckey,rslot) VALUES(?,?,?,?,?,?,?,?,?,?)", (lvl, ref, rev, fmt, p, hashlib.sha256(data).hexdigest(), db.now(), doc.get("project_id"), ckey, slot))
+        else:
+            db.run("INSERT INTO report(level,ref,rev,fmt,path,sha256,created,project_id) VALUES(?,?,?,?,?,?,?,?)", (lvl, ref, rev, fmt, p, hashlib.sha256(data).hexdigest(), db.now(), doc.get("project_id")))
         out.append((fmt, p, rev))
         for root, sub in drive_roots:                           # also on the copy drives: <drive>/<project>/_REPORTS/
             try:
+                nm = os.path.basename(root.rstrip("/"))
+                if nm == config.DRIVE_COPY_VOLUME and lvl in ("day", "project"):
+                    continue                                 # STUDIO-SYS-02 (Drive copy): only the job's own reports, once; no day / project revisions there
                 if guard.prove(root): continue
-                d = guard.safe_mkdirs(root, "%s/_REPORTS/%s" % (doc["project"], lvl))
+                pre = ((db.get_setting("system_volume_folder", "_DIT-OFFLOADS") or "_DIT-OFFLOADS").strip("/") + "/") if nm in config.SYSTEM_VOLUMES else ""
+                d = guard.safe_mkdirs(root, "%s%s/_REPORTS/%s" % (pre, doc["project"], lvl))
                 tp = os.path.join(d, os.path.basename(p))
                 if not os.path.exists(tp):
                     with open(tp + ".partial", "wb") as f:
@@ -312,7 +329,7 @@ def issue(doc, drive_roots=()):
                     os.rename(tp + ".partial", tp); os.chmod(tp, 0o444)
             except OSError:
                 pass
-    with open(os.path.join(base, "%s_r%d.key" % (_safe(ref), rev)), "w") as f:
+    with open(os.path.join(base, "%s%s_r%d.key" % (_safe(ref), sfx, rev)), "w") as f:
         f.write(ckey)
     audit.log("report_issued", level=lvl, ref=ref, rev=rev)
     return out

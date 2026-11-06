@@ -29,7 +29,7 @@ from . import config
 
 _lock = threading.RLock()
 _cache = None
-ROLES = ("primary", "standby", "fenced")
+ROLES = ("primary", "standby", "fenced", "node")
 
 
 def _file():
@@ -78,7 +78,7 @@ def role():
 
 
 def may_offload():
-    return role() == "primary"
+    return role() in ("primary", "node")          # "node" = dual-active: either Mac may offload (dit/dual.py); no promotion, no fencing
 
 
 def node_id():
@@ -92,7 +92,7 @@ def seed(role_name, peer=None):
         cur = _read()
         if cur:
             return get()
-        if role_name not in ("primary", "standby"):
+        if role_name not in ("primary", "standby", "node"):
             return get()
         d = {"role": role_name, "epoch": 1, "node": "%s-%s" % (socket.gethostname().split(".")[0], uuid.uuid4().hex[:6]),
              "since": now(), "peer": peer or config.PEER, "seeded": True}

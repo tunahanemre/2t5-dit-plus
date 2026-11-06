@@ -1,0 +1,1062 @@
+"""Dual-active: two Macs, both offload, both work offline, rows are synced whenever a link exists. Spec: agent-hub/specs/2026-11-07-backend-agent-dit-dual-active-v2.html
+
+The rule: every write adds a row, sync is the union. What can change an existing row:
+  * a newer version of a SHARED row (project, day, camera, roster, drive, drive assignment): last write wins on the whole row
+    (updated_at in UTC + slot tie-break). The version that loses is appended to the local `row_hist` table.
+  * a delete: two stamps (deleted_at / restored_at) on a project or report row, merged as the maximum of each. Never a physical delete.
+Everything else is authored by ONE Mac (its slot is in the id) and the other Mac only copies it.
+
+Replication unit = the row itself. No second representation. A Mac serves only rows it authored (reseed and changes() both filter), so a row
+can never travel back to its author. Applying uses upsert on the primary key only (never INSERT OR REPLACE: a REPLACE deletes other rows).
+"""
+from __future__ import annotations
+import hashlib, json, logging, os, re, sqlite3, threading, time, urllib.error, urllib.parse, urllib.request
+from . import config, db, node, role, audit, VERSION
+
+log = logging.getLogger("dit.dual")
+
+PROTOCOL = 3                                   # bump when the wire format or the replicated column set changes meaning
+SEP = "\x1f"
+SKEW_LIMIT_S = 300                             # a peer row stamped more than this after the peer's own clock is quarantined
+BATCH = 400
+CHUNK = 1024 * 1024
+SYNC_EVERY = float(os.environ.get("DIT_SYNC_EVERY", "30"))
+POLL_EVERY = float(os.environ.get("DIT_POLL_EVERY", "8"))
+
+# table -> primary key columns
+SHARED = {"project": ["id"], "shoot_day": ["id"], "camera": ["id"], "camera_lens": ["camera_id", "gear_uid"], "card": ["id"],
+          "drive": ["id"], "drive_assign": ["project_id", "role"]}
+OWNED = {"job": ["id"], "job_dest": ["job_id", "role"], "job_file": ["job_id", "rel"], "job_file_dest": ["job_id", "rel", "role"],
+         "clip": ["job_id", "rel"], "report": ["id"], "alert": ["id"], "event": ["id"]}
+PK = {**SHARED, **OWNED}
+OWNER_COL = {"job": "id", "job_dest": "job_id", "job_file": "job_id", "job_file_dest": "job_id", "clip": "job_id", "report": "id", "alert": "id", "event": "id"}
+CLS = {**{t: 0 for t in SHARED}, "job": 1, "report": 1, "alert": 1, "event": 1, "job_dest": 2, "job_file": 2, "job_file_dest": 2, "clip": 2}
+ID_TABLES = ("project", "shoot_day", "camera", "card", "drive", "job", "report", "alert", "event")
+STAMPED = ("project", "shoot_day", "camera", "camera_lens", "card", "drive", "drive_assign")
+DELETABLE = ("project", "report")
+FK_PROJECT = ("shoot_day", "camera", "card", "job", "report", "alert", "drive_assign")
+LIVE = "(deleted_at IS NULL OR (restored_at IS NOT NULL AND restored_at >= deleted_at))"
+
+
+# ======================================================================================================================
+# time: UTC stamps with milliseconds, strictly increasing per row
+# ======================================================================================================================
+def _fmt_ms(ms):
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(ms // 1000)) + ".%03dZ" % (ms % 1000)
+
+
+def _to_ms(s):
+    try:
+        base, frac = s.rstrip("Z").split(".") if "." in s else (s.rstrip("Z"), "0")
+        import calendar
+        return calendar.timegm(time.strptime(base, "%Y-%m-%dT%H:%M:%S")) * 1000 + int((frac + "000")[:3])
+    except (ValueError, AttributeError):
+        return 0
+
+
+def stamp(old=None):
+    """The wall clock, but never lower than the row's current stamp + 1 ms (so an edit made right after seeing the peer's edit is newer
+    even when this Mac's clock is a few seconds behind). This is why a hybrid logical clock is not needed."""
+    now = int(time.time() * 1000)
+    if old and old != "0":
+        now = max(now, _to_ms(old) + 1)
+    return _fmt_ms(now)
+
+
+def now_utc():
+    return _fmt_ms(int(time.time() * 1000))
+
+
+def register_functions(c, local):
+    """SQL functions the triggers use. Per connection; `applying` is per thread = per connection (one connection per thread)."""
+    c.create_function("dit_applying", 0, lambda: 1 if getattr(local, "applying", False) else 0)
+    c.create_function("dit_slot", 0, lambda: node.slot())
+    c.create_function("dit_stamp", 1, lambda old: stamp(old))
+
+
+# ======================================================================================================================
+# schema, migration, triggers
+# ======================================================================================================================
+EXTRA_SCHEMA = """
+CREATE TABLE IF NOT EXISTS node_chg(seq INTEGER PRIMARY KEY AUTOINCREMENT, tbl TEXT NOT NULL, pk TEXT NOT NULL, cls INTEGER NOT NULL, UNIQUE(tbl,pk));
+CREATE INDEX IF NOT EXISTS ix_node_chg ON node_chg(cls,seq);
+CREATE TABLE IF NOT EXISTS node_meta(k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS row_hist(id INTEGER PRIMARY KEY AUTOINCREMENT, tbl TEXT NOT NULL, pk TEXT NOT NULL, updated_at TEXT, wslot INTEGER, row TEXT NOT NULL, at TEXT);
+CREATE INDEX IF NOT EXISTS ix_row_hist ON row_hist(tbl,pk);
+CREATE TABLE IF NOT EXISTS quarantine(tbl TEXT NOT NULL, pk TEXT NOT NULL, peer_slot INTEGER NOT NULL, updated_at TEXT, row TEXT NOT NULL, since TEXT, PRIMARY KEY(tbl,pk));
+CREATE TABLE IF NOT EXISTS alias(tbl TEXT NOT NULL, alias_id INTEGER NOT NULL, canon_id INTEGER NOT NULL, PRIMARY KEY(tbl,alias_id));
+CREATE TABLE IF NOT EXISTS trash_moves(report_id INTEGER PRIMARY KEY, orig TEXT NOT NULL, trash TEXT NOT NULL, at TEXT);
+"""
+NEW_COLS = {
+    **{t: [("updated_at", "TEXT"), ("wslot", "INTEGER")] for t in STAMPED},
+    "project": [("updated_at", "TEXT"), ("wslot", "INTEGER"), ("deleted_at", "TEXT"), ("restored_at", "TEXT"), ("deleted_by", "INTEGER")],
+    "report": [("deleted_at", "TEXT"), ("restored_at", "TEXT"), ("deleted_by", "INTEGER"), ("ckey", "TEXT"), ("rslot", "INTEGER NOT NULL DEFAULT 0")],
+}
+
+
+def meta_get(k, default=None):
+    r = db.one("SELECT v FROM node_meta WHERE k=?", (k,))
+    return r["v"] if r else default
+
+
+def meta_set(k, v):
+    db.run("INSERT INTO node_meta(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", (k, None if v is None else str(v)))
+
+
+def _cols(c, t):
+    return [r[1] for r in c.execute("PRAGMA table_info(%s)" % t).fetchall()]
+
+
+def _rebuild(c, t, fix):
+    """Rebuild table t from its own DDL after `fix(sql)` (drop a UNIQUE, widen a CHECK). New name first, copy, drop, rename: renaming the
+    OLD table would make SQLite rewrite other tables' REFERENCES clauses."""
+    sql = c.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (t,)).fetchone()[0]
+    new = fix(sql)
+    if new == sql:
+        return False
+    new = re.sub(r"CREATE TABLE\s+(IF NOT EXISTS\s+)?%s\s*\(" % t, "CREATE TABLE %s_new(" % t, new, count=1)
+    cols = _cols(c, t)
+    c.execute("DROP TABLE IF EXISTS %s_new" % t)
+    c.execute(new)
+    common = [x for x in cols if x in _cols(c, t + "_new")]
+    c.execute("INSERT INTO %s_new(%s) SELECT %s FROM %s" % (t, ",".join(common), ",".join(common), t))
+    c.execute("DROP TABLE %s" % t)
+    c.execute("ALTER TABLE %s_new RENAME TO %s" % (t, t))
+    return True
+
+
+def _unique_off(sql):
+    sql = re.sub(r",\s*UNIQUE\s*\([^)]*\)", "", sql)
+    return sql.replace("name TEXT UNIQUE NOT NULL", "name TEXT NOT NULL")
+
+
+def _pkexpr(prefix, cols):
+    return (" || char(31) || ").join("CAST(%s.%s AS TEXT)" % (prefix, c) for c in cols)
+
+
+def backup_to(path):
+    """A consistent copy of the live database (VACUUM INTO). Never a raw copy of a WAL database."""
+    if os.path.exists(path):
+        raise FileExistsError(path)
+    c = db.conn()
+    with db._wlock:
+        c.execute("VACUUM INTO ?", (path,))
+    return path
+
+
+def migrate(backup_dir=None):
+    """Idempotent: extra tables, new columns, rebuilds without the natural-key UNIQUEs, backfill of legacy rows, triggers, authored-only log.
+    Returns a dict of what it did. With backup_dir and a non-empty database a VACUUM INTO copy is taken first."""
+    done = {"rebuilt": [], "backup": None}
+    c = db.conn()
+    if backup_dir and db.one("SELECT COUNT(*) n FROM project")["n"]:
+        os.makedirs(backup_dir, exist_ok=True)
+        done["backup"] = backup_to(os.path.join(backup_dir, "dit.db.pre-dual-%s" % time.strftime("%Y%m%d-%H%M%S")))
+    with db._wlock:
+        c.executescript(EXTRA_SCHEMA)
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            for t, cols in NEW_COLS.items():
+                have = set(_cols(c, t))
+                for name, ddl in cols:
+                    if name not in have:
+                        c.execute("ALTER TABLE %s ADD COLUMN %s %s" % (t, name, ddl))
+            for t, fix in (("project", _unique_off), ("shoot_day", _unique_off), ("camera", _unique_off), ("report", _unique_off),
+                           ("drive_assign", lambda s: s.replace("CHECK(role IN ('A','B'))", "CHECK(role IN ('A','B','D'))"))):
+                if _rebuild(c, t, fix):
+                    done["rebuilt"].append(t)
+            c.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_report_key ON report(level,ref,rslot,rev,fmt)")
+            # legacy rows: stamp '0' (any real edit wins), author = the slot in the id (deterministic on both Macs, nothing to ship)
+            for t in ("project", "shoot_day", "camera", "card", "drive"):
+                c.execute("UPDATE %s SET updated_at='0', wslot=(id>>40) WHERE updated_at IS NULL" % t)
+            c.execute("UPDATE camera_lens SET updated_at='0', wslot=(camera_id>>40) WHERE updated_at IS NULL")
+            c.execute("UPDATE drive_assign SET updated_at='0', wslot=(project_id>>40) WHERE updated_at IS NULL")
+            c.execute("UPDATE report SET rslot=(id>>40) WHERE rslot=0 AND id>>40>0")
+            c.execute("COMMIT")
+        except BaseException:
+            c.execute("ROLLBACK")
+            raise
+    install_triggers()
+    if not meta_get("db_id"):
+        reseed()
+    return done
+
+
+def install_triggers():
+    c = db.conn()
+    with db._wlock:
+        c.executescript(EXTRA_SCHEMA)
+        for (n,) in c.execute("SELECT name FROM sqlite_master WHERE type='trigger' AND (name LIKE 'dual\\_%' ESCAPE '\\' OR name LIKE 'repl\\_%' ESCAPE '\\')").fetchall():
+            c.execute("DROP TRIGGER IF EXISTS %s" % n)
+        for t, pk in PK.items():
+            for suf, ev in (("i", "INSERT"), ("u", "UPDATE")):
+                pe = _pkexpr("NEW", pk)
+                c.execute("CREATE TRIGGER dual_c%s_%s AFTER %s ON %s WHEN dit_applying()=0 BEGIN DELETE FROM node_chg WHERE tbl='%s' AND pk=%s; "
+                          "INSERT INTO node_chg(tbl,pk,cls) VALUES('%s',%s,%d); END" % (suf, t, ev, t, t, pe, t, pe, CLS[t]))
+        for t in ID_TABLES:
+            c.execute("CREATE TRIGGER dual_as_%s BEFORE INSERT ON %s WHEN dit_applying()=0 AND dit_slot()>=0 AND (NEW.id IS NULL OR (NEW.id>>40) != dit_slot()) "
+                      "BEGIN SELECT RAISE(ABORT,'id outside this Mac slot'); END" % (t, t))
+        for t in STAMPED:
+            cols = _cols(c, t)
+            jo = ",".join("'%s',OLD.%s" % (x, x) for x in cols)
+            pe = _pkexpr("OLD", PK[t])
+            c.execute("CREATE TRIGGER dual_si_%s AFTER INSERT ON %s WHEN dit_applying()=0 AND NEW.updated_at IS NULL BEGIN "
+                      "UPDATE %s SET updated_at=dit_stamp(NULL), wslot=dit_slot() WHERE rowid=NEW.rowid; END" % (t, t, t))
+            c.execute("CREATE TRIGGER dual_sh_%s BEFORE UPDATE ON %s WHEN dit_applying()=0 AND NEW.updated_at IS OLD.updated_at BEGIN "
+                      "INSERT INTO row_hist(tbl,pk,updated_at,wslot,row,at) VALUES('%s',%s,OLD.updated_at,OLD.wslot,json_object(%s),strftime('%%Y-%%m-%%dT%%H:%%M:%%SZ','now')); END" % (t, t, t, pe, jo))
+            c.execute("CREATE TRIGGER dual_su_%s AFTER UPDATE ON %s WHEN dit_applying()=0 AND NEW.updated_at IS OLD.updated_at BEGIN "
+                      "UPDATE %s SET updated_at=dit_stamp(OLD.updated_at), wslot=dit_slot() WHERE rowid=NEW.rowid; END" % (t, t, t))
+        # a report is immutable; only its delete stamps change, and those must reach the author
+        c.execute("CREATE TRIGGER dual_dr AFTER UPDATE OF deleted_at, restored_at ON report WHEN dit_applying()=0 BEGIN "
+                  "UPDATE report SET deleted_by=dit_slot() WHERE id=NEW.id; END")
+
+
+def authored_sql(t, slot):
+    if t == "report":
+        return "(rslot=%d OR deleted_by=%d)" % (slot, slot)
+    if t in OWNED:
+        return "(%s>>40)=%d" % (OWNER_COL[t], slot)
+    return "wslot=%d" % slot
+
+
+def reseed():
+    """New lineage: the log is emptied and refilled with the rows THIS Mac authored, nothing else (the peer's rows are never re-shipped)."""
+    s = node.slot()
+    c = db.conn()
+    with db._wlock:
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            c.execute("DELETE FROM node_chg")
+            for t, pk in PK.items():
+                c.execute("INSERT OR IGNORE INTO node_chg(tbl,pk,cls) SELECT '%s', %s, %d FROM %s WHERE %s" % (t, _pkexpr(t, pk), CLS[t], t, authored_sql(t, s)))
+            c.execute("INSERT INTO node_meta(k,v) VALUES('db_id',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", (os.urandom(8).hex(),))
+            c.execute("COMMIT")
+        except BaseException:
+            c.execute("ROLLBACK")
+            raise
+
+
+def schema_sig():
+    import hashlib
+    c = db.conn()
+    h = hashlib.sha256()
+    for t in sorted(PK):
+        h.update(t.encode())
+        for r in c.execute("PRAGMA table_info(%s)" % t).fetchall():
+            h.update(("%s:%s;" % (r[1], r[2])).encode())
+    return h.hexdigest()[:12]
+
+
+# ======================================================================================================================
+# serving (the side the other Mac asks). Read-only connections, 2 s busy timeout, two-request semaphore: nothing here waits on the peer.
+# ======================================================================================================================
+def _ro():
+    from . import repl
+    return repl._ro_conn(db._path), repl
+
+
+def status():
+    c, repl = _ro()
+    try:
+        seq = {int(r[0]): r[1] for r in c.execute("SELECT cls, MAX(seq) FROM node_chg GROUP BY cls").fetchall()}
+        dbid = (c.execute("SELECT v FROM node_meta WHERE k='db_id'").fetchone() or [None])[0]
+    finally:
+        c.close()
+    aud = os.path.join(config.DATA, "logs", "audit.jsonl")
+    n = node.get()
+    return {"mode": "node", "protocol": PROTOCOL, "schema": schema_sig(), "version": VERSION, "slot": n.get("slot"), "uuid": n.get("uuid"),
+            "name": n.get("name"), "hwid": n.get("hwid"), "now": now_utc(), "seq": seq, "db_id": dbid, "recovering": bool(n.get("recovering")),
+            "audit_size": os.path.getsize(aud) if os.path.exists(aud) else 0, "running": 0}
+
+
+def _item(c, t, pk, op_row):
+    d = dict(op_row)
+    if t == "report":
+        d["_rel"] = _rel_under(d.get("path"), "reports"); d["path"] = None
+    elif t == "clip":
+        d["_rel"] = _rel_under(d.get("thumb"), "thumbs"); d["thumb"] = None
+    return d
+
+
+def _rel_under(path, sub):
+    from . import repl
+    return repl._rel_under(path, sub)
+
+
+def _authored(t, row, s):
+    if t == "report":
+        return row.get("rslot") == s or row.get("deleted_by") == s
+    if t in OWNED:
+        return node.slot_of(row[OWNER_COL[t]]) == s
+    return row.get("wslot") == s
+
+
+def changes(cls, after, limit=BATCH):
+    from . import repl
+    s = node.slot()
+
+    def go():
+        c = repl._ro_conn(db._path)
+        try:
+            c.execute("BEGIN")
+            seq_max = c.execute("SELECT COALESCE(MAX(seq),0) FROM node_chg WHERE cls=?", (cls,)).fetchone()[0]
+            m = c.execute("SELECT v FROM node_meta WHERE k='db_id'").fetchone()
+            rows = c.execute("SELECT seq,tbl,pk FROM node_chg WHERE cls=? AND seq>? ORDER BY seq LIMIT ?", (cls, after, limit + 1)).fetchall()
+            more = len(rows) > limit
+            rows = rows[:limit]
+            items = []
+            for seq, t, pk in rows:
+                cols = PK.get(t)
+                if cols is None:
+                    continue
+                r = c.execute("SELECT * FROM %s WHERE %s" % (t, " AND ".join("%s=?" % k for k in cols)), pk.split(SEP)).fetchone()
+                if r is None or not _authored(t, dict(r), s):          # second guard: never ship a row this Mac did not author
+                    continue
+                items.append({"seq": seq, "tbl": t, "pk": pk, "row": _item(c, t, pk, r)})
+            upto = rows[-1][0] if (rows and more) else (seq_max if not more else after)
+            return {"db_id": m[0] if m else None, "cls": cls, "seq_max": seq_max, "upto": upto, "more": more, "items": items}
+        finally:
+            c.close()
+    return repl.serve_guard(go)
+
+
+RECOVERY_ORDER = ["project", "shoot_day", "camera", "camera_lens", "card", "drive", "drive_assign", "job", "report", "alert", "event", "job_dest", "job_file", "job_file_dest", "clip"]
+
+
+def recovery_rows(t, after_rowid, slot, limit=BATCH):
+    """Rows authored by `slot` in table t, by rowid. For a Mac that was wiped and asks for its own history back."""
+    from . import repl
+    if t not in PK:
+        raise ValueError("unknown table")
+
+    def go():
+        c = repl._ro_conn(db._path)
+        try:
+            rs = c.execute("SELECT rowid AS _rid, * FROM %s WHERE rowid>? AND %s ORDER BY rowid LIMIT ?" % (t, authored_sql(t, int(slot))), (after_rowid, limit + 1)).fetchall()
+            more = len(rs) > limit
+            rs = rs[:limit]
+            items = []
+            for r in rs:
+                d = dict(r); rid = d.pop("_rid")
+                items.append({"rid": rid, "tbl": t, "row": _item(c, t, None, d)})
+            return {"tbl": t, "more": more, "items": items, "upto": rs[-1]["_rid"] if rs else after_rowid}
+        finally:
+            c.close()
+    return repl.serve_guard(go)
+
+
+_shacache = {}
+
+
+def file_meta(rel):
+    from . import repl
+    p = _safe_file(rel)
+
+    def go():
+        st = os.stat(p)
+        k = (p, st.st_size, st.st_mtime_ns)
+        if k not in _shacache:
+            h = hashlib.sha256()
+            with open(p, "rb") as f:
+                for b in iter(lambda: f.read(CHUNK), b""):
+                    h.update(b)
+            _shacache.clear(); _shacache[k] = h.hexdigest()
+        return {"size": st.st_size, "sha256": _shacache[k]}
+    return repl.serve_guard(go)
+
+
+def _safe_file(rel):
+    parts = [p for p in (rel or "").split("/") if p not in ("", ".")]
+    if not parts or ".." in parts or parts[0] not in ("reports", "thumbs") or "_deleted" in parts:
+        raise ValueError("not a replicable file")
+    base = os.path.realpath(config.DATA)
+    p = os.path.realpath(os.path.join(base, *parts))
+    if not p.startswith(os.path.join(base, parts[0]) + os.sep) or not os.path.isfile(p):
+        raise FileNotFoundError(rel)
+    return p
+
+
+def file_range(rel, off, length):
+    from . import repl
+    p = _safe_file(rel)
+    length = max(1, min(int(length), 4 * CHUNK))
+
+    def go():
+        with open(p, "rb") as f:
+            f.seek(int(off)); b = f.read(length)
+        return b, os.path.getsize(p)
+    return repl.serve_guard(go)
+
+
+def audit_chunk(offset, of=None):
+    from . import repl
+    if of is None or int(of) == node.slot():
+        return repl.audit_chunk(offset)
+    p = os.path.join(config.DATA, "logs", "audit-peer-%d.jsonl" % int(of))
+
+    def go():
+        try:
+            with open(p, "rb") as f:
+                f.seek(0, 2); size = f.tell()
+                if offset > size:
+                    return b"", size
+                f.seek(offset); b = f.read(512 * 1024)
+        except OSError:
+            return b"", 0
+        k = b.rfind(b"\n")
+        return (b[:k + 1] if k >= 0 else b""), size
+    return repl.serve_guard(go)
+
+
+def note_peer(slot, uuid_, name):
+    """Trust on first use of (slot -> uuid). Returns the verdict for the asker: accepted | slot_reuse | self."""
+    if slot is None or uuid_ is None:
+        return "unknown"
+    if int(slot) == node.slot():
+        return "self"
+    known = meta_get("peer_uuid:%s" % slot)
+    if known is None:
+        meta_set("peer_uuid:%s" % slot, uuid_); meta_set("peer_name:%s" % slot, name or "")
+        return "accepted"
+    if known == uuid_:
+        return "accepted"
+    return "slot_reuse"
+
+
+def accept_peer(slot, uuid_):
+    meta_set("peer_uuid:%s" % slot, uuid_)
+    audit.log("peer_slot_accepted", slot=slot)
+
+
+# ======================================================================================================================
+# applying a peer's rows
+# ======================================================================================================================
+class applying:
+    """Mark this thread's connection as the sync applier: the log / stamp / history triggers stay silent."""
+    def __enter__(self):
+        db._local.applying = True
+
+    def __exit__(self, *a):
+        db._local.applying = False
+
+
+def _maxs(a, b):
+    xs = [x for x in (a, b) if x]
+    return max(xs) if xs else None
+
+
+def _upsert(c, t, row, cols, exclude=()):
+    pk = PK[t]
+    cl = [k for k in cols if k in row]
+    sets = [k for k in cl if k not in pk and k not in exclude]
+    sql = "INSERT INTO %s(%s) VALUES(%s) ON CONFLICT(%s) DO UPDATE SET %s" % (t, ",".join(cl), ",".join("?" * len(cl)), ",".join(pk), ",".join("%s=excluded.%s" % (k, k) for k in sets) or "%s=%s" % (pk[0], pk[0]))
+    c.execute(sql, [row[k] for k in cl])
+
+
+def _hist(c, t, row, cols):
+    pk = SEP.join(str(row[k]) for k in PK[t])
+    c.execute("INSERT INTO row_hist(tbl,pk,updated_at,wslot,row,at) VALUES(?,?,?,?,?,?)",
+              (t, pk, row.get("updated_at"), row.get("wslot"), json.dumps({k: row.get(k) for k in cols}, default=str), now_utc()))
+
+
+def _alias_map(c, t):
+    return {r[0]: r[1] for r in c.execute("SELECT alias_id,canon_id FROM alias WHERE tbl=?", (t,)).fetchall()}
+
+
+def _fix_fk(c, t, row):
+    """Rows that arrive pointing at a project / day that was merged into another one are stored pointing at the canonical one."""
+    pm = _alias_map(c, "project")
+    if "project_id" in row and row["project_id"] in pm:
+        row["project_id"] = pm[row["project_id"]]
+    if t == "project":
+        return
+    if t == "job" and row.get("day_id") is not None:
+        dm = _alias_map(c, "shoot_day")
+        if row["day_id"] in dm:
+            row["day_id"] = dm[row["day_id"]]
+
+
+def apply_items(items, peer_slot, peer_now, recovering_rows=False):
+    """One transaction. Returns counts. Rules in the module docstring."""
+    cnt = {"applied": 0, "older": 0, "quarantined": 0, "refused": 0}
+    me = node.slot()
+    horizon = _fmt_ms(_to_ms(peer_now) + SKEW_LIMIT_S * 1000) if peer_now else None
+
+    def f(c):
+        colc = {}
+        def cols(t):
+            if t not in colc:
+                colc[t] = _cols(c, t)
+            return colc[t]
+        touched = False
+        for it in items:
+            t = it["tbl"]
+            if t not in PK:
+                continue
+            row = dict(it["row"])
+            lc = cols(t)
+            if t == "report":
+                rel = row.pop("_rel", None)
+                row["path"] = os.path.join(config.DATA, rel) if rel else ""
+            elif t == "clip":
+                rel = row.pop("_rel", None)
+                row["thumb"] = os.path.join(config.DATA, rel) if rel else None
+            elif t == "alert" and row.get("tg_state") == "pending":
+                row["tg_state"] = "replica"             # a peer's alert is sent by its author only
+            _fix_fk(c, t, row)
+            if t in OWNED:
+                owner = node.slot_of(row[OWNER_COL[t]])
+                if t == "report" and owner != peer_slot:           # a delete stamp on someone else's report: stamps only
+                    cur = c.execute("SELECT deleted_at,restored_at,deleted_by FROM report WHERE id=?", (row["id"],)).fetchone()
+                    if cur is not None:
+                        _apply_stamps(c, "report", row, cur)
+                        cnt["applied"] += 1
+                    else:
+                        cnt["refused"] += 1
+                    continue
+                if owner != (me if recovering_rows else peer_slot):
+                    cnt["refused"] += 1
+                    continue
+                if t == "report":
+                    cur = c.execute("SELECT deleted_at,restored_at,deleted_by FROM report WHERE id=?", (row["id"],)).fetchone()
+                    if cur is None:
+                        _upsert(c, t, row, lc)
+                    else:
+                        _apply_stamps(c, "report", row, cur)
+                    touched = True
+                else:
+                    _upsert(c, t, row, lc)
+                    if t == "clip":
+                        touched = True
+                cnt["applied"] += 1
+                continue
+            # ---- shared: last write wins on the whole row ----
+            if horizon and (row.get("updated_at") or "0") > horizon:
+                c.execute("INSERT INTO quarantine(tbl,pk,peer_slot,updated_at,row,since) VALUES(?,?,?,?,?,?) ON CONFLICT(tbl,pk) DO UPDATE SET row=excluded.row, updated_at=excluded.updated_at",
+                          (t, SEP.join(str(row[k]) for k in PK[t]), peer_slot, row.get("updated_at"), json.dumps(row, default=str), now_utc()))
+                cnt["quarantined"] += 1
+                continue
+            _lww(c, t, row, lc, cnt)
+        if "project" in {i["tbl"] for i in items} or "shoot_day" in {i["tbl"] for i in items}:
+            _merge_same(c)
+            _renumber_all(c)
+        return touched
+
+    with db._wlock:
+        with applying():
+            return cnt, db.tx(f)
+
+
+def _apply_stamps(c, t, row, cur):
+    da, ra = _maxs(cur[0], row.get("deleted_at")), _maxs(cur[1], row.get("restored_at"))
+    by = row.get("deleted_by") if (row.get("deleted_at") or "") >= (cur[0] or "") and row.get("deleted_at") else cur[2]
+    key = "id=?" if t != "project" else "id=?"
+    c.execute("UPDATE %s SET deleted_at=?, restored_at=?, deleted_by=? WHERE %s" % (t, key), (da, ra, by, row["id"]))
+
+
+def _lww(c, t, row, lc, cnt):
+    pk = PK[t]
+    cur = c.execute("SELECT * FROM %s WHERE %s" % (t, " AND ".join("%s=?" % k for k in pk)), [row[k] for k in pk]).fetchone()
+    if cur is None:
+        _upsert(c, t, row, lc)
+        cnt["applied"] += 1
+        return
+    cur = dict(zip(lc, cur))
+    inc_key, cur_key = (row.get("updated_at") or "0", row.get("wslot") or 0), (cur.get("updated_at") or "0", cur.get("wslot") or 0)
+    if t in DELETABLE:
+        merged = {"deleted_at": _maxs(cur.get("deleted_at"), row.get("deleted_at")), "restored_at": _maxs(cur.get("restored_at"), row.get("restored_at"))}
+        merged["deleted_by"] = row.get("deleted_by") if (row.get("deleted_at") or "") >= (cur.get("deleted_at") or "") and row.get("deleted_at") else cur.get("deleted_by")
+    else:
+        merged = {}
+    if inc_key > cur_key:
+        _hist(c, t, cur, lc)
+        new = {**row, **merged}
+        if t == "card":
+            new["next_roll"] = max(int(cur.get("next_roll") or 1), int(row.get("next_roll") or 1))
+        _upsert(c, t, new, lc)
+        cnt["applied"] += 1
+    else:
+        if inc_key != cur_key:
+            _hist(c, t, {k: row.get(k) for k in lc} | {"updated_at": row.get("updated_at"), "wslot": row.get("wslot")}, lc)
+        if merged:
+            c.execute("UPDATE %s SET deleted_at=?, restored_at=?, deleted_by=? WHERE id=?" % t, (merged["deleted_at"], merged["restored_at"], merged["deleted_by"], row["id"]))
+        if t == "card" and int(row.get("next_roll") or 1) > int(cur.get("next_roll") or 1):
+            c.execute("UPDATE card SET next_roll=? WHERE id=?", (int(row["next_roll"]), row["id"]))
+        cnt["older"] += 1
+
+
+def release_quarantine(peer_now):
+    """Re-test held rows against the peer's clock; apply the ones that are no longer in its future. No action from anybody."""
+    held = db.q("SELECT * FROM quarantine")
+    if not held:
+        return 0
+    horizon = _fmt_ms(_to_ms(peer_now) + SKEW_LIMIT_S * 1000)
+    ready = [h for h in held if (h["updated_at"] or "0") <= horizon]
+    if not ready:
+        return 0
+    by_peer = {}
+    for h in ready:
+        by_peer.setdefault(h["peer_slot"], []).append({"tbl": h["tbl"], "row": json.loads(h["row"])})
+    for ps, items in by_peer.items():
+        apply_items(items, ps, peer_now)
+    with db._wlock:
+        for h in ready:
+            db.run("DELETE FROM quarantine WHERE tbl=? AND pk=?", (h["tbl"], h["pk"]))
+    return len(ready)
+
+
+# ---- same-name project / same-date day: one canonical row, derived from LIVE rows, rewritten one way ----------------------------
+def _merge_same(c):
+    # projects with the same name
+    live = c.execute("SELECT id,name FROM project WHERE %s AND id NOT IN (SELECT alias_id FROM alias WHERE tbl='project') ORDER BY id" % LIVE).fetchall()
+    seen = {}
+    for pid, name in live:
+        k = (name or "").strip().upper()
+        if k in seen:
+            _alias(c, "project", pid, seen[k])
+        else:
+            seen[k] = pid
+    days = c.execute("SELECT id,project_id,date FROM shoot_day WHERE id NOT IN (SELECT alias_id FROM alias WHERE tbl='shoot_day') ORDER BY id").fetchall()
+    seen = {}
+    for did, pid, d in days:
+        k = (pid, d)
+        if k in seen:
+            _alias(c, "shoot_day", did, seen[k])
+        else:
+            seen[k] = did
+
+
+def _alias(c, t, alias_id, canon_id):
+    c.execute("INSERT OR IGNORE INTO alias(tbl,alias_id,canon_id) VALUES(?,?,?)", (t, alias_id, canon_id))
+    if t == "project":
+        for ft in FK_PROJECT:
+            if ft == "drive_assign":                          # PK (project, role): the newer assignment wins, nothing is deleted (the loser stays on the hidden alias)
+                for r in c.execute("SELECT drive_id,role,created,updated_at,wslot FROM drive_assign WHERE project_id=?", (alias_id,)).fetchall():
+                    cur = c.execute("SELECT updated_at FROM drive_assign WHERE project_id=? AND role=?", (canon_id, r[1])).fetchone()
+                    if cur is None:
+                        c.execute("UPDATE drive_assign SET project_id=? WHERE project_id=? AND role=?", (canon_id, alias_id, r[1]))
+                    elif (r[3] or "0") > (cur[0] or "0"):
+                        c.execute("UPDATE drive_assign SET drive_id=?, created=?, updated_at=?, wslot=? WHERE project_id=? AND role=?", (r[0], r[2], r[3], r[4], canon_id, r[1]))
+            else:
+                c.execute("UPDATE %s SET project_id=? WHERE project_id=?" % ft, (canon_id, alias_id))
+    else:
+        c.execute("UPDATE job SET day_id=? WHERE day_id=?", (canon_id, alias_id))
+
+
+def _renumber_all(c):
+    """Day number = rank by date inside the project (derived, so two Macs that opened days offline agree)."""
+    for (pid,) in c.execute("SELECT DISTINCT project_id FROM shoot_day").fetchall():
+        rows = c.execute("SELECT id,date,n FROM shoot_day WHERE project_id=? AND id NOT IN (SELECT alias_id FROM alias WHERE tbl='shoot_day') ORDER BY date, id", (pid,)).fetchall()
+        seen, n = {}, 0
+        for did, d, cur in rows:
+            if d not in seen:
+                n += 1; seen[d] = n
+            if cur != seen[d]:
+                c.execute("UPDATE shoot_day SET n=? WHERE id=?", (seen[d], did))
+
+
+def renumber_days(project_id=None):
+    """After a local day was added (node mode): derive n again. Local derived value, not an edit."""
+    if not node.configured():
+        return
+    with db._wlock:
+        with applying():
+            db.tx(lambda c: _renumber_all(c))
+
+
+def hidden_project_ids():
+    return {r["alias_id"] for r in db.q("SELECT alias_id FROM alias WHERE tbl='project'")}
+
+
+# ======================================================================================================================
+# deletes: two stamps, never a physical delete
+# ======================================================================================================================
+def is_deleted(row):
+    return bool(row.get("deleted_at")) and (not row.get("restored_at") or row["restored_at"] < row["deleted_at"])
+
+
+def delete_project(pid):
+    if not db.one("SELECT 1 FROM project WHERE id=?", (pid,)):
+        raise ValueError("unknown project")
+    db.run("UPDATE project SET deleted_at=? WHERE id=?", (stamp(None), pid))
+    db.run("UPDATE project SET deleted_by=? WHERE id=?", (node.slot(), pid))
+    audit.log("project_deleted", project_id=pid)
+
+
+def restore_project(pid):
+    db.run("UPDATE project SET restored_at=? WHERE id=?", (stamp(None), pid))
+    audit.log("project_restored", project_id=pid)
+
+
+def _report_group(rid):
+    r = db.one("SELECT level,ref,rslot,rev FROM report WHERE id=?", (rid,))
+    if not r:
+        raise ValueError("unknown report")
+    return db.q("SELECT * FROM report WHERE level=? AND ref=? AND rslot=? AND rev=?", (r["level"], r["ref"], r["rslot"], r["rev"]))
+
+
+def delete_report(rid):
+    """Hide the revision (all formats) on both Macs and move its local files to reports/_deleted/<date>/. Files on a copy drive (STUDIO-SYS-02 included)
+    are never touched: they were written once per job and are left alone."""
+    t = stamp(None)
+    for r in _report_group(rid):
+        db.run("UPDATE report SET deleted_at=? WHERE id=?", (t, r["id"]))
+        trash_file(r)
+    audit.log("report_deleted", report_id=rid)
+
+
+def restore_report(rid):
+    t = stamp(None)
+    for r in _report_group(rid):
+        db.run("UPDATE report SET restored_at=? WHERE id=?", (t, r["id"]))
+        untrash_file(r)
+    audit.log("report_restored", report_id=rid)
+
+
+def trash_file(r):
+    """Move (rename inside the same volume, reversible) a report file to reports/_deleted/<date>/. Nothing is unlinked."""
+    p = r.get("path")
+    base = os.path.realpath(os.path.join(config.DATA, "reports"))
+    try:
+        if not p or not os.path.isfile(p) or not os.path.realpath(p).startswith(base + os.sep) or "/_deleted/" in p:
+            return False
+        dst_dir = os.path.join(base, "_deleted", time.strftime("%Y-%m-%d"))
+        config.makedirs(dst_dir)
+        dst = os.path.join(dst_dir, "%d_%s" % (r["id"], os.path.basename(p)))
+        os.rename(p, dst)
+        db.run("INSERT INTO trash_moves(report_id,orig,trash,at) VALUES(?,?,?,?) ON CONFLICT(report_id) DO UPDATE SET trash=excluded.trash, at=excluded.at", (r["id"], p, dst, now_utc()))
+        return True
+    except OSError as e:
+        log.warning("trash %s: %s", p, e)
+        return False
+
+
+def untrash_file(r):
+    m = db.one("SELECT * FROM trash_moves WHERE report_id=?", (r["id"],))
+    try:
+        if m and os.path.isfile(m["trash"]) and not os.path.exists(m["orig"]):
+            os.rename(m["trash"], m["orig"])
+    except OSError as e:
+        log.warning("untrash: %s", e)
+
+
+def sweep_tombstones():
+    """Report rows that arrived deleted (or got deleted by the peer): move the local file. Idempotent, cheap."""
+    n = 0
+    for r in db.q("SELECT * FROM report WHERE deleted_at IS NOT NULL"):
+        if is_deleted(r):
+            n += 1 if trash_file(r) else 0
+        else:
+            untrash_file(r)
+    return n
+
+
+# ======================================================================================================================
+# client: the sync thread
+# ======================================================================================================================
+class PeerDown(Exception):
+    pass
+
+
+def _call(base, path, params=None, timeout=6, method="GET", body=None, raw=False):
+    tok = role.token()
+    if not base or not tok:
+        raise PeerDown("no peer address or token configured")
+    n = node.get()
+    url = base.rstrip("/") + path + (("?" + urllib.parse.urlencode(params)) if params else "")
+    hdr = {"Authorization": "Bearer " + tok, "X-DIT-Slot": str(n.get("slot")), "X-DIT-Uuid": n.get("uuid") or "", "X-DIT-Name": n.get("name") or ""}
+    data = json.dumps(body).encode() if body is not None else None
+    if data:
+        hdr["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, method=method, headers=hdr)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            b = r.read()
+            return r.status, (b if raw else json.loads(b.decode() or "{}")), dict(r.headers)
+    except urllib.error.HTTPError as e:
+        b = e.read()
+        try:
+            return e.code, (b if raw else json.loads(b.decode() or "{}")), dict(e.headers)
+        except ValueError:
+            return e.code, {"error": b[:200].decode("utf8", "replace")}, dict(e.headers)
+    except (urllib.error.URLError, OSError, TimeoutError, ValueError) as e:
+        raise PeerDown(str(getattr(e, "reason", e)))
+
+
+SYNC = None          # the running NodeSync
+
+
+class NodeSync(threading.Thread):
+    def __init__(self, peers):
+        super().__init__(daemon=True, name="dit-nodesync")
+        self.peers = [p for p in (peers or []) if p]
+        self.good = None
+        self.stop = threading.Event()
+        self.kick = threading.Event()
+        self.lock = threading.RLock()
+        self.st = {"state": "starting", "reason": "", "last_ok": None, "first_fail": None, "last_apply": 0.0, "peer": None, "left": None,
+                   "skew_s": None, "held": 0, "files_pending": 0, "slot_choice": False, "applied_rows": 0}
+        self.files_dirty = True
+
+    def _set(self, **kw):
+        with self.lock:
+            self.st.update(kw)
+
+    def info(self):
+        with self.lock:
+            return dict(self.st)
+
+    def run(self):
+        backoff = POLL_EVERY
+        while not self.stop.is_set():
+            try:
+                ok = self.tick()
+                backoff = POLL_EVERY if ok else min(60.0, backoff * 1.5)
+            except Exception as e:
+                log.exception("nodesync tick")
+                self._set(state="not_syncing", reason="internal error: %s: %s" % (type(e).__name__, e))
+                backoff = min(60.0, backoff * 1.5)
+            self.kick.wait(backoff)
+            self.kick.clear()
+
+    # ---- one look at the peer ----
+    def find_peer(self):
+        order = ([self.good] if self.good else []) + [p for p in self.peers if p != self.good]
+        last = None
+        for base in order:
+            try:
+                code, j, _ = _call(base, "/api/node/status", timeout=3)
+            except PeerDown as e:
+                last = e; continue
+            if code == 200:
+                self.good = base
+                return base, j
+            last = PeerDown("status %s" % code)
+        raise last or PeerDown("no peer address")
+
+    def tick(self):
+        try:
+            base, ps = self.find_peer()
+        except PeerDown as e:
+            ff = self.st["first_fail"] or time.time()
+            self._set(state="not_syncing", reason="the other Mac is not reachable since %s. Working on its own; syncs by itself when it is back" % time.strftime("%H:%M", time.localtime(ff)), first_fail=ff, peer=None)
+            return False
+        self._set(last_ok=time.time(), first_fail=None, peer=ps.get("name"))
+        # --- handshake ---
+        if ps.get("protocol") != PROTOCOL or ps.get("schema") != schema_sig():
+            self._set(state="not_syncing", reason="the other Mac is on a different version (protocol/schema): sync is paused, both keep working")
+            return True
+        verdict = ps.get("you")
+        if verdict == "self":
+            self._set(state="not_syncing", reason="both Macs claim slot %s with the same identity (a copied data folder): choose 'this is a new install' on one of them" % node.slot())
+            self._set(slot_choice=True)
+            return True
+        if verdict == "slot_reuse":
+            n = node.get()
+            if n.get("recovery") in ("none", None):
+                node.update(recovery="asked")
+            if node.get().get("recovery") == "asked":
+                self._set(state="not_syncing", reason="this Mac says it is slot %s but its data is new: restore its history from the other Mac?" % node.slot(), slot_choice=True)
+                return True
+        if verdict == "accepted" and node.get().get("recovering") and node.get().get("recovery") in ("none", "asked", None):
+            node.update(recovering=False, recovery="done")        # first contact settled: a new slot, ids from the recovery sub-range stay valid
+        if node.get().get("recovery") == "restore":
+            if not self.recover(base, ps):
+                return True
+        skew = (_to_ms(ps.get("now")) - _to_ms(now_utc())) / 1000.0
+        self._set(skew_s=round(skew, 1), slot_choice=False)
+        peer_uuid, peer_slot = ps["uuid"], ps["slot"]
+        dbid_key = "peer_dbid:%s" % peer_uuid
+        if meta_get(dbid_key) not in (None, ps.get("db_id")):
+            for k in range(3):
+                meta_set("cur:%s:%d" % (peer_uuid, k), 0)         # the peer re-seeded: start again, applying is idempotent
+        meta_set(dbid_key, ps.get("db_id"))
+        left = 0
+        for k in range(3):
+            left += max(0, (ps["seq"].get(str(k)) or 0) - int(meta_get("cur:%s:%d" % (peer_uuid, k), 0) or 0))
+        released = release_quarantine(ps.get("now"))
+        held = db.one("SELECT COUNT(*) n FROM quarantine")["n"]
+        self._set(left=left, held=held)
+        due = (time.time() - self.st["last_apply"]) >= SYNC_EVERY or self.st["last_apply"] == 0
+        need_aud = (ps.get("audit_size") or 0) > self._peer_audit_size(peer_slot)
+        if left <= 0 and not self.files_dirty and not need_aud and released == 0:
+            self.finish(held, skew)
+            return True
+        if not due:
+            self._set(state="catching_up", reason="")
+            return True
+        self._set(state="catching_up", reason="")
+        self.cycle(base, ps)
+        self.st["last_apply"] = time.time()
+        self.finish(held, skew)
+        return True
+
+    def finish(self, held, skew):
+        sweep_tombstones()
+        if abs(skew) > SKEW_LIMIT_S:
+            self._set(state="not_syncing", reason="the clock of the other Mac differs by %d min: the newest edit may be wrong" % round(abs(skew) / 60))
+        elif held:
+            self._set(state="not_syncing", reason="%d rows are held back because they are stamped in the future of the other Mac's clock" % held)
+        else:
+            self._set(state="synced", reason="", synced_at=time.time())
+
+    def cycle(self, base, ps):
+        peer_uuid, peer_slot = ps["uuid"], ps["slot"]
+        for k in range(3):                                   # parents first: shared rows, then jobs / reports, then their files
+            cur = int(meta_get("cur:%s:%d" % (peer_uuid, k), 0) or 0)
+            batches = 0
+            while not self.stop.is_set():
+                code, j, _ = _call(base, "/api/node/changes", {"cls": k, "after": cur, "limit": BATCH}, timeout=30)
+                if code == 429:
+                    return
+                if code != 200:
+                    raise PeerDown("changes: %s %s" % (code, j.get("error") if isinstance(j, dict) else ""))
+                cnt, touched = apply_items(j["items"], peer_slot, ps.get("now"))
+                cur = j["upto"]
+                meta_set("cur:%s:%d" % (peer_uuid, k), cur)
+                self._set(applied_rows=self.st["applied_rows"] + cnt["applied"])
+                if touched:
+                    self.files_dirty = True
+                batches += 1
+                if not j["more"] or batches >= 60:
+                    break
+        self.sync_files(base)
+        self.sync_audit(base, peer_slot)
+
+    # ---- files: Range, resume, sha256 ----
+    def sync_files(self, base):
+        todo = []
+        for r in db.q("SELECT id,path,sha256,deleted_at,restored_at FROM report"):
+            if r["path"] and not is_deleted(r) and not os.path.isfile(r["path"]) and not db.one("SELECT 1 FROM trash_moves WHERE report_id=?", (r["id"],)):
+                todo.append((os.path.relpath(r["path"], config.DATA), r["sha256"]))
+        for c in db.q("SELECT job_id,rel,thumb FROM clip WHERE thumb IS NOT NULL"):
+            if c["thumb"] and not os.path.isfile(c["thumb"]):
+                todo.append((os.path.relpath(c["thumb"], config.DATA), None))
+        self._set(files_pending=len(todo))
+        for rel, sha in todo:
+            if self.stop.is_set():
+                return
+            try:
+                self.fetch_file(base, rel, sha)
+            except (PeerDown, OSError, ValueError) as e:
+                log.info("file %s: %s", rel, e)
+                continue
+            self._set(files_pending=self.st["files_pending"] - 1)
+        self.files_dirty = bool(self.st["files_pending"] > 0)
+
+    def fetch_file(self, base, rel, sha_row):
+        code, meta, _ = _call(base, "/api/node/filemeta", {"rel": rel}, timeout=60)
+        if code != 200:
+            raise PeerDown("filemeta %s" % code)
+        dest = os.path.join(config.DATA, rel)
+        config.makedirs(os.path.dirname(dest))
+        tmp = dest + ".partial"
+        have = os.path.getsize(tmp) if os.path.exists(tmp) else 0
+        if have > meta["size"]:
+            have = 0
+        with open(tmp, "ab" if have else "wb") as f:
+            while have < meta["size"]:
+                code, b, _ = _call(base, "/api/node/file", {"rel": rel, "off": have, "len": CHUNK}, timeout=60, raw=True)
+                if code != 200 or not b:
+                    raise PeerDown("file chunk %s" % code)
+                f.write(b); f.flush(); have += len(b)
+            os.fsync(f.fileno())
+        h = hashlib.sha256()
+        with open(tmp, "rb") as f:
+            for b in iter(lambda: f.read(CHUNK), b""):
+                h.update(b)
+        if h.hexdigest() != meta["sha256"] or (sha_row and h.hexdigest() != sha_row):
+            os.rename(tmp, tmp + ".bad")
+            raise ValueError("sha256 mismatch for %s" % rel)
+        os.rename(tmp, dest)
+
+    def _peer_audit_path(self, slot):
+        return os.path.join(config.DATA, "logs", "audit-peer-%d.jsonl" % slot)
+
+    def _peer_audit_size(self, slot):
+        try:
+            return os.path.getsize(self._peer_audit_path(slot))
+        except OSError:
+            return 0
+
+    def sync_audit(self, base, peer_slot):
+        p = self._peer_audit_path(peer_slot)
+        config.makedirs(os.path.dirname(p))
+        for _ in range(40):
+            off = self._peer_audit_size(peer_slot)
+            code, b, hdr = _call(base, "/api/node/audit", {"offset": off}, timeout=30, raw=True)
+            if code != 200 or not b:
+                break
+            with open(p, "ab") as f:
+                f.write(b); f.flush()
+
+    # ---- recovery: this Mac was wiped; the peer serves its own rows back ----
+    def recover(self, base, ps):
+        me = node.slot()
+        for t in RECOVERY_ORDER:
+            cur = int(meta_get("recov:%s" % t, 0) or 0)
+            while True:
+                code, j, _ = _call(base, "/api/node/recovery", {"tbl": t, "after": cur, "slot": me}, timeout=30)
+                if code != 200:
+                    raise PeerDown("recovery: %s" % code)
+                if j["items"]:
+                    apply_items(j["items"], ps["slot"], ps.get("now"), recovering_rows=True)
+                cur = j["upto"]; meta_set("recov:%s" % t, cur)
+                if not j["more"]:
+                    break
+        # the audit chain of this Mac, if the peer kept it
+        own = os.path.join(config.DATA, "logs", "audit.jsonl")
+        if not os.path.exists(own):
+            off = 0
+            while True:
+                code, b, _ = _call(base, "/api/node/audit", {"offset": off, "of": me}, timeout=30, raw=True)
+                if code != 200 or not b:
+                    break
+                config.makedirs(os.path.dirname(own))
+                with open(own, "ab") as f:
+                    f.write(b)
+                off += len(b)
+        _call(base, "/api/node/accept", method="POST", body={}, timeout=10)
+        node.update(recovering=False, recovery="done")
+        audit.log("recovered_from_peer", peer=ps.get("name"))
+        return True
+
+
+def choose(restore):
+    """The one-time question after a reinstall (in-page, no dialog). restore=True pulls this Mac's rows back; False = a new, empty install."""
+    n = node.get()
+    if restore:
+        node.update(recovery="restore")
+    else:
+        node.new_uuid()
+        node.update(recovery="newinstall")
+    if SYNC:
+        SYNC.kick.set()
+    return node.get()
+
+
+def link_info(hub=None):
+    n = node.get()
+    base = {"mode": "node", "role": "node", "slot": n.get("slot"), "node": n.get("name"), "recovering": bool(n.get("recovering")), "recovery": n.get("recovery")}
+    if SYNC is None:
+        return {**base, "state": "not_syncing", "text": "Not syncing: sync is not running on this Mac."}
+    i = SYNC.info()
+    peer = i.get("peer") or "the other Mac"
+    if i["state"] == "synced":
+        ago = int(time.time() - (i.get("synced_at") or time.time()))
+        text = "Synced with %s (%d s ago)" % (peer, ago)
+    elif i["state"] == "catching_up":
+        text = "Catching up with %s: %s changes left" % (peer, i.get("left") if i.get("left") is not None else "some")
+    elif i["state"] == "starting":
+        text = "Looking for the other Mac"
+    else:
+        text = "Not syncing: %s" % i.get("reason")
+    return {**base, **i, "text": text, "files_pending": i.get("files_pending")}
+
+
+def unsynced_count():
+    """Rows this Mac authored that the peer has not pulled yet is unknowable without asking; the page shows the log size instead."""
+    try:
+        return db.one("SELECT COUNT(*) n FROM node_chg")["n"]
+    except Exception:
+        return None
