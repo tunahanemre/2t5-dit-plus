@@ -30,7 +30,7 @@ CREATE TABLE IF NOT EXISTS drive(
   first_seen TEXT NOT NULL, last_seen TEXT);
 CREATE TABLE IF NOT EXISTS drive_assign(
   drive_id INTEGER NOT NULL REFERENCES drive(id), project_id INTEGER NOT NULL REFERENCES project(id),
-  role TEXT NOT NULL CHECK(role IN ('A','B')), created TEXT NOT NULL, PRIMARY KEY(project_id,role));
+  role TEXT NOT NULL CHECK(role IN ('A','B','D')), created TEXT NOT NULL, PRIMARY KEY(project_id,role));
 CREATE TABLE IF NOT EXISTS job(
   id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, day_id INTEGER NOT NULL, card_id INTEGER REFERENCES card(id),
   state TEXT NOT NULL, reason TEXT, source_path TEXT, source_uuid TEXT, source_name TEXT, source_serial TEXT,

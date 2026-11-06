@@ -6,7 +6,7 @@ import json, logging, mimetypes, os, re, socket, subprocess, sys, threading, tim
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from dit import config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, VERSION
+from dit import config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, VERSION
 
 PORT = int(os.environ.get("DIT_PORT", "2560"))
 UI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
@@ -15,7 +15,7 @@ IDX = None
 READY = True                      # main() sets it False until the data volume is proven and the role's parts are running
 BOOT = {"why": ""}
 log = logging.getLogger("dit.http")
-TOKEN_POST = {"/api/repl/fence", "/api/repl/stepdown", "/api/node/accept"}                       # machine-to-machine, bearer token, allowed on the tailnet listener
+TOKEN_POST = {"/api/calc/plan", "/api/calc/check", "/api/repl/fence", "/api/repl/stepdown", "/api/node/accept"}                       # machine-to-machine, bearer token, allowed on the tailnet listener
 OWNER_POST = {"/api/repl/promote", "/api/repl/rejoin", "/api/repl/reseed", "/api/node/choose"}   # the owner, on THIS machine's loopback listener only
 
 
@@ -380,6 +380,28 @@ def _rixd(q, body, h): _tok(h); _need_primary(); return repl.index_page(q["key"]
 def _raud(q, body, h):
     _tok(h); _need_primary(); b, total = repl.audit_chunk(int(q.get("offset", 0)))
     return 200, b, "application/octet-stream", [("X-Total", str(total))]
+
+# ---------------- calculator door (read-only, loopback and tailnet, no token): same numbers as bin/dit-calc ----------------
+@route("GET", "/api/calc/library")
+def _clib(q, body, h): return calc.load()
+
+@route("GET", "/api/calc/cameras")
+def _ccams(q, body, h): return {"cameras": calc.cameras(), "library": calc.load()["version"]}
+
+@route("GET", "/api/calc/formats")
+def _cfmt(q, body, h): return {"formats": calc.formats(q.get("camera")), "library": calc.load()["version"]}
+
+@route("GET", "/api/calc/rate")
+def _crate(q, body, h): return calc.rate(q.get("camera"), q.get("codec"), q.get("res"), q.get("fps"), q.get("setting"), int(q.get("audio_ch", 0) or 0))
+
+@route("POST", "/api/calc/plan")
+def _cplan(q, body, h):
+    return calc.plan(body.get("cameras") or [], hours_per_day=float(body.get("hours_per_day", 1)), card_gb=float(body.get("card_gb", 512)), copies=int(body.get("copies", 2)),
+                     drive_mbs=(float(body["drive_mbs"]) if body.get("drive_mbs") else None), days=int(body.get("days", 1)))
+
+@route("POST", "/api/calc/check")
+def _ccheck(q, body, h):
+    return {"flags": calc.check_settings(body.get("tech") or {}, calc.merge_expected(body.get("expected")), body.get("label") or "")}
 
 # ---------------- dual-active node API (dit/dual.py): token-checked, read-only except accept / choose / delete ----------------
 def _need_node():

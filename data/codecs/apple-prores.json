@@ -1,0 +1,163 @@
+{
+ "library": "apple-prores",
+ "version": 1,
+ "updated": "2026-11-07",
+ "entries": [
+  {
+   "id": "apple-prores-422-proxy-1080p2997",
+   "maker": "Apple",
+   "family": "ProRes",
+   "codec": "ProRes 422 Proxy",
+   "ffprobe": [
+    "prores"
+   ],
+   "profile": "422 Proxy",
+   "w": 1920,
+   "h": 1080,
+   "fps": 29.97,
+   "bit_depth": 10,
+   "chroma": "4:2:2",
+   "mbps": 45,
+   "scales": [
+    "pixels",
+    "fps"
+   ],
+   "method": "published",
+   "rank": 1,
+   "evidence": "official doc",
+   "verified": true,
+   "source": "https://support.apple.com/en-us/102207",
+   "note": "Apple publishes the target data rate for 1920x1080 at 29.97 fps only. Other sizes and frame rates are scaled from it by pixel count and frame rate: an ESTIMATE that can be off by roughly 20 percent (larger frames compress slightly better). Replace with the maker's tool rows when they are added."
+  },
+  {
+   "id": "apple-prores-422-lt-1080p2997",
+   "maker": "Apple",
+   "family": "ProRes",
+   "codec": "ProRes 422 LT",
+   "ffprobe": [
+    "prores"
+   ],
+   "profile": "422 LT",
+   "w": 1920,
+   "h": 1080,
+   "fps": 29.97,
+   "bit_depth": 10,
+   "chroma": "4:2:2",
+   "mbps": 102,
+   "scales": [
+    "pixels",
+    "fps"
+   ],
+   "method": "published",
+   "rank": 1,
+   "evidence": "official doc",
+   "verified": true,
+   "source": "https://support.apple.com/en-us/102207",
+   "note": "Apple publishes the target data rate for 1920x1080 at 29.97 fps only. Other sizes and frame rates are scaled from it by pixel count and frame rate: an ESTIMATE that can be off by roughly 20 percent (larger frames compress slightly better). Replace with the maker's tool rows when they are added."
+  },
+  {
+   "id": "apple-prores-422-1080p2997",
+   "maker": "Apple",
+   "family": "ProRes",
+   "codec": "ProRes 422",
+   "ffprobe": [
+    "prores"
+   ],
+   "profile": "422",
+   "w": 1920,
+   "h": 1080,
+   "fps": 29.97,
+   "bit_depth": 10,
+   "chroma": "4:2:2",
+   "mbps": 147,
+   "scales": [
+    "pixels",
+    "fps"
+   ],
+   "method": "published",
+   "rank": 1,
+   "evidence": "official doc",
+   "verified": true,
+   "source": "https://support.apple.com/en-us/102207",
+   "note": "Apple publishes the target data rate for 1920x1080 at 29.97 fps only. Other sizes and frame rates are scaled from it by pixel count and frame rate: an ESTIMATE that can be off by roughly 20 percent (larger frames compress slightly better). Replace with the maker's tool rows when they are added."
+  },
+  {
+   "id": "apple-prores-422-hq-1080p2997",
+   "maker": "Apple",
+   "family": "ProRes",
+   "codec": "ProRes 422 HQ",
+   "ffprobe": [
+    "prores"
+   ],
+   "profile": "422 HQ",
+   "w": 1920,
+   "h": 1080,
+   "fps": 29.97,
+   "bit_depth": 10,
+   "chroma": "4:2:2",
+   "mbps": 220,
+   "scales": [
+    "pixels",
+    "fps"
+   ],
+   "method": "published",
+   "rank": 1,
+   "evidence": "official doc",
+   "verified": true,
+   "source": "https://support.apple.com/en-us/102207",
+   "note": "Apple publishes the target data rate for 1920x1080 at 29.97 fps only. Other sizes and frame rates are scaled from it by pixel count and frame rate: an ESTIMATE that can be off by roughly 20 percent (larger frames compress slightly better). Replace with the maker's tool rows when they are added."
+  },
+  {
+   "id": "apple-prores-4444-1080p2997",
+   "maker": "Apple",
+   "family": "ProRes",
+   "codec": "ProRes 4444",
+   "ffprobe": [
+    "prores"
+   ],
+   "profile": "4444",
+   "w": 1920,
+   "h": 1080,
+   "fps": 29.97,
+   "bit_depth": 12,
+   "chroma": "4:4:4",
+   "mbps": 330,
+   "scales": [
+    "pixels",
+    "fps"
+   ],
+   "method": "published",
+   "rank": 1,
+   "evidence": "official doc",
+   "verified": true,
+   "source": "https://support.apple.com/en-us/102207",
+   "note": "Apple publishes the target data rate for 1920x1080 at 29.97 fps only. Other sizes and frame rates are scaled from it by pixel count and frame rate: an ESTIMATE that can be off by roughly 20 percent (larger frames compress slightly better). Replace with the maker's tool rows when they are added."
+  },
+  {
+   "id": "apple-prores-4444-xq-1080p2997",
+   "maker": "Apple",
+   "family": "ProRes",
+   "codec": "ProRes 4444 XQ",
+   "ffprobe": [
+    "prores"
+   ],
+   "profile": "4444 XQ",
+   "w": 1920,
+   "h": 1080,
+   "fps": 29.97,
+   "bit_depth": 12,
+   "chroma": "4:4:4",
+   "mbps": 500,
+   "scales": [
+    "pixels",
+    "fps"
+   ],
+   "method": "published",
+   "rank": 1,
+   "evidence": "official doc",
+   "verified": true,
+   "source": "https://support.apple.com/en-us/102207",
+   "note": "Apple publishes the target data rate for 1920x1080 at 29.97 fps only. Other sizes and frame rates are scaled from it by pixel count and frame rate: an ESTIMATE that can be off by roughly 20 percent (larger frames compress slightly better). Replace with the maker's tool rows when they are added."
+  }
+ ]
+}

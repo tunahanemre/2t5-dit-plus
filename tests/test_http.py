@@ -30,7 +30,16 @@ def test_pages_headers_and_no_delete_route_at_all(w, srv):
     assert code == 200 and b"2T5 DIT" in body and "no-store" in h["Cache-Control"] and "default-src 'self'" in h["Content-Security-Policy"]
     assert req(pa, "GET", "/api/state")[0] == 200
     # not one route on the server can delete, erase or format: none is named so, and DELETE/PUT/PATCH are refused everywhere
+    # (the maintainer 2026-11-07: reports and projects CAN be deleted, as a synced tombstone; files go to reports/_deleted/. Those four POST routes are the only
+    # exception; nothing erases, formats or removes media or a disk.)
+    tomb = re.compile(r"^\^?/api/(project|report)/.*/(delete|restore)\$?$")
     for m, rx, fn in server.ROUTES:
+        if tomb.match(rx.pattern):
+            assert m == "POST", rx.pattern
+            continue
+        if rx.pattern.lstrip("^").startswith("/api/calc/"):          # the calculator door: "formats" there means camera recording formats; read-only maths, no disk is touched
+            assert m == "GET" or rx.pattern.strip("^$") in ("/api/calc/plan", "/api/calc/check"), rx.pattern
+            continue
         assert not re.search(r"delete|remove|erase|format|wipe|clear", rx.pattern + fn.__name__, re.I), rx.pattern
     for p in ("/api/job/1", "/api/project", "/api/drive/assign", "/api/report/1", "/", "/api/anything"):
         for meth in ("DELETE", "PUT", "PATCH"):

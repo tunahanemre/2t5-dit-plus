@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""dit-calc: the camera / codec data-rate calculator for agents (post-agent, dit, ...). Works WITHOUT the server: it reads the bundled
+library (data/codecs/*.json) directly. Read-only. Add --json for machine output. Exit 0 ok, 2 refused (unknown row, not scalable).
+
+  dit-calc library                                     versions and row counts
+  dit-calc cameras                                     makers / families / models in the library
+  dit-calc formats [--camera NAME]                     rows for a camera (codec, size, fps, Mbps, rank, verified, source)
+  dit-calc rate --camera NAME --codec C [--res WxH] [--fps N] [--setting S] [--audio-ch N]
+  dit-calc plan --cam "Label:entry-id[:WxH[:fps[:audio_ch[:hours]]]]" ... [--hours H] [--days D] [--card GB] [--copies N] [--drive-mbs N]
+  dit-calc check --expect expect.json --tech tech.json [--label "Cam B clip 012"]   settings check, information only
+Numbers use decimal GB. Rows marked estimated are scaled from the maker's published row and are never verified.
+"""
+import argparse, json, os, sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from dit import calc
+
+
+def out(obj, as_json):
+    if as_json:
+        print(json.dumps(obj, indent=1, sort_keys=True))
+        return
+    if isinstance(obj, list):
+        for r in obj:
+            print("  ".join("%s=%s" % (k, v) for k, v in r.items() if v not in (None, [], "")))
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            if isinstance(v, list) and v and isinstance(v[0], dict):
+                print(k + ":")
+                for r in v:
+                    print("  " + "  ".join("%s=%s" % (a, b) for a, b in r.items() if b not in (None, "")))
+            else:
+                print("%s: %s" % (k, v))
+    else:
+        print(obj)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="dit-calc", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--json", action="store_true")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("library"); sub.add_parser("cameras")
+    f = sub.add_parser("formats"); f.add_argument("--camera")
+    r = sub.add_parser("rate")
+    for a in ("camera", "codec", "res", "fps", "setting"):
+        r.add_argument("--" + a)
+    r.add_argument("--audio-ch", type=int, default=0)
+    p = sub.add_parser("plan"); p.add_argument("--cam", action="append", required=True)
+    p.add_argument("--hours", type=float, default=1.0); p.add_argument("--days", type=int, default=1); p.add_argument("--card", type=float, default=512)
+    p.add_argument("--copies", type=int, default=2); p.add_argument("--drive-mbs", type=float)
+    c = sub.add_parser("check"); c.add_argument("--expect", required=True); c.add_argument("--tech", required=True); c.add_argument("--label", default="")
+    a = ap.parse_args(argv)
+    try:
+        if a.cmd == "library":
+            out(calc.load()["libraries"], a.json)
+        elif a.cmd == "cameras":
+            out(calc.cameras(), a.json)
+        elif a.cmd == "formats":
+            out(calc.formats(a.camera), a.json)
+        elif a.cmd == "rate":
+            out(calc.rate(a.camera, a.codec, a.res, a.fps, a.setting, a.audio_ch), a.json)
+        elif a.cmd == "plan":
+            cams = []
+            for s in a.cam:
+                parts = s.split(":")
+                cam = {"label": parts[0], "entry": parts[1]}
+                if len(parts) > 2 and parts[2]:
+                    w, h = parts[2].lower().split("x"); cam.update(w=int(w), h=int(h))
+                if len(parts) > 3 and parts[3]: cam["fps"] = float(parts[3])
+                if len(parts) > 4 and parts[4]: cam["audio_ch"] = int(parts[4])
+                if len(parts) > 5 and parts[5]: cam["hours"] = float(parts[5])
+                cams.append(cam)
+            out(calc.plan(cams, hours_per_day=a.hours, card_gb=a.card, copies=a.copies, drive_mbs=a.drive_mbs, days=a.days), a.json)
+        elif a.cmd == "check":
+            exp, tech = json.load(open(a.expect)), json.load(open(a.tech))
+            flags = calc.check_settings(tech, calc.merge_expected(exp), a.label)
+            out({"flags": flags, "ok": not flags}, a.json)
+    except (ValueError, OSError) as e:
+        print("refused: %s" % e, file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -84,6 +84,10 @@ def pair():
         n.post("/api/settings", {"assets_url": "http://127.0.0.1:9"})
     yield w
     w.a.kill(); w.b.kill()
+    keep = os.path.join(SANDBOX, "_last-dual-logs"); os.makedirs(keep, exist_ok=True)       # server logs of the last run, for diagnosis
+    for f in os.listdir(root):
+        if f.endswith(".log"):
+            shutil.copy(os.path.join(root, f), os.path.join(keep, f))
     for i in w.imgs.values(): i.cleanup()
     shutil.rmtree(root, ignore_errors=True)
 
@@ -170,3 +174,53 @@ def test_both_offload_offline_then_union_same_project_merges_and_files_arrive(pa
         for ch in n.rows("SELECT tbl,pk FROM node_chg"):
             pass
     assert time.time() - t0 < 600
+
+
+def test_wiped_mac_asks_once_then_gets_its_own_rows_back_and_keeps_offloading_meanwhile(pair):
+    """C1: a Mac whose data folder is gone comes back with the same slot and a new uuid. It is never refused for good: it can create rows at once
+    (recovery sub-range), is asked ONE question, and the peer serves its rows back; new ids then continue above the restored maximum."""
+    w = pair
+    link_up(w)
+    in_sync(w)
+    p_old = w.b.post("/api/project", {"name": "2026-11-BEFORE-WIPE", "client": "Y"})[1]["id"]
+    wait_for(lambda: any(p["name"] == "2026-11-BEFORE-WIPE" for p in w.a.get("/api/projects")[1]["projects"]), 40, what="a has the row")
+    w.b.kill()
+    stamp = time.strftime("%H%M%S")
+    shutil.move(w.b.data, w.b.data + ".wiped-" + stamp)                  # moved aside, never deleted
+    shutil.move(w.b.statedir, w.b.statedir + ".wiped-" + stamp)
+    w.b.start(DEAD)                                                     # back, alone: new uuid, empty database, link down
+    p_new = w.b.post("/api/project", {"name": "2026-11-WHILE-ALONE", "client": "Z"})[1]["id"]
+    assert p_new >> 40 == 1 and p_new >= (1 << 40) + (1 << 39), p_new     # works at once, from the recovery sub-range
+    w.b.restart(w.ports[0])                                             # the link returns
+    wait_for(lambda: w.b.link().get("recovery") == "asked", 40, what="the one-time question")
+    assert w.b.link()["state"] == "not_syncing"
+    assert w.b.post("/api/node/choose", {"restore": True})[0] == 200
+    wait_for(lambda: w.b.link().get("recovery") == "done", 60, what="recovery done")
+    names = {p["name"] for p in w.b.get("/api/projects")[1]["projects"]}
+    assert {"2026-11-BEFORE-WIPE", "2026-11-WHILE-ALONE"} <= names, names
+    assert w.b.rows("SELECT id FROM project WHERE name='2026-11-BEFORE-WIPE'")[0]["id"] == p_old
+    p3 = w.b.post("/api/project", {"name": "2026-11-AFTER", "client": "Z"})[1]["id"]
+    assert p3 > p_old and p3 >> 40 == 1                                  # MAX(id)+1 inside the range, healed
+    in_sync(w, 90)
+    assert "2026-11-WHILE-ALONE" in {p["name"] for p in w.a.get("/api/projects")[1]["projects"]}
+
+
+def test_delete_made_offline_syncs_both_ways_and_wins_over_a_later_edit_on_the_other_mac(pair):
+    w = pair
+    link_up(w); in_sync(w)
+    pid = w.a.post("/api/project", {"name": "2026-11-DOOMED", "client": "old"})[1]["id"]
+    keep = w.b.post("/api/project", {"name": "2026-11-KEPT", "client": "k"})[1]["id"]
+    wait_for(lambda: {"2026-11-DOOMED", "2026-11-KEPT"} <= {p["name"] for p in w.b.get("/api/projects")[1]["projects"]} and
+             {"2026-11-DOOMED", "2026-11-KEPT"} <= {p["name"] for p in w.a.get("/api/projects")[1]["projects"]}, 40, what="both have both")
+    cut(w)
+    assert w.b.post("/api/project/%d/delete" % pid)[0] == 200                                   # offline delete on the mini
+    assert w.a.post("/api/project/%d/delete" % keep)[0] == 200                                  # and the other way round on the MacBook
+    assert "2026-11-DOOMED" not in {p["name"] for p in w.b.get("/api/projects")[1]["projects"]}
+    assert "2026-11-DOOMED" in {p["name"] for p in w.a.get("/api/projects")[1]["projects"]}      # not yet known on the other Mac
+    link_up(w); in_sync(w, 90)
+    for n in (w.a, w.b):
+        names = {p["name"] for p in n.get("/api/projects")[1]["projects"]}
+        assert "2026-11-DOOMED" not in names and "2026-11-KEPT" not in names, (n.name, names)
+    rows = w.a.rows("SELECT id,deleted_at,deleted_by FROM project WHERE id IN (?,?)", (pid, keep))     # rows are still there (hidden, never removed)
+    assert len(rows) == 2 and all(r["deleted_at"] for r in rows)
+    assert {r["id"]: r["deleted_by"] for r in rows} == {pid: 1, keep: 0}

@@ -149,7 +149,8 @@ def migrate(backup_dir=None):
     Returns a dict of what it did. With backup_dir and a non-empty database a VACUUM INTO copy is taken first."""
     done = {"rebuilt": [], "backup": None}
     c = db.conn()
-    if backup_dir and db.one("SELECT COUNT(*) n FROM project")["n"]:
+    first = not db.one("SELECT 1 FROM sqlite_master WHERE type='table' AND name='node_meta'") or not meta_get("db_id")
+    if backup_dir and first and db.one("SELECT COUNT(*) n FROM project")["n"]:          # only at the FIRST migration, not at every boot
         os.makedirs(backup_dir, exist_ok=True)
         done["backup"] = backup_to(os.path.join(backup_dir, "dit.db.pre-dual-%s" % time.strftime("%Y%m%d-%H%M%S")))
     with db._wlock:

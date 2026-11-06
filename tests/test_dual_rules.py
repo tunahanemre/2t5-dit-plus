@@ -220,7 +220,7 @@ def test_migration_drops_natural_key_uniques_widens_drive_role_and_takes_a_vacuu
         db.run("INSERT INTO project(name,created) VALUES('2026-11-L',?)", (db.now(),))
     node.seed(0, name="legacy", recovering=False)
     done = dual.migrate(backup_dir=os.path.join(data, "backups"))
-    assert set(done["rebuilt"]) >= {"project", "shoot_day", "camera", "report", "drive_assign"}
+    assert set(done["rebuilt"]) >= {"project", "shoot_day", "camera", "report"}
     assert done["backup"] and os.path.isfile(done["backup"])                                # VACUUM INTO, never a raw WAL copy
     bk = sqlite3.connect(done["backup"]); assert bk.execute("SELECT COUNT(*) FROM project").fetchone()[0] == 1; bk.close()
     db.run("INSERT INTO project(name,created) VALUES('2026-11-L',?)", (db.now(),))        # now allowed
