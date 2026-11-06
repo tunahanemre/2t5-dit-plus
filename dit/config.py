@@ -14,9 +14,9 @@ TELEGRAM_API = os.environ.get("DIT_TELEGRAM_API", "https://api.telegram.org")
 DRIVE_SENTINEL = ".2t5-dit-drive"
 OTHER_SENTINELS = (".system-mount-sentinel", ".system-vault-id")      # STUDIO-SYS-01/STUDIO-SYS-04, STUDIO-VAULT-A
 CARD_ID_FILE = ".2t5-card-id"
-# Volumes by name (the maintainer 2026-11-07): STUDIO-SYS-01 is excluded ALWAYS (card and target); the boot disk too. STUDIO-SYS-02/03/04 are never cards, only opt-in
+# Volumes by name (the maintainer 2026-11-07): STUDIO-SYS-01 is excluded ALWAYS (card and target); the boot disk too; A001 (2 TB HFS) is OFF LIMITS ("a001 is off limits"): never a card, never a target, never probed or indexed. STUDIO-SYS-02/03/04 are never cards, only opt-in
 # copy destinations; STUDIO-SYS-02 is the live Google Drive mirror, role "D" (Drive copy), locked until the setting drive_copy_enabled is switched on.
-EXCLUDED_VOLUMES = tuple(x for x in os.environ.get("DIT_EXCLUDED_VOLUMES", "STUDIO-SYS-01").split(",") if x)
+EXCLUDED_VOLUMES = tuple(x for x in os.environ.get("DIT_EXCLUDED_VOLUMES", "STUDIO-SYS-01,A001").split(",") if x)
 DRIVE_COPY_VOLUME = os.environ.get("DIT_DRIVE_COPY_VOLUME", "STUDIO-SYS-02")
 SYSTEM_VOLUMES = tuple(x for x in os.environ.get("DIT_SYSTEM_VOLUMES", "STUDIO-SYS-02,STUDIO-SYS-03,STUDIO-SYS-04").split(",") if x)
 # macOS writes these to a mounted card; never hashed, never copied

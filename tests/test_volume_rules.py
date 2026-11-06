@@ -66,3 +66,22 @@ def test_drive_copy_role_d_is_locked_until_switched_on_and_only_for_ws02(w):
     db.set_setting("drive_copy_enabled", True)                                               # The maintainer switches it on himself
     projects.assign_drive(studio_sys_02, pid, "D")
     assert db.one("SELECT drive_id FROM drive_assign WHERE project_id=? AND role='D'", (pid,))["drive_id"] == studio_sys_02
+
+
+def test_a001_is_off_limits_like_ws01_never_probed_classified_indexed_or_written(w):
+    m = _mkvol(w, "A001")                                                    # looks exactly like a camera card (DCIM/100GOPRO)
+    w.hub._attach(m)
+    v = w.hub.vols[m]
+    assert v["kind"] == "system" and "excluded" in v["why"] and "volume_uuid" not in v          # not probed: no diskutil facts were read
+    assert not db.q("SELECT id FROM job") and not db.q("SELECT id FROM drive")
+    assert volumes.classify({"mount": m, "name": "A001", "internal": False, "disk_image": True})[0] == "system"
+    with pytest.raises(ValueError):
+        w.hub.mark_card(m)
+    with pytest.raises(ValueError):
+        w.hub.prepare_drive(m)
+    assert os.listdir(m) == ["DCIM"]                                                         # nothing was written
+    assert "A001" in config.EXCLUDED_VOLUMES and "STUDIO-SYS-01" in config.EXCLUDED_VOLUMES
+    pid = projects.create_project("2026-11-A001-TEST")
+    did = db.run("INSERT INTO drive(name,first_seen) VALUES('A001',?)", (db.now(),))
+    with pytest.raises(projects.Refused, match="excluded"):
+        projects.assign_drive(did, pid, "A")

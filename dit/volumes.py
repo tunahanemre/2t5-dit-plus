@@ -88,6 +88,8 @@ def camera_family(mount):
 def classify(v):
     """-> (kind, why). kind: 'system' | 'drive' | 'card' | 'unclassified'."""
     m = v["mount"]
+    if v.get("name") in config.EXCLUDED_VOLUMES or os.path.basename(m.rstrip("/")) in config.EXCLUDED_VOLUMES:
+        return "system", "excluded volume (never a card, never a target)"
     try:
         if os.path.realpath(m) == "/" or guard.dev(m) == guard.dev("/"):
             return "system", "boot volume"
