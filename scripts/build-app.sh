@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Build the native 2T5 DIT app (Wails v2 + Go, same approach as 2T5 DECK+: Go shell + webview). BUILD ONLY: it never installs to /Applications or the Dock
+# and never launches the app. Install happens at the live switch, with the maintainer's go (docs/DUAL-ACTIVE.md).
+#   scripts/build-app.sh                -> app/build/bin/2T5 DIT.app
+# Needs: go, the Wails module in the Go module cache (no internet: GOPROXY=off), Xcode command line tools. The `wails` CLI is NOT required.
+# Env: DIT_APP_SIGN="<identity>" (default ad-hoc "-"), DIT_APP_STAMP=<text> build id.
+set -euo pipefail
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+OUT="$REPO/app/build/bin"
+APP="$OUT/2T5 DIT.app"
+SIGN="${DIT_APP_SIGN:--}"
+mkdir -p "$OUT"
+echo "==> go test"
+( cd "$REPO/app" && CGO_LDFLAGS="-framework UniformTypeIdentifiers" GOFLAGS=-mod=mod GOPROXY=off go test ./... )
+echo "==> go build"
+( cd "$REPO/app" && CGO_LDFLAGS="-framework UniformTypeIdentifiers -mmacosx-version-min=11.0" GOFLAGS=-mod=mod GOPROXY=off go build -tags production -ldflags "-X main.buildStamp=${DIT_APP_STAMP:-dev}" -o "$OUT/2T5DIT" . )
+echo "==> bundle"
+rm -rf "$APP.tmp"
+mkdir -p "$APP.tmp/Contents/MacOS" "$APP.tmp/Contents/Resources"
+cp "$OUT/2T5DIT" "$APP.tmp/Contents/MacOS/2T5DIT"
+cp "$REPO/launcher/2T5 DIT.app/Contents/Resources/AppIcon.icns" "$APP.tmp/Contents/Resources/AppIcon.icns"   # the 2T5 icon (same as the Dock launcher)
+sed -e 's/com.2t5.dit-launcher/com.2t5.dit-app/' "$REPO/launcher/2T5 DIT.app/Contents/Info.plist" > "$APP.tmp/Contents/Info.plist"
+printf 'APPL????' > "$APP.tmp/Contents/PkgInfo"
+if [ -d "$APP" ]; then mv "$APP" "$APP.old-$(date +%Y%m%d-%H%M%S)"; fi   # never deletes: the previous build is renamed
+mv "$APP.tmp" "$APP"
+echo "==> codesign ($SIGN)"
+codesign --force --deep -s "$SIGN" "$APP"
+codesign --verify --deep --strict "$APP" && echo "signature ok"
+echo "==> selftest (no window): attach logic against DIT_APP_PORT=${DIT_APP_PORT:-2560} (launchd untouched when DIT_APP_NO_LAUNCHD=1)"
+echo "built: $APP"
