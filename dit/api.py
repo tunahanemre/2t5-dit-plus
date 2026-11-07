@@ -110,12 +110,16 @@ def _sound_view(m):
 def _sound_filter(key, val, m, kind, link):
     """key:value filters for the Clips search. kind:sound  scene:12a  take:3  circled:yes  wild:yes  rate:44100  qc:clipping  recorder:zoom  track:boom  state:unmatched  locked:yes"""
     s = m.get("sound") or {}
-    fl = {**(s.get("flags") or {}), **{f: slate.get(m, f, False) for f in ("wild", "roomtone", "falsestart")}}
+    fl = dict(s.get("flags") or {})
+    for f_ in ("wild", "roomtone", "falsestart"):
+        fl[f_] = bool(fl.get(f_)) or bool(slate.get(m, f_, False))
     ix = s.get("ixml") or {}
     yes = val in ("yes", "true", "1", "")
     if key == "kind": return kind == val
-    if key == "scene": return val in (slate.get(m, "scene") or ix.get("scene") or (m.get("technical") or {}).get("scene") or "").lower()
-    if key == "take": return val == (slate.get(m, "take") or ix.get("take") or (m.get("technical") or {}).get("take") or "").lower()
+    if key == "scene": return val in str(slate.get(m, "scene") or ix.get("scene") or (m.get("technical") or {}).get("scene") or "").lower()
+    if key == "take":
+        from . import avsync as _a
+        return _a._norm_id(val) == _a._norm_id(slate.get(m, "take") or ix.get("take") or (m.get("technical") or {}).get("take") or "")
     if key == "shot": return val in (slate.get(m, "shot") or "").lower()
     if key == "circled": return bool(slate.get(m, "flag", False) or fl.get("circled")) == yes
     if key in ("wild", "roomtone", "falsestart"): return bool(fl.get(key)) == yes

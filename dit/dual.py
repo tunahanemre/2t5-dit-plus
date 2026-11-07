@@ -1018,6 +1018,11 @@ class NodeSync(threading.Thread):
                     self._set(refused_rows=(self.st.get("refused_rows", 0) if fresh else 0) + bad, refused_at=time.time())
                 if touched:
                     self.files_dirty = True
+                    try:                                  # a peer's clip rows arrived (a card offloaded on the other Mac): the sound/video matching looks again
+                        from . import avsync
+                        avsync.kick()
+                    except Exception:
+                        pass
                 batches += 1
                 if not j["more"] or batches >= 60:
                     break

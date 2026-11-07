@@ -81,6 +81,11 @@ def _clip_info(job_id, opts=None):
     for r in db.q("SELECT rel, role, state FROM job_file_dest WHERE job_id=?", (job_id,)):
         ver.setdefault(r["rel"], {})[r["role"]] = r["state"]
     out = []
+    try:
+        from . import avsync
+        lidx = avsync.link_index()
+    except Exception:
+        lidx = {"video": {}, "sound": {}}
     for c in db.q("SELECT f.rel AS rel, c.meta_json, c.thumb, f.size, f.src_hash FROM job_file f LEFT JOIN clip c ON c.job_id=f.job_id AND c.rel=f.rel WHERE f.job_id=? ORDER BY f.rel", (job_id,)):
         m = json.loads(c["meta_json"]) if c.get("meta_json") else {}
         t = m.get("technical") or {}
@@ -96,9 +101,11 @@ def _clip_info(job_id, opts=None):
         only = (opts or {}).get("only")                              # export of chosen clips: {job_id: {rel, ...}}
         if only is not None and c["rel"] not in (only.get(job_id) or ()):
             continue
+        if (opts or {}).get("only_sound") and not m.get("sound"):
+            continue                                                  # the Sound log lists sound files only
         if (opts or {}).get("ignore_audio") and categories.is_audio_clip(t, c["rel"]):
             continue                                                  # "ignore audio clips": sound files stay out of the clip and thumbnail reports
-        out.append({"rel": c["rel"], "name": os.path.basename(c["rel"]), "size": c["size"], "hash": c["src_hash"], "tech": t, "meta": m, "frames": frames, "ver": v,
+        out.append({"rel": c["rel"], "job_id": job_id, "link": (lidx["sound"] if m.get("sound") else lidx["video"]).get((job_id, c["rel"])), "name": os.path.basename(c["rel"]), "size": c["size"], "hash": c["src_hash"], "tech": t, "meta": m, "frames": frames, "ver": v,
                     "verified": bool(v) and all(s == "verified" for s in v.values()) and len(v) >= len([d for d in dests if d["state"] == "complete"]) > 0})
     return j, dests, out
 
