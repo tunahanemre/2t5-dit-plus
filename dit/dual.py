@@ -11,7 +11,7 @@ can never travel back to its author. Applying uses upsert on the primary key onl
 """
 from __future__ import annotations
 import hashlib, json, logging, os, re, sqlite3, threading, time, urllib.error, urllib.parse, urllib.request
-from . import config, db, node, role, audit, VERSION
+from . import config, db, node, role, audit, group, VERSION
 
 log = logging.getLogger("dit.dual")
 
@@ -274,7 +274,7 @@ def status():
         c.close()
     aud = os.path.join(config.DATA, "logs", "audit.jsonl")
     n = node.get()
-    return {"mode": "node", "protocol": PROTOCOL, "schema": schema_sig(), "version": VERSION, "slot": n.get("slot"), "uuid": n.get("uuid"),
+    return {"group_epoch": group.epoch() if group.enabled() else None, "mode": "node", "protocol": PROTOCOL, "schema": schema_sig(), "version": VERSION, "slot": n.get("slot"), "uuid": n.get("uuid"),
             "name": n.get("name"), "hwid": n.get("hwid"), "now": now_utc(), "seq": seq, "db_id": dbid, "recovering": bool(n.get("recovering")),
             "audit_size": os.path.getsize(aud) if os.path.exists(aud) else 0, "running": 0, "live": _live_block()}
 
@@ -769,13 +769,20 @@ class PeerDown(Exception):
 
 
 def _call(base, path, params=None, timeout=6, method="GET", body=None, raw=False):
-    tok = role.token()
-    if not base or not tok:
-        raise PeerDown("no peer address or token configured")
     n = node.get()
-    url = base.rstrip("/") + path + (("?" + urllib.parse.urlencode(params)) if params else "")
-    hdr = {"Authorization": "Bearer " + tok, "X-DIT-Slot": str(n.get("slot")), "X-DIT-Uuid": n.get("uuid") or "", "X-DIT-Name": n.get("name") or ""}
+    full = path + (("?" + urllib.parse.urlencode(params)) if params else "")
     data = json.dumps(body).encode() if body is not None else None
+    hdr = {"X-DIT-Slot": str(n.get("slot")), "X-DIT-Uuid": n.get("uuid") or "", "X-DIT-Name": n.get("name") or ""}
+    if group.enabled():
+        hdr.update(group.sign(group.my_slot(), method, full, data or b""))          # a group: every request is signed, no bearer secret travels
+    else:
+        tok = role.token()
+        if not base or not tok:
+            raise PeerDown("no peer address or token configured")
+        hdr["Authorization"] = "Bearer " + tok                                         # single-machine pair set up by hand (rollback path)
+    if not base:
+        raise PeerDown("no peer address configured")
+    url = base.rstrip("/") + full
     if data:
         hdr["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=data, method=method, headers=hdr)
@@ -817,6 +824,7 @@ class NodeSync(threading.Thread):
         self.st = {"state": "starting", "reason": "", "last_ok": None, "first_fail": None, "last_apply": 0.0, "peer": None, "left": None,
                    "skew_s": None, "held": 0, "files_pending": 0, "slot_choice": False, "applied_rows": 0}
         self.files_dirty = True
+        self.refused = None
 
     def _set(self, **kw):
         with self.lock:
@@ -843,6 +851,7 @@ class NodeSync(threading.Thread):
     def tick_all(self):
         """Mesh: with several members every one of them is looked at in turn (each has its own cursor, keyed by its uuid, so catching up with one never
         disturbs another). With one peer this is exactly the old single tick. The page shows the worst state of the lot."""
+        self.refresh_peers()
         if len(self.peers) <= 1:
             return self.tick()
         oks, per = [], {}
@@ -857,6 +866,15 @@ class NodeSync(threading.Thread):
                 self.st.update(state=worst["state"], reason=worst.get("reason", ""), peer=worst.get("peer"))
         return all(oks)
 
+    def refresh_peers(self):
+        """In a group the peers are the other members' addresses (kept current by the members list); DIT_PEERS stays for the hand-made pair."""
+        if not group.enabled():
+            return
+        urls = group.peer_urls()
+        with self.lock:
+            keep = [p for p in self.peers if p in urls or not group.enabled()]
+            self.peers = keep + [u for u in urls if u not in keep]
+
     def find_peer(self, only=None):
         order = [only] if only else ([self.good] if self.good else []) + [p for p in self.peers if p != self.good]
         last = None
@@ -867,7 +885,10 @@ class NodeSync(threading.Thread):
                 last = e; continue
             if code == 200:
                 self.good = base
+                self.refused = None
                 return base, j
+            if code in (401, 403):
+                self.refused = "%s" % (j.get("error") if isinstance(j, dict) else code)
             last = PeerDown("status %s" % code)
         raise last or PeerDown("no peer address")
 
@@ -875,6 +896,9 @@ class NodeSync(threading.Thread):
         try:
             base, ps = self.find_peer(only)
         except PeerDown as e:
+            if self.refused:
+                self._set(state="not_syncing", reason="the other Mac does not accept this Mac: %s" % self.refused, peer=None)
+                return False
             ff = self.st["first_fail"] or time.time()
             self._set(state="not_syncing", reason="the other Mac is not reachable since %s. Working on its own; syncs by itself when it is back" % time.strftime("%H:%M", time.localtime(ff)), first_fail=ff, peer=None)
             return False
@@ -885,6 +909,20 @@ class NodeSync(threading.Thread):
         if ps.get("protocol") != PROTOCOL or ps.get("schema") != schema_sig():
             self._set(state="not_syncing", reason="the other Mac is on a different version (protocol/schema): sync is paused, both keep working")
             return True
+        if group.enabled():
+            if int(ps.get("group_epoch") or 0) > group.epoch():          # this Mac missed a rotate: ask the peer (which holds the new key) for it
+                try:
+                    code, j, _ = _call(base, "/api/group/rekey", method="POST", body={}, timeout=10)
+                    if code == 200:
+                        group.rekey_apply(j)
+                except (PeerDown, Exception) as e:
+                    log.info("re-key: %s", e)
+            try:
+                code, j, _ = _call(base, "/api/group/members", timeout=10)
+                if code == 200:
+                    group.merge_members(j, int(ps.get("slot")))
+            except PeerDown:
+                pass
         verdict = ps.get("you")
         if verdict == "self":
             self._set(state="not_syncing", reason="both Macs claim slot %s with the same identity (a copied data folder): choose 'this is a new install' on one of them" % node.slot())

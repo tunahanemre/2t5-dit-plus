@@ -56,11 +56,15 @@ def test_codes_slots_revoke_rotate_and_signatures(w):
     with pytest.raises(group.Refused, match="no longer"):
         group.verify(group.sign(1, "GET", "/p"), "GET", "/p")
     assert group.verify(group.sign(2, "GET", "/p"), "GET", "/p") == 2
-    # rotate: every old signature stops
+    # rotate: an old signature is still honoured for the grace period (so a Mac that was away can re-key), then it stops
     old = group.sign(2, "GET", "/q")
     group.rotate()
+    assert group.verify(old, "GET", "/q") == 2
+    group._set("prev_until", time.time() - 1)                                                   # the grace is over
+    with pytest.raises(group.Refused, match="too old"):
+        group.verify(group.sign(2, "GET", "/q2", epoch_no=1, secret_hex=group._get("prev_secret")), "GET", "/q2")
     with pytest.raises(group.Refused, match="bad signature"):
-        group.verify(old, "GET", "/q")
+        group.verify(group.sign(2, "GET", "/q3", epoch_no=2, secret_hex="cd" * 32), "GET", "/q3")   # a wrong key at the current epoch
     assert group.verify(group.sign(2, "GET", "/q"), "GET", "/q") == 2                            # signed with the new key
     assert group.state()["epoch"] == 2 and [m["slot"] for m in group.state()["members"] if m["revoked_at"]] == [1]
     assert "secret" not in str(group.state())

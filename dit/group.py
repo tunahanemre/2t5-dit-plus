@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS grp_code(code_hash TEXT PRIMARY KEY, created REAL NOT
 """
 CODE_TTL = 600
 SKEW = 120
+PREV_GRACE = 30 * 86400          # after a rotate the previous secret is still accepted for 30 days (a machine that was away re-keys by itself on its first contact)
 _nonces = {}
 
 
@@ -26,8 +27,18 @@ class Refused(Exception):
     pass
 
 
+class Stale(Refused):
+    """The RECEIVER is on an older key epoch than the sender: it must re-key (it does so on its own next contact)."""
+
+
+_ensured = None
+
+
 def ensure():
-    db.conn().executescript(SCHEMA)
+    global _ensured
+    if _ensured != db._path:                      # once per database file, not on every read
+        db.conn().executescript(SCHEMA)
+        _ensured = db._path
 
 
 def _get(k, d=None):
@@ -69,7 +80,9 @@ def make_group(name=None, url=None):
         return state()
     _set("mode", "group"); _set("group_id", secrets.token_hex(6)); _set("secret", secrets.token_hex(32)); _set("epoch", 1)
     n = node.get() if node.configured() else {"uuid": "single-" + secrets.token_hex(4), "name": name}
-    db.run("INSERT INTO grp_member(slot,uuid,name,url,joined) VALUES(?,?,?,?,?)", (0, n.get("uuid"), name or n.get("name") or "this machine", url, time.strftime("%Y-%m-%dT%H:%M:%S")))
+    me = node.slot() if node.configured() else 0
+    _set("my_slot", me); _set("keeper_slot", me)
+    db.run("INSERT INTO grp_member(slot,uuid,name,url,joined) VALUES(?,?,?,?,?)", (me, n.get("uuid"), name or n.get("name") or "this machine", url, time.strftime("%Y-%m-%dT%H:%M:%S")))
     audit.log("group_created", group=_get("group_id"))
     return state()
 
@@ -108,7 +121,7 @@ def unwrap(blob, code):
     return bytes(x ^ y for x, y in zip(b, _stream(code, len(b)))).hex()
 
 
-def join_request(code, uuid, name, url=None, now=None):
+def join_request(code, uuid, name, url=None, now=None, want_slot=None):
     """Runs on the secret keeper. Accepts a valid unused unexpired code exactly once; assigns the next free slot. -> what the joiner needs."""
     now = now or time.time()
     row = db.one("SELECT * FROM grp_code WHERE code_hash=?", (_h(code.strip().upper()),))
@@ -121,20 +134,24 @@ def join_request(code, uuid, name, url=None, now=None):
     if db.one("SELECT 1 FROM grp_member WHERE uuid=? AND revoked_at IS NULL", (uuid,)):
         raise Refused("this machine is already a member")
     slot = (db.one("SELECT COALESCE(MAX(slot),-1)+1 s FROM grp_member")["s"])
+    if want_slot is not None and not db.one("SELECT 1 FROM grp_member WHERE slot=?", (int(want_slot),)):
+        slot = int(want_slot)                               # a machine that already holds history keeps the slot its rows were written under
     db.run("INSERT INTO grp_member(slot,uuid,name,url,joined) VALUES(?,?,?,?,?)", (slot, uuid, name, url, time.strftime("%Y-%m-%dT%H:%M:%S")))
     db.run("UPDATE grp_code SET used_by=?, used_at=? WHERE code_hash=?", (slot, now, row["code_hash"]))
     audit.log("group_join", slot=slot, name=name)
-    return {"slot": slot, "group_id": _get("group_id"), "epoch": int(_get("epoch", 1)), "secret": wrap(_get("secret"), code.strip().upper()),
+    return {"slot": slot, "keeper_slot": int(_get("keeper_slot", 0)), "group_id": _get("group_id"), "epoch": int(_get("epoch", 1)), "secret": wrap(_get("secret"), code.strip().upper()),
             "peers": [{"slot": m["slot"], "name": m["name"], "url": m["url"]} for m in db.q("SELECT * FROM grp_member WHERE revoked_at IS NULL AND slot!=?", (slot,))]}
 
 
-def accept_join(resp, code, my_uuid, my_name):
+def accept_join(resp, code, my_uuid, my_name, my_url=None):
     """Runs on the joiner with the keeper's answer: becomes a member under the assigned slot."""
     ensure()
-    _set("mode", "group"); _set("group_id", resp["group_id"]); _set("epoch", resp["epoch"]); _set("secret", unwrap(resp["secret"], code.strip().upper())); _set("my_slot", resp["slot"])
+    if node.configured() and int(resp["slot"]) != node.slot():
+        raise Refused("the group gave this Mac slot %s but its data was written under slot %s (that slot is taken in the group). Nothing was changed." % (resp["slot"], node.slot()))
+    _set("mode", "group"); _set("group_id", resp["group_id"]); _set("epoch", resp["epoch"]); _set("secret", unwrap(resp["secret"], code.strip().upper())); _set("my_slot", resp["slot"]); _set("keeper_slot", resp.get("keeper_slot", 0))
     for p in resp.get("peers") or []:
         db.run("INSERT OR REPLACE INTO grp_member(slot,uuid,name,url,joined) VALUES(?,?,?,?,?)", (p["slot"], "peer-%d" % p["slot"], p["name"], p["url"], time.strftime("%Y-%m-%dT%H:%M:%S")))
-    db.run("INSERT OR REPLACE INTO grp_member(slot,uuid,name,url,joined) VALUES(?,?,?,?,?)", (resp["slot"], my_uuid, my_name, None, time.strftime("%Y-%m-%dT%H:%M:%S")))
+    db.run("INSERT OR REPLACE INTO grp_member(slot,uuid,name,url,joined) VALUES(?,?,?,?,?)", (resp["slot"], my_uuid, my_name, my_url, time.strftime("%Y-%m-%dT%H:%M:%S")))
     audit.log("group_joined", slot=resp["slot"])
     return state()
 
@@ -143,6 +160,8 @@ def revoke(slot):
     m = db.one("SELECT * FROM grp_member WHERE slot=?", (int(slot),))
     if not m:
         raise KeyError("no such member")
+    if _get("keeper_slot") is not None and int(_get("keeper_slot")) != my_slot():
+        raise Refused("only the machine that made the group (slot %s) can revoke members" % _get("keeper_slot"))
     if m["slot"] == int(_get("my_slot", 0)):
         raise Refused("a machine cannot revoke itself; leave the group instead")
     db.run("UPDATE grp_member SET revoked_at=? WHERE slot=?", (time.strftime("%Y-%m-%dT%H:%M:%S"), int(slot)))
@@ -152,7 +171,7 @@ def revoke(slot):
 
 def rotate():
     """New secret, epoch + 1. Every old signature stops verifying; members re-key from the keeper over a request signed with their OLD key (grace of one hour)."""
-    _set("prev_secret", _get("secret")); _set("prev_until", time.time() + 3600)
+    _set("prev_secret", _get("secret")); _set("prev_until", time.time() + PREV_GRACE)
     _set("secret", secrets.token_hex(32)); _set("epoch", int(_get("epoch", 1)) + 1)
     audit.log("group_rotate", epoch=_get("epoch"))
     return state()
@@ -163,18 +182,36 @@ def member_key(slot, secret_hex=None):
     return hmac.new(s, ("member:%d" % int(slot)).encode(), hashlib.sha256).digest()
 
 
-def sign(slot, method, path, body=b"", ts=None, secret_hex=None):
+def epoch():
+    return int(_get("epoch", 0) or 0)
+
+
+def my_slot():
+    return int(_get("my_slot", node.slot() if node.configured() else 0))
+
+
+def enabled():
+    """True when this machine is in a group (not single-machine mode) and holds its secret: node sync routes then accept SIGNED requests only."""
+    try:
+        return _get("mode", "single") == "group" and _get("secret") is not None
+    except Exception:
+        return False
+
+
+def sign(slot, method, path, body=b"", ts=None, secret_hex=None, epoch_no=None):
     ts = int(ts or time.time())
     nonce = secrets.token_hex(8)
     msg = "|".join((method.upper(), path, str(ts), nonce, hashlib.sha256(body or b"").hexdigest())).encode()
-    return {"X-DIT-Group-Slot": str(slot), "X-DIT-Group-Ts": str(ts), "X-DIT-Group-Nonce": nonce, "X-DIT-Group-Sig": hmac.new(member_key(slot, secret_hex), msg, hashlib.sha256).hexdigest()}
+    return {"X-DIT-Group-Slot": str(slot), "X-DIT-Group-Ts": str(ts), "X-DIT-Group-Nonce": nonce, "X-DIT-Group-Epoch": str(epoch_no if epoch_no is not None else epoch()),
+            "X-DIT-Group-Sig": hmac.new(member_key(slot, secret_hex), msg, hashlib.sha256).hexdigest()}
 
 
-def verify(headers, method, path, body=b"", now=None):
-    """-> member slot, or raises Refused. Checks: member exists and is not revoked, time within SKEW, nonce unused, signature."""
+def verify_ex(headers, method, path, body=b"", now=None):
+    """-> (member slot, the secret it verified with), or raises Refused. Checks: member exists and is not revoked, time within SKEW, nonce unused,
+    key epoch (the current secret; after a rotate the previous one for PREV_GRACE), signature."""
     try:
         slot, ts, nonce, sig = int(headers["X-DIT-Group-Slot"]), int(headers["X-DIT-Group-Ts"]), headers["X-DIT-Group-Nonce"], headers["X-DIT-Group-Sig"]
-    except (KeyError, ValueError):
+    except (KeyError, ValueError, TypeError):
         raise Refused("unsigned request")
     m = db.one("SELECT * FROM grp_member WHERE slot=?", (slot,))
     if not m or m["revoked_at"]:
@@ -184,14 +221,82 @@ def verify(headers, method, path, body=b"", now=None):
         raise Refused("request time is too far from this machine's clock")
     if nonce in _nonces:
         raise Refused("replayed request")
+    try:
+        ep = int(headers.get("X-DIT-Group-Epoch") or epoch())
+    except ValueError:
+        ep = epoch()
+    mine = epoch()
+    if ep > mine:
+        raise Stale("the receiving Mac is on an older group key (epoch %d, sender %d): it re-keys on its own next contact" % (mine, ep))
+    secret = _get("secret")
+    if ep < mine:
+        if not _get("prev_secret") or float(_get("prev_until", 0) or 0) < now:
+            raise Refused("the group key was rotated and this Mac's key is too old: join again with a new code")
+        secret = _get("prev_secret")
     msg = "|".join((method.upper(), path, str(ts), nonce, hashlib.sha256(body or b"").hexdigest())).encode()
-    if not hmac.compare_digest(hmac.new(member_key(slot), msg, hashlib.sha256).hexdigest(), sig):
+    if not hmac.compare_digest(hmac.new(member_key(slot, secret), msg, hashlib.sha256).hexdigest(), sig):
         raise Refused("bad signature")
     for k in [k for k, t in _nonces.items() if t < now - 2 * SKEW]:
         del _nonces[k]
     _nonces[nonce] = now
     db.run("UPDATE grp_member SET last_seen=? WHERE slot=?", (time.strftime("%Y-%m-%dT%H:%M:%S"), slot))
-    return slot
+    return slot, secret
+
+
+def verify(headers, method, path, body=b"", now=None):
+    return verify_ex(headers, method, path, body, now)[0]
+
+
+def rekey_serve(headers, method, path, body=b"", now=None):
+    """Any member that holds the CURRENT secret can hand it to a member that is one rotate behind: the answer is wrapped to that member's OLD key,
+    so only that member (and not a revoked one: verify refuses it) can read it."""
+    slot, used = verify_ex(headers, method, path, body, now)
+    return {"epoch": epoch(), "slot": slot, "secret": wrap(_get("secret"), member_key(slot, used).hex())}
+
+
+def rekey_apply(resp):
+    old = _get("secret")
+    new = unwrap(resp["secret"], member_key(my_slot(), old).hex())
+    _set("prev_secret", old); _set("prev_until", time.time() + PREV_GRACE)
+    _set("secret", new); _set("epoch", int(resp["epoch"]))
+    audit.log("group_rekeyed", epoch=int(resp["epoch"]))
+    return epoch()
+
+
+def members_payload():
+    return {"epoch": epoch(), "keeper_slot": int(_get("keeper_slot", 0)), "slot": my_slot(),
+            "members": db.q("SELECT slot,uuid,name,url,revoked_at FROM grp_member ORDER BY slot")}
+
+
+def merge_members(p, from_slot):
+    """Learn the member list from a peer: unknown members are added (address and all); an address is taken from the member itself or when none is known;
+    a REVOCATION is believed only when it comes from the keeper (the machine that made the group)."""
+    ensure()
+    keeper = int(p.get("keeper_slot", 0))
+    n = 0
+    for m in p.get("members") or []:
+        ex = db.one("SELECT * FROM grp_member WHERE slot=?", (int(m["slot"]),))
+        if not ex:
+            db.run("INSERT INTO grp_member(slot,uuid,name,url,joined,revoked_at) VALUES(?,?,?,?,?,?)",
+                   (int(m["slot"]), m.get("uuid") or "peer-%d" % m["slot"], m.get("name"), m.get("url"), time.strftime("%Y-%m-%dT%H:%M:%S"), m.get("revoked_at") if from_slot == keeper else None)); n += 1
+            continue
+        if int(m["slot"]) == my_slot():
+            continue
+        if m.get("url") and (not ex["url"] or int(m["slot"]) == from_slot) and m["url"] != ex["url"]:
+            db.run("UPDATE grp_member SET url=? WHERE slot=?", (m["url"], int(m["slot"]))); n += 1
+        if int(m["slot"]) == from_slot and m.get("uuid") and ex["uuid"] != m["uuid"]:
+            db.run("UPDATE grp_member SET uuid=? WHERE slot=?", (m["uuid"], int(m["slot"]))); n += 1
+        if from_slot == keeper and m.get("revoked_at") and not ex["revoked_at"]:
+            db.run("UPDATE grp_member SET revoked_at=? WHERE slot=?", (m["revoked_at"], int(m["slot"]))); n += 1
+    return n
+
+
+def peer_urls():
+    out = []
+    for m in db.q("SELECT slot,url FROM grp_member WHERE revoked_at IS NULL AND url IS NOT NULL AND url!='' AND slot!=?", (my_slot(),)):
+        u = m["url"]
+        out.append(u if u.startswith("http") else "http://" + u)
+    return out
 
 
 def qr_svg(text, px=4):

@@ -15,7 +15,7 @@ IDX = None
 READY = True                      # main() sets it False until the data volume is proven and the role's parts are running
 BOOT = {"why": ""}
 log = logging.getLogger("dit.http")
-TOKEN_POST = {"/api/group/join-request", "/api/calc/plan", "/api/calc/check", "/api/repl/fence", "/api/repl/stepdown", "/api/node/accept"}                       # machine-to-machine, bearer token, allowed on the tailnet listener
+TOKEN_POST = {"/api/group/rekey", "/api/group/join-request", "/api/calc/plan", "/api/calc/check", "/api/repl/fence", "/api/repl/stepdown", "/api/node/accept"}                       # machine-to-machine, bearer token, allowed on the tailnet listener
 OWNER_POST = {"/api/group/make", "/api/group/invite", "/api/group/revoke", "/api/group/rotate", "/api/group/accept", "/api/repl/promote", "/api/repl/rejoin", "/api/repl/reseed", "/api/node/choose"}   # the owner, on THIS machine's loopback listener only
 
 
@@ -104,9 +104,11 @@ class Handler(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         if n > 2_000_000: raise ValueError("body too large")
         raw = self.rfile.read(n) if n else b"{}"
+        self._raw = raw if n else b""                     # exactly the bytes the sender signed (an empty body is signed as empty)
         return json.loads(raw.decode() or "{}")
 
     def _dispatch(self, method):
+        self._raw = b""
         u = urllib.parse.urlparse(self.path)
         path, qs = u.path, {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
         if not READY and path != "/api/health":
@@ -141,12 +143,12 @@ class Handler(BaseHTTPRequestHandler):
                         if isinstance(res, tuple): return self._send(*res)
                         return self._send(200, res)
                     except repl.AuthError as e:
-                        return self._send(401, {"error": str(e)})
+                        return self._send(401, {"error": str(e), **getattr(e, "extra", {})})
                     except repl.Busy as e:
                         return self._send(429, {"error": str(e)})
                     except repl.Refused as e:
                         return self._send(409, {"error": str(e)})
-                    except projects.Refused as e:
+                    except (projects.Refused, group.Refused) as e:
                         return self._send(400, {"error": str(e)})
                     except (ValueError, KeyError) as e:
                         return self._send(400, {"error": str(e)})
@@ -393,6 +395,21 @@ def _ad(aid, q, body, h): db.run("UPDATE alert SET active=0 WHERE id=?", (int(ai
 # except from its own threads (peer watch, fence notifier).
 def _tok(h): repl.check_token(h.headers)
 
+def _nauth(h):
+    """Node-to-node routes. In a group: SIGNED requests only (HMAC with the member's key, time, nonce, key epoch); the shared bearer token is refused.
+    Without a group (a pair set up by hand, the rollback path): the bearer token as before."""
+    if group.enabled():
+        try:
+            slot = group.verify(h.headers, h.command, h.path, getattr(h, "_raw", b""))
+        except group.Refused as e:
+            err = repl.AuthError(str(e)); err.extra = {"group_epoch": group.epoch(), "stale": isinstance(e, group.Stale)}
+            raise err
+        if h.headers.get("X-DIT-Slot") not in (None, "", str(slot)):
+            raise repl.AuthError("the slot in the request does not match the signing member")
+        return slot
+    repl.check_token(h.headers)
+
+
 def _need_primary():
     if role.role() != "primary": raise repl.Refused("this machine is %s, not the primary: nothing to replicate from here" % role.role())
 
@@ -457,7 +474,7 @@ def _grp_inv(q, body, h): return group.invite("owner", int(body.get("ttl", group
 @route("POST", "/api/group/join-request")
 def _grp_join(q, body, h):
     """Called by a joining machine; the one-time code is the credential (single use, time limited)."""
-    try: return group.join_request(body["code"], body["uuid"], body.get("name") or "machine", body.get("url"))
+    try: return group.join_request(body["code"], body["uuid"], body.get("name") or "machine", body.get("url"), want_slot=body.get("want_slot"))
     except group.Refused as e: return 403, {"error": str(e)}
 
 @route("POST", "/api/group/accept")
@@ -467,12 +484,23 @@ def _grp_accept(q, body, h):
     n = node.get() if node.configured() else {"uuid": db.get_setting("machine_uuid") or __import__("uuid").uuid4().hex}
     if not db.get_setting("machine_uuid"): db.set_setting("machine_uuid", n["uuid"])
     r = ur.Request(body["keeper"].rstrip("/") + "/api/group/join-request", method="POST", headers={"Content-Type": "application/json"},
-                   data=json.dumps({"code": body["code"], "uuid": n["uuid"], "name": body.get("name") or socket.gethostname(), "url": body.get("url")}).encode())
+                   data=json.dumps({"code": body["code"], "uuid": n["uuid"], "name": body.get("name") or socket.gethostname(), "url": body.get("url"), "want_slot": node.slot() if node.configured() else None}).encode())
     try:
         with ur.urlopen(r, timeout=15) as x: resp = json.loads(x.read().decode())
     except Exception as e:
         raise repl.Refused("the keeper refused or is not reachable: %s" % getattr(e, "reason", e))
-    return group.accept_join(resp, body["code"], n["uuid"], body.get("name") or socket.gethostname())
+    return group.accept_join(resp, body["code"], n["uuid"], body.get("name") or socket.gethostname(), body.get("url"))
+
+@route("GET", "/api/group/members")
+def _grp_members(q, body, h):
+    _nauth(h)
+    return group.members_payload()
+
+@route("POST", "/api/group/rekey")
+def _grp_rekey(q, body, h):
+    if not group.enabled(): return 409, {"error": "this machine is not in a group"}
+    try: return group.rekey_serve(h.headers, h.command, h.path, h._raw)
+    except group.Refused as e: raise repl.AuthError(str(e))
 
 @route("POST", "/api/group/revoke")
 def _grp_rev(q, body, h): return group.revoke(int(body["slot"]))
@@ -541,30 +569,30 @@ def _need_node():
 
 @route("GET", "/api/node/status")
 def _nstatus(q, body, h):
-    _tok(h); _need_node(); st = dual.status()
+    _nauth(h); _need_node(); st = dual.status()
     st["you"] = dual.note_peer(h.headers.get("X-DIT-Slot"), h.headers.get("X-DIT-Uuid"), h.headers.get("X-DIT-Name"))
     return st
 
 @route("GET", "/api/node/changes")
 def _nchanges(q, body, h):
-    _tok(h); _need_node()
+    _nauth(h); _need_node()
     return dual.changes(int(q.get("cls", 0)), int(q.get("after", 0)), max(1, min(int(q.get("limit", dual.BATCH)), dual.BATCH)))
 
 @route("GET", "/api/node/recovery")
 def _nrecovery(q, body, h):
-    _tok(h); _need_node()
+    _nauth(h); _need_node()
     return dual.recovery_rows(q["tbl"], int(q.get("after", 0)), int(q["slot"]))
 
 @route("GET", "/api/node/filemeta")
 def _nfilemeta(q, body, h):
-    _tok(h); _need_node()
+    _nauth(h); _need_node()
     try: return dual.file_meta(q.get("rel", ""))
     except FileNotFoundError: return 404, {"error": "no such file"}
     except ValueError as e: return 400, {"error": str(e)}
 
 @route("GET", "/api/node/file")
 def _nfile(q, body, h):
-    _tok(h); _need_node()
+    _nauth(h); _need_node()
     try: b, total = dual.file_range(q.get("rel", ""), int(q.get("off", 0)), int(q.get("len", dual.CHUNK)))
     except FileNotFoundError: return 404, {"error": "no such file"}
     except ValueError as e: return 400, {"error": str(e)}
@@ -572,12 +600,12 @@ def _nfile(q, body, h):
 
 @route("GET", "/api/node/audit")
 def _naudit(q, body, h):
-    _tok(h); _need_node(); b, total = dual.audit_chunk(int(q.get("offset", 0)), q.get("of"))
+    _nauth(h); _need_node(); b, total = dual.audit_chunk(int(q.get("offset", 0)), q.get("of"))
     return 200, b, "application/octet-stream", [("X-Total", str(total))]
 
 @route("POST", "/api/node/accept")
 def _naccept(q, body, h):
-    _tok(h); _need_node(); dual.accept_peer(h.headers.get("X-DIT-Slot"), h.headers.get("X-DIT-Uuid")); return {"ok": True}
+    _nauth(h); _need_node(); dual.accept_peer(h.headers.get("X-DIT-Slot"), h.headers.get("X-DIT-Uuid")); return {"ok": True}
 
 @route("POST", "/api/node/choose")
 def _nchoose(q, body, h):
@@ -588,7 +616,7 @@ def _nlink(q, body, h): return dual.link_info(HUB)
 
 @route("GET", "/api/node/diskindex")
 def _ndiskindex(q, body, h):
-    _tok(h); _need_node()
+    _nauth(h); _need_node()
     return dual.serve_diskindex(q.get("drive"), int(q.get("after", 0)), int(q.get("limit", 5000)))
 
 @route("GET", "/api/index/peer-drives")
