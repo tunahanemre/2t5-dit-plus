@@ -11,7 +11,7 @@ HARD SAFETY (offload-safety rules; a test proves the first three by forbidding t
   * folders are created one level at a time below the proven mount root only.
 """
 from __future__ import annotations
-import errno, fcntl, json, os, threading, time, logging
+import concurrent.futures, errno, fcntl, json, os, threading, time, logging
 import xxhash
 from . import config, db, guard, live
 
@@ -30,6 +30,14 @@ class Stopped(Exception):
 
 class Blocked(Exception):
     pass
+
+
+class Halted(Exception):
+    """Careful mode gave up on the card after repeated unreadable files: the job waits for the owner (Retry), it is not resumed by itself."""
+
+
+class Unreadable(Exception):
+    """One source file cannot be read (bad sector, stalled device). The file is skipped ONCE and logged; the card is never hammered."""
 
 
 def new_hasher(algo):
@@ -172,6 +180,14 @@ class Offload:
         self.dead = {}          # role -> reason (drive gone / full): this role is out for the rest of this run
         self.source_note = None
         self.source_changed = False
+        self.only = None                 # a set of roles: the current pass touches only these (cascade passes)
+        self.prefer_copy = False         # read from a verified copy instead of the card
+        self.consec = 0                  # unreadable files in a row
+        self.skipped = {}
+        self.hung = False
+        self.stall = float(self.settings.get("stall_secs") or 0)
+        self.settle = float(self.settings.get("settle_secs") or 0)
+        self.source_dev = None
 
     # ---- journal helpers -------------------------------------------------
     def _fd(self, rel, role, state, h=None, err=None):
@@ -189,7 +205,7 @@ class Offload:
                    (reason, self.job_id, role))
 
     def live_roles(self):
-        return [r for r in self.dests if r not in self.dead and not self.dests[r].get("skip")]
+        return [r for r in self.dests if r not in self.dead and not self.dests[r].get("skip") and (self.only is None or r in self.only)]
 
     def _prove(self, role):
         d = self.dests[role]
@@ -215,6 +231,10 @@ class Offload:
         if not self.live_roles():
             raise Blocked("no usable destination: " + "; ".join("%s %s" % kv for kv in self.dead.items()))
         if self.source and os.path.isdir(self.source):
+            try:
+                self.source_dev = os.stat(self.source).st_dev
+            except OSError:
+                pass
             have = {r["rel"] for r in db.q("SELECT rel FROM job_file WHERE job_id=?", (self.job_id,))}
             skipped = []
             files = list_source(self.source, skipped)
@@ -248,13 +268,13 @@ class Offload:
             raise Blocked("; ".join("Copy %s %s" % kv for kv in self.dead.items()))
 
     def _src_for(self, rel):
-        if self.source and os.path.isdir(self.source):
+        if not self.prefer_copy and self.source and os.path.isdir(self.source):
             p = os.path.join(self.source, rel)
             if os.path.exists(p):
                 return p, True
         for role in self.dests:
             r = db.one("SELECT state FROM job_file_dest WHERE job_id=? AND rel=? AND role=?", (self.job_id, rel, role))
-            if r and r["state"] == "verified" and guard.prove(self.dests[role]["root"]) is None and self.devs.get(role) is not None:
+            if r and r["state"] == "verified" and not self.dests[role].get("cascade") and guard.prove(self.dests[role]["root"]) is None and self.devs.get(role) is not None:
                 return os.path.join(self.full(role), rel), False
         return None, False
 
@@ -321,6 +341,64 @@ class Offload:
         from . import audit
         audit.log("copy_verified", job=self.job_id, role=role, rel=rel, hash=digest, algo=self.algo)
 
+    # ---- careful reading: one place every source read goes through ---------------------------------------------
+    def _read_raw(self, fd, rel):
+        return os.read(fd, config.CHUNK)
+
+    def _source_alive(self):
+        """Is the card still mounted and the same device? Asked only after a failed read, with a time limit (a wedged device can block a stat)."""
+        if not self.source:
+            return True
+        ex = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+        try:
+            fut = ex.submit(lambda: os.path.isdir(self.source) and (self.source_dev is None or os.stat(self.source).st_dev == self.source_dev))
+            return bool(fut.result(timeout=10))
+        except Exception:
+            return False
+        finally:
+            ex.shutdown(wait=False)
+
+    def _read(self, fd, rel, ex, from_card):
+        """One chunk. With a stall time (the executor `ex`) a read that gives nothing for that long is given up: Unreadable('stalled'). An I/O error on a
+        card that is still there is Unreadable too; a card that has gone is SourceLost (the job pauses and resumes when it is back)."""
+        try:
+            if ex is None:
+                return self._read_raw(fd, rel)
+            fut = ex.submit(self._read_raw, fd, rel)
+            try:
+                return fut.result(timeout=self.stall)
+            except concurrent.futures.TimeoutError:
+                self.hung = True
+                if from_card and not self._source_alive():
+                    raise SourceLost("the card stopped answering and is no longer mounted (%s)" % rel)
+                raise Unreadable("stalled: no data for %d s" % int(self.stall))
+        except OSError as e:
+            if from_card and not self._source_alive():
+                raise SourceLost("read error on %s: %s" % (rel, e.strerror))
+            if e.errno in (errno.ENODEV, errno.ENXIO, errno.ENOENT) and not from_card:
+                raise SourceLost("read error on %s: %s" % (rel, e.strerror))
+            raise Unreadable("read error: %s" % (e.strerror or e))
+
+    def _skip(self, rel, outs, why):
+        """Skip a file ONCE: close its partial writes (left as NAME.partial, never deleted), record 'skipped' for every role, log it, let the device settle,
+        and stop altogether after five in a row. The file is only read again by an explicit Retry."""
+        for role, o in list(outs.items()):
+            try:
+                o[0].close()
+            except OSError:
+                pass
+            self._fd(rel, role, "skipped", None, why)
+        self.skipped[rel] = why
+        db.event("skipped_unreadable", "%s: %s (skipped once, not retried)" % (rel, why), self.job_id)
+        from . import audit
+        audit.log("skipped_unreadable", job=self.job_id, rel=rel, why=why)
+        log.warning("job %s: skipped %s: %s", self.job_id, rel, why)
+        self.consec += 1
+        if self.consec >= 5:
+            raise Halted("halted: %d unreadable files in a row. The card is left alone (not read any further). Check the card and the reader, then press Retry." % self.consec)
+        if self.settle and self.stop.wait(self.settle):
+            raise Stopped()
+
     def _copy_one(self, rel, f, roles, src, from_card):
         outs = {}
         for role in roles:
@@ -342,6 +420,9 @@ class Offload:
         try:
             fd = os.open(src, os.O_RDONLY)
         except OSError as e:
+            if from_card and self._source_alive():
+                self._skip(rel, outs, "cannot open: %s" % (e.strerror or e))
+                return
             for role, o in outs.items():
                 o[0].close()
             raise SourceLost("cannot open %s: %s" % (src, e.strerror))
@@ -349,17 +430,26 @@ class Offload:
         tele = self.progress.tele
         sent = {}
         t_file = time.monotonic()
+        ex = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="dit-read") if (self.stall and from_card) else None
+        src_lim = self.settings.get("src_read_limit") if from_card else None
+        got_src, unread, hung_here = 0, None, False
         try:
             while True:
                 if self.stop.is_set():
                     raise Stopped()
                 t0 = time.monotonic()
                 try:
-                    buf = os.read(fd, config.CHUNK)
-                except OSError as e:
-                    raise SourceLost("read error on %s: %s" % (rel, e.strerror))
+                    buf = self._read(fd, rel, ex, from_card)
+                except Unreadable as u:
+                    unread = str(u); hung_here = self.hung and "stalled" in unread
+                    break
                 if not buf:
                     break
+                got_src += len(buf)
+                if src_lim:                                       # a per-volume read limit on the card (the wait counts as the card's time)
+                    lag = got_src / (float(src_lim) * 1e6) - (time.monotonic() - t_file)
+                    if lag > 0:
+                        time.sleep(lag)
                 tele.meter("src").add(len(buf), time.monotonic() - t0)
                 h.update(buf)
                 for role in list(outs):
@@ -387,7 +477,14 @@ class Offload:
                 except OSError: pass
             raise
         finally:
-            os.close(fd)
+            if ex is not None:
+                ex.shutdown(wait=False)
+            if not hung_here:
+                os.close(fd)                                      # a stalled read still holds the descriptor: it is left open, never closed under a blocked read
+        if unread:
+            self._skip(rel, outs, unread)
+            return
+        self.consec = 0
         digest = h.hexdigest()
         known = f.get("src_hash")
         if known and digest != known:
@@ -447,7 +544,7 @@ class Offload:
                     self._prove(role)
                     self.progress.tele.vfile[role] = r["rel"]
                     got = hash_file(path, self.algo, lambda n: self.progress.add("verify", n, role), self.stop,
-                                    meter=self.progress.tele.meter("v:" + role), limit=self.dests[role].get("limit_mbs"))
+                                    meter=self.progress.tele.meter("v:" + role), limit=self.dests[role].get("read_limit_mbs") or self.dests[role].get("limit_mbs"))
                 except Stopped:
                     return
                 except OSError as e:
@@ -484,7 +581,7 @@ class Offload:
         try:
             for r in db.q("SELECT rel,src_hash FROM job_file WHERE job_id=? AND src_hash IS NOT NULL ORDER BY rel", (self.job_id,)):
                 got = hash_file(os.path.join(self.source, r["rel"]), self.algo, lambda n: self.progress.add("src", n), self.stop,
-                                meter=self.progress.tele.meter("vs"))
+                                meter=self.progress.tele.meter("vs"), limit=self.settings.get("src_read_limit"))
                 if got != r["src_hash"]:
                     bad.append(r["rel"])
         except Stopped:
@@ -498,8 +595,22 @@ class Offload:
         return True
 
     def run(self):
-        """Copy -> verify (-> retry bad files, max 2 rounds) -> source check. Raises SourceLost / Stopped / Blocked."""
+        """Copy -> verify (-> retry bad files, max 2 rounds) -> source check; then the cascade roles (the Drive copy) from a VERIFIED copy, not the card.
+        Raises SourceLost / Stopped / Blocked for the primary roles; a cascade role that fails is marked failed and never changes the primary result."""
         self.plan()
+        casc = [r for r in self.dests if self.dests[r].get("cascade") and not self.dests[r].get("skip")]
+        prim = [r for r in self.dests if r not in casc and not self.dests[r].get("skip")]
+        src_ok = None
+        if prim or not casc:
+            self.only = set(prim) if casc else None
+            self._rounds()
+            src_ok = self.source_verify()
+        if casc:
+            self.cascade(casc)
+        self.only = None
+        return src_ok
+
+    def _rounds(self):
         rounds = 0
         while True:
             self.copy_all()
@@ -510,10 +621,29 @@ class Offload:
                 break
             rounds += 1
             db.event("retry", "round %d" % rounds, self.job_id)
-        return self.source_verify()
+
+    def cascade(self, casc):
+        self.only = set(casc)
+        self.prefer_copy = True
+        others = [r for r in self.dests if r not in casc]
+        have = others and db.one("SELECT 1 FROM job_file_dest WHERE job_id=? AND state='verified' AND role IN (%s)" % ",".join("?" * len(others)), [self.job_id] + others)
+        if not have:
+            for r in casc:
+                self._kill_role(r, "no verified copy to cascade from")
+            return
+        db.event("cascade", "%s from a verified copy (not the card)" % ",".join(casc), self.job_id)
+        try:
+            self._rounds()
+        except Stopped:
+            raise
+        except Exception as e:
+            log.warning("cascade failed: %s", e)
+            for r in casc:
+                self._kill_role(r, "cascade stopped: %s" % e)
 
     # ---- results ---------------------------------------------------------
     def dest_summary(self, role):
         c = {r["state"]: r["n"] for r in db.q("SELECT state, COUNT(*) n FROM job_file_dest WHERE job_id=? AND role=? GROUP BY state", (self.job_id, role))}
         total = sum(c.values())
-        return {"total": total, "verified": c.get("verified", 0), "states": c, "complete": total > 0 and c.get("verified", 0) == total}
+        skipped = c.get("skipped", 0)                 # unreadable on the card, skipped once: the rest still counts, the job says so (chain._settle)
+        return {"total": total, "verified": c.get("verified", 0), "skipped": skipped, "states": c, "complete": total - skipped > 0 and c.get("verified", 0) == total - skipped}

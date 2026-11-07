@@ -350,13 +350,13 @@ def issue(doc, drive_roots=()):
 
 
 def _roots_for_job(job_id):
-    return [(d["root"], None) for d in db.q("SELECT root FROM job_dest WHERE job_id=? AND state='complete' AND root IS NOT NULL", (job_id,))]
+    return [(d["root"], None) for d in db.q("SELECT root FROM job_dest WHERE job_id=? AND state='complete' AND root IS NOT NULL AND role!='D'", (job_id,))]      # never the Drive copy: it gets its job report once (chain._d_report_once)
 
 
 def _roots_for_project(pid):
     from . import volumes
     out = []
-    for a in db.q("SELECT d.id FROM drive_assign a JOIN drive d ON d.id=a.drive_id WHERE a.project_id=?", (pid,)):
+    for a in db.q("SELECT d.id FROM drive_assign a JOIN drive d ON d.id=a.drive_id WHERE a.project_id=? AND a.role!='D'", (pid,)):
         r = db.one("SELECT root FROM job_dest WHERE drive_id=? AND root IS NOT NULL ORDER BY job_id DESC LIMIT 1", (a["id"],))
         if r and os.path.isdir(r["root"] or ""):
             out.append((r["root"], None))

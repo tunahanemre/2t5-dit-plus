@@ -777,7 +777,7 @@ def boot():
         def attach_and_index(mount):
             orig(mount)
             v = HUB.vols.get(mount)
-            if v and v.get("kind") in ("card", "drive"):
+            if v and v.get("kind") in ("card", "drive") and v.get("name") != config.DRIVE_COPY_VOLUME:       # the Drive copy is never indexed (no walks of a live upload channel)
                 key = IDX.see(v, v["kind"])
                 busy = lambda m: any(db.one("SELECT 1 FROM job_dest WHERE job_id=? AND root=?", (jid, m)) for jid in HUB.running)
                 threading.Timer(15.0, lambda: IDX.reindex(key, busy)).start()

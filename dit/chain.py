@@ -184,7 +184,7 @@ class Hub:
         return None
 
     def assignments(self, project_id):
-        out = {"A": None, "B": None}
+        out = {"A": None, "B": None, "D": None}
         for a in db.q("SELECT a.role, d.* FROM drive_assign a JOIN drive d ON d.id=a.drive_id WHERE a.project_id=?", (project_id,)):
             out[a["role"]] = a
         return out
@@ -423,7 +423,7 @@ class Hub:
             if job_id in self.running:
                 return
             job = db.one("SELECT * FROM job WHERE id=?", (job_id,))
-            if not job or job["state"] == "done":
+            if not job or (job["state"] == "done" and not self._d_wanted(job)):
                 return
             proj = db.one("SELECT * FROM project WHERE id=?", (job["project_id"],))
             key = self.job_view_key(job_id)
@@ -458,6 +458,12 @@ class Hub:
             for role in ("A", "B"):
                 if existing.get(role, {}).get("state") == "complete":
                     conn.pop(role, None)
+            dconn = None                        # the Drive copy (role D): opt-in, locked by default, cascaded from a verified copy, never counted as copy A or B
+            if db.get_setting("drive_copy_enabled", False) and assign.get("D"):
+                drow = assign["D"]; dv = self.vol_of_drive(drow)
+                if dv and dv.get("name") == config.DRIVE_COPY_VOLUME and not guard.prove(dv["mount"]):
+                    dconn = (drow, dv)
+            d_need = bool(dconn) and existing.get("D", {}).get("state") != "complete"
             need_roles = [r for r in ("A", "B") if existing.get(r, {}).get("state") != "complete" and r in conn]
             incomplete_missing = [r for r in ("A", "B") if existing.get(r, {}).get("state") != "complete" and r not in conn]
             for role in ("A", "B"):
@@ -466,7 +472,7 @@ class Hub:
                 if existing.get(role, {}).get("state") != "complete":
                     db.run("INSERT INTO job_dest(job_id,role,state,reason) VALUES(?,?,?,?) ON CONFLICT(job_id,role) DO UPDATE SET state='missing', reason=excluded.reason",
                            (job_id, role, "missing", notes.get(role, "not connected")))
-            if not need_roles:
+            if not need_roles and not d_need:
                 done_roles = [r for r in ("A", "B") if existing.get(r, {}).get("state") == "complete"]
                 if done_roles:
                     self._settle(job_id, db.one("SELECT * FROM job WHERE id=?", (job_id,)), None, notes)
@@ -480,7 +486,7 @@ class Hub:
             pending = db.one("SELECT COUNT(*) n FROM job_file_dest WHERE job_id=? AND state NOT IN ('verified') AND role IN (%s)" % ",".join("?" * len(need_roles)), [job_id] + need_roles)["n"]
             have_files = db.one("SELECT COUNT(*) n FROM job_file WHERE job_id=?", (job_id,))["n"]
             src_ok = bool(job["source_path"] and os.path.isdir(job["source_path"]) and any(m == job["source_path"] for m in self.vols))
-            if have_files == 0 and not src_ok:
+            if have_files == 0 and not src_ok and need_roles:
                 db.run("UPDATE job SET state='paused', reason='the card is not connected' WHERE id=?", (job_id,))
                 return
             dests = {}
@@ -502,17 +508,69 @@ class Hub:
                            (job_id, role, row["id"], v["mount"], "pending", rel))
                     if not done:
                         db.run("UPDATE job_file_dest SET state='pending', error=NULL WHERE job_id=? AND role=? AND state IN ('failed','copying','mismatch')", (job_id, role))
+            if d_need:
+                drow, dv = dconn
+                rel = existing.get("D", {}).get("rel_dir") or self.unique_rel_dir(job, dv["mount"], self.dest_prefix(dv) + rel_first, None)
+                dests["D"] = {"root": dv["mount"], "rel_dir": rel, "drive_id": drow["id"], "skip": False, "cascade": True}
+                db.run("INSERT INTO job_dest(job_id,role,drive_id,root,state,rel_dir) VALUES(?,?,?,?,?,?) ON CONFLICT(job_id,role) DO UPDATE SET "
+                       "drive_id=excluded.drive_id, root=excluded.root, rel_dir=excluded.rel_dir, state='pending', reason=NULL", (job_id, "D", drow["id"], dv["mount"], "pending", rel))
+                db.run("UPDATE job_file_dest SET state='pending', error=NULL WHERE job_id=? AND role='D' AND state IN ('failed','copying','mismatch')", (job_id,))
             if not dests:
                 return
-            db.run("UPDATE job SET rel_dest=?, state='running', reason=NULL, started=COALESCE(started,?) WHERE id=?", (next(iter(dests.values()))["rel_dir"], db.now(), job_id))
+            d_only = not need_roles
+            if not d_only:
+                db.run("UPDATE job SET rel_dest=?, state='running', reason=NULL, started=COALESCE(started,?) WHERE id=?",
+                       (next((dests[r]["rel_dir"] for r in ("A", "B") if r in dests), job["rel_dest"]), db.now(), job_id))
             prog = engine.Progress()
             prog.tele.job_id = job_id
             self._describe(prog, job, dests)
             stop = threading.Event()
             self.running[job_id] = {"progress": prog, "stop": stop, "roles": [r for r in dests if not dests[r].get("skip")]}
-            t = threading.Thread(target=self._safe, args=(self._run_job, job_id, dests, notes, prog, stop), daemon=True, name="job-%d" % job_id)
+            t = threading.Thread(target=self._safe, args=(self._run_job, job_id, dests, notes, prog, stop, d_only), daemon=True, name="job-%d" % job_id)
             self.running[job_id]["thread"] = t
             t.start()
+
+    def _d_wanted(self, job):
+        """A finished job still owes the Drive copy when it is switched on, assigned to the project, connected and proven, and not yet complete."""
+        if not db.get_setting("drive_copy_enabled", False):
+            return False
+        row = self.assignments(job["project_id"]).get("D")
+        if not row or db.one("SELECT 1 FROM job_dest WHERE job_id=? AND role='D' AND state='complete'", (job["id"],)):
+            return False
+        v = self.vol_of_drive(row)
+        return bool(v and v.get("name") == config.DRIVE_COPY_VOLUME and not guard.prove(v["mount"]))
+
+    def _finalize_d(self, job_id, eng, dests):
+        """A Drive-copy-only run on a job that was already settled: seal the MHL, mark the destination, write the job report once. The job's own
+        state, alerts and reports are not touched."""
+        d = dests.get("D")
+        if not d or d.get("skip"):
+            return
+        s = eng.dest_summary("D")
+        if s["complete"]:
+            self._seal(job_id, "D", d, eng)
+            db.run("UPDATE job_dest SET state='complete', reason=NULL, verified_files=?, finished=? WHERE job_id=? AND role='D'", (s["verified"], db.now(), job_id))
+            audit.log("drive_copy_complete", job=job_id)
+        else:
+            why = eng.dead.get("D") or "incomplete"
+            db.run("UPDATE job_dest SET state='failed', reason=? WHERE job_id=? AND role='D'", (why, job_id))
+            audit.log("drive_copy_failed", job=job_id, why=why)
+        self._d_report_once(job_id, dests)
+
+    def _d_report_once(self, job_id, dests):
+        """The Drive copy gets the card report (HTML + PDF) ONCE per job, beside the media. Never re-issued: the Drive is a live upload channel."""
+        d = dests.get("D")
+        if not d or d.get("skip"):
+            return
+        row = db.one("SELECT state FROM job_dest WHERE job_id=? AND role='D'", (job_id,))
+        if not row or row["state"] != "complete" or os.path.isdir(os.path.join(d["root"], d["rel_dir"], "_REPORT")):
+            return
+        import shutil
+        for fmt in ("html", "pdf"):
+            r = db.one("SELECT path FROM report WHERE level='card' AND ref=? AND fmt=? ORDER BY rev DESC, id DESC LIMIT 1", ("job%d" % job_id, fmt))
+            if r and r["path"] and os.path.isfile(r["path"]):
+                out = guard.safe_mkdirs(d["root"], d["rel_dir"] + "/_REPORT")
+                shutil.copyfile(r["path"], os.path.join(out, "card-report." + fmt))
 
     def _describe(self, prog, job, dests):
         """Disk facts for the live page (from the volume records the watcher already holds) and per-volume limits."""
@@ -520,6 +578,7 @@ class Hub:
         t.card = job.get("card_label") or job.get("source_name")
         t.disks["src"] = live.disk_meta(self.vols.get(job["source_path"])) if job.get("source_path") else {"name": job.get("source_name")}
         limits = db.get_setting("write_limits", {}) or {}
+        rlimits = db.get_setting("read_limits", {}) or {}
         for role, d in dests.items():
             if d.get("skip"):
                 continue
@@ -528,6 +587,9 @@ class Hub:
             lim = limits.get(m.get("name")) or limits.get(role)
             if lim:
                 d["limit_mbs"] = float(lim)
+            rlim = rlimits.get(m.get("name")) or rlimits.get(role)
+            if rlim:
+                d["read_limit_mbs"] = float(rlim)
         keys = []
         for role, m in t.disks.items():
             k = m.get("key") or m.get("name")
@@ -537,12 +599,12 @@ class Hub:
         except Exception:
             t.hist = {}
 
-    def _run_job(self, job_id, dests, notes, prog, stop):
+    def _run_job(self, job_id, dests, notes, prog, stop, d_only=False):
         self.keep.acquire()
         try:
             job = db.one("SELECT * FROM job WHERE id=?", (job_id,))
             key = self.job_view_key(job_id)
-            miss = [r for r in ("A", "B") if r not in dests]
+            miss = [r for r in ("A", "B") if r not in dests] if not d_only else []
             if miss:
                 notify.alert("one_copy", "ONE COPY ONLY - %s. Not safe to eject or reformat yet. It completes by itself when the missing drive is plugged in." %
                              "; ".join(notes.get(r, "Copy %s not connected" % r) for r in miss), card_key=key, level="bad", dedupe="onecopy:%s" % job_id, job_id=job_id)
@@ -550,9 +612,12 @@ class Hub:
                     pj = self.assignments(job["project_id"]).get(r)
                     if pj:
                         notify.alert("drive_missing", "Copy %s drive %s is not connected." % (r, pj["name"]), card_key=pj["name"], level="warn", dedupe="drivemissing:%s:%s" % (job["project_id"], r))
-            notify.resolve("nodrive:%s" % job_id)
-            src = job["source_path"] if job["source_path"] and os.path.isdir(job["source_path"]) else None
-            settings = {k: db.get_setting(k) for k in ("source_verify", "free_margin")}
+            if not d_only:
+                notify.resolve("nodrive:%s" % job_id)
+            src = job["source_path"] if job["source_path"] and os.path.isdir(job["source_path"]) and not d_only else None       # a Drive-copy-only run never reads the card
+            settings = {k: db.get_setting(k) for k in ("source_verify", "free_margin", "stall_secs", "settle_secs")}
+            rl = db.get_setting("read_limits", {}) or {}
+            settings["src_read_limit"] = float(rl.get((prog.tele.disks.get("src") or {}).get("name")) or rl.get("src") or 0) or None
             eng = engine.Offload(job_id, src, dests, job["algo"], prog, stop, self.hooks, settings)
             try:
                 src_ok = eng.run()
@@ -561,6 +626,10 @@ class Hub:
                 notify.alert("card_removed", "Copy paused: the card was removed or stopped reading (%s). Plug it back; it resumes and only unfinished files are redone." % e,
                              card_key=key, level="warn", dedupe="cardgone:%s" % job_id, job_id=job_id)
                 return
+            except engine.Halted as e:
+                db.run("UPDATE job SET state='paused', reason=? WHERE id=?", (str(e), job_id))
+                notify.alert("card_halted", "Copy halted: %s" % e, card_key=key, level="bad", dedupe="halted:%s" % job_id, job_id=job_id)
+                return
             except engine.Stopped:
                 db.run("UPDATE job SET state='paused', reason='paused by you' WHERE id=?", (job_id,))
                 return
@@ -568,7 +637,11 @@ class Hub:
                 db.run("UPDATE job SET state='blocked', reason=? WHERE id=?", (str(e), job_id))
                 notify.alert("blocked", "Copy stopped: %s" % e, card_key=key, level="bad", dedupe="blocked:%s:%s" % (job_id, str(e)[:30]), job_id=job_id)
                 return
-            self._finalize(job_id, eng, src_ok, dests, notes)
+            if d_only:
+                self._finalize_d(job_id, eng, dests)
+            else:
+                self._finalize(job_id, eng, src_ok, dests, notes)
+                self._d_report_once(job_id, dests)
         except Exception as e:
             log.exception("job %s", job_id)
             db.run("UPDATE job SET state='failed', reason=? WHERE id=?", ("internal error: %s" % e, job_id))
@@ -605,7 +678,7 @@ class Hub:
                 why = eng.dead.get(role) or "; ".join("%s: %s" % (b["rel"], b["error"] or "not verified") for b in bad) or "incomplete"
                 db.run("UPDATE job_dest SET state='failed', reason=? WHERE job_id=? AND role=?", (why, job_id, role))
                 notify.alert("verification_failed" if any("hash" in (b["error"] or "") for b in bad) else "copy_error",
-                             "Copy %s did not verify: %s" % (role, why), card_key=key, level="bad", dedupe="destfail:%s:%s" % (job_id, role), job_id=job_id)
+                             "Copy %s did not verify: %s" % (role, why), card_key=key, level=("warn" if role == "D" else "bad"), dedupe="destfail:%s:%s" % (job_id, role), job_id=job_id)
         self._settle(job_id, db.one("SELECT * FROM job WHERE id=?", (job_id,)), eng, notes, src_ok)
 
     def _seal(self, job_id, role, d, eng):
@@ -628,7 +701,7 @@ class Hub:
 
     def _settle(self, job_id, job, eng, notes, src_ok="unset"):
         key = self.job_view_key(job_id)
-        comp = [d for d in db.q("SELECT * FROM job_dest WHERE job_id=?", (job_id,)) if d["state"] == "complete"]
+        comp = [d for d in db.q("SELECT * FROM job_dest WHERE job_id=?", (job_id,)) if d["state"] == "complete" and d["role"] != "D"]    # the Drive copy is never copy A or B
         # metadata, reports (best effort: they never change the copy's status)
         try:
             if comp and (not job.get("meta_done") or {d["role"] for d in comp} != set(json.loads(job.get("mhl_json") or "[]"))):
@@ -675,6 +748,11 @@ class Hub:
             reason = "ONE COPY ONLY - " + "; ".join(db.one("SELECT COALESCE(reason,'missing') r FROM job_dest WHERE job_id=? AND role=?", (job_id, m))["r"] if db.one("SELECT 1 FROM job_dest WHERE job_id=? AND role=?", (job_id, m)) else "Copy %s not connected" % m for m in miss)
         else:
             state, unsafe, reason = "failed", 1, "no copy verified"
+        unread = db.q("SELECT rel, MAX(error) why FROM job_file_dest WHERE job_id=? AND state='skipped' GROUP BY rel ORDER BY rel", (job_id,))
+        if unread:                           # careful mode: files the card could not give. Everything else is verified; the card is NOT cleared.
+            state, unsafe = "attention", 1
+            reason = ("%d file(s) on the card could not be read and were skipped once (not retried, to spare the card): %s. Everything else is copied and verified. "
+                      "Do NOT clear the card. Retry only after the card or reader has been checked." % (len(unread), "; ".join("%s (%s)" % (u["rel"].split("/")[-1], u["why"]) for u in unread[:6])))
         db.run("UPDATE job SET state=?, unsafe=?, reason=?, finished=? WHERE id=?", (state, unsafe, reason, db.now() if state == "done" else None, job_id))
         audit.log("job_" + state, job=job_id, copies=len(comp))
         try:
@@ -775,7 +853,7 @@ class Hub:
         if job["identity"] != "resolved" or job_id in self.running:
             return
         want = self.layout(job)
-        for d in db.q("SELECT * FROM job_dest WHERE job_id=? AND state='complete' AND root IS NOT NULL", (job_id,)):
+        for d in db.q("SELECT * FROM job_dest WHERE job_id=? AND state='complete' AND root IS NOT NULL AND role!='D'", (job_id,)):
             if d["rel_dir"] == want or "/_UNRESOLVED/" not in "/" + (d["rel_dir"] or ""):
                 continue
             if guard.prove(d["root"]):
@@ -795,7 +873,7 @@ class Hub:
                 notify.alert("move_failed", "Could not file the card on %s: %s" % (d["role"], e), card_key=self.job_view_key(job_id), level="warn", dedupe="mv:%s:%s" % (job_id, d["role"]), job_id=job_id)
         if db.one("SELECT meta_done FROM job WHERE id=?", (job_id,))["meta_done"] == 0:
             j = db.one("SELECT * FROM job WHERE id=?", (job_id,))
-            comp = db.q("SELECT * FROM job_dest WHERE job_id=? AND state='complete'", (job_id,))
+            comp = db.q("SELECT * FROM job_dest WHERE job_id=? AND state='complete' AND role!='D'", (job_id,))
             if comp:
                 recs = clipmeta.build(job_id, os.path.join(comp[0]["root"], comp[0]["rel_dir"]))
                 for c in comp:
@@ -812,11 +890,15 @@ class Hub:
         for j in db.q("SELECT id,state FROM job WHERE state IN ('waiting','paused','blocked','one_copy','attention','queued') ORDER BY id"):
             if j["id"] in self.running:
                 continue
-            if j["state"] == "paused" and (db.one("SELECT reason FROM job WHERE id=?", (j["id"],)) or {}).get("reason") == "paused by you":
+            if j["state"] == "paused" and ((db.one("SELECT reason FROM job WHERE id=?", (j["id"],)) or {}).get("reason") or "").startswith(("paused by you", "halted:")):
                 continue
             self.schedule(j["id"])
         for j in db.q("SELECT id FROM job WHERE identity='resolved' AND state IN ('done','one_copy')"):
             self.sync_layout(j["id"])
+        if db.get_setting("drive_copy_enabled", False):
+            for j in db.q("SELECT * FROM job WHERE state='done' AND id NOT IN (SELECT job_id FROM job_dest WHERE role='D' AND state='complete') ORDER BY id"):
+                if j["id"] not in self.running and self._d_wanted(j):
+                    self.schedule(j["id"])
 
     def pause(self, job_id):
         r = self.running.get(job_id)
@@ -824,7 +906,9 @@ class Hub:
             r["stop"].set()
 
     def retry(self, job_id):
-        db.run("UPDATE job_file_dest SET state='pending', error=NULL WHERE job_id=? AND state IN ('failed','mismatch')", (job_id,))
+        db.run("UPDATE job_dest SET state='failed', reason='retry of skipped files' WHERE job_id=? AND state='complete' AND role!='D' AND EXISTS "
+               "(SELECT 1 FROM job_file_dest x WHERE x.job_id=job_dest.job_id AND x.role=job_dest.role AND x.state='skipped')", (job_id,))
+        db.run("UPDATE job_file_dest SET state='pending', error=NULL WHERE job_id=? AND state IN ('failed','mismatch','skipped')", (job_id,))
         db.run("UPDATE job SET state='queued', reason=NULL WHERE id=? AND state NOT IN ('running','done')", (job_id,))
         audit.log("retry", job=job_id)
         self.schedule(job_id)

@@ -15,7 +15,7 @@ echo "==> go test"
 echo "==> go build"
 ( cd "$REPO/app" && CGO_LDFLAGS="-framework UniformTypeIdentifiers -mmacosx-version-min=11.0" GOFLAGS=-mod=mod GOPROXY=off go build -tags production -ldflags "-X main.buildStamp=${DIT_APP_STAMP:-dev}" -o "$OUT/2T5DIT" . )
 echo "==> bundle"
-rm -rf "$APP.tmp"
+if [ -e "$APP.tmp" ]; then mv "$APP.tmp" "$APP.tmp.stale-$(date +%Y%m%d-%H%M%S)"; fi   # never deletes: a leftover is renamed
 mkdir -p "$APP.tmp/Contents/MacOS" "$APP.tmp/Contents/Resources"
 cp "$OUT/2T5DIT" "$APP.tmp/Contents/MacOS/2T5DIT"
 cp "$REPO/launcher/2T5 DIT.app/Contents/Resources/AppIcon.icns" "$APP.tmp/Contents/Resources/AppIcon.icns"   # the 2T5 icon (same as the Dock launcher)
