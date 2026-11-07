@@ -236,5 +236,5 @@ def preview(path, info, track, dst):
         return None
     if r.returncode != 0 or not os.path.isfile(tmp):
         return None
-    os.replace(tmp, dst)
+    os.rename(tmp, dst)
     return dst
