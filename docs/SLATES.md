@@ -16,6 +16,7 @@ After a clip is copied and verified, the app looks for a clapperboard in it, in 
 ## What is written
 * `user.scene / shot / take` = `{"v", "ts", "by", "src": "slate", "conf"}` **only where there is no entry yet and the camera file itself carries no value**. A value a person typed, or cleared, is never touched; typing over a slate value removes the mark (`src`), and a later re-read never changes it. The Clips row shows `Scene 12A  from slate` (dashed chip, tooltip with the confidence) and, in the editor, the slate frame and "read from the slate".
 * `slate_read` in the clip record: region (head / tail), time, upside down, labels, every field read with confidence / votes / how (glued, right, below), roll / camera / date / production / director / DOP / timecode (kept, not written into fields), the raw OCR text, the filled list, a 480 px thumbnail (`thumbs/<job>/<hash>-slate.jpg`, upright even when the board was upside down).
+  Flat copies for other readers: `slate_read.scene / shot / take` (the values), `clap_s` and `clap_frame` (the audio clap in the region the slate was found in, when there was one; used by the sound-sync work, which reads `meta["slate_read"] = {scene, shot, take, clap_frame}`).
 * No slate: nothing at all in the clip, no alert, no event.
 
 ## Dual-active
