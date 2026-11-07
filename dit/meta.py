@@ -19,7 +19,37 @@ def db_get(key, default):
         return default
 
 
+VENDOR = os.environ.get("DIT_VENDOR_FFMPEG") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "vendor", "ffmpeg")
+_vendor_ok = {}
+
+
+def vendor_status():
+    """The bundled ffmpeg / ffprobe: {name: {path, ok, sha256, expected}}; checked once per process against vendor/ffmpeg/MANIFEST.json."""
+    if _vendor_ok:
+        return _vendor_ok
+    import hashlib
+    try:
+        want = json.load(open(os.path.join(VENDOR, "MANIFEST.json")))["files"]
+    except (OSError, ValueError, KeyError):
+        want = {}
+    for n in ("ffmpeg", "ffprobe"):
+        p = os.path.join(VENDOR, n)
+        got = None
+        if os.access(p, os.X_OK):
+            h = hashlib.sha256()
+            with open(p, "rb") as f:
+                for blk in iter(lambda: f.read(1 << 20), b""):
+                    h.update(blk)
+            got = h.hexdigest()
+        _vendor_ok[n] = {"path": p, "ok": bool(got and got == (want.get(n) or {}).get("sha256")), "sha256": got, "expected": (want.get(n) or {}).get("sha256")}
+    return _vendor_ok
+
+
 def tool(name):
+    """ffmpeg / ffprobe are ONLY the bundled, checksum-verified copies (vendor/ffmpeg): no PATH, no Homebrew. Anything else (exiftool ...) is looked up as before."""
+    if name in ("ffmpeg", "ffprobe"):
+        v = vendor_status()[name]
+        return v["path"] if v["ok"] else None
     for d in BIN:
         p = os.path.join(d, name)
         if os.access(p, os.X_OK):
@@ -149,7 +179,7 @@ def probe(path):
         pass
     ff = tool("ffprobe")
     data = None
-    if ff and ext not in (".r3d", ".braw", ".arx", ".ari", ".crm"):
+    if ff and ext not in (".r3d", ".arx", ".ari", ".crm"):
         out = _run([ff, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", path])
         if out:
             try: data = json.loads(out)
@@ -195,6 +225,20 @@ def probe(path):
                     m["fps_flag"] = abs(float(m["fps"]) - float(config.DEFAULTS["fps_standard"])) > 0.01
             except Exception:
                 pass
+    if ext == ".braw":                                       # Blackmagic RAW: ffprobe reads the container (audio, timecode); the SDK (our braw2raw helper) gives the exact frame count, rate and size
+        try:
+            from . import decoders
+            bi = decoders.braw_info(path)
+        except Exception:
+            bi = None
+        if bi and bi.get("fps"):
+            m.update(readable=True, codec="braw", width=bi["width"], height=bi["height"], fps=round(float(bi["fps"]), 3), duration=bi["frames"] / float(bi["fps"]), timecode=bi.get("timecode") or m.get("timecode"),
+                     camera=bi.get("camera_type") or m.get("camera"))
+            m["fps_flag"] = abs(m["fps"] - float(config.DEFAULTS["fps_standard"])) > 0.01
+            if m.get("timecode"):
+                m["tc_out"] = tc_add(m["timecode"], m["duration"], m["fps"])
+        elif data:
+            m["codec"] = "braw"
     if not m["readable"]:
         m["note"] = "not readable" + ((": needs " + NEEDS_TOOL[ext]) if ext in NEEDS_TOOL else " (no metadata tool understood this file)")
     return m
