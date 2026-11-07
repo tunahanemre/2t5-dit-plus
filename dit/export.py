@@ -35,7 +35,14 @@ def remembered_folder():
 
 
 def scope_jobs(scope):
-    k, i = scope.get("kind"), int(scope["id"])
+    k = scope.get("kind")
+    if k == "clip":                                              # chosen clips: {"kind": "clip", "clips": [{"job_id": 3, "rel": "A001/C0001.MP4"}, ...]}
+        jobs = sorted({int(c["job_id"]) for c in scope.get("clips") or []})
+        n = len(scope.get("clips") or [])
+        if not jobs:
+            raise ValueError("no clips chosen")
+        return jobs, ("%d clips" % n) if n != 1 else os.path.splitext(os.path.basename(scope["clips"][0]["rel"]))[0]
+    i = int(scope["id"])
     if k == "job":
         return [i], db.one("SELECT COALESCE(card_label, source_name) l FROM job WHERE id=?", (i,))["l"]
     if k == "day":
@@ -95,13 +102,18 @@ def run(spec):
     jobs, label = scope_jobs(spec["scope"])
     if not jobs:
         raise ValueError("nothing in that scope yet")
-    opts, layout = spec.get("opts") or {}, spec.get("layout") or "Standard"
+    opts, layout = dict(spec.get("opts") or {}), spec.get("layout") or "Standard"
+    if spec["scope"].get("kind") == "clip":
+        only = {}
+        for c in spec["scope"]["clips"]:
+            only.setdefault(int(c["job_id"]), set()).add(c["rel"])
+        opts["only"] = only
     pid = db.one("SELECT project_id p FROM job WHERE id=?", (jobs[0],))["p"]
     pname = db.one("SELECT name FROM project WHERE id=?", (pid,))["name"]
     nm = lambda lab: filename(spec.get("filename_preset"), rep, lab, pname, fmt if fmt != "ale" else "ale", template=spec.get("filename_template"))
     files, warns = [], []
     if rep == "ale":
-        data, warns = ale.build(jobs, spec.get("ale") or {})
+        data, warns = ale.build(jobs, {**(spec.get("ale") or {}), **({"only": opts["only"]} if "only" in opts else {})})
         files.append(_write(folder, nm(label), data))
     elif rep == "shootday":
         days = [spec["scope"]["id"]] if spec["scope"]["kind"] == "day" else [r["id"] for r in db.q("SELECT DISTINCT day_id id FROM job WHERE id IN (%s)" % ",".join("?" * len(jobs)), jobs)]

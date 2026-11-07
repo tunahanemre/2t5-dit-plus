@@ -93,6 +93,9 @@ def _clip_info(job_id, opts=None):
         v = ver.get(c["rel"], {})
         if not meta.is_media(c["rel"]):
             continue                                                  # sidecars (XML, THM, LRV ...) are in the card report, not here
+        only = (opts or {}).get("only")                              # export of chosen clips: {job_id: {rel, ...}}
+        if only is not None and c["rel"] not in (only.get(job_id) or ()):
+            continue
         if (opts or {}).get("ignore_audio") and categories.is_audio_clip(t, c["rel"]):
             continue                                                  # "ignore audio clips": sound files stay out of the clip and thumbnail reports
         out.append({"rel": c["rel"], "name": os.path.basename(c["rel"]), "size": c["size"], "hash": c["src_hash"], "tech": t, "meta": m, "frames": frames, "ver": v,

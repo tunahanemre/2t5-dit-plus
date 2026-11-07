@@ -332,6 +332,17 @@ def queue():
     return _queue_cache[1]
 
 
+_needs_cache = [0.0, []]
+
+
+def needs():
+    """Jobs whose copies are verified but whose ASC MHL failed: they stay on the page with a Retry button until the MHL is redone (also after a restart)."""
+    if time.monotonic() - _needs_cache[0] > 2.0:
+        rows = db.q("SELECT id,state,reason,source_name,card_label FROM job WHERE state='mhl_error' ORDER BY id DESC LIMIT 10")
+        _needs_cache[:] = [time.monotonic(), rows]
+    return _needs_cache[1]
+
+
 def verdict(job):
     """Final line for a finished job: safe to eject, or attention."""
     s = job["state"]
@@ -358,7 +369,7 @@ def snapshot(hub):
         if jid in running:
             continue
         done.append(f)
-    return {"t": time.time(), "jobs": jobs, "finished": done, "queue": queue(), "peer": peer_view()}
+    return {"t": time.time(), "jobs": jobs, "finished": done, "queue": queue(), "needs": needs(), "peer": peer_view()}
 
 
 _shared = {"t": 0.0, "snap": None, "lock": threading.Lock()}

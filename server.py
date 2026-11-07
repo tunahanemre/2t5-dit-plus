@@ -335,6 +335,23 @@ def _joblog(jid, q, body, h):
 def _wc(q, body, h):
     return {"template": db.get_setting("dest_template", None), "tokens": {**wildcards.JOB_TOKENS, **wildcards.CLIP_TOKENS}, "problems": wildcards.validate(q["template"]) if q.get("template") else []}
 
+@route("GET", "/api/wildcards/preview")
+def _wc_preview(q, body, h):
+    """Live example for the wizard: the template resolved with a real job (the one asked for, else the newest), the tokens with their example value, and what is missing and why."""
+    tpl = q.get("template") or ""
+    j = db.one("SELECT * FROM job WHERE id=?", (int(q["job"]),)) if q.get("job") else db.one("SELECT * FROM job ORDER BY id DESC LIMIT 1")
+    problems = wildcards.validate(tpl) if tpl else []
+    if not j:
+        return {"job": None, "problems": problems, "path": None, "missing": [], "tokens": [{"token": t, "label": l, "group": "job", "example": "", "have": None, "of": None} for t, l in wildcards.JOB_TOKENS.items()]
+                + [{"token": t, "label": l, "group": "clip", "example": "", "have": 0, "of": 0} for t, l in wildcards.CLIP_TOKENS.items()]}
+    proj, day = db.one("SELECT name FROM project WHERE id=?", (j["project_id"],)), db.one("SELECT * FROM shoot_day WHERE id=?", (j["day_id"],))
+    cam = db.one("SELECT label FROM camera WHERE id=?", (j["camera_id"],)) if j.get("camera_id") else None
+    ctx = {"project": proj["name"], "day": day["n"] if day else None, "date": day["date"] if day else None, "camera": chain.slug(cam["label"]) if cam else None, "operator": chain.slug(j.get("operator") or "NoOperator"),
+           "roll": j.get("roll") or "ROLL", "card": j.get("card_label"), "volume": j.get("source_name"), "source_folder": j.get("source_name")}
+    metas = [json.loads(c["meta_json"] or "{}") for c in db.q("SELECT meta_json FROM clip WHERE job_id=?", (j["id"],))]
+    path, missing = (wildcards.resolve(tpl, ctx, metas) if tpl and not problems else (None, []))
+    return {"job": j["id"], "card": j.get("card_label") or j.get("source_name"), "problems": problems, "path": path, "missing": missing, "tokens": wildcards.describe(ctx, metas)}
+
 @route("POST", "/api/job/(\\d+)/pause")
 def _pause(jid, q, body, h): HUB.pause(int(jid)); return {"ok": True}
 
@@ -391,6 +408,17 @@ def _export(q, body, h):
 def _clip_fields(q, body, h):
     """Edit slate / review fields of one clip: scene shot take episode flag label rating caption comment. The newest edit of a field wins."""
     return {"ok": True, "user": slate.set_fields(int(body["job_id"]), body["rel"], body["fields"])}
+
+@route("POST", "/api/clip/fields/bulk")
+def _clip_fields_bulk(q, body, h):
+    """The same fields set on many clips at once. All clips are checked first; nothing is changed when one is unknown."""
+    clips = [(int(c["job_id"]), c["rel"]) for c in body["clips"]]
+    for jid, rel in clips:
+        if not db.one("SELECT 1 FROM clip WHERE job_id=? AND rel=?", (jid, rel)):
+            return 400, {"error": "no such clip: %s" % rel}
+    for k, v in body["fields"].items():
+        slate.clean(k, v)                                         # refuses a bad value before anything is written
+    return {"ok": True, "n": len(clips), "users": [slate.set_fields(jid, rel, body["fields"]) for jid, rel in clips]}
 
 @route("GET", "/api/report/furniture")
 def _rfurn(q, body, h):
