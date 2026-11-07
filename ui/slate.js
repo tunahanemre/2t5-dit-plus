@@ -13,10 +13,10 @@
   /* "changed on <Mac>": the fields grouped by the Mac that last wrote them, newest group first */
   function byLine(c) {
     const g = {};
-    Object.entries(c.user || {}).forEach(([f, e]) => { if (!e || !e.ts) return; const k = e.by == null ? 0 : e.by; const x = g[k] = g[k] || { f: [], ts: '' }; x.f.push(NAMES[f] || f); if (e.ts > x.ts) x.ts = e.ts; });
+    Object.entries(c.user || {}).forEach(([f, e]) => { if (!e || !e.ts) return; const k = (e.src === 'slate' ? 's' : 'm') + (e.by == null ? 0 : e.by); const x = g[k] = g[k] || { f: [], ts: '' }; x.f.push(NAMES[f] || f); if (e.ts > x.ts) x.ts = e.ts; });
     const parts = Object.entries(g).sort((a, b) => (a[1].ts < b[1].ts ? 1 : -1)).slice(0, 2);
     if (!parts.length) return '';
-    return parts.map(([slot, x]) => `${esc(x.f.join(', '))} changed on <b>${esc(macName(+slot))}</b> · ${esc(KIT.ago(x.ts))}`).join(' &nbsp;|&nbsp; ');
+    return parts.map(([k, x]) => `${esc(x.f.join(', '))} ${k[0] === 's' ? 'read from the slate' : 'changed'} on <b>${esc(macName(+k.slice(1)))}</b> · ${esc(KIT.ago(x.ts))}`).join(' &nbsp;|&nbsp; ');
   }
   const macName = (slot) => { if (!L.group) return 'this Mac'; const n = L.who[slot]; return slot === L.me ? (n ? n + ' (this Mac)' : 'this Mac') : (n || 'Mac ' + slot); };
 
@@ -24,7 +24,11 @@
   /* the slate values that are set, as read-only chips on the closed row */
   function chipsHtml(c) {
     const out = [];
-    [['scene', 'Scene'], ['shot', 'Shot'], ['take', 'Take'], ['episode', 'Episode']].forEach(([f, l]) => { const v = val(c, f); if (v !== '') out.push(`<span class="chip val">${l} ${esc(v)}</span>`); });
+    [['scene', 'Scene'], ['shot', 'Shot'], ['take', 'Take'], ['episode', 'Episode']].forEach(([f, l]) => {
+      const v = val(c, f); if (v === '') return;
+      const e = (c.user || {})[f] || {}, fs = e.src === 'slate';           // a value read from the clapperboard says so; typing over it removes the mark
+      out.push(`<span class="chip val${fs ? ' fs' : ''}"${fs ? ` title="From the slate (${Math.round((e.conf || 0) * 100)}% sure). Click Edit to correct it."` : ''}>${l} ${esc(v)}${fs ? ' <small>from slate</small>' : ''}</span>`);
+    });
     const lab = val(c, 'label'); if (lab) out.push(`<span class="chip val"><i class="dot c-${esc(lab)}"></i>${esc(lab)}</span>`);
     const cap = val(c, 'caption'); if (cap) out.push(`<span class="chip val" title="${esc(cap)}">${esc(cap.length > 40 ? cap.slice(0, 40) + '...' : cap)}</span>`);
     if (val(c, 'comment')) out.push('<span class="chip val">Comment</span>');
@@ -43,7 +47,15 @@
         <label class="f">Label<select data-f="label" ${ro}><option value="">No label</option>${LABELS.map((x) => `<option ${x === lab ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
         <label class="f fl">Caption<input data-f="caption" value="${esc(val(c, 'caption'))}" ${ro} maxlength="2000"></label>
         <label class="f fl">Comment<input data-f="comment" value="${esc(val(c, 'comment'))}" ${ro} maxlength="2000"></label></div>
-      <div class="cl-by" data-by aria-live="polite">${byLine(c)}</div>${window.DITSync ? DITSync.detail(c) : ''}</div>`;
+      <div class="cl-by" data-by aria-live="polite">${byLine(c)}</div>${slateHtml(c)}${window.DITSync ? DITSync.detail(c) : ''}</div>`;
+  }
+  /* the frame a slate was read from, and the other things read from it (roll, camera, date ...) */
+  function slateHtml(c) {
+    const s = c.slate; if (!s) return '';
+    const more = Object.entries(s.fields || {}).filter(([f]) => !['scene', 'shot', 'take'].includes(f)).map(([f, v]) => `${esc(f)} ${esc(v)}`).join(' · ');
+    const at = s.t == null ? '' : ` at ${Math.floor(s.t / 60)}:${String(Math.floor(s.t % 60)).padStart(2, '0')} (${s.region === 'tail' ? 'end of clip' + (s.upside_down ? ', upside down' : '') : 'start of clip'})`;
+    return `<div class="cl-slate">${s.thumb ? `<img alt="Slate frame" loading="lazy" src="/api/thumb/${c.job_id}/${encodeURIComponent(c.rel)}?kind=slate">` : ''}
+      <div class="small muted">Slate read${at}${s.conf != null ? `, ${Math.round(s.conf * 100)}% sure` : ''}.${more ? `<br>Also on the slate: ${more}` : ''}</div></div>`;
   }
   function rowHtml(c, i) {
     const k = key(c), ro = S.ro ? 'disabled' : '', rate = val(c, 'rating'), isOpen = L.open.has(k);
