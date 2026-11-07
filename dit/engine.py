@@ -32,6 +32,33 @@ def missing_files(job_id, role):
     return [r["rel"] for r in db.q("SELECT f.rel FROM job_file f WHERE f.job_id=? AND NOT EXISTS (SELECT 1 FROM job_file_dest x WHERE x.job_id=f.job_id AND x.rel=f.rel AND x.role=? AND x.state IN ('verified','skipped'))", (job_id, role))]
 
 
+def known_files_for(job_id):
+    """{(rel, size, mtime_ns): earlier job id} for files of this card already verified in an earlier job of the same project (same volume, same name, size and modified time)."""
+    j = db.one("SELECT project_id, source_uuid, source_name FROM job WHERE id=?", (job_id,))
+    if not j:
+        return {}
+    same = "j.source_uuid=?" if j.get("source_uuid") else "j.source_name=?"
+    key = j.get("source_uuid") or j.get("source_name")
+    out = {}
+    for r in db.q("SELECT f.rel, f.size, f.mtime_ns, f.job_id jid FROM job_file f JOIN job j ON j.id=f.job_id WHERE j.project_id=? AND j.id!=? AND %s AND j.state IN ('done','one_copy') "
+                  "AND EXISTS (SELECT 1 FROM job_file_dest d WHERE d.job_id=f.job_id AND d.rel=f.rel AND d.state='verified') ORDER BY f.job_id" % same, (j["project_id"], job_id, key)):
+        out[(r["rel"], r["size"], r["mtime_ns"])] = r["jid"]
+    return out
+
+
+def card_unseen_files(job_id, source):
+    """Files on the mounted card that the job does not know yet (the card went back into the camera and more was shot). Files an earlier verified job already
+    holds are not counted when duplicates are switched off (the same rule engine.plan applies). [] when the card is not mounted."""
+    if not source or not os.path.isdir(source):
+        return []
+    have = {r["rel"] for r in db.q("SELECT rel FROM job_file WHERE job_id=?", (job_id,))}
+    files = [f for f in list_source(source, []) if f[0] not in have]
+    if files and not db.get_setting("allow_duplicates", config.DEFAULTS["allow_duplicates"]):
+        known = known_files_for(job_id)
+        files = [f for f in files if f not in known]
+    return [f[0] for f in files]
+
+
 class Blocked(Exception):
     pass
 
@@ -214,7 +241,7 @@ class Offload:
 
     def _prove(self, role):
         d = self.dests[role]
-        why = guard.prove(d["root"])
+        why = guard.prove(d["root"], uuid_check=False)       # per file: cheap; the plan proved the UUID once and the device id is compared below
         if why:
             raise OSError(errno.ENODEV, why)
         if guard.dev(d["root"]) != self.devs[role]:
@@ -321,17 +348,7 @@ class Offload:
             raise Blocked("; ".join("Copy %s %s" % kv for kv in self.dead.items()))
 
     def _known_files(self):
-        """{rel: earlier job id} for files of this card already verified in an earlier job of the same project (same volume, same name, size and modified time)."""
-        j = db.one("SELECT project_id, source_uuid, source_name FROM job WHERE id=?", (self.job_id,))
-        if not j:
-            return {}
-        same = "j.source_uuid=?" if j.get("source_uuid") else "j.source_name=?"
-        key = j.get("source_uuid") or j.get("source_name")
-        out = {}
-        for r in db.q("SELECT f.rel, f.size, f.mtime_ns, f.job_id jid FROM job_file f JOIN job j ON j.id=f.job_id WHERE j.project_id=? AND j.id!=? AND %s AND j.state IN ('done','one_copy') "
-                      "AND EXISTS (SELECT 1 FROM job_file_dest d WHERE d.job_id=f.job_id AND d.rel=f.rel AND d.state='verified') ORDER BY f.job_id" % same, (j["project_id"], self.job_id, key)):
-            out[(r["rel"], r["size"], r["mtime_ns"])] = r["jid"]
-        return out
+        return known_files_for(self.job_id)
 
     def _src_for(self, rel):
         if not self.prefer_copy and self.source and os.path.isdir(self.source):
@@ -340,7 +357,7 @@ class Offload:
                 return p, True
         for role in self.dests:
             r = db.one("SELECT state FROM job_file_dest WHERE job_id=? AND rel=? AND role=?", (self.job_id, rel, role))
-            if r and r["state"] == "verified" and not self.dests[role].get("cascade") and guard.prove(self.dests[role]["root"]) is None and self.devs.get(role) is not None:
+            if r and r["state"] == "verified" and not self.dests[role].get("cascade") and guard.prove(self.dests[role]["root"], uuid_check=False) is None and self.devs.get(role) is not None:
                 return os.path.join(self.full(role), rel), False
         return None, False
 

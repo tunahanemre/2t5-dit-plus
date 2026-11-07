@@ -20,7 +20,7 @@ CARD_ID_FILE = ".2t5-card-id"
 EXCLUDED_UUIDS = tuple(x.upper() for x in os.environ.get("DIT_EXCLUDED_UUIDS", "00000000-0000-0000-0000-000000000001").split(",") if x)      # STUDIO-SYS-01's volume UUID: excluded whatever the volume is called
 EXCLUDED_VOLUMES = tuple(x for x in os.environ.get("DIT_EXCLUDED_VOLUMES", "STUDIO-SYS-01,A001").split(",") if x)
 DRIVE_COPY_VOLUME = os.environ.get("DIT_DRIVE_COPY_VOLUME", "STUDIO-SYS-02")
-SYSTEM_VOLUMES = tuple(x for x in os.environ.get("DIT_SYSTEM_VOLUMES", "STUDIO-SYS-02,STUDIO-SYS-03,STUDIO-SYS-04").split(",") if x)
+SYSTEM_VOLUMES = tuple(x for x in os.environ.get("DIT_SYSTEM_VOLUMES", "STUDIO-SYS-02,STUDIO-SYS-03,STUDIO-SYS-04,STUDIO-VAULT-A").split(",") if x)
 # macOS writes these to a mounted card; never hashed, never copied
 SKIP_NAMES = {".Spotlight-V100", ".fseventsd", ".Trashes", ".TemporaryItems", ".DS_Store",
               ".DocumentRevisions-V100", ".apdisk", ".VolumeIcon.icns", ".metadata_never_index",

@@ -1011,7 +1011,11 @@ class NodeSync(threading.Thread):
                 cnt, touched = apply_items(j["items"], peer_slot, ps.get("now"))
                 cur = j["upto"]
                 meta_set("cur:%s:%d" % (peer_uuid, k), cur)
-                self._set(applied_rows=self.st["applied_rows"] + cnt["applied"], refused_rows=self.st.get("refused_rows", 0) + cnt["refused"] + cnt.get("unknown", 0))
+                self._set(applied_rows=self.st["applied_rows"] + cnt["applied"])
+                bad = cnt["refused"] + cnt.get("unknown", 0)
+                if bad:                                  # shown for 10 minutes after the last refusal, then it clears by itself (audit N8)
+                    fresh = time.time() - self.st.get("refused_at", 0) < 600
+                    self._set(refused_rows=(self.st.get("refused_rows", 0) if fresh else 0) + bad, refused_at=time.time())
                 if touched:
                     self.files_dirty = True
                 batches += 1
@@ -1182,7 +1186,7 @@ def link_info(hub=None):
     else:
         text = "Not syncing: %s" % i.get("reason")
     tone = {"synced": "ok", "catching_up": "warn", "starting": "warn"}.get(i["state"], "bad")
-    if i.get("refused_rows"):
+    if i.get("refused_rows") and time.time() - i.get("refused_at", 0) < 600:
         text += " - %d row(s) from the other Mac were NOT applied (unknown table or wrong owner)" % i["refused_rows"]
         tone = "warn" if tone == "ok" else tone
     return {**base, **i, "tone": tone, "text": text, "files_pending": i.get("files_pending"), "home": _home_info()}

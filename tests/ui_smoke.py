@@ -40,9 +40,12 @@ try:
         g0 = pg.query_selector(".dc .grip").bounding_box(); tgt = pg.query_selector_all(".dc")[-1].bounding_box()
         pg.mouse.move(g0["x"] + 8, g0["y"] + 8); pg.mouse.down(); pg.mouse.move(tgt["x"] + 60, tgt["y"] + 60, steps=8); pg.mouse.up(); time.sleep(0.5)
         out["reordered"] = pg.eval_on_selector_all(".dc", "n=>n.map(x=>x.dataset.key)") != keys0
-        for v in ("library", "reports", "setup", "disks", "alerts", "system"):
+        for v in ("reports", "calc"):                                  # round 6: four tabs (Offload, Reports, Calculator, More)
             pg.click('.tab[data-v="%s"]' % v); time.sleep(1.0); pg.screenshot(path=os.path.join(root, v + ".png"))
-        out["library_rows"] = len(pg.query_selector_all("#main table tr"))
+        pg.click('.tab[data-v="reports"]'); pg.click('#phead [data-go="library"]'); time.sleep(1.0); pg.screenshot(path=os.path.join(root, "library.png"))
+        out["library_rows"] = len(pg.query_selector_all("#main .clr"))
+        for v in ("setup", "disks", "alerts", "system"):
+            pg.click('.tab[data-v="more"]'); pg.click('.mitem[data-go="%s"]' % v); time.sleep(1.0); pg.screenshot(path=os.path.join(root, v + ".png"))
         pg.click('.tab[data-v="offload"]')
         m = b.new_context(viewport={"width": 390, "height": 800}); mp_ = m.new_page(); mp_.goto("http://127.0.0.1:%d/" % PORT); mp_.wait_for_selector(".dc", timeout=15000); time.sleep(1)
         out["phone_hscroll"] = mp_.evaluate("document.documentElement.scrollWidth > document.documentElement.clientWidth"); mp_.screenshot(path=os.path.join(root, "phone.png"))

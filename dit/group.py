@@ -90,6 +90,7 @@ def make_group(name=None, url=None):
     me = node.slot() if node.configured() else 0
     _set("my_slot", me); _set("keeper_slot", me)
     db.run("INSERT INTO grp_member(slot,uuid,name,url,joined) VALUES(?,?,?,?,?)", (me, n.get("uuid"), name or n.get("name") or "this machine", url, time.strftime("%Y-%m-%dT%H:%M:%S")))
+    _set("key_design", "pair1")
     audit.log("group_created", group=_get("group_id"))
     return state()
 
@@ -123,17 +124,29 @@ def _master_for(ep):
 
 def _migrate_legacy():
     """A group made by the first dual-active build had ONE shared secret on every member. A non-keeper keeps only its pair key with the keeper (derived once
-    from that secret) and drops the secret itself; the keeper then rotates once and every pair key is fresh."""
+    from that secret) and drops the secret itself. The KEEPER rotates once on its first start with this design (unless it already rotated under it), so every
+    pair key is fresh and nobody who held the old shared secret can derive one (audit N3). `key_design=pair1` marks a group that is done."""
     try:
-        if _get("mode") != "group" or _get("secret") is None:
+        if _get("mode") != "group" or _get("key_design") == "pair1":
             return
         me, k = int(_get("my_slot", 0) or 0), int(_get("keeper_slot", 0) or 0)
         if me != k:
-            ep = int(_get("epoch", 1) or 1)
-            db.run("INSERT OR REPLACE INTO grp_pairkey(peer,epoch,key) VALUES(?,?,?)", (k, ep, _derive(_get("secret"), me, k)))
-            db.run("UPDATE grp_meta SET v=NULL WHERE k IN ('secret','prev_secret')")
+            if _get("secret") is not None:
+                ep = int(_get("epoch", 1) or 1)
+                db.run("INSERT OR REPLACE INTO grp_pairkey(peer,epoch,key) VALUES(?,?,?)", (k, ep, _derive(_get("secret"), me, k)))
+                db.run("UPDATE grp_meta SET v=NULL WHERE k IN ('secret','prev_secret')")
+            _set("key_design", "pair1")
+            return
+        if _get("secret") is None:
+            return
+        if _get("rotated_at") is None:
+            rotate()
+        _set("key_design", "pair1")
     except Exception:
         pass
+
+
+_fetch_last = {}
 
 
 def pair_key(peer, ep=None, fetch=True):
@@ -149,6 +162,10 @@ def pair_key(peer, ep=None, fetch=True):
     if r:
         return r["key"]
     if fetch and peer != keeper_slot():
+        with _nonce_lock:                                   # at most one ask of the keeper per member per 30 s: an unsigned caller naming a valid slot cannot pin handler threads (audit N7)
+            if time.time() - _fetch_last.get(peer, 0) < 30:
+                raise Refused("no key for member %d yet" % peer)
+            _fetch_last[peer] = time.time()
         fetch_pair(peer)
         r = db.one("SELECT key FROM grp_pairkey WHERE peer=? AND epoch=?", (peer, ep))
         if r:

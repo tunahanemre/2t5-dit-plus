@@ -44,7 +44,7 @@ try:
         out["link_states"] = seen
         pg.unroute("**/api/node/link")
         # delete with Undo (project)
-        pg.click('.tab[data-v="setup"]'); pg.wait_for_selector('button[data-a="delproject"]', timeout=10000)
+        pg.click('.tab[data-v="more"]'); pg.click('.mitem[data-go="setup"]'); pg.wait_for_selector('button[data-a="delproject"]', timeout=10000)      # round 6: Setup lives under More
         n0 = len(pg.query_selector_all('button[data-a="delproject"]'))
         pg.click('button[data-a="delproject"][data-id="%d"]' % pb)
         pg.wait_for_selector("#undo:not([hidden])", timeout=8000)

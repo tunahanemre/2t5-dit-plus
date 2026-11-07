@@ -17,11 +17,11 @@ const act = async (path, body, msg) => { try { const r = await api(path, body ||
 
 /* ONE message at a time, bottom-left (full width on a phone): a new message replaces the old one. Plain message = toast; with a way back = undoMsg. */
 let tt, ut;
-function toast(m, ms = 2500) { const u = $('#undo'); u.hidden = true; clearTimeout(ut); const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), ms); }
+function toast(m, ms = 2500) { const u = $('#undo'); const t = $('#toast'); t.style.marginBottom = u.hidden ? '' : '56px'; t.textContent = m; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), ms); }   /* an open Undo is never hidden by another message: the message sits above it (audit N9) */
 function undoMsg(text, fn, done) {
-  const u = $('#undo'); clearTimeout(tt); $('#toast').classList.remove('on');
+  const u = $('#undo'); clearTimeout(tt); $('#toast').classList.remove('on'); $('#toast').style.marginBottom = '';
   u.hidden = false; u.innerHTML = `<span>${esc(text)}</span><button type="button" id="undo-go">Undo</button><button type="button" id="undo-x" aria-label="Dismiss">&times;</button>`;
-  clearTimeout(ut); ut = setTimeout(() => { u.hidden = true; }, 6000);
+  clearTimeout(ut); ut = setTimeout(() => { u.hidden = true; }, 10000);      /* stays until dismissed, used, replaced by the next Undo, or 10 s */
   $('#undo-x').onclick = () => { u.hidden = true; };
   $('#undo-go').onclick = async () => { u.hidden = true; try { await fn(); toast(done || 'Undone'); } catch (e) { toast('Could not undo: ' + e.message, 5000); } };
 }

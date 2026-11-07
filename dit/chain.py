@@ -90,8 +90,28 @@ class Hub:
             self.watcher.stop.set()
         notify.stop()
 
+    def sweep_done_jobs(self):
+        """One read-only pass over finished jobs (audit N4): a job marked done / one_copy under the old C1/N1 bug may lack files on a copy. List them as ONE alert each
+        so the card can still be offloaded again while it exists. Changes no job state. Returns the job ids found."""
+        bad = []
+        for j in db.q("SELECT id,state,card_label,source_name FROM job WHERE state IN ('done','one_copy') ORDER BY id"):
+            miss = {}
+            for d in db.q("SELECT role FROM job_dest WHERE job_id=? AND state='complete' AND role IN ('A','B')", (j["id"],)):
+                m = engine.missing_files(j["id"], d["role"])
+                if m:
+                    miss[d["role"]] = m
+            if miss:
+                bad.append(j["id"])
+                txt = "Job %d (%s) is marked %s, but " % (j["id"], j.get("card_label") or j.get("source_name"), j["state"]) + "; ".join("copy %s lacks %d file(s) (e.g. %s)" % (r, len(m), m[0].split("/")[-1]) for r, m in sorted(miss.items())) + ". Offload that card again while it still exists."
+                notify.alert("done_job_incomplete", txt, card_key=self.job_view_key(j["id"]), level="bad", dedupe="donejob:%s:%s:%s" % (j["id"], j.get("source_name"), j.get("card_label")), job_id=j["id"])
+        return bad
+
     def _housekeeping(self):
         last_gear = 0
+        try:
+            self.sweep_done_jobs()
+        except Exception:
+            log.exception("sweep of finished jobs")
         while not self._stop.wait(20):
             try:
                 self.low_space_check()
@@ -221,6 +241,10 @@ class Hub:
         if self.ignore.get(mount, 0) > time.time():
             return
         if guard.excluded_name(os.path.basename(mount.rstrip("/"))):
+            nm0 = os.path.basename(mount.rstrip("/"))
+            if guard.base_name(nm0) != "STUDIO-SYS-01":                # STUDIO-SYS-01 is always there; any other excluded name (A001 ...) gets ONE alert so a card with that label is not ignored in silence (audit N6)
+                notify.alert("excluded_plugged", "%s was plugged in and is ignored (excluded volume, off limits). If this is a camera card, rename its volume." % guard.base_name(nm0),
+                             card_key=nm0, level="warn", dedupe="excluded:%s" % guard.base_name(nm0), telegram=False)
             with self.lock:                                   # STUDIO-SYS-01 is excluded ALWAYS: not probed, not classified, never read or written
                 self.vols[mount] = {"name": os.path.basename(mount), "mount": mount, "kind": "system", "why": "excluded volume (never a card, never a target)", "seen": db.now()}
             return
@@ -318,8 +342,17 @@ class Hub:
             return False
         return True
 
+    def card_unseen(self, job):
+        """Files on this job's card (when it is mounted and really is the job's card) that the job has never seen. Any job state: a card is rescanned before a job settles."""
+        if not job or not self.source_is_job_card(job):
+            return []
+        try:
+            return engine.card_unseen_files(job["id"], job["source_path"])
+        except OSError:
+            return []
+
     def find_job_for(self, v):
-        for j in db.q("SELECT * FROM job WHERE state IN ('paused','waiting','blocked','one_copy','attention','mhl_error','queued') ORDER BY id DESC"):
+        for j in db.q("SELECT * FROM job WHERE state IN ('running','paused','waiting','blocked','one_copy','attention','mhl_error','queued') ORDER BY id DESC"):      # 'running' too: a job whose card was just pulled is still "running" for a moment, and the card coming back must not start a second job for it
             if j["source_uuid"] and v.get("volume_uuid"):
                 if j["source_uuid"] == v["volume_uuid"]:
                     return j                                        # the volume UUID is authoritative, whatever macOS calls the mount
@@ -488,10 +521,15 @@ class Hub:
                 notes["B"] = "Copy B is on the same physical disk as Copy A; it was refused (two copies must be on two disks)"
                 del conn["B"]
             existing = {d["role"]: d for d in db.q("SELECT * FROM job_dest WHERE job_id=?", (job_id,))}
+            card_new = any(existing.get(r, {}).get("state") == "complete" for r in ("A", "B")) and bool(self.card_unseen(job))
             for role in ("A", "B"):
                 if existing.get(role, {}).get("state") == "complete":
-                    conn.pop(role, None)
-            dconn = None                        # the Drive copy (role D): opt-in, locked by default, cascaded from a verified copy, never counted as copy A or B
+                    if card_new and role in conn:          # the card came back with more on it (any job state, mhl_error and attention included): this copy is reopened for the new files (audit N1)
+                        db.run("UPDATE job_dest SET state='pending', reason=NULL WHERE job_id=? AND role=?", (job_id, role))
+                        existing[role] = {**existing[role], "state": "pending"}
+                    else:
+                        conn.pop(role, None)
+            dconn = None                       # the Drive copy (role D): opt-in, locked by default, cascaded from a verified copy, never counted as copy A or B
             if db.get_setting("drive_copy_enabled", False) and assign.get("D"):
                 drow = assign["D"]; dv = self.vol_of_drive(drow)
                 if dv and dv.get("name") == config.DRIVE_COPY_VOLUME and not guard.prove(dv["mount"]):
@@ -814,6 +852,10 @@ class Hub:
             reason = "ONE COPY ONLY - " + "; ".join(db.one("SELECT COALESCE(reason,'missing') r FROM job_dest WHERE job_id=? AND role=?", (job_id, m))["r"] if db.one("SELECT 1 FROM job_dest WHERE job_id=? AND role=?", (job_id, m)) else "Copy %s not connected" % m for m in miss)
         else:
             state, unsafe, reason = "failed", 1, "no copy verified"
+        unseen = self.card_unseen(db.one("SELECT * FROM job WHERE id=?", (job_id,))) if comp else []
+        if unseen:                           # the card is mounted and holds files this job never copied: never "done" / "safe" (audit N1)
+            state, unsafe = "attention", 1
+            reason = ("the card holds %d file(s) this job has not copied yet (e.g. %s). Plug in the backup drives so they are copied; do NOT clear the card." % (len(unseen), unseen[0].split("/")[-1]))
         unread = db.q("SELECT rel, MAX(error) why FROM job_file_dest WHERE job_id=? AND state='skipped' GROUP BY rel ORDER BY rel", (job_id,))
         if unread:                           # careful mode: files the card could not give. Everything else is verified; the card is NOT cleared.
             state, unsafe = "attention", 1

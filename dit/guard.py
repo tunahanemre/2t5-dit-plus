@@ -48,25 +48,14 @@ def system_sentinel(root):
     return None
 
 
-_uuid_cache = {}
-
-
 def volume_uuid(root):
-    """The volume UUID of a mounted path (diskutil, cached per device id: a mount session)."""
+    """The volume UUID of a mounted path, asked from diskutil EVERY time (never cached by device number: a replaced drive can get the same st_dev, audit N2)."""
     try:
-        d = dev(root)
-    except OSError:
+        import plistlib, subprocess
+        out = subprocess.run(["/usr/sbin/diskutil", "info", "-plist", root], capture_output=True, timeout=10).stdout
+        return (plistlib.loads(out).get("VolumeUUID") or "").upper() or None
+    except Exception:
         return None
-    if d not in _uuid_cache:
-        u = None
-        try:
-            import plistlib, subprocess
-            out = subprocess.run(["/usr/sbin/diskutil", "info", "-plist", root], capture_output=True, timeout=10).stdout
-            u = (plistlib.loads(out).get("VolumeUUID") or "").upper() or None
-        except Exception:
-            u = None
-        _uuid_cache[d] = u
-    return _uuid_cache[d]
 
 
 def excluded_uuid(uuid):
@@ -90,7 +79,7 @@ def _mounted(root):
     return None
 
 
-def prove(root):
+def prove(root, uuid_check=True):
     """Return None when `root` is a proven COPY TARGET (a DIT-prepared drive: `.2t5-dit-drive`), else the reason. STUDIO-SYS-01 (by name or UUID), the boot disk and A001 never are."""
     try:
         why = _mounted(root)
@@ -98,10 +87,10 @@ def prove(root):
             return why
         if excluded_name(os.path.basename(root.rstrip("/"))):
             return "excluded volume (never a card, never a target)"
-        if excluded_uuid(volume_uuid(root)):
-            return "excluded volume (never a card, never a target)"
         if sentinel_of(root) is None:
             return "no drive sentinel (not prepared)"
+        if uuid_check and excluded_uuid(volume_uuid(root)):          # uuid_check=False only on the per-file hot path of a running copy (the device id is compared there instead)
+            return "excluded volume (never a card, never a target)"
     except OSError as e:
         return "unreadable (%s)" % e.strerror
     return None

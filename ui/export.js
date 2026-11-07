@@ -137,7 +137,7 @@
   const common = (clips) => { const c = new Map(); clips.forEach((x) => { if (x.fps) { const k = +(+x.fps).toFixed(3); c.set(k, (c.get(k) || 0) + 1); } }); return [...c.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0]); };
   function paintMade() {
     const h = $('#mkres'); if (!h) return;
-    h.innerHTML = made.map((m) => `<div class="mkrow"><span class="okline" aria-hidden="true">&#10003;</span><div class="grow"><b>${esc(m.name)}</b><div class="mono muted">${esc(m.folder)}</div>${(m.warnings || []).map((w) => `<div class="small">${esc(w)}</div>`).join('')}</div><button class="btn" data-copy="${esc(m.folder + '/' + m.name)}">Copy path</button></div>`).join('');
+    h.innerHTML = made.map((m) => `<div class="mkrow"><span class="okline" aria-hidden="true">&#10003;</span><div class="grow"><b>${esc(m.name)}</b><div class="mono muted">${esc(m.folder)}</div>${(m.warnings || []).map((w) => `<div class="small">${esc(w)}</div>`).join('')}</div><button class="btn" data-copy="${esc(m.folder + '/' + m.name)}">Copy path</button>${S.ro ? '' : `<button class="btn" data-fopen="${esc(m.folder + '/' + m.name)}">Open</button><button class="btn" data-fopen="${esc(m.folder + '/' + m.name)}" data-reveal="1">Reveal in Finder</button>`}</div>`).join('');
   }
   async function make() {
     const [o, lib, pr] = await Promise.all([api('/export/options'), api('/library?q='), api('/projects')]);
@@ -197,6 +197,7 @@
     });
     paint();
   }
+  document.addEventListener('click', async (e) => { const f = e.target.closest && e.target.closest('[data-fopen]'); if (!f) return; try { await api('/export/open', { path: f.dataset.fopen, reveal: !!f.dataset.reveal }); } catch (er) { toast(er.message, 5000); } });   /* the Mac that made it opens it: loopback only */
   document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('[data-copy]'); if (!b) return; (navigator.clipboard ? navigator.clipboard.writeText(b.dataset.copy) : Promise.reject()).then(() => toast('Path copied'), () => toast(b.dataset.copy, 6000)); });
   window.DITExport = { open, make, painted: paintMade };
 

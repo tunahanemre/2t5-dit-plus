@@ -16,7 +16,7 @@ READY = True                      # main() sets it False until the data volume i
 BOOT = {"why": ""}
 log = logging.getLogger("dit.http")
 TOKEN_POST = {"/api/group/rekey", "/api/group/pairkey", "/api/group/join-request", "/api/calc/plan", "/api/calc/check", "/api/repl/fence", "/api/repl/stepdown", "/api/node/accept"}                       # machine-to-machine, bearer token, allowed on the tailnet listener
-OWNER_POST = {"/api/group/make", "/api/group/invite", "/api/group/revoke", "/api/group/rotate", "/api/group/accept", "/api/repl/promote", "/api/repl/rejoin", "/api/repl/reseed", "/api/node/choose"}   # the owner, on THIS machine's loopback listener only
+OWNER_POST = {"/api/export/open", "/api/group/make", "/api/group/invite", "/api/group/revoke", "/api/group/rotate", "/api/group/accept", "/api/repl/promote", "/api/repl/rejoin", "/api/repl/reseed", "/api/node/choose"}   # the owner, on THIS machine's loopback listener only
 
 
 def _live():
@@ -437,6 +437,22 @@ def _rb(q, body, h):
 def _export_opts(q, body, h):
     return {"reports": export.NAMES, "formats": export.FORMATS, "filename_presets": export.PRESETS, "folder": export.remembered_folder(), "layouts": list(reports2.layouts()),
             "ale": {"groups": ale.GROUPS, "match": list(ale.MATCH), "default_groups": ale.DEFAULT_GROUPS}, "csv": csvout.DEFAULTS}
+
+@route("POST", "/api/export/open")
+def _export_open(q, body, h):
+    """Open (or Reveal in Finder) a file the export just made, on THIS Mac only: loopback listener, never over the tailnet. The path must be an existing regular
+    file in a folder the export itself would write to; `open` is given the path as one argument, nothing goes through a shell."""
+    p = os.path.realpath(str(body.get("path") or ""))
+    if not os.path.isfile(p) or os.path.basename(p).startswith("."):
+        return 400, {"error": "that file does not exist"}
+    bad = export.folder_ok(os.path.dirname(p))
+    if bad:
+        return 400, {"error": bad}
+    r = subprocess.run(["/usr/bin/open"] + (["-R"] if body.get("reveal") else []) + [p], capture_output=True, text=True, timeout=15)
+    if r.returncode != 0:
+        return 500, {"error": (r.stderr or "open failed").strip()[:200]}
+    audit.log("export_open", file=os.path.basename(p), reveal=bool(body.get("reveal")))
+    return {"ok": True}
 
 @route("POST", "/api/export")
 def _export(q, body, h):

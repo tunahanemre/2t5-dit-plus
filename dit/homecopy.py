@@ -65,25 +65,27 @@ def migrate_to_internal():
     return {"moved": True, "to": new, "kept": "dit.db.moved-" + stamp, "tables": len(counts)}
 
 
-NOISE = {"node_meta", "grp_member", "grp_code", "grp_meta", "door_log", "sqlite_sequence", "repl_chg", "repl_flag", "repl_meta", "node_chg", "row_hist", "disk_speed"}
+QUIET_SETTINGS = ("gear_last_refresh", "last_verify_method", "machine_uuid")     # written by background refreshes, not by the owner
 
 
 def _fp():
-    """Fingerprint of the substantive payload, not of the file: polled signed requests (grp_member.last_seen), sync cursors (node_meta) and the change log
-    touch the database every few seconds and must not make STUDIO-SYS-01 receive a full copy 144 times a day (audit M2; same lesson as the STUDIO-SYS-02 incident)."""
+    """A cheap change counter, not a scan (audit N5/M2): the highest sequence number of the change log (every shared row, job, file, report, alert and event write
+    bumps it through the triggers) plus a hash of the few owner settings. Polled signed requests (grp_member.last_seen), sync cursors (node_meta) and the
+    gear refresh (gear table, setting.gear_last_refresh) change none of it, so STUDIO-SYS-01 gets a copy only when something real changed."""
     import hashlib
-    h = hashlib.sha256()
     try:
-        for r in db.q("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"):
-            t = r["name"]
-            if t in NOISE or t.startswith("sqlite_"):
-                continue
-            h.update(t.encode())
-            for row in db.q('SELECT * FROM "%s" ORDER BY rowid' % t):
-                h.update(repr(tuple(row.values())).encode())
+        try:
+            seq = (db.one("SELECT COALESCE(MAX(seq),0) m FROM node_chg") or {}).get("m", 0)
+        except Exception:                                                  # a database that is not a dual-active node yet has no change log
+            seq = 0
+        for t in ("project", "job", "report", "card", "camera"):          # rows that arrived from the other Mac are not in the local change log: their newest rowid is (O(1) each)
+            seq = "%s.%s" % (seq, (db.one('SELECT COALESCE(MAX(rowid),0) m FROM "%s"' % t) or {}).get("m", 0))
+        h = hashlib.sha256()
+        for r in db.q("SELECT key,value FROM setting WHERE key NOT IN (%s) ORDER BY key" % ",".join("?" * len(QUIET_SETTINGS)), QUIET_SETTINGS):
+            h.update(repr((r["key"], r["value"])).encode())
+        return "%s|%s" % (seq, h.hexdigest()[:16])
     except Exception:
         return "err:%f" % time.time()
-    return h.hexdigest()
 
 
 class HomeCopy(threading.Thread):

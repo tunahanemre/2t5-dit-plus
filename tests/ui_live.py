@@ -31,7 +31,7 @@ try:
         ctx = b.new_context(viewport={"width": 1280, "height": 1000}); pg = ctx.new_page()
         pg.on("console", lambda m: m.type == "error" and errs.append(m.text)); pg.on("pageerror", lambda e: errs.append(str(e))); pg.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
         pg.goto("http://127.0.0.1:%d/" % PORT); pg.wait_for_selector(".tab")
-        pg.click('.tab[data-v="live"]'); time.sleep(0.5)
+        time.sleep(0.5)                                      # round 6: Offload and Live are one screen (no Live tab)
         imgs.attach("CAMA_A001")
         pg.wait_for_selector(".lv .ovr", timeout=60000); time.sleep(3)
         pg.screenshot(path=os.path.join(root, "live-running.png"))
@@ -43,7 +43,7 @@ try:
         wait_for(lambda: [c for c in call("GET", "/state")["cards"] if c.get("state") == "done"], 180, what="done")
         time.sleep(1.5); pg.screenshot(path=os.path.join(root, "live-done.png"))
         out["verdict"] = "Safe to eject" in pg.inner_text("#livemain")
-        m = b.new_context(viewport={"width": 390, "height": 800}); mp_ = m.new_page(); mp_.goto("http://127.0.0.1:%d/" % PORT); mp_.click('.tab[data-v="live"]'); time.sleep(1.5)
+        m = b.new_context(viewport={"width": 390, "height": 800}); mp_ = m.new_page(); mp_.goto("http://127.0.0.1:%d/" % PORT); time.sleep(1.5)
         out["phone_hscroll"] = mp_.evaluate("document.documentElement.scrollWidth > document.documentElement.clientWidth"); mp_.screenshot(path=os.path.join(root, "live-phone.png"))
         out["console_errors"], out["dialogs"] = errs, dialogs
         b.close()

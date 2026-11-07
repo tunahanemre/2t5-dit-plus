@@ -33,7 +33,7 @@ try:
         pg.on("console", lambda m: m.type == "error" and errs.append(m.text)); pg.on("pageerror", lambda e: errs.append(str(e))); pg.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
         pg.goto("http://127.0.0.1:%d/" % PORT); pg.wait_for_selector(".tab", timeout=15000)
         # expected settings: project level, then one camera
-        pg.click('.tab[data-v="setup"]'); pg.wait_for_selector("#ex-save", timeout=10000)
+        pg.click('.tab[data-v="more"]'); pg.click('.mitem[data-go="setup"]'); pg.wait_for_selector("#ex-save", timeout=10000)      # round 6: Setup lives under More
         pg.fill("#ex-fps", "24"); pg.fill("#ex-codec", "ProRes 422 HQ"); pg.fill("#ex-w", "3840"); pg.fill("#ex-cards", "512, 512"); pg.check("#ex-timecode")
         pg.click("#ex-save"); pg.wait_for_selector("#exp-msg:not([hidden])", timeout=8000)
         out["saved_msg"] = pg.inner_text("#exp-msg")
@@ -49,7 +49,7 @@ try:
         out["bad_value_message"] = pg.inner_text("#exp-msg")
         pg.screenshot(path=os.path.join(root, "expected.png"))
         # report setup
-        pg.click('.tab[data-v="reports"]'); pg.wait_for_selector("#rh-save", timeout=10000)
+        pg.wait_for_selector("#rh-save", timeout=10000)                                    # report setup is on the same Setup page now
         pg.fill("#rh-production", "UI Editors Film"); pg.fill("#rh-director", "Ayse"); pg.fill("#rh-logos", "/nonexistent/logo.png")
         pg.click("#rh-save"); time.sleep(1.2)
         out["header_saved"] = call("GET", "/report/furniture")["custom"]["header"].get("production") == "UI Editors Film"
@@ -68,7 +68,7 @@ try:
         pg.click('[data-lay-rm="Mini"]'); time.sleep(1.0)
         out["layout_removed_but_preset_kept"] = "Mini" not in call("GET", "/report/furniture")["custom"]["layouts"]
         m = b.new_context(viewport={"width": 390, "height": 800}); mp_ = m.new_page(); mp_.goto("http://127.0.0.1:%d/" % PORT); mp_.wait_for_selector(".tab", timeout=15000)
-        mp_.click('.tab[data-v="reports"]'); mp_.wait_for_selector("#rh-save", timeout=10000); time.sleep(0.8)
+        mp_.click('.tab[data-v="more"]'); mp_.click('.mitem[data-go="setup"]'); mp_.wait_for_selector("#rh-save", timeout=10000); time.sleep(0.8)
         out["phone_hscroll"] = mp_.evaluate("document.documentElement.scrollWidth > document.documentElement.clientWidth")
         out["console_errors"], out["dialogs"] = [e for e in errs if "400 (Bad Request)" not in e], dialogs   # the one 400 is the deliberate bad value
         b.close()
