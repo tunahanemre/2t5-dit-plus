@@ -75,6 +75,10 @@ CREATE TRIGGER IF NOT EXISTS disk_speed_no_update BEFORE UPDATE ON disk_speed BE
 CREATE TRIGGER IF NOT EXISTS disk_speed_no_delete BEFORE DELETE ON disk_speed BEGIN SELECT RAISE(ABORT,'disk_speed is append-only'); END;
 CREATE TABLE IF NOT EXISTS event(
   id INTEGER PRIMARY KEY, ts TEXT NOT NULL, kind TEXT NOT NULL, job_id INTEGER, text TEXT);
+CREATE TABLE IF NOT EXISTS av_sync(
+  id INTEGER PRIMARY KEY, kind TEXT NOT NULL, vjob INTEGER NOT NULL, vrel TEXT NOT NULL, state TEXT NOT NULL, links_json TEXT NOT NULL DEFAULT '[]',
+  cand_json TEXT NOT NULL DEFAULT '[]', sig TEXT, created TEXT NOT NULL, pending INTEGER NOT NULL DEFAULT 0, note TEXT);
+CREATE INDEX IF NOT EXISTS ix_av_sync_v ON av_sync(vjob, vrel, created);
 """
 
 _local = threading.local()
@@ -119,7 +123,7 @@ def one(sql, args=()):
     r = conn().execute(sql, args).fetchone()
     return dict(r) if r else None
 
-_ID_TABLES = ("project", "shoot_day", "camera", "card", "drive", "job", "report", "alert", "event")
+_ID_TABLES = ("project", "shoot_day", "camera", "card", "drive", "job", "report", "alert", "event", "av_sync")
 _INS = re.compile(r"^\s*INSERT\s+INTO\s+(\w+)\s*\(([^)]*)\)\s*VALUES\s*\(", re.I)
 
 

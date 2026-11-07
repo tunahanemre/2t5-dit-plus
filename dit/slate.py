@@ -2,10 +2,12 @@
 They live in the clip record under "user": {field: {"v": value, "ts": stamp, "by": slot}}. Newest edit wins PER FIELD (the stamp is the dual-active
 stamp, strictly increasing per row), so two people editing different fields never overwrite each other. A fresh probe of the file keeps them."""
 from __future__ import annotations
-import json
+import json, re
 from . import db, dual, node
 
-FIELDS = ("scene", "shot", "take", "episode", "flag", "label", "rating", "caption", "comment")
+FIELDS = ("scene", "shot", "take", "episode", "flag", "label", "rating", "caption", "comment", "wild", "roomtone", "falsestart", "tc")
+BOOL_FIELDS = ("flag", "wild", "roomtone", "falsestart")
+SHARED_WITH_PAIR = ("scene", "shot", "take", "episode", "flag", "label", "rating", "caption", "comment", "wild", "roomtone", "falsestart")   # an edit on a sound clip also lands on its linked video clips, and back
 LABELS = ["Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Pink", "Grey"]
 CAPTION_MAX = 2000
 
@@ -13,6 +15,12 @@ CAPTION_MAX = 2000
 def get(m, field, default=""):
     v = ((m or {}).get("user") or {}).get(field)
     return default if v is None or v.get("v") in (None, "") else v["v"]
+
+
+def get_own(m, field, default=""):
+    """Like get(), but ignores values that were only COPIED here from a linked clip (mirrored): the sound/video matching must not use its own result as evidence."""
+    v = ((m or {}).get("user") or {}).get(field)
+    return default if v is None or v.get("m") or v.get("v") in (None, "") else v["v"]
 
 
 def merge(a, b):
@@ -28,8 +36,13 @@ def merge(a, b):
 def clean(field, value):
     if field not in FIELDS:
         raise ValueError("unknown clip field %s" % field)
-    if field == "flag":
+    if field in BOOL_FIELDS:
         return bool(value) and str(value).lower() not in ("0", "false", "no")
+    if field == "tc":
+        v = str(value or "").strip()
+        if v and not re.fullmatch(r"\d{1,2}[:;]\d{2}[:;]\d{2}[:;]\d{2,3}", v):
+            raise ValueError("timecode looks like 01:02:03:04")
+        return v
     if field == "rating":
         if value in (None, ""):
             return 0
@@ -49,8 +62,30 @@ def clean(field, value):
     return v
 
 
-def set_fields(job_id, rel, fields, ts=None):
-    """Edit one or more fields of a clip. Returns the clip's 'user' dict. `ts` is for replaying an edit made elsewhere (the newest still wins)."""
+def set_fields(job_id, rel, fields, ts=None, _mirror=True):
+    """Edit one or more fields of a clip. Returns the clip's 'user' dict. `ts` is for replaying an edit made elsewhere (the newest still wins).
+    A clip that is linked to sound / video clips (dit/avsync.py) passes the shared fields on to them with the same stamp, and the matching is woken (a scene/take/timecode
+    edit can change a match)."""
+    user = _set(job_id, rel, fields, ts)
+    try:
+        from . import avsync
+        if _mirror:
+            shared = {k: v for k, v in fields.items() if k in SHARED_WITH_PAIR}
+            if shared:
+                idx = avsync.link_index()
+                k = (int(job_id), rel)
+                info = idx["video"].get(k) or idx["sound"].get(k)
+                for lk in (info or {}).get("links", []):
+                    o = lk["other"]
+                    if db.one("SELECT 1 FROM clip WHERE job_id=? AND rel=?", (o["job_id"], o["rel"])):
+                        _set(o["job_id"], o["rel"], shared, user.get(next(iter(shared)), {}).get("ts"), mirrored=True)
+        avsync.kick()
+    except Exception:
+        pass
+    return user
+
+
+def _set(job_id, rel, fields, ts=None, mirrored=False):
     c = db.one("SELECT meta_json FROM clip WHERE job_id=? AND rel=?", (job_id, rel))
     if not c:
         raise KeyError("no such clip")
@@ -60,6 +95,8 @@ def set_fields(job_id, rel, fields, ts=None):
     for k, v in fields.items():
         cur = user.get(k) or {}
         new[k] = {"v": clean(k, v), "ts": ts or dual.stamp(cur.get("ts") if cur.get("ts") else None), "by": max(node.slot(), 0)}
+        if mirrored:
+            new[k]["m"] = 1
     m["user"] = merge(user, new)
     db.run("UPDATE clip SET meta_json=? WHERE job_id=? AND rel=?", (json.dumps(m), job_id, rel))
     return m["user"]

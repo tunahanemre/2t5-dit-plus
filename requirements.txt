@@ -1,3 +1,5 @@
 xxhash==4.0.2
 reportlab==5.1.0
 ascmhl==1.2
+numpy==2.2.6
+pyaaf2==1.7.1

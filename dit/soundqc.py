@@ -1,0 +1,240 @@
+"""Sound clips, the same care video gets: decoded samples (numpy), per-track peak / RMS / LUFS, QC chips (clipping, dead track, sample rate, truncated, timecode),
+a waveform picture for the clip thumbnail and a browser-playable preview (mix or one track). Scripted, free, offline: numpy + ffmpeg. numpy missing = the numeric
+checks say so and the rest (header facts, TC, truncation) still work."""
+from __future__ import annotations
+import hashlib, math, os, re, subprocess
+from . import meta
+
+try:
+    import numpy as np
+except ImportError:                                          # the wheel is optional at run time; every caller checks HAVE_NP
+    np = None
+HAVE_NP = np is not None
+CLIP_DB = -0.1
+DEAD_DB = -80.0
+BLOCK = 1 << 20
+
+
+def db_of(x):
+    return round(20 * math.log10(x), 2) if x and x > 1e-9 else -120.0
+
+
+def is_sound_name(rel):
+    return os.path.splitext(rel)[1].lower() in (".wav", ".bwf", ".w64", ".aif", ".aiff", ".flac", ".mp3", ".m4a", ".aac")
+
+
+def read_block(path, info, start, count):
+    """float32 array [n, channels] for frames start..start+count of an uncompressed WAV (16/24/32 bit int or 32/64 float). None when not decodable here."""
+    if not HAVE_NP or not info or not info.get("ok"):
+        return None
+    fm = info["format"]
+    ch, bits, tag = fm["channels"], fm["bits"], fm["tag"]
+    ba = fm["block"] or ch * bits // 8
+    count = max(0, min(count, info["frames"] - start))
+    if count == 0:
+        return np.zeros((0, ch), np.float32)
+    with open(path, "rb") as f:
+        f.seek(info["data_offset"] + start * ba)
+        raw = f.read(count * ba)
+    n = len(raw) // ba
+    raw = raw[:n * ba]
+    if tag == 3 and bits == 32:
+        return np.frombuffer(raw, "<f4").reshape(n, ch).astype(np.float32)
+    if tag == 3 and bits == 64:
+        return np.frombuffer(raw, "<f8").reshape(n, ch).astype(np.float32)
+    if tag != 1:
+        return None
+    if bits == 16:
+        return np.frombuffer(raw, "<i2").reshape(n, ch).astype(np.float32) / 32768.0
+    if bits == 24:
+        b = np.frombuffer(raw, np.uint8).reshape(n, ch, 3).astype(np.int32)
+        v = (b[:, :, 2] << 24) | (b[:, :, 1] << 16) | (b[:, :, 0] << 8)
+        return (v >> 8).astype(np.float32) / 8388608.0
+    if bits == 32:
+        return np.frombuffer(raw, "<i4").reshape(n, ch).astype(np.float32) / 2147483648.0
+    return None
+
+
+def decode_ffmpeg(path, rate, mono=True, start=None, dur=None, timeout=300):
+    """float32 mono samples at `rate` through ffmpeg (any container, any codec). Used for the camera's scratch audio. None when nothing could be decoded."""
+    ff = meta.tool("ffmpeg")
+    if not ff or not HAVE_NP:
+        return None
+    cmd = [ff, "-v", "error", "-nostdin"]
+    if start:
+        cmd += ["-ss", "%.4f" % start]
+    if dur:
+        cmd += ["-t", "%.4f" % dur]
+    cmd += ["-i", path, "-vn", "-map", "0:a:0?", "-ac", "1" if mono else "2", "-ar", str(int(rate)), "-f", "f32le", "-"]
+    try:
+        r = subprocess.run(cmd, capture_output=True, timeout=timeout)
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    if r.returncode != 0 or len(r.stdout) < 4:
+        return None
+    return np.frombuffer(r.stdout[:len(r.stdout) // 4 * 4], "<f4").astype(np.float32)
+
+
+def lufs_of_channel(path, ch, nch, timeout=240):
+    """Integrated loudness of ONE channel (ffmpeg ebur128, BS.1770 / EBU R128). None when ffmpeg cannot say."""
+    ff = meta.tool("ffmpeg")
+    if not ff:
+        return None
+    pan = "pan=mono|c0=c%d" % ch if nch > 1 else "anull"
+    try:
+        r = subprocess.run([ff, "-nostdin", "-v", "info", "-i", path, "-af", pan + ",ebur128", "-f", "null", "-"], capture_output=True, timeout=timeout)
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    m = re.findall(r"I:\s*(-?[\d.]+|-inf)\s*LUFS", r.stderr.decode("utf-8", "replace"))
+    if not m:
+        return None
+    try:
+        v = float(m[-1])
+    except ValueError:
+        return None
+    return round(v, 1) if v > -100 else -120.0
+
+
+def analyze(path, info, lufs=True):
+    """Per-track numbers for a decoded WAV: [{ch, name, peak_db, rms_db, lufs, clipped, dead}]. A pass over the file in 1M-frame blocks (never the whole file in memory)."""
+    if not HAVE_NP or not info or not info.get("ok"):
+        return None
+    ch = info["format"]["channels"]
+    peak = np.zeros(ch)
+    sq = np.zeros(ch)
+    clip = np.zeros(ch, np.int64)
+    thr = 10 ** (CLIP_DB / 20)
+    n = 0
+    pos = 0
+    while pos < info["frames"]:
+        b = read_block(path, info, pos, BLOCK)
+        if b is None:
+            return None
+        if not len(b):
+            break
+        a = np.abs(b)
+        peak = np.maximum(peak, a.max(axis=0))
+        sq += (b.astype(np.float64) ** 2).sum(axis=0)
+        clip += (a >= thr).sum(axis=0)
+        n += len(b)
+        pos += len(b)
+    names = {t["ch"]: t["name"] for t in ((info.get("ixml") or {}).get("tracks") or [])}
+    out = []
+    for c in range(ch):
+        rms = math.sqrt(sq[c] / n) if n else 0.0
+        t = {"ch": c + 1, "name": names.get(c + 1) or "Tr%d" % (c + 1), "peak_db": db_of(peak[c]), "rms_db": db_of(rms), "lufs": None, "clipped": int(clip[c]), "dead": db_of(peak[c]) <= DEAD_DB}
+        out.append(t)
+    if lufs:
+        for c in range(ch):
+            out[c]["lufs"] = -120.0 if out[c]["dead"] else lufs_of_channel(path, c, ch)
+    return out
+
+
+def chips(info, tracks, project_rate=48000, tc_issues=()):
+    """The sound QC chips: [{id, level (ok|warn|bad), text}]. Same idea as the video verify chips: say what is wrong in a few words, nothing when all is well."""
+    out = []
+    if not info or not info.get("ok"):
+        return [{"id": "corrupt", "level": "bad", "text": "Unreadable: %s" % ((info or {}).get("error") or "unknown")}]
+    for p in info.get("problems") or []:
+        if p.startswith("compressed"):
+            continue
+        out.append({"id": "truncated", "level": "bad", "text": p})
+    if tracks:
+        cl = [t for t in tracks if t["peak_db"] >= CLIP_DB and not t["dead"]]
+        if cl:
+            out.append({"id": "clipping", "level": "bad", "text": "Clipping on %s (peak %s dBFS)" % (", ".join(t["name"] for t in cl[:4]), max(t["peak_db"] for t in cl))})
+        dd = [t for t in tracks if t["dead"]]
+        if dd:
+            out.append({"id": "dead", "level": "warn", "text": "Silent or dead: %s" % ", ".join(t["name"] for t in dd[:6])})
+    rate = (info.get("format") or {}).get("rate")
+    if rate and project_rate and rate != int(project_rate):
+        out.append({"id": "rate", "level": "warn", "text": "Sample rate %d Hz, the project is %d Hz" % (rate, int(project_rate))})
+    if info.get("tc_mismatch"):
+        out.append({"id": "tc", "level": "warn", "text": "Timecode in bext and iXML disagree (%d vs %d samples)" % (info["tc_mismatch"]["bext"], info["tc_mismatch"]["ixml"])})
+    if info.get("tc_source") is None:
+        out.append({"id": "tc", "level": "warn", "text": "No start timecode in the file"})
+    for t in tc_issues:
+        out.append({"id": "tc", "level": "warn", "text": t})
+    return out
+
+
+def waveform_png(path, info, dst, width=440, height=96):
+    """A min/max waveform picture of the mix (all live tracks averaged) as a PNG. Returns dst, or None when it cannot be drawn."""
+    if not HAVE_NP or not info or not info.get("ok") or not info.get("frames"):
+        return None
+    try:
+        from PIL import Image, ImageDraw
+    except ImportError:
+        return None
+    frames = info["frames"]
+    edges = np.linspace(0, frames, width + 1).astype(np.int64)
+    lo = np.zeros(width)
+    hi = np.zeros(width)
+    step = max(1, frames // (width * 64))                     # sparse sampling: a picture does not need every sample
+    pos = 0
+    CH = 1 << 18
+    cols = np.zeros(width, np.int64)
+    while pos < frames:
+        b = read_block(path, info, pos, CH)
+        if b is None or not len(b):
+            break
+        m = b.mean(axis=1) if b.shape[1] > 1 else b[:, 0]
+        idx = np.searchsorted(edges, np.arange(pos, pos + len(m)), side="right") - 1
+        idx = np.clip(idx, 0, width - 1)
+        for c in np.unique(idx):
+            seg = m[idx == c]
+            lo[c] = min(lo[c], float(seg.min()))
+            hi[c] = max(hi[c], float(seg.max()))
+        pos += len(m)
+    mx = max(float(np.abs(lo).max()), float(hi.max()), 1e-4)
+    img = Image.new("RGB", (width, height), (24, 28, 36))
+    d = ImageDraw.Draw(img)
+    mid = height // 2
+    d.line([(0, mid), (width, mid)], fill=(60, 66, 80))
+    for x in range(width):
+        a = mid - int(hi[x] / mx * (mid - 2))
+        b = mid - int(lo[x] / mx * (mid - 2))
+        d.line([(x, a), (x, max(b, a))], fill=(96, 190, 150))
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    img.save(dst, "PNG")
+    return dst
+
+
+def waveform_jpg_as_thumb(path, info, dst_dir, key):
+    """The clip thumbnail for a sound file: a waveform PNG saved under the thumbs folder; returns the thumbs record list video clips use ([{kind, frame, path, sha256, w}])."""
+    dst = os.path.join(dst_dir, hashlib.sha1(key.encode()).hexdigest()[:16] + "-wave.png")
+    if waveform_png(path, info, dst) is None:
+        return []
+    return [{"kind": "poster", "frame": 0, "path": dst, "sha256": hashlib.sha256(open(dst, "rb").read()).hexdigest(), "w": 440}]
+
+
+def preview(path, info, track, dst):
+    """Transcode for the browser: track 'mix' (all tracks to stereo) or a channel number (one track, mono) -> an MP3 at `dst`. Cached by the caller. -> dst or None."""
+    ff = meta.tool("ffmpeg")
+    if not ff or not info or not info.get("ok"):
+        return None
+    nch = info["format"]["channels"]
+    if track in (None, "mix"):
+        af = "pan=stereo|c0=%s|c1=%s" % ("+".join("c%d" % i for i in range(nch)) if nch < 3 else "c0+c2+c4+c6"[:0] or "+".join("c%d" % i for i in range(0, nch, 2)),
+                                         "+".join("c%d" % i for i in range(nch)) if nch < 3 else "+".join("c%d" % i for i in range(1, nch, 2)) or "c0")
+        if nch == 1:
+            af = "anull"
+        elif nch == 2:
+            af = "anull"
+        else:
+            af = "pan=stereo|c0=%s|c1=%s" % ("+".join("%.3f*c%d" % (1.0 / math.ceil(nch / 2), i) for i in range(0, nch, 2)), "+".join("%.3f*c%d" % (1.0 / max(1, nch // 2), i) for i in range(1, nch, 2)))
+    else:
+        c = int(track) - 1
+        if not 0 <= c < nch:
+            return None
+        af = "pan=mono|c0=c%d" % c
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    tmp = dst + ".partial"
+    try:
+        r = subprocess.run([ff, "-nostdin", "-v", "error", "-y", "-i", path, "-vn", "-af", af, "-ar", "44100", "-b:a", "160k", "-f", "mp3", tmp], capture_output=True, timeout=600)
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    if r.returncode != 0 or not os.path.isfile(tmp):
+        return None
+    os.replace(tmp, dst)
+    return dst
