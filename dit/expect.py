@@ -20,10 +20,11 @@ def _clean(d):
             raise ValueError("unknown expected setting %r (allowed: %s)" % (k, ", ".join(KEYS)))
         if v in (None, ""):
             continue
-        if k in ("fps", "mbps"):
-            v = float(v)
-        elif k in ("w", "h", "audio_ch", "bit_depth"):
-            v = int(v)
+        if k in ("fps", "mbps", "w", "h", "audio_ch", "bit_depth"):
+            try:
+                v = float(v) if k in ("fps", "mbps") else int(float(v))
+            except (TypeError, ValueError):
+                raise ValueError("%s must be a number (you typed %r)" % (k, v))
         elif k == "cards":
             v = [str(x).strip() for x in (v if isinstance(v, list) else str(v).split(",")) if str(x).strip()]
         elif k in ("timecode", "cfr"):

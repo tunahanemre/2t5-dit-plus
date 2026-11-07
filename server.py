@@ -361,7 +361,11 @@ def _rb(q, body, h):
     return {"ok": True}
 
 @route("GET", "/api/report/furniture")
-def _rfurn(q, body, h): return {"layouts": reports2.layouts(), "presets": reports2.presets(), "header": {k: v for k, v in reports2.header(int(q["project"])).items() if k != "logos"} if q.get("project") else None}
+def _rfurn(q, body, h):
+    hd = db.get_setting("report_header", {}) or {}
+    return {"layouts": reports2.layouts(), "presets": reports2.presets(), "columns": list(reports2.COLS), "auto": db.get_setting("report_preset", "Auto per card"),
+            "custom": {"header": hd, "layouts": db.get_setting("report_layouts", {}) or {}, "presets": db.get_setting("report_presets", {}) or {}},
+            "header": {k: v for k, v in reports2.header(int(q["project"])).items() if k != "logos"} if q.get("project") else None}
 
 @route("POST", "/api/clip/poster")
 def _poster(q, body, h):
@@ -383,6 +387,14 @@ def _gi(q, body, h):
 def _set(q, body, h):
     for k, v in body.items():
         if k in config.DEFAULTS:
+            if k == "report_layouts":
+                bad = [c for n, cols in (v or {}).items() for c in cols if c not in reports2.COLS]
+                if bad: raise ValueError("unknown report column: %s" % ", ".join(sorted(set(bad))))
+            if k == "report_presets":
+                for n, p in (v or {}).items():
+                    if p.get("layout") not in reports2.layouts() and p.get("layout") not in (v or {}) : raise ValueError("preset %s: unknown layout %s" % (n, p.get("layout")))
+                    if set(p.get("kinds") or []) - {"card", "thumbs", "clips", "volume"}: raise ValueError("preset %s: unknown report kind" % n)
+            if k == "report_preset" and v not in reports2.presets() and v not in (body.get("report_presets") or {}): raise ValueError("unknown preset %s" % v)
             db.set_setting(k, v); audit.log("setting", key=k, value=v)
     return {"ok": True}
 
