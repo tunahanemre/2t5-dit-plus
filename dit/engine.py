@@ -28,6 +28,10 @@ class Stopped(Exception):
     pass
 
 
+def missing_files(job_id, role):
+    return [r["rel"] for r in db.q("SELECT f.rel FROM job_file f WHERE f.job_id=? AND NOT EXISTS (SELECT 1 FROM job_file_dest x WHERE x.job_id=f.job_id AND x.rel=f.rel AND x.role=? AND x.state IN ('verified','skipped'))", (job_id, role))]
+
+
 class Blocked(Exception):
     pass
 
@@ -256,6 +260,21 @@ class Offload:
             new = [(self.job_id, rel, size, mt) for rel, size, mt in files if rel not in have]
             db.many("INSERT OR IGNORE INTO job_file(job_id,rel,size,mtime_ns) VALUES(?,?,?,?)", new)
         rows = db.q("SELECT rel,size FROM job_file WHERE job_id=?", (self.job_id,))
+        for role in list(self.dests):                      # a copy that was complete but has not got every file the job now knows (a resumed card with new clips) is reopened
+            d = self.dests[role]
+            if not d.get("skip"):
+                continue
+            miss = self.missing_on(role)
+            if not miss:
+                continue
+            db.many("INSERT OR IGNORE INTO job_file_dest(job_id,rel,role) VALUES(?,?,?)", [(self.job_id, r, role) for r in miss])
+            why = guard.prove(d["root"])
+            if why:
+                db.run("UPDATE job_dest SET state='missing', reason=? WHERE job_id=? AND role=?", ("%d new file(s) on the card are not on this copy yet: %s" % (len(miss), why), self.job_id, role))
+                continue
+            d["skip"] = False; self.devs[role] = guard.dev(d["root"])
+            db.run("UPDATE job_dest SET state='pending', reason=NULL WHERE job_id=? AND role=?", (self.job_id, role))
+            db.event("copy_reopened", "copy %s gets %d new file(s) from the resumed card" % (role, len(miss)), self.job_id)
         for role in self.dests:
             if not self.dests[role].get("skip"):
                 db.many("INSERT OR IGNORE INTO job_file_dest(job_id,rel,role) VALUES(?,?,?)", [(self.job_id, r["rel"], role) for r in rows])
@@ -266,6 +285,10 @@ class Offload:
                 self.progress.tele.need[role] = self._need_bytes(role)
         db.run("UPDATE job SET total_files=?, total_bytes=? WHERE id=?", (len(rows), self.progress.total, self.job_id))
         self._space_check()
+
+    def missing_on(self, role):
+        """Files the job knows that this copy has not verified (or knowingly skipped as unreadable). A complete flag is only trusted when this is empty (audit C1)."""
+        return missing_files(self.job_id, role)
 
     def _need_bytes(self, role):
         return db.one("SELECT COALESCE(SUM(f.size),0) s FROM job_file f JOIN job_file_dest d ON d.job_id=f.job_id AND d.rel=f.rel "

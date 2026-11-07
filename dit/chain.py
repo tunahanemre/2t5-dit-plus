@@ -742,6 +742,11 @@ class Hub:
     def _settle(self, job_id, job, eng, notes, src_ok="unset"):
         key = self.job_view_key(job_id)
         comp = [d for d in db.q("SELECT * FROM job_dest WHERE job_id=?", (job_id,)) if d["state"] == "complete" and d["role"] != "D"]    # the Drive copy is never copy A or B
+        for d in list(comp):                   # a stored complete flag is not trusted: recount against the files the job knows (audit C1)
+            miss = engine.missing_files(job_id, d["role"])
+            if miss:
+                comp.remove(d)
+                db.run("UPDATE job_dest SET state='missing', reason=? WHERE job_id=? AND role=?", ("%d file(s) of this card are not on copy %s yet (e.g. %s)" % (len(miss), d["role"], miss[0].split("/")[-1]), job_id, d["role"]))
         # metadata, reports (best effort: they never change the copy's status)
         try:
             if comp and (not job.get("meta_done") or {d["role"] for d in comp} != set(json.loads(job.get("mhl_json") or "[]"))):
