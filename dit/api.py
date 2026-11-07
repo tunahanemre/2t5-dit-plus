@@ -1,7 +1,7 @@
 """Everything the page and agents see, as plain functions returning JSON-able data."""
 from __future__ import annotations
 import json, os, shutil, time
-from . import config, db, guard, notify, audit, ident, gear as gearmod, projects, reports, chain, takes, repl, node, dual, VERSION
+from . import config, db, guard, notify, audit, ident, gear as gearmod, projects, reports, chain, takes, repl, node, dual, slate, VERSION
 
 
 def fmt_free():
@@ -29,7 +29,7 @@ def job_card(hub, j):
             "identity": j["identity"], "identity_reason": j.get("identity_reason"), "evidence": ((g.get("evidence") or {}).get("items") or [])[:12], "decision": g.get("decision"),
             "progress": prog, "files": j["total_files"], "bytes": j["total_bytes"], "copies": dests, "safe": state == "done", "unsafe": bool(j["unsafe"]),
             "source_verified": j["source_verified"], "alerts": alerts, "started": j.get("started"), "finished": j.get("finished"), "day_id": j["day_id"], "project_id": j["project_id"],
-            "can_resolve": j["identity"] == "unresolved"}
+            "can_resolve": j["identity"] == "unresolved", "detected": _detected(j["id"])}
 
 
 def drive_card(hub, v=None, row=None):
@@ -98,6 +98,49 @@ def project_detail(pid):
             "drives": db.q("SELECT a.role, d.* FROM drive_assign a JOIN drive d ON d.id=a.drive_id WHERE a.project_id=?", (pid,))}
 
 
+def _detected(job_id):
+    try:
+        from . import camprofile
+        return camprofile.summary(job_id) or None
+    except Exception:
+        return None
+
+
+SOUND_FILTERS =("kind", "scene", "take", "shot", "circled", "wild", "roomtone", "falsestart", "rate", "qc", "recorder", "tape", "state", "track", "locked")
+
+
+def _sound_view(m):
+    """What the Clips row and the sound log need of a sound clip, small: format, TC, tracks with levels, flags, recorder, chips (QC)."""
+    s = m.get("sound") or {}
+    return {k: s.get(k) for k in ("ok", "rate", "bits", "channels", "duration", "tc_label", "tc_source", "tc_fps", "tracks", "track_names", "flags", "recorder", "chips", "ixml", "problems", "error")}
+
+
+def _sound_filter(key, val, m, kind, link):
+    """key:value filters for the Clips search. kind:sound  scene:12a  take:3  circled:yes  wild:yes  rate:44100  qc:clipping  recorder:zoom  track:boom  state:unmatched  locked:yes"""
+    s = m.get("sound") or {}
+    fl = dict(s.get("flags") or {})
+    for f_ in ("wild", "roomtone", "falsestart"):
+        fl[f_] = bool(fl.get(f_)) or bool(slate.get(m, f_, False))
+    ix = s.get("ixml") or {}
+    yes = val in ("yes", "true", "1", "")
+    if key == "kind": return kind == val
+    if key == "scene": return val in str(slate.get(m, "scene") or ix.get("scene") or (m.get("technical") or {}).get("scene") or "").lower()
+    if key == "take":
+        from . import avsync as _a
+        return _a._norm_id(val) == _a._norm_id(slate.get(m, "take") or ix.get("take") or (m.get("technical") or {}).get("take") or "")
+    if key == "shot": return val in (slate.get(m, "shot") or "").lower()
+    if key == "circled": return bool(slate.get(m, "flag", False) or fl.get("circled")) == yes
+    if key in ("wild", "roomtone", "falsestart"): return bool(fl.get(key)) == yes
+    if key == "rate": return str(s.get("rate") or "") == val
+    if key == "qc": return any(c.get("id") == val for c in s.get("chips") or [])
+    if key == "recorder": return val in json.dumps(s.get("recorder") or {}).lower()
+    if key == "tape": return val in (ix.get("tape") or "").lower()
+    if key == "track": return any(val in (n or "").lower() for n in s.get("track_names") or [])
+    if key == "state": return (link or {}).get("state", "unmatched") == val
+    if key == "locked": return bool((link or {}).get("locked")) == yes
+    return True
+
+
 def library(q=None, limit=300):
     """One entry per TAKE (split and chaptered files grouped, see takes.py). A card offloaded twice is listed once (matched by card, never by
     file name); the same file name on two different cards stays two clips."""
@@ -108,16 +151,27 @@ def library(q=None, limit=300):
     for k in keep:
         per.setdefault(k["job_id"], []).append(k["row"])
     out = []
-    ql = (q or "").lower().split()
+    ql = [t for t in (q or "").lower().split() if ":" not in t or t.split(":", 1)[0] not in SOUND_FILTERS]
+    flt = [tuple(t.split(":", 1)) for t in (q or "").lower().split() if ":" in t and t.split(":", 1)[0] in SOUND_FILTERS]
+    from . import avsync
+    try:
+        lidx = avsync.link_index()
+    except Exception:
+        lidx = {"video": {}, "sound": {}}
     for jid in sorted(per, reverse=True):
         rs = {r["rel"]: r for r in per[jid]}
-        tks = takes.group([{"rel": rel, "size": metas[(jid, rel)].get("size") or 0, "tech": metas[(jid, rel)].get("technical") or {}} for rel in sorted(rs)])
+        extras = [{"rel": x["rel"], "size": x["size"], "tech": {}} for x in db.q("SELECT rel,size FROM job_file WHERE job_id=?", (jid,)) if x["rel"] not in rs and not x["rel"].upper().endswith("MISC/VERSION.TXT")]   # LRV, THM, SRT ...: attached to their take, never listed as clips
+        tks = [t for t in takes.group([{"rel": rel, "size": metas[(jid, rel)].get("size") or 0, "tech": metas[(jid, rel)].get("technical") or {}} for rel in sorted(rs)] + extras) if t["members"][0] in rs]
         for tk in tks:
             r = rs[tk["members"][0]]
             m = metas[(jid, r["rel"])]
             allr = [x for x in tk["members"] + tk["sidecars"] if x in rs]
             hay = " ".join(json.dumps(metas[(jid, x)]).lower() for x in allr)
             if ql and not all(t in hay for t in ql):
+                continue
+            kind = avsync.kind_of(m)
+            lk = ((lidx["video"] if kind == "video" else lidx["sound"]).get((jid, r["rel"])) or {"state": "unmatched" if kind == "sound" else "pending", "locked": False, "links": [], "cands": []}) if kind != "other" else None
+            if flt and not all(_sound_filter(k_, v_, m, kind, lk) for k_, v_ in flt):
                 continue
             t = m.get("technical") or {}
             dests = db.q("SELECT role,state FROM job_file_dest WHERE job_id=? AND rel IN (%s)" % ",".join("?" * len(allr)), (jid, *allr))
@@ -131,6 +185,9 @@ def library(q=None, limit=300):
                         "duration": sum(float(d) for d in durs) if len(durs) > 1 else t.get("duration"), "tc": t.get("timecode"), "checksum": (m.get("checksum") or {}).get("value"),
                         "size": sum(metas[(jid, x)].get("size") or 0 for x in allr), "thumb": bool(r["thumb"]), "copies": copies, "rels": allr,
                         "user": (m.get("user") or {}), "card": r["card_label"] or r["source_name"], "project_id": r["project_id"],
+                        "take_flags": tk.get("flags") or [], "take_members": tk["members"] if len(tk["members"]) > 1 else None, "sidecars": tk["sidecars"] or None,
+                        "thumb_last": tk["members"][-1] if len(tk["members"]) > 1 else None, "detected": (_detected(jid) or {}).get("line"),
+                        "kind": kind, "link": lk,"sound": _sound_view(m) if kind == "sound" else None, "slate_read": m.get("slate_read"),
                         "note": "; ".join(x for x in (t.get("note"), tk["basis"] if len(allr) > 1 else None, tk["note"] or None) if x) or None})
             if len(out) >= limit:
                 return out

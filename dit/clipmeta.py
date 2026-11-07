@@ -3,7 +3,7 @@ Stored in the database (clip table) and as one JSON per media file on every comp
 BESIDE the camera folders (never inside them). Missing fields stay empty; nothing is guessed; media files are never edited."""
 from __future__ import annotations
 import json, os, concurrent.futures as cf
-from . import db, meta, guard, config, thumbs as thumbs_mod
+from . import db, meta, guard, config, soundclip, thumbs as thumbs_mod
 
 
 def meta_rel(rel_dir):
@@ -29,11 +29,19 @@ def build(job_id, read_root_dir, tele=None):
         p = os.path.join(read_root_dir, f["rel"])
         m = meta.probe(p)
         th = []
+        snd = None
+        if soundclip.is_wav(f["rel"]):                    # a sound file gets the same record a video clip does: header facts, QC, a waveform for the thumbnail
+            try:
+                snd, th = soundclip.describe(p, m, tdir, "%s/%s" % (job_id, f["rel"]))
+            except Exception as e:
+                snd = {"ok": False, "error": "sound analysis failed: %s" % e, "chips": [{"id": "corrupt", "level": "bad", "text": "Sound analysis failed: %s" % e}]}
+        m["_sound"] = snd
         if _thumb_bytes() < cap:
             old = db.one("SELECT meta_json FROM clip WHERE job_id=? AND rel=?", (job_id, f["rel"]))
             prev = json.loads(old["meta_json"]) if old and old["meta_json"] else {}
-            th = thumbs_mod.make(p, tdir, "%s/%s" % (job_id, f["rel"]), m, mode, prev.get("mark_in"), prev.get("mark_out"), prev.get("poster_override"))
-            m["_prev"] = {k: prev.get(k) for k in ("mark_in", "mark_out", "poster_override", "user")}
+            if snd is None:
+                th = thumbs_mod.make(p, tdir, "%s/%s" % (job_id, f["rel"]), m, mode, prev.get("mark_in"), prev.get("mark_out"), prev.get("poster_override"))
+            m["_prev"] = {k: prev.get(k) for k in ("mark_in", "mark_out", "poster_override", "user", "slate_read")}
         if tele:
             tele.item("metadata")
             if th:
@@ -67,9 +75,31 @@ def build(job_id, read_root_dir, tele=None):
                 "decode_ok": (bool(th) if (m.get("readable") and m.get("width")) else None),     # frame 1 decoded from the verified copy (a checksum cannot see a corrupt recording)
             }
             rec.update({k: v for k, v in (m.get("_prev") or {}).items() if v is not None})
+            if m.get("_sound") is not None:
+                rec["sound"] = m["_sound"]
             recs.append(rec)
             db.run("INSERT INTO clip(job_id,rel,meta_json,thumb) VALUES(?,?,?,?) ON CONFLICT(job_id,rel) DO UPDATE SET meta_json=excluded.meta_json, thumb=COALESCE(excluded.thumb,thumb)",
                    (job_id, f["rel"], json.dumps(rec), next((x["path"] for x in th if x["kind"] in ("poster", "p50")), None)))
+    try:                                                  # card-level sound checks (timecode overlaps between takes), then wake the sound/video matching
+        iss = soundclip.tc_issues(job_id)
+        for r in recs:
+            if r.get("sound") and iss.get(r["file"]):
+                r["sound"]["chips"] = (r["sound"].get("chips") or []) + [{"id": "tc", "level": "warn", "text": t} for t in iss[r["file"]]]
+                db.run("UPDATE clip SET meta_json=? WHERE job_id=? AND rel=?", (json.dumps(r), job_id, r["file"]))
+        from . import avsync, camprofile
+        avsync.kick()
+        tech = {r["file"]: r["technical"] for r in recs}
+        every = [{"rel": f["rel"], "size": f["size"], "tech": tech.get(f["rel"]) or {}} for f in db.q("SELECT rel,size FROM job_file WHERE job_id=?", (job_id,))]
+        texts = {}
+        for f in every:
+            if f["rel"].upper().endswith("MISC/VERSION.TXT"):
+                try:
+                    texts[f["rel"]] = open(os.path.join(read_root_dir, f["rel"]), errors="ignore").read(8192)
+                except OSError:
+                    pass
+        camprofile.record(job_id, every, texts)         # "Detected: GoPro HERO12 Black ..." for the card and its clips (or "unknown pattern" with the evidence saved)
+    except Exception:
+        pass
     return recs
 
 

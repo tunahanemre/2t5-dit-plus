@@ -82,6 +82,31 @@ def camera_family(mount):
                 return "RED / ARRI roll folder"
     except OSError:
         pass
+    return sound_family(mount)
+
+
+def sound_family(mount, depth=3, limit=300):
+    """A field recorder's card (Sound Devices, Zoom, Tascam, Zaxcom ...): no camera folders, but Broadcast WAV files (bext / iXML header) within three levels. A plain music
+    stick with ordinary WAVs is NOT a card: the header has to be a recorder's."""
+    from . import bwf
+    seen = 0
+    base = mount.rstrip("/").count("/")
+    try:
+        for root, dirs, files in os.walk(mount):
+            dirs[:] = sorted(d for d in dirs if d not in config.SKIP_NAMES and not d.startswith("."))
+            if root.count("/") - base >= depth:
+                dirs[:] = []
+            for n in sorted(files):
+                if n.startswith("._") or os.path.splitext(n)[1].lower() not in (".wav", ".bwf"):
+                    continue
+                i = bwf.read(os.path.join(root, n))
+                if i.get("ok") and (i.get("bext") or i.get("ixml")):
+                    return "Sound recorder"
+                seen += 1
+                if seen >= 3:
+                    return None
+    except OSError:
+        pass
     return None
 
 

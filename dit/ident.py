@@ -61,6 +61,10 @@ FORMAT_RULES = [
      "records": "DCIM/Camera01/ VID_<date>_<time>_00_<n>.insv (360 master) with LRV_<same>_01_<n>.insv/.lrv proxy; X3 writes two lens files (_00_ and _10_) per take, X4 and later one; every .insv/.lrv of one stamp stays together",
      "yields": "pair/take grouping from the name; model from exiftool", "fs": "microSD exFAT; no HFS+ (unverified)", "hfs": False,
      "evidence": _ev(naming=OFF, split=OFF, cards=UNV, fs=UNV, folder=UNV, sidecar=UNV, serial=UNV)},
+    {"id": "recorder", "name": "Sound recorder (Sound Devices, Zoom, Tascam, Zaxcom, Nagra ...)", "markers": [], "naming": r"^(ZOOM\d{4}.*|TASCAM_\d{4}.*|\d{6}_\d{3,4}.*|[A-Za-z0-9_-]+)\.(WAV|BWF)$",
+     "records": "Broadcast WAV: the bext originator names the recorder (make + model), originator_reference is its unit id; iXML carries scene / take / tape / track names and may carry a serial",
+     "yields": "recorder make + model (+ serial when iXML has one), start timecode, track names", "fs": "SD / CF exFAT or FAT32 (not read)", "hfs": None,
+     "evidence": _ev(naming=UNV, serial=UNV, cards=UNV, fs=UNV, folder=UNV, sidecar=UNV)},
     {"id": "phone", "name": "iPhone / Android phone", "markers": ["DCIM"], "naming": r"^(IMG|MVI|PXL|VID)_?\d+\.(MOV|MP4|HEIC|JPG)$",
      "records": "QuickTime/EXIF tags: Make, Model (com.apple.quicktime.model), software", "yields": "phone model", "fs": "internal storage", "hfs": None,
      "evidence": _ev(cards=UNV, fs=UNV, naming=UNV, folder=UNV, sidecar=UNV, serial=UNV)},
@@ -156,6 +160,23 @@ def read_evidence(mount, max_clips=3):
                 ev["model"] = m["camera"]
             seen += 1
             if seen >= max_clips:
+                break
+    # --- a sound recorder's card: the BWF header names the recorder (originator) and may carry a serial (iXML); this is how a sound card maps to a sound operator like a camera card
+    from . import bwf
+    seen = 0
+    for f in files:
+        if os.path.splitext(f)[1].lower() in (".wav", ".bwf") and not os.path.basename(f).startswith("._"):
+            r = bwf.read(f).get("recorder") or {}
+            if r.get("make") or r.get("model") or r.get("serial"):
+                label = " ".join(x for x in (r.get("make"), r.get("model")) if x)
+                add("clip-meta", "recorder", label, os.path.relpath(f, mount))
+                add("clip-meta", "recorder serial", r.get("serial") or r.get("unit_id"), os.path.relpath(f, mount))
+                ev["model"] = ev["model"] or label
+                ev["serial"] = ev["serial"] or r.get("serial")
+                if "recorder" not in ev["formats"]:
+                    ev["formats"].append("recorder")
+            seen += 1
+            if seen >= 3:
                 break
     ev["items"] = ev["items"][:40]
     return ev

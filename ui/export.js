@@ -132,7 +132,7 @@
     paint();
   }
   /* ---------- Make report: Scope, Look, Make. Everything else is under Options. ---------- */
-  const LOOKS = [['clips3', 'Clips, 3 thumbnails'], ['contact', 'Contact print'], ['ale', 'ALE'], ['csv', 'CSV']];
+  const LOOKS = [['clips3', 'Clips, 3 thumbnails'], ['contact', 'Contact print'], ['soundlog', 'Sound log'], ['ale', 'ALE'], ['csv', 'CSV'], ['soundcsv', 'Sound log CSV']];
   const made = [];
   const common = (clips) => { const c = new Map(); clips.forEach((x) => { if (x.fps) { const k = +(+x.fps).toFixed(3); c.set(k, (c.get(k) || 0) + 1); } }); return [...c.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0]); };
   function paintMade() {
@@ -152,7 +152,7 @@
       const sel = M.scope === 'card' ? `<select id="m-card" aria-label="Card">${cards.map(([id, n]) => `<option value="${id}">${esc(n)}</option>`).join('')}</select>`
         : M.scope === 'day' ? (days.length ? `<select id="m-day" aria-label="Shooting day">${days.map((d) => `<option value="${d.id}">D${String(d.n).padStart(2, '0')} ${esc(d.date)}</option>`).join('')}</select>` : '<span class="muted">No shooting day yet.</span>')
         : `<select id="m-proj" aria-label="Project">${pr.projects.map((p) => `<option value="${p.id}" ${cur && p.id === cur.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>`;
-      const fmts = M.look === 'clips3' || M.look === 'contact' ? (o.formats[M.look === 'contact' ? 'contact' : 'clips'] || ['html']).filter((f) => f !== 'csv') : [];
+      const fmts = M.look === 'soundlog' ? ['html', 'pdf'] : M.look === 'clips3' || M.look === 'contact' ? (o.formats[M.look === 'contact' ? 'contact' : 'clips'] || ['html']).filter((f) => f !== 'csv') : [];
       root.innerHTML = `<div id="mmsg" class="note" hidden role="status"></div>
         <fieldset><legend>Scope</legend><div class="row">${seg('m-scope', [['card', 'Card'], ['day', 'Day'], ['project', 'Project']], M.scope)}${sel}</div></fieldset>
         <fieldset><legend>Look</legend><div class="row">${seg('m-look', LOOKS, M.look)}</div></fieldset>
@@ -169,10 +169,11 @@
     }
     async function go() {
       const msg = $('#mmsg', root), btn = $('#m-go', root);
-      const spec = { report: M.look === 'contact' ? 'contact' : 'clips', format: M.look === 'csv' ? 'csv' : M.look === 'ale' ? o.formats.ale[0] : (($('input[name="m-fmt"]:checked', root) || {}).value || 'html'), scope: pick(), folder: $('#m-folder', root).value.trim(), filename_preset: $('#m-fpre', root).value };
+      const spec = { report: M.look === 'contact' ? 'contact' : 'clips', format: M.look === 'csv' || M.look === 'soundcsv' ? 'csv' : M.look === 'ale' ? o.formats.ale[0] : (($('input[name="m-fmt"]:checked', root) || {}).value || 'html'), scope: pick(), folder: $('#m-folder', root).value.trim(), filename_preset: $('#m-fpre', root).value };
       const ct = $('#m-fcustom', root).value.trim(); if (ct) spec.filename_template = ct;
       if (M.look === 'clips3') spec.opts = { thumb_cols: 3 };
       if (M.look === 'contact') spec.layout = 'Standard';
+      if (M.look === 'soundlog' || M.look === 'soundcsv') { spec.report = 'clips'; spec.layout = 'Sound Log'; spec.opts = { only_sound: true }; }
       let note = '';
       if (M.look === 'ale') {
         spec.report = 'ale'; spec.ale = { groups: o.ale.default_groups, copy: 'A', match: o.ale.match[0] };
