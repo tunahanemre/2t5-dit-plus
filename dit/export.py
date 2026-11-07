@@ -117,6 +117,10 @@ def run(spec):
         for c in spec["scope"]["clips"]:
             only.setdefault(int(c["job_id"]), set()).add(c["rel"])
         opts["only"] = only
+    if opts.get("only_sound"):                               # the Sound log: only offloads that hold sound files
+        jobs = [j for j in jobs if any('"sound"' in (c["meta_json"] or "") for c in db.q("SELECT meta_json FROM clip WHERE job_id=?", (j,)))]
+        if not jobs:
+            raise ValueError("no sound files in that scope yet")
     pid = db.one("SELECT project_id p FROM job WHERE id=?", (jobs[0],))["p"]
     pname = db.one("SELECT name FROM project WHERE id=?", (pid,))["name"]
     nm = lambda lab: filename(spec.get("filename_preset"), rep, lab, pname, fmt if fmt != "ale" else "ale", template=spec.get("filename_template"))

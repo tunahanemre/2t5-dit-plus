@@ -2,11 +2,11 @@
 """2T5 DIT server. Binds 127.0.0.1:PORT (actions allowed) and, when the machine has one, its tailnet address (read-only unless
 remote_actions is switched on). Never 0.0.0.0, never Funnel. There is NO delete route and no handler for DELETE/PUT/PATCH."""
 from __future__ import annotations
-import json, logging, mimetypes, os, re, socket, subprocess, sys, threading, time, urllib.parse
+import hashlib, json, logging, mimetypes, os, re, socket, subprocess, sys, threading, time, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from dit import homecopy, config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, reports3, slate, slatereader, export, joblog, wildcards, ale, csvout, clipmeta, door, group, VERSION
+from dit import homecopy, config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, reports3, slate, slatereader, export, joblog, wildcards, ale, csvout, clipmeta, door, group, avsync, nle, VERSION
 
 PORT = int(os.environ.get("DIT_PORT", "2560"))
 UI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
@@ -280,7 +280,7 @@ def _thumb(jid, rel, q, body, h):
         t = next((x for x in m.get("thumbs") or [] if x["kind"] == q["kind"]), None)
         path = os.path.join(os.path.dirname(c["thumb"] or ""), t["file"]) if t and c["thumb"] else None
     if not path or not os.path.isfile(path): return 404, {"error": "no thumbnail"}
-    return 200, open(path, "rb").read(), "image/jpeg"
+    return 200, open(path, "rb").read(), "image/png" if path.lower().endswith(".png") else "image/jpeg"
 
 @route("GET", "/api/reports")
 def _reports(q, body, h):
@@ -465,6 +465,73 @@ def _export(q, body, h):
     except (ValueError, KeyError) as e:
         return 400, {"error": str(e)}
 
+@route("POST", "/api/export/nle")
+def _export_nle(q, body, h):
+    """One action, one target: fcpx | premiere | resolve | avid | edl. Exports the synced clips (video + external sound aligned, camera scratch disabled, slate as metadata)."""
+    try:
+        return nle.run(body)
+    except (ValueError, KeyError) as e:
+        return 400, {"error": str(e)}
+
+@route("GET", "/api/export/nle/targets")
+def _nle_targets(q, body, h):
+    try:
+        import aaf2; has_aaf = True
+    except ImportError:
+        has_aaf = False
+    return {"targets": nle.TARGETS, "aaf": has_aaf}
+
+def _sync_call(fn):
+    try:
+        return fn()
+    except (ValueError, KeyError) as e:
+        return 400, {"error": str(e)}
+
+@route("GET", "/api/sync/state")
+def _sync_state(q, body, h):
+    return avsync.state_of(int(q["job_id"]), q["rel"]) if q.get("job_id") else {"unmatched": avsync.unmatched()}
+
+@route("GET", "/api/sync/unmatched")
+def _sync_unmatched(q, body, h):
+    return avsync.unmatched()
+
+@route("POST", "/api/sync/pair")
+def _sync_pair(q, body, h):
+    """Pair a video clip with a sound file by hand ({vjob,vrel,ajob,arel,[offset_samples|offset_frames],[replace]}). Locks the clip against the automatic matching."""
+    return _sync_call(lambda: {"ok": True, "link": avsync.pair(int(body["vjob"]), body["vrel"], int(body["ajob"]), body["arel"], body.get("offset_samples"), body.get("offset_frames"), bool(body.get("replace")))})
+
+@route("POST", "/api/sync/unpair")
+def _sync_unpair(q, body, h):
+    return _sync_call(lambda: {"ok": True, "links": avsync.unpair(int(body["vjob"]), body["vrel"], body.get("ajob"), body.get("arel"))})
+
+@route("POST", "/api/sync/nudge")
+def _sync_nudge(q, body, h):
+    return _sync_call(lambda: {"ok": True, "link": avsync.nudge(int(body["vjob"]), body["vrel"], int(body["ajob"]), body["arel"], body.get("delta_frames"), body.get("delta_samples"), body.get("set_samples"))})
+
+@route("POST", "/api/sync/release")
+def _sync_release(q, body, h):
+    return _sync_call(lambda: {"ok": avsync.release(int(body["vjob"]), body["vrel"])})
+
+@route("GET", "/api/audio/(\\d+)/(.+)")
+def _audio(jid, rel, q, body, h):
+    """Play a sound clip in the page: the mix (default) or one track (?track=3), as MP3 made from the verified copy and cached. Byte ranges are honoured so the player can seek."""
+    from dit import soundqc, bwf
+    rel = urllib.parse.unquote(rel)
+    p = avsync.media_path(int(jid), rel)
+    if not p: return 404, {"error": "no connected verified copy to play from"}
+    info = bwf.read(p)
+    track = q.get("track") or "mix"
+    if not info.get("ok") or not (track == "mix" or track.isdigit()): return 400, {"error": "cannot play that"}
+    dst = os.path.join(config.path("thumbs", str(int(jid))), "preview-%s-%s.mp3" % (hashlib.sha1(rel.encode()).hexdigest()[:12], track))
+    if not os.path.isfile(dst) and not soundqc.preview(p, info, track, dst): return 500, {"error": "could not make a preview"}
+    data = open(dst, "rb").read()
+    rng = re.match(r"bytes=(\d*)-(\d*)", h.headers.get("Range") or "")
+    if rng and (rng.group(1) or rng.group(2)):
+        a = int(rng.group(1) or 0); b = int(rng.group(2)) if rng.group(2) else len(data) - 1
+        b = min(b, len(data) - 1)
+        return 206, data[a:b + 1], "audio/mpeg", [("Content-Range", "bytes %d-%d/%d" % (a, b, len(data))), ("Accept-Ranges", "bytes")]
+    return 200, data, "audio/mpeg", [("Accept-Ranges", "bytes")]
+
 @route("POST", "/api/clip/fields")
 def _clip_fields(q, body, h):
     """Edit slate / review fields of one clip: scene shot take episode flag label rating caption comment. The newest edit of a field wins."""
@@ -529,6 +596,7 @@ def _set(q, body, h):
             if k == "group_rotate_days" and (isinstance(v, bool) or not isinstance(v, int) or not 1 <= v <= 365): raise ValueError("group_rotate_days is a whole number of days, 1 to 365")
             if k == "group_rotate" and not isinstance(v, bool): raise ValueError("group_rotate is on or off")
             if k == "read_slates" and not isinstance(v, bool): raise ValueError("read_slates is on or off")
+            if k == "ui_order" and (not isinstance(v, dict) or len(json.dumps(v)) > 20000): raise ValueError("ui_order is a small object {page: [section ids]}")
             if k in ("reserve_gb",) and (not isinstance(v, (int, float)) or v < 0): raise ValueError("reserve_gb must be a number of GB, 0 or more")
             if k == "reserve_gb_by_role" and (not isinstance(v, dict) or any(r not in ("A", "B", "D") or not isinstance(g, (int, float)) or g < 0 for r, g in v.items())): raise ValueError("reserve_gb_by_role is {\"A\": GB, \"B\": GB}")
             if k == "report_preset" and v not in reports2.presets() and v not in (body.get("report_presets") or {}): raise ValueError("unknown preset %s" % v)

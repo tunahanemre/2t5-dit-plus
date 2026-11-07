@@ -48,7 +48,7 @@ try:
         out["phone_hscroll"] = mp_.evaluate("document.documentElement.scrollWidth > document.documentElement.clientWidth"); mp_.screenshot(path=os.path.join(root, "live-phone.png"))
         out["console_errors"], out["dialogs"] = errs, dialogs
         b.close()
-    out["ok"] = not errs and not dialogs and out["verdict"] and out["phases"] >= 6 and out["frames_per_s"] >= 4 and not out["phone_hscroll"] and "Slowest drive" in out["bottleneck"]
+    out["ok"] = not errs and not dialogs and out["verdict"] and out["phases"] >= 6 and out["frames_per_s"] >= 4 and not out["phone_hscroll"] and "slowest drive" in out["bottleneck"].lower()      # look A shows the line in capitals (CSS text-transform)
 finally:
     srv.terminate(); time.sleep(1)
     print(json.dumps(out, indent=1)); print("screens:", root)

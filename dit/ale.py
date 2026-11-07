@@ -7,7 +7,7 @@ from collections import Counter
 from . import config, db, columns, reports2, slate, categories, csvout
 
 GROUPS = [("general", "General Clip Info"), ("slate", "Slate Info"), ("exposure", "Exposure Info"), ("format", "Format Info"), ("user", "User/QC Info"), ("audio", "Audio Info"),
-          ("file", "File Info Summary"), ("cdl", "CDL Values"), ("production", "Production Info"), ("extended", "Extended Info")]
+          ("file", "File Info Summary"), ("cdl", "CDL Values"), ("production", "Production Info"), ("extended", "Extended Info"), ("sync", "Sound Sync"), ("sound", "Sound File Info")]
 GROUP_COLS = {
     "general": ["Name", "Tracks", "Start", "End", "Tape"],
     "slate": ["Scene", "Take", "Shot", "Episode", "Camera", "Camroll", "Shoot Date"],
@@ -19,6 +19,8 @@ GROUP_COLS = {
     "cdl": ["ASC_SOP", "ASC_SAT"],
     "production": ["Production", "Director", "DOP", "Sound Mixer", "Producer", "Location", "Script Supervisor"],
     "extended": ["UUID", "Bin Name", "Checksum", "Import Plugin"],
+    "sync": ["Sound TC", "Sound File", "Sync Method", "Sync Offset", "Sync Confidence", "Sync Lane", "Sync Drift"],
+    "sound": ["Recorder", "Sound Tracks", "Sample Rate", "Bit Depth", "Peak dBFS", "LUFS", "Circled Sound", "Sound Flags", "Sound QC"],
 }
 DEFAULT_GROUPS = ["general", "slate", "exposure", "format", "user", "audio", "file", "production"]
 MATCH = ("source_file", "reel_tape", "source_file_tape", "source_noext_tape", "clip_name_tape")
@@ -156,7 +158,33 @@ def _cell(col, d, o):
     if col == "Bin Name": return j.get("card_label") or j["source_name"]
     if col == "Checksum": return c["hash"] or ""
     if col == "Import Plugin": return "2T5 DIT"
+    if col in ("Sound TC", "Sound File", "Sync Method", "Sync Offset", "Sync Confidence", "Sync Lane", "Sync Drift"): return _sync_cell(col, d)
+    if col in ("Recorder", "Sound Tracks", "Sample Rate", "Bit Depth", "Peak dBFS", "LUFS", "Circled Sound", "Sound Flags", "Sound QC"):
+        k = {"Sound Tracks": "Tracks", "Bit Depth": "Sample rate", "Sample Rate": "Sample rate", "Circled Sound": "Circled", "Sound Flags": "Flags", "Sound QC": "QC"}.get(col, col)
+        v = columns.COLS[k](c, [])
+        return v.split(" / ")[1] if col == "Bit Depth" and " / " in v else (v.split(" / ")[0] if col == "Sample Rate" else v)
     return ""
+
+
+def _sync_cell(col, d):
+    """The sound-sync columns of a VIDEO clip: the first linked sound file (Sound TC is the sound's timecode at the clip's first frame, at the clip's rate)."""
+    lk = ((d["c"].get("link") or {}).get("links") or [None])[0]
+    if not lk:
+        return ""
+    if col == "Sound File": return " + ".join(l["other"]["name"] for l in d["c"]["link"]["links"])
+    if col == "Sync Method": return lk.get("method") or ""
+    if col == "Sync Offset": return "%.2f" % (lk.get("offset_frames") or 0)
+    if col == "Sync Confidence": return "%.2f" % (lk.get("confidence") or 0)
+    if col == "Sync Lane": return str(lk.get("lane") or "")
+    if col == "Sync Drift": return "" if lk.get("drift_frames") is None else "%.2f" % lk["drift_frames"]
+    r = db.one("SELECT meta_json FROM clip WHERE job_id=? AND rel=?", (lk["other"]["job_id"], lk["other"]["rel"]))
+    s = (json.loads(r["meta_json"]).get("sound") or {}) if r else {}
+    fps = d["t"].get("fps")
+    if s.get("start_seconds") is None or not fps:
+        return ""
+    from . import tc as tcm
+    sec = s["start_seconds"] + (lk.get("offset_samples") or 0) / (lk.get("rate") or 48000)
+    return tcm.seconds_to_label(max(sec, 0), fps, tcm.is_drop(d["t"].get("timecode") or ""))
 
 
 def _dur_tc(t):

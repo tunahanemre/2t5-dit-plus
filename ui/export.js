@@ -132,7 +132,7 @@
     paint();
   }
   /* ---------- Make report: Scope, Look, Make. Everything else is under Options. ---------- */
-  const LOOKS = [['clips3', 'Clips, 3 thumbnails'], ['contact', 'Contact print'], ['ale', 'ALE'], ['csv', 'CSV']];
+  const LOOKS = [['clips3', 'Clips, 3 thumbnails'], ['contact', 'Contact print'], ['soundlog', 'Sound log'], ['ale', 'ALE'], ['csv', 'CSV'], ['soundcsv', 'Sound log CSV']];
   const made = [];
   const common = (clips) => { const c = new Map(); clips.forEach((x) => { if (x.fps) { const k = +(+x.fps).toFixed(3); c.set(k, (c.get(k) || 0) + 1); } }); return [...c.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0]); };
   function paintMade() {
@@ -147,15 +147,23 @@
     const dlg = KIT.dialog({ title: 'Make a report', html: '<div id="mroot"></div>' }), root = $('#mroot', dlg.el);
     const pick = () => M.scope === 'card' ? { kind: 'job', id: +($('#m-card', root) || {}).value } : M.scope === 'day' ? { kind: 'day', id: +($('#m-day', root) || {}).value } : { kind: 'project', id: +($('#m-proj', root) || {}).value };
     const inScope = () => { const p = pick(); return p.kind === 'job' ? clips.filter((c) => c.job_id === p.id) : p.kind === 'project' ? clips.filter((c) => c.project_id === p.id) : null; };
+    /* a live mini-preview of the Sound report: circle, waveform, file, tracks, QC chips, linked video (from the clips in scope; nothing drawn when there is no sound file) */
+    function soundPreview() {
+      const sc = inScope() || clips, snd = sc.filter((c) => c.kind === 'sound').slice(0, 4);
+      if (!snd.length) return '<div class="muted small" style="margin-top:8px">No sound files in this scope yet: the Sound report lists each one with its tracks, QC and linked video.</div>';
+      const nm = (c) => String(c.name || c.rel).split('/').pop();
+      return `<div class="srep" aria-label="Preview of the Sound report"><div class="srh"><b>Sound report</b><span class="muted small">${sc.filter((c) => c.kind === 'sound').length} file${sc.filter((c) => c.kind === 'sound').length === 1 ? '' : 's'}, first ${snd.length}</span></div>
+        ${snd.map((c) => { const s = c.sound || {}, lk = ((c.link || {}).links || [])[0], circ = (s.flags || {}).circled || ((c.user || {}).flag || {}).v; return `<div class="srr"><i class="ring${circ ? ' on' : ''}" title="${circ ? 'circled take' : ''}"></i><span class="swv">${c.thumb ? `<img alt="" src="/api/thumb/${c.job_id}/${encodeURIComponent(c.rel)}">` : ''}</span><b>${esc(nm(c))}</b><span class="small muted">${esc((s.track_names || []).join(', '))}${lk ? ' · video ' + esc(lk.other.name) : ' · no video linked'}</span><span class="qcs">${((s.chips || []).map((q) => `<span class="chip ${q.level === 'bad' ? 'bad' : 'warn'}">${esc(q.id)}</span>`).join('')) || '<span class="chip ok">no QC issues</span>'}</span></div>`; }).join('')}</div>`;
+    }
     function paint() {
       const keep = {}; $$('input,select', root).forEach((e) => { if (e.id) keep[e.id] = e.value; });
       const sel = M.scope === 'card' ? `<select id="m-card" aria-label="Card">${cards.map(([id, n]) => `<option value="${id}">${esc(n)}</option>`).join('')}</select>`
         : M.scope === 'day' ? (days.length ? `<select id="m-day" aria-label="Shooting day">${days.map((d) => `<option value="${d.id}">D${String(d.n).padStart(2, '0')} ${esc(d.date)}</option>`).join('')}</select>` : '<span class="muted">No shooting day yet.</span>')
         : `<select id="m-proj" aria-label="Project">${pr.projects.map((p) => `<option value="${p.id}" ${cur && p.id === cur.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>`;
-      const fmts = M.look === 'clips3' || M.look === 'contact' ? (o.formats[M.look === 'contact' ? 'contact' : 'clips'] || ['html']).filter((f) => f !== 'csv') : [];
+      const fmts = M.look === 'soundlog' ? ['html', 'pdf'] : M.look === 'clips3' || M.look === 'contact' ? (o.formats[M.look === 'contact' ? 'contact' : 'clips'] || ['html']).filter((f) => f !== 'csv') : [];
       root.innerHTML = `<div id="mmsg" class="note" hidden role="status"></div>
         <fieldset><legend>Scope</legend><div class="row">${seg('m-scope', [['card', 'Card'], ['day', 'Day'], ['project', 'Project']], M.scope)}${sel}</div></fieldset>
-        <fieldset><legend>Look</legend><div class="row">${seg('m-look', LOOKS, M.look)}</div></fieldset>
+        <fieldset><legend>Look</legend><div class="row">${seg('m-look', LOOKS, M.look)}</div>${M.look === 'soundlog' || M.look === 'soundcsv' ? soundPreview() : ''}</fieldset>
         <details class="sec2" id="m-opt" style="margin-top:12px"><summary>Options</summary>
           ${fmts.length > 1 ? `<div class="row"><label class="f">Format${seg('m-fmt', fmts.map((f) => [f, f.toUpperCase()]), M.fmt)}</label></div>` : ''}
           <div class="row"><label class="f">Filename<select id="m-fpre">${Object.keys(o.filename_presets).map((k) => `<option value="${esc(k)}">${esc(FNAME_TXT[k] || k)}</option>`).join('')}</select></label><label class="f">or your own, with {report} {scope} {project} {date} {time}<input id="m-fcustom" size="30" placeholder="{project} {scope} {report}"></label></div>
@@ -169,10 +177,11 @@
     }
     async function go() {
       const msg = $('#mmsg', root), btn = $('#m-go', root);
-      const spec = { report: M.look === 'contact' ? 'contact' : 'clips', format: M.look === 'csv' ? 'csv' : M.look === 'ale' ? o.formats.ale[0] : (($('input[name="m-fmt"]:checked', root) || {}).value || 'html'), scope: pick(), folder: $('#m-folder', root).value.trim(), filename_preset: $('#m-fpre', root).value };
+      const spec = { report: M.look === 'contact' ? 'contact' : 'clips', format: M.look === 'csv' || M.look === 'soundcsv' ? 'csv' : M.look === 'ale' ? o.formats.ale[0] : (($('input[name="m-fmt"]:checked', root) || {}).value || 'html'), scope: pick(), folder: $('#m-folder', root).value.trim(), filename_preset: $('#m-fpre', root).value };
       const ct = $('#m-fcustom', root).value.trim(); if (ct) spec.filename_template = ct;
       if (M.look === 'clips3') spec.opts = { thumb_cols: 3 };
       if (M.look === 'contact') spec.layout = 'Standard';
+      if (M.look === 'soundlog' || M.look === 'soundcsv') { spec.report = 'clips'; spec.layout = 'Sound Log'; spec.opts = { only_sound: true }; }
       let note = '';
       if (M.look === 'ale') {
         spec.report = 'ale'; spec.ale = { groups: o.ale.default_groups, copy: 'A', match: o.ale.match[0] };

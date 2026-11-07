@@ -80,10 +80,16 @@ class Hub:
         self.watcher.start()
         self.house = threading.Thread(target=self._housekeeping, daemon=True, name="dit-house")
         self.house.start()
+        from . import avsync                       # sound/video matching: wakes by itself whenever the evidence changes (a card, a slate, a timecode, a peer's rows)
+        self.avsync = avsync.Worker(self)
+        self.avsync.start()
+        avsync.kick()
 
     def stop(self):
         """Used by tests and clean shutdown: stop the background threads (jobs in flight are paused, not abandoned)."""
         self._stop.set()
+        if getattr(self, "avsync", None):
+            self.avsync.stop()
         for r in list(self.running.values()):
             r["stop"].set()
         if self.watcher:

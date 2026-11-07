@@ -43,7 +43,57 @@ def _num(k, fmt="%s"):
     return lambda c, r: (fmt % c["tech"][k]) if c["tech"].get(k) not in (None, "") else ""
 
 
+def S(c):
+    return c["meta"].get("sound") or {}
+
+
+def _tracks(c, r):
+    s = S(c)
+    return ", ".join("%d %s" % (i + 1, n) for i, n in enumerate(s.get("track_names") or []))
+
+
+def _peak(c, r):
+    t = [x["peak_db"] for x in S(c).get("tracks") or [] if not x.get("dead")]
+    return "%.1f" % max(t) if t else ""
+
+
+def _lufs(c, r):
+    return ", ".join(("%.1f" % x["lufs"]) if x.get("lufs") is not None else "?" for x in S(c).get("tracks") or [] if not x.get("dead")) if S(c).get("tracks") else ""
+
+
+def _flags(c, r):
+    f = dict(S(c).get("flags") or {})
+    for k in ("wild", "roomtone", "falsestart"):
+        if slate.get(c["meta"], k, False):
+            f[k] = True
+    return ", ".join(n for k, n in (("wild", "wild track"), ("roomtone", "room tone"), ("falsestart", "false start"), ("nogood", "no good")) if f.get(k))
+
+
+def _circled(c, r):
+    return "circled" if slate.get(c["meta"], "flag", False) or (S(c).get("flags") or {}).get("circled") else ""
+
+
+def _rec(c, r):
+    x = S(c).get("recorder") or {}
+    return " ".join(p for p in (x.get("make"), x.get("model")) if p) + ((" #" + x["serial"]) if x.get("serial") else "")
+
+
+def _linked(c, r):
+    return "; ".join(l["other"]["name"] for l in (c.get("link") or {}).get("links", []))
+
+
+def _sync(c, r):
+    out = []
+    for l in (c.get("link") or {}).get("links", []):
+        out.append("%s %+.2f fr%s%s" % (l["method"], l["offset_frames"] or 0, " (conf %.2f)" % l["confidence"] if l.get("confidence") is not None else "", " locked" if l.get("locked") else ""))
+    return "; ".join(out) or (c.get("link") or {}).get("state", "")
+
+
 COLS = {
+    # ---- sound (the sound log) and the sync link, for sound AND video clips
+    "Recorder": _rec, "Tracks": _tracks, "Sample rate": lambda c, r: ("%s Hz / %s bit" % (S(c).get("rate"), S(c).get("bits"))) if S(c).get("rate") else "", "Channels": lambda c, r: str(S(c).get("channels") or ""),
+    "Peak dBFS": _peak, "LUFS": _lufs, "Circled": _circled, "Flags": _flags, "Sound notes": lambda c, r: ((S(c).get("ixml") or {}).get("note") or ""), "Tape": lambda c, r: ((S(c).get("ixml") or {}).get("tape") or ""),
+    "QC": lambda c, r: "; ".join(x["text"] for x in S(c).get("chips") or []) or ("ok" if S(c).get("ok") else ""), "Linked clip": _linked, "Sync": _sync,
     # ---- the original columns (names kept: saved layouts use them)
     "Clip": lambda c, r: c["rel"], "Duration": lambda c, r: reports._dur(c["tech"].get("duration")), "TC in": lambda c, r: T(c, "timecode"), "TC out": lambda c, r: T(c, "tc_out"),
     "fps": lambda c, r: str(c["tech"].get("fps") or ""), "Codec": lambda c, r: T(c, "codec"), "Res": _res,
@@ -91,9 +141,10 @@ LAYOUTS = {
     "Timecode Info": ["Name", "TC in", "TC out", "Fps of TC", "fps", "Duration", "Reel", "Roll", "Shooting date", "Camera"],
     "UserInfo": ["Name", "Scene", "Shot", "Take", "Episode", "Flag", "Label", "Rating", "Caption", "Comment", "Production", "Director", "Cinematographer", "DIT", "Data Manager",
                  "Location", "Sound Mixer"],
+    "Sound Log": ["Name", "Scene", "Shot", "Take", "Circled", "Flags", "TC in", "TC out", "Duration", "Tracks", "Sample rate", "Peak dBFS", "LUFS", "Recorder", "Tape", "QC", "Linked clip", "Sync", "Sound notes", "Caption", "Comment"],
     "Audio Info": ["Name", "Audio codec", "Audio tracks", "Audio track names", "Audio rate", "Audio bits", "Duration", "TC in", "Sound Mixer", "Scene", "Take", "Reel"],
     # the key/value card of the thumbnail report
     "Thumbnail Report": ["Name", "Duration", "Episode", "Scene", "Shot", "Take", "Camera", "Flag", "Sensor fps", "ASA", "F-stop", "Shutter", "White balance", "Look", "Codec", "Audio codec",
                          "Shooting date", "Location", "Production", "Cinematographer", "Director"],
 }
-ROLE_LAYOUTS = ["DIT", "Data Manager", "Camera Info", "Timecode Info", "UserInfo", "Audio Info"]
+ROLE_LAYOUTS = ["DIT", "Data Manager", "Camera Info", "Timecode Info", "UserInfo", "Audio Info", "Sound Log"]
