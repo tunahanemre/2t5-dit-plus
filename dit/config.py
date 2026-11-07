@@ -44,6 +44,12 @@ DEFAULTS = {
     "assets_url": "https://mini.tailnet-example.ts.net:8450",   # 2T5 Assets over the tailnet (read-through cache; offline = cached list)
     "gear_refresh_min": 30,
     "system_volume_folder": "_DIT-OFFLOADS",   # the only folder written on STUDIO-SYS-02/03/04 (default he can change); never the volume root
+    "report_header": {},                       # {"production","company","director","producer","contact","logos":[file paths]}
+    "report_layouts": {},                      # extra named column layouts {"name": ["Clip","Duration",...]}
+    "report_presets": {},                      # extra report presets {"name": {"kinds":["thumbs","clips","volume","card"],"layout":..,"formats":[..]}}
+    "report_preset": "Auto per card",          # the preset run automatically for every finished card
+    "thumb_mode": "fpl",                       # fpl = first / poster (middle) / last, p105090 = 10 / 50 / 90 %
+    "write_limits": {},                        # {"drive name or role": MB/s}: a per-volume write/read-back ceiling (empty = none)
     "drive_copy_enabled": False,               # role D "Drive copy" (STUDIO-SYS-02): built, LOCKED until the maintainer switches it on after Show
 }
 

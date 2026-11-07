@@ -44,6 +44,11 @@ _GOPRO = dict(rule="gopro", slots="1 x microSD", fs="exFAT (large cards) / FAT32
               dual="n/a", ev=dict(cards=UNVERIFIED, fs=UNVERIFIED, naming=UNVERIFIED, serial=UNVERIFIED, split=UNVERIFIED), src="gopro.com model list read; card/naming from third-party pages")
 _I360 = dict(rule="insta360", slots="1 x microSD", fs="exFAT (large cards)", hfs=False, split="X3 writes two files per take (_00_ and _10_), X4/X4 Air/X5/X6 one file with both lenses; keep .insv + .lrv pairs together",
              formats="INSV (360), LRV proxy", dual="n/a", ev=dict(cards=UNVERIFIED, fs=UNVERIFIED, naming=OFFICIAL, serial=UNVERIFIED, split=OFFICIAL), src="onlinemanual.insta360.com X3/X4/X4 Air/X5/X6 file format pages")
+_IPHONE = dict(rule="phone", slots="internal storage (no card); Pro models can record ProRes straight to a USB-C SSD", fs="APFS internal / exFAT or APFS on the USB-C SSD (third-party and Apple support text)", hfs=False,
+               split="one MOV per clip; no splitting reported on APFS/exFAT", formats="HEVC / H.264 MOV or MP4, ProRes 422 HQ, Apple Log (Pro models), HDR (Dolby Vision HLG); stereo/spatial video on Pro",
+               dual="n/a (single internal store)", ev=dict(cards=UNVERIFIED, fs=UNVERIFIED, naming=UNVERIFIED, serial=UNVERIFIED, split=UNVERIFIED),
+               src="Apple support pages read for the formats; storage/naming from third-party reports. Models after the 16 Pro: names from Apple's launch pages, specs not read.",
+               checks="metadata to check on the clips: com.apple.quicktime.make / model / software, codec (hevc vs prores), colour transfer (HLG / Apple Log / SDR), bit depth, frame rate (iPhone writes 24 / 30 / 60 unless told 25; variable frame rate when Cinematic or auto low-light FPS is on), resolution")
 _DJI = dict(rule="dji", slots="1 x microSD (Pocket 3 / Osmo 360 / Action)", fs="exFAT (Action 5 Pro listing); FAT32 under 64 GB (DJI forum)", hfs=False, split="FAT32 4 GB limit; exFAT none",
             formats="MP4/MOV + LRF proxy + SRT", dual="n/a", ev=dict(cards=UNVERIFIED, fs=UNVERIFIED, naming=UNVERIFIED, serial=UNVERIFIED, split=UNVERIFIED), src="retailer listings and DJI forum only")
 
@@ -83,6 +88,10 @@ CATALOGUE = [
     *[_m("insta360-" + k, "Insta360", n, _I360, match=m) for k, n, m in [
         ("x3", "X3", r"insta360 x3"), ("x4", "X4", r"insta360 x4(?! air)"), ("x4-air", "X4 Air", r"x4 air"), ("x5", "X5", r"insta360 x5"), ("x6", "X6", r"insta360 x6"),
         ("ace-pro", "Ace Pro", r"ace pro(?! ?2)"), ("ace-pro-2", "Ace Pro 2", r"ace pro ?2"), ("go-3s", "GO 3S", r"go ?3s?"), ("go-ultra", "GO Ultra", r"go ultra")]],
+    *[_m("iphone-" + k, "Apple", n, _IPHONE, match=m) for k, n, m in [
+        ("16-pro", "iPhone 16 Pro", r"iphone ?16 ?pro(?! ?max)"), ("16-pro-max", "iPhone 16 Pro Max", r"iphone ?16 ?pro ?max"),
+        ("17-pro", "iPhone 17 Pro", r"iphone ?17 ?pro(?! ?max)"), ("17-pro-max", "iPhone 17 Pro Max", r"iphone ?17 ?pro ?max"),
+        ("18-pro", "iPhone 18 Pro", r"iphone ?18 ?pro(?! ?max)"), ("18-pro-max", "iPhone 18 Pro Max", r"iphone ?18 ?pro ?max")]],
     _m("dji-action", "DJI", "Osmo Action (4 / 5 Pro / 6)", _DJI, match=r"osmo action"),
     _m("dji-pocket-3", "DJI", "Osmo Pocket 3", _DJI, match=r"osmo pocket"),
     _m("dji-360", "DJI", "Osmo 360", _DJI, match=r"osmo 360"),

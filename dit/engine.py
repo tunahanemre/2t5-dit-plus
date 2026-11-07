@@ -13,7 +13,7 @@ HARD SAFETY (offload-safety rules; a test proves the first three by forbidding t
 from __future__ import annotations
 import errno, fcntl, json, os, threading, time, logging
 import xxhash
-from . import config, db, guard
+from . import config, db, guard, live
 
 log = logging.getLogger("dit.engine")
 F_NOCACHE = getattr(fcntl, "F_NOCACHE", 48)
@@ -43,17 +43,28 @@ def _nocache(fd):
         pass
 
 
-def hash_file(path, algo, on_bytes=None, stop=None):
+def hash_file(path, algo, on_bytes=None, stop=None, meter=None, limit=None):
+    """meter: a live.Meter that learns the bytes and the seconds spent inside os.read (no extra I/O). limit: MB/s ceiling for this
+    read (a per-volume read limit; the wait counts as the disk's time, so a throttled disk looks as slow as it is made to be)."""
     h = new_hasher(algo)
     fd = os.open(path, os.O_RDONLY)
+    t_start, got = time.monotonic(), 0
     try:
         _nocache(fd)
         while True:
             if stop is not None and stop.is_set():
                 raise Stopped()
+            t0 = time.monotonic()
             b = os.read(fd, config.CHUNK)
             if not b:
                 break
+            got += len(b)
+            if limit:
+                lag = got / (limit * 1e6) - (time.monotonic() - t_start)
+                if lag > 0:
+                    time.sleep(lag)
+            if meter is not None:
+                meter.add(len(b), time.monotonic() - t0)
             h.update(b)
             if on_bytes:
                 on_bytes(len(b))
@@ -109,6 +120,7 @@ class Progress:
         self.current = ""
         self.samples = []
         self.started = time.time()
+        self.tele = live.Telemetry()
 
     def add(self, field, n, role=None):
         with self.lock:
@@ -123,6 +135,10 @@ class Progress:
             cut = now - 4
             while self.samples and self.samples[0][0] < cut:
                 self.samples.pop(0)
+
+    def io(self, key, n, secs):
+        """A read or write of n bytes that took secs inside the call (key: src / w:ROLE / v:ROLE / vs)."""
+        self.tele.meter(key).add(n, secs)
 
     def speed(self):
         with self.lock:
@@ -159,6 +175,7 @@ class Offload:
 
     # ---- journal helpers -------------------------------------------------
     def _fd(self, rel, role, state, h=None, err=None):
+        self.progress.tele.mark(rel, role, state)
         db.run("INSERT INTO job_file_dest(job_id,rel,role,state,hash,error,verified_at) VALUES(?,?,?,?,?,?,?) "
                "ON CONFLICT(job_id,rel,role) DO UPDATE SET state=excluded.state, hash=COALESCE(excluded.hash,hash), "
                "error=excluded.error, verified_at=excluded.verified_at",
@@ -211,6 +228,9 @@ class Offload:
                 db.many("INSERT OR IGNORE INTO job_file_dest(job_id,rel,role) VALUES(?,?,?)", [(self.job_id, r["rel"], role) for r in rows])
         self.progress.total = sum(r["size"] for r in rows)
         self.progress.files_total = len(rows)
+        for role in self.dests:
+            if not self.dests[role].get("skip"):
+                self.progress.tele.need[role] = self._need_bytes(role)
         db.run("UPDATE job SET total_files=?, total_bytes=? WHERE id=?", (len(rows), self.progress.total, self.job_id))
         self._space_check()
 
@@ -252,6 +272,7 @@ class Offload:
 
     def copy_all(self):
         self.progress.phase = "copying"
+        self.progress.tele.phase("copy")
         files = db.q("SELECT f.rel, f.size, f.mtime_ns, f.src_hash FROM job_file f WHERE f.job_id=? ORDER BY f.rel", (self.job_id,))
         for i, f in enumerate(files):
             if self.stop.is_set():
@@ -264,6 +285,7 @@ class Offload:
                 self.progress.files_done += 1
                 continue
             self.progress.current = rel
+            self.progress.tele.begin_file(rel, f["size"], i + 1, len(files))
             src, from_card = self._src_for(rel)
             if src is None:
                 raise SourceLost("neither the card nor a verified copy holds %s" % rel)
@@ -324,25 +346,39 @@ class Offload:
                 o[0].close()
             raise SourceLost("cannot open %s: %s" % (src, e.strerror))
         _nocache(fd)
+        tele = self.progress.tele
+        sent = {}
+        t_file = time.monotonic()
         try:
             while True:
                 if self.stop.is_set():
                     raise Stopped()
+                t0 = time.monotonic()
                 try:
                     buf = os.read(fd, config.CHUNK)
                 except OSError as e:
                     raise SourceLost("read error on %s: %s" % (rel, e.strerror))
                 if not buf:
                     break
+                tele.meter("src").add(len(buf), time.monotonic() - t0)
                 h.update(buf)
                 for role in list(outs):
+                    t1 = time.monotonic()
                     try:
                         outs[role][0].write(buf)
+                        sent[role] = sent.get(role, 0) + len(buf)
+                        lim = self.dests[role].get("limit_mbs")
+                        if lim:                                   # a per-volume write limit (also the test's throttled destination)
+                            lag = sent[role] / (lim * 1e6) - (time.monotonic() - t_file)
+                            if lag > 0:
+                                time.sleep(lag)
+                        tele.meter("w:" + role).add(len(buf), time.monotonic() - t1)
                     except OSError as e:
                         outs[role][0].close()
                         del outs[role]
                         self._file_fail(role, rel, e)
                 self.progress.add("copy", len(buf))
+                tele.file_bytes(len(buf))
                 if not outs:
                     break
         except BaseException:
@@ -366,12 +402,14 @@ class Offload:
         for role, o in outs.items():
             fh, tmp, final = o
             try:
+                t_sync = time.monotonic()
                 fh.flush()
                 try:
                     fcntl.fcntl(fh.fileno(), F_FULLFSYNC)
                 except OSError:
                     os.fsync(fh.fileno())
                 fh.close()
+                tele.meter("w:" + role).add(0, time.monotonic() - t_sync)
                 if f.get("mtime_ns"):
                     os.utime(tmp, ns=(f["mtime_ns"], f["mtime_ns"]))
                 self._fd(rel, role, "written", digest, None)            # still NAME.partial: not final until read back
@@ -390,6 +428,7 @@ class Offload:
 
     def verify_all(self):
         self.progress.phase = "verifying"
+        self.progress.tele.phase("verify")
         self.progress.parts = 1 + len(self.dests) + (1 if self.settings.get("source_verify", True) else 0)
         errs = []
         def one(role):
@@ -406,7 +445,9 @@ class Offload:
                     pass
                 try:
                     self._prove(role)
-                    got = hash_file(path, self.algo, lambda n: self.progress.add("verify", n, role), self.stop)
+                    self.progress.tele.vfile[role] = r["rel"]
+                    got = hash_file(path, self.algo, lambda n: self.progress.add("verify", n, role), self.stop,
+                                    meter=self.progress.tele.meter("v:" + role), limit=self.dests[role].get("limit_mbs"))
                 except Stopped:
                     return
                 except OSError as e:
@@ -442,7 +483,8 @@ class Offload:
         bad = []
         try:
             for r in db.q("SELECT rel,src_hash FROM job_file WHERE job_id=? AND src_hash IS NOT NULL ORDER BY rel", (self.job_id,)):
-                got = hash_file(os.path.join(self.source, r["rel"]), self.algo, lambda n: self.progress.add("src", n), self.stop)
+                got = hash_file(os.path.join(self.source, r["rel"]), self.algo, lambda n: self.progress.add("src", n), self.stop,
+                                meter=self.progress.tele.meter("vs"))
                 if got != r["src_hash"]:
                     bad.append(r["rel"])
         except Stopped:

@@ -98,6 +98,11 @@ def card_doc(job_id):
                 "table": {"cols": ["Evidence", "Field", "Value", "Source"], "rows": [[e["kind"], e["field"], e["value"], e["source"]] for e in ev]} if ev else None})
     if errs: sec.append({"h": "Errors and warnings", "paras": errs})
     sec.append({"h": "Clips", "clips": clip_rows, "roles": roles})
+    try:
+        from . import reports2
+        sec.insert(0, reports2.summary(job_id, reports2._clip_info(job_id)[2], [d["role"] for d in comp]))
+    except Exception:
+        pass
     return {"level": "card", "ref": "job%d" % job_id, "project": proj["name"], "title": "Card report - %s" % (j.get("card_label") or j["source_name"]),
             "subtitle": "%s · D%02d %s · %s" % (proj["name"], day["n"], day["date"], (cam or {}).get("label") or "camera not resolved"), "flags": flags, "sections": sec, "project_id": proj["id"]}
 
@@ -125,9 +130,18 @@ def day_doc(day_id):
             "flags": (["Cards outstanding: " + "; ".join(outstanding)] if outstanding else []), "project_id": proj["id"],
             "sections": [{"h": "Totals", "kv": [("Cards", len(jobs)), ("Files", files), ("Total size", _fmt_b(tot)), ("Day status", day["status"])]},
                          {"h": "Cards", "table": {"cols": ["Camera", "Card", "Roll", "Operator", "Files", "Size", "Status"], "rows": rows}},
+                         *_day_stats(day_id),
                          {"h": "Free space per drive", "table": {"cols": ["Copy", "Drive", "Capacity", "Free"], "rows": drives}},
                          {"h": "Errors and warnings", "paras": errs or ["None."]},
                          {"h": "Hand-off checklist", "paras": ["[%s] %s" % ("x" if ok else " ", t) for t, ok in check]}]}
+
+
+def _day_stats(day_id):
+    try:
+        from . import reports2
+        return [reports2.day_stats(day_id)]
+    except Exception:
+        return []
 
 
 def project_doc(project_id):

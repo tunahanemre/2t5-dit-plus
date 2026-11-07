@@ -3,14 +3,14 @@ Stored in the database (clip table) and as one JSON per media file on every comp
 BESIDE the camera folders (never inside them). Missing fields stay empty; nothing is guessed; media files are never edited."""
 from __future__ import annotations
 import json, os, concurrent.futures as cf
-from . import db, meta, guard, config
+from . import db, meta, guard, config, thumbs as thumbs_mod
 
 
 def meta_rel(rel_dir):
     return os.path.dirname(rel_dir) + "/_METADATA/" + os.path.basename(rel_dir)
 
 
-def build(job_id, read_root_dir):
+def build(job_id, read_root_dir, tele=None):
     """Probe every media file of the job (from a verified copy) and fill the clip table. Returns list of records."""
     job = db.one("SELECT * FROM job WHERE id=?", (job_id,))
     proj = db.one("SELECT * FROM project WHERE id=?", (job["project_id"],))
@@ -22,15 +22,26 @@ def build(job_id, read_root_dir):
     dests = {d["role"]: d for d in db.q("SELECT * FROM job_dest WHERE job_id=?", (job_id,))}
     files = db.q("SELECT f.rel,f.size,f.src_hash,f.mtime_ns FROM job_file f WHERE f.job_id=? AND f.src_hash IS NOT NULL ORDER BY f.rel", (job_id,))
     media = [f for f in files if meta.is_media(f["rel"])]
-    thumbs = config.path("thumbs", str(job_id))
+    tdir = config.path("thumbs", str(job_id))
+    mode = db.get_setting("thumb_mode", "fpl")
     cap = float(db.get_setting("thumb_cap_gb", 5)) * 1e9
     def one(f):
         p = os.path.join(read_root_dir, f["rel"])
         m = meta.probe(p)
-        th = None
+        th = []
         if _thumb_bytes() < cap:
-            th = meta.thumbnail(p, thumbs, "%s/%s" % (job_id, f["rel"]))
+            old = db.one("SELECT meta_json FROM clip WHERE job_id=? AND rel=?", (job_id, f["rel"]))
+            prev = json.loads(old["meta_json"]) if old and old["meta_json"] else {}
+            th = thumbs_mod.make(p, tdir, "%s/%s" % (job_id, f["rel"]), m, mode, prev.get("mark_in"), prev.get("mark_out"), prev.get("poster_override"))
+            m["_prev"] = {k: prev.get(k) for k in ("mark_in", "mark_out", "poster_override")}
+        if tele:
+            tele.item("metadata")
+            if th:
+                tele.item("thumbs")
         return f, m, th
+    if tele:
+        tele.phase("metadata", of=len(media))
+        tele.phase_state["thumbs"]["of"] = len(media)
     recs = []
     with cf.ThreadPoolExecutor(3) as ex:
         for f, m, th in ex.map(one, media):
@@ -39,7 +50,8 @@ def build(job_id, read_root_dir):
             rec = {
                 "schema": "2t5-dit-clip/1", "file": f["rel"], "name": os.path.basename(f["rel"]), "size": f["size"],
                 "technical": {k: m.get(k) for k in ("container", "codec", "width", "height", "fps", "fps_flag", "duration", "timecode", "tc_out", "reel", "audio",
-                                                   "date", "camera", "lens", "body_serial", "note", "readable")},
+                                                   "date", "camera", "lens", "body_serial", "note", "readable",
+                                                   "profile", "pix_fmt", "bit_depth", "transfer", "primaries", "video_bps", "vfr", "make", "model", "software", "firmware")} | _rate(f["size"], m.get("duration")),
                 "project": proj["name"], "shooting_day": "D%02d" % day["n"], "date": day["date"],
                 "camera": {"label": cam["label"], "asset_uid": cam.get("gear_uid"), "asset_code": gear_cam and gear_cam.get("code"),
                            "brand": cam.get("brand"), "model": cam.get("model"), "serial": cam.get("body_serial")} if cam else None,
@@ -48,11 +60,24 @@ def build(job_id, read_root_dir):
                 "roll": job.get("roll"), "checksum": {"algo": job["algo"], "value": f["src_hash"]}, "copied_at": job.get("finished") or db.now(),
                 "source_path": "%s/%s" % (job.get("source_path"), f["rel"]), "copy_paths": copy_paths,
                 "identity": job.get("identity"), "identity_reason": job.get("identity_reason"),
+                "thumbs": [{k: x[k] for k in ("kind", "frame", "sha256", "w")} | {"file": os.path.basename(x["path"])} for x in th], "thumb_mode": mode,
             }
+            rec.update({k: v for k, v in (m.get("_prev") or {}).items() if v is not None})
             recs.append(rec)
             db.run("INSERT INTO clip(job_id,rel,meta_json,thumb) VALUES(?,?,?,?) ON CONFLICT(job_id,rel) DO UPDATE SET meta_json=excluded.meta_json, thumb=COALESCE(excluded.thumb,thumb)",
-                   (job_id, f["rel"], json.dumps(rec), th))
+                   (job_id, f["rel"], json.dumps(rec), next((x["path"] for x in th if x["kind"] in ("poster", "p50")), None)))
     return recs
+
+
+def _rate(size, duration):
+    """Clip bitrate and GB per recorded minute, from the file size and the duration already read: no extra I/O."""
+    try:
+        d = float(duration)
+    except (TypeError, ValueError):
+        return {}
+    if d <= 0 or not size:
+        return {}
+    return {"bitrate_mbps": round(size * 8 / d / 1e6, 2), "gb_per_min": round(size / d * 60 / 1e9, 4)}
 
 
 def _thumb_bytes():
@@ -96,3 +121,25 @@ def write_to_drive(job_id, role, recs):
         except OSError: pass
         n += 1
     return n
+
+
+def set_poster(job_id, rel, frame=None, mark_in=None, mark_out=None):
+    """Store a poster override / in-out marks on the clip record and cut that clip's thumbnails again from the first verified copy. Never touches the card."""
+    from . import thumbs as T
+    c = db.one("SELECT meta_json, thumb FROM clip WHERE job_id=? AND rel=?", (job_id, rel))
+    if not c:
+        raise KeyError("no such clip")
+    m = json.loads(c["meta_json"] or "{}")
+    for k, v in (("poster_override", frame), ("mark_in", mark_in), ("mark_out", mark_out)):
+        if v is None:
+            m.pop(k, None)
+        else:
+            m[k] = int(v)
+    d = db.one("SELECT root, rel_dir FROM job_dest WHERE job_id=? AND state='complete' AND root IS NOT NULL ORDER BY role LIMIT 1", (job_id,))
+    if not d or guard.prove(d["root"]):
+        raise ValueError("no connected verified copy to cut the frames from")
+    th = T.make(os.path.join(d["root"], d["rel_dir"], rel), config.path("thumbs", str(job_id)), "%s/%s" % (job_id, rel), m.get("technical") or {},
+                db.get_setting("thumb_mode", "fpl"), m.get("mark_in"), m.get("mark_out"), m.get("poster_override"))
+    m["thumbs"] = [{k: x[k] for k in ("kind", "frame", "sha256", "w")} | {"file": os.path.basename(x["path"])} for x in th]
+    db.run("UPDATE clip SET meta_json=?, thumb=COALESCE(?,thumb) WHERE job_id=? AND rel=?", (json.dumps(m), next((x["path"] for x in th if x["kind"] in ("poster", "p50")), None), job_id, rel))
+    return {"ok": True, "thumbs": m["thumbs"]}

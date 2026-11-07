@@ -256,6 +256,15 @@ def _ro():
     return repl._ro_conn(db._path), repl
 
 
+def _live_block():
+    """The running jobs of THIS Mac in compact form, so the other Mac's page can show them read-only (never raises)."""
+    try:
+        from . import live
+        return live.compact(live.HUB) if live.HUB is not None else []
+    except Exception:
+        return []
+
+
 def status():
     c, repl = _ro()
     try:
@@ -267,7 +276,7 @@ def status():
     n = node.get()
     return {"mode": "node", "protocol": PROTOCOL, "schema": schema_sig(), "version": VERSION, "slot": n.get("slot"), "uuid": n.get("uuid"),
             "name": n.get("name"), "hwid": n.get("hwid"), "now": now_utc(), "seq": seq, "db_id": dbid, "recovering": bool(n.get("recovering")),
-            "audit_size": os.path.getsize(aud) if os.path.exists(aud) else 0, "running": 0}
+            "audit_size": os.path.getsize(aud) if os.path.exists(aud) else 0, "running": 0, "live": _live_block()}
 
 
 def _item(c, t, pk, op_row):
@@ -843,6 +852,8 @@ class NodeSync(threading.Thread):
             self._set(state="not_syncing", reason="the other Mac is not reachable since %s. Working on its own; syncs by itself when it is back" % time.strftime("%H:%M", time.localtime(ff)), first_fail=ff, peer=None)
             return False
         self._set(last_ok=time.time(), first_fail=None, peer=ps.get("name"))
+        from . import live
+        live.note_peer(ps.get("live") or [])
         # --- handshake ---
         if ps.get("protocol") != PROTOCOL or ps.get("schema") != schema_sig():
             self._set(state="not_syncing", reason="the other Mac is on a different version (protocol/schema): sync is paused, both keep working")

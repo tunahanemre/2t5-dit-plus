@@ -119,6 +119,16 @@ def check_settings(tech, expected, label=""):
         m = re.search(r"(\d+) ch", tech["audio"])
         if m and int(m.group(1)) != int(expected["audio_ch"]):
             out.append("%s%s audio channels, expected %s" % (who, m.group(1), expected["audio_ch"]))
+    if expected.get("transfer") and tech.get("transfer"):
+        want = {"hlg": "arib-std-b67", "pq": "smpte2084", "sdr": "bt709", "log": "unspecified"}.get(str(expected["transfer"]).lower(), str(expected["transfer"]).lower())
+        if _norm(want) != _norm(tech["transfer"]) and not (str(expected["transfer"]).lower() == "sdr" and _norm(tech["transfer"]) in ("bt709", "iec6196621", "unspecified")):
+            out.append("%scolour transfer %s, expected %s" % (who, tech["transfer"], expected["transfer"]))
+    if expected.get("bit_depth") and tech.get("bit_depth") and int(tech["bit_depth"]) != int(expected["bit_depth"]):
+        out.append("%s%s-bit, expected %s-bit" % (who, tech["bit_depth"], expected["bit_depth"]))
+    if tech.get("vfr") and expected.get("cfr", True):
+        out.append("%svariable frame rate (average differs from nominal): a phone in auto-fps or Cinematic mode, or a screen recording" % who)
+    if expected.get("make") and tech.get("make") and _norm(expected["make"]) not in _norm(tech["make"]):
+        out.append("%smade by %s, expected %s" % (who, tech["make"], expected["make"]))
     if expected.get("timecode") is True and not tech.get("timecode"):
         out.append("%sno timecode, expected timecode" % who)
     return out

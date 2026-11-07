@@ -5,6 +5,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from dit import calc
 
 
+ARRI_MATCHED = set(__import__("json").load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "vendor", "arri-verification.json")))["matching"])
+
+
 def test_shipped_library_loads_and_every_row_names_its_source_and_evidence():
     lib = calc.load()
     assert lib["entries"], "the bundled library must not be empty (the app works offline)"
@@ -15,7 +18,8 @@ def test_shipped_library_loads_and_every_row_names_its_source_and_evidence():
         assert isinstance(e["verified"], bool)
         assert e["mbps"] > 0
         if e["method"] == "published" and e["rank"] == 1 and e["maker"] == "ARRI":
-            assert e["evidence"] == "official tool" and e["verified"] is False       # computed from the maker data file, not matched against its tool output
+            assert e["evidence"] == "official tool"
+            assert e["verified"] == (e["id"] in ARRI_MATCHED)       # verified ONLY where ARRI's own tool (bin/verify-arri, data/vendor/arri-verification.json) gave the same number
 
 
 def test_published_row_is_exact_and_verified_and_a_scaled_row_is_labelled_estimated():

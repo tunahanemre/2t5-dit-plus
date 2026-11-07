@@ -6,7 +6,7 @@ import json, logging, mimetypes, os, re, socket, subprocess, sys, threading, tim
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from dit import config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, VERSION
+from dit import config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, clipmeta, VERSION
 
 PORT = int(os.environ.get("DIT_PORT", "2560"))
 UI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
@@ -113,6 +113,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(503, {"error": "starting: %s" % (BOOT["why"] or "please wait")}) if path.startswith("/api/") else self._static(path)
         if method == "GET" and not path.startswith("/api/"):
             return self._static(path)
+        if method == "GET" and path == "/api/live/stream":
+            return self._sse(qs)
         if method not in ("GET", "POST"):
             return self._send(405, {"error": "no such method: this server has no delete, replace or edit route"}, extra=[("Allow", "GET, POST")])
         if method == "POST":
@@ -152,6 +154,28 @@ class Handler(BaseHTTPRequestHandler):
                         log.exception("route %s", path)
                         return self._send(500, {"error": "server error: %s" % type(e).__name__})
         self._send(404, {"error": "not found"})
+
+    def _sse(self, qs):
+        """Server-Sent Events: one `data:` frame every 1/hz s (default 5 Hz, 1..10) built from the engine's own counters. Nothing is
+        written to the database and no file is read. `max_s` ends the stream (tests); otherwise it runs until the page goes away."""
+        hz = max(1.0, min(float(qs.get("hz", 5) or 5), 10.0))
+        end = time.monotonic() + float(qs["max_s"]) if qs.get("max_s") else None
+        self.send_response(200)
+        for k, v in (("Content-Type", "text/event-stream"), ("Cache-Control", "no-store"), ("Connection", "close"), ("X-Accel-Buffering", "no"),
+                     ("X-Content-Type-Options", "nosniff")):
+            self.send_header(k, v)
+        self.end_headers()
+        self.close_connection = True
+        try:
+            self.wfile.write(b"retry: 1000\n\n")
+            while end is None or time.monotonic() < end:
+                t0 = time.monotonic()
+                snap = live.shared_snapshot(HUB, 0.5 / hz) if HUB is not None else {"t": time.time(), "jobs": [], "finished": [], "queue": [], "peer": live.peer_view()}
+                self.wfile.write(b"data: " + json.dumps(snap, default=str).encode() + b"\n\n")
+                self.wfile.flush()
+                time.sleep(max(0.0, 1.0 / hz - (time.monotonic() - t0)))
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
 
     def _static(self, path):
         if path in ("/", ""): path = "/index.html"
@@ -202,9 +226,14 @@ def _library(q, body, h): return {"clips": api.library(q.get("q"))}
 
 @route("GET", "/api/thumb/(\\d+)/(.+)")
 def _thumb(jid, rel, q, body, h):
-    c = db.one("SELECT thumb FROM clip WHERE job_id=? AND rel=?", (int(jid), urllib.parse.unquote(rel)))
-    if not c or not c["thumb"] or not os.path.isfile(c["thumb"]): return 404, {"error": "no thumbnail"}
-    return 200, open(c["thumb"], "rb").read(), "image/jpeg"
+    c = db.one("SELECT thumb, meta_json FROM clip WHERE job_id=? AND rel=?", (int(jid), urllib.parse.unquote(rel)))
+    path = c and c["thumb"]
+    if c and q.get("kind"):                                   # first / poster / last / p10 / p50 / p90
+        m = json.loads(c["meta_json"] or "{}")
+        t = next((x for x in m.get("thumbs") or [] if x["kind"] == q["kind"]), None)
+        path = os.path.join(os.path.dirname(c["thumb"] or ""), t["file"]) if t and c["thumb"] else None
+    if not path or not os.path.isfile(path): return 404, {"error": "no thumbnail"}
+    return 200, open(path, "rb").read(), "image/jpeg"
 
 @route("GET", "/api/reports")
 def _reports(q, body, h):
@@ -322,7 +351,20 @@ def _rb(q, body, h):
     elif lvl == "day": reports.build_day_reports(int(body["id"]))
     elif lvl == "project": reports.build_project_report(int(body["id"]))
     elif lvl == "clip": reports.build_clip_report(int(body["job_id"]), body["rel"])
+    elif lvl == "preset": reports2.build_for_job(int(body["id"]), body.get("preset") or "Auto per card")
+    elif lvl in ("thumbs", "clips"):
+        doc = reports2.thumb_doc(int(body["id"])) if lvl == "thumbs" else reports2.clips_doc(int(body["id"]), body.get("layout") or "Standard")
+        reports.issue(doc, reports._roots_for_job(int(body["id"])))
+    elif lvl == "volume": reports.issue(reports2.volume_doc(int(body["id"]), body["role"]), reports._roots_for_job(int(body["id"])))
     return {"ok": True}
+
+@route("GET", "/api/report/furniture")
+def _rfurn(q, body, h): return {"layouts": reports2.layouts(), "presets": reports2.presets(), "header": {k: v for k, v in reports2.header(int(q["project"])).items() if k != "logos"} if q.get("project") else None}
+
+@route("POST", "/api/clip/poster")
+def _poster(q, body, h):
+    """Per-clip poster override (a frame number) and in / out marks; the thumbnails of that clip are cut again from the verified copy."""
+    return clipmeta.set_poster(int(body["job_id"]), body["rel"], body.get("frame"), body.get("mark_in"), body.get("mark_out"))
 
 @route("POST", "/api/gear/refresh")
 def _gr(q, body, h): return gear.refresh()
@@ -382,6 +424,40 @@ def _raud(q, body, h):
     return 200, b, "application/octet-stream", [("X-Total", str(total))]
 
 # ---------------- calculator door (read-only, loopback and tailnet, no token): same numbers as bin/dit-calc ----------------
+@route("GET", "/api/live")
+def _live_now(q, body, h): return live.snapshot(HUB) if HUB is not None else {"jobs": [], "finished": [], "queue": [], "peer": live.peer_view()}
+
+@route("GET", "/api/live/files")
+def _live_files(q, body, h):
+    r = (getattr(HUB, "running", {}) or {}).get(int(q.get("job", 0)))
+    return {"files": r["progress"].tele.files_listing() if r else []}
+
+@route("GET", "/api/live/speed-history")
+def _live_hist(q, body, h):
+    return {"rows": db.q("SELECT * FROM disk_speed ORDER BY id DESC LIMIT ?", (min(int(q.get("n", 200)), 2000),))}
+
+@route("GET", "/api/expect")
+def _exp_get(q, body, h):
+    sc, ref = q.get("scope", "project"), int(q["id"])
+    mine = expect.get(sc, ref)
+    if sc == "project": eff = expect.effective(ref)
+    elif sc == "day": eff = expect.effective(db.one("SELECT project_id FROM shoot_day WHERE id=?", (ref,))["project_id"], ref)
+    else:
+        c = db.one("SELECT project_id FROM camera WHERE id=?", (ref,)); eff = expect.effective(c["project_id"], None, ref)
+    return {"scope": sc, "id": ref, "set_here": mine, "effective": eff, "predicted": expect.predicted(eff, db.one("SELECT * FROM camera WHERE id=?", (ref,)) if sc == "camera" else None)}
+
+@route("POST", "/api/expect")
+def _exp_set(q, body, h):
+    res = expect.set_(body.get("scope", "project"), int(body["id"]), body.get("settings") or {})
+    audit.log("expect_set", scope=body.get("scope"), id=body["id"], settings=res)
+    return {"ok": True, "set_here": res}
+
+@route("GET", "/api/calc/running")
+def _crun(q, body, h): return expect.running(int(q["project"]))
+
+@route("GET", "/api/calc/card-minutes")
+def _ccm(q, body, h): return {"gb_min": float(q["gb_min"]), "minutes": expect.card_minutes(float(q["gb_min"]))}
+
 @route("GET", "/api/calc/library")
 def _clib(q, body, h): return calc.load()
 
@@ -568,6 +644,7 @@ def boot():
         if mode == "primary" and repl.meta_get("promoted_boot_epoch") != str(r["epoch"]) and r.get("promoted_from_seq") is not None and r.get("promoted_at"):
             repl.on_promoted_boot(); repl.meta_set("promoted_boot_epoch", r["epoch"])
         HUB = chain.Hub()
+        live.HUB = HUB
         HUB.start()
         IDX = diskindex.DiskIndex()
         HUB.indexer = IDX

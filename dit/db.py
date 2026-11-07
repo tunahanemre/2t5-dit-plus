@@ -59,6 +59,16 @@ CREATE TABLE IF NOT EXISTS alert(
   text TEXT NOT NULL, created TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, tg_state TEXT NOT NULL DEFAULT 'pending',
   tg_sent TEXT, tg_tries INTEGER NOT NULL DEFAULT 0, job_id INTEGER, project_id INTEGER);
 CREATE INDEX IF NOT EXISTS ix_alert_dedupe ON alert(dedupe);
+CREATE TABLE IF NOT EXISTS door_log(
+  id INTEGER PRIMARY KEY, ts TEXT NOT NULL, agent TEXT NOT NULL, verb TEXT NOT NULL, args TEXT, outcome TEXT NOT NULL, undo TEXT);
+CREATE TRIGGER IF NOT EXISTS door_log_no_update BEFORE UPDATE ON door_log BEGIN SELECT RAISE(ABORT,'door_log is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS door_log_no_delete BEFORE DELETE ON door_log BEGIN SELECT RAISE(ABORT,'door_log is append-only'); END;
+CREATE TABLE IF NOT EXISTS disk_speed(
+  id INTEGER PRIMARY KEY, ts TEXT NOT NULL, job_id INTEGER, disk_key TEXT NOT NULL, disk_name TEXT, role TEXT, direction TEXT NOT NULL,
+  bytes INTEGER NOT NULL, io_secs REAL, avg_mbs REAL NOT NULL, peak_mbs REAL, bus TEXT, fs TEXT);
+CREATE INDEX IF NOT EXISTS ix_disk_speed ON disk_speed(disk_key,direction,id);
+CREATE TRIGGER IF NOT EXISTS disk_speed_no_update BEFORE UPDATE ON disk_speed BEGIN SELECT RAISE(ABORT,'disk_speed is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS disk_speed_no_delete BEFORE DELETE ON disk_speed BEGIN SELECT RAISE(ABORT,'disk_speed is append-only'); END;
 CREATE TABLE IF NOT EXISTS event(
   id INTEGER PRIMARY KEY, ts TEXT NOT NULL, kind TEXT NOT NULL, job_id INTEGER, text TEXT);
 """
@@ -80,6 +90,9 @@ def init(path=None):
     for col, ddl in (("model_id", "TEXT"), ("rented", "INTEGER NOT NULL DEFAULT 0")):     # catalogue model + hired unit flag (2026-11-01)
         if col not in have:
             c.execute("ALTER TABLE camera ADD COLUMN %s %s" % (col, ddl))
+    for t in ("project", "shoot_day", "camera"):            # expected recording settings per level (calculator wiring, 2026-11-07)
+        if "expected_json" not in {r[1] for r in c.execute("PRAGMA table_info(%s)" % t)}:
+            c.execute("ALTER TABLE %s ADD COLUMN expected_json TEXT" % t)
     c.commit()
 
 def conn():

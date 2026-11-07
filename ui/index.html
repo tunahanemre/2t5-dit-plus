@@ -21,11 +21,13 @@
   </header>
   <nav class="tabs" role="tablist" id="tabs">
     <button class="tab" role="tab" data-v="offload" aria-selected="true">Offload</button>
+    <button class="tab" role="tab" data-v="live">Live</button>
     <button class="tab" role="tab" data-v="library">Library</button>
     <button class="tab" role="tab" data-v="reports">Reports</button>
     <button class="tab" role="tab" data-v="setup">Setup</button>
     <button class="tab" role="tab" data-v="disks">Disks</button>
     <button class="tab" role="tab" data-v="alerts">Alerts <small id="nal"></small></button>
+    <button class="tab" role="tab" data-v="agents">Agents</button>
     <button class="tab" role="tab" data-v="system">System</button>
   </nav>
   <div class="linkbar" id="linkbar" role="status" aria-live="polite"><span class="chip" id="lrole">...</span><span id="ltext" class="ltext"></span><span class="grow"></span><button class="btn" id="lbtn" hidden></button></div>
@@ -36,5 +38,7 @@
 </div>
 <script src="/app.js"></script>
 <script src="/repl.js"></script>
+<script src="/live.js"></script>
+<script src="/door.js"></script>
 </body>
 </html>

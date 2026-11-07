@@ -39,6 +39,22 @@ def _fps(s):
         return None
 
 
+def _bits(v):
+    try:
+        if v.get("bits_per_raw_sample"):
+            return int(v["bits_per_raw_sample"])
+    except (TypeError, ValueError):
+        pass
+    pf = v.get("pix_fmt") or ""
+    return 10 if "10" in pf else 12 if "12" in pf else 8 if pf else None
+
+
+def _vfr(v):
+    """True when the average frame rate differs from the nominal one by more than 1 %: a phone in auto-fps / Cinematic, or a screen recording."""
+    a, r = _fps(v.get("avg_frame_rate") or "0/0"), _fps(v.get("r_frame_rate") or "0/0")
+    return bool(a and r and abs(a - r) / r > 0.01)
+
+
 def probe(path):
     ext = os.path.splitext(path)[1].lower()
     m = {"name": os.path.basename(path), "size": None, "readable": False}
@@ -64,6 +80,15 @@ def probe(path):
                  timecode=tags.get("timecode"), audio=("%s %s ch" % (a.get("codec_name"), a.get("channels"))) if a else None,
                  camera=tags.get("com.apple.proapps.manufacturer") or tags.get("encoder"), lens=None,
                  date=tags.get("creation_time"), reel=tags.get("reel_name"))
+        # device fields for the settings checks (iPhone, GoPro, Insta360 ...): all from the ffprobe JSON already read, no extra I/O
+        if v:
+            m.update(profile=v.get("profile"), pix_fmt=v.get("pix_fmt"), bit_depth=_bits(v), transfer=v.get("color_transfer"), primaries=v.get("color_primaries"),
+                     video_bps=int(v["bit_rate"]) if str(v.get("bit_rate") or "").isdigit() else None, vfr=_vfr(v))
+        for k_out, keys in (("make", ("com.apple.quicktime.make", "make")), ("model", ("com.apple.quicktime.model", "model")), ("software", ("com.apple.quicktime.software", "software", "encoder")),
+                            ("firmware", ("firmware", "com.gopro.firmware")), ("location", ("com.apple.quicktime.location.iso6709", "location"))):
+            val = next((tags[k] for k in keys if tags.get(k)), None)
+            if val:
+                m[k_out] = val
         if m.get("fps") and m.get("duration") and m["timecode"]:
             m["tc_out"] = tc_add(m["timecode"], m["duration"], m["fps"])
         m["fps_flag"] = bool(m.get("fps") and abs(m["fps"] - float(config.DEFAULTS["fps_standard"])) > 0.01)

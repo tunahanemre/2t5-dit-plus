@@ -10,7 +10,7 @@ Only an inactive project or no connected assigned drive holds a job back; it the
 """
 from __future__ import annotations
 import json, logging, os, re, subprocess, threading, time
-from . import config, db, guard, volumes, engine, ident, notify, audit, mhl, clipmeta, meta, gear, role as rolemod
+from . import config, db, guard, volumes, engine, ident, notify, audit, mhl, clipmeta, meta, gear, live, role as rolemod
 
 log = logging.getLogger("dit.chain")
 TERMINAL = ("done",)
@@ -506,11 +506,36 @@ class Hub:
                 return
             db.run("UPDATE job SET rel_dest=?, state='running', reason=NULL, started=COALESCE(started,?) WHERE id=?", (next(iter(dests.values()))["rel_dir"], db.now(), job_id))
             prog = engine.Progress()
+            prog.tele.job_id = job_id
+            self._describe(prog, job, dests)
             stop = threading.Event()
             self.running[job_id] = {"progress": prog, "stop": stop, "roles": [r for r in dests if not dests[r].get("skip")]}
             t = threading.Thread(target=self._safe, args=(self._run_job, job_id, dests, notes, prog, stop), daemon=True, name="job-%d" % job_id)
             self.running[job_id]["thread"] = t
             t.start()
+
+    def _describe(self, prog, job, dests):
+        """Disk facts for the live page (from the volume records the watcher already holds) and per-volume limits."""
+        t = prog.tele
+        t.card = job.get("card_label") or job.get("source_name")
+        t.disks["src"] = live.disk_meta(self.vols.get(job["source_path"])) if job.get("source_path") else {"name": job.get("source_name")}
+        limits = db.get_setting("write_limits", {}) or {}
+        for role, d in dests.items():
+            if d.get("skip"):
+                continue
+            m = live.disk_meta(self.vols.get(d["root"]))
+            t.disks[role] = m or {"name": d["root"]}
+            lim = limits.get(m.get("name")) or limits.get(role)
+            if lim:
+                d["limit_mbs"] = float(lim)
+        keys = []
+        for role, m in t.disks.items():
+            k = m.get("key") or m.get("name")
+            keys += ["%s|read" % k] if role == "src" else ["%s|write" % k, "%s|read" % k]
+        try:
+            t.hist = live.history_for(keys)
+        except Exception:
+            t.hist = {}
 
     def _run_job(self, job_id, dests, notes, prog, stop):
         self.keep.acquire()
@@ -549,6 +574,12 @@ class Hub:
             db.run("UPDATE job SET state='failed', reason=? WHERE id=?", ("internal error: %s" % e, job_id))
             notify.alert("copy_error", "Copy error: %s" % e, card_key=self.job_view_key(job_id), level="bad", dedupe="err:%s" % job_id, job_id=job_id)
         finally:
+            try:
+                prog.tele.final = True
+                live.keep_final(self, job_id, prog)
+                live.record_speeds(job_id, prog)
+            except Exception:
+                log.exception("live final")
             self.running.pop(job_id, None)
             self.keep.release()
             threading.Thread(target=self._safe, args=(self.reconcile_jobs,), daemon=True).start()
@@ -558,6 +589,8 @@ class Hub:
         job = db.one("SELECT * FROM job WHERE id=?", (job_id,))
         key = self.job_view_key(job_id)
         eng.progress.phase = "finalizing"
+        tele = eng.progress.tele
+        tele.phase("mhl", of=sum(1 for d in dests.values() if not d.get("skip")))
         db.run("UPDATE job SET source_verified=? WHERE id=?", (None if src_ok is None else int(src_ok), job_id))
         for role, d in dests.items():
             if d.get("skip"):
@@ -565,6 +598,7 @@ class Hub:
             s = eng.dest_summary(role)
             if s["complete"]:
                 self._seal(job_id, role, d, eng)
+                tele.item("mhl")
                 db.run("UPDATE job_dest SET state='complete', reason=NULL, verified_files=?, finished=? WHERE job_id=? AND role=?", (s["verified"], db.now(), job_id, role))
             else:
                 bad = db.q("SELECT rel,error FROM job_file_dest WHERE job_id=? AND role=? AND state!='verified' LIMIT 3", (job_id, role))
@@ -599,7 +633,18 @@ class Hub:
         try:
             if comp and (not job.get("meta_done") or {d["role"] for d in comp} != set(json.loads(job.get("mhl_json") or "[]"))):
                 first = comp[0]
-                recs = clipmeta.build(job_id, os.path.join(first["root"], first["rel_dir"]))
+                tele = getattr(getattr(eng, "progress", None), "tele", None)
+                recs = clipmeta.build(job_id, os.path.join(first["root"], first["rel_dir"]), tele)
+                try:
+                    from . import expect
+                    flags = expect.annotate(job_id, recs)             # information only: never changes the copy's status
+                    for r_ in recs:
+                        db.run("UPDATE clip SET meta_json=? WHERE job_id=? AND rel=?", (json.dumps(r_), job_id, r_["file"]))
+                    if flags:
+                        notify.alert("settings_check", "Settings check (info only): %d difference(s). %s" % (len(flags), "; ".join(flags[:4])), card_key=key, level="info",
+                                     dedupe="settings:%s" % job_id, telegram=False, job_id=job_id)
+                except Exception:
+                    log.exception("settings check")
                 for d in comp:
                     clipmeta.write_to_drive(job_id, d["role"], recs)
                 self._camera_agreement(job_id, recs)
@@ -626,8 +671,20 @@ class Hub:
         audit.log("job_" + state, job=job_id, copies=len(comp))
         try:
             from . import reports
+            tele = getattr(getattr(eng, "progress", None), "tele", None)
+            if tele:
+                tele.phase("reports", of=2)
             reports.build_job_reports(job_id)
+            try:
+                from . import reports2                       # thumbnail / clip / volume reports of the "Auto per card" preset (best effort, like the card report)
+                reports2.build_for_job(job_id, db.get_setting("report_preset", "Auto per card"))
+            except Exception:
+                log.exception("preset reports")
+            if tele: tele.item("reports")
             reports.build_day_reports(job["day_id"])
+            if tele:
+                tele.item("reports")
+                tele.finish_phase("reports")
         except Exception as e:
             log.exception("reports")
             notify.alert("report_failed", "Report could not be built: %s" % e, card_key=key, level="warn", dedupe="rep:%s" % job_id, telegram=False)
