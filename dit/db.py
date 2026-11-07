@@ -79,6 +79,14 @@ CREATE TABLE IF NOT EXISTS av_sync(
   id INTEGER PRIMARY KEY, kind TEXT NOT NULL, vjob INTEGER NOT NULL, vrel TEXT NOT NULL, state TEXT NOT NULL, links_json TEXT NOT NULL DEFAULT '[]',
   cand_json TEXT NOT NULL DEFAULT '[]', sig TEXT, created TEXT NOT NULL, pending INTEGER NOT NULL DEFAULT 0, note TEXT);
 CREATE INDEX IF NOT EXISTS ix_av_sync_v ON av_sync(vjob, vrel, created);
+CREATE TABLE IF NOT EXISTS pjob(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, kind TEXT NOT NULL DEFAULT 'dailies', preset_json TEXT NOT NULL, dest_json TEXT, state TEXT NOT NULL DEFAULT 'queued',
+  pos REAL NOT NULL DEFAULT 0, created TEXT NOT NULL, started TEXT, finished TEXT, reason TEXT, auto INTEGER NOT NULL DEFAULT 0, bytes_out INTEGER NOT NULL DEFAULT 0, busy_secs REAL NOT NULL DEFAULT 0,
+  override INTEGER NOT NULL DEFAULT 0, cpu_secs REAL NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS pjob_clip(
+  pjob INTEGER NOT NULL, job_id INTEGER NOT NULL, rel TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'queued', out_root TEXT, out_rel TEXT, verify_json TEXT, reason TEXT,
+  frames INTEGER, bytes INTEGER, secs REAL, PRIMARY KEY(pjob, job_id, rel));
+CREATE INDEX IF NOT EXISTS ix_pjob_state ON pjob(state, pos);
 """
 
 _local = threading.local()

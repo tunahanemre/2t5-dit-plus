@@ -66,7 +66,14 @@ DEFAULTS = {
     "settle_secs": 30,                         # careful reading: pause after a skipped file so a sick device can settle (no endless retries, no USB reset storms)
     "sync_sound": True,                        # match sound files to video clips by themselves (timecode, slate, waveform); one Settings toggle "Sync sound"
     "project_sample_rate": 48000,              # a sound file at another rate gets a QC chip
-    "drive_copy_enabled": False,              # role D "Drive copy" (STUDIO-SYS-02): built, LOCKED until the maintainer switches it on after Show
+    "make_proxies": True,                     # the player proxy (one browser-playable H.264 per take) is made by itself after an offload; OFF = only on request
+    "auto_dailies_preset": "",                # a proxy / dailies preset id that runs by itself after every offload; empty = OFF (the player proxy above is separate and stays automatic)
+    "queue_parallel": 1,                      # encodes at the same time on this Mac (1, or 2 when the drives allow); offloads always have priority
+    "queue_hold": False,                      # Stop all: nothing in the queue starts until Resume
+    "queue_paused": False,                    # Pause all: running encodes are suspended, nothing new starts
+    "proxy_presets": {},                      # custom proxy / dailies presets {id: preset}
+    "show_lut_id": "",                        # the project's show LUT (an uploaded .cube) used by dailies with lut source "show"
+    "drive_copy_enabled": False,            # role D "Drive copy" (STUDIO-SYS-02): built, LOCKED until the maintainer switches it on after Show
 }
 
 def ensure_dirs():
