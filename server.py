@@ -6,7 +6,7 @@ import json, logging, mimetypes, os, re, socket, subprocess, sys, threading, tim
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from dit import homecopy, config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, reports3, slate, export, ale, csvout, clipmeta, door, group, VERSION
+from dit import homecopy, config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, reports3, slate, export, joblog, wildcards, ale, csvout, clipmeta, door, group, VERSION
 
 PORT = int(os.environ.get("DIT_PORT", "2560"))
 UI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
@@ -324,6 +324,17 @@ def _mc(q, body, h): HUB.mark_card(body["mount"]); return {"ok": True}
 @route("POST", "/api/job/(\\d+)/retry")
 def _retry(jid, q, body, h): HUB.retry(int(jid)); return {"ok": True}
 
+@route("GET", "/api/job/(\\d+)/log")
+def _joblog(jid, q, body, h):
+    try:
+        return 200, joblog.build(int(jid)).encode(), "text/plain; charset=utf-8"
+    except KeyError:
+        return 404, {"error": "no such job"}
+
+@route("GET", "/api/wildcards")
+def _wc(q, body, h):
+    return {"template": db.get_setting("dest_template", None), "tokens": {**wildcards.JOB_TOKENS, **wildcards.CLIP_TOKENS}, "problems": wildcards.validate(q["template"]) if q.get("template") else []}
+
 @route("POST", "/api/job/(\\d+)/pause")
 def _pause(jid, q, body, h): HUB.pause(int(jid)); return {"ok": True}
 
@@ -415,6 +426,11 @@ def _set(q, body, h):
                 for n, p in (v or {}).items():
                     if p.get("layout") not in reports2.layouts() and p.get("layout") not in (v or {}) : raise ValueError("preset %s: unknown layout %s" % (n, p.get("layout")))
                     if set(p.get("kinds") or []) - {"card", "thumbs", "clips", "volume", "contact"}: raise ValueError("preset %s: unknown report kind" % n)
+            if k == "dest_template" and v:
+                bad = wildcards.validate(v)
+                if bad: raise ValueError("destination template: " + "; ".join(bad))
+            if k in ("reserve_gb",) and (not isinstance(v, (int, float)) or v < 0): raise ValueError("reserve_gb must be a number of GB, 0 or more")
+            if k == "reserve_gb_by_role" and (not isinstance(v, dict) or any(r not in ("A", "B", "D") or not isinstance(g, (int, float)) or g < 0 for r, g in v.items())): raise ValueError("reserve_gb_by_role is {\"A\": GB, \"B\": GB}")
             if k == "report_preset" and v not in reports2.presets() and v not in (body.get("report_presets") or {}): raise ValueError("unknown preset %s" % v)
             db.set_setting(k, v); audit.log("setting", key=k, value=v)
     return {"ok": True}

@@ -34,8 +34,13 @@ DEFAULTS = {
     "ro_remount": True,              # remount cards read-only on detection
     "write_streams_per_drive": 2,
     "free_margin": 0.05,
+    "reserve_gb": float(os.environ.get("DIT_RESERVE_GB", "1.0")),               # a copy must leave at least this much free on each destination ("Free After Copy"); reserve_gb_by_role overrides per copy
+    "allow_partial": True,           # a card where some files were offloaded before may continue with only the new ones (False: the job is blocked and says so)
+    "reserve_gb_by_role": {},        # {"A": 2.0, "B": 0.5}: per-copy override of reserve_gb
+    "dest_template": "",             # destination path wildcards, e.g. {project}/{day}_{date}/{camera}/{bin}; empty = the original layout (dit/wildcards.py)
     "exif_extra": True,              # read exposure / camera fields (ASA, F-stop, shutter angle, white balance, look ...) with exiftool when it is installed
     "export_folder": "",             # the folder the last user-run export used (remembered)
+    "allow_duplicates": True,        # False: files already offloaded (same card, name, size, time) in an earlier verified job are not copied again
     "day_margin": 0.10,
     "min_free_block_gb": 5,
     "warn_free_gb": 15,

@@ -31,7 +31,7 @@ async function deletedList() {
 }
 
 /* ---------- action cards ---------- */
-function cls(c) { return c.safe ? 'safe' : (c.state === 'one_copy' || c.state === 'attention' || c.state === 'failed' || c.state === 'blocked') ? 'badc' : (c.state === 'paused' || c.state === 'waiting' || c.identity === 'unresolved') ? 'warnc' : ''; }
+function cls(c) { return c.safe ? 'safe' : (c.state === 'one_copy' || c.state === 'attention' || c.state === 'mhl_error' || c.state === 'failed' || c.state === 'blocked') ? 'badc' : (c.state === 'paused' || c.state === 'waiting' || c.identity === 'unresolved') ? 'warnc' : ''; }
 function copiesHtml(c) {
   return '<div class="copies">' + (c.copies || []).map((d) => {
     const ok = d.state === 'complete', bad = d.state === 'failed' || d.state === 'missing';
@@ -54,7 +54,7 @@ function cardCard(c) {
   const st = c.safe ? 'ok' : (c.unsafe || c.state === 'failed' || c.state === 'blocked') ? 'bad' : 'warn';
   let notes = '';
   if (c.state === 'one_copy') notes += `<div class="note bad"><b>ONE COPY ONLY. Not safe to eject or reformat yet.</b> ${esc(c.reason || '')} It completes by itself when the missing drive is plugged in.</div>`;
-  if (c.state === 'attention') notes += `<div class="note bad">${esc(c.reason || '')}</div>`;
+  if (c.state === 'attention' || c.state === 'mhl_error') notes += `<div class="note bad">${esc(c.reason || '')}</div>`;
   if (c.state === 'waiting') notes += `<div class="note">${esc(c.reason || 'Waiting for a backup drive')}. It starts by itself when one is plugged in.</div>`;
   if (c.state === 'paused' || c.state === 'blocked') notes += `<div class="note">${esc(c.reason || '')}</div>`;
   if (c.identity === 'unresolved') notes += `<div class="note"><b>Copied, identity needs you.</b> ${esc(c.identity_reason || '')} Filed under _UNRESOLVED on both drives until you choose.</div>`;
@@ -62,10 +62,10 @@ function cardCard(c) {
   const btn = [];
   if (!S.ro) {
     if (c.state === 'running') btn.push(`<button class="btn" data-a="pause" data-id="${c.job_id}">Pause</button>`);
-    if (['paused', 'blocked', 'failed', 'one_copy', 'attention', 'waiting'].includes(c.state)) btn.push(`<button class="btn" data-a="retry" data-id="${c.job_id}">Retry</button>`);
+    if (['paused', 'blocked', 'failed', 'one_copy', 'attention', 'mhl_error', 'waiting'].includes(c.state)) btn.push(`<button class="btn" data-a="retry" data-id="${c.job_id}">Retry</button>`);
     if (c.can_resolve) btn.push(`<button class="btn pri" data-a="resolve" data-id="${c.job_id}">Choose camera</button>`);
   }
-  if (c.job_id) btn.push(`<button class="btn" data-a="jobreport" data-id="${c.job_id}">View report</button>`);
+  if (c.job_id) btn.push(`<button class="btn" data-a="jobreport" data-id="${c.job_id}">View report</button><button class="btn" data-a="joblog" data-id="${c.job_id}">Log</button>`);
   return `<article class="dc ${cls(c)}" data-key="${esc(c.key)}"><h3><button class="grip" data-grip aria-label="Drag to reorder; Up and Down keys also move it"><i></i><i></i><i></i></button>${title}<span class="chip">card</span></h3>
   <div class="where">${esc(who)}${who ? ' · ' : ''}${esc(c.name)}${c.family ? ' · ' + esc(c.family) : ''}</div>
   <div class="state ${st}">${c.safe ? 'Verified: safe to eject' : esc(c.label || '')}</div>${progHtml(c)}${c.copies && c.copies.length ? copiesHtml(c) : ''}${notes}${evidence(c)}
@@ -263,6 +263,7 @@ document.addEventListener('click', async (e) => {
     case 'prepare': return act('/drive/prepare', { mount: b.dataset.mount }, 'Drive prepared');
     case 'markcard': return act('/volume/mark-card', { mount: b.dataset.mount }, 'Treating it as a card');
     case 'dismiss': return act(`/alert/${id}/dismiss`);
+    case 'joblog': window.open('/api/job/' + id + '/log', '_blank', 'noopener'); return;
     case 'jobreport': { const j = await api('/reports'); const r = j.reports.filter((x) => x.ref === 'job' + id && x.fmt === 'html').sort((p, q) => q.rev - p.rev)[0]; if (r) window.open('/api/report/' + r.id, '_blank', 'noopener'); else toast('No report yet'); return; }
     case 'activate': await act('/project/active', { id: +id }, 'Active'); return show('setup');
     case 'newproject': { const r = await act('/project', { name: v('#np'), client: v('#npc'), daily_gb: +v('#npg') }, 'Project created'); if (r) show('setup'); return; }

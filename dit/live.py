@@ -337,7 +337,7 @@ def verdict(job):
     s = job["state"]
     if s == "done":
         return {"kind": "safe", "text": "Safe to eject: 2 verified copies"}
-    if s in ("one_copy", "attention", "failed", "blocked"):
+    if s in ("one_copy", "attention", "mhl_error", "failed", "blocked"):
         return {"kind": "attention", "text": (job.get("reason") or s)}
     return None
 

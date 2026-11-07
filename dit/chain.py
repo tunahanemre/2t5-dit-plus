@@ -10,11 +10,11 @@ Only an inactive project or no connected assigned drive holds a job back; it the
 """
 from __future__ import annotations
 import json, logging, os, re, subprocess, threading, time
-from . import config, db, guard, volumes, engine, ident, notify, audit, mhl, clipmeta, meta, gear, live, role as rolemod
+from . import config, db, guard, volumes, engine, ident, notify, audit, mhl, clipmeta, meta, gear, live, wildcards, role as rolemod
 
 log = logging.getLogger("dit.chain")
 TERMINAL = ("done",)
-OPEN_STATES = ("queued", "waiting", "running", "paused", "blocked", "one_copy", "attention", "failed")
+OPEN_STATES = ("queued", "waiting", "running", "paused", "blocked", "one_copy", "attention", "mhl_error", "failed")
 PROJECT_RE = re.compile(r"^\d{4}-\d{2}-[A-Z0-9]{2,10}(-[A-Z0-9]+)*$")
 
 
@@ -307,7 +307,7 @@ class Hub:
         return None, None
 
     def find_job_for(self, v):
-        for j in db.q("SELECT * FROM job WHERE state IN ('paused','waiting','blocked','one_copy','attention','queued') ORDER BY id DESC"):
+        for j in db.q("SELECT * FROM job WHERE state IN ('paused','waiting','blocked','one_copy','attention','mhl_error','queued') ORDER BY id DESC"):
             if j["source_uuid"] and v.get("volume_uuid"):
                 if j["source_uuid"] == v["volume_uuid"]:
                     return j                                        # the volume UUID is authoritative, whatever macOS calls the mount
@@ -396,11 +396,32 @@ class Hub:
             cam = db.one("SELECT label FROM camera WHERE id=?", (job["camera_id"],))
             base = "%s/D%02d_%s/%s_%s" % (proj["name"], day["n"], day["date"], slug(cam["label"]), slug(job.get("operator") or "NoOperator"))
             roll = job["roll"] or "ROLL"
+            tpl = db.get_setting("dest_template", None)             # destination path wildcards (dit/wildcards.py); empty = the layout above
+            if tpl and not wildcards.validate(tpl):
+                path, missing = wildcards.resolve(tpl, {"project": proj["name"], "day": day["n"], "date": day["date"], "camera": slug(cam["label"]), "operator": slug(job.get("operator") or "NoOperator"),
+                                                        "roll": roll, "card": job.get("card_label"), "volume": job.get("source_name"), "source_folder": job.get("source_name")}, self._prescan_metas(job, tpl))
+                if missing:
+                    db.event("template_missing", "destination template: " + "; ".join(missing), job["id"])
+                if path:
+                    return path
         else:
             g = json.loads(job["guess_json"] or "{}")
             base = "%s/_UNRESOLVED/%s" % (proj["name"], g.get("unresolved_stamp") or "card")
             roll = "CARD"
         return base + "/" + roll
+
+    def _prescan_metas(self, job, tpl):
+        """Clip metadata for clip-level tokens, read from the card BEFORE the copy only when the template uses such a token (a few file headers, never the whole card)."""
+        if not any(t in wildcards.CLIP_TOKENS for t in wildcards.TOKEN.findall(tpl)) or not job.get("source_path") or not os.path.isdir(job["source_path"]):
+            return []
+        out = []
+        try:
+            for rel, _size, _mt in engine.list_source(job["source_path"], [])[:12]:
+                if meta.is_media(rel):
+                    out.append({"technical": meta.probe(os.path.join(job["source_path"], rel))})
+        except Exception:
+            log.exception("prescan")
+        return out
 
     def dest_prefix(self, v):
         """STUDIO-SYS-02/03/04 are written only under ONE dedicated folder (setting system_volume_folder), never at the volume root (mount guard first)."""
@@ -615,7 +636,7 @@ class Hub:
             if not d_only:
                 notify.resolve("nodrive:%s" % job_id)
             src = job["source_path"] if job["source_path"] and os.path.isdir(job["source_path"]) and not d_only else None       # a Drive-copy-only run never reads the card
-            settings = {k: db.get_setting(k) for k in ("source_verify", "free_margin", "stall_secs", "settle_secs")}
+            settings = {k: db.get_setting(k) for k in ("source_verify", "free_margin", "stall_secs", "settle_secs", "reserve_gb", "reserve_gb_by_role", "allow_partial", "allow_duplicates")}
             rl = db.get_setting("read_limits", {}) or {}
             settings["src_read_limit"] = float(rl.get((prog.tele.disks.get("src") or {}).get("name")) or rl.get("src") or 0) or None
             eng = engine.Offload(job_id, src, dests, job["algo"], prog, stop, self.hooks, settings)
@@ -682,22 +703,41 @@ class Hub:
         self._settle(job_id, db.one("SELECT * FROM job WHERE id=?", (job_id,)), eng, notes, src_ok)
 
     def _seal(self, job_id, role, d, eng):
-        """MHL + official completeness check for one finished destination."""
+        """MHL + official completeness check for one finished destination. The MHL must LIST what we verified: an empty hash list (or a generation that
+        misses verified files) is an error, never a quietly empty MHL (Silverstack wrote none when its stored destination matched a volume it had never hashed)."""
         root = os.path.join(d["root"], d["rel_dir"])
         known = {os.path.join(root, r["rel"]): r["hash"] for r in db.q("SELECT rel,hash FROM job_file_dest WHERE job_id=? AND role=? AND state='verified'", (job_id, role))}
         job = db.one("SELECT * FROM job WHERE id=?", (job_id,))
         mhl_path, ok, note = None, None, None
         try:
+            if not known:
+                raise RuntimeError("the hash list for this copy is empty: no verified file to put in an MHL")
             mhl_path = mhl.write_generation(root, known, job["algo"], comment="2T5 DIT job %d card %s" % (job_id, job.get("card_label") or job["source_name"]))
+            listed = mhl.entries(mhl_path) if mhl_path else set()
+            lost = sorted(os.path.relpath(p, root) for p in known if os.path.relpath(p, root) not in listed)
+            if not listed or lost:
+                raise RuntimeError("the MHL lists %d file(s) but %d verified file(s) are missing from it (%s)" % (len(listed), len(lost), ", ".join(lost[:3]) or "empty"))
             total_gb = job["total_bytes"] / 1e9
             if db.get_setting("mhl_official_check", True) and total_gb <= float(db.get_setting("mhl_check_max_gb", 20)):
                 ok, note = mhl.official_check(root)
-            audit.log("mhl_written", job=job_id, role=role, path=mhl_path, official_check=ok)
+            audit.log("mhl_written", job=job_id, role=role, path=mhl_path, official_check=ok, listed=len(listed))
         except BaseException as e:
             note = "MHL failed: %s" % e
             ok = False
+            db.event("mhl_error", "Copy %s: %s" % (role, note), job_id)
             notify.alert("mhl_failed", "ASC MHL could not be written for Copy %s: %s" % (role, e), card_key=self.job_view_key(job_id), level="bad", dedupe="mhl:%s:%s" % (job_id, role), job_id=job_id)
-        db.run("UPDATE job_dest SET mhl_ok=?, mhl_path=? WHERE job_id=? AND role=?", (None if ok is None else int(ok), mhl_path, job_id, role))
+        db.run("UPDATE job_dest SET mhl_ok=?, mhl_path=?, reason=? WHERE job_id=? AND role=?", (None if ok is None else int(ok), mhl_path, None if ok is not False else note, job_id, role))
+
+    def retry_mhl(self, job_id):
+        """Retry only the ASC MHL of a job in the 'mhl_error' state: the copies are already verified, nothing is copied or read again except for the MHL itself."""
+        job = db.one("SELECT * FROM job WHERE id=?", (job_id,))
+        if not job or job["state"] != "mhl_error":
+            raise ValueError("job %s has no MHL error to retry" % job_id)
+        for d in db.q("SELECT * FROM job_dest WHERE job_id=? AND state='complete' AND role!='D'", (job_id,)):
+            if not d.get("mhl_path") or d.get("mhl_ok") != 1:
+                self._seal(job_id, d["role"], d, None)
+        audit.log("retry_mhl", job=job_id)
+        self._settle(job_id, db.one("SELECT * FROM job WHERE id=?", (job_id,)), None, {}, job["source_verified"])
 
     def _settle(self, job_id, job, eng, notes, src_ok="unset"):
         key = self.job_view_key(job_id)
@@ -739,7 +779,8 @@ class Hub:
         if len(comp) >= 2 and sv != 0 and not no_mhl:
             state, unsafe, reason = "done", 0, None
         elif len(comp) >= 2 and sv != 0:
-            state, unsafe, reason = "attention", 1, "both copies verified, but the ASC MHL for copy %s is missing or failed its official check. Not marked safe." % ",".join(no_mhl)
+            why = "; ".join((db.one("SELECT reason FROM job_dest WHERE job_id=? AND role=?", (job_id, r_)) or {}).get("reason") or "" for r_ in no_mhl).strip("; ")
+            state, unsafe, reason = "mhl_error", 1, "MHL error: both copies are verified byte for byte, but the ASC MHL for copy %s is missing or failed its check%s. Not marked safe. Retry the MHL." % (",".join(no_mhl), (" (" + why + ")") if why else "")
         elif len(comp) >= 2:
             state, unsafe, reason = "attention", 1, job_id and "two copies verified, but re-reading the card gave different bytes (flaky card or reader). Do NOT clear the card."
         elif len(comp) == 1:
@@ -842,7 +883,7 @@ class Hub:
         notify.resolve("unres:%s" % job_id)
         self.sync_layout(job_id)
         j = db.one("SELECT * FROM job WHERE id=?", (job_id,))
-        if j["state"] in ("done", "one_copy", "attention"):
+        if j["state"] in ("done", "one_copy", "attention", "mhl_error"):
             self._settle(job_id, j, None, {})
         return db.one("SELECT * FROM job WHERE id=?", (job_id,))
 
@@ -906,6 +947,10 @@ class Hub:
             r["stop"].set()
 
     def retry(self, job_id):
+        j = db.one("SELECT state FROM job WHERE id=?", (job_id,))
+        if j and j["state"] == "mhl_error":
+            threading.Thread(target=self._safe, args=(self.retry_mhl, job_id), daemon=True).start()
+            return
         db.run("UPDATE job_dest SET state='failed', reason='retry of skipped files' WHERE job_id=? AND state='complete' AND role!='D' AND EXISTS "
                "(SELECT 1 FROM job_file_dest x WHERE x.job_id=job_dest.job_id AND x.role=job_dest.role AND x.state='skipped')", (job_id,))
         db.run("UPDATE job_file_dest SET state='pending', error=NULL WHERE job_id=? AND state IN ('failed','mismatch','skipped')", (job_id,))

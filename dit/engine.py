@@ -240,6 +240,19 @@ class Offload:
             files = list_source(self.source, skipped)
             if skipped:
                 db.run("UPDATE job SET notes=? WHERE id=?", (json.dumps({"skipped_host_files": skipped[:200], "skipped_count": len(skipped)}), self.job_id))
+            if not have and files and not (self.settings.get("allow_duplicates", config.DEFAULTS["allow_duplicates"]) and self.settings.get("allow_partial", config.DEFAULTS["allow_partial"])):
+                known = self._known_files()
+                dup = [(rel, size, mt) for rel, size, mt in files if (rel, size, mt) in known]
+                if dup:
+                    other = sorted({known[(r, s_, m_)] for r, s_, m_ in dup})
+                    if len(dup) == len(files):
+                        if not self.settings.get("allow_duplicates", config.DEFAULTS["allow_duplicates"]):
+                            raise Blocked("duplicate card: all %d files were already offloaded and verified in job %s. Switch on 'Allow ingest of duplicates' to copy them again." % (len(files), ", ".join(map(str, other))))
+                    elif not self.settings.get("allow_duplicates", config.DEFAULTS["allow_duplicates"]):
+                        if not self.settings.get("allow_partial", config.DEFAULTS["allow_partial"]):
+                            raise Blocked("%d of %d files were already offloaded and verified in job %s. Switch on 'Allow partial offload' to copy only the new ones, or 'Allow ingest of duplicates' to copy everything." % (len(dup), len(files), ", ".join(map(str, other))))
+                        files = [f for f in files if f not in dup]                 # partial: only what is new
+                        db.event("partial_offload", "%d file(s) already offloaded in job %s were not copied again" % (len(dup), ", ".join(map(str, other))), self.job_id)
             new = [(self.job_id, rel, size, mt) for rel, size, mt in files if rel not in have]
             db.many("INSERT OR IGNORE INTO job_file(job_id,rel,size,mtime_ns) VALUES(?,?,?,?)", new)
         rows = db.q("SELECT rel,size FROM job_file WHERE job_id=?", (self.job_id,))
@@ -258,14 +271,43 @@ class Offload:
         return db.one("SELECT COALESCE(SUM(f.size),0) s FROM job_file f JOIN job_file_dest d ON d.job_id=f.job_id AND d.rel=f.rel "
                       "WHERE f.job_id=? AND d.role=? AND d.state IN ('pending','copying','failed','mismatch')", (self.job_id, role))["s"]
 
-    def _space_check(self):
+    def reserve_bytes(self, role):
+        by = self.settings.get("reserve_gb_by_role") or {}
+        gb = by.get(role, self.settings.get("reserve_gb", config.DEFAULTS["reserve_gb"]))
+        return float(gb or 0) * 1e9
+
+    def space_table(self):
+        """One row per destination: free now, still to write, free AFTER the copy, the reserve and whether the copy may go ahead."""
         margin = 1 + float(self.settings.get("free_margin", config.DEFAULTS["free_margin"]))
+        rows = []
         for role in self.live_roles():
             need, free = self._need_bytes(role), guard.free_bytes(self.dests[role]["root"])
-            if need * margin > free:
-                self._kill_role(role, "not enough free space: needs %.1f GB, has %.1f GB" % (need * margin / 1e9, free / 1e9))
+            after = free - need * margin
+            rows.append({"role": role, "free": free, "need": need, "after": after, "reserve": self.reserve_bytes(role), "ok": after >= self.reserve_bytes(role) and need * margin <= free})
+        return rows
+
+    def _space_check(self):
+        for r in self.space_table():
+            if not r["ok"]:
+                if r["need"] * (1 + float(self.settings.get("free_margin", config.DEFAULTS["free_margin"]))) > r["free"]:
+                    self._kill_role(r["role"], "not enough free space: needs %.1f GB, has %.1f GB" % (r["need"] * (1 + float(self.settings.get("free_margin", config.DEFAULTS["free_margin"]))) / 1e9, r["free"] / 1e9))
+                else:
+                    self._kill_role(r["role"], "Free After Copy is %.2f GB, below the %.2f GB reserve for this copy: needs %.1f GB, has %.1f GB" % (max(r["after"], 0) / 1e9, r["reserve"] / 1e9, r["need"] / 1e9, r["free"] / 1e9))
         if not self.live_roles():
             raise Blocked("; ".join("Copy %s %s" % kv for kv in self.dead.items()))
+
+    def _known_files(self):
+        """{rel: earlier job id} for files of this card already verified in an earlier job of the same project (same volume, same name, size and modified time)."""
+        j = db.one("SELECT project_id, source_uuid, source_name FROM job WHERE id=?", (self.job_id,))
+        if not j:
+            return {}
+        same = "j.source_uuid=?" if j.get("source_uuid") else "j.source_name=?"
+        key = j.get("source_uuid") or j.get("source_name")
+        out = {}
+        for r in db.q("SELECT f.rel, f.size, f.mtime_ns, f.job_id jid FROM job_file f JOIN job j ON j.id=f.job_id WHERE j.project_id=? AND j.id!=? AND %s AND j.state IN ('done','one_copy') "
+                      "AND EXISTS (SELECT 1 FROM job_file_dest d WHERE d.job_id=f.job_id AND d.rel=f.rel AND d.state='verified') ORDER BY f.job_id" % same, (j["project_id"], self.job_id, key)):
+            out[(r["rel"], r["size"], r["mtime_ns"])] = r["jid"]
+        return out
 
     def _src_for(self, rel):
         if not self.prefer_copy and self.source and os.path.isdir(self.source):

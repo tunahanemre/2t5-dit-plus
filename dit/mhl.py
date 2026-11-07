@@ -42,6 +42,16 @@ def write_generation(root, known, algo="xxh64", comment=None, location=None):
     return os.path.join(d, mhl[-1]) if mhl else None
 
 
+def entries(mhl_path):
+    """Relative paths listed in an ASC MHL file (every <path> element). Used to prove a generation is not empty and lists what we verified."""
+    import xml.etree.ElementTree as ET
+    out = set()
+    for el in ET.parse(mhl_path).iter():
+        if el.tag.split("}")[-1] == "path" and (el.text or "").strip():
+            out.add(el.text.strip())
+    return out
+
+
 def official_check(root):
     """Independent completeness check with the official CLI (`ascmhl diff`: nothing added or missing against the
     history). Returns (ok, text). Never writes to `root`. Hash re-verification is `ascmhl create` (tests only)."""

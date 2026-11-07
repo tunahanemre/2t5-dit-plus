@@ -1,4 +1,6 @@
-import os, sys, tempfile, shutil, time, json, threading, pytest
+import os
+os.environ.setdefault('DIT_RESERVE_GB', '0')     # tiny test drives: the 1 GB reserve default has its own tests (test_r4_guard); server subprocesses inherit this
+import sys, tempfile, shutil, time, json, threading, pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import Imgs, FakeTelegram, SANDBOX
@@ -45,6 +47,7 @@ def w():
     db._local = threading.local()
     db.init(os.path.join(config.DATA, "dit.db"))
     db.set_setting('warn_free_gb', 0)
+    db.set_setting('reserve_gb', 0)          # the test drives are tiny images; the 1 GB reserve has its own tests
     from dit import repl
     repl.prepare_for_role("primary", 1)          # the whole suite runs WITH the change-log triggers on the primary's write path
     w.hub = chain.Hub(volumes_dir=w.imgs.vols)
