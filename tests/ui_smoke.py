@@ -7,6 +7,7 @@ PORT = 2569
 root = tempfile.mkdtemp(prefix="ui-", dir=SANDBOX)
 imgs = Imgs(os.path.join(root, "img"))
 env = dict(os.environ, DIT_STATE_DIR=os.path.join(root, "state"), DIT_ROLE="primary", DIT_BIND_TAILNET="0", DIT_DATA=os.path.join(root, "data"), DIT_VOLUMES=imgs.vols, DIT_PORT=str(PORT), DIT_TELEGRAM_ENV=os.path.join(root, "none.env"))
+env["DIT_RESERVE_GB"] = "0"          # tiny test images: the 1 GB free-space reserve (round 4) would stop every copy
 srv = subprocess.Popen([os.environ.get("DIT_VENV_PY", sys.executable), os.path.join(os.path.dirname(__file__), "..", "server.py")], env=env, stdout=open(os.path.join(root, "srv.log"), "w"), stderr=subprocess.STDOUT)
 def call(method, path, body=None):
     r = urllib.request.Request("http://127.0.0.1:%d/api%s" % (PORT, path), method=method, data=json.dumps(body).encode() if body is not None else None, headers={"Content-Type": "application/json"})

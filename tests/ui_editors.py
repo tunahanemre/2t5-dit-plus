@@ -5,11 +5,19 @@ import json, os, signal, subprocess, sys, tempfile, time, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import SANDBOX, wait_for
 PORT = 2572
+
+
+def reopen(pg):
+    """Report setup is folded (round 6) and folds again when the page repaints after a save: open it when it is shut."""
+    if not pg.is_visible("#ly-save"):
+        pg.click(".rsetup summary"); pg.wait_for_selector("#ly-save", timeout=10000)
+
 os.makedirs(SANDBOX, exist_ok=True)
 root = tempfile.mkdtemp(prefix="uie-", dir=SANDBOX)
 vols = tempfile.mkdtemp(prefix="uievols-")
 env = dict(os.environ, DIT_STATE_DIR=os.path.join(root, "state"), DIT_ROLE="node", DIT_SLOT="0", DIT_NODE_RECOVERING="0", DIT_BIND_TAILNET="0", DIT_DATA=os.path.join(root, "data"),
            DIT_VOLUMES=vols, DIT_PORT=str(PORT), DIT_TELEGRAM_ENV=os.path.join(root, "none.env"), DIT_REPL_TOKEN="t" * 40, DIT_PEER="http://127.0.0.1:9", HOME=root)
+env["DIT_RESERVE_GB"] = "0"
 srv = subprocess.Popen([os.environ.get("DIT_VENV_PY", sys.executable), os.path.join(os.path.dirname(__file__), "..", "server.py")], env=env, stdout=open(os.path.join(root, "srv.log"), "w"), stderr=subprocess.STDOUT)
 
 
@@ -49,26 +57,26 @@ try:
         out["bad_value_message"] = pg.inner_text("#exp-msg")
         pg.screenshot(path=os.path.join(root, "expected.png"))
         # report setup
-        pg.wait_for_selector("#rh-save", timeout=10000)                                    # report setup is on the same Setup page now
+        pg.click('.tab[data-v="reports"]'); pg.wait_for_selector(".rsetup summary", timeout=10000); pg.click(".rsetup summary"); pg.wait_for_selector("#rh-save", timeout=10000)      # report setup sits under the Reports tab
         pg.fill("#rh-production", "UI Editors Film"); pg.fill("#rh-director", "Ayse"); pg.fill("#rh-logos", "/nonexistent/logo.png")
         pg.click("#rh-save"); time.sleep(1.2)
         out["header_saved"] = call("GET", "/report/furniture")["custom"]["header"].get("production") == "UI Editors Film"
-        pg.wait_for_selector("#ly-save"); pg.fill("#ly-name", "Mini")
+        reopen(pg); pg.wait_for_selector("#ly-save"); pg.fill("#ly-name", "Mini")
         pg.check('[data-col="Clip"]'); pg.check('[data-col="fps"]'); pg.check('[data-col="Codec"]')
         pg.click('[data-mv="2:-1"]')                               # Codec before fps
         pg.click("#ly-save"); time.sleep(1.2)
         out["layout_saved"] = call("GET", "/report/furniture")["custom"]["layouts"].get("Mini") == ["Clip", "Codec", "fps"]
-        pg.fill("#pr-name", "Mini preset"); pg.select_option("#pr-layout", "Mini"); pg.select_option("#pr-thumb", "p105090"); pg.uncheck('[data-kind="thumbs"]'); pg.check('[data-kind="clips"]'); pg.check('[data-fmt="csv"]')
+        reopen(pg); pg.fill("#pr-name", "Mini preset"); pg.select_option("#pr-layout", "Mini"); pg.select_option("#pr-thumb", "p105090"); pg.uncheck('[data-kind="thumbs"]'); pg.check('[data-kind="clips"]'); pg.check('[data-fmt="csv"]')
         pg.click("#pr-save"); time.sleep(1.2)
         pr = call("GET", "/report/furniture")["custom"]["presets"].get("Mini preset") or {}
         out["preset_saved"] = pr.get("layout") == "Mini" and pr.get("kinds") == ["clips"] and pr.get("thumb_mode") == "p105090" and "csv" in pr.get("formats", [])
-        pg.select_option("#pr-auto", "Mini preset"); pg.click("#pr-auto-save"); time.sleep(1.2)
+        reopen(pg); pg.select_option("#pr-auto", "Mini preset"); pg.click("#pr-auto-save"); time.sleep(1.2)
         out["auto_set"] = call("GET", "/report/furniture")["auto"] == "Mini preset"
         pg.screenshot(path=os.path.join(root, "reports-setup.png"))
-        pg.click('[data-lay-rm="Mini"]'); time.sleep(1.0)
+        reopen(pg); pg.click('[data-lay-rm="Mini"]'); time.sleep(1.0)
         out["layout_removed_but_preset_kept"] = "Mini" not in call("GET", "/report/furniture")["custom"]["layouts"]
         m = b.new_context(viewport={"width": 390, "height": 800}); mp_ = m.new_page(); mp_.goto("http://127.0.0.1:%d/" % PORT); mp_.wait_for_selector(".tab", timeout=15000)
-        mp_.click('.tab[data-v="more"]'); mp_.click('.mitem[data-go="setup"]'); mp_.wait_for_selector("#rh-save", timeout=10000); time.sleep(0.8)
+        mp_.click('.tab[data-v="reports"]'); mp_.wait_for_selector(".rsetup summary", timeout=10000); mp_.click(".rsetup summary"); mp_.wait_for_selector("#rh-save", timeout=10000); time.sleep(0.8)
         out["phone_hscroll"] = mp_.evaluate("document.documentElement.scrollWidth > document.documentElement.clientWidth")
         out["console_errors"], out["dialogs"] = [e for e in errs if "400 (Bad Request)" not in e], dialogs   # the one 400 is the deliberate bad value
         b.close()

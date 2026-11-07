@@ -10,6 +10,7 @@ root = tempfile.mkdtemp(prefix="uis-", dir=SANDBOX)
 vols = tempfile.mkdtemp(prefix="uivols-")
 env = dict(os.environ, DIT_STATE_DIR=os.path.join(root, "state"), DIT_ROLE="node", DIT_SLOT="0", DIT_NODE_RECOVERING="0", DIT_BIND_TAILNET="0", DIT_DATA=os.path.join(root, "data"),
            DIT_VOLUMES=vols, DIT_PORT=str(PORT), DIT_TELEGRAM_ENV=os.path.join(root, "none.env"), DIT_REPL_TOKEN="t" * 40, DIT_PEER="http://127.0.0.1:9", HOME=root)
+env["DIT_RESERVE_GB"] = "0"
 srv = subprocess.Popen([os.environ.get("DIT_VENV_PY", sys.executable), os.path.join(os.path.dirname(__file__), "..", "server.py")], env=env, stdout=open(os.path.join(root, "srv.log"), "w"), stderr=subprocess.STDOUT)
 
 
@@ -34,7 +35,7 @@ try:
         # three link states, stubbed at the API so each wording/colour is checked
         state = {"v": {"mode": "node", "role": "node", "tone": "ok", "state": "synced", "text": "Synced with MacBook (3 s ago)", "home": {"last_at": time.time()}}}
         pg.route("**/api/node/link", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(state["v"])))
-        pg.goto("http://127.0.0.1:%d/" % PORT); pg.wait_for_selector("#lrole", timeout=15000)
+        pg.goto("http://127.0.0.1:%d/" % PORT); pg.wait_for_selector("#lrole", state="attached", timeout=15000)
         seen = {}
         for tone, label, txt in (("ok", "SYNCED", "Synced with MacBook"), ("warn", "CATCHING UP", "Catching up with MacBook: 40 changes left"), ("bad", "NOT SYNCING", "Not syncing: the other Mac is not reachable")):
             state["v"] = {"mode": "node", "role": "node", "tone": tone, "state": "x", "text": txt, "home": {"last_at": time.time()}}
@@ -65,13 +66,13 @@ try:
         pg.click("#undo-go"); time.sleep(1.2)
         out["report_back"] = bool(pg.query_selector('button[data-a="delreport"]'))
         pg.screenshot(path=os.path.join(root, "reports.png"))
-        m = b.new_context(viewport={"width": 390, "height": 800}); mp_ = m.new_page(); mp_.goto("http://127.0.0.1:%d/" % PORT); mp_.wait_for_selector("#lrole", timeout=15000); time.sleep(1)
+        m = b.new_context(viewport={"width": 390, "height": 800}); mp_ = m.new_page(); mp_.goto("http://127.0.0.1:%d/" % PORT); mp_.wait_for_selector("#lrole", state="attached", timeout=15000); time.sleep(1)
         out["phone_hscroll"] = mp_.evaluate("document.documentElement.scrollWidth > document.documentElement.clientWidth")
         out["console_errors"], out["dialogs"] = errs, dialogs
         b.close()
     ok = all(out.get(k) for k in ("project_hidden", "deleted_list", "project_back", "restored_from_list", "report_gone", "report_back"))
     ok = ok and not out["console_errors"] and not out["dialogs"] and not out["phone_hscroll"]
-    ok = ok and out["link_states"]["ok"][1].endswith("ok") and out["link_states"]["warn"][1].endswith("warn") and out["link_states"]["bad"][1].endswith("bad") and all(v[2] for v in out["link_states"].values())
+    ok = ok and "ok" in out["link_states"]["ok"][1].split() and "warn" in out["link_states"]["warn"][1].split() and "bad" in out["link_states"]["bad"][1].split() and all(v[2] for v in out["link_states"].values())      # round 6 classes: "cbar linkbar node ok", "... warn calm"
     out["ok"] = bool(ok)
 finally:
     srv.send_signal(signal.SIGTERM); time.sleep(1)
