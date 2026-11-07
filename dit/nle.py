@@ -486,19 +486,18 @@ def run(spec):
                                                                     **({"only": {int(k): set(v) for k, v in (_only(spec["scope"]) or {}).items()}} if spec["scope"].get("kind") == "clip" else {})})
         files.append(export._write(folder, "%s.ale" % stem, data))
         warns += w
-        tmp = os.path.join(config.path("exports"), ".aaf-%d.tmp" % os.getpid())
         try:
-            os.makedirs(os.path.dirname(tmp), exist_ok=True)
-            if aaf(days, tmp):
-                files.append(export._write(folder, "%s.aaf" % stem, open(tmp, "rb").read()))
-                warns.append("AAF: linked media written with pyaaf2 and read back; it has NOT been imported into Avid Media Composer here, so treat it as untested until it is")
-            else:
-                warns.append("AAF was not made: pyaaf2 is not installed")
-        except Exception as e:
-            warns.append("AAF could not be written: %s" % e)
-        finally:
-            if os.path.exists(tmp):
-                os.remove(tmp)
+            import aaf2  # noqa: F401
+        except ImportError:
+            warns.append("AAF was not made: pyaaf2 is not installed")
+        else:
+            target_p = export._write(folder, "%s.aaf" % stem, b"")          # a free name in the folder; pyaaf2 then fills it (the package never deletes anything)
+            try:
+                aaf(days, target_p)
+                files.append(target_p)
+                warns.append("AAF: linked media written with pyaaf2; it has NOT been imported into Avid Media Composer, so treat it as untested until it is")
+            except Exception as e:
+                warns.append("AAF could not be written (%s); the unfinished file %s was left, remove it by hand" % (e, os.path.basename(target_p)))
     audit.log("nle_export", target=target, scope=spec["scope"], files=files)
     return {"files": files, "warnings": warns, "folder": folder, "clips": sum(len(v) for v in days.values()), "days": list(days)}
 
