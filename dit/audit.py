@@ -31,18 +31,24 @@ def _tail_hash(p):
 
 
 def log(action, **kw):
+    """One line, chained to the line before it. The previous hash is read from the end of the FILE under an exclusive file lock on every write, so another process
+    (bin/dit-door issue, a second server) that appended meanwhile cannot leave this process chaining to a stale hash (found live 2026-11-07)."""
+    import fcntl
     p = _path()
     with _lock:
         config.makedirs(os.path.dirname(p))
-        if _last["path"] != p:
-            _last["h"], _last["path"] = _tail_hash(p), p
-        rec = {"t": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "a": action, **kw, "prev": _last["h"]}
-        body = json.dumps(rec, sort_keys=True, separators=(",", ":"))
-        rec["h"] = hashlib.sha256(body.encode()).hexdigest()
-        with open(p, "a") as f:
-            f.write(json.dumps(rec, sort_keys=True, separators=(",", ":")) + "\n")
-            f.flush()
-        _last["h"] = rec["h"]
+        with open(p, "a+") as f:
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+            try:
+                prev = _tail_hash(p)
+                rec = {"t": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "a": action, **kw, "prev": prev}
+                body = json.dumps(rec, sort_keys=True, separators=(",", ":"))
+                rec["h"] = hashlib.sha256(body.encode()).hexdigest()
+                f.write(json.dumps(rec, sort_keys=True, separators=(",", ":")) + "\n")
+                f.flush()
+                _last["h"], _last["path"] = rec["h"], p
+            finally:
+                fcntl.flock(f.fileno(), fcntl.LOCK_UN)
 
 
 def verify_chain():

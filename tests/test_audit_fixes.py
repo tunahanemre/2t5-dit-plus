@@ -301,3 +301,13 @@ def test_rotation_toggle_off_by_default_and_on_when_switched(w):
     assert group.auto_rotate_due(t0 + 31 * 86400 + 8 * 86400) is True and group.epoch() == e0 + 2     # editable interval
     db.set_setting("group_rotate", False)
     assert group.auto_rotate_due(t0 + 900 * 86400) is False and group.epoch() == e0 + 2               # off again: stops
+
+
+def test_audit_chain_survives_a_second_process_appending(w):
+    import subprocess, sys
+    from dit import audit, config
+    audit.log("first")
+    code = "import sys; sys.path.insert(0, %r); from dit import config, audit; config.DATA = %r; audit.log('from_cli')" % (os.path.dirname(os.path.dirname(os.path.abspath(__file__))), config.DATA)
+    subprocess.run([sys.executable, "-c", code], check=True)                         # what bin/dit-door issue does while the server runs
+    audit.log("after")
+    assert audit.verify_chain() == {"ok": True, "lines": 3}, audit.verify_chain()
