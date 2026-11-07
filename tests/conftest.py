@@ -48,6 +48,7 @@ def w():
     db.init(os.path.join(config.DATA, "dit.db"))
     db.set_setting('warn_free_gb', 0)
     db.set_setting('reserve_gb', 0)          # the test drives are tiny images; the 1 GB reserve has its own tests
+    db.set_setting('make_proxies', False)    # the player-proxy / dailies worker runs inside every Hub: the older tests offload fake media and must not queue encodes
     from dit import repl
     repl.prepare_for_role("primary", 1)          # the whole suite runs WITH the change-log triggers on the primary's write path
     w.hub = chain.Hub(volumes_dir=w.imgs.vols)
