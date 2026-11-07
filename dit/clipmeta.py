@@ -29,11 +29,11 @@ def build(job_id, read_root_dir, tele=None):
         p = os.path.join(read_root_dir, f["rel"])
         m = meta.probe(p)
         th = []
+        old = db.one("SELECT meta_json FROM clip WHERE job_id=? AND rel=?", (job_id, f["rel"]))
+        prev = json.loads(old["meta_json"]) if old and old["meta_json"] else {}
         if _thumb_bytes() < cap:
-            old = db.one("SELECT meta_json FROM clip WHERE job_id=? AND rel=?", (job_id, f["rel"]))
-            prev = json.loads(old["meta_json"]) if old and old["meta_json"] else {}
             th = thumbs_mod.make(p, tdir, "%s/%s" % (job_id, f["rel"]), m, mode, prev.get("mark_in"), prev.get("mark_out"), prev.get("poster_override"))
-            m["_prev"] = {k: prev.get(k) for k in ("mark_in", "mark_out", "poster_override", "user")}
+        m["_prev"] = {k: prev.get(k) for k in ("mark_in", "mark_out", "poster_override", "user", "slate_read")}      # typed fields and the slate reading survive a new probe (also over the thumbnail cap)
         if tele:
             tele.item("metadata")
             if th:

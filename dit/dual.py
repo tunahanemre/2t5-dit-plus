@@ -469,6 +469,30 @@ def _upsert(c, t, row, cols, exclude=()):
     c.execute(sql, [row[k] for k in cl])
 
 
+def _merge_clip_user(c, row):
+    """A clip record arrives from its author as a whole row. A slate field typed or edited on THIS Mac must not be lost to it, and a value read from a slate
+    (entry "src": "slate") never beats a value a person set, whatever the stamps say; otherwise per field the newer stamp wins (same rule as dit/slate.py)."""
+    cur = c.execute("SELECT meta_json FROM clip WHERE job_id=? AND rel=?", (row.get("job_id"), row.get("rel"))).fetchone()
+    if not cur or not cur[0] or not row.get("meta_json"):
+        return
+    try:
+        a, b = json.loads(cur[0]), json.loads(row["meta_json"])
+    except ValueError:
+        return
+    ua, ub = a.get("user") or {}, b.get("user") or {}
+    if not ua:
+        return
+    key = lambda e: (e.get("src") != "slate", e.get("ts") or "", e.get("by") or 0)
+    merged = dict(ub)
+    for k, e in ua.items():
+        o = merged.get(k)
+        if o is None or key(e) > key(o):
+            merged[k] = e
+    if merged != ub:
+        b["user"] = merged
+        row["meta_json"] = json.dumps(b)
+
+
 def _hist(c, t, row, cols):
     pk = SEP.join(str(row[k]) for k in PK[t])
     c.execute("INSERT INTO row_hist(tbl,pk,updated_at,wslot,row,at) VALUES(?,?,?,?,?,?)",
@@ -542,6 +566,8 @@ def apply_items(items, peer_slot, peer_now, recovering_rows=False):
                         _apply_stamps(c, "report", row, cur)
                     touched = True
                 else:
+                    if t == "clip":
+                        _merge_clip_user(c, row)
                     _upsert(c, t, row, lc)
                     if t == "clip":
                         touched = True
@@ -1066,6 +1092,13 @@ class NodeSync(threading.Thread):
         for c in db.q("SELECT job_id,rel,thumb FROM clip WHERE thumb IS NOT NULL"):
             if c["thumb"] and not os.path.isfile(c["thumb"]):
                 todo.append((os.path.relpath(c["thumb"], config.DATA), None))
+        for c in db.q("SELECT job_id, meta_json FROM clip WHERE meta_json LIKE '%\"slate_read\"%'"):          # the small frame a slate was read from travels with the record
+            try:
+                nm = (json.loads(c["meta_json"]).get("slate_read") or {}).get("thumb")
+            except ValueError:
+                continue
+            if nm and os.path.basename(nm) == nm and not os.path.isfile(config.path("thumbs", str(c["job_id"]), nm)):
+                todo.append((os.path.join("thumbs", str(c["job_id"]), nm), None))
         self._set(files_pending=len(todo))
         for rel, sha in todo:
             if self.stop.is_set():

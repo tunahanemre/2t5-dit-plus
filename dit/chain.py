@@ -10,7 +10,7 @@ Only an inactive project or no connected assigned drive holds a job back; it the
 """
 from __future__ import annotations
 import json, logging, os, re, subprocess, threading, time
-from . import config, db, guard, volumes, engine, ident, notify, audit, mhl, clipmeta, meta, gear, live, wildcards, role as rolemod
+from . import config, db, guard, volumes, engine, ident, notify, audit, mhl, clipmeta, meta, gear, live, wildcards, slatereader, role as rolemod
 
 log = logging.getLogger("dit.chain")
 TERMINAL = ("done",)
@@ -89,6 +89,7 @@ class Hub:
         if self.watcher:
             self.watcher.stop.set()
         notify.stop()
+        slatereader.stop()
 
     def sweep_done_jobs(self):
         """One read-only pass over finished jobs (audit N4): a job marked done / one_copy under the old C1/N1 bug may lack files on a copy. List them as ONE alert each
@@ -823,6 +824,10 @@ class Hub:
                     clipmeta.write_to_drive(job_id, d["role"], recs)
                 self._camera_agreement(job_id, recs)
                 db.run("UPDATE job SET meta_done=1, mhl_json=? WHERE id=?", (json.dumps([d["role"] for d in comp]), job_id))
+                try:                           # look for a clapperboard in the verified copy, in the background (own low-priority thread; waits while a copy runs)
+                    slatereader.schedule(job_id, os.path.join(first["root"], first["rel_dir"]))
+                except Exception:
+                    log.exception("slate reader")
         except Exception as e:
             log.exception("metadata")
             notify.alert("meta_failed", "Metadata could not be written: %s" % e, card_key=key, level="info", dedupe="meta:%s" % job_id, telegram=False)
@@ -987,6 +992,10 @@ class Hub:
                 for c in comp:
                     clipmeta.write_to_drive(job_id, c["role"], recs)
                 db.run("UPDATE job SET meta_done=1 WHERE id=?", (job_id,))
+                try:
+                    slatereader.schedule(job_id, os.path.join(comp[0]["root"], comp[0]["rel_dir"]))
+                except Exception:
+                    log.exception("slate reader")
                 try:
                     from . import reports
                     reports.build_job_reports(job_id); reports.build_day_reports(j["day_id"])

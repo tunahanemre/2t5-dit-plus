@@ -98,6 +98,15 @@ def project_detail(pid):
             "drives": db.q("SELECT a.role, d.* FROM drive_assign a JOIN drive d ON d.id=a.drive_id WHERE a.project_id=?", (pid,))}
 
 
+def _slate_brief(m):
+    """What the Clips row needs of a slate reading: where, how sure, the other values read, whether a frame is kept. None when no slate was read."""
+    s = m.get("slate_read")
+    if not s:
+        return None
+    return {"thumb": bool(s.get("thumb")), "region": s.get("region"), "t": s.get("t"), "upside_down": bool(s.get("upside_down")), "conf": s.get("conf"), "filled": s.get("filled") or [],
+            "fields": {k: v.get("v") for k, v in (s.get("fields") or {}).items()}, "text": s.get("text")}
+
+
 def library(q=None, limit=300):
     """One entry per TAKE (split and chaptered files grouped, see takes.py). A card offloaded twice is listed once (matched by card, never by
     file name); the same file name on two different cards stays two clips."""
@@ -130,7 +139,7 @@ def library(q=None, limit=300):
                         "day": m.get("shooting_day"), "codec": t.get("codec"), "res": ("%sx%s" % (t.get("width"), t.get("height"))) if t.get("width") else None, "fps": t.get("fps"), "fps_flag": t.get("fps_flag"),
                         "duration": sum(float(d) for d in durs) if len(durs) > 1 else t.get("duration"), "tc": t.get("timecode"), "checksum": (m.get("checksum") or {}).get("value"),
                         "size": sum(metas[(jid, x)].get("size") or 0 for x in allr), "thumb": bool(r["thumb"]), "copies": copies, "rels": allr,
-                        "user": (m.get("user") or {}), "card": r["card_label"] or r["source_name"], "project_id": r["project_id"],
+                        "user": (m.get("user") or {}), "slate": _slate_brief(m), "card": r["card_label"] or r["source_name"], "project_id": r["project_id"],
                         "note": "; ".join(x for x in (t.get("note"), tk["basis"] if len(allr) > 1 else None, tk["note"] or None) if x) or None})
             if len(out) >= limit:
                 return out

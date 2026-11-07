@@ -151,6 +151,8 @@ td .btn{min-height:32px}
 .clr .cl-id{min-width:0}.clr .cl-id b{overflow-wrap:anywhere;font-size:var(--t3)}.clr .cl-id .small{overflow-wrap:anywhere}
 .chips{display:flex;flex-wrap:wrap;gap:var(--s1);margin-top:var(--s1)}.chips .chip{height:22px;padding:0 8px;font-size:var(--t1)}
 .chip.val{color:var(--ink);background:var(--surface2)}
+.chip.val.fs{border-style:dashed}.chip.val.fs small{color:var(--muted);font-weight:500;font-size:var(--t1)}
+.cl-slate{display:flex;gap:var(--s3);align-items:flex-start;margin-top:var(--s3)}.cl-slate img{width:160px;border-radius:var(--r);background:var(--track);display:block}
 .cl-act{display:flex;gap:var(--s2);align-items:center;justify-self:end}
 .cl-ed{grid-column:2/-1;cursor:default;border-top:1px solid var(--line);padding-top:var(--s3);margin-top:var(--s1)}
 .cl-f{display:flex;flex-wrap:wrap;gap:var(--s2) var(--s3);align-items:flex-end}.cl-f input.s{width:84px}.cl-f .fl{flex:1 1 240px}.cl-f .fl input{width:100%}

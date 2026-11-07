@@ -48,6 +48,7 @@ def w():
     db.init(os.path.join(config.DATA, "dit.db"))
     db.set_setting('warn_free_gb', 0)
     db.set_setting('reserve_gb', 0)          # the test drives are tiny images; the 1 GB reserve has its own tests
+    db.set_setting('read_slates', False)     # the slate reader (ON by default in the app) has its own tests; the other e2e clips are testsrc patterns, not boards
     from dit import repl
     repl.prepare_for_role("primary", 1)          # the whole suite runs WITH the change-log triggers on the primary's write path
     w.hub = chain.Hub(volumes_dir=w.imgs.vols)

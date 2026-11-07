@@ -6,7 +6,7 @@ import json, logging, mimetypes, os, re, socket, subprocess, sys, threading, tim
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from dit import homecopy, config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, reports3, slate, export, joblog, wildcards, ale, csvout, clipmeta, door, group, VERSION
+from dit import homecopy, config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, reports3, slate, slatereader, export, joblog, wildcards, ale, csvout, clipmeta, door, group, VERSION
 
 PORT = int(os.environ.get("DIT_PORT", "2560"))
 UI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
@@ -270,6 +270,10 @@ def _library(q, body, h): return {"clips": api.library(q.get("q"))}
 @route("GET", "/api/thumb/(\\d+)/(.+)")
 def _thumb(jid, rel, q, body, h):
     c = db.one("SELECT thumb, meta_json FROM clip WHERE job_id=? AND rel=?", (int(jid), urllib.parse.unquote(rel)))
+    if c and q.get("kind") == "slate":                        # the frame the slate was read from (small thumbnail)
+        sp = slatereader.thumb_path(int(jid), ((json.loads(c["meta_json"] or "{}")).get("slate_read") or {}).get("thumb"))
+        if not sp: return 404, {"error": "no slate frame"}
+        return 200, open(sp, "rb").read(), "image/jpeg"
     path = c and c["thumb"]
     if c and q.get("kind"):                                   # first / poster / last / p10 / p50 / p90
         m = json.loads(c["meta_json"] or "{}")
@@ -466,6 +470,14 @@ def _clip_fields(q, body, h):
     """Edit slate / review fields of one clip: scene shot take episode flag label rating caption comment. The newest edit of a field wins."""
     return {"ok": True, "user": slate.set_fields(int(body["job_id"]), body["rel"], body["fields"])}
 
+@route("POST", "/api/job/(\\d+)/slates")
+def _job_slates(jid, q, body, h):
+    """Read the slates of a finished job again (background; fills only EMPTY scene / shot / take). Normally this runs by itself after every offload."""
+    try:
+        return {"ok": True, "queued": slatereader.rescan(int(jid), bool((body or {}).get("force", True)))}
+    except ValueError as e:
+        return 400, {"error": str(e)}
+
 @route("POST", "/api/clip/fields/bulk")
 def _clip_fields_bulk(q, body, h):
     """The same fields set on many clips at once. All clips are checked first; nothing is changed when one is unknown."""
@@ -516,6 +528,7 @@ def _set(q, body, h):
                 if bad: raise ValueError("destination template: " + "; ".join(bad))
             if k == "group_rotate_days" and (isinstance(v, bool) or not isinstance(v, int) or not 1 <= v <= 365): raise ValueError("group_rotate_days is a whole number of days, 1 to 365")
             if k == "group_rotate" and not isinstance(v, bool): raise ValueError("group_rotate is on or off")
+            if k == "read_slates" and not isinstance(v, bool): raise ValueError("read_slates is on or off")
             if k in ("reserve_gb",) and (not isinstance(v, (int, float)) or v < 0): raise ValueError("reserve_gb must be a number of GB, 0 or more")
             if k == "reserve_gb_by_role" and (not isinstance(v, dict) or any(r not in ("A", "B", "D") or not isinstance(g, (int, float)) or g < 0 for r, g in v.items())): raise ValueError("reserve_gb_by_role is {\"A\": GB, \"B\": GB}")
             if k == "report_preset" and v not in reports2.presets() and v not in (body.get("report_presets") or {}): raise ValueError("unknown preset %s" % v)

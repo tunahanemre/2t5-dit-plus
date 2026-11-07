@@ -75,6 +75,8 @@ CREATE TRIGGER IF NOT EXISTS disk_speed_no_update BEFORE UPDATE ON disk_speed BE
 CREATE TRIGGER IF NOT EXISTS disk_speed_no_delete BEFORE DELETE ON disk_speed BEGIN SELECT RAISE(ABORT,'disk_speed is append-only'); END;
 CREATE TABLE IF NOT EXISTS event(
   id INTEGER PRIMARY KEY, ts TEXT NOT NULL, kind TEXT NOT NULL, job_id INTEGER, text TEXT);
+CREATE TABLE IF NOT EXISTS slate_scan(
+  job_id INTEGER NOT NULL, rel TEXT NOT NULL, at TEXT NOT NULL, found INTEGER NOT NULL, ms INTEGER, filled TEXT, PRIMARY KEY(job_id,rel));
 """
 
 _local = threading.local()

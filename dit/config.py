@@ -60,6 +60,7 @@ DEFAULTS = {
     "thumb_mode": "fpl",                       # fpl = first / poster (middle) / last, p105090 = 10 / 50 / 90 %
     "group_rotate": False,                     # True: the keeper rotates the group keys every group_rotate_days (OFF = nothing rotates, keys never expire; revoke still works and rotates)
     "group_rotate_days": 30,
+    "read_slates": True,                       # after a clip is verified, look for a clapperboard in its first and last 10 s and fill EMPTY scene / shot / take from it (dit/slatereader.py)
     "write_limits": {},                        # {"drive name or role": MB/s}: a per-volume write/read-back ceiling (empty = none)
     "read_limits": {},                         # {"volume name or 'src' or role": MB/s}: a per-volume READ ceiling (the card during the copy, a destination during read-back)
     "stall_secs": 120,                         # careful reading: a source read that gives nothing for this long is given up (file skipped once, logged)
