@@ -16,9 +16,12 @@
   const local = () => { try { localStorage.setItem(KEY, JSON.stringify(ORD)); } catch (e) {} };
   function push() { if (!srv()) return; lastSent = JSON.stringify(ORD); pushed = true; api('/settings', { ui_order: ORD }).catch(() => {}); }
   function save() { local(); push(); }
+  let srvSeen = null;                                                /* the server value we last looked at: a stale /api/state (one just before our own save lands) must not undo a move */
   function pull() {                                                  /* another Mac changed the order: take it, unless this one is mid-drag */
     if (!srv() || document.body.classList.contains('sorting')) return false;
     const r = S.st.settings.ui_order || {}, rs = JSON.stringify(r);
+    if (rs === srvSeen) return false;
+    srvSeen = rs;
     if (rs === JSON.stringify(ORD)) return false;
     if (!Object.keys(r).length && Object.keys(ORD).length && !pushed) { push(); return false; }
     if (rs === lastSent) return false;
