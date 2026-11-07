@@ -35,6 +35,15 @@ async function deletedList() {
   return `<h2 class="sec">Deleted (can be restored)</h2><div class="panel">${d.projects.map((p) => `<div class="row"><span>Project ${esc(p.name)} · deleted ${esc(p.deleted_at)}</span>${S.ro ? '' : `<button class="btn" data-a="undoproject" data-id="${p.id}">Restore</button>`}</div>`).join('')}${d.reports.map((r) => `<div class="row"><span>Report ${esc(r.level)} ${esc(r.ref)} r${r.rev} (${esc(r.fmts)}) · deleted ${esc(r.deleted_at)}</span>${S.ro ? '' : `<button class="btn" data-a="undoreport" data-id="${r.id}">Restore</button>`}</div>`).join('')}</div>`;
 }
 
+/* camera colour: "Cam A" -> A. Carried as a small square swatch (.sw.cam-A), never as a one-sided stripe. */
+const camLetter = (s) => { const m = /cam(?:era)?\s*([A-Z])\b/i.exec(s || ''); return m ? m[1].toUpperCase() : ''; };
+/* the one calm "Detected" line (camera profile): blue information when the pattern is unknown, never an alarm. A field the server does not send renders nothing. */
+function detectedHtml(d) {
+  if (!d || !d.line) return '';
+  const txt = String(d.line).replace(/^Detected:?\s*/i, '');
+  return `<div class="detected ${d.unknown ? 'info' : ''}" title="${esc((d.evidence || []).join('; '))}"><span class="dt">${d.unknown ? 'Unknown camera pattern' : 'Detected'}</span><span>${esc(d.unknown ? 'The folders do not match any camera we know. Copied exactly as they are; nothing is wrong.' : txt)}</span></div>`;
+}
+
 /* ---------- action cards ---------- */
 function cls(c) { return c.safe ? 'safe' : (c.state === 'one_copy' || c.state === 'attention' || c.state === 'mhl_error' || c.state === 'failed' || c.state === 'blocked') ? 'badc' : (c.state === 'paused' || c.state === 'waiting' || c.identity === 'unresolved') ? 'warnc' : ''; }
 function copiesHtml(c) {
@@ -63,7 +72,7 @@ function cardCard(c) {
   else if (c.state === 'attention') notes += `<div class="note bad">${esc(c.reason || '')}</div>`;
   if (c.state === 'waiting') notes += `<div class="note">${esc(c.reason || 'Waiting for a backup drive')}. It starts by itself when one is plugged in.</div>`;
   if (c.state === 'paused' || c.state === 'blocked') notes += `<div class="note">${esc(c.reason || '')}</div>`;
-  if (c.detected && c.detected.line) notes += `<div class="note ${c.detected.unknown ? 'bad' : ''}" title="${esc((c.detected.evidence || []).join('; '))}">${esc(c.detected.line)}</div>`;
+  if (c.detected && c.detected.line) notes += detectedHtml(c.detected);
   if (c.identity === 'unresolved') notes += `<div class="note"><b>Copied, identity needs you.</b> ${esc(c.identity_reason || '')} Filed under _UNRESOLVED on both drives until you choose.</div>`;
   (c.alerts || []).filter((a) => !['one_copy', 'unresolved_identity', 'safe'].includes(a.kind)).forEach((a) => { notes += `<div class="note ${a.level === 'bad' ? 'bad' : ''}">${esc(a.text)}</div>`; });
   const btn = [];
@@ -73,7 +82,8 @@ function cardCard(c) {
     if (c.can_resolve) btn.push(`<button class="btn pri" data-a="resolve" data-id="${c.job_id}">Choose camera</button>`);
   }
   if (c.job_id) btn.push(`<button class="btn" data-a="jobreport" data-id="${c.job_id}">Report</button><button class="btn" data-a="joblog" data-id="${c.job_id}">Log</button>`);
-  return `<article class="dc ${cls(c)}" data-key="${esc(c.key)}"><h3><button class="grip" data-grip aria-label="Drag to reorder; Up and Down keys also move it"><i></i><i></i><i></i></button>${title}<span class="chip">card</span></h3>
+  const cl = camLetter(c.camera);
+  return `<article class="dc ${cls(c)}" data-key="${esc(c.key)}"><h3><button class="grip" data-grip aria-label="Drag to reorder; Up and Down keys also move it"><i></i><i></i><i></i></button>${cl ? `<i class="sw lg cam-${cl}" title="Camera ${cl}"></i>` : ''}${title}<span class="chip">card</span></h3>
   <div class="where">${esc(who)}${who ? ' · ' : ''}${esc(c.name)}${c.family ? ' · ' + esc(c.family) : ''}</div>
   <div class="state ${c.safe ? 'safe' : st}">${c.safe ? CHECK + 'Verified: safe to eject' : esc(c.label || '')}</div>${progHtml(c)}${c.copies && c.copies.length ? copiesHtml(c) : ''}${notes}${evidence(c)}
   <div class="foot"><span class="grow">${c.files != null ? c.files + ' files · ' + fb(c.bytes) : ''}</span>${btn.join('')}</div>${S.form && S.form.key === c.key ? resolveForm(c) : ''}</article>`;
@@ -258,7 +268,7 @@ function setDown(d) { if (S.down === d) return; S.down = d; document.body.classL
 setInterval(() => { if (S.down) renderConn(); }, 1000);
 function openStatus(o) { const p = $('#stp'), b = $('#stat'); p.hidden = !o; b.setAttribute('aria-expanded', String(!!o)); }
 function closeStatus() { openStatus(false); }
-function setTheme(t) { const r = document.documentElement; if (t) r.dataset.theme = t; const dark = r.dataset.theme === 'dark' || (!r.dataset.theme && matchMedia('(prefers-color-scheme:dark)').matches); $('#theme').setAttribute('aria-pressed', String(dark)); $('#theme').setAttribute('aria-label', dark ? 'Dark mode on. Switch to light' : 'Light mode on. Switch to dark'); if (t) { try { localStorage.setItem('dit-theme', t); } catch (x) {} } }
+/* theme: Dark / Light / System is theme.js (the header menu, loaded in <head> so the theme is set before first paint) */
 
 /* ---------- polling ---------- */
 async function poll() {
@@ -311,7 +321,7 @@ document.addEventListener('change', async (e) => { const k = e.target.dataset &&
 document.addEventListener('click', async (e) => {
   const b = e.target.closest('button'); if (!b) return; const a = b.dataset.a, id = b.dataset.id;
   if (b.id === 'proj') return show('setup');
-  if (b.id === 'theme') { const r = document.documentElement; const d = r.dataset.theme === 'dark' || (!r.dataset.theme && matchMedia('(prefers-color-scheme:dark)').matches); return setTheme(d ? 'light' : 'dark'); }
+  if (b.id === 'theme' || b.dataset.themeSet) return;
   if (b.id === 'stat' || b.id === 'cbmore') { return openStatus($('#stp').hidden); }
   if (b.classList.contains('tab')) return show(b.dataset.v);
   if (b.dataset.go) return show(b.dataset.go);
@@ -353,5 +363,3 @@ document.addEventListener('click', async (e) => {
 $('#tabs').addEventListener('keydown', (e) => { if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { const t = $$('.tab'), i = t.findIndex((x) => x.getAttribute('aria-selected') === 'true'); const n = t[(i + (e.key === 'ArrowRight' ? 1 : t.length - 1)) % t.length]; n.focus(); n.click(); } });
 document.addEventListener('mousedown', (e) => { if (!$('#stp').hidden && !e.target.closest('#stp,#stat,#cbmore')) closeStatus(); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#stp').hidden) { closeStatus(); $('#stat').focus(); } });
-try { const th = localStorage.getItem('dit-theme'); if (th) document.documentElement.dataset.theme = th; } catch (e) {}
-setTheme();

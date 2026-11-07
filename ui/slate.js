@@ -6,7 +6,7 @@
   const LABELS = ['Red', 'Orange', 'Yellow', 'Green', 'Blue', 'Purple', 'Pink', 'Grey'];
   const TXT = [['scene', 'Scene', 's'], ['shot', 'Shot', 's'], ['take', 'Take', 's'], ['episode', 'Episode', 's']];
   const NAMES = { scene: 'Scene', shot: 'Shot', take: 'Take', episode: 'Episode', flag: 'Flag', label: 'Label', rating: 'Rating', caption: 'Caption', comment: 'Comment' };
-  const L = { clips: [], sel: new Set(), open: new Set(), last: -1, who: {}, me: 0, group: false, q: '', grid: false };
+  const L = { clips: [], view: [], sel: new Set(), open: new Set(), last: -1, who: {}, me: 0, group: false, q: '', grid: false, kind: 'all', under: new Set(), dk: null, dkh: null };
   const key = (c) => c.job_id + '|' + c.rel;
   const val = (c, f) => { const e = (c.user || {})[f]; return e && e.v != null ? e.v : (f === 'rating' ? 0 : f === 'flag' ? false : ''); };
 
@@ -28,8 +28,14 @@
     const lab = val(c, 'label'); if (lab) out.push(`<span class="chip val"><i class="dot c-${esc(lab)}"></i>${esc(lab)}</span>`);
     const cap = val(c, 'caption'); if (cap) out.push(`<span class="chip val" title="${esc(cap)}">${esc(cap.length > 40 ? cap.slice(0, 40) + '...' : cap)}</span>`);
     if (val(c, 'comment')) out.push('<span class="chip val">Comment</span>');
-    if (window.DITSync) out.push(DITSync.chips(c));                       // sound / video link and sound QC chips (sync.js)
+    if (window.DITSync) out.push(DITSync.qc(c));                          // sound QC chips and flags (sync.js)
     return out.join('');
+  }
+  /* the frame a slate was read from, as a small chip on the row: click it to correct the values */
+  function slateChip(c) {
+    const s = c.slate; if (!s || !s.thumb) return '';
+    const v = ['scene', 'shot', 'take'].map((f) => { const e = (c.user || {})[f]; return e && e.v ? f[0].toUpperCase() + f.slice(1) + ' ' + e.v : ''; }).filter(Boolean).join(' ');
+    return `<button type="button" class="slate" data-slate title="Read from the clapperboard. Click to correct it."><img alt="" loading="lazy" src="/api/thumb/${c.job_id}/${encodeURIComponent(c.rel)}?kind=slate"><span><span class="sv">${esc(v || 'Slate')}</span> <span class="sf">from slate</span></span></button>`;
   }
   function editorHtml(c) {
     const ro = S.ro ? 'disabled' : '', lab = val(c, 'label');
@@ -44,16 +50,36 @@
     const tech = c.kind === 'sound' && c.sound ? [c.sound.rate && c.sound.rate + ' Hz', c.sound.bits && c.sound.bits + ' bit', c.sound.channels && c.sound.channels + ' ch', c.tc && 'TC ' + c.tc].filter(Boolean).join(' · ')
       : [c.codec, c.res, c.fps && c.fps + ' fps' + (c.fps_flag ? ' (not 25)' : ''), c.tc].filter(Boolean).join(' · ');
     const cps = Object.entries(c.copies || {}).map(([r, s]) => `<span class="chip ${s === 'verified' ? 'ok' : 'warn'}">${esc(r)} ${esc(s)}</span>`).join('');
-    return `<article class="clr ${L.sel.has(k) ? 'sel' : ''} ${isOpen ? 'open' : ''}" data-k="${esc(k)}" data-i="${i}">
+    const snd = c.kind === 'sound', cl = camLetter(c.camera), l0 = c.link && c.link.links && c.link.links[0], D = window.DITSync;
+    const who = snd ? [c.sound && c.sound.recorder && ((c.sound.recorder.make || '') + ' ' + (c.sound.recorder.model || '')).trim(), c.card].filter(Boolean) : [c.camera, c.card].filter(Boolean);
+    const swatch = snd ? (l0 && D ? `<i class="sw ${D.pc(l0.group)}" title="Pair colour"></i>` : '') : (cl ? `<i class="sw cam-${cl}" title="Camera ${cl}"></i>` : '');
+    const thumb = snd && D ? D.wave(c) : c.thumb ? `<img class="th" alt="" loading="lazy" src="/api/thumb/${c.job_id}/${encodeURIComponent(c.rel)}">` : '<span class="th"></span>';
+    return `<article class="clr ${snd ? 'snd' : 'vid'}${cl ? ' cam-' + cl : ''}${L.sel.has(k) ? ' sel' : ''}${isOpen ? ' open' : ''}${snd && L.under.has(k) ? ' under' : ''}${snd && c.link && c.link.links && c.link.links.some((x) => /^camera-wav/.test(x.method || '')) ? ' camwav' : ''}" data-k="${esc(k)}" data-i="${i}" data-kind="${esc(c.kind || 'video')}">
       <div class="sel0"><input type="checkbox" data-sel aria-label="Select ${esc(cname(c))}" ${L.sel.has(k) ? 'checked' : ''}></div>
-      ${c.thumb ? `<img class="th" alt="" loading="lazy" src="/api/thumb/${c.job_id}/${encodeURIComponent(c.rel)}">` : '<span class="th"></span>'}
-      <div class="cl-id"><b>${esc(cname(c))}</b>${c.parts > 1 ? ` <span class="chip">${c.parts} parts</span>` : ''}
-        <div class="small muted">${esc([c.camera, c.card].filter(Boolean).join(' · '))}</div><div class="small muted">${esc(tech)}</div><div class="chips">${cps}<span data-chips style="display:contents">${chipsHtml(c)}</span></div></div>
+      ${thumb}
+      <div class="cl-id"><div class="nm"><button type="button" class="nmb" data-drawer title="Open the details of this ${snd ? 'sound file' : 'clip'}"><b>${esc(cname(c))}</b></button>${c.parts > 1 ? ` <span class="chip">${c.parts} ${c.take === 'chapters' ? 'chapters' : 'parts'}</span>` : ''}${D ? D.pill(c) : ''}</div>
+        <div class="small muted meta">${swatch}${esc(who.join(' · '))}</div><div class="small muted">${esc(tech)}</div>${snd && D ? D.tracks(c) : ''}${snd ? '<div class="cl-play"></div>' : ''}
+        ${snd ? '' : slateChip(c)}${D ? D.linkLine(c) : ''}<div class="chips">${cps}<span data-chips style="display:contents">${chipsHtml(c)}</span></div></div>
       <div class="cl-act"><button type="button" class="flagb" data-flag aria-pressed="${val(c, 'flag') ? 'true' : 'false'}" ${ro}>${val(c, 'flag') ? 'Flagged' : 'Flag'}</button>
         <span class="stars" role="group" aria-label="Rating">${[1, 2, 3, 4, 5].map((n) => `<button type="button" data-rate="${n}" aria-pressed="${n <= rate}" aria-label="${n} star${n > 1 ? 's' : ''}" ${ro}>&#9733;</button>`).join('')}</span>
-        <button type="button" class="btn ghost" data-open aria-expanded="${isOpen}">${isOpen ? 'Close' : 'Edit'}</button></div>
+        <button type="button" class="btn ghost" data-drawer>Details</button><button type="button" class="btn ghost" data-open aria-expanded="${isOpen}">${isOpen ? 'Close' : 'Edit'}</button></div>
       ${isOpen ? editorHtml(c) : ''}</article>`;
   }
+  /* video and sound as equals: each sound file sits right under the first video it is linked to, unpaired sound at the end */
+  function arrange(clips) {
+    const kk = new Map(clips.map((c) => [key(c), c])), placed = new Set(), out = []; L.under = new Set();
+    clips.forEach((c) => {
+      if (c.kind === 'sound') return;
+      out.push(c);
+      ((c.link && c.link.links) || []).forEach((l) => { const sk = l.other.job_id + '|' + l.other.rel, s = kk.get(sk); if (s && !placed.has(sk)) { placed.add(sk); L.under.add(sk); out.push(s); } });
+    });
+    clips.forEach((c) => { if (c.kind === 'sound' && !placed.has(key(c))) out.push(c); });
+    return out;
+  }
+  const visible = () => { L.under = new Set(); return L.kind === 'sound' ? L.clips.filter((c) => c.kind === 'sound') : L.kind === 'video' ? L.clips.filter((c) => c.kind !== 'sound') : arrange(L.clips); };
+  const KINDS = [['all', 'All'], ['video', 'Video'], ['sound', 'Sound'], ['match', 'Match']];
+  const kindEmpty = () => (L.q ? `No clips match &ldquo;${esc(L.q)}&rdquo;. <button class="btn" data-lclear>Clear search</button>`
+    : L.kind === 'sound' ? 'No sound files yet. Plug in the recorder card: it is offloaded like any other card and matched to the video by itself.' : L.kind === 'video' ? 'No video clips yet. They appear here after the first offload.' : 'No clips yet. They appear here after the first offload.');
 
   const find = (k) => L.clips.find((c) => key(c) === k);
   const rowOf = (c) => $(`.clr[data-k="${CSS.escape(key(c))}"]`);
@@ -118,16 +144,18 @@
   /* ---------- view ---------- */
   function paintList() {
     const host = $('#lib'); if (!host) return;
+    $$('#lkind [data-kind]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.kind === L.kind)));
+    if (L.kind === 'match' && window.DITMatch) { host.classList.remove('lib-grid'); L.view = []; DITMatch.paint(host, L.clips, { reload: load, open: openDrawer, find }); paintBulk(); return; }
+    L.view = visible();
     host.classList.toggle('lib-grid', L.grid);
-    host.innerHTML = L.clips.length ? `<div class="lbody">${L.clips.map(rowHtml).join('')}</div>`
-      : `<div class="panel list-empty">${L.q ? `No clips match &ldquo;${esc(L.q)}&rdquo;. <button class="btn" data-lclear>Clear search</button>` : 'No clips yet. They appear here after the first offload.'}</div>`;
+    host.innerHTML = L.view.length ? `<div class="lbody">${L.view.map(rowHtml).join('')}</div>` : `<div class="panel list-empty">${kindEmpty()}</div>`;
     paintBulk();
   }
   function paintBulk() {
     const keep = {}; $$('[data-b]').forEach((x) => { keep[x.dataset.b] = x.value; });
     $('#bulk').innerHTML = bulkHtml();
     $$('[data-b]').forEach((x) => { if (keep[x.dataset.b] != null) x.value = keep[x.dataset.b]; });
-    const n = L.sel.size; $('#lcount').textContent = `${L.clips.length} clip${L.clips.length === 1 ? '' : 's'}${n ? ' · ' + n + ' selected' : ''}`;
+    const total = L.kind === 'match' ? L.clips.length : L.view.length, n = L.sel.size; $('#lcount').textContent = `${total} ${L.kind === 'sound' ? 'sound file' : 'clip'}${total === 1 ? '' : 's'}${n ? ' · ' + n + ' selected' : ''}`;
     $('#lall').textContent = n && n === L.clips.length ? 'Select none' : 'Select all';
     const ex = $('#lexport'); if (ex) ex.textContent = n ? `Export ${n}...` : 'Export...';
     const g = $('#lgrid'); if (g) { g.textContent = L.grid ? 'List' : 'Grid'; g.setAttribute('aria-pressed', String(L.grid)); }
@@ -135,12 +163,40 @@
   async function load() {
     const j = await api('/library?q=' + encodeURIComponent(L.q));
     L.clips = j.clips; L.sel = new Set([...L.sel].filter((k) => L.clips.some((c) => key(c) === k))); L.last = -1; paintList();
+    if (L.dkh && L.dk) { const c = find(L.dk); if (c) { const sc = L.dkh.el.querySelector('.drw-body').scrollTop; L.dkh.set(DITSync.drawerBody(c)); L.dkh.el.querySelector('.drw-body').scrollTop = sc; } }
+  }
+  /* the clip drawer: poster, slate frame, linked sound with nudge, checks, details. Esc / scrim / Close; focus returns to what opened it. */
+  function openDrawer(c) {
+    if (!window.DITSync) return;
+    L.dk = key(c);
+    const d = KIT.drawer({ title: cname(c), sub: esc([c.kind === 'sound' ? 'Sound file' : 'Video clip', c.camera, c.card].filter(Boolean).join(' · ')), html: DITSync.drawerBody(c),
+      foot: `<button type="button" class="btn" data-drw-edit>Edit fields</button><button type="button" class="btn pri" data-drw-x>Close</button>`, onclose: () => { L.dk = null; L.dkh = null; } });
+    L.dkh = d;
+    d.el.addEventListener('click', (e) => {
+      const cc = find(L.dk); if (!cc) return;
+      const b = e.target.closest && e.target.closest('button'); if (!b) return;
+      if (b.dataset.drwEdit !== undefined) { d.close(); L.open.add(L.dk); redraw(cc); const r = rowOf(cc); if (r) r.scrollIntoView({ block: 'center' }); return; }
+      DITSync.click(e, cc, load, d.el);
+    });
+  }
+  /* a link pill / coverage segment / candidate: scroll to the other clip and flash it in the pair colour */
+  function jump(k, pcl) {
+    if (L.kind !== 'all') { L.kind = 'all'; paintList(); }
+    const c = find(k); if (!c) return; let r = rowOf(c);
+    if (!r && L.q) { L.q = ''; const q = $('#lq'); if (q) q.value = ''; load().then(() => jump(k, pcl)); return; }
+    if (!r) return;
+    r.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
+    r.classList.remove('p0', 'p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7'); if (pcl) r.classList.add(pcl);
+    r.classList.add('flash'); setTimeout(() => r.classList.remove('flash'), 1700);
+    const nb = $('[data-drawer]', r); if (nb) nb.focus({ preventScroll: true });
   }
   async function viewLibrary() {
     L.q = ''; L.sel = new Set(); L.open = new Set();
+    try { L.kind = localStorage.getItem('dit-libkind') || 'all'; if (!KINDS.some((x) => x[0] === L.kind)) L.kind = 'all'; } catch (e) { L.kind = 'all'; }
     try { L.grid = localStorage.getItem('dit-libgrid') === '1'; } catch (e) { L.grid = false; }
     try { const g = await api('/group'); L.group = g.mode === 'group'; L.me = g.this_slot || 0; L.who = Object.fromEntries((g.members || []).map((m) => [m.slot, m.name])); } catch (e) { L.group = false; }
     $('#main').innerHTML = `<div class="lib-bar"><input id="lq" type="search" aria-label="Search clips" placeholder="Search clips: name, camera, scene, caption, codec, checksum. Filters: kind:sound qc:clipping scene:12 take:3 circled:yes wild:yes state:unmatched" autocomplete="off"><span class="muted small" id="lcount" aria-live="polite"></span>
+      <span class="subnav" id="lkind" role="group" aria-label="Show">${KINDS.map(([v, l]) => `<button type="button" data-kind="${v}" aria-pressed="${v === L.kind}">${l}</button>`).join('')}</span>
       <button class="btn" id="lgrid" aria-pressed="false">Grid</button><button class="btn" id="lall">Select all</button><button class="btn pri" id="lexport">Export...</button></div>
       <div id="lmsg" class="note" hidden></div><div id="bulk"></div><div id="lib"><span class="skel"></span><span class="skel"></span></div>`;
     $('#lq').addEventListener('input', debounce(() => { L.q = $('#lq').value; load().catch((e) => KIT.say($('#lmsg'), e.message, 'bad')); }, 250));
@@ -157,11 +213,14 @@
       const t = e.target;
       if (t.matches && t.matches('[data-sel]') && e.shiftKey && L.last >= 0) {                 // shift-click selects the range since the last tick
         const row = t.closest('.clr'), i = +row.dataset.i, [a, b] = [Math.min(i, L.last), Math.max(i, L.last)];
-        L.clips.slice(a, b + 1).forEach((c) => L.sel.add(key(c))); $$('.clr').forEach((r) => { const on = L.sel.has(r.dataset.k); r.classList.toggle('sel', on); $('[data-sel]', r).checked = on; }); L.last = i; paintBulk(); return;
+        L.view.slice(a, b + 1).forEach((c) => L.sel.add(key(c))); $$('.clr').forEach((r) => { const on = L.sel.has(r.dataset.k); r.classList.toggle('sel', on); $('[data-sel]', r).checked = on; }); L.last = i; paintBulk(); return;
       }
       const b = t.closest && t.closest('button');
       const row = t.closest && t.closest('.clr'), c = row && find(row.dataset.k);
-      if (b && c && window.DITSync && DITSync.click(e, c, load)) return;
+      if (b && b.dataset.kind) { L.kind = b.dataset.kind; try { localStorage.setItem('dit-libkind', L.kind); } catch (x) {} paintList(); return; }
+      if (b && c && b.dataset.drawer !== undefined) { openDrawer(c); return; }
+      if (b && c && b.dataset.slate !== undefined) { L.open.add(row.dataset.k); redraw(c); const f = rowOf(c) && $('[data-f="scene"]', rowOf(c)); if (f) f.focus(); return; }
+      if (b && c && window.DITSync && DITSync.click(e, c, load, row)) return;
       if (!b) {                                                                                  // a click on the row itself opens or closes its editor
         if (row && c && !t.closest('input,select,textarea,label,a,.cl-ed')) { L.open.has(row.dataset.k) ? L.open.delete(row.dataset.k) : L.open.add(row.dataset.k); redraw(c); }
         return;
@@ -178,6 +237,6 @@
     };
     await load();
   }
-  window.DITSlate = { key, L };
+  window.DITSlate = { key, L, jump, drawer: openDrawer, find, reload: () => load() };
   if (typeof VIEWS !== 'undefined') VIEWS.library = viewLibrary;
 })();

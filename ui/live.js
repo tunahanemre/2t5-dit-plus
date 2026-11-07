@@ -51,14 +51,27 @@
     const fin = j.verdict, f = j.file || {}, dt = j.data || {};
     const phases = (j.phases || []).map((p) => `<div class="ph ${p.state} ${p.key === j.phase ? 'cur' : ''}"><span class="pn">${PH[p.key]}</span>${bar(p.frac, p.state === 'skipped' ? 'idle' : '')}<span class="small muted pv">${p.state === 'skipped' ? 'skipped' : p.mbs != null && p.state === 'active' ? mbs(p.mbs) + (p.eta != null ? ' · ' + dur(p.eta) : '') : p.state === 'done' ? dur(p.elapsed) : ''}</span></div>`).join('');
     const mute = [['Average', mbs(j.mbs_avg)], ['Data rate', dt.gb_per_min != null ? dt.gb_per_min + ' GB/min' : null], ['Files', j.files.done + ' of ' + j.files.total], ['Clip bitrate', dt.clip_bitrate_mbps ? dt.clip_bitrate_mbps + ' Mbit/s' : null]].filter((x) => x[1] != null).map(([l, v]) => `<span>${l} <b>${v}</b></span>`).join('');
-    return `<section class="panel lv ${fin ? (fin.kind === 'safe' ? 'fin-ok' : 'fin-bad') : ''}" data-job="${j.job_id}">${verdictHtml(j)}
-      <div class="lvh"><h3>${esc(j.card || 'Job ' + j.job_id)} <span class="chip">${esc(PH[j.phase] || j.phase || '')}</span>${j.paused ? '<span class="chip warn">paused</span>' : ''}</h3></div>
-      <div class="tiles">${tile('Progress', pct(j.overall) + '<small>%</small>', '', bar(j.overall) + `<span class="fs">${gb(j.bytes.done)} of ${gb(j.bytes.total)}</span>`, 'hero')}${tile('Speed now', big(j.mbs_now), 'MB/s')}${tile('ETA', j.eta == null ? '-' : dur(j.eta), '', '', 'hero')}${tile('Elapsed', dur(j.elapsed))}</div>
+    const card = ((S.st && S.st.cards) || []).find((c) => c.job_id === j.job_id), cl = camLetter(j.card);
+    return `<section class="panel lv ${fin ? (fin.kind === 'safe' ? 'fin-ok' : 'fin-bad') : ''}" data-job="${j.job_id}"${cl ? ` data-cam="${cl}"` : ''}>${verdictHtml(j)}
+      <div class="lvh"><h3>${cl ? `<i class="sw lg cam-${cl}" title="Camera ${cl}"></i>` : ''}${esc(j.card || 'Job ' + j.job_id)} <span class="chip">${esc(PH[j.phase] || j.phase || '')}</span>${j.paused ? '<span class="chip warn">paused</span>' : ''}</h3></div>
+      ${card && card.detected ? detectedHtml(card.detected) : ''}${framesHtml(j)}
+      <div class="numbers"><div class="tiles">${tile('Progress', pct(j.overall) + '<small>%</small>', '', bar(j.overall) + `<span class="fs">${gb(j.bytes.done)} of ${gb(j.bytes.total)}</span>`, 'hero')}${tile('Speed now', big(j.mbs_now), 'MB/s')}${tile('ETA', j.eta == null ? '-' : dur(j.eta), '', '', 'hero')}${tile('Elapsed', dur(j.elapsed))}</div>
       <div class="muteline">${mute}</div>
       ${bottleneck(j.bottleneck)}
-      ${f.name ? `<div class="small cf">file ${f.idx} of ${f.of} <span class="mono">${esc(f.name)}</span> ${bar(f.size ? f.done / f.size : 0)}</div>` : ''}
+      ${f.name ? `<div class="small cf">file ${f.idx} of ${f.of} <span class="mono">${esc(f.name)}</span> ${bar(f.size ? f.done / f.size : 0)}</div>` : ''}</div>
       <div class="phases">${phases}</div>
       <div class="dks">${(j.disks || []).map((d) => diskHtml(d, j.dests)).join('')}</div></section>`;
+  }
+  /* the latest frames of the job: the thumbnails of its newest clips, once the Thumbnails step has made them (nothing is shown before). One fetch per job and phase. */
+  const FR = new Map();
+  function framesHtml(j) {
+    const ready = j.verdict || j.phase === 'thumbs' || j.phase === 'reports', k = j.job_id + '|' + (j.verdict ? 'f' : j.phase), cur = FR.get(j.job_id);
+    if (ready && (!cur || cur.k !== k) && !(cur && cur.busy)) {
+      FR.set(j.job_id, { k, busy: true, list: cur ? cur.list : [] });
+      api('/library?q=').then((r) => { FR.set(j.job_id, { k, busy: false, list: r.clips.filter((c) => c.job_id === j.job_id && c.kind !== 'sound' && c.thumb).slice(-5) }); sig = ''; schedule(); }).catch(() => FR.set(j.job_id, { k, busy: false, list: [] }));
+    }
+    const l = cur && cur.list || [];
+    return l.length ? `<div class="frames" aria-label="Latest frames from this card">${l.map((c) => `<figure><img alt="" loading="lazy" src="/api/thumb/${c.job_id}/${encodeURIComponent(c.rel)}"><figcaption>${esc((c.name || c.rel).split('/').pop())}</figcaption></figure>`).join('')}</div>` : '';
   }
   /* a finished job: one line, "Details" opens the full view */
   function finLine(j) {
@@ -82,6 +95,7 @@
   function paint() {
     raf = 0;
     const m = $('#livemain'); if (!m || !last || document.hidden) return;
+    if (document.body.classList.contains('sorting')) return;          /* a section is being dragged: do not rebuild it under the pointer; repaint() runs when it is dropped */
     const d = last, q = d.queue || [], run = d.jobs || [];
     const fin = (d.finished || []).slice(0, 3);
     m.innerHTML = `${down && !S.down ? '<div class="note bad">Live link lost. Reconnecting...</div>' : ''}
@@ -113,7 +127,7 @@
   }
   function mount() { if (!es || es.readyState === 2) connect(); sig = ''; if (last) paint(); tick(); }
   window.__live = {
-    mount, frames: () => frames,
+    mount, frames: () => frames, repaint: () => { sig = ''; schedule(); },
     shownIds: () => (last ? (last.finished || []).slice(0, 3).map((f) => f.job_id) : []),
     feed: (d) => { if (es) { es.close(); es = null; } last = d; lastAt = Date.now(); down = false; sig = ''; paint(); tick(); },
   };
