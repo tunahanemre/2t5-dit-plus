@@ -83,6 +83,11 @@ def verification_rollup(clips, roles):
     return {"clips": n, "fully_verified": allv, "per_copy": per, "state": "all verified" if n and allv == n else ("%d of %d clips verified on every copy" % (allv, n))}
 
 
+def method_text(algo, source_verified=None):
+    return "%s checksum computed while reading the card; every copy re-read with the cache bypassed and compared; card re-read at the end (%s); ASC MHL written and checked" % (
+        algo.upper(), {1: "matched", 0: "DIFFERED", None: "not performed"}[source_verified])
+
+
 def summary(job_id, clips, roles):
     mins = sum(float(c["tech"].get("duration") or 0) for c in clips) / 60
     size = sum(c["size"] or 0 for c in clips)
@@ -91,7 +96,8 @@ def summary(job_id, clips, roles):
     flags = sum(len(x.get("flags") or []) for x in chk)
     pred = [x["predicted"]["GB_min"] for x in chk if x.get("predicted") and x["predicted"].get("GB_min")]
     act = (size / 1e9 / mins) if mins else None
-    kv = [("Clips", len(clips)), ("Recorded time", "%d min %02d s" % (mins, round((mins % 1) * 60))), ("Data", reports._fmt_b(size)), ("Verification", roll["state"]),
+    j = db.one("SELECT algo, source_verified FROM job WHERE id=?", (job_id,)) or {}
+    kv = [("Verification method", method_text(j.get("algo") or "xxh64", j.get("source_verified"))), ("Clips", len(clips)), ("Recorded time", "%d min %02d s" % (mins, round((mins % 1) * 60))), ("Data", reports._fmt_b(size)), ("Verification", roll["state"]),
           ("Verified per copy", ", ".join("Copy %s %d/%d" % (r, n, len(clips)) for r, n in roll["per_copy"].items())),
           ("Actual GB per recorded minute", "%.3f" % act if act else ""), ("Predicted GB per recorded minute", "%.3f" % (sum(pred) / len(pred)) if pred else "not in the library"),
           ("Settings differences (information)", flags)]

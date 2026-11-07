@@ -193,7 +193,7 @@ def test_static_no_delete_or_format_code_in_the_package():
             assert not bad.search(src), (fn, bad.search(src).group(0))
     vol = open(os.path.join(root, "volumes.py")).read()
     subs = set(re.findall(r'\[DISKUTIL, "(\w+)"', vol)) | set(re.findall(r'cmd = \[DISKUTIL, "(\w+)"', vol))
-    assert subs <= {"info", "unmount", "mount"}, subs
+    assert subs <= {"info", "unmount", "mount", "eject"}, subs          # eject (door, never while a copy runs) is not erase
     assert "O_RDONLY" in open(os.path.join(root, "engine.py")).read()
 
 

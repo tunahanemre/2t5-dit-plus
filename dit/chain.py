@@ -653,6 +653,14 @@ class Hub:
             log.exception("metadata")
             notify.alert("meta_failed", "Metadata could not be written: %s" % e, card_key=key, level="info", dedupe="meta:%s" % job_id, telegram=False)
         job = db.one("SELECT * FROM job WHERE id=?", (job_id,))
+        try:                                   # alert if the verification method ever changes (a real ShotPut upgrade silently went size-only for two weeks)
+            meth = "%s+readback+%s" % (job["algo"], "source" if db.get_setting("source_verify", True) else "nosource")
+            prev = db.get_setting("last_verify_method", None)
+            if prev and prev != meth:
+                notify.alert("verify_method_changed", "The verification method changed from %s to %s. Check the settings before trusting new offloads." % (prev, meth), level="bad", dedupe="vm:%s:%s" % (prev, meth))
+            db.set_setting("last_verify_method", meth)
+        except Exception:
+            log.exception("verify method")
         sv = job["source_verified"]
         no_mhl = [d["role"] for d in comp if not d.get("mhl_path") or d.get("mhl_ok") == 0]
         if len(comp) >= 2 and sv != 0 and not no_mhl:

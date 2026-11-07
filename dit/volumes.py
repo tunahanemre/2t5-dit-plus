@@ -178,6 +178,14 @@ def remount_readonly(v):
     return True, "remounted read-only"
 
 
+def eject(mount):
+    """Eject a volume (unmount + power down the disk). Never erases: `diskutil eject` only. The caller (door.py) has already refused while a copy runs."""
+    r = subprocess.run([DISKUTIL, "eject", mount], capture_output=True, timeout=90)
+    if r.returncode != 0:
+        return False, "could not eject: " + (r.stderr or r.stdout).decode("utf-8", "replace").strip()[:160]
+    return True, "ejected"
+
+
 def list_mounts(volumes=None):
     volumes = volumes or config.VOLUMES
     out = []

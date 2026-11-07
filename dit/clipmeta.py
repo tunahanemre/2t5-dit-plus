@@ -61,6 +61,7 @@ def build(job_id, read_root_dir, tele=None):
                 "source_path": "%s/%s" % (job.get("source_path"), f["rel"]), "copy_paths": copy_paths,
                 "identity": job.get("identity"), "identity_reason": job.get("identity_reason"),
                 "thumbs": [{k: x[k] for k in ("kind", "frame", "sha256", "w")} | {"file": os.path.basename(x["path"])} for x in th], "thumb_mode": mode,
+                "decode_ok": (bool(th) if (m.get("readable") and m.get("width")) else None),     # frame 1 decoded from the verified copy (a checksum cannot see a corrupt recording)
             }
             rec.update({k: v for k, v in (m.get("_prev") or {}).items() if v is not None})
             recs.append(rec)

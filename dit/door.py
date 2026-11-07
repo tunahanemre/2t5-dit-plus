@@ -1,0 +1,220 @@
+"""The agent door: what an agent (dit, post-agent) may read and do, over loopback only, with a per-agent token, every call audit-logged.
+
+Rights (the maintainer, 2026-11-07; docs/AGENT-DOOR.md):
+  read   - anyone on this Mac, no token needed (a token only adds attribution)
+  dit    - token with rights "full": every write verb below, including the privileged ones (report / project delete, eject, unlock STUDIO-SYS-02, group changes)
+  post-agent - token with rights "read": REFUSED on every write verb
+  never  - format or erase a volume, delete media on any drive, start an offload without a physically inserted card: no verb exists; asking for one
+           is refused and logged.
+Tokens are random, shown once, stored only as a SHA-256 in <data>/door/tokens.json (0600).
+"""
+from __future__ import annotations
+import hashlib, hmac, json, os, secrets, time
+from . import audit, config, db, dual, node, expect, guard, projects, reports, reports2, clipmeta, notify, live, volumes
+
+READ_VERBS = {"whoami", "projects", "project", "days", "cameras", "drives", "jobs", "job", "live", "verify", "reports", "checks", "running", "alerts", "audit", "group", "door_log"}
+# verb -> (rights needed, privileged). privileged = needs the dit token even though post-agent is also "read": same rule, listed for the page and the tests
+WRITE_VERBS = {
+    "project.create": 0, "project.rename": 0, "day.create": 0, "day.rename": 0, "camera.expect": 0, "expect.set": 0, "drive.assign": 0, "report.build": 0,
+    "job.second_copy": 0, "job.reverify": 0, "clip.poster": 0,
+    "report.delete": 1, "report.restore": 1, "project.delete": 1, "project.restore": 1, "drive.eject": 1, "studio_sys_02.unlock": 1, "studio_sys_02.lock": 1,
+    "card.clearance": 1, "group.invite": 1, "group.revoke": 1, "group.rotate": 1,
+}
+NEVER = {"volume.format", "volume.erase", "media.delete", "file.delete", "offload.start_without_card", "card.format", "card.erase", "drive.format"}
+RIGHTS = {"full": set(WRITE_VERBS), "read": set()}
+
+
+class Denied(Exception):
+    def __init__(self, msg, code=403):
+        super().__init__(msg); self.code = code
+
+
+def _path():
+    return config.path("door", "tokens.json")
+
+
+def _load():
+    try:
+        return json.load(open(_path()))
+    except (OSError, ValueError):
+        return {}
+
+
+def issue(agent, rights):
+    """Create (or replace) the token of an agent. Returns the token ONCE. rights: 'full' | 'read'."""
+    if rights not in RIGHTS:
+        raise ValueError("rights must be 'full' or 'read'")
+    tok = secrets.token_urlsafe(32)
+    t = _load()
+    t[agent] = {"sha": hashlib.sha256(tok.encode()).hexdigest(), "rights": rights, "issued": time.strftime("%Y-%m-%dT%H:%M:%S")}
+    os.makedirs(os.path.dirname(_path()), exist_ok=True)
+    tmp = _path() + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(t, f, indent=1)
+    os.rename(tmp, _path())
+    audit.log("door_token_issued", agent=agent, rights=rights)
+    return tok
+
+
+def authenticate(headers):
+    """-> (agent, rights) or (None, None) for an anonymous caller. A wrong token is an error, not anonymous."""
+    auth = headers.get("Authorization") or ""
+    agent = (headers.get("X-DIT-Agent") or "").strip()
+    if not auth.startswith("Bearer "):
+        return None, None
+    tok = auth[7:]
+    ent = _load().get(agent)
+    if not ent or not hmac.compare_digest(ent["sha"], hashlib.sha256(tok.encode()).hexdigest()):
+        raise Denied("unknown agent or wrong token", 401)
+    return agent, ent["rights"]
+
+
+def _log(agent, verb, args, outcome, undo=None):
+    db.run("INSERT INTO door_log(ts,agent,verb,args,outcome,undo) VALUES(?,?,?,?,?,?)", (db.now(), agent or "anonymous", verb, json.dumps(args, default=str)[:2000], outcome, undo))
+    audit.log("door", agent=agent or "anonymous", verb=verb, outcome=outcome)
+    if outcome.startswith("done"):
+        try:
+            notify.alert("door", "%s: %s %s" % (agent, verb, outcome[4:].strip()), level="info", telegram=False)
+        except Exception:
+            pass
+
+
+def act(hub, agent, rights, verb, args):
+    """Run one write verb. Raises Denied (refused), ValueError/KeyError (bad arguments). Always logged."""
+    args = args or {}
+    if verb in NEVER or (verb not in WRITE_VERBS):
+        _log(agent, verb, args, "refused: no such action; formatting, erasing, deleting media and starting an offload without a card are never available")
+        raise Denied("'%s' is not an action any agent can take" % verb)
+    if agent is None:
+        _log(agent, verb, args, "refused: no token")
+        raise Denied("this action needs an agent token", 401)
+    if verb not in RIGHTS.get(rights, set()):
+        _log(agent, verb, args, "refused: %s token is read only" % agent)
+        raise Denied("the %s token is read only" % agent)
+    res, undo = _do(hub, verb, args)
+    _log(agent, verb, args, "done " + str(res.get("summary", "")), undo)
+    return {"ok": True, "undo": undo, **{k: v for k, v in res.items() if k != "summary"}}
+
+
+def _eject_check(hub, drive_id):
+    d = db.one("SELECT * FROM drive WHERE id=?", (int(drive_id),))
+    if not d:
+        raise KeyError("no such drive")
+    v = next((x for x in hub.vols.values() if x.get("drive_id") == d["id"]), None)
+    if not v:
+        raise ValueError("that drive is not connected")
+    for jid in list(getattr(hub, "running", {})):
+        if db.one("SELECT 1 FROM job_dest WHERE job_id=? AND drive_id=?", (jid, d["id"])):
+            raise Denied("a copy or verify is running on %s: eject refused until it ends" % d["name"], 409)
+        j = db.one("SELECT source_path FROM job WHERE id=?", (jid,))
+        if j and j.get("source_path") == v["mount"]:
+            raise Denied("a copy is reading %s: eject refused until it ends" % d["name"], 409)
+    return d, v
+
+
+def _do(hub, verb, a):
+    if verb == "project.create":
+        pid = projects.create_project(a["name"], a.get("client", ""), a.get("descr", ""))
+        return {"id": pid, "summary": "created project %s" % a["name"]}, None
+    if verb == "project.rename":
+        pid = int(a["id"])
+        if db.one("SELECT 1 FROM job WHERE project_id=?", (pid,)):
+            raise projects.Refused("a project that already has offloads keeps its name: its folders are on the drives")
+        new = (a["name"] or "").strip().upper()
+        if not projects.PROJECT_RE.match(new):
+            raise projects.Refused("project names look like YYYY-MM-CLIENTCODE-DESCRIPTION")
+        db.run("UPDATE project SET name=? WHERE id=?", (new, pid))
+        return {"summary": "renamed project %s to %s" % (pid, new)}, None
+    if verb == "day.create":
+        return {"id": projects.add_day(int(a["project_id"]), a.get("date"), a.get("label", "")), "summary": "created a shooting day"}, None
+    if verb == "day.rename":
+        db.run("UPDATE shoot_day SET label=? WHERE id=?", (a.get("label", ""), int(a["id"])))
+        return {"summary": "relabelled day %s" % a["id"]}, None
+    if verb in ("camera.expect", "expect.set"):
+        res = expect.set_(a.get("scope", "camera"), int(a["id"]), a.get("settings") or {})
+        return {"set_here": res, "summary": "expected settings on %s %s" % (a.get("scope", "camera"), a["id"])}, None
+    if verb == "drive.assign":
+        projects.assign_drive(int(a["drive_id"]), int(a["project_id"]), a["role"], bool(a.get("force")))
+        hub.reconcile_jobs()
+        return {"summary": "assigned drive %s as Copy %s" % (a["drive_id"], a["role"])}, None
+    if verb == "report.build":
+        lvl, jid = a["level"], int(a["id"])
+        if lvl == "card": reports.build_job_reports(jid)
+        elif lvl == "day": reports.build_day_reports(jid)
+        elif lvl == "project": reports.build_project_report(jid)
+        elif lvl == "thumbs": reports.issue(reports2.thumb_doc(jid), reports._roots_for_job(jid))
+        elif lvl == "clips": reports.issue(reports2.clips_doc(jid, a.get("layout") or "Standard"), reports._roots_for_job(jid))
+        elif lvl == "volume": reports.issue(reports2.volume_doc(jid, a["role"]), reports._roots_for_job(jid))
+        else: raise ValueError("unknown report level %r" % lvl)
+        return {"summary": "built %s report for %s" % (lvl, jid)}, None
+    if verb == "job.second_copy":
+        hub.retry(int(a["job_id"]))
+        return {"summary": "queued the missing copy of job %s" % a["job_id"]}, None
+    if verb == "job.reverify":
+        return {"result": hub.reverify([int(a["job_id"])], True), "summary": "re-verify of job %s" % a["job_id"]}, None
+    if verb == "clip.poster":
+        return {**clipmeta.set_poster(int(a["job_id"]), a["rel"], a.get("frame"), a.get("mark_in"), a.get("mark_out")), "summary": "poster of %s" % a["rel"]}, None
+    if verb in ("report.delete", "report.restore", "project.delete", "project.restore") and node.slot() < 0:
+        raise ValueError("deleting (and restoring) reports and projects needs dual-active mode on this machine; this one is not a node")
+    if verb == "report.delete":
+        dual.delete_report(int(a["id"]))
+        return {"summary": "deleted report %s (kept in _deleted/)" % a["id"]}, "/api/report/%s/restore" % a["id"]
+    if verb == "report.restore":
+        dual.restore_report(int(a["id"]))
+        return {"summary": "restored report %s" % a["id"]}, None
+    if verb == "project.delete":
+        dual.delete_project(int(a["id"]))
+        return {"summary": "deleted project %s" % a["id"]}, "/api/project/%s/restore" % a["id"]
+    if verb == "project.restore":
+        dual.restore_project(int(a["id"]))
+        return {"summary": "restored project %s" % a["id"]}, None
+    if verb == "drive.eject":
+        d, v = _eject_check(hub, a["drive_id"])
+        ok, why = volumes.eject(v["mount"])
+        if not ok:
+            raise ValueError(why)
+        return {"summary": "ejected %s" % d["name"]}, None
+    if verb == "card.clearance":
+        j = db.one("SELECT * FROM job WHERE id=?", (int(a["job_id"]),))
+        if not j or j["state"] != "done":
+            raise Denied("a clearance is only recorded for a job that is verified on two copies", 409)
+        if not [x for x in (a.get("signed_by") or []) if str(x).strip()]:
+            raise ValueError("name who signs off (signed_by)")
+        for who in a["signed_by"]:
+            db.run("INSERT INTO format_clear(ts,job_id,card_label,who,note) VALUES(?,?,?,?,?)", (db.now(), j["id"], j.get("card_label"), str(who), a.get("note")))
+        return {"summary": "recorded: card %s cleared to format by %s (a record only; nothing is formatted)" % (j.get("card_label"), ", ".join(a["signed_by"]))}, None
+    if verb in ("studio_sys_02.unlock", "studio_sys_02.lock"):
+        db.set_setting("drive_copy_enabled", verb == "studio_sys_02.unlock")
+        return {"summary": "Drive copy (STUDIO-SYS-02) %s" % ("unlocked" if verb == "studio_sys_02.unlock" else "locked")}, ("/api/settings" if verb == "studio_sys_02.unlock" else None)
+    if verb.startswith("group."):
+        from . import group
+        return group.door_action(verb, a)
+    raise Denied("unhandled action %s" % verb)
+
+
+def read(hub, what, q):
+    """Read verbs: thin, JSON, no side effects."""
+    from . import api
+    if what == "projects": return {"projects": db.q("SELECT id,name,client,status FROM project ORDER BY id")}
+    if what == "project": return api.project_detail(int(q["id"]))
+    if what == "days": return {"days": db.q("SELECT * FROM shoot_day WHERE project_id=? ORDER BY n", (int(q["project"]),))}
+    if what == "cameras": return {"cameras": db.q("SELECT id,label,brand,model,operator,expected_json FROM camera WHERE project_id=?", (int(q["project"]),))}
+    if what == "drives": return {"cards": [c for c in api.state(hub)["cards"] if c["type"] == "drive"]}
+    if what == "jobs": return {"jobs": [api.job_card(hub, j) for j in db.q("SELECT * FROM job ORDER BY id DESC LIMIT %d" % min(int(q.get("n", 30)), 200))]}
+    if what == "job": return api.job_card(hub, db.one("SELECT * FROM job WHERE id=?", (int(q["id"]),)))
+    if what == "live": return live.snapshot(hub)
+    if what == "verify": return {"files": db.q("SELECT rel,role,state,error FROM job_file_dest WHERE job_id=? AND state!='verified' LIMIT 500", (int(q["job"]),))}
+    if what == "reports": return {"reports": db.q("SELECT id,level,ref,rev,fmt,path,created FROM report ORDER BY id DESC LIMIT 200")}
+    if what == "checks": return {"checks": [{"rel": c["rel"], **((json.loads(c["meta_json"] or "{}")).get("checks") or {})} for c in db.q("SELECT rel, meta_json FROM clip WHERE job_id=?", (int(q["job"]),))]}
+    if what == "running": return expect.running(int(q["project"]))
+    if what == "alerts": return {"alerts": db.q("SELECT * FROM alert WHERE active=1 ORDER BY id DESC LIMIT 100")}
+    if what == "audit": return {"chain": audit.verify_chain(), "tail": audit.tail(int(q.get("n", 50)))}
+    if what == "group":
+        try:
+            from . import group
+            return group.state()
+        except ImportError:
+            return {"mode": "single", "members": []}
+    if what == "door_log": return {"log": db.q("SELECT * FROM door_log ORDER BY id DESC LIMIT %d" % min(int(q.get("n", 50)), 500))}
+    raise KeyError("no such read: %s" % what)

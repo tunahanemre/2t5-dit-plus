@@ -820,7 +820,7 @@ class NodeSync(threading.Thread):
         backoff = POLL_EVERY
         while not self.stop.is_set():
             try:
-                ok = self.tick()
+                ok = self.tick_all()
                 backoff = POLL_EVERY if ok else min(60.0, backoff * 1.5)
             except Exception as e:
                 log.exception("nodesync tick")
@@ -830,8 +830,25 @@ class NodeSync(threading.Thread):
             self.kick.clear()
 
     # ---- one look at the peer ----
-    def find_peer(self):
-        order = ([self.good] if self.good else []) + [p for p in self.peers if p != self.good]
+    def tick_all(self):
+        """Mesh: with several members every one of them is looked at in turn (each has its own cursor, keyed by its uuid, so catching up with one never
+        disturbs another). With one peer this is exactly the old single tick. The page shows the worst state of the lot."""
+        if len(self.peers) <= 1:
+            return self.tick()
+        oks, per = [], {}
+        for base in self.peers:
+            self.good = base
+            oks.append(self.tick(only=base))
+            per[base] = dict(self.st)
+        worst = next((v for v in per.values() if v["state"] != "synced"), None)
+        with self.lock:
+            self.st["mesh"] = {b: {"state": v["state"], "peer": v.get("peer"), "reason": v.get("reason")} for b, v in per.items()}
+            if worst:
+                self.st.update(state=worst["state"], reason=worst.get("reason", ""), peer=worst.get("peer"))
+        return all(oks)
+
+    def find_peer(self, only=None):
+        order = [only] if only else ([self.good] if self.good else []) + [p for p in self.peers if p != self.good]
         last = None
         for base in order:
             try:
@@ -844,9 +861,9 @@ class NodeSync(threading.Thread):
             last = PeerDown("status %s" % code)
         raise last or PeerDown("no peer address")
 
-    def tick(self):
+    def tick(self, only=None):
         try:
-            base, ps = self.find_peer()
+            base, ps = self.find_peer(only)
         except PeerDown as e:
             ff = self.st["first_fail"] or time.time()
             self._set(state="not_syncing", reason="the other Mac is not reachable since %s. Working on its own; syncs by itself when it is back" % time.strftime("%H:%M", time.localtime(ff)), first_fail=ff, peer=None)

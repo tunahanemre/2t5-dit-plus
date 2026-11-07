@@ -37,6 +37,8 @@ def w():
     config.SECRETS = env
     config.STATE_DIR = os.path.join(root, "state")
     role.reset_cache()
+    from dit import node as _node
+    _node.reset_cache()               # a test that made this process a dual-active node must not leak the slot into the next test
     role.seed("primary")
     config.ensure_dirs()
     db._path = None

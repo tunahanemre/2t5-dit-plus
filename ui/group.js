@@ -1,0 +1,22 @@
+'use strict';
+/* Group tab: single-machine mode, make a group, invite (code + QR), members, revoke, rotate. In-page messages only; owner actions work on this machine's own address. */
+(() => {
+  async function viewGroup() {
+    const g = await api('/group'), single = g.mode === 'single';
+    $('#main').innerHTML = `<h2 class="sec">${single ? 'Single machine' : 'Group ' + esc(g.group_id)}</h2><div id="gmsg" class="note" hidden></div>
+      <div class="panel">${single ? 'This machine works on its own: nothing is shared. Make it a group to add more machines (no cloud: they reach each other over Tailscale, the LAN or a hotspot).<div class="row"><input id="gname" placeholder="name of this machine"><input id="gurl" placeholder="its address, e.g. 100.64.0.1:2560"><button class="btn pri" id="gmake">Make a group</button></div>'
+        : `<div class="row"><button class="btn pri" id="ginv">Invite a machine</button><button class="btn" id="grot">Rotate the group secret</button></div><div id="gcode"></div>`}</div>
+      ${single ? '<div class="panel"><b>Join a group</b><div class="row"><input id="jk" placeholder="keeper address"><input id="jc" placeholder="join code"><button class="btn" id="jgo">Join</button></div></div>' : ''}
+      <h2 class="sec">Members</h2><table><tr><th>Slot</th><th>Name</th><th>Address</th><th>Joined</th><th>Last seen</th><th></th></tr>${(g.members || []).map((m) => `<tr><td>${m.slot}</td><td>${esc(m.name)}</td><td>${esc(m.url || '')}</td><td>${esc(m.joined)}</td><td>${esc(m.last_seen || '')}</td>
+        <td>${m.revoked_at ? 'revoked ' + esc(m.revoked_at) : (m.slot === g.this_slot ? 'this machine' : `<button class="btn" data-rev="${m.slot}">Revoke</button>`)}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No members: this is a single machine.</td></tr>'}</table>`;
+    const say = (t, bad) => { const m = $('#gmsg'); m.hidden = false; m.className = 'note ' + (bad ? 'bad' : 'ok'); m.textContent = t; };
+    const run = async (path, body, ok) => { try { const r = await api(path, body); say(ok); return r; } catch (e) { say(e.message, true); } };
+    const on = (id, f) => { const e = $(id); if (e) e.addEventListener('click', f); };
+    on('#gmake', async () => { if (await run('/group/make', { name: $('#gname').value, url: $('#gurl').value }, 'Group made.')) viewGroup(); });
+    on('#ginv', async () => { const r = await run('/group/invite', { url: (g.members[0] || {}).url }, 'Code made: single use, valid 10 minutes.'); if (r) $('#gcode').innerHTML = `<p>Code <b class="mono">${esc(r.code)}</b> (expires in ${Math.round(r.expires_in / 60)} min)</p><div style="width:180px">${r.qr_svg}</div>`; });
+    on('#grot', async () => { if (await run('/group/rotate', {}, 'Secret rotated: members re-key from here.')) viewGroup(); });
+    on('#jgo', async () => { if (await run('/group/accept', { keeper: $('#jk').value, code: $('#jc').value }, 'Joined.')) viewGroup(); });
+    $$('[data-rev]').forEach((b) => b.addEventListener('click', async () => { if (await run('/group/revoke', { slot: +b.dataset.rev }, 'Revoked.')) viewGroup(); }));
+  }
+  if (typeof VIEWS !== 'undefined') VIEWS.group = viewGroup;
+})();

@@ -59,6 +59,10 @@ CREATE TABLE IF NOT EXISTS alert(
   text TEXT NOT NULL, created TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, tg_state TEXT NOT NULL DEFAULT 'pending',
   tg_sent TEXT, tg_tries INTEGER NOT NULL DEFAULT 0, job_id INTEGER, project_id INTEGER);
 CREATE INDEX IF NOT EXISTS ix_alert_dedupe ON alert(dedupe);
+CREATE TABLE IF NOT EXISTS format_clear(
+  id INTEGER PRIMARY KEY, ts TEXT NOT NULL, job_id INTEGER NOT NULL, card_label TEXT, who TEXT NOT NULL, note TEXT);
+CREATE TRIGGER IF NOT EXISTS format_clear_no_update BEFORE UPDATE ON format_clear BEGIN SELECT RAISE(ABORT,'format_clear is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS format_clear_no_delete BEFORE DELETE ON format_clear BEGIN SELECT RAISE(ABORT,'format_clear is append-only'); END;
 CREATE TABLE IF NOT EXISTS door_log(
   id INTEGER PRIMARY KEY, ts TEXT NOT NULL, agent TEXT NOT NULL, verb TEXT NOT NULL, args TEXT, outcome TEXT NOT NULL, undo TEXT);
 CREATE TRIGGER IF NOT EXISTS door_log_no_update BEFORE UPDATE ON door_log BEGIN SELECT RAISE(ABORT,'door_log is append-only'); END;

@@ -6,7 +6,7 @@ import json, logging, mimetypes, os, re, socket, subprocess, sys, threading, tim
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from dit import config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, clipmeta, VERSION
+from dit import config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, clipmeta, door, group, VERSION
 
 PORT = int(os.environ.get("DIT_PORT", "2560"))
 UI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
@@ -15,8 +15,8 @@ IDX = None
 READY = True                      # main() sets it False until the data volume is proven and the role's parts are running
 BOOT = {"why": ""}
 log = logging.getLogger("dit.http")
-TOKEN_POST = {"/api/calc/plan", "/api/calc/check", "/api/repl/fence", "/api/repl/stepdown", "/api/node/accept"}                       # machine-to-machine, bearer token, allowed on the tailnet listener
-OWNER_POST = {"/api/repl/promote", "/api/repl/rejoin", "/api/repl/reseed", "/api/node/choose"}   # the owner, on THIS machine's loopback listener only
+TOKEN_POST = {"/api/group/join-request", "/api/calc/plan", "/api/calc/check", "/api/repl/fence", "/api/repl/stepdown", "/api/node/accept"}                       # machine-to-machine, bearer token, allowed on the tailnet listener
+OWNER_POST = {"/api/group/make", "/api/group/invite", "/api/group/revoke", "/api/group/rotate", "/api/group/accept", "/api/repl/promote", "/api/repl/rejoin", "/api/repl/reseed", "/api/node/choose"}   # the owner, on THIS machine's loopback listener only
 
 
 def _live():
@@ -424,6 +424,62 @@ def _raud(q, body, h):
     return 200, b, "application/octet-stream", [("X-Total", str(total))]
 
 # ---------------- calculator door (read-only, loopback and tailnet, no token): same numbers as bin/dit-calc ----------------
+def _door_agent(h):
+    """-> (agent, rights): anonymous (None, None) when no token is sent; a wrong token is a 401."""
+    try:
+        return door.authenticate(h.headers)
+    except door.Denied as e:
+        raise repl.AuthError(str(e))
+
+@route("GET", "/api/door/read/(\\w+)")
+def _door_read(what, q, body, h):
+    ag, rights = _door_agent(h)
+    if what == "whoami": return {"agent": ag, "rights": rights or "read (anonymous)"}
+    try: return door.read(HUB, what, q)
+    except KeyError as e: return 404, {"error": str(e)}
+
+@route("POST", "/api/door/act")
+def _door_act(q, body, h):
+    if h.read_only: return 403, {"error": "the agent door works on this machine's own address only (loopback), never over the tailnet"}
+    ag, rights = _door_agent(h)
+    try: return door.act(HUB, ag, rights, body.get("verb", ""), body.get("args") or {})
+    except door.Denied as e: return e.code, {"error": str(e)}
+
+@route("GET", "/api/group")
+def _grp(q, body, h): return group.state()
+
+@route("POST", "/api/group/make")
+def _grp_make(q, body, h): return group.make_group(body.get("name"), body.get("url"))
+
+@route("POST", "/api/group/invite")
+def _grp_inv(q, body, h): return group.invite("owner", int(body.get("ttl", group.CODE_TTL)), body.get("url"))
+
+@route("POST", "/api/group/join-request")
+def _grp_join(q, body, h):
+    """Called by a joining machine; the one-time code is the credential (single use, time limited)."""
+    try: return group.join_request(body["code"], body["uuid"], body.get("name") or "machine", body.get("url"))
+    except group.Refused as e: return 403, {"error": str(e)}
+
+@route("POST", "/api/group/accept")
+def _grp_accept(q, body, h):
+    """On the joining machine: ask the keeper (its address) with the code, then become a member under the slot it assigns."""
+    import urllib.request as ur
+    n = node.get() if node.configured() else {"uuid": db.get_setting("machine_uuid") or __import__("uuid").uuid4().hex}
+    if not db.get_setting("machine_uuid"): db.set_setting("machine_uuid", n["uuid"])
+    r = ur.Request(body["keeper"].rstrip("/") + "/api/group/join-request", method="POST", headers={"Content-Type": "application/json"},
+                   data=json.dumps({"code": body["code"], "uuid": n["uuid"], "name": body.get("name") or socket.gethostname(), "url": body.get("url")}).encode())
+    try:
+        with ur.urlopen(r, timeout=15) as x: resp = json.loads(x.read().decode())
+    except Exception as e:
+        raise repl.Refused("the keeper refused or is not reachable: %s" % getattr(e, "reason", e))
+    return group.accept_join(resp, body["code"], n["uuid"], body.get("name") or socket.gethostname())
+
+@route("POST", "/api/group/revoke")
+def _grp_rev(q, body, h): return group.revoke(int(body["slot"]))
+
+@route("POST", "/api/group/rotate")
+def _grp_rot(q, body, h): return group.rotate()
+
 @route("GET", "/api/live")
 def _live_now(q, body, h): return live.snapshot(HUB) if HUB is not None else {"jobs": [], "finished": [], "queue": [], "peer": live.peer_view()}
 
@@ -636,6 +692,7 @@ def boot():
     if mode == "node" and not node.configured():
         node.seed(int(os.environ.get("DIT_SLOT", "0")), name=os.environ.get("DIT_NODE_NAME"), peer=config.PEER, recovering=os.environ.get("DIT_NODE_RECOVERING", "1") != "0")
     db.init()
+    group.start_single()                                  # first launch = single-machine mode: slot 0, nothing shared, until the owner makes a group
     if mode == "node":
         dual.migrate(backup_dir=config.path("backups"))        # idempotent; VACUUM INTO copy first when the database already has data
     else:
