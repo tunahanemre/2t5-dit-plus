@@ -52,6 +52,7 @@ body.sorting{user-select:none;cursor:grabbing}
 .slate{display:inline-flex;gap:8px;align-items:center;margin-top:8px;padding:3px 12px 3px 3px;border:1px solid var(--line2);background:var(--surface2);cursor:pointer;text-align:left}
 .slate img{width:46px;height:26px;object-fit:cover;display:block}.slate .sv{font-size:13px;font-weight:600}.slate .sf{font:800 10px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--accent)}
 .slate:hover{border-color:var(--accent)}
+.slate~.chips .chip.val.fs{display:none}   /* the slate chip already says scene / shot / take "from slate" */
 .links{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .chip.sync{height:auto;min-height:26px;max-width:100%;padding:3px 10px 3px 8px;white-space:normal;text-align:left;overflow-wrap:anywhere;cursor:pointer;font:600 12px var(--mono);color:var(--ink);
   border-color:color-mix(in srgb,var(--pc,var(--line2)) 55%,transparent);background:color-mix(in srgb,var(--pc,var(--p7)) 12%,var(--surface))}
