@@ -277,6 +277,7 @@ def test_replica_trouble_never_touches_an_offload_on_the_primary(world):
                 try: c = P.get(path, token=tok, timeout=5)[0]
                 except Exception: c = -1
                 codes[c] = codes.get(c, 0) + 1
+                time.sleep(0.02)                                   # 8 threads in a tight loop exhaust the ephemeral ports to this one server (Errno 49 for the main thread); 40 requests/s each is still a hammer
     ths = [threading.Thread(target=hammer, daemon=True) for _ in range(8)]
     for t in ths: t.start()
     killer = threading.Thread(target=lambda: (time.sleep(3), S.kill()), daemon=True); killer.start()
@@ -321,7 +322,7 @@ def test_guard_accepts_a_real_mounted_volume_with_the_sentinel(world):
     assert guard.prove_data(mp) == "no drive sentinel (not prepared)"
     open(os.path.join(mp, ".system-mount-sentinel"), "w").close()
     assert guard.prove_data(mp) is None                          # the data guard accepts the STUDIO-SYS-01 sentinel ...
-    assert guard.prove(mp) is not None                           # ... and the same volume is never a copy target (audit C2)
+    assert guard.prove(mp) is not None                           # ... but the STUDIO-SYS-01 sentinel alone is not a drive sentinel, so it is no copy target either
     # the standby boots with its data folder made BELOW the proven root, one level at a time
     S = world.mk("standby", "standby", free_port(), free_port(), world.empty)
     S.env["DIT_DATA"] = os.path.join(mp, "01-APPS", "dit-server", "data"); S.env["DIT_DATA_GUARD"] = mp

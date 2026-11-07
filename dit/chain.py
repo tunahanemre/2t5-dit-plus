@@ -193,8 +193,8 @@ class Hub:
         """Write the drive sentinel once, on the user's click, then classify the volume again."""
         import uuid
         nm = os.path.basename(mount.rstrip("/"))
-        if guard.excluded_name(nm) or guard.system_sentinel(mount):
-            raise ValueError("%s is excluded or a 2T5 system volume: it is never a card and never a target" % nm)
+        if guard.excluded_name(nm) or guard.excluded_uuid(guard.volume_uuid(mount)):
+            raise ValueError("%s is excluded: it is never a card and never a target" % nm)
         if nm == config.DRIVE_COPY_VOLUME and not db.get_setting("drive_copy_enabled", False):
             raise ValueError("Drive copy (%s) opens after Show: it is locked until the setting 'drive_copy_enabled' is switched on" % nm)
         tok = "2T5-DRIVE-" + uuid.uuid4().hex[:12]

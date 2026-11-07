@@ -40,11 +40,37 @@ def system_volume_name(*names):
 
 
 def system_sentinel(root):
-    """The sentinel of a 2T5 system volume (STUDIO-SYS-01, STUDIO-SYS-04, STUDIO-VAULT-A), or None. Such a volume is never a copy target, whatever it is called."""
+    """The sentinel file of a 2T5 system volume (STUDIO-SYS-01, STUDIO-SYS-04, STUDIO-VAULT-A), or None. It is NOT a reason to refuse anything by itself (STUDIO-SYS-04 and STUDIO-VAULT-A may be
+    prepared as destinations; STUDIO-SYS-01 is refused by name and UUID). Only `.2t5-dit-drive` makes a drive."""
     for n in config.OTHER_SENTINELS:
         if os.path.isfile(os.path.join(root, n)):
             return n
     return None
+
+
+_uuid_cache = {}
+
+
+def volume_uuid(root):
+    """The volume UUID of a mounted path (diskutil, cached per device id: a mount session)."""
+    try:
+        d = dev(root)
+    except OSError:
+        return None
+    if d not in _uuid_cache:
+        u = None
+        try:
+            import plistlib, subprocess
+            out = subprocess.run(["/usr/sbin/diskutil", "info", "-plist", root], capture_output=True, timeout=10).stdout
+            u = (plistlib.loads(out).get("VolumeUUID") or "").upper() or None
+        except Exception:
+            u = None
+        _uuid_cache[d] = u
+    return _uuid_cache[d]
+
+
+def excluded_uuid(uuid):
+    return bool(uuid) and uuid.upper() in config.EXCLUDED_UUIDS
 
 
 def sentinel_of(root):
@@ -65,15 +91,15 @@ def _mounted(root):
 
 
 def prove(root):
-    """Return None when `root` is a proven COPY TARGET (a DIT-prepared drive), else the reason. A 2T5 system volume (STUDIO-SYS-01, STUDIO-SYS-04, STUDIO-VAULT-A) never is."""
+    """Return None when `root` is a proven COPY TARGET (a DIT-prepared drive: `.2t5-dit-drive`), else the reason. STUDIO-SYS-01 (by name or UUID), the boot disk and A001 never are."""
     try:
         why = _mounted(root)
         if why:
             return why
         if excluded_name(os.path.basename(root.rstrip("/"))):
             return "excluded volume (never a card, never a target)"
-        if system_sentinel(root):
-            return "a 2T5 system volume (it carries %s): never a copy target" % system_sentinel(root)
+        if excluded_uuid(volume_uuid(root)):
+            return "excluded volume (never a card, never a target)"
         if sentinel_of(root) is None:
             return "no drive sentinel (not prepared)"
     except OSError as e:

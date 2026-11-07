@@ -90,8 +90,8 @@ def classify(v):
     m = v["mount"]
     if guard.excluded_name(v.get("name"), v.get("volume_name"), os.path.basename(m.rstrip("/"))):
         return "system", "excluded volume (never a card, never a target)"
-    if guard.system_sentinel(m):
-        return "system", "2T5 system volume (it carries %s): never a card, never a target" % guard.system_sentinel(m)
+    if guard.excluded_uuid(v.get("volume_uuid")):
+        return "system", "excluded volume (never a card, never a target)"
     try:
         if os.path.realpath(m) == "/" or guard.dev(m) == guard.dev("/"):
             return "system", "boot volume"
@@ -126,8 +126,8 @@ def prepare_drive(mount, token):
     """Write the drive sentinel ONCE, on the user's click. Refuses the boot disk."""
     if guard.dev(mount) == guard.dev("/"):
         raise guard.GuardError("refusing the internal disk")
-    if guard.excluded_name(os.path.basename(mount.rstrip("/"))) or guard.system_sentinel(mount):
-        raise guard.GuardError("refusing a 2T5 system volume")
+    if guard.excluded_name(os.path.basename(mount.rstrip("/"))) or guard.excluded_uuid(guard.volume_uuid(mount)):
+        raise guard.GuardError("refusing an excluded volume")
     p = os.path.join(mount, config.DRIVE_SENTINEL)
     if os.path.exists(p):
         return open(p).read().strip()

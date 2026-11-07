@@ -26,12 +26,12 @@ def folder_ok(folder):
     vol_root = config.VOLUMES.rstrip("/") + "/"
     if real.startswith(vol_root):
         top = real[len(vol_root):].split("/")[0]
-        if guard.base_name(top) == config.DRIVE_COPY_VOLUME:
+        if guard.base_name(top) == config.DRIVE_COPY_VOLUME and not db.get_setting("drive_copy_enabled", False):
             return "the Drive-copy volume is a live Google Drive mirror: exports are not written there"
         if guard.excluded_name(top):
             return "%s is excluded (never written to)" % top
-        if guard.system_sentinel(os.path.join(vol_root, top)):
-            return "%s is a 2T5 system volume: exports are not written there" % top
+        if guard.excluded_uuid(guard.volume_uuid(os.path.join(vol_root, top))):
+            return "%s is excluded (never written to)" % top
     if not os.access(real, os.W_OK):
         return "that folder is not writable"
     return None

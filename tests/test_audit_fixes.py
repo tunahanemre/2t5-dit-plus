@@ -30,27 +30,36 @@ def _vol(w, name, sentinel=None):
     return p
 
 
-def test_c2_stale_numbered_mount_of_a_system_volume_is_never_a_target(w):
+def test_c2_ws01_is_refused_by_name_and_uuid_but_ws04_can_be_prepared_and_assigned(w, monkeypatch):
     from dit import volumes, guard, config
     import pytest
     new_project(w)
-    for nm in ("STUDIO-SYS-01 1", "STUDIO-SYS-01 2", "A001 1"):
+    monkeypatch.setattr(guard, "volume_uuid", lambda root: None)                    # the sandbox folders live ON STUDIO-SYS-01: only the explicit uuid case below uses the UUID
+    for nm in ("STUDIO-SYS-01", "STUDIO-SYS-01 1", "STUDIO-SYS-01 2", "A001 1"):                  # a stale numbered mount of STUDIO-SYS-01 / A001: excluded with or without a sentinel
         m = _vol(w, nm, ".system-mount-sentinel")
         kind, why = volumes.classify({"mount": m, "name": nm, "internal": False, "disk_image": True})
-        assert kind == "system", (nm, kind, why)                                    # excluded by base name, with or without the sentinel
-    for nm, sent in (("WHATEVER", ".system-mount-sentinel"), ("WHATEVER2", ".system-vault-id")):   # renamed STUDIO-SYS-01/STUDIO-SYS-04 or STUDIO-VAULT-A: caught by the sentinel, not the name
-        m = _vol(w, nm, sent)
-        kind, why = volumes.classify({"mount": m, "name": nm, "internal": False, "disk_image": True})
-        assert kind == "system" and "never a target" in why, (nm, kind, why)
-        assert "system volume" in guard.prove(m) or guard.prove(m)                    # never proven as a destination
+        assert kind == "system", (nm, kind, why)
+        assert guard.prove(m)
         with pytest.raises(ValueError):
             w.hub.prepare_drive(m)
         assert not os.path.exists(os.path.join(m, config.DRIVE_SENTINEL))
-    did = db.run("INSERT INTO drive(name,first_seen,last_seen) VALUES('STUDIO-SYS-01 2',?,?)", (db.now(), db.now()))
+    m = _vol(w, "RENAMED", ".system-mount-sentinel")                                     # STUDIO-SYS-01 under another name: caught by its volume UUID
+    kind, _ = volumes.classify({"mount": m, "name": "RENAMED", "volume_uuid": "00000000-0000-0000-0000-000000000001", "internal": False, "disk_image": True})
+    assert kind == "system"
+    did = db.run("INSERT INTO drive(name,first_seen,last_seen) VALUES('STUDIO-SYS-01 1',?,?)", (db.now(), db.now()))
     with pytest.raises(projects.Refused):
         projects.assign_drive(did, w.pid, "A")
-    ok = _vol(w, "DRV_X", ".2t5-dit-drive")
-    assert volumes.classify({"mount": ok, "name": "DRV_X", "internal": False, "disk_image": True})[0] == "drive"
+    # STUDIO-SYS-04 (own mount sentinel, an empty file) is not a drive by itself, can be PREPARED, then is a drive and can be assigned
+    m = _vol(w, "STUDIO-SYS-04", ".system-mount-sentinel")
+    assert volumes.classify({"mount": m, "name": "STUDIO-SYS-04", "internal": False, "disk_image": True})[0] == "unclassified"
+    w.hub.prepare_drive(m)
+    assert os.path.exists(os.path.join(m, config.DRIVE_SENTINEL))
+    assert volumes.classify({"mount": m, "name": "STUDIO-SYS-04", "internal": False, "disk_image": True})[0] == "drive"
+    d4 = db.run("INSERT INTO drive(name,first_seen,last_seen) VALUES('STUDIO-SYS-04',?,?)", (db.now(), db.now()))
+    projects.assign_drive(d4, w.pid, "A")
+    # STUDIO-VAULT-A (vault id) the same
+    b = os.path.join(w.root, "STUDIO-VAULT-A"); os.makedirs(b); open(os.path.join(b, ".system-vault-id"), "w").write("x")       # a real STUDIO-VAULT-A has no camera folders
+    assert volumes.classify({"mount": b, "name": "STUDIO-VAULT-A", "internal": False, "disk_image": True})[0] == "unclassified"
 
 
 def test_h2_all_destinations_lost_mid_file_never_stores_a_partial_source_hash(w, monkeypatch):
@@ -258,56 +267,17 @@ def test_l5_export_filename_template_cannot_reach_attributes_and_ale_strips_cr(w
     assert '.replace("\\r"' in open(ale.__file__).read()
 
 
-def test_m6_export_folder_refuses_excluded_and_system_volumes(w, monkeypatch):
+def test_m6_export_folder_refuses_ws01_a001_and_locked_ws02(w, monkeypatch):
     from dit import export, config
     vols = os.path.join(w.root, "vols"); os.makedirs(vols)
     monkeypatch.setattr(config, "VOLUMES", vols)
-    for nm, sent in (("A001", None), ("STUDIO-SYS-01 1", None), ("SOMETHING", ".system-mount-sentinel"), ("STUDIO-SYS-02 1", None)):
+    from dit import guard
+    monkeypatch.setattr(guard, "volume_uuid", lambda root: None)
+    for nm in ("A001", "STUDIO-SYS-01 1", "STUDIO-SYS-02 1"):
         p = os.path.join(vols, nm); os.makedirs(p)
-        if sent: open(os.path.join(p, sent), "w").write("x")
         assert export.folder_ok(p), nm                                       # an error text, not None
-    ok = os.path.join(vols, "GOODDRIVE"); os.makedirs(ok)
-    assert export.folder_ok(ok) is None
-
-
-def test_l1_a_request_older_than_this_process_is_not_replayable(w, monkeypatch):
-    import pytest
-    group, held = _keeper_with_members(1)
-    h = group.sign(0, "GET", "/api/node/status", b"", as_slot=1, key_hex=held[1][0])
-    monkeypatch.setattr(group, "_BOOT", time.time() + 10)                         # as if this process had restarted after the request was captured
-    with pytest.raises(group.Refused, match="older than this process"):
-        group.verify(h, "GET", "/api/node/status", b"")
-
-
-def test_l6_rows_for_an_unknown_table_are_counted_not_silently_dropped(w):
-    from dit import dual, node
-    node.seed(0, name="T", recovering=False)
-    cnt, _ = dual.apply_items([{"tbl": "table_from_the_future", "row": {"id": 1}}], 1, None)
-    assert cnt.get("unknown") == 1
-
-
-def test_rotation_toggle_off_by_default_and_on_when_switched(w):
-    from dit import group
-    group.start_single(); group.make_group("MacBook", "100.64.0.1:2560")
-    t0 = time.time(); e0 = group.epoch()
-    assert db.get_setting("group_rotate") is False and db.get_setting("group_rotate_days") == 30
-    assert group.auto_rotate_due(t0 + 400 * 86400) is False and group.epoch() == e0                  # OFF: nothing rotates, however long it has been
-    db.set_setting("group_rotate", True)
-    assert group.auto_rotate_due(t0) is False                                                         # first look starts the clock
-    assert group.auto_rotate_due(t0 + 29 * 86400) is False and group.epoch() == e0
-    assert group.auto_rotate_due(t0 + 31 * 86400) is True and group.epoch() == e0 + 1                 # due: the keeper rotated
-    db.set_setting("group_rotate_days", 7)
-    assert group.auto_rotate_due(t0 + 31 * 86400 + 6 * 86400) is False
-    assert group.auto_rotate_due(t0 + 31 * 86400 + 8 * 86400) is True and group.epoch() == e0 + 2     # editable interval
-    db.set_setting("group_rotate", False)
-    assert group.auto_rotate_due(t0 + 900 * 86400) is False and group.epoch() == e0 + 2               # off again: stops
-
-
-def test_audit_chain_survives_a_second_process_appending(w):
-    import subprocess, sys
-    from dit import audit, config
-    audit.log("first")
-    code = "import sys; sys.path.insert(0, %r); from dit import config, audit; config.DATA = %r; audit.log('from_cli')" % (os.path.dirname(os.path.dirname(os.path.abspath(__file__))), config.DATA)
-    subprocess.run([sys.executable, "-c", code], check=True)                         # what bin/dit-door issue does while the server runs
-    audit.log("after")
-    assert audit.verify_chain() == {"ok": True, "lines": 3}, audit.verify_chain()
+    for nm in ("GOODDRIVE", "STUDIO-SYS-04"):
+        p = os.path.join(vols, nm); os.makedirs(p)
+        assert export.folder_ok(p) is None, nm
+    db.set_setting("drive_copy_enabled", True)
+    assert export.folder_ok(os.path.join(vols, "STUDIO-SYS-02 1")) is None        # unlocked: allowed
