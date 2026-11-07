@@ -26,4 +26,5 @@ m = json.loads(db.one("SELECT meta_json FROM clip WHERE job_id=? AND rel=?", (j1
 m["user"]["comment"] = {"v": "Director likes this one", "ts": "2099-01-01T00:00:00.000Z", "by": 1}
 db.run("UPDATE clip SET meta_json=? WHERE job_id=? AND rel=?", (json.dumps(m), j1, clips[0]["rel"]))
 db.run("UPDATE job SET reason=? WHERE id=?", ("MHL error: both copies are verified byte for byte, but the ASC MHL for copy B is missing or failed its check. Not marked safe.", j2))
+db.run("UPDATE job SET meta_done=1")           # else the server rebuilds the clip records from the (fake) copy folders at start
 print(json.dumps({"j1": j1, "j2": j2, "project1": db.one("SELECT project_id p FROM job WHERE id=?", (j1,))["p"], "day1": db.one("SELECT day_id d FROM job WHERE id=?", (j1,))["d"]}))
