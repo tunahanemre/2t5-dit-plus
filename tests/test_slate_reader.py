@@ -185,6 +185,8 @@ def test_fills_empty_fields_marks_them_from_slate_and_keeps_the_frame(lite, clip
     s = m["slate_read"]
     assert s["fields"]["roll"]["v"] == "A003" and s["fields"]["camera"]["v"] == "B" and s["fields"]["date"]["v"] == "08/11/2026"     # the extras are kept in the record
     assert "SCENE" in s["text"] and s["region"] == "head" and s["filled"] == ["scene", "shot", "take"] and s["conf"] > 0.5
+    assert (s["scene"], s["shot"], s["take"]) == ("12A", "3", "4")                                  # flat copies for other readers (sound sync)
+    assert s["clap_s"] == pytest.approx(5.5, abs=0.15) and s["clap_frame"] == pytest.approx(5.5 * 25, abs=4)   # the fixture claps when the board closes, at 5.5 s
     th = R.thumb_path(jid, s["thumb"])
     assert th and 2_000 < os.path.getsize(th) < 80_000 and open(th, "rb").read(2) == b"\xff\xd8"        # a small JPEG
     tr = meta_of(jid, "CLIPS/tr_hand.mp4")

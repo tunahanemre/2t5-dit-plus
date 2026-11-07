@@ -145,7 +145,7 @@ class FfmpegSource:
         best, at = 0.0, None
         for i in range(25, len(e)):
             base = sum(e[i - 25:i - 3]) / 22 + 20
-            if e[i] >= 1500 and e[i] / base >= 8 and e[i] > best:
+            if e[i] >= 400 and e[i] / base >= 15 and e[i] > best:                # a sharp rise out of near-quiet, not just loud
                 best, at = e[i], i
         return None if at is None else start + at * win / 8000.0
 
@@ -228,7 +228,7 @@ class _Run:
     """What one clip's reading has seen so far: every frame that showed slate labels (`seen`), and every reading that was a slate (`reads`)."""
 
     def __init__(self):
-        self.seen, self.reads = [], []
+        self.seen, self.reads, self.claps = [], [], {}
 
     def note(self, cand):
         p = cand["parsed"]
@@ -348,6 +348,7 @@ def read_clip(path, tech, ocr_fn=None, source=None):
         clap = src.clap(a, b - a)
         if clap is not None:
             stats["clap"] = round(clap, 2)
+            run.claps[name] = clap
             frames.sort(key=lambda f: abs(f[0] - (clap - 0.4)))        # the slate is in view just before the clap
         _scan(frames, ocr_fn, name, stats, run)
         if not run.reads and clap is not None:                          # a denser look around the clap (the slate may be on screen for a second only)
@@ -364,7 +365,7 @@ def read_clip(path, tech, ocr_fn=None, source=None):
         return None
     parsed = dict(best["parsed"], fields=fields)
     stats["reads"] = len(run.reads)
-    return {"frame": {k: best[k] for k in ("t", "region", "upside_down", "jpeg")}, "parsed": parsed, "stats": stats}
+    return {"frame": {k: best[k] for k in ("t", "region", "upside_down", "jpeg")}, "parsed": parsed, "stats": stats, "clap_s": run.claps.get(best["region"]), "fps": tech.get("fps")}
 
 
 # ---------------------------------------------------------------------------------------------------------------- the clip record
@@ -421,6 +422,16 @@ def apply(job_id, rel, res):
             "fields": {k: {"v": v["v"], "conf": v["conf"], "how": v["how"], "votes": v.get("votes"), "of": v.get("of")} for k, v in p["fields"].items()}, "filled": filled,
             "conf": max([v["conf"] for v in p["fields"].values()] or [0]), "text": p["text"][:2000], "ms": res["stats"].get("ms"), "frames": res["stats"].get("frames"),
         }
+        s = m["slate_read"]
+        for f in slateparse.CORE:                                            # flat copies for readers that only want the values (the sound-sync hook reads scene / shot / take / clap_frame)
+            if f in p["fields"]:
+                s[f] = p["fields"][f]["v"]
+        if res.get("clap_s") is not None:
+            s["clap_s"] = round(res["clap_s"], 3)
+            try:
+                s["clap_frame"] = int(round(res["clap_s"] * float(res.get("fps") or 25)))
+            except (TypeError, ValueError):
+                pass
         db.run("UPDATE clip SET meta_json=? WHERE job_id=? AND rel=?", (json.dumps(m), job_id, rel))
     if filled:
         try:
