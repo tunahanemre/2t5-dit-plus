@@ -881,8 +881,8 @@ def archive_database(tag):
     """Rename (never delete) the SQLite files and the index so a fresh standby can start. Returns the new names."""
     out = []
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    for rel in ("dit.db", "dit.db-wal", "dit.db-shm", os.path.join("index", "index.db"), os.path.join("index", "index.db-wal"), os.path.join("index", "index.db-shm")):
-        p = os.path.join(config.DATA, rel)
+    paths = [config.db_path() + x for x in ("", "-wal", "-shm")] + [os.path.join(config.DATA, "index", "index.db" + x) for x in ("", "-wal", "-shm")]
+    for p in paths:
         if os.path.exists(p):
             n = "%s.%s-%s" % (p, tag, stamp)
             os.rename(p, n); out.append(n)

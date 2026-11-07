@@ -18,6 +18,9 @@ CREATE TABLE IF NOT EXISTS ix_cur(id INTEGER PRIMARY KEY, drive_key TEXT NOT NUL
 CREATE INDEX IF NOT EXISTS ix_cur_drive ON ix_cur(drive_key, path);
 CREATE INDEX IF NOT EXISTS ix_cur_ns ON ix_cur(name, size);
 CREATE VIRTUAL TABLE IF NOT EXISTS ix_fts USING fts5(name, path, content='ix_cur', content_rowid='id', tokenize="unicode61 remove_diacritics 2 tokenchars '-:./_'", prefix='2 3');
+CREATE TABLE IF NOT EXISTS px_drive(slot INTEGER NOT NULL, key TEXT NOT NULL, peer TEXT, name TEXT, serial TEXT, uuid TEXT, capacity INTEGER, kind TEXT, last_seen TEXT, attached INTEGER, files INTEGER, snap_id INTEGER, snap_finished TEXT, pulled TEXT, PRIMARY KEY(slot,key));
+CREATE TABLE IF NOT EXISTS px_cur(slot INTEGER NOT NULL, drive_key TEXT NOT NULL, path TEXT NOT NULL, name TEXT NOT NULL, size INTEGER, mtime INTEGER, PRIMARY KEY(slot,drive_key,path)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS px_stage(slot INTEGER NOT NULL, drive_key TEXT NOT NULL, path TEXT NOT NULL, name TEXT NOT NULL, size INTEGER, mtime INTEGER);
 CREATE TABLE IF NOT EXISTS ix_swap_pending(drive_key TEXT PRIMARY KEY, ts TEXT NOT NULL, snap_path TEXT);
 """
 # a chunked swap (too big for one transaction) leaves ix_swap_pending behind if it dies: the saved snapshot is then put back at the next start
@@ -392,3 +395,63 @@ class DiskIndex:
     def holders(self, name, size):
         with self._c() as c:
             return [dict(r) for r in c.execute("SELECT d.name drive, d.attached, c.path FROM ix_cur c JOIN ix_drive d ON d.key=c.drive_key WHERE c.name=? AND c.size=?", (name, size))]
+
+    # ---- the other Mac's disk index (pulled over the node link; derived data, replaced whole per drive, never written to a drive) ----
+    def serve_summary(self):
+        """What this Mac offers a peer: its drives with the last complete snapshot marker. Names, sizes and dates only."""
+        out = []
+        for d in self.drives():
+            last = d.get("last") or {}
+            out.append({"key": d["key"], "name": d["name"], "serial": d["serial"], "uuid": d["uuid"], "capacity": d["capacity"], "kind": d["kind"], "last_seen": d["last_seen"],
+                        "attached": d["attached"], "files": d["files"], "snap_id": last.get("id"), "snap_finished": last.get("finished")})
+        return out
+
+    def serve_rows(self, key, after=0, limit=5000):
+        with self._c() as c:
+            rows = [dict(r) for r in c.execute("SELECT id,path,name,size,mtime FROM ix_cur WHERE drive_key=? AND id>? ORDER BY id LIMIT ?", (key, int(after), int(limit)))]
+        return {"rows": rows, "upto": rows[-1]["id"] if rows else int(after), "more": len(rows) >= int(limit)}
+
+    def peer_marker(self, slot, key):
+        with self._c() as c:
+            r = c.execute("SELECT snap_id,files,last_seen FROM px_drive WHERE slot=? AND key=?", (int(slot), key)).fetchone()
+        return dict(r) if r else None
+
+    def peer_stage_add(self, slot, key, rows):
+        with self.lock, self._c() as c:
+            c.executemany("INSERT INTO px_stage(slot,drive_key,path,name,size,mtime) VALUES(?,?,?,?,?,?)", [(int(slot), key, r["path"], r["name"], r["size"], r["mtime"]) for r in rows])
+
+    def peer_stage_reset(self, slot, key):
+        with self.lock, self._c() as c:
+            c.execute("DELETE FROM px_stage WHERE slot=? AND drive_key=?", (int(slot), key))
+
+    def peer_commit(self, slot, peer, d):
+        """One transaction: the staged rows replace the drive's old peer rows, the drive record is stored."""
+        with self.lock, self._c() as c:
+            c.execute("BEGIN IMMEDIATE")
+            try:
+                c.execute("DELETE FROM px_cur WHERE slot=? AND drive_key=?", (int(slot), d["key"]))
+                c.execute("INSERT OR REPLACE INTO px_cur(slot,drive_key,path,name,size,mtime) SELECT slot,drive_key,path,name,size,mtime FROM px_stage WHERE slot=? AND drive_key=?", (int(slot), d["key"]))
+                c.execute("DELETE FROM px_stage WHERE slot=? AND drive_key=?", (int(slot), d["key"]))
+                c.execute("INSERT OR REPLACE INTO px_drive(slot,key,peer,name,serial,uuid,capacity,kind,last_seen,attached,files,snap_id,snap_finished,pulled) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                          (int(slot), d["key"], peer, d["name"], d["serial"], d["uuid"], d["capacity"], d["kind"], d["last_seen"], d["attached"], d["files"], d["snap_id"], d["snap_finished"], time.strftime("%Y-%m-%dT%H:%M:%S")))
+                c.execute("COMMIT")
+            except BaseException:
+                c.execute("ROLLBACK"); raise
+
+    def peer_touch(self, slot, d):
+        """Metadata-only refresh (attached / last seen) when the file list did not change."""
+        with self.lock, self._c() as c:
+            c.execute("UPDATE px_drive SET attached=?, last_seen=? WHERE slot=? AND key=?", (d["attached"], d["last_seen"], int(slot), d["key"]))
+
+    def peer_drives(self):
+        with self._c() as c:
+            return [dict(r) for r in c.execute("SELECT * FROM px_drive ORDER BY slot,name")]
+
+    def peer_search(self, q, limit=100):
+        q = (q or "").strip()
+        if not q:
+            return []
+        like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        with self._c() as c:
+            return [dict(r) for r in c.execute("SELECT c.slot, d.peer, d.name drive, d.attached, c.path, c.size, c.mtime FROM px_cur c JOIN px_drive d ON d.slot=c.slot AND d.key=c.drive_key "
+                                               "WHERE c.path LIKE ? ESCAPE '\\' ORDER BY c.path LIMIT ?", (like, int(limit)))]

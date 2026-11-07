@@ -11,6 +11,7 @@ PEER = os.environ.get("DIT_PEER") or None                  # the other machine's
 REPL_TOKEN_FILE = os.environ.get("DIT_REPL_TOKEN_FILE") or os.path.join(HOME, ".private-config", "dit-repl.env")
 SECRETS = os.environ.get("DIT_TELEGRAM_ENV") or os.path.join(HOME, ".private-config", "dit-telegram.env")
 TELEGRAM_API = os.environ.get("DIT_TELEGRAM_API", "https://api.telegram.org")
+DB_INTERNAL = False                                        # set at boot for the dual-active node role: its live database is on the internal disk even when DATA is on a guarded volume
 DRIVE_SENTINEL = ".2t5-dit-drive"
 OTHER_SENTINELS = (".system-mount-sentinel", ".system-vault-id")      # STUDIO-SYS-01/STUDIO-SYS-04, STUDIO-VAULT-A
 CARD_ID_FILE = ".2t5-card-id"
@@ -85,6 +86,16 @@ def makedirs(p):
 
 def path(*a):
     return os.path.join(DATA, *a)
+
+def db_path():
+    """Where the LIVE database file is. It is always on this Mac's INTERNAL disk: with a guarded data volume (the mini: DATA on STUDIO-SYS-01) it is
+    `<STATE_DIR>/dit.db`, otherwise `<DATA>/dit.db` (DATA is internal already). DIT_DB_PATH overrides. STUDIO-SYS-01 then holds only the batched home copy
+    (dit/homecopy.py)."""
+    if os.environ.get("DIT_DB_PATH"):
+        return os.environ["DIT_DB_PATH"]
+    if DATA_GUARD and DB_INTERNAL:
+        return os.path.join(STATE_DIR, "dit.db")
+    return os.path.join(DATA, "dit.db")
 
 _lock = threading.Lock()
 def load_env_file(p):

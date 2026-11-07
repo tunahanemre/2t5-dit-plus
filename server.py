@@ -6,7 +6,7 @@ import json, logging, mimetypes, os, re, socket, subprocess, sys, threading, tim
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from dit import config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, clipmeta, door, group, VERSION
+from dit import homecopy, config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, clipmeta, door, group, VERSION
 
 PORT = int(os.environ.get("DIT_PORT", "2560"))
 UI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
@@ -203,7 +203,7 @@ def _health(q, body, h):
     return {"ok": True, "version": VERSION, "role": role.role(), "live": bool(getattr(HUB, "live", True)), "epoch": role.get().get("epoch"), "now": db.now(), "watcher": HUB.watcher.is_alive(), "ascmhl": __import__("dit.mhl", fromlist=["x"]).available(), "volumes": len(HUB.vols), "running": list(HUB.running)}
 
 @route("GET", "/api/state")
-def _state(q, body, h): return {**api.state(HUB), "read_only": bool((h.read_only and not db.get_setting("remote_actions", False)) or not _live()), "role": role.role()}
+def _state(q, body, h): return {**api.state(HUB), "read_only": bool((h.read_only and not db.get_setting("remote_actions", False)) or not _live()), "role": role.role(), "dual": node.configured()}
 
 @route("GET", "/api/projects")
 def _projects(q, body, h):
@@ -586,6 +586,25 @@ def _nchoose(q, body, h):
 @route("GET", "/api/node/link")
 def _nlink(q, body, h): return dual.link_info(HUB)
 
+@route("GET", "/api/node/diskindex")
+def _ndiskindex(q, body, h):
+    _tok(h); _need_node()
+    return dual.serve_diskindex(q.get("drive"), int(q.get("after", 0)), int(q.get("limit", 5000)))
+
+@route("GET", "/api/index/peer-drives")
+def _ixpd(q, body, h): return {"drives": IDX.peer_drives()}
+
+@route("GET", "/api/index/peer-search")
+def _ixps(q, body, h): return {"results": IDX.peer_search(q.get("q", ""))}
+
+@route("GET", "/api/trash")
+def _trash(q, body, h):
+    """Projects and report revisions that were deleted and can still be restored (Undo list in the page)."""
+    if not node.configured(): return {"projects": [], "reports": []}
+    notlive = "NOT " + dual.LIVE
+    return {"projects": db.q("SELECT id,name,client,deleted_at FROM project WHERE %s ORDER BY deleted_at DESC LIMIT 100" % notlive),
+            "reports": db.q("SELECT MIN(id) id,level,ref,rev,GROUP_CONCAT(fmt) fmts,MAX(deleted_at) deleted_at FROM report WHERE %s GROUP BY level,ref,rslot,rev ORDER BY deleted_at DESC LIMIT 100" % notlive)}
+
 @route("POST", "/api/project/(\\d+)/delete")
 def _pdel(pid, q, body, h): dual.delete_project(int(pid)); return {"ok": True, "undo": "/api/project/%s/restore" % pid}
 
@@ -691,6 +710,13 @@ def boot():
     r = role.get()
     if mode == "node" and not node.configured():
         node.seed(int(os.environ.get("DIT_SLOT", "0")), name=os.environ.get("DIT_NODE_NAME"), peer=config.PEER, recovering=os.environ.get("DIT_NODE_RECOVERING", "1") != "0")
+    config.DB_INTERNAL = (mode == "node")
+    if config.DATA_GUARD and mode == "node":
+        try:
+            mv = homecopy.migrate_to_internal()
+            if mv.get("moved"): log.info("database moved to the internal disk: %s", mv)
+        except OSError as e:
+            BOOT["why"] = "database move failed: %s" % e; raise
     db.init()
     group.start_single()                                  # first launch = single-machine mode: slot 0, nothing shared, until the owner makes a group
     if mode == "node":
@@ -702,6 +728,8 @@ def boot():
             repl.on_promoted_boot(); repl.meta_set("promoted_boot_epoch", r["epoch"])
         HUB = chain.Hub()
         live.HUB = HUB
+        if mode == "node" and homecopy.home_dir():
+            homecopy.HOME = homecopy.HomeCopy(homecopy.home_dir()); homecopy.HOME.start()
         HUB.start()
         IDX = diskindex.DiskIndex()
         HUB.indexer = IDX
@@ -716,6 +744,7 @@ def boot():
         HUB._attach = attach_and_index
         orig_d = HUB._detach
         HUB._detach = lambda m: (IDX.gone(m), orig_d(m))
+        dual.INDEX = IDX
         if mode == "node":
             peers = [x.strip() for x in (os.environ.get("DIT_PEERS") or config.PEER or "").split(",") if x.strip()]
             dual.SYNC = dual.NodeSync(peers)

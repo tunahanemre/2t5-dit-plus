@@ -5,7 +5,7 @@ from . import config, db, guard, notify, audit, ident, gear as gearmod, projects
 
 
 def fmt_free():
-    u = shutil.disk_usage(config.DATA if os.path.isdir(config.DATA) else "/")
+    _d = os.path.dirname(config.db_path()); u = shutil.disk_usage(_d if os.path.isdir(_d) else "/")
     return {"free": u.free, "total": u.total, "pct": round(u.free / u.total * 100, 1)}
 
 

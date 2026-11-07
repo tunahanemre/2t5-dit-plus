@@ -431,7 +431,7 @@ class Hub:
                 db.run("UPDATE job SET state='blocked', reason='the project is not active' WHERE id=?", (job_id,))
                 return
             import shutil
-            if shutil.disk_usage(config.DATA).free / 1e9 < float(db.get_setting("min_free_block_gb", 5)):
+            if shutil.disk_usage(os.path.dirname(db._path) or config.DATA).free / 1e9 < float(db.get_setting("min_free_block_gb", 5)):
                 db.run("UPDATE job SET state='blocked', reason='the internal disk is nearly full (job journal needs room)' WHERE id=?", (job_id,))
                 notify.alert("internal_full", "Not starting: the internal disk has under 5 GB free.", card_key=key, level="bad", dedupe="intfull:%s" % job_id, job_id=job_id)
                 return

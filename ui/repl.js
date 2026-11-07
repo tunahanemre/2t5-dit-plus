@@ -13,8 +13,18 @@
     return j;
   };
   const NAMES = { primary: 'PRIMARY', standby: 'STANDBY', fenced: 'FENCED', unconfigured: 'NO ROLE' };
+  /* dual-active node: the bar has THREE states (synced / catching up / not syncing) and a home-copy note; no promote button, nobody is "the primary" */
+  function paintNode() {
+    bar.className = 'linkbar node ' + (L.tone || 'bad');
+    role.textContent = L.tone === 'ok' ? 'SYNCED' : L.tone === 'warn' ? 'CATCHING UP' : 'NOT SYNCING';
+    role.className = 'chip ' + (L.tone || 'bad');
+    const home = L.home ? ' · Home copy on STUDIO-SYS-01: ' + (L.home.last_at ? new Date(L.home.last_at * 1000).toTimeString().slice(0, 5) : 'not yet') + (L.home.error ? ' (' + L.home.error + ')' : '') : '';
+    text.textContent = (L.text || '') + home;
+    btn.hidden = true; if (!open) sheet.hidden = true;
+  }
   function paint() {
     if (!L) return;
+    if (L.role === 'node') return paintNode();
     const r = L.role || 'unconfigured';
     bar.className = 'linkbar ' + (r === 'unconfigured' ? 'norole' : r);
     role.textContent = NAMES[r] || r; role.className = 'chip ' + (r === 'primary' ? 'ok' : r === 'standby' ? '' : 'bad');
@@ -28,7 +38,10 @@
     if (!open) sheet.hidden = true;
   }
   async function poll() {
-    try { L = await call('/link'); } catch (e) { L = L || { role: 'unconfigured', text: 'Cannot reach the server' }; L = { ...L, text: 'Cannot reach the server: ' + e.message }; }
+    try {
+      L = await call('/link');
+      if (L.role === 'node') { const r = await fetch('/api/node/link'); if (r.ok) L = await r.json(); }
+    } catch (e) { L = L || { role: 'unconfigured', text: 'Cannot reach the server' }; L = { ...L, text: 'Cannot reach the server: ' + e.message }; }
     paint();
   }
   function paintSheet() {

@@ -794,6 +794,16 @@ def _call(base, path, params=None, timeout=6, method="GET", body=None, raw=False
 
 
 SYNC = None          # the running NodeSync
+INDEX = None         # the DiskIndex of this process (set at boot): served to peers and filled from them
+INDEX_EVERY = float(os.environ.get("DIT_INDEX_PULL_EVERY", "300"))
+
+
+def serve_diskindex(drive=None, after=0, limit=5000):
+    if INDEX is None:
+        return {"drives": []}
+    if drive:
+        return INDEX.serve_rows(drive, after, max(1, min(int(limit), 20000)))
+    return {"drives": INDEX.serve_summary()}
 
 
 class NodeSync(threading.Thread):
@@ -900,6 +910,7 @@ class NodeSync(threading.Thread):
             for k in range(3):
                 meta_set("cur:%s:%d" % (peer_uuid, k), 0)         # the peer re-seeded: start again, applying is idempotent
         meta_set(dbid_key, ps.get("db_id"))
+        self.maybe_index(base, peer_slot, ps)
         left = 0
         for k in range(3):
             left += max(0, (ps["seq"].get(str(k)) or 0) - int(meta_get("cur:%s:%d" % (peer_uuid, k), 0) or 0))
@@ -951,6 +962,39 @@ class NodeSync(threading.Thread):
                     break
         self.sync_files(base)
         self.sync_audit(base, peer_slot)
+
+    # ---- the other Mac's disk index: names, sizes and dates, pulled every few minutes, only for drives whose snapshot changed ----
+    def maybe_index(self, base, peer_slot, ps):
+        last = self.__dict__.setdefault("index_at", {})
+        if INDEX is None or time.time() - last.get(peer_slot, 0) < INDEX_EVERY:
+            return
+        last[peer_slot] = time.time()
+        try:
+            self.sync_index(base, peer_slot, ps)
+        except (PeerDown, OSError, ValueError, KeyError) as e:
+            log.info("disk index pull: %s", e)
+
+    def sync_index(self, base, peer_slot, ps):
+        code, j, _ = _call(base, "/api/node/diskindex", timeout=30)
+        if code != 200:
+            raise PeerDown("diskindex %s" % code)
+        for d in j["drives"]:
+            mk = INDEX.peer_marker(peer_slot, d["key"])
+            if mk and mk["snap_id"] == d["snap_id"] and mk["files"] == d["files"]:
+                INDEX.peer_touch(peer_slot, d)
+                continue
+            INDEX.peer_stage_reset(peer_slot, d["key"])
+            after = 0
+            while not self.stop.is_set():
+                code, r, _ = _call(base, "/api/node/diskindex", {"drive": d["key"], "after": after, "limit": 5000}, timeout=60)
+                if code != 200:
+                    INDEX.peer_stage_reset(peer_slot, d["key"])
+                    raise PeerDown("diskindex rows %s" % code)
+                INDEX.peer_stage_add(peer_slot, d["key"], r["rows"])
+                after = r["upto"]
+                if not r["more"]:
+                    INDEX.peer_commit(peer_slot, ps.get("name"), d)
+                    break
 
     # ---- files: Range, resume, sha256 ----
     def sync_files(self, base):
@@ -1068,7 +1112,7 @@ def link_info(hub=None):
     n = node.get()
     base = {"mode": "node", "role": "node", "slot": n.get("slot"), "node": n.get("name"), "recovering": bool(n.get("recovering")), "recovery": n.get("recovery")}
     if SYNC is None:
-        return {**base, "state": "not_syncing", "text": "Not syncing: sync is not running on this Mac."}
+        return {**base, "state": "not_syncing", "tone": "bad", "text": "Not syncing: sync is not running on this Mac.", "home": _home_info()}
     i = SYNC.info()
     peer = i.get("peer") or "the other Mac"
     if i["state"] == "synced":
@@ -1080,7 +1124,16 @@ def link_info(hub=None):
         text = "Looking for the other Mac"
     else:
         text = "Not syncing: %s" % i.get("reason")
-    return {**base, **i, "text": text, "files_pending": i.get("files_pending")}
+    tone = {"synced": "ok", "catching_up": "warn", "starting": "warn"}.get(i["state"], "bad")
+    return {**base, **i, "tone": tone, "text": text, "files_pending": i.get("files_pending"), "home": _home_info()}
+
+
+def _home_info():
+    try:
+        from . import homecopy
+        return homecopy.HOME.info() if homecopy.HOME else None
+    except Exception:
+        return None
 
 
 def unsynced_count():

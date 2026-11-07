@@ -86,7 +86,7 @@ def now():
 
 def init(path=None):
     global _path
-    _path = path or config.path("dit.db")
+    _path = path or config.db_path()
     config.makedirs(os.path.dirname(_path))
     c = conn()
     c.executescript(SCHEMA)
