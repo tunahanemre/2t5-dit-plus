@@ -74,7 +74,7 @@
         ${snd ? '' : slateChip(c)}${D ? D.linkLine(c) : ''}<div class="chips">${cps}<span data-chips style="display:contents">${chipsHtml(c)}</span></div></div>
       <div class="cl-act"><button type="button" class="flagb" data-flag aria-pressed="${val(c, 'flag') ? 'true' : 'false'}" ${ro}>${val(c, 'flag') ? 'Flagged' : 'Flag'}</button>
         <span class="stars" role="group" aria-label="Rating">${[1, 2, 3, 4, 5].map((n) => `<button type="button" data-rate="${n}" aria-pressed="${n <= rate}" aria-label="${n} star${n > 1 ? 's' : ''}" ${ro}>&#9733;</button>`).join('')}</span>
-        <button type="button" class="btn ghost" data-drawer>Details</button><button type="button" class="btn ghost" data-open aria-expanded="${isOpen}">${isOpen ? 'Close' : 'Edit'}</button></div>
+        ${snd ? '' : '<button type="button" class="btn ghost" data-play-clip title="Play this clip (Space)">Play</button>'}<button type="button" class="btn ghost" data-drawer>Details</button><button type="button" class="btn ghost" data-open aria-expanded="${isOpen}">${isOpen ? 'Close' : 'Edit'}</button></div>
       ${isOpen ? editorHtml(c) : ''}</article>`;
   }
   /* video and sound as equals: each sound file sits right under the first video it is linked to, unpaired sound at the end */
@@ -117,8 +117,8 @@
     if (String(before) === String(value)) return;
     try {
       const r = await api('/clip/fields', { job_id: c.job_id, rel: c.rel, fields: { [field]: value } });
-      c.user = r.user; patchRow(c); KIT.say(msg, '');
-      KIT.undo(say(c, field, value) + '.', async () => { const r2 = await api('/clip/fields', { job_id: c.job_id, rel: c.rel, fields: { [field]: before } }); c.user = r2.user; if (S.view === 'library') redraw(c); });
+      c.user = r.user; patchRow(c); KIT.say(msg, ''); if (window.DITPlayer) DITPlayer.refresh(c);
+      KIT.undo(say(c, field, value) + '.', async () => { const r2 = await api('/clip/fields', { job_id: c.job_id, rel: c.rel, fields: { [field]: before } }); c.user = r2.user; if (S.view === 'library') redraw(c); if (window.DITPlayer) DITPlayer.refresh(c); });
     } catch (e) { KIT.say(msg, `${NAMES[field]} not saved on ${cname(c)}: ${e.message}`, 'bad'); redraw(c); }
   }
 
@@ -249,6 +249,6 @@
     };
     await load();
   }
-  window.DITSlate = { key, L, jump, drawer: openDrawer, find, reload: () => load() };
+  window.DITSlate = { key, L, jump, drawer: openDrawer, find, reload: () => load(), edit, val, cname };
   if (typeof VIEWS !== 'undefined') VIEWS.library = viewLibrary;
 })();

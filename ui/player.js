@@ -1,0 +1,568 @@
+'use strict';
+/* The built-in player (look A). A thumbnail click, the Play button on a clip row, or Space on a clip row opens a large in-app viewer over the page (a bottom sheet on a phone).
+   One calm screen: picture, scrub bar, transport, sound toggle, a few view tools, and the clip's own Flag / Rating / Circle take / slate fields on the side.
+   Talks to the server through four routes only:  GET /clips/<id>/play  ·  GET /clips/<id>/frame?f=&w=  ·  POST /clips/<id>/proxy  ·  GET /luts.   Uses $, $$, esc, api, toast, KIT, S, DITSlate, DITGL.
+   Keys: Space play/pause · J reverse · K pause · Shift+L forward (L is the LUT) · arrows 1 frame · Shift+arrows 1 s · I / O in and out · R loop · X clear marks · A sound source · L LUT · F false colour · Z zebra · P peaking · O overlay sets.
+   Sound is WebAudio: the camera sound comes from the picture element, a linked recorder file is decoded and started at a sample-exact position from offset_samples (the sound sample that lines up with the first frame),
+   so switching Camera / Recorder / Both only moves gains and never jumps. */
+(() => {
+  const G = DITGL;
+  const ls = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
+  const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+  const pad = (n, w = 2) => String(Math.max(0, Math.floor(n))).padStart(w, '0');
+  const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+  const reduced = () => matchMedia('(prefers-reduced-motion:reduce)').matches;
+  const SVG = {
+    play: '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg>',
+    pause: '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>',
+    prev: '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M16 5v14l-9-7zM5 5h2v14H5z"/></svg>',
+    next: '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M8 5v14l9-7zM17 5h2v14h-2z"/></svg>',
+    max: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
+  };
+  /* aspect presets: label, ratio, palette colour of the frame line */
+  const RATIOS = [['16:9', 16 / 9, 'p1'], ['9:16', 9 / 16, 'p0'], ['4:3', 4 / 3, 'p4'], ['1:1', 1, 'p3'], ['4:5', .8, 'p5'], ['2.39:1', 2.39, 'p2'], ['1.85:1', 1.85, 'p6'], ['2:1', 2, 'p7']];
+  const OPS = [['mask', 'Outside the frame'], ['lines', 'Frame lines and labels'], ['grid', 'Grid, centre and safe areas'], ['fc', 'False colour'], ['zebra', 'Zebra'], ['peak', 'Focus peaking']];
+  const PEAK = { red: [1, .1, .1], green: [.1, 1, .25], white: [1, 1, 1] }, PSENS = [.30, .18, .10];
+  const defCfg = () => ({ r: [], custom: '', active: '', off: {}, cross: false, thirds: false, safe: 'off', op: { mask: 60, lines: 100, grid: 100, fc: 100, zebra: 100, peak: 100 } });
+  const ratioOf = (s) => { const f = RATIOS.find((x) => x[0] === s); if (f) return f[1]; const m = /^\s*([\d.]+)\s*[:x/]\s*([\d.]+)\s*$/.exec(s || ''); return m && +m[2] ? +m[1] / +m[2] : 0; };
+  const colOf = (s) => { const f = RATIOS.find((x) => x[0] === s); return f ? f[2] : 'pc'; };
+  const projKey = () => String((S.st && S.st.project && S.st.project.id) || 0);
+  let P = null, LUTS = null;
+
+  /* ------------------------------------------------------------ small helpers */
+  const base = (c) => `/clips/${c.job_id}~${encodeURIComponent(c.rel)}`;       /* the server's clip id: <job id>~<url-encoded rel> */
+  const nameOf = (c) => (c.name || String(c.rel || '').split('/').pop());
+  const fmtOff = (smp, sr, fps) => { if (smp == null || !sr) return ''; const s = smp / sr; return `${s >= 0 ? '+' : '-'}${Math.abs(s).toFixed(3)} s (${(s * fps).toFixed(1)} fr)`; };
+  function tcFrames(t, fps) {
+    const m = /^(\d+)[:;](\d+)[:;](\d+)[:;](\d+)$/.exec(String(t || '').trim()); if (!m) return null;
+    const nf = Math.round(fps); return ((+m[1] * 60 + +m[2]) * 60 + +m[3]) * nf + +m[4];
+  }
+  function tcText(frames, fps) {
+    const nf = Math.round(fps) || 25; let f = Math.max(0, Math.round(frames));
+    const ff = f % nf; f = (f - ff) / nf; const s = f % 60; f = (f - s) / 60; const m = f % 60, h = (f - m) / 60;
+    return `${pad(h)}:${pad(m)}:${pad(s)}:${pad(ff)}`;
+  }
+  const dur = (fr, fps) => { const s = fr / fps; return `${Math.floor(s / 60)}:${pad(s % 60)}`; };
+
+  /* ------------------------------------------------------------ markup */
+  const slider = (k, label, v) => `<label class="pl-sl"><span>${label}</span><input type="range" min="0" max="100" step="1" value="${v}" data-op="${k}" aria-label="${label} opacity"><output>${v}%</output></label>`;
+  function shell(c) {
+    return `<div class="pl-scrim" data-pl-x></div>
+    <section class="pl-win" role="dialog" aria-modal="true" aria-labelledby="pl-t">
+      <span class="pl-grab" data-pl-x aria-hidden="true"></span>
+      <header class="pl-head"><div class="pl-title"><h2 id="pl-t">${esc(nameOf(c))}</h2><div class="pl-chips" id="pl-chips"></div></div>
+        <button type="button" class="btn ghost" data-pl="max" aria-pressed="false" aria-label="Full screen" title="Full screen (double-click the picture)">${SVG.max}</button>
+        <button type="button" class="btn ghost" data-pl-x aria-label="Close player" title="Close (Esc)">&times;</button></header>
+      <div class="pl-body">
+        <div class="pl-main">
+          <div class="pl-stage" id="pl-stage"><div class="pl-frame" id="pl-frame"><video playsinline preload="auto" aria-label="Clip picture"></video><canvas class="pl-cv" hidden></canvas><img class="pl-still" alt="" hidden><div class="pl-guides" id="pl-guides"></div></div>
+            <div class="pl-badge" id="pl-badge" role="status" aria-live="polite"></div><div class="pl-legend" id="pl-legend" hidden></div></div>
+          <div id="pl-state" class="pl-state" hidden></div>
+          <div class="pl-bar" id="pl-bar" role="slider" tabindex="0" aria-label="Position" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"><i class="pl-fill"></i><span class="pl-chs"></span><i class="pl-io" hidden></i><i class="pl-ph"></i>
+            <div class="pl-hov" hidden><img alt=""><b></b></div></div>
+          <div class="pl-tc"><b class="pl-tcv mono" id="pl-tcv">--:--:--:--</b><span class="muted mono" id="pl-fr"></span><span class="grow"></span><span class="chip" id="pl-spd" hidden></span><span class="chip" id="pl-ioc" hidden></span></div>
+          <div class="pl-ctl">
+            <div class="pl-tr" role="group" aria-label="Transport">
+              <button type="button" class="btn" data-pl="start" aria-label="First frame" title="First frame (Home)">${SVG.prev}</button>
+              <button type="button" class="btn" data-pl="stepb" aria-label="Back one frame" title="Back one frame (Left)">&lsaquo;</button>
+              <button type="button" class="btn pri pl-pp" data-pl="play" aria-label="Play" title="Play / pause (Space)">${SVG.play}</button>
+              <button type="button" class="btn" data-pl="stepf" aria-label="Forward one frame" title="Forward one frame (Right)">&rsaquo;</button>
+              <button type="button" class="btn" data-pl="end" aria-label="Last frame" title="Last frame (End)">${SVG.next}</button>
+              <button type="button" class="btn" data-pl="rev" aria-label="Reverse shuttle" title="Reverse shuttle (J; more presses go faster)">J</button>
+              <button type="button" class="btn" data-pl="fwd" aria-label="Forward shuttle" title="Forward shuttle (Shift+L; more presses go faster)">&#9655;&#9655;</button>
+              <button type="button" class="btn" data-pl="in" aria-label="Mark in" title="Mark in (I)">I</button>
+              <button type="button" class="btn" data-pl="out" aria-label="Mark out" title="Mark out (O is overlays; use Shift+O)">O</button>
+              <button type="button" class="btn" data-pl="loop" aria-pressed="false" title="Loop between in and out (R)">Loop</button></div>
+            <div class="pl-snd" id="pl-snd"></div>
+            <div class="pl-tools" role="group" aria-label="View tools">
+              <button type="button" class="btn" data-pl="lut" aria-pressed="false" title="LUT on / No LUT (L)">No LUT</button>
+              <button type="button" class="btn" data-pl="false" aria-pressed="false" title="False colour (F)">False colour</button>
+              <button type="button" class="btn" data-pl="zebra" aria-pressed="false" title="Zebra (Z)">Zebra</button>
+              <button type="button" class="btn" data-pl="peak" aria-pressed="false" title="Focus peaking (P)">Peaking</button>
+              <button type="button" class="btn" data-pl="ov" aria-pressed="false" aria-haspopup="true" aria-expanded="false" title="Overlays: frame lines, masks, grids (O cycles saved sets)">Overlays</button>
+              <button type="button" class="btn" data-pl="fit" aria-pressed="false" title="Fit the window or show at 100%">Fit</button></div></div>
+        </div>
+        <aside class="pl-side" id="pl-side">
+          <section class="pl-sec"><h3>Sound</h3><div id="pl-tracks"></div></section>
+          <section class="pl-sec"><h3>View</h3><div id="pl-view"></div></section>
+          <section class="pl-sec"><h3>Clip</h3><div id="pl-clip"></div></section>
+          <p class="small muted pl-keys">Space play · J / K / Shift+L shuttle · arrows frame · Shift+arrows second · I / O marks · R loop · A sound · L LUT · F false colour · Z zebra · P peaking · O overlays</p>
+        </aside>
+      </div></section>`;
+  }
+
+  /* ------------------------------------------------------------ open / close */
+  function open(c) {
+    if (!c || c.kind === 'sound' || c.kind === 'other') return;
+    if (P) close(true);
+    const root = document.createElement('div'); root.className = 'plyr'; root.innerHTML = shell(c); document.body.appendChild(root);
+    const V = $('video', root), cv = $('.pl-cv', root), img = $('.pl-still', root);
+    const vw = ls('dit-pl-view', {}), cam = c.camera || '-';
+    P = { c, root, V, cv, img, back: document.activeElement, info: null, ready: false, mode: 'still', fps: +c.fps || 25, n: Math.max(1, Math.round((+c.duration || 0) * (+c.fps || 25))), w: 1920, h: 1080,
+      frame: 0, playing: false, rate: 1, rev: 0, inF: null, outF: null, loop: false, exact: false, wantStills: !!vw.stills, tool: 'none', peak: false, pcol: vw.pcol || 'red', psens: vw.psens == null ? 1 : vw.psens, z1: vw.z1 || .95, z2: !!vw.z2,
+      split: false, fit: vw.fit !== false, lutOn: false, lutName: '', lutParsed: null, camName: cam, cam: { key: "cam", group: "camera", label: nameOf(c), mute: false }, rec: [], audio: [], chapters: [], srcSel: ls('dit-pl-aud', 'camera'), A: null, gl: null, menu: null, tok: 0, ovS: ls('dit-pl-ov', {})[projKey()] || { cfg: defCfg(), sets: [], idx: -1 }, curve: G.curveOf(null), lutTried: false, errs: 0 };
+    if (!P.ovS.cfg) P.ovS = { cfg: defCfg(), sets: [], idx: -1 }; P.cfg = P.ovS.cfg; P.cfg.op = Object.assign(defCfg().op, P.cfg.op || {});
+    try { P.gl = G.create(cv); } catch (e) { P.gl = null; }
+    const me = { el: root, close: () => close() }; P.me = me; KIT.layers.push(me);
+    document.addEventListener('keydown', onKey, true); root.addEventListener('click', onClick); root.addEventListener('input', onInput); root.addEventListener('change', onInput);
+    root.addEventListener('pointerdown', onPointer); root.addEventListener('dblclick', (e) => { if (e.target.closest('.pl-stage')) toggleMax(); });
+    P.ro = new ResizeObserver(() => layout()); P.ro.observe($('#pl-stage', root));
+    P.meterT = setInterval(meters, 80);
+    V.addEventListener('loadedmetadata', () => { P.vready = true; if (V.videoWidth) { P.w = V.videoWidth; P.h = V.videoHeight; } layout(); seek(P.frame, true); });
+    V.addEventListener('seeked', () => { P.seeking = false; afterSeek(); });
+    V.addEventListener('ended', () => pause());
+    V.addEventListener('error', () => { if (P.mode === 'video') { P.mode = 'still'; stateBanner('The picture could not be played here. Showing exact frames instead.', 'warn'); showStill(P.frame); } });
+    requestAnimationFrame(() => root.classList.add('on'));
+    drawStatic(); loadInfo().then(() => { const b = $('[data-pl="play"]', root); if (b && !b.disabled) b.focus(); });
+    return P;
+  }
+  function close(silent) {
+    if (!P) return; const p = P; P = null;
+    pauseRaw(p); clearInterval(p.meterT); clearInterval(p.pollT); clearInterval(p.revT); if (p.ro) p.ro.disconnect();
+    document.removeEventListener('keydown', onKey, true);
+    const i = KIT.layers.indexOf(p.me); if (i >= 0) KIT.layers.splice(i, 1);
+    try { if (p.A) p.A.ctx.close(); } catch (e) {}
+    try { if (document.fullscreenElement) document.exitFullscreen(); } catch (e) {}
+    p.root.classList.remove('on'); const fin = () => p.root.remove(); if (reduced() || silent === true) fin(); else setTimeout(fin, 220);
+    try { p.V.removeAttribute('src'); p.V.load(); } catch (e) {}
+    if (silent !== true && p.back && p.back.focus && document.contains(p.back)) p.back.focus();
+  }
+
+  /* ------------------------------------------------------------ loading the clip */
+  async function loadInfo() {
+    const p = P, c = p.c; let info;
+    try { info = await api(base(c) + '/play'); } catch (e) { info = { status: 'error', error: e.message }; }
+    if (P !== p) return;
+    p.info = info; apply();
+    clearInterval(p.pollT);
+    if (info.status === 'building') p.pollT = setInterval(async () => { try { const j = await api(base(c) + '/play'); if (P !== p) return; p.info = j; if (j.status !== 'building') { clearInterval(p.pollT); } apply(); } catch (e) {} }, 2000);
+  }
+  function apply() {
+    const p = P, c = p.c, i = p.info || {}, first = !p.applied; p.applied = true;
+    p.fps = +i.fps || +c.fps || p.fps; if (i.width) { p.w = +i.width; p.h = +i.height || p.h; }
+    p.n = Math.max(1, +i.duration_frames || Math.round((+c.duration || 0) * p.fps) || p.n);
+    p.tc0 = tcFrames(i.tc_start || c.tc, p.fps) || 0; p.curve = G.curveOf(i.camera_log);
+    p.audio = (i.audio || []).slice(); p.chapters = i.chapters || [];
+    const kindTxt = i.kind === 'native' ? 'Original file' : i.kind === 'proxy' ? 'Proxy' : '';
+    $('#pl-chips', p.root).innerHTML = [c.camera, kindTxt, i.codec || c.codec, (i.width ? i.width + 'x' + i.height : c.res), p.fps + ' fps', i.camera_log].filter(Boolean).map((x) => `<span class="chip">${esc(x)}</span>`).join('');
+    const st = i.status;
+    if (st === 'ready' && i.src) {
+      if (p.mode !== 'video' || p.srcUrl !== i.src) { p.mode = 'video'; p.srcUrl = i.src; p.vready = false; p.V.src = i.src; p.V.load(); }
+      stateBanner('');
+    } else {
+      p.mode = 'still'; p.vready = false; p.srcUrl = null;
+      if (st === 'building') {
+        const pr = i.progress != null ? i.progress : (i.build && (i.build.frac != null ? i.build.frac : i.build.progress)), pct = pr == null ? null : Math.round(clamp(+pr, 0, 1) * 100);
+        stateBanner(`<b>Building a proxy.</b> ${pct == null ? 'This takes a moment.' : pct + '% done.'} You can already step through exact frames.${pct == null ? '' : `<span class="bar"><i style="width:${pct}%"></i></span>`}`, 'info', `<button type="button" class="btn" data-pl="build">Build now</button>`);
+      } else if (st === 'needs_decoder') stateBanner(`<b>Needs a decoder.</b> ${esc(i.decoder_note || 'This format needs a decoder that is not installed here. Nothing is wrong with the clip.')}`, 'info');
+      else if (st === 'unsupported') stateBanner(`<b>Cannot be played here.</b> ${esc(i.decoder_note || ('The ' + (i.codec || c.codec || 'format') + ' format is not supported by the player.'))} The clip is untouched.`, 'info');
+      else if (st === 'other_mac' || i.on_peer || c.on_peer || c.peer) stateBanner(`<b>This clip is on the other Mac.</b> The file is not on this Mac, so it cannot be played here. Open the player on ${esc(i.peer || 'the other Mac')}.`, 'info');
+      else if (st === 'error') stateBanner(`<b>The player could not start.</b> ${esc(i.error || '')}`, 'warn', `<button type="button" class="btn" data-pl="retry">Try again</button>`);
+      else stateBanner(`<b>No playable picture yet.</b>`, 'info', `<button type="button" class="btn" data-pl="build">Build proxy</button>`);
+      showStill(p.frame);
+    }
+    if (first) { audioSetup(); lutSetup(); }
+    drawStatic(); layout(); ui();
+  }
+  function stateBanner(html, kind, btn) {
+    const e = $('#pl-state', P.root); if (!html) { e.hidden = true; e.innerHTML = ''; return; }
+    e.hidden = false; e.className = 'pl-state note ' + (kind === 'warn' ? '' : 'info'); e.innerHTML = `<span class="grow">${html}</span>${btn || ''}`; e.dataset.state = (P.info && P.info.status) || '';
+  }
+
+  /* ------------------------------------------------------------ layout, painting */
+  function layout() {
+    if (!P) return; const st = $('#pl-stage', P.root), fr = $('#pl-frame', P.root), ar = P.w / P.h || 16 / 9, dpr = window.devicePixelRatio || 1;
+    const sw = st.clientWidth, sh = st.clientHeight; if (!sw || !sh) return;
+    const fw = P.fit ? Math.min(sw, sh * ar) : P.w / dpr; fr.style.width = Math.round(fw) + 'px'; fr.style.height = Math.round(fw / ar) + 'px';
+    st.classList.toggle('big', !P.fit);
+    const cw = Math.min(Math.round(fw * dpr), 1920); const chh = Math.round(cw / ar);
+    if (P.cv.width !== cw || P.cv.height !== chh) { P.cv.width = cw; P.cv.height = chh; }
+    guides(); paint();
+  }
+  const curSrc = () => { const p = P; if (p.mode === 'still' || (p.showStill && p.img.complete && p.img.naturalWidth)) return p.img.naturalWidth ? p.img : null; return p.V.readyState >= 2 ? p.V : null; };
+  function lutActive() { return !!(P.lutOn && P.lutParsed && P.gl && P.gl.hasLut()); }
+  function paint() {
+    const p = P; if (!p) return; const s = curSrc();
+    const gl = p.gl && (lutActive() || p.tool !== 'none' || p.peak);
+    p.cv.hidden = !gl;
+    const showImg = p.mode === 'still' || p.showStill;
+    p.img.hidden = !showImg; p.V.style.opacity = (showImg || gl) ? 0 : 1; if (gl) p.img.style.opacity = 0; else p.img.style.opacity = 1;
+    if (gl && s) {
+      const o = { lut: lutActive(), split: p.split && lutActive(), mode: p.tool, curve: p.curve.i, z1: p.z1, skin2: p.z2, peak: p.peak, pcol: PEAK[p.pcol], pt: PSENS[p.psens], t: reduced() ? 0 : performance.now() / 1000, fcA: p.cfg.op.fc / 100, zbA: p.cfg.op.zebra / 100, pkA: p.cfg.op.peak / 100 };
+      p.drawn = p.gl.draw(s, o);
+    }
+    legend(); badge();
+  }
+  const frameW = () => { const w = Math.min(1280, Math.max(320, Math.round(($('#pl-frame', P.root).clientWidth || 640) * (window.devicePixelRatio || 1) / 160) * 160)); return w; };
+  function showStill(f) {
+    const p = P; if (!p) return; const my = ++p.tok; p.showStill = true;
+    const im = p.img; im.onload = () => { if (P === p && my === p.tok) { if (!p.w || p.mode === 'still') { p.w = im.naturalWidth; p.h = im.naturalHeight; layout(); } paint(); } };
+    im.onerror = () => { if (P === p && my === p.tok) { im.removeAttribute('src'); const c = p.c; if (c.thumb) im.src = `/api/thumb/${c.job_id}/${encodeURIComponent(c.rel)}`; p.stillMissing = true; ui(); } };
+    p.stillMissing = false; im.src = `/api${base(p.c)}/frame?f=${f}&w=${frameW()}`;
+  }
+
+  /* ------------------------------------------------------------ transport */
+  const curFrame = () => (P.mode === 'video' && P.vready ? clamp(Math.floor(P.V.currentTime * P.fps + 1e-3), 0, P.n - 1) : P.frame);
+  function seek(f, quiet) {
+    const p = P; if (!p) return; f = clamp(Math.round(f), 0, p.n - 1); p.frame = f;
+    if (p.mode === 'video' && p.vready) { p.seeking = true; p.V.currentTime = (f + .5) / p.fps; if (p.wantStills || p.exact) showStill(f); else p.showStill = false; }
+    else showStill(f);
+    if (p.playing && p.mode === 'video') audioStart();
+    ui(); if (!quiet) paint();
+  }
+  function afterSeek() {
+    const p = P; if (!p) return;
+    if (!p.wantStills && !p.exact && 'requestVideoFrameCallback' in p.V && !p.playing) {
+      p.V.requestVideoFrameCallback((now, md) => { if (P !== p) return; const got = Math.round(md.mediaTime * p.fps - .5); if (Math.abs(got - p.frame) >= 1 && p.mode === 'video') { p.exact = true; showStill(p.frame); } else paint(); });
+    }
+    paint(); ui();
+  }
+  function play() {
+    const p = P; if (!p || p.mode !== 'video' || !p.vready) { toast('Play opens when the proxy is ready. You can step through exact frames meanwhile.', 3000); return; }
+    stopRev(); if (p.frame >= p.n - 1) seek(0, true);
+    p.showStill = false; p.img.hidden = true; p.playing = true; p.V.playbackRate = p.rate;
+    audioInit(); if (p.A && p.A.ctx.state === 'suspended') p.A.ctx.resume();
+    p.V.play().then(() => { audioStart(); }).catch(() => { p.playing = false; ui(); });
+    tick(); ui();
+  }
+  function pauseRaw(p) { if (!p) return; p.playing = false; try { p.V.pause(); } catch (e) {} audioStop(p); cancelAnimationFrame(p.raf); }
+  function pause() { const p = P; if (!p) return; pauseRaw(p); p.rate = 1; p.V.playbackRate = 1; stopRev(); p.frame = curFrame(); if (p.wantStills || p.exact) showStill(p.frame); ui(); paint(); }
+  const toggle = () => (P.playing || P.rev ? pause() : play());
+  function tick() {
+    const p = P; if (!p || !p.playing) return;
+    p.frame = curFrame(); p.tickN = (p.tickN || 0) + 1;
+    if (p.loop && p.inF != null && p.outF != null && p.frame >= p.outF) seek(p.inF, true);
+    if (p.tickN % 20 === 0) audioDrift();
+    ui(); paint(); p.raf = requestAnimationFrame(tick);
+  }
+  function step(df) { const p = P; if (p.playing || p.rev) pause(); seek(p.frame + df); }
+  function shuttle(dir) {
+    const p = P; if (!p) return; const sp = [1, 2, 4, 8];
+    if (dir > 0) { if (p.rev) { stopRev(); } const i = p.playing && p.rate >= 1 ? Math.min(sp.indexOf(p.rate) + 1, 3) : 0; p.rate = sp[Math.max(i, 0)] || 1; if (!p.playing) { play(); } p.V.playbackRate = p.rate; audioStart(); }
+    else {
+      const cur = p.rev ? Math.abs(p.rev) : 0, nx = sp[Math.min(sp.indexOf(cur) + 1, 3)] || 1; pauseRaw(p); p.rate = 1; stopRev(); p.rev = -nx;
+      p.revT = setInterval(() => { if (!P) return; if (p.frame <= 0) { pause(); return; } seek(p.frame + p.rev, false); }, 100);
+    }
+    ui();
+  }
+  function stopRev() { if (P && P.revT) { clearInterval(P.revT); P.revT = null; } if (P) P.rev = 0; }
+
+  /* ------------------------------------------------------------ sound: WebAudio */
+  function audioInit() {
+    const p = P; if (p.A || p.noAudio) return; const Ctx = window.AudioContext || window.webkitAudioContext; if (!Ctx) { p.noAudio = true; return; }
+    const ctx = new Ctx(), g = ctx.createGain(), an = ctx.createAnalyser(); an.fftSize = 1024;
+    try { const s = ctx.createMediaElementSource(p.V); s.connect(g); } catch (e) {}
+    g.connect(an); an.connect(ctx.destination); p.A = { ctx }; p.cam.gain = g; p.cam.an = an; audioGains(); loadRecorders();
+  }
+  function audioSetup() {
+    const p = P, c = p.c, list = p.audio, camE = list.find((a) => a.kind === 'camera');
+    p.cam = { key: 'cam', group: 'camera', label: (camE && camE.label) || nameOf(c), mute: false };
+    p.rec = list.filter((a) => a.kind !== 'camera').map((a, n) => {
+      const L = ((c.link && c.link.links) || []).find((l) => (l.other && (a.label || '').indexOf(l.other.name) >= 0)) || ((c.link && c.link.links) || [])[n] || {};
+      return { key: 'r' + n, group: 'rec', label: a.label || (L.other && L.other.name) || 'Recorder', src: a.src, kind: a.kind, sr: +a.sample_rate || 48000, off: a.offset_samples == null ? null : +a.offset_samples / (+a.sample_rate || 48000), offS: a.offset_samples, ch: a.channels, method: a.method || L.method || '', mute: false, st: 'idle' };
+    });
+    renderSound();
+  }
+  function loadRecorders() {
+    const p = P; if (!p.A) return;
+    p.rec.forEach(async (t) => {
+      if (t.st !== 'idle' || !t.src) return; t.st = 'loading'; renderSound();
+      try {
+        const r = await fetch(t.src); if (!r.ok) throw new Error(r.statusText); const ab = await r.arrayBuffer(); if (P !== p) return;
+        t.buf = await p.A.ctx.decodeAudioData(ab); t.gain = p.A.ctx.createGain(); t.an = p.A.ctx.createAnalyser(); t.an.fftSize = 1024; t.gain.connect(t.an); t.an.connect(p.A.ctx.destination); t.st = 'ready';
+        audioGains(); if (p.playing) audioStart();
+      } catch (e) { t.st = 'failed'; t.err = e.message; }
+      if (P === p) renderSound();
+    });
+  }
+  const hasRec = () => P.rec && P.rec.length > 0;
+  const effSrc = () => (hasRec() ? P.srcSel : 'camera');
+  function audioGains() {
+    const p = P; if (!p || !p.A) return; const sel = effSrc(), ok = p.rate === 1 && !p.rev, t0 = p.A.ctx.currentTime;
+    const on = (t) => !t.mute && ok && ((t.group === 'camera' && sel !== 'recorder') || (t.group === 'rec' && sel !== 'camera'));
+    if (p.cam.gain) p.cam.gain.gain.setTargetAtTime(on(p.cam) ? 1 : 0, t0, .008);
+    p.rec.forEach((t) => { if (t.gain) t.gain.gain.setTargetAtTime(on(t) ? 1 : 0, t0, .008); });
+  }
+  function audioStop(p) { (p.rec || []).forEach((t) => { if (t.node) { try { t.node.stop(); } catch (e) {} try { t.node.disconnect(); } catch (e) {} t.node = null; } }); }
+  function audioStart() {
+    const p = P; if (!p || !p.A || !p.playing) return; audioStop(p); audioGains();
+    const ctx = p.A.ctx, lead = .04, vt = p.V.currentTime + lead * p.rate;
+    p.rec.forEach((t) => {
+      if (!t.buf || t.off == null) return; const n = ctx.createBufferSource(); n.buffer = t.buf; n.playbackRate.value = p.rate; n.connect(t.gain);
+      const pos = vt + t.off, when = ctx.currentTime + lead;      /* pos = the recorder sample position that lines up with the picture at the moment the sound starts */
+      if (pos >= 0) { if (pos < t.buf.duration) n.start(when, pos); } else n.start(when + (-pos) / p.rate, 0);
+      t.node = n; t.t0 = when; t.p0 = pos;
+    });
+  }
+  function audioDrift() {
+    const p = P; if (!p.A || !p.playing) return; const ctx = p.A.ctx;
+    for (const t of p.rec) { if (!t.node || t.t0 == null) continue; const want = p.V.currentTime + t.off, got = t.p0 + (ctx.currentTime - t.t0) * p.rate; if (ctx.currentTime > t.t0 && Math.abs(want - got) > .045) { audioStart(); return; } }
+  }
+  function meters() {
+    const p = P; if (!p || !p.A) return; const buf = new Float32Array(512);
+    [p.cam].concat(p.rec).forEach((t) => {
+      const el = $(`[data-mtr="${t.key}"] i`, p.root); if (!el || !t.an) return; t.an.getFloatTimeDomainData(buf); let s = 0; for (let k = 0; k < buf.length; k++) s += buf[k] * buf[k];
+      const db = 20 * Math.log10(Math.sqrt(s / buf.length) + 1e-6); el.style.width = clamp((db + 60) / 60 * 100, 0, 100).toFixed(0) + '%';
+    });
+  }
+  function renderSound() {
+    const p = P; if (!p) return; const c = p.c, rc = p.rec[0], eff = effSrc(), nc = ((c.link && c.link.cands) || []).length;
+    const noRecWhy = nc ? `${nc} possible recorder file${nc > 1 ? 's' : ''}, none paired yet. Pair one in Match.` : 'No recorder file is linked to this clip yet.';
+    const sub = {
+      camera: p.cam.label,
+      recorder: rc ? `${rc.label}${rc.offS != null ? ' · ' + fmtOff(rc.offS, rc.sr, p.fps) : ''}${rc.method ? ' · ' + (window.DITSync && DITSync.METHOD ? rc.method : rc.method) : ''}` : 'not linked',
+      both: 'camera and recorder together',
+    };
+    const btn = (k, l, dis) => `<button type="button" role="radio" class="pl-sb" data-src="${k}" aria-checked="${eff === k}" ${dis ? 'disabled' : ''} ${dis ? `title="${esc(noRecWhy)}"` : ''}><b>${l}</b><small>${esc(sub[k])}</small></button>`;
+    $('#pl-snd', p.root).innerHTML = `<div class="pl-src" role="radiogroup" aria-label="Sound source (A)">${btn('camera', 'Camera')}${btn('recorder', 'Recorder', !hasRec())}${btn('both', 'Both', !hasRec())}</div>${hasRec() ? '' : `<div class="pl-why small muted">${esc(noRecWhy)}</div>`}`;
+    const row = (t, name, line) => `<div class="pl-trk" data-trk="${t.key}"><button type="button" class="btn pl-mute" data-mute="${t.key}" aria-pressed="${t.mute}" title="${t.mute ? 'Unmute' : 'Mute'} this track" aria-label="Mute ${esc(name)}">${t.mute ? 'Muted' : 'On'}</button>
+      <div class="pl-tn"><b class="mono">${esc(name)}</b><span class="small muted">${esc(line)}</span></div><span class="mtr" data-mtr="${t.key}" aria-hidden="true"><i></i></span></div>`;
+    $('#pl-tracks', p.root).innerHTML = row(p.cam, p.cam.label, 'Camera sound, in the picture file') + (p.rec.length ? p.rec.map((t) => row(t, t.label, `${t.kind === 'camera_wav' ? 'Camera WAV' : 'Recorder'} · ${t.method || 'linked'} · ${t.offS != null ? 'offset ' + fmtOff(t.offS, t.sr, p.fps) : 'offset unknown'}${t.st === 'loading' ? ' · loading' : t.st === 'failed' ? ' · could not load' : ''}`)).join('') : `<div class="small muted">${esc(noRecWhy)}</div>`);
+  }
+  function setSrc(k) { const p = P; if (k === 'recorder' || k === 'both') { if (!hasRec()) return; } p.srcSel = k; lsSet('dit-pl-aud', k); audioGains(); renderSound(); toast({ camera: 'Camera sound', recorder: 'Recorder sound', both: 'Camera and recorder together' }[k], 1200); }
+  function cycleSrc() { const o = hasRec() ? ['camera', 'recorder', 'both'] : ['camera']; setSrc(o[(o.indexOf(effSrc()) + 1) % o.length]); }
+
+  /* ------------------------------------------------------------ view tools: LUT, false colour, zebra, peaking */
+  async function lutSetup() {
+    const p = P, cams = ls('dit-pl-lut', {}), sv = cams[p.camName];
+    if (!LUTS) { try { const j = await api('/luts'); LUTS = (Array.isArray(j) ? j : j.luts || []).map((x) => (typeof x === 'string' ? { name: x } : { ...x, src: x.src || x.url })); } catch (e) { LUTS = []; } }
+    if (P !== p) return; let auto = p.info && p.info.view_lut; if (auto && typeof auto === 'object') auto = auto.name || auto.id || auto.src;
+    const it = LUTS.find((l) => l.id === auto || l.name === auto); p.baked = !!(p.info && p.info.view_lut_baked);
+    p.autoLut = it ? it.name : (auto || ''); p.lutName = (sv && sv.name) || p.autoLut; p.lutOn = sv ? !!sv.on : !!p.autoLut;
+    if (p.lutName && !LUTS.some((l) => l.name === p.lutName)) LUTS.push({ name: p.lutName, src: typeof (p.info && p.info.view_lut) === 'object' ? p.info.view_lut.src : undefined });
+    await loadLut(); drawStatic(); ui();
+  }
+  async function loadLut() {
+    const p = P; p.lutParsed = null; if (!p.gl || !p.lutName) return; const it = LUTS.find((l) => l.name === p.lutName); if (!it) return;
+    try { const u = it.src || it.url || ('/api/lut/' + encodeURIComponent(it.name)); const t = await (await fetch(u)).text(); if (P !== p) return; const parsed = G.parseCube(t); if (parsed) { p.gl.setLut(parsed); p.lutParsed = parsed; } else p.lutBad = true; } catch (e) { p.lutBad = true; }
+    paint();
+  }
+  function setLut(on) { const p = P; p.lutOn = on; const m = ls('dit-pl-lut', {}); m[p.camName] = { on, name: p.lutName }; lsSet('dit-pl-lut', m); if (!on) p.split = false; ui(); paint(); }
+  function setTool(t) { const p = P; p.tool = p.tool === t ? 'none' : t; ui(); paint(); animCheck(); }
+  function animCheck() { const p = P; cancelAnimationFrame(p.animR); if (p.tool === 'zebra' && !reduced() && !p.playing) { const f = () => { if (!P || P !== p || p.tool !== 'zebra') return; if (!p.playing) paint(); p.animR = requestAnimationFrame(f); }; p.animR = requestAnimationFrame(f); } }
+  function legend() {
+    const p = P, e = $('#pl-legend', p.root), on = p.tool === 'false'; e.hidden = !on; if (!on) { e.innerHTML = ''; return; }
+    const clip = G.CLIP[p.curve.i], B = G.BANDS(clip), f = (x) => (x >= 0 ? '+' : '&minus;') + Math.abs(x).toFixed(1);
+    const lab = { wc95: f(clip - .15), wc80: f(clip - .45), mg1: '+1', mg: '0', nbdl: f(-2.5), bdl: '&lt; &minus;3' }, by = Object.fromEntries(B.map((b) => [b.id, b]));
+    const row = (id) => `<span class="pl-lgi" style="--c:rgb(${by[id].col.join(',')})" title="${esc(by[id].note)}"><i></i><b>${by[id].name}</b><small>${lab[id]} st</small></span>`, gap = (c) => `<span class="pl-lgi gap" style="--c:${c}"><i></i></span>`;
+    e.innerHTML = `<div class="pl-lg" role="img" aria-label="False colour legend, ${esc(p.curve.label)}">${row('wc95')}${row('wc80')}${gap('#cfcfcf')}${row('mg1')}${gap('#727272')}${row('mg')}${gap('#3a3a3a')}${row('nbdl')}${row('bdl')}</div><div class="pl-lgn">${esc(p.curve.label)}${p.curve.unknown ? ': IRE on raw signal' : p.curve.i === 0 ? ': IRE' : ': stops from 18% grey'}</div>`;
+  }
+  function badge() {
+    const p = P, e = $('#pl-badge', p.root), t = [];
+    if (p.tool === 'false') t.push(`False colour · ${p.curve.label} · ${p.curve.note}`);
+    else if (p.tool === 'zebra') t.push(`Zebra ${Math.round(p.z1 * 100)}%${p.z2 ? ' + skin' : ''} · ${lutActive() ? 'on the LUT picture' : 'on the log signal as recorded'}`);
+    if (p.peak) t.push(`Peaking · ${p.pcol} · ${['low', 'medium', 'high'][p.psens]}`);
+    if (p.split && lutActive()) t.push('Left: No LUT · Right: LUT');
+    else if (!lutActive()) t.push(p.lutOn && p.lutBad ? 'LUT could not be read' : 'No LUT · picture as recorded'); else t.push('LUT: ' + p.lutName);
+    if (p.mode === 'still' || p.showStill) t.push(p.stillMissing ? 'poster only' : 'exact frame still');
+    e.innerHTML = t.map((x) => `<span>${esc(x)}</span>`).join('');
+  }
+
+  /* ------------------------------------------------------------ overlays: frame lines, mask, grid, safe areas, sets */
+  function frames() {
+    const p = P, cfg = p.cfg, list = cfg.r.map((s) => [s, ratioOf(s)]); if (cfg.custom && ratioOf(cfg.custom) && !cfg.r.includes(cfg.custom)) list.push([cfg.custom, ratioOf(cfg.custom)]);
+    return list.filter((x) => x[1] > 0);
+  }
+  function guides() {
+    const p = P; if (!p) return; const g = $('#pl-guides', p.root), fr = $('#pl-frame', p.root), W = fr.clientWidth, H = fr.clientHeight, a = W / H, cfg = p.cfg, F = frames();
+    if (!W || !H) return; const rects = F.map(([s, r]) => { let w, h, x, y; if (r >= a) { w = W; h = W / r; x = 0; y = (H - h) / 2; } else { h = H; w = H * r; y = 0; x = (W - w) / 2 + ((cfg.off && cfg.off[s]) || 0) * (W - w) / 2; } return { s, x, y, w, h }; });
+    const act = rects.find((q) => q.s === cfg.active) || rects[0] || { x: 0, y: 0, w: W, h: H };
+    const px = (q) => `left:${q.x.toFixed(1)}px;top:${q.y.toFixed(1)}px;width:${q.w.toFixed(1)}px;height:${q.h.toFixed(1)}px`;
+    let h = '';
+    if (rects.length && cfg.op.mask > 0) h += `<div class="ov-mask" style="${px(act)};--ma:${cfg.op.mask / 100}"></div>`;
+    h += `<div class="ov-lines" style="--lo:${cfg.op.lines / 100}">${rects.map((q) => { const drag = q.w < W - 1; return `<div class="ov-fr ${colOf(q.s)}" style="${px(q)}"><button type="button" class="ov-lab${drag ? ' drag' : ''}" data-ovdrag="${esc(q.s)}" ${drag ? `title="Drag left or right (or Left / Right keys) to check a reframe"` : 'tabindex="-1"'} aria-label="${esc(q.s)} frame${drag ? ', adjustable' : ''}">${esc(q.s)}${drag ? ' &#8596;' : ''}</button></div>`; }).join('')}</div>`;
+    let gr = ''; const L = (cls, st) => `<i class="${cls}" style="${st}"></i>`;
+    if (cfg.thirds) for (let k = 1; k < 3; k++) { gr += L('gv', `left:${(act.x + act.w * k / 3).toFixed(1)}px;top:${act.y}px;height:${act.h}px`); gr += L('gh', `top:${(act.y + act.h * k / 3).toFixed(1)}px;left:${act.x}px;width:${act.w}px`); }
+    if (cfg.cross) { const cx = act.x + act.w / 2, cy = act.y + act.h / 2; gr += L('gh cr', `left:${(cx - 14).toFixed(1)}px;top:${cy.toFixed(1)}px;width:28px`) + L('gv cr', `left:${cx.toFixed(1)}px;top:${(cy - 14).toFixed(1)}px;height:28px`); }
+    if (cfg.safe !== 'off') { const [A, T] = cfg.safe === '93/90' ? [.93, .90] : [.90, .80]; [[A, 'Action ' + Math.round(A * 100) + '%'], [T, 'Title ' + Math.round(T * 100) + '%']].forEach(([k, t]) => { const w = act.w * k, hh = act.h * k; gr += `<div class="sf" style="left:${(act.x + (act.w - w) / 2).toFixed(1)}px;top:${(act.y + (act.h - hh) / 2).toFixed(1)}px;width:${w.toFixed(1)}px;height:${hh.toFixed(1)}px"><span>${t}</span></div>`; }); }
+    h += `<div class="ov-grid" style="--go:${cfg.op.grid / 100}">${gr}</div>`;
+    g.innerHTML = h; p.rects = rects;
+  }
+  function saveOv() { const all = ls('dit-pl-ov', {}); all[projKey()] = P.ovS; lsSet('dit-pl-ov', all); }
+  function setCfg(mut) { mut(P.cfg); saveOv(); guides(); paint(); ui(); if (P.menu) renderMenu(); }
+  function ovOn() { const c = P.cfg; return !!(frames().length || c.cross || c.thirds || c.safe !== 'off'); }
+  function ovCycle() {
+    const p = P, S2 = p.ovS; if (!S2.sets.length) { if (ovOn()) { S2.stash = JSON.parse(JSON.stringify(p.cfg)); const op = p.cfg.op; p.cfg = Object.assign(defCfg(), { op }); S2.cfg = p.cfg; } else if (S2.stash) { p.cfg = S2.stash; S2.cfg = p.cfg; } else { p.cfg.r = ['16:9']; } }
+    else { S2.idx = (S2.idx + 1) % (S2.sets.length + 1); if (S2.idx === S2.sets.length) { const op = p.cfg.op; p.cfg = Object.assign(defCfg(), { op }); } else p.cfg = JSON.parse(JSON.stringify(S2.sets[S2.idx].cfg)); S2.cfg = p.cfg; toast(S2.idx === S2.sets.length ? 'Overlays off' : 'Overlay set: ' + S2.sets[S2.idx].name, 1400); }
+    saveOv(); guides(); paint(); ui(); if (p.menu) renderMenu();
+  }
+  function menuHtml() {
+    const cfg = P.cfg, F = frames().map((x) => x[0]), has = (s) => cfg.r.includes(s);
+    return `<div class="pl-m"><h4>Frame lines <small>(several at once)</small></h4>
+      <div class="pl-rs">${RATIOS.map(([s, , c]) => `<button type="button" class="pl-rb ${c}" data-ovr="${s}" aria-pressed="${has(s)}"><i class="sw"></i>${s}</button>`).join('')}</div>
+      <div class="row"><label class="f">Custom W:H<input id="ov-cu" size="8" placeholder="e.g. 5:4" value="${esc(cfg.custom)}" autocomplete="off"></label><button type="button" class="btn" data-ovcu>${cfg.custom ? 'Update' : 'Add'}</button></div>
+      <label class="f">Mask frame<select data-ovact aria-label="Frame that the outside mask follows">${F.length ? F.map((s) => `<option ${((cfg.active || F[0]) === s) ? 'selected' : ''}>${esc(s)}</option>`).join('') : '<option>no frame on</option>'}</select></label>
+      <div class="pl-ex"><label class="chk"><input type="checkbox" data-ovx="cross" ${cfg.cross ? 'checked' : ''}> Centre cross</label><label class="chk"><input type="checkbox" data-ovx="thirds" ${cfg.thirds ? 'checked' : ''}> Rule of thirds</label>
+        <label class="f">Safe areas<select data-ovsafe><option value="off" ${cfg.safe === 'off' ? 'selected' : ''}>Off</option><option value="93/90" ${cfg.safe === '93/90' ? 'selected' : ''}>Action 93% / Title 90%</option><option value="90/80" ${cfg.safe === '90/80' ? 'selected' : ''}>Action 90% / Title 80%</option></select></label></div>
+      ${['mask', 'lines', 'grid'].map((k) => slider(k, OPS.find((o) => o[0] === k)[1], cfg.op[k])).join('')}
+      <h4>Saved sets <small>(O cycles them)</small></h4>
+      <div class="row">${P.ovS.sets.map((s, i) => `<span class="pl-set"><button type="button" class="btn" data-ovset="${i}" aria-pressed="${P.ovS.idx === i}">${esc(s.name)}</button><button type="button" class="btn ghost" data-ovdel="${i}" aria-label="Delete set ${esc(s.name)}">&times;</button></span>`).join('') || '<span class="small muted">None yet. Set up the overlays, then save them.</span>'}</div>
+      <div class="row"><label class="f">Name<input id="ov-nm" size="12" placeholder="Social 9:16" autocomplete="off"></label><button type="button" class="btn pri" data-ovsave>Save this set</button><button type="button" class="btn ghost" data-ovclear>Clear all</button></div></div>`;
+  }
+  function renderMenu() { const m = P.menu; if (!m) return; const keepName = ($('#ov-nm', m) || {}).value; m.innerHTML = menuHtml(); if (keepName) $('#ov-nm', m).value = keepName; }
+  function toggleMenu(force) {
+    const p = P; if (p.menu && force !== true) { p.menu.remove(); p.menu = null; $('[data-pl="ov"]', p.root).setAttribute('aria-expanded', 'false'); $('[data-pl="ov"]', p.root).setAttribute('aria-pressed', String(ovOn())); return; }
+    const m = document.createElement('div'); m.className = 'pl-menu'; m.setAttribute('role', 'dialog'); m.setAttribute('aria-label', 'Overlays'); p.menu = m; $('.pl-win', p.root).appendChild(m); renderMenu();
+    $('[data-pl="ov"]', p.root).setAttribute('aria-expanded', 'true'); const f = $('button,input,select', m); if (f) f.focus();
+  }
+
+  /* ------------------------------------------------------------ side panel: View + Clip */
+  function drawStatic() {
+    const p = P; if (!p) return; const c = p.c, ro = S.ro ? 'disabled' : '', val = DITSlate.val, flag = val(c, 'flag'), rate = val(c, 'rating'), circ = !!(val(c, 'circled') || (c.sound && c.sound.flags && c.sound.flags.circled));
+    const lutOpts = (LUTS || []).map((l) => `<option ${l.name === p.lutName ? 'selected' : ''}>${esc(l.name)}</option>`).join('');
+    $('#pl-view', p.root).innerHTML = `
+      <div class="pl-vg"><label class="f">View LUT<select data-lutsel ${p.gl ? '' : 'disabled'} aria-label="View LUT"><option value="">${LUTS && LUTS.length ? 'No LUT chosen' : 'no LUTs found'}</option>${lutOpts}</select></label>
+        <button type="button" class="btn" data-pl="split" aria-pressed="${p.split}" ${p.gl ? '' : 'disabled'} title="Left half without the LUT, right half with it">Compare</button></div>
+      <div class="small muted">${p.gl ? (p.autoLut ? `Picked for ${esc(p.curve.label)}: ${esc(p.autoLut)}.` : 'No LUT was picked for this clip.') : 'The view tools need WebGL2, which this browser does not have. The plain picture still plays.'} The choice is remembered per camera.</div>
+      <div class="pl-vg"><span class="small muted">Zebra</span><div class="seg" role="group" aria-label="Zebra level"><label><input type="radio" name="pl-zl" data-z1="0.95" ${p.z1 === .95 ? 'checked' : ''}><span>95%</span></label><label><input type="radio" name="pl-zl" data-z1="1" ${p.z1 === 1 ? 'checked' : ''}><span>100%</span></label></div>
+        <label class="f pl-zn">Level<input type="number" min="50" max="100" step="1" value="${Math.round(p.z1 * 100)}" data-zn aria-label="Zebra level in percent"></label><label class="chk"><input type="checkbox" data-z2 ${p.z2 ? 'checked' : ''}> Skin zebra (52 to 56%)</label></div>
+      <div class="pl-vg"><span class="small muted">Peaking</span><div class="seg" role="group" aria-label="Peaking colour">${['red', 'green', 'white'].map((k) => `<label><input type="radio" name="pl-pc" data-pcol="${k}" ${p.pcol === k ? 'checked' : ''}><span>${k[0].toUpperCase() + k.slice(1)}</span></label>`).join('')}</div>
+        <div class="seg" role="group" aria-label="Peaking sensitivity">${['Low', 'Medium', 'High'].map((k, i) => `<label><input type="radio" name="pl-ps" data-psens="${i}" ${p.psens === i ? 'checked' : ''}><span>${k}</span></label>`).join('')}</div></div>
+      ${['fc', 'zebra', 'peak'].map((k) => slider(k, OPS.find((o) => o[0] === k)[1], p.cfg.op[k])).join('')}
+      <label class="chk"><input type="checkbox" data-stills ${p.wantStills ? 'checked' : ''}> Exact frame stills when paused <span class="small muted">(the server's frame, for RAW and for players that cannot step exactly)</span></label>`;
+    $('#pl-clip', p.root).innerHTML = `<div class="row"><button type="button" class="flagb" data-fld="flag" aria-pressed="${!!flag}" ${ro}>${flag ? 'Flagged' : 'Flag'}</button>
+      <span class="stars" role="group" aria-label="Rating">${[1, 2, 3, 4, 5].map((n) => `<button type="button" data-rate="${n}" aria-pressed="${n <= rate}" aria-label="${n} star${n > 1 ? 's' : ''}" ${ro}>&#9733;</button>`).join('')}</span>
+      <button type="button" class="flagb" data-fld="circled" aria-pressed="${circ}" ${ro} title="Circle this take">${circ ? 'Circled' : 'Circle take'}</button></div>
+      <div class="cl-f">${[['scene', 'Scene'], ['shot', 'Shot'], ['take', 'Take'], ['episode', 'Episode']].map(([f, l]) => `<label class="f">${l}<input class="s" data-f="${f}" value="${esc(val(c, f))}" ${ro} maxlength="60" autocomplete="off"></label>`).join('')}</div>`;
+    renderSound();
+  }
+  function refresh(c) { if (!P || DITSlate.key(P.c) !== DITSlate.key(c)) return; P.c = c; const keep = document.activeElement && document.activeElement.dataset && document.activeElement.dataset.f; const pos = keep ? document.activeElement.selectionStart : 0; drawStatic(); if (keep) { const e = $(`[data-f="${keep}"]`, P.root); if (e) { e.focus(); try { e.setSelectionRange(pos, pos); } catch (x) {} } } }
+
+  /* ------------------------------------------------------------ UI state, events */
+  function ui() {
+    const p = P; if (!p) return; const r = p.root, f = p.frame, n = p.n, pl = p.playing || !!p.rev, set = (s, v) => { const e = $(s, r); if (e) e.setAttribute('aria-pressed', String(!!v)); };
+    $('#pl-tcv', r).textContent = tcText(p.tc0 + f, p.fps); $('#pl-fr', r).textContent = `frame ${f + 1} / ${n}  ·  ${dur(f, p.fps)} / ${dur(n, p.fps)}`;
+    const pp = $('[data-pl="play"]', r); pp.innerHTML = pl ? SVG.pause : SVG.play; pp.setAttribute('aria-label', pl ? 'Pause' : 'Play'); pp.disabled = p.mode !== 'video';
+    $('.pl-ph', r).style.left = (n > 1 ? f / (n - 1) * 100 : 0) + '%'; const bar = $('#pl-bar', r); bar.setAttribute('aria-valuemax', n - 1); bar.setAttribute('aria-valuenow', f); bar.setAttribute('aria-valuetext', tcText(p.tc0 + f, p.fps));
+    $('.pl-fill', r).style.width = (n > 1 ? f / (n - 1) * 100 : 0) + '%';
+    const io = $('.pl-io', r); io.hidden = p.inF == null && p.outF == null; if (!io.hidden) { const a = p.inF == null ? 0 : p.inF, b = p.outF == null ? n - 1 : p.outF; io.style.left = a / Math.max(1, n - 1) * 100 + '%'; io.style.width = Math.max(0, b - a) / Math.max(1, n - 1) * 100 + '%'; }
+    const ioc = $('#pl-ioc', r); ioc.hidden = io.hidden; ioc.textContent = `${p.inF == null ? 'in -' : 'in ' + tcText(p.tc0 + p.inF, p.fps)} · ${p.outF == null ? 'out -' : 'out ' + tcText(p.tc0 + p.outF, p.fps)}`;
+    const sp = $('#pl-spd', r); sp.hidden = !(p.rate !== 1 || p.rev); sp.textContent = p.rev ? `${Math.abs(p.rev)}x back` : `${p.rate}x`;
+    $('.pl-chs', r).innerHTML = (p.chapters || []).map((c, i) => `<b style="left:${n > 1 ? (+c.start_frame || 0) / (n - 1) * 100 : 0}%" title="Chapter ${i + 1}: ${esc(String(c.file || '').split('/').pop())}"></b>`).join('');
+    set('[data-pl="loop"]', p.loop); set('[data-pl="false"]', p.tool === 'false'); set('[data-pl="zebra"]', p.tool === 'zebra'); set('[data-pl="peak"]', p.peak); set('[data-pl="fit"]', !p.fit); set('[data-pl="split"]', p.split);
+    const lb = $('[data-pl="lut"]', r); lb.setAttribute('aria-pressed', String(lutActive() || (p.lutOn && !!p.lutName))); lb.textContent = p.lutOn && p.lutName ? 'LUT on' : 'No LUT'; lb.title = p.lutName ? `LUT: ${p.lutName} (L)` : 'No LUT for this clip (L)'; lb.disabled = !p.gl;
+    ['false', 'zebra', 'peak', 'ov'].forEach((k) => { const b = $(`[data-pl="${k}"]`, r); if (b) b.disabled = !p.gl && k !== 'ov'; });
+    $('[data-pl="fit"]', r).textContent = p.fit ? 'Fit' : '100%'; set('[data-pl="ov"]', ovOn());
+    $('[data-pl="rev"]', r).setAttribute('aria-pressed', String(!!p.rev)); $('[data-pl="fwd"]', r).setAttribute('aria-pressed', String(p.playing && p.rate > 1));
+    r.classList.toggle('stills', p.mode === 'still');
+  }
+  function saveView() { lsSet('dit-pl-view', { z1: P.z1, z2: P.z2, pcol: P.pcol, psens: P.psens, fit: P.fit, stills: P.wantStills }); }
+  function toggleMax() { const p = P; const on = !p.root.classList.contains('max'); p.root.classList.toggle('max', on); $('[data-pl="max"]', p.root).setAttribute('aria-pressed', String(on)); try { if (on && p.root.requestFullscreen) p.root.requestFullscreen().catch(() => {}); else if (!on && document.fullscreenElement) document.exitFullscreen(); } catch (e) {} setTimeout(layout, 60); }
+  async function fieldSet(field, value) {
+    const c = P.c; if (field === 'circled') {
+      try { const r = await api('/clip/fields', { job_id: c.job_id, rel: c.rel, fields: { circled: value } }); c.user = r.user; refresh(c); toast(value ? 'Take circled' : 'Circle removed', 1500); if (window.DITSlate && DITSlate.L) DITSlate.reload(); } catch (e) { toast('Circle take is not saved by this server yet: ' + e.message, 5000); }
+      return;
+    }
+    await DITSlate.edit(c, field, value);
+  }
+  function onClick(e) {
+    const p = P; if (!p) return; const t = e.target;
+    if (t.closest('[data-pl-x]')) { if (p.menu) toggleMenu(); close(); return; }
+    if (p.menu && !t.closest('.pl-menu') && !t.closest('[data-pl="ov"]')) toggleMenu();
+    const b = t.closest('button'); if (!b) return;
+    const a = b.dataset.pl;
+    if (a) { act(a, b); return; }
+    if (b.dataset.src) return setSrc(b.dataset.src);
+    if (b.dataset.mute) { const tr = [p.cam].concat(p.rec).find((x) => x.key === b.dataset.mute); if (tr) { tr.mute = !tr.mute; audioGains(); renderSound(); } return; }
+    if (b.dataset.fld) { const c = p.c, cur = b.dataset.fld === 'flag' ? !!DITSlate.val(c, 'flag') : b.getAttribute('aria-pressed') === 'true'; return fieldSet(b.dataset.fld, !cur); }
+    if (b.dataset.rate) { const n = +b.dataset.rate; return fieldSet('rating', DITSlate.val(p.c, 'rating') === n ? 0 : n); }
+    if (b.dataset.ovr) return setCfg((c) => { const s = b.dataset.ovr; c.r = c.r.includes(s) ? c.r.filter((x) => x !== s) : c.r.concat(s); if (c.active && !c.r.includes(c.active)) c.active = ''; });
+    if (b.dataset.ovcu !== undefined) { const v = ($('#ov-cu', p.menu).value || '').trim(); if (v && !ratioOf(v)) { toast('Write it like 5:4 or 2.2:1', 3000); return; } return setCfg((c) => { c.custom = v; }); }
+    if (b.dataset.ovset !== undefined) { p.ovS.idx = +b.dataset.ovset; p.cfg = JSON.parse(JSON.stringify(p.ovS.sets[+b.dataset.ovset].cfg)); p.ovS.cfg = p.cfg; saveOv(); guides(); paint(); ui(); renderMenu(); drawStatic(); return; }
+    if (b.dataset.ovdel !== undefined) { p.ovS.sets.splice(+b.dataset.ovdel, 1); p.ovS.idx = -1; saveOv(); renderMenu(); return; }
+    if (b.dataset.ovsave !== undefined) { const nm = ($('#ov-nm', p.menu).value || '').trim() || 'Set ' + (p.ovS.sets.length + 1); p.ovS.sets.push({ name: nm, cfg: JSON.parse(JSON.stringify(p.cfg)) }); p.ovS.idx = p.ovS.sets.length - 1; saveOv(); renderMenu(); toast('Overlay set saved: ' + nm, 1800); return; }
+    if (b.dataset.ovclear !== undefined) return setCfg((c) => { Object.assign(c, defCfg(), { op: c.op }); });
+  }
+  function act(a, b) {
+    const p = P;
+    switch (a) {
+      case 'play': return toggle(); case 'start': return seek(0); case 'end': return seek(p.n - 1);
+      case 'stepb': return step(-1); case 'stepf': return step(1); case 'rev': return shuttle(-1); case 'fwd': return shuttle(1);
+      case 'in': p.inF = p.frame; if (p.outF != null && p.outF <= p.inF) p.outF = null; return ui();
+      case 'out': p.outF = p.frame; if (p.inF != null && p.inF >= p.outF) p.inF = null; return ui();
+      case 'loop': p.loop = !p.loop; if (p.loop && p.inF == null && p.outF == null) toast('Mark an in and an out with I and O first', 2500); return ui();
+      case 'lut': if (!p.lutName) { toast('No LUT for this clip. Pick one under View.', 2500); return; } return setLut(!p.lutOn);
+      case 'false': return setTool('false'); case 'zebra': return setTool('zebra');
+      case 'peak': p.peak = !p.peak; ui(); paint(); return;
+      case 'split': p.split = !p.split; if (p.split && !p.lutOn) setLut(true); ui(); paint(); return drawStatic();
+      case 'fit': p.fit = !p.fit; saveView(); return layout() || ui();
+      case 'ov': return toggleMenu();
+      case 'max': return toggleMax();
+      case 'build': { b.disabled = true; return api(base(p.c) + '/proxy', {}).then(() => { toast('Building the proxy', 2000); loadInfo(); }).catch((e) => { b.disabled = false; toast(e.message, 5000); }); }
+      case 'retry': return loadInfo();
+    }
+  }
+  function onInput(e) {
+    const p = P; if (!p) return; const t = e.target;
+    if (t.dataset.op) { const k = t.dataset.op; p.cfg.op[k] = +t.value; const o = t.parentNode.querySelector('output'); if (o) o.textContent = t.value + '%'; $$(`[data-op="${k}"]`, p.root).forEach((x) => { if (x !== t) { x.value = t.value; const oo = x.parentNode.querySelector('output'); if (oo) oo.textContent = t.value + '%'; } }); saveOv(); guides(); paint(); return; }
+    if (e.type !== 'change') return;
+    if (t.dataset.lutsel !== undefined) { p.lutName = t.value; p.lutBad = false; const m = ls('dit-pl-lut', {}); m[p.camName] = { on: !!t.value, name: t.value }; lsSet('dit-pl-lut', m); p.lutOn = !!t.value; loadLut().then(() => { ui(); paint(); }); return; }
+    if (t.dataset.z1) { p.z1 = +t.dataset.z1; saveView(); drawStatic(); return paint(); }
+    if (t.dataset.zn !== undefined) { p.z1 = clamp((+t.value || 95), 50, 100) / 100; saveView(); drawStatic(); return paint(); }
+    if (t.dataset.z2 !== undefined) { p.z2 = t.checked; saveView(); return paint(); }
+    if (t.dataset.pcol) { p.pcol = t.dataset.pcol; saveView(); return paint(); } if (t.dataset.psens) { p.psens = +t.dataset.psens; saveView(); return paint(); }
+    if (t.dataset.stills !== undefined) { p.wantStills = t.checked; saveView(); p.exact = false; if (!p.playing) seek(p.frame); return; }
+    if (t.dataset.ovx) return setCfg((c) => { c[t.dataset.ovx] = t.checked; }); if (t.dataset.ovsafe !== undefined) return setCfg((c) => { c.safe = t.value; }); if (t.dataset.ovact !== undefined) return setCfg((c) => { c.active = t.value; });
+    if (t.dataset.f) { const v = t.value.trim(); return fieldSet(t.dataset.f, v); }
+  }
+  /* scrub bar (drag, with a frame preview on hover) and the draggable frame labels */
+  function onPointer(e) {
+    const p = P; if (!p) return; const bar = e.target.closest('.pl-bar'), lab = e.target.closest('[data-ovdrag]');
+    if (bar) {
+      const at = (ev) => { const r = bar.getBoundingClientRect(); return clamp(Math.round((ev.clientX - r.left) / r.width * (p.n - 1)), 0, p.n - 1); };
+      const was = p.playing; if (was) pauseRaw(p); bar.setPointerCapture && bar.setPointerCapture(e.pointerId); seek(at(e));
+      const mv = (ev) => seek(at(ev)), up = () => { bar.removeEventListener('pointermove', mv); bar.removeEventListener('pointerup', up); if (was) play(); }; bar.addEventListener('pointermove', mv); bar.addEventListener('pointerup', up); e.preventDefault(); return;
+    }
+    if (lab && lab.classList.contains('drag')) {
+      const s = lab.dataset.ovdrag, fr = $('#pl-frame', p.root), q = (p.rects || []).find((x) => x.s === s); if (!q) return; const x0 = e.clientX, o0 = (p.cfg.off && p.cfg.off[s]) || 0, room = (fr.clientWidth - q.w) / 2;
+      const mv = (ev) => { p.cfg.off = p.cfg.off || {}; p.cfg.off[s] = clamp(o0 + (ev.clientX - x0) / room, -1, 1); guides(); }, up = () => { document.removeEventListener('pointermove', mv); document.removeEventListener('pointerup', up); saveOv(); };
+      document.addEventListener('pointermove', mv); document.addEventListener('pointerup', up); e.preventDefault();
+    }
+  }
+  document.addEventListener('pointermove', (e) => {
+    const p = P; if (!p) return; const bar = e.target.closest && e.target.closest('.pl-bar'); const hov = p.root.querySelector('.pl-hov'); if (!hov) return;
+    if (!bar) { hov.hidden = true; return; }
+    const r = bar.getBoundingClientRect(), f = clamp(Math.round((e.clientX - r.left) / r.width * (p.n - 1)), 0, p.n - 1); hov.hidden = false; hov.style.left = clamp(e.clientX - r.left, 62, r.width - 62) + 'px'; $('b', hov).textContent = tcText(p.tc0 + f, p.fps);
+    clearTimeout(p.hovT); p.hovT = setTimeout(() => { $('img', hov).src = `/api${base(p.c)}/frame?f=${f}&w=240`; }, 70);
+  });
+  function onKey(e) {
+    const p = P; if (!p || KIT.layers[KIT.layers.length - 1] !== p.me) return;
+    const t = e.target, typing = t.matches && t.matches('input:not([type=range]):not([type=radio]):not([type=checkbox]),textarea,select');
+    if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); if (p.menu) { toggleMenu(); $('[data-pl="ov"]', p.root).focus(); } else close(); return; }
+    if (e.key === 'Tab') { const f = $$('button:not([disabled]),input:not([disabled]),select:not([disabled]),[tabindex="0"]', p.root).filter((x) => x.offsetParent !== null); if (!f.length) return; const a = f[0], z = f[f.length - 1]; if (e.shiftKey && (document.activeElement === a || !p.root.contains(document.activeElement))) { e.preventDefault(); z.focus(); } else if (!e.shiftKey && (document.activeElement === z || !p.root.contains(document.activeElement))) { e.preventDefault(); a.focus(); } return; }
+    if (t.matches && t.matches('input[type=range]') && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {      /* square sliders: arrow = 5%, Shift+arrow = 1% */
+      e.preventDefault(); e.stopPropagation(); const d = (e.key === 'ArrowRight' || e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 1 : 5); t.value = clamp(+t.value + d, 0, 100); t.dispatchEvent(new Event('input', { bubbles: true })); return;
+    }
+    if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
+    const k = e.key, K = k.length === 1 ? k.toLowerCase() : k, sh = e.shiftKey; let used = true;
+    if (K === ' ') toggle();
+    else if (k === 'ArrowLeft' || k === 'ArrowRight') { if (t.matches && t.matches('[data-ovdrag]') && t.classList.contains('drag')) { const s = t.dataset.ovdrag; p.cfg.off = p.cfg.off || {}; p.cfg.off[s] = clamp(((p.cfg.off[s]) || 0) + (k === 'ArrowRight' ? .05 : -.05), -1, 1); guides(); saveOv(); } else step((k === 'ArrowRight' ? 1 : -1) * (sh ? Math.round(p.fps) : 1)); }
+    else if (K === ',') step(-1); else if (K === '.') step(1);
+    else if (K === 'Home') seek(0); else if (K === 'End') seek(p.n - 1);
+    else if (K === 'j') shuttle(-1); else if (K === 'k') { pause(); } else if (K === 'l' && sh) shuttle(1);
+    else if (K === 'l') act('lut'); else if (K === 'f') setTool('false'); else if (K === 'z') setTool('zebra'); else if (K === 'p') act('peak');
+    else if ((K === 'o' && sh) || K === ']') act('out'); else if (K === 'o') ovCycle(); else if (K === 'i' || K === '[') act('in'); else if (K === 'r') act('loop');
+    else if (K === 'x') { p.inF = p.outF = null; p.loop = false; ui(); } else if (K === 'a') cycleSrc();
+    else used = false;
+    if (used) { e.preventDefault(); e.stopPropagation(); }
+  }
+
+  /* ------------------------------------------------------------ entry points on the Clips page */
+  const hot = { k: null };
+  const clipOf = (row) => (row && window.DITSlate ? DITSlate.find(row.dataset.k) : null);
+  document.addEventListener('pointerover', (e) => { const r = e.target.closest && e.target.closest('.clr'); if (r) hot.k = r.dataset.k; });
+  document.addEventListener('focusin', (e) => { const r = e.target.closest && e.target.closest('.clr'); if (r) hot.k = r.dataset.k; });
+  document.addEventListener('click', (e) => {
+    if (P) return; const t = e.target;
+    const row = t.closest && t.closest('.clr.vid'), pb = t.closest && t.closest('[data-play-clip]');
+    if ((pb && row) || (row && t.closest('.th'))) { const c = clipOf(row); if (c) { e.stopPropagation(); e.preventDefault(); open(c); } return; }
+    const hero = t.closest && t.closest('.drw-hero'); if (hero && window.DITSlate && DITSlate.L.dk) { const c = DITSlate.find(DITSlate.L.dk); if (c) { e.stopPropagation(); open(c); } }
+  }, true);
+  document.addEventListener('keydown', (e) => {
+    if (P || e.key !== ' ' || e.ctrlKey || e.metaKey || e.altKey) return; const t = e.target;
+    if (t.matches && t.matches('input,textarea,select,[contenteditable]')) return; if (KIT.layers.length && !(window.DITSlate && DITSlate.L.dk && KIT.layers.every((l) => l.drawer))) return;
+    if (!document.querySelector('#lib')) return; const c = window.DITSlate && (DITSlate.L.dk ? DITSlate.find(DITSlate.L.dk) : (hot.k && DITSlate.find(hot.k)));
+    if (c && c.kind !== 'sound') { e.preventDefault(); open(c); }
+  });
+  window.DITPlayer = { open, close: () => close(), refresh, state: () => P && ({ frame: P.frame, playing: P.playing, mode: P.mode, src: effSrc(), tool: P.tool, peak: P.peak, lut: lutActive(), cfg: P.cfg, curve: P.curve.label, n: P.n, fps: P.fps, exact: P.exact, rate: P.rate, loop: P.loop, inF: P.inF, outF: P.outF, ctx: P.A ? P.A.ctx.state : null, gl: !!P.gl, gains: P.A ? { cam: P.cam.gain ? P.cam.gain.gain.value : 0, rec: Math.max(0, ...P.rec.map((t) => (t.gain ? t.gain.gain.value : 0))) } : null }) };
+})();
