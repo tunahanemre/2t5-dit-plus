@@ -10,16 +10,16 @@
     const cur = (S.st.settings || {}).dest_template || '';
     const lib = await api('/library?q=');
     const cards = [...new Map(lib.clips.map((c) => [c.job_id, c.card || ('job ' + c.job_id)])).entries()].sort((a, b) => b[0] - a[0]);
+    const own = cur && !EXAMPLES.some(([x]) => x === cur);
     const dlg = KIT.dialog({ title: 'Destination folders', wide: true, html: `<div id="wmsg" class="note" hidden role="status"></div>
-      <p class="muted small">Every card is copied into one folder built from this template, on both copies. Pick the pieces below; the example uses a real card.</p>
-      <div class="row"><label class="f" style="flex:1 1 360px">Template<input id="w-tpl" style="width:100%;font-family:var(--mono)" value="${esc(cur)}" spellcheck="false" autocomplete="off" placeholder="empty = the original layout"></label>
-        <label class="f">Example from<select id="w-job">${cards.length ? cards.map(([id, n]) => `<option value="${id}">${esc(n)} (job ${id})</option>`).join('') : '<option value="">no card yet</option>'}</select></label></div>
-      <div class="row"><button class="btn" data-ins="/">/ new folder</button>${EXAMPLES.map(([t, l]) => `<button class="btn" data-tpl="${esc(t)}" title="${esc(t)}">${esc(l)}</button>`).join('')}<button class="btn ghost" data-tpl="">Original layout</button></div>
+      <p class="muted">Every card is copied into one folder on both copies. Pick a layout; the example uses a real card.</p>
+      <div class="row"><label class="f">Example from<select id="w-job">${cards.length ? cards.map(([id, n]) => `<option value="${id}">${esc(n)} (job ${id})</option>`).join('') : '<option value="">no card yet</option>'}</select></label></div>
+      <div class="pcards" id="w-cards">${EXAMPLES.map(([t, l]) => `<button type="button" class="pcard" data-tpl="${esc(t)}" aria-pressed="false"><b>${esc(l)}</b><span class="mono">${esc(t)}</span><span class="ex" data-pex="${esc(t)}"></span></button>`).join('')}<button type="button" class="pcard" data-tpl="" aria-pressed="false"><b>Original layout</b><span class="mono">project / day / camera_operator / roll</span></button></div>
       <h2 class="sec">Result</h2><div class="pre" id="w-prev" aria-live="polite"></div><div id="w-why"></div>
-      <h2 class="sec">Pieces</h2><div id="w-tok"></div>
-      <div class="expl"><b>When a value is missing.</b> The offload never stops over a folder name. A piece with no value prints <span class="mono">no-&lt;piece&gt;</span> in its place (for example <span class="mono">no-scene</span>) and the job's log says which one and why.
-        Pieces from the clips are filled only when <i>every</i> clip on the card has the same value, because a card's files always stay together in one folder; a card with two scenes gets <span class="mono">no-scene</span>.
-        The card's own folders are always kept below this path. A folder that already holds files is never reused: the new one becomes -2, -3.</div>
+      <details class="panel sec2" id="w-own" ${own ? 'open' : ''}><summary>Build my own</summary>
+        <div class="row"><label class="f" style="flex:1 1 360px">Template<input id="w-tpl" style="width:100%;font-family:var(--mono)" value="${esc(cur)}" spellcheck="false" autocomplete="off" placeholder="empty = the original layout"></label><button class="btn" data-ins="/">/ new folder</button></div>
+        <h2 class="sec">Pieces</h2><div id="w-tok"></div></details>
+      <div class="expl">A missing value prints <span class="mono">no-&lt;piece&gt;</span> (for example <span class="mono">no-scene</span>); the offload never stops over a folder name. A folder that already holds files is never reused: the new one becomes -2, -3.</div>
       <div class="dlg-foot"><button class="btn" id="w-close">Close</button><button class="btn pri" id="w-save" ${S.ro ? 'disabled' : ''}>Save</button></div>` });
     const el = dlg.el, tpl = $('#w-tpl', el);
     const msg = $('#wmsg', el);
@@ -37,9 +37,14 @@
         const part = g === 'clip' ? (x.have == null ? '' : x.varies ? 'clips disagree' : `${x.have} of ${x.of} clips have it`) : '';
         return `<button type="button" class="tokb ${g === 'clip' && !x.example ? 'warnb' : ''}" data-ins="{${x.token}}" title="${esc(x.label)}"><b>{${x.token}}</b><small>${esc(x.example || (g === 'clip' ? 'no shared value' : '-'))}${part ? ' · ' + esc(part) : ''}</small></button>`; }).join('')}</div>`).join('');
       el._ok = !j.problems.length;
+      $$('.pcard', el).forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.tpl === tpl.value.trim())));
+    }
+    async function examples() {
+      const job = $('#w-job', el).value;
+      for (const x of $$('[data-pex]', el)) { try { const j = await api('/wildcards/preview?template=' + encodeURIComponent(x.dataset.pex) + (job ? '&job=' + job : '')); x.textContent = j.problems.length ? '' : 'e.g. ' + (j.path || ''); } catch (e) { x.textContent = ''; } }
     }
     const deb = debounce(() => preview().catch((e) => KIT.say(msg, e.message, 'bad')), 160);
-    tpl.addEventListener('input', deb); $('#w-job', el).addEventListener('change', deb);
+    tpl.addEventListener('input', deb); $('#w-job', el).addEventListener('change', () => { deb(); examples(); });
     el.addEventListener('click', async (e) => {
       const b = e.target.closest('button'); if (!b) return;
       if (b.dataset.ins != null) { const a = tpl.selectionStart == null ? tpl.value.length : tpl.selectionStart, z = tpl.selectionEnd == null ? a : tpl.selectionEnd; tpl.value = tpl.value.slice(0, a) + b.dataset.ins + tpl.value.slice(z); tpl.focus(); const c = a + b.dataset.ins.length; tpl.setSelectionRange(c, c); deb(); }
@@ -52,7 +57,7 @@
         catch (er) { KIT.say(msg, er.message, 'bad'); }
       }
     });
-    await preview();
+    await preview(); examples();
   }
 
   async function panels() {
@@ -63,7 +68,7 @@
     const free = (name) => { const c = (S.st.cards || []).find((x) => x.type === 'drive' && x.name === name); return c && c.free != null ? c.free : null; };
     const host = document.createElement('div'); host.id = 'rules-host';
     host.innerHTML = `<h2 class="sec">Destination folders</h2><div class="panel"><div class="row"><div class="grow"><b>Template</b> <span class="mono" id="r-tpl">${esc(s.dest_template || '') || '<span class="muted">original layout</span>'}</span>
-        <div class="muted small">Where each card is filed on the backup drives. Pick pieces and see the real path before you save.</div></div><button class="btn pri" id="r-wiz">Edit destination folders...</button></div></div>
+        <div class="muted small">Where each card is filed on the backup drives. Pick pieces and see the real path before you save.</div></div><button class="btn pri" id="r-wiz">Change destination folders...</button></div></div>
       <h2 class="sec">Offload guard rails</h2><div class="panel"><div id="r-msg" class="note" hidden role="status"></div><div class="rules-grid">
         <div class="rule"><h4>Free space to keep</h4><p>A copy must leave at least this much free on each backup drive ("Free after copy"). Below it that copy is not made: the job says so and shows ONE COPY ONLY, instead of filling the drive.</p>
           <div class="row"><label class="f">All drives (GB)<input id="r-res" size="6" inputmode="decimal" value="${esc(def)}" ${ro}></label>
@@ -71,7 +76,7 @@
           <div class="row"><button class="btn pri" id="r-save-res" ${ro}>Save</button><span class="muted small">Empty box = the "All drives" value.</span></div></div>
         <div class="rule"><label class="swt"><input type="checkbox" id="r-dup" ${s.allow_duplicates ? 'checked' : ''} ${ro}><span><h4>Copy files that were offloaded before</h4><p>On: a card offloaded twice is copied twice (the old behaviour). Off: files already verified from the same card (name, size, time) are not copied again.</p></span></label></div>
         <div class="rule"><label class="swt"><input type="checkbox" id="r-part" ${s.allow_partial ? 'checked' : ''} ${ro}><span><h4>Continue a partly offloaded card</h4><p>On: a card where some files went earlier carries on with only the new ones. Off: the job is blocked and tells you, so nothing is half-filed.</p></span></label></div></div>
-        <div class="muted small" style="margin-top:8px">If both copies verify but the ASC MHL fails, the job shows <b>MHL error</b> with a Retry button on the Live tab and the Offload card. Only the MHL is redone.</div></div>
+        <div class="muted small" style="margin-top:8px">If both copies verify but the ASC MHL fails, the job shows <b>MHL error</b> with a Retry button on the Offload screen. Only the MHL is redone.</div></div>
       <h2 class="sec">Group keys</h2><div class="panel"><div id="k-msg" class="note" hidden role="status"></div><div class="rule"><label class="swt"><input type="checkbox" id="k-rot" ${s.group_rotate ? 'checked' : ''} ${ro}><span><h4>Rotate group keys</h4><p>Off (the default): nothing rotates and keys never expire; they stay valid until a machine is revoked. On: the machine that made the group makes a new key on a schedule and the others take it over by themselves.</p></span></label>
         <div class="row"><label class="f">Every (days)<input id="k-days" size="4" inputmode="numeric" value="${esc(s.group_rotate_days == null ? 30 : s.group_rotate_days)}" ${ro}></label><button class="btn" id="k-save" ${ro}>Save days</button></div></div></div>`;
     $('#main').appendChild(host);

@@ -13,9 +13,34 @@
     return j;
   };
   const NAMES = { primary: 'PRIMARY', standby: 'STANDBY', fenced: 'FENCED', unconfigured: 'NO ROLE' };
+  const stat = q('#stat'), statT = q('#stat-t'), cbt = q('#cbtext');
+  /* [tone, short header words, banner line or '' (the banner shows only when something is wrong)] */
+  function headline() {
+    if (!L) return ['', 'Checking', '', ''];
+    const peer = L.peer || 'The other Mac';
+    if (L.role === 'node') {
+      if (L.tone === 'ok') return ['ok', 'Both Macs linked', '', 'ok'];
+      if (L.state === 'catching_up') return ['warn', 'Syncing', L.text, 'calm'];
+      if (/not running on this Mac/i.test(L.text || '')) return ['bad', 'Not syncing', L.text, 'bad'];
+      if (L.state === 'starting') return ['warn', 'Looking for the other Mac', '', 'calm'];
+      return ['warn', 'Other Mac away', peer + ' is away. Offload continues here, and the two Macs catch up when it returns.', 'calm'];
+    }
+    if (L.role === 'fenced') return ['bad', 'Needs attention', L.text || 'This machine was superseded.', 'bad'];
+    if (L.role === 'unconfigured') return ['bad', 'No role', L.text || 'This machine has no role yet.', 'bad'];
+    if (L.role === 'standby') return ['', 'Standby', '', 'calm'];
+    if (/^Linked/i.test(L.text || '')) return ['ok', 'Both Macs linked', '', 'ok'];
+    return ['', 'Primary only', /offline|lost|away|cannot/i.test(L.text || '') ? 'The other Mac is away. Offload continues here.' : '', 'calm'];
+  }
+  function chrome() {
+    const [tone, words, line, kind] = headline();
+    stat.className = 'stat ' + tone; statT.textContent = words; stat.setAttribute('aria-label', 'Connection: ' + words);
+    const down = window.S && S.down;
+    cbt.textContent = line; bar.hidden = !line || down;
+    bar.className = 'cbar linkbar ' + (L && L.role === 'node' ? 'node ' + (L.tone || 'bad') : (L ? (L.role === 'unconfigured' ? 'norole' : L.role) : '')) + ' ' + (kind === 'bad' ? 'bad' : kind === 'calm' ? 'calm' : '');
+  }
+  window.__banner = chrome;
   /* dual-active node: the bar has THREE states (synced / catching up / not syncing) and a home-copy note; no promote button, nobody is "the primary" */
   function paintNode() {
-    bar.className = 'linkbar node ' + (L.tone || 'bad');
     role.textContent = L.tone === 'ok' ? 'SYNCED' : L.tone === 'warn' ? 'CATCHING UP' : 'NOT SYNCING';
     role.className = 'chip ' + (L.tone || 'bad');
     const home = L.home ? ' · Home copy on STUDIO-SYS-01: ' + (L.home.last_at ? new Date(L.home.last_at * 1000).toTimeString().slice(0, 5) : 'not yet') + (L.home.error ? ' (' + L.home.error + ')' : '') : '';
@@ -24,9 +49,8 @@
   }
   function paint() {
     if (!L) return;
-    if (L.role === 'node') return paintNode();
+    if (L.role === 'node') { paintNode(); return chrome(); }
     const r = L.role || 'unconfigured';
-    bar.className = 'linkbar ' + (r === 'unconfigured' ? 'norole' : r);
     role.textContent = NAMES[r] || r; role.className = 'chip ' + (r === 'primary' ? 'ok' : r === 'standby' ? '' : 'bad');
     text.textContent = L.text || '';
     const ro = q('#rob');
@@ -34,8 +58,9 @@
     const standbyOffline = r === 'standby';
     btn.hidden = !(standbyOffline || r === 'fenced') || busy;
     btn.textContent = r === 'fenced' ? 'Re-join as standby...' : 'Promote to primary...';
-    btn.className = 'btn' + (r === 'fenced' ? '' : ' pri');
+    btn.className = 'linkbtn';
     if (!open) sheet.hidden = true;
+    chrome();
   }
   async function poll() {
     try {
@@ -58,6 +83,7 @@
       <div class="row"><button class="btn dng" id="lgo" ${plan.allowed ? '' : 'disabled'}>${esc(plan.button || 'Promote')}</button><button class="btn ghost" id="lcancel">Cancel</button></div><div class="muted" id="lerr"></div>`;
     } else sheet.innerHTML = '<div class="muted">Checking the MacBook...</div>';
   }
+  stat.addEventListener('click', () => { chrome(); });
   btn.addEventListener('click', async () => {
     open = !open; plan = null; paintSheet();
     if (open && L.role === 'standby') { try { plan = await call('/promote-plan'); } catch (e) { plan = { allowed: false, why: e.message }; } paintSheet(); }

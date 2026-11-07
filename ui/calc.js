@@ -1,51 +1,75 @@
-(function () {
-  const $ = (id) => document.getElementById(id);
+'use strict';
+/* Calculator tab (round 6: a tab of its own, no separate page). Inputs on the left, one result card on the right (stacked on a phone, result first).
+   Works offline: the figures are bundled with the app. The numbers you used last are remembered on this device. Uses $, esc, VIEWS from app.js. */
+(() => {
+  const KEY = 'dit-calc', FIELDS = { hours: 2, days: 1, card: 512, copies: 2, mbs: 400 };
   let lib = {}, cams = [], n = 0;
-  const num = (v, d) => (v === "" || v == null || isNaN(+v) ? d : +v);
-  const fmtLabel = (e) => e.codec + (e.resolution ? " " + e.resolution : e.w ? " " + e.w + "x" + e.h : "") + (e.fps ? " @" + e.fps : "") + (e.setting ? " (" + e.setting + ")" : "") + (e.verified ? "" : " [rank " + e.rank + (e.method === "published" ? "" : ", estimated") + "]");
+  const num = (v, d) => (v === '' || v == null || isNaN(+v) ? d : +v);
+  const remembered = () => { try { return Object.assign({}, FIELDS, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) { return Object.assign({}, FIELDS); } };
+  const remember = () => { try { const o = {}; Object.keys(FIELDS).forEach((k) => { const v = num($('#c-' + k).value); if (v != null) o[k] = v; }); localStorage.setItem(KEY, JSON.stringify(o)); } catch (e) {} };
+  const hm = (min) => { min = Math.round(min); return min >= 60 ? Math.floor(min / 60) + ' h ' + (min % 60 ? (min % 60) + ' min' : '') : min + ' min'; };
+  const sz = (gb) => (gb >= 1000 ? (gb / 1000).toFixed(gb >= 10000 ? 1 : 2).replace(/\.?0+$/, '') + ' TB' : Math.round(gb * 10) / 10 + ' GB');
+  const fmtLabel = (e) => e.codec + (e.resolution ? ' ' + e.resolution : e.w ? ' ' + e.w + 'x' + e.h : '') + (e.fps ? ' @' + e.fps : '') + (e.setting ? ' (' + e.setting + ')' : '') + (e.verified ? '' : ' [rank ' + e.rank + (e.method === 'published' ? '' : ', est.') + ']');
   function camHtml(i) {
     const makers = [...new Set(cams.map((c) => c.maker))].sort();
-    return '<div class="cam" data-i="' + i + '"><div class="row"><div><label>Name</label><input class="f-label" value="Cam ' + String.fromCharCode(65 + i) + '"></div>' +
-      '<div><label>Maker</label><select class="f-maker">' + makers.map((m) => "<option>" + m + "</option>").join("") + "</select></div>" +
-      '<div style="grid-column:span 2"><label>Camera</label><select class="f-camera"></select></div></div><div class="row">' +
-      '<div style="grid-column:span 3"><label>Codec / size / frame rate / setting (from the library)</label><select class="f-entry"></select></div>' +
-      '<div><label>Width</label><input class="f-w" type="number" placeholder="row"></div><div><label>Height</label><input class="f-h" type="number" placeholder="row"></div>' +
-      '<div><label>Frame rate</label><input class="f-fps" type="number" step="0.001" placeholder="row"></div>' +
-      '<div><label>Audio channels</label><input class="f-audio" type="number" value="2"></div><div><label>Hours (this camera)</label><input class="f-hours" type="number" step="0.25" placeholder="default"></div></div></div>';
+    return `<div class="cam" data-i="${i}"><div class="g"><label class="f">Name<input class="f-label" value="Cam ${String.fromCharCode(65 + i)}"></label>
+      <label class="f">Maker<select class="f-maker">${makers.map((m) => `<option>${esc(m)}</option>`).join('')}</select></label>
+      <label class="f span2">Camera<select class="f-camera"></select></label></div>
+      <div class="g"><label class="f span3">Codec, size, frame rate and setting<select class="f-entry"></select></label>
+      <label class="f">Width<input class="f-w" type="number" inputmode="numeric" placeholder="from the row"></label><label class="f">Height<input class="f-h" type="number" inputmode="numeric" placeholder="from the row"></label>
+      <label class="f">Frame rate<input class="f-fps" type="number" step="0.001" inputmode="decimal" placeholder="from the row"></label><label class="f">Audio channels<input class="f-audio" type="number" inputmode="numeric" value="2"></label>
+      <label class="f">Hours (this camera)<input class="f-hours" type="number" step="0.25" inputmode="decimal" placeholder="the default"></label>
+      ${i > 0 ? '<div class="f"><button type="button" class="btn ghost" data-c-rm>Remove camera</button></div>' : ''}</div></div>`;
   }
   function wire(el) {
-    const mk = el.querySelector(".f-maker"), cm = el.querySelector(".f-camera"), en = el.querySelector(".f-entry");
-    const fillCams = () => { cm.innerHTML = cams.filter((c) => c.maker === mk.value).map((c) => "<option value=\"" + c.family.replace(/"/g, "&quot;") + "\">" + c.family + "</option>").join(""); fillFmts(); };
+    const mk = el.querySelector('.f-maker'), cm = el.querySelector('.f-camera'), en = el.querySelector('.f-entry');
     const fillFmts = async () => {
-      const j = await (await fetch("/api/calc/formats?camera=" + encodeURIComponent(cm.value))).json();
-      en.innerHTML = j.formats.map((e) => "<option value=\"" + e.id + "\">" + fmtLabel(e) + "</option>").join(""); calc();
+      const j = await (await fetch('/api/calc/formats?camera=' + encodeURIComponent(cm.value))).json();
+      en.innerHTML = j.formats.map((e) => `<option value="${e.id}">${esc(fmtLabel(e))}</option>`).join(''); calc();
     };
+    const fillCams = () => { cm.innerHTML = cams.filter((c) => c.maker === mk.value).map((c) => `<option value="${esc(c.family)}">${esc(c.family)}</option>`).join(''); fillFmts(); };
     mk.onchange = fillCams; cm.onchange = fillFmts; en.onchange = calc;
-    el.querySelectorAll("input").forEach((i) => (i.oninput = calc));
+    el.querySelectorAll('input').forEach((i) => (i.oninput = calc));
     fillCams();
   }
   function setup() {
-    return [...document.querySelectorAll(".cam")].map((c) => ({
-      label: c.querySelector(".f-label").value, entry: c.querySelector(".f-entry").value, w: num(c.querySelector(".f-w").value), h: num(c.querySelector(".f-h").value),
-      fps: num(c.querySelector(".f-fps").value), audio_ch: num(c.querySelector(".f-audio").value, 0), hours: num(c.querySelector(".f-hours").value, num($("hours").value, 1)),
+    return [...document.querySelectorAll('#c-cams .cam')].map((c) => ({
+      label: c.querySelector('.f-label').value, entry: c.querySelector('.f-entry').value, w: num(c.querySelector('.f-w').value), h: num(c.querySelector('.f-h').value),
+      fps: num(c.querySelector('.f-fps').value), audio_ch: num(c.querySelector('.f-audio').value, 0), hours: num(c.querySelector('.f-hours').value, num($('#c-hours').value, 1)),
     })).map((c) => { Object.keys(c).forEach((k) => c[k] === undefined && delete c[k]); return c; });
   }
+  let seq = 0;
   async function calc() {
-    const body = { cameras: setup(), hours_per_day: num($("hours").value, 1), days: num($("days").value, 1), card_gb: num($("card").value, 512), copies: num($("copies").value, 2), drive_mbs: num($("mbs").value, 0) };
-    const r = await fetch("/api/calc/plan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    const j = await r.json();
-    if (!r.ok) { $("out").innerHTML = '<p class="bad">' + (j.error || "error") + "</p>"; return; }
-    const rows = j.cameras.map((c) => "<tr><td>" + c.label + "</td><td>" + c.mbps + "</td><td><b>" + c.GB_min + "</b></td><td>" + c.GB_hour + "</td><td>" + c.GB_day + "</td><td>" + c.card_minutes + " min</td><td>" + c.cards_day +
-      '</td><td class="' + (c.verified ? "ok" : "est") + '">' + c.method + (c.verified ? " (verified)" : "") + "</td></tr>").join("");
-    $("out").innerHTML = '<p>Predicted data per minute, all cameras: <span class="big">' + j.total_GB_min + " GB/min</span> &nbsp; " + j.total_GB_hour + " GB/h &nbsp; " + j.total_GB_day + " GB per day" +
-      (j.days > 1 ? " &nbsp; " + j.total_GB_shoot + " GB per shoot (" + j.days + " days)" : "") + "</p><p>Space for " + j.copies + " copies: <b>" + j.space_needed_GB + " GB</b>" +
-      (j.offload_minutes_day != null ? " &nbsp; Offload of one day at " + j.drive_mbs + " MB/s: <b>" + j.offload_minutes_day + " min</b>" : "") + "</p>" +
-      "<table><tr><th>Camera</th><th>Mbps</th><th>GB/min</th><th>GB/h</th><th>GB/day</th><th>Per " + j.card_gb + " GB card</th><th>Cards/day</th><th>Basis</th></tr>" + rows + "</table>" +
-      (j.unverified_rows ? '<p class="est">' + j.unverified_rows + " row(s) are not matched against the maker's own tool yet (Basis says published or estimated).</p>" : "");
+    if (!$('#c-out')) return; const my = ++seq; remember();
+    const body = { cameras: setup(), hours_per_day: num($('#c-hours').value, 1), days: num($('#c-days').value, 1), card_gb: num($('#c-card').value, 512), copies: num($('#c-copies').value, 2), drive_mbs: num($('#c-mbs').value, 0) };
+    if (!body.cameras.length || body.cameras.some((c) => !c.entry)) return;
+    let j; try { const r = await fetch('/api/calc/plan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); j = await r.json(); if (!r.ok) { if (my === seq) $('#c-out').innerHTML = `<div class="note bad">${esc(j.error || 'The calculation did not work.')}</div>`; return; } } catch (e) { if (my === seq) $('#c-out').innerHTML = '<div class="note bad">The calculation did not work.</div>'; return; }
+    if (my !== seq) return;
+    const mins = j.cameras.map((c) => c.card_minutes).filter((x) => x != null), cards = j.cameras.reduce((s, c) => s + Math.ceil(c.cards_day || 0), 0);
+    const perDay = j.total_GB_day, lead = [mins.length ? hm(Math.min(...mins)) + ' per card' : null, cards + ' card' + (cards === 1 ? '' : 's') + ' for the day', sz(perDay) + ' per copy'].filter(Boolean);
+    const rows = j.cameras.map((c) => `<tr><td>${esc(c.label)}</td><td>${c.mbps}</td><td><b>${c.GB_min}</b></td><td>${c.GB_hour}</td><td>${c.GB_day}</td><td>${hm(c.card_minutes)}</td><td>${c.cards_day}</td><td>${c.verified ? 'verified' : c.method === 'published' ? 'published' : '<span class="est">est.</span>'}</td></tr>`).join('');
+    $('#c-out').innerHTML = `<div class="big">${lead.join(' · ')}${mins.length > 1 ? '<small>Card time is the shortest of your cameras.</small>' : ''}</div>
+      <div class="kvs"><span>Data rate, all cameras</span><b>${j.total_GB_min} GB/min · ${j.total_GB_hour} GB/h</b><span>Per shooting day</span><b>${j.total_GB_day} GB</b>
+      ${j.days > 1 ? `<span>Whole shoot (${j.days} days)</span><b>${sz(j.total_GB_shoot)}</b>` : ''}<span>Space for ${j.copies} cop${j.copies === 1 ? 'y' : 'ies'}</span><b>${sz(j.space_needed_GB)}</b>
+      ${j.offload_minutes_day != null ? `<span>Offload of one day at ${j.drive_mbs} MB/s</span><b>${hm(j.offload_minutes_day)}</b>` : ''}</div>
+      <table><tr><th>Camera</th><th>Mbps</th><th>GB/min</th><th>GB/h</th><th>GB/day</th><th>Per ${j.card_gb} GB card</th><th>Cards/day</th><th>Basis</th></tr>${rows}</table>
+      ${j.unverified_rows ? `<p class="muted small">${j.unverified_rows} row${j.unverified_rows === 1 ? '' : 's'} marked <span class="est">est.</span> ${j.unverified_rows === 1 ? 'is' : 'are'} scaled from a nearby format, not the maker's own number.</p>` : ''}`;
   }
-  function add() { $("cams").insertAdjacentHTML("beforeend", camHtml(n++)); wire($("cams").lastElementChild); }
-  fetch("/api/calc/cameras").then((r) => r.json()).then((c) => {
-    cams = c.cameras; $("lib").textContent = c.library; add();
-    ["hours", "days", "card", "copies", "mbs"].forEach((id) => ($(id).oninput = calc)); $("add").onclick = add;
-  });
+  async function viewCalc() {
+    const d = remembered();
+    $('#main').innerHTML = `<div class="pgh"><h1 style="margin:0;font-size:var(--t4)">Calculator</h1><span class="muted small">Works offline: figures are bundled (<span id="c-lib"></span>).</span></div>
+      <div class="calc"><div><div id="c-cams"></div><button class="btn" id="c-add">Add camera</button>
+        <h2 class="sec">The shoot</h2><div class="panel"><div class="g" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px">
+        <label class="f">Hours per day<input id="c-hours" type="number" step="0.25" inputmode="decimal" value="${d.hours}"></label><label class="f">Shoot days<input id="c-days" type="number" inputmode="numeric" value="${d.days}"></label>
+        <label class="f">Card size (GB)<input id="c-card" type="number" inputmode="numeric" value="${d.card}"></label><label class="f">Copies<input id="c-copies" type="number" inputmode="numeric" value="${d.copies}"></label>
+        <label class="f">Drive speed (MB/s)<input id="c-mbs" type="number" inputmode="numeric" value="${d.mbs}"></label></div></div></div>
+        <div class="out"><div class="panel" id="c-out" aria-live="polite"><span class="skel"></span></div></div></div>`;
+    const c = await (await fetch('/api/calc/cameras')).json(); cams = c.cameras; lib = c.library; n = 0;
+    $('#c-lib').textContent = lib;
+    const add = () => { $('#c-cams').insertAdjacentHTML('beforeend', camHtml(n++)); wire($('#c-cams').lastElementChild); };
+    add(); $('#c-add').onclick = add;
+    ['hours', 'days', 'card', 'copies', 'mbs'].forEach((k) => ($('#c-' + k).oninput = calc));
+    $('#c-cams').addEventListener('click', (e) => { const b = e.target.closest('[data-c-rm]'); if (b) { b.closest('.cam').remove(); calc(); } });
+  }
+  if (typeof VIEWS !== 'undefined') VIEWS.calc = viewCalc;
 })();

@@ -9,14 +9,8 @@ const KIT = (() => {
   };
   /* a message in a host element: kind 'ok' | 'bad' | '' */
   const say = (host, text, kind) => { if (!host) return; host.hidden = !text; host.className = 'note ' + (kind || ''); host.textContent = text || ''; };
-  /* Undo for something done in the page: the bar is the same one the delete-with-Undo uses */
-  let ut;
-  const undo = (text, fn) => {
-    const u = $('#undo'); u.hidden = false; u.innerHTML = `<span>${esc(text)}</span><button type="button" id="undo-go">Undo</button><button type="button" id="undo-x" aria-label="Dismiss">&times;</button>`;
-    clearTimeout(ut); ut = setTimeout(() => { u.hidden = true; }, 30000);
-    $('#undo-x').onclick = () => { u.hidden = true; };
-    $('#undo-go').onclick = async () => { u.hidden = true; try { await fn(); toast('Undone'); } catch (e) { toast('Could not undo: ' + e.message, 5000); } };
-  };
+  /* Undo for something done in the page: the one shared message area (app.js undoMsg), 6 s, replaces any message before it */
+  const undo = (text, fn) => undoMsg(text, fn);
   /* dialog({title, html, wide, onclose}) -> {el, body, close}. Esc and the backdrop close it; Tab stays inside; focus returns to what opened it. */
   function dialog(o) {
     const back = document.activeElement;

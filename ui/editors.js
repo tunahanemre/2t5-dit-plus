@@ -57,7 +57,7 @@
     const host = document.createElement('div'); host.id = 'rep-host';
     const h = c.header || {};
     const chips = (cols) => cols.map((x) => `<span class="chip">${esc(x)}</span>`).join(' ');
-    host.innerHTML = `<h2 class="sec">Report setup</h2><div class="panel"><div id="rp-msg" class="note" hidden></div>
+    host.innerHTML = `<details class="rsetup" style="margin-top:24px"><summary style="cursor:pointer;min-height:36px"><h2 class="sec" style="display:inline;margin:0">Report setup: header, column layouts, presets</h2></summary><div class="panel"><div id="rp-msg" class="note" hidden></div>
       <b>Header</b> <span class="muted">(top of every report; logos are files on this Mac, nothing is bundled)</span>
       <div class="row"><label class="f">Production<input id="rh-production" size="24" value="${esc(h.production || '')}" placeholder="the project name is used when empty"></label><label class="f">Company<input id="rh-company" size="16" value="${esc(h.company == null ? '2T5 Film' : h.company)}"></label>
       <label class="f">Director<input id="rh-director" size="14" value="${esc(h.director || '')}"></label><label class="f">Producer<input id="rh-producer" size="14" value="${esc(h.producer || '')}"></label><label class="f">Contact<input id="rh-contact" size="22" value="${esc(h.contact || '')}"></label></div>
@@ -78,7 +78,7 @@
       <label class="f">Thumbnails<select id="pr-thumb"><option value="fpl">first / poster / last</option><option value="p105090">10 / 50 / 90 %</option></select></label>
       ${['html', 'pdf', 'csv'].map((k) => `<label class="chk"><input type="checkbox" data-fmt="${k}" ${k !== 'csv' ? 'checked' : ''}> ${k}</label>`).join('')}
       <button class="btn pri" id="pr-save" ${S.ro ? 'disabled' : ''}>Save preset</button></div>
-      <div class="row"><label class="f">Run for every finished card<select id="pr-auto">${Object.keys(f.presets).map((n) => `<option ${n === f.auto ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label><button class="btn" id="pr-auto-save" ${S.ro ? 'disabled' : ''}>Use this one</button></div></div>`;
+      <div class="row"><label class="f">Run for every finished card<select id="pr-auto">${Object.keys(f.presets).map((n) => `<option ${n === f.auto ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label><button class="btn" id="pr-auto-save" ${S.ro ? 'disabled' : ''}>Use this one</button></div></div></details>`;
     $('#main').appendChild(host);
     let order = [];
     const paintOrder = () => { $('#ly-order').innerHTML = order.map((x, i) => `<span class="chip">${esc(x)} <button class="btn ghost" data-mv="${i}:-1" aria-label="Move earlier">&uarr;</button><button class="btn ghost" data-mv="${i}:1" aria-label="Move later">&darr;</button></span>`).join(' ') || '<span class="muted">tick the columns you want</span>'; };

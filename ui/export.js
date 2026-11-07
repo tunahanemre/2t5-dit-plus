@@ -39,6 +39,7 @@
       if (noClip && X.scope === 'clip') X.scope = days.length ? 'day' : 'card';
       const csv = X.fmt === 'csv', ale = X.report === 'ale';
       const rates = rates0();
+      if (X.report === 'ale' && rates && rates.length > 1 && !X.fpsPick && !chosenRates) { const cn = common(scopeClips() || []); if (cn.length > 1) X.fpsPick = fmtFps(cn[0][0]); }
       const scopeSel = X.scope === 'card' ? `<select id="x-card" aria-label="Card">${cards.map(([id, n]) => `<option value="${id}" ${String(id) === String(X.card) ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>`
         : X.scope === 'day' ? (days.length ? `<select id="x-day" aria-label="Shooting day">${days.map((d) => `<option value="${d.id}" ${String(d.id) === String(X.day) ? 'selected' : ''}>D${String(d.n).padStart(2, '0')} ${esc(d.date)}</option>`).join('')}</select>` : '<span class="muted">No shooting day yet.</span>')
         : X.scope === 'project' ? `<select id="x-proj" aria-label="Project">${pr.projects.map((p) => `<option value="${p.id}" ${String(p.id) === String(X.proj) ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>`
@@ -50,7 +51,7 @@
           <div class="row"><label class="f">Format${seg('x-fmt', fmts.map((f) => [f, f.toUpperCase()]), X.fmt)}</label>
           ${['clips', 'contact'].includes(X.report) || (X.report === 'thumbs') ? `<label class="f">${X.report === 'thumbs' ? 'Card layout per clip (optional)' : 'Layout / role preset'}<select id="x-layout">${X.report === 'thumbs' ? '<option value="">Pictures only</option>' : ''}${o.layouts.map((l) => `<option ${l === 'Standard' && X.report !== 'thumbs' ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>` : ''}
           ${X.report === 'volume' ? `<label class="f">Volume<select id="x-role"><option value="source">The card</option><option value="A">Copy A</option><option value="B">Copy B</option><option value="D">Drive copy</option></select></label>` : ''}</div>
-          ${X.report === 'clips' ? `<div class="row"><label class="f">Thumbnail columns${seg('x-th', [['0', 'None'], ['1', '1 (poster)'], ['3', '3 (first / custom / last)']], rk['x-th'] || '0', csv ? ['1', '3'] : [])}</label>${csv ? '<span class="muted small">A CSV never carries pictures.</span>' : ''}</div>` : ''}
+          ${X.report === 'clips' ? `<div class="row"><label class="f">Thumbnail columns${seg('x-th', [['0', 'None'], ['1', '1 (poster)'], ['3', '3 (first / custom / last)']], rk['x-th'] || '3', csv ? ['1', '3'] : [])}</label>${csv ? '<span class="muted small">A CSV never carries pictures.</span>' : ''}</div>` : ''}
           ${!ale ? `<div class="row">${chk('x-pinfo', 'Production Info box', keep['x-pinfo'])}${chk('x-hide', 'Hide empty summary rows', keep['x-hide'])}${chk('x-nosc', 'Ignore sidecars and documents', keep['x-nosc'])}${chk('x-noau', 'Ignore audio clips', keep['x-noau'])}</div>` : ''}</fieldset>
         <fieldset><legend>2 · Scope</legend><div class="row">${seg('x-scope', [['clip', 'Chosen clips' + (chosen.length ? ' (' + chosen.length + ')' : '')], ['card', 'Card'], ['day', 'Day'], ['project', 'Project']], X.scope, dis.concat(chosen.length ? [] : ['clip']))}${scopeSel}</div>
           ${!chosen.length ? '<div class="muted small">Tick clips in the Library to export just those (Export... there takes the ticked ones).</div>' : ''}${noClip ? `<div class="muted small">${o.reports[X.report]} is built for a whole card, day or project, not single clips.</div>` : ''}</fieldset>
@@ -62,7 +63,7 @@
           <div class="pre" id="x-ex" aria-live="polite"></div>
           <div class="row"><label class="f" style="flex:1 1 320px">Folder (remembered)<input id="x-folder" style="width:100%" value="${esc(keep['x-folder'] || o.folder)}" spellcheck="false"></label></div>
           <div class="muted small">The folder must already exist. Nothing is overwritten: a name that is taken gets -2, -3. Never the Google Drive mirror volume.</div></fieldset>
-        <div class="dlg-foot"><span class="muted small grow" id="x-sum"></span><button class="btn" data-dlg-x2>Close</button><button class="btn pri" id="x-go" ${S.ro ? 'disabled' : ''}>Export</button></div><div id="xres"></div>`;
+        <div class="dlg-foot"><span class="muted small grow" id="x-sum" role="status"></span><button class="btn" data-dlg-x2>Close</button><button class="btn pri" id="x-go" ${S.ro ? 'disabled' : ''}>Export</button></div><div id="xres"></div>`;
       $$('input,select', root).forEach((e) => { if (e.id && e.id in keep && e.type !== 'radio') { if (e.type === 'checkbox') e.checked = keep[e.id]; else e.value = keep[e.id]; } });
       sync(rates);
     }
@@ -71,8 +72,11 @@
       if (rates == null) fps = '<div class="expl">The frame rate is read from the clips when the file is made. If the day holds different rates the export stops and asks you to choose one here.</div>';
       else if (!rates.length) fps = '<div class="expl">No frame rate found in these clips: the studio default (25 fps) is used.</div>';
       else if (rates.length === 1) fps = `<div class="note ok">Frame rate from the clips: <b>${fmtFps(rates[0])} fps</b> (written as it is: 23.976 stays 23.976).</div>`;
-      else fps = `<div class="note bad"><b>Mixed frame rates: ${rates.map(fmtFps).join(', ')} fps.</b> An ALE has one rate. Choose the project frame rate below; clips that differ are named in the warnings.</div>
-          <div class="row"><label class="f">Project frame rate${seg('x-fps', rates.map((r) => [fmtFps(r), fmtFps(r) + ' fps']), X.fpsPick)}</label></div>`;
+      else {
+        const cn = common(scopeClips() || []), top = cn.length ? fmtFps(cn[0][0]) : '';
+        fps = `<div class="note bad"><b>Mixed frame rates.</b> ${cn.length ? cn.map(([r, n]) => n + ' clip' + (n > 1 ? 's' : '') + ' at ' + fmtFps(r) + ' fps').join(', ') : rates.map(fmtFps).join(', ') + ' fps'}. An ALE has one rate. ${top ? 'The most common is chosen for you: change it if the project runs at another rate.' : 'Choose the project frame rate below.'}</div>
+          <div class="row"><label class="f">Project frame rate${seg('x-fps', rates.map((r) => [fmtFps(r), fmtFps(r) + ' fps' + (fmtFps(r) === top ? ' (most common)' : '')]), X.fpsPick)}</label></div>`;
+      }
       return `<fieldset><legend>ALE wizard</legend>${fps}
         <div class="row"><label class="f">File path points to<select id="x-copy">${ALE_COPY.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label>
         <label class="f">Match clips by<select id="x-match">${o.ale.match.map((m) => `<option value="${m}">${esc(MATCH_TXT[m] || m)}</option>`).join('')}</select></label>
@@ -83,7 +87,7 @@
       $('#x-ex', root).textContent = example();
       const ale = X.report === 'ale', blocked = ale && rates && rates.length > 1 && !X.fpsPick;
       const go = $('#x-go', root); go.disabled = S.ro || blocked;
-      $('#x-sum', root).textContent = blocked ? 'Choose the project frame rate to continue.' : `${o.reports[X.report]} as ${(ale ? 'ALE' : X.fmt.toUpperCase())} · ${scopeLabel()}`;
+      const sm = $('#x-sum', root); sm.className = blocked ? 'why' : 'muted small grow'; sm.textContent = blocked ? 'Choose the project frame rate to continue.' : `${o.reports[X.report]} as ${(ale ? 'ALE' : X.fmt.toUpperCase())} · ${scopeLabel()}`;
     }
     const scopeBody = () => X.scope === 'clip' ? { kind: 'clip', clips: chosen.map((c) => ({ job_id: c.job_id, rel: c.rel })).concat(...chosen.map((c) => (c.rels || []).filter((r) => r !== c.rel).map((r) => ({ job_id: c.job_id, rel: r })))) }
       : { kind: X.scope === 'card' ? 'job' : X.scope, id: +$(X.scope === 'card' ? '#x-card' : X.scope === 'day' ? '#x-day' : '#x-proj', root).value };
@@ -127,11 +131,75 @@
     root.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; if (b.id === 'x-go') run(); if (b.dataset.dlgX2 !== undefined) dlg.close(); });
     paint();
   }
-  window.DITExport = { open };
-
-  /* Reports tab: a way in without going through the Library */
-  if (typeof VIEWS !== 'undefined') {
-    const r0 = VIEWS.reports;
-    VIEWS.reports = async () => { await r0(); const h = document.createElement('div'); h.className = 'panel'; h.innerHTML = `<div class="row"><b>Export a report</b><span class="muted">Clip report, thumbnails, contact print, shooting day, volume or ALE, as HTML, PDF, CSV or ALE, into a folder you choose.</span><span class="grow"></span><button class="btn pri" id="rx-open">Export...</button></div>`; $('#main').prepend(h); $('#rx-open').addEventListener('click', () => open({}).catch((e) => toast(e.message, 5000))); };
+  /* ---------- Make report: Scope, Look, Make. Everything else is under Options. ---------- */
+  const LOOKS = [['clips3', 'Clips, 3 thumbnails'], ['contact', 'Contact print'], ['ale', 'ALE'], ['csv', 'CSV']];
+  const made = [];
+  const common = (clips) => { const c = new Map(); clips.forEach((x) => { if (x.fps) { const k = +(+x.fps).toFixed(3); c.set(k, (c.get(k) || 0) + 1); } }); return [...c.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0]); };
+  function paintMade() {
+    const h = $('#mkres'); if (!h) return;
+    h.innerHTML = made.map((m) => `<div class="mkrow"><span class="okline" aria-hidden="true">&#10003;</span><div class="grow"><b>${esc(m.name)}</b><div class="mono muted">${esc(m.folder)}</div>${(m.warnings || []).map((w) => `<div class="small">${esc(w)}</div>`).join('')}</div><button class="btn" data-copy="${esc(m.folder + '/' + m.name)}">Copy path</button></div>`).join('');
   }
+  async function make() {
+    const [o, lib, pr] = await Promise.all([api('/export/options'), api('/library?q='), api('/projects')]);
+    const clips = lib.clips, cur = S.st && S.st.project, det = cur ? await api('/project/' + cur.id).catch(() => null) : null;
+    const cards = [...new Map(clips.map((c) => [c.job_id, c.card || ('job ' + c.job_id)])).entries()].sort((a, b) => b[0] - a[0]), days = det ? det.days : [];
+    const M = { scope: days.length ? 'day' : cards.length ? 'card' : 'project', look: 'clips3', fmt: 'html' };
+    const dlg = KIT.dialog({ title: 'Make a report', html: '<div id="mroot"></div>' }), root = $('#mroot', dlg.el);
+    const pick = () => M.scope === 'card' ? { kind: 'job', id: +($('#m-card', root) || {}).value } : M.scope === 'day' ? { kind: 'day', id: +($('#m-day', root) || {}).value } : { kind: 'project', id: +($('#m-proj', root) || {}).value };
+    const inScope = () => { const p = pick(); return p.kind === 'job' ? clips.filter((c) => c.job_id === p.id) : p.kind === 'project' ? clips.filter((c) => c.project_id === p.id) : null; };
+    function paint() {
+      const keep = {}; $$('input,select', root).forEach((e) => { if (e.id) keep[e.id] = e.value; });
+      const sel = M.scope === 'card' ? `<select id="m-card" aria-label="Card">${cards.map(([id, n]) => `<option value="${id}">${esc(n)}</option>`).join('')}</select>`
+        : M.scope === 'day' ? (days.length ? `<select id="m-day" aria-label="Shooting day">${days.map((d) => `<option value="${d.id}">D${String(d.n).padStart(2, '0')} ${esc(d.date)}</option>`).join('')}</select>` : '<span class="muted">No shooting day yet.</span>')
+        : `<select id="m-proj" aria-label="Project">${pr.projects.map((p) => `<option value="${p.id}" ${cur && p.id === cur.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>`;
+      const fmts = M.look === 'clips3' || M.look === 'contact' ? (o.formats[M.look === 'contact' ? 'contact' : 'clips'] || ['html']).filter((f) => f !== 'csv') : [];
+      root.innerHTML = `<div id="mmsg" class="note" hidden role="status"></div>
+        <fieldset><legend>Scope</legend><div class="row">${seg('m-scope', [['card', 'Card'], ['day', 'Day'], ['project', 'Project']], M.scope)}${sel}</div></fieldset>
+        <fieldset><legend>Look</legend><div class="row">${seg('m-look', LOOKS, M.look)}</div></fieldset>
+        <details class="sec2" id="m-opt" style="margin-top:12px"><summary>Options</summary>
+          ${fmts.length > 1 ? `<div class="row"><label class="f">Format${seg('m-fmt', fmts.map((f) => [f, f.toUpperCase()]), M.fmt)}</label></div>` : ''}
+          <div class="row"><label class="f">Filename<select id="m-fpre">${Object.keys(o.filename_presets).map((k) => `<option value="${esc(k)}">${esc(FNAME_TXT[k] || k)}</option>`).join('')}</select></label><label class="f">or your own, with {report} {scope} {project} {date} {time}<input id="m-fcustom" size="30" placeholder="{project} {scope} {report}"></label></div>
+          <div class="row"><label class="f" style="flex:1 1 300px">Folder (remembered)<input id="m-folder" style="width:100%" value="${esc(keep['m-folder'] || o.folder)}" spellcheck="false"></label></div>
+          <div class="row"><button class="linkbtn" id="m-all">All options (columns, layout, pictures)...</button></div></details>
+        <div class="dlg-foot"><span class="why" id="m-why" role="status"></span><button class="btn" data-dlg-x2>Close</button><button class="btn pri" id="m-go" ${S.ro ? 'disabled' : ''}>Make</button></div>`;
+      $$('input,select', root).forEach((e) => { if (e.id && keep[e.id] != null && e.type !== 'radio') e.value = keep[e.id]; });
+      if (S.ro) $('#m-why', root).textContent = 'This page is read-only from here.';
+      else if (!cards.length && M.scope === 'card') { $('#m-why', root).textContent = 'No card has been offloaded yet.'; $('#m-go', root).disabled = true; }
+      else if (M.scope === 'day' && !days.length) { $('#m-why', root).textContent = 'There is no shooting day yet.'; $('#m-go', root).disabled = true; }
+    }
+    async function go() {
+      const msg = $('#mmsg', root), btn = $('#m-go', root);
+      const spec = { report: M.look === 'contact' ? 'contact' : 'clips', format: M.look === 'csv' ? 'csv' : M.look === 'ale' ? o.formats.ale[0] : (($('input[name="m-fmt"]:checked', root) || {}).value || 'html'), scope: pick(), folder: $('#m-folder', root).value.trim(), filename_preset: $('#m-fpre', root).value };
+      const ct = $('#m-fcustom', root).value.trim(); if (ct) spec.filename_template = ct;
+      if (M.look === 'clips3') spec.opts = { thumb_cols: 3 };
+      if (M.look === 'contact') spec.layout = 'Standard';
+      let note = '';
+      if (M.look === 'ale') {
+        spec.report = 'ale'; spec.ale = { groups: o.ale.default_groups, copy: 'A', match: o.ale.match[0] };
+        const cl = inScope(); const rates = cl ? common(cl) : [];
+        if (rates.length > 1) { spec.ale.project_fps = String(rates[0][0]); const other = rates.slice(1).reduce((s, r) => s + r[1], 0); note = `Frame rate ${rates[0][0]} fps (the most common). ${other} clip${other === 1 ? '' : 's'} differ.`; }
+      }
+      btn.disabled = true; KIT.say(msg, 'Making the report...', '');
+      try {
+        const r = await api('/export', spec); o.folder = r.folder;
+        r.files.forEach((f) => made.unshift({ name: f.split('/').pop(), folder: r.folder, warnings: (note ? [note] : []).concat(r.warnings || []) }));
+        paintMade(); dlg.close(); toast(r.files.length > 1 ? r.files.length + ' files made' : 'Report made: ' + r.files[0].split('/').pop(), 4000);
+      } catch (e) {
+        const bad = /folder|exist|permission|writ/i.test(e.message); if (bad) $('#m-opt', root).open = true;
+        KIT.say(msg, e.message, 'bad'); btn.disabled = false;
+      }
+    }
+    root.addEventListener('change', (e) => { const t = e.target; if (t.name === 'm-scope') { M.scope = t.value; paint(); } else if (t.name === 'm-look') { M.look = t.value; M.fmt = 'html'; paint(); } else if (t.name === 'm-fmt') M.fmt = t.value; });
+    root.addEventListener('click', (e) => {
+      const b = e.target.closest('button'); if (!b) return;
+      if (b.id === 'm-go') go(); else if (b.dataset.dlgX2 !== undefined) dlg.close();
+      else if (b.id === 'm-all') { dlg.close(); open({ scope: M.scope === 'project' ? 'project' : M.scope }).catch((er) => toast(er.message, 5000)); }
+    });
+    paint();
+  }
+  document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('[data-copy]'); if (!b) return; (navigator.clipboard ? navigator.clipboard.writeText(b.dataset.copy) : Promise.reject()).then(() => toast('Path copied'), () => toast(b.dataset.copy, 6000)); });
+  window.DITExport = { open, make, painted: paintMade };
+
+
+  if (typeof VIEWS !== 'undefined') { const r0 = VIEWS.reports; VIEWS.reports = async () => { await r0(); paintMade(); }; }
 })();
