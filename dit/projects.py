@@ -72,7 +72,8 @@ def assign_drive(drive_id, pid, role, force=False):
     d = db.one("SELECT * FROM drive WHERE id=?", (drive_id,))
     if not d: raise Refused("unknown drive")
     from . import config
-    if d["name"] in config.EXCLUDED_VOLUMES: raise Refused("%s is excluded: never a card, never a target" % d["name"])
+    from . import guard
+    if guard.excluded_name(d["name"]): raise Refused("%s is excluded: never a card, never a target" % d["name"])
     if (role == "D") != (d["name"] == config.DRIVE_COPY_VOLUME):
         raise Refused("role D (Drive copy) is for %s only, and %s can only be the Drive copy" % (config.DRIVE_COPY_VOLUME, config.DRIVE_COPY_VOLUME))
     if d["name"] == config.DRIVE_COPY_VOLUME and not db.get_setting("drive_copy_enabled", False):

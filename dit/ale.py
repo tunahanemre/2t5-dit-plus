@@ -182,5 +182,5 @@ def build(job_ids, opts=None):
             warn.append("%s: no file path for copy %s" % (r["name"], o.get("copy") or "A"))
     lines = ["Heading", "FIELD_DELIM\tTABS", "VIDEO_FORMAT\t%s" % vf, "FPS\t%s" % fps, "", "Column", "\t".join(cols), "", "Data"]
     for r in rows:
-        lines.append("\t".join(str(_cell(c, r, o2) or "").replace("\t", " ").replace("\n", " ") for c in cols))
+        lines.append("\t".join(str(_cell(c, r, o2) or "").replace("\t", " ").replace("\r", " ").replace("\n", " ") for c in cols))
     return ("\n".join(lines) + "\n").encode("utf-8"), warn

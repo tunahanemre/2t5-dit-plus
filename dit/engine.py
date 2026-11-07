@@ -97,7 +97,7 @@ def list_source(root, skipped=None):
         try:
             ents = sorted(os.scandir(d), key=lambda e: e.name)
         except OSError as e:
-            raise SourceLost("cannot list %s: %s" % (d, e.strerror))
+            raise SourceLost("cannot list %s: %s" % (d, e.strerror or e))
         for e in ents:
             if skip(e.name):
                 if skipped is not None:
@@ -113,7 +113,7 @@ def list_source(root, skipped=None):
                     st = e.stat(follow_symlinks=False)
                     out.append((r, st.st_size, st.st_mtime_ns))
             except OSError as ex:
-                raise SourceLost("cannot read %s: %s" % (e.path, ex.strerror))
+                raise SourceLost("cannot read %s: %s" % (e.path, ex.strerror or ex))
     walk(root, "")
     return out
 
@@ -192,6 +192,7 @@ class Offload:
         self.stall = float(self.settings.get("stall_secs") or 0)
         self.settle = float(self.settings.get("settle_secs") or 0)
         self.source_dev = None
+        self.source_unreadable = False
 
     # ---- journal helpers -------------------------------------------------
     def _fd(self, rel, role, state, h=None, err=None):
@@ -439,9 +440,9 @@ class Offload:
                 raise Unreadable("stalled: no data for %d s" % int(self.stall))
         except OSError as e:
             if from_card and not self._source_alive():
-                raise SourceLost("read error on %s: %s" % (rel, e.strerror))
+                raise SourceLost("read error on %s: %s" % (rel, e.strerror or e))
             if e.errno in (errno.ENODEV, errno.ENXIO, errno.ENOENT) and not from_card:
-                raise SourceLost("read error on %s: %s" % (rel, e.strerror))
+                raise SourceLost("read error on %s: %s" % (rel, e.strerror or e))
             raise Unreadable("read error: %s" % (e.strerror or e))
 
     def _skip(self, rel, outs, why):
@@ -490,14 +491,14 @@ class Offload:
                 return
             for role, o in outs.items():
                 o[0].close()
-            raise SourceLost("cannot open %s: %s" % (src, e.strerror))
+            raise SourceLost("cannot open %s: %s" % (src, e.strerror or e))
         _nocache(fd)
         tele = self.progress.tele
         sent = {}
         t_file = time.monotonic()
         ex = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="dit-read") if (self.stall and from_card) else None
         src_lim = self.settings.get("src_read_limit") if from_card else None
-        got_src, unread, hung_here = 0, None, False
+        got_src, unread, hung_here, eof = 0, None, False, False
         try:
             while True:
                 if self.stop.is_set():
@@ -509,6 +510,7 @@ class Offload:
                     unread = str(u); hung_here = self.hung and "stalled" in unread
                     break
                 if not buf:
+                    eof = True
                     break
                 got_src += len(buf)
                 if src_lim:                                       # a per-volume read limit on the card (the wait counts as the card's time)
@@ -548,6 +550,8 @@ class Offload:
                 os.close(fd)                                      # a stalled read still holds the descriptor: it is left open, never closed under a blocked read
         if unread:
             self._skip(rel, outs, unread)
+            return
+        if not eof:                                               # every destination was lost before the card was read to its end: the digest is only a prefix and must never be stored (audit H2)
             return
         self.consec = 0
         digest = h.hexdigest()
@@ -591,7 +595,7 @@ class Offload:
     def verify_all(self):
         self.progress.phase = "verifying"
         self.progress.tele.phase("verify")
-        self.progress.parts = 1 + len(self.dests) + (1 if self.settings.get("source_verify", True) else 0)
+        self.progress.parts = 1 + len([r for r, d in self.dests.items() if not d.get("skip") and not d.get("cascade")]) + (1 if self.settings.get("source_verify", True) else 0)
         errs = []
         def one(role):
             rows = db.q("SELECT d.rel, d.hash FROM job_file_dest d WHERE d.job_id=? AND d.role=? AND d.state IN ('written','copied') ORDER BY d.rel", (self.job_id, role))
@@ -653,6 +657,7 @@ class Offload:
             raise
         except OSError:
             self.source_note = "source check skipped: the card was removed or unreadable"
+            self.source_unreadable = True                          # the final re-read of the card errored: the job must not end as plain "safe" (audit L2)
             return None
         if bad:
             self.source_note = "source re-read differs from the copy hash for %d file(s): %s" % (len(bad), ", ".join(bad[:5]))

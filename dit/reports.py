@@ -389,17 +389,13 @@ def build_clip_report(job_id, rel):
 
 
 # ---------- ALE + Resolve handover -----------------------------------------
-def ale_for_day(day_id):
-    day = db.one("SELECT * FROM shoot_day WHERE id=?", (day_id,))
-    lines = ["Heading", "FIELD_DELIM\tTABS", "VIDEO_FORMAT\t1080", "FPS\t%s" % config.DEFAULTS["fps_standard"], "",
-             "Column", "\t".join(["Name", "Tape", "Start", "End", "Source File", "Camera", "Lens", "Scene", "Take", "Comments"]), "", "Data"]
-    for j in db.q("SELECT * FROM job WHERE day_id=? ORDER BY id", (day_id,)):
-        comp = db.q("SELECT * FROM job_dest WHERE job_id=? AND state='complete' ORDER BY role", (j["id"],))
-        for c in db.q("SELECT rel, meta_json FROM clip WHERE job_id=? ORDER BY rel", (j["id"],)):
-            m = json.loads(c["meta_json"] or "{}"); t = m.get("technical") or {}
-            lines.append("\t".join(str(x or "") for x in [os.path.splitext(os.path.basename(c["rel"]))[0], t.get("reel") or j.get("roll"), t.get("timecode"), t.get("tc_out"),
-                                  (list((m.get("copy_paths") or {}).values()) or [""])[0], (m.get("camera") or {}).get("label"), m.get("lens"), "D%02d" % day["n"], "", ""]))
-    return ("\n".join(lines) + "\n").encode()
+def ale_for_day(day_id, with_warnings=False):
+    """The handover ALE comes from ale.build: frame rate and format are read from the clips, never assumed 25 (audit M3). Mixed rates do not stop the handover:
+    the main rate is used and the warning goes to ale_notes.txt beside it (an ALE has no comment syntax)."""
+    from . import ale
+    ids = [j["id"] for j in db.q("SELECT id FROM job WHERE day_id=? ORDER BY id", (day_id,))]
+    data, warn = ale.build(ids, {"allow_mixed_fps": True, "copy": "A"})
+    return (data, warn) if with_warnings else data
 
 
 def handover(day_id):
@@ -407,13 +403,15 @@ def handover(day_id):
     day = db.one("SELECT * FROM shoot_day WHERE id=?", (day_id,))
     proj = db.one("SELECT * FROM project WHERE id=?", (day["project_id"],))
     doc = day_doc(day_id)
-    files = {"%s_D%02d.ale" % (_safe(proj["name"]), day["n"]): ale_for_day(day_id), "day_report.pdf": render_pdf(doc), "day_report.html": render_html(doc), "day_report.csv": render_csv(doc)}
+    ale_data, ale_warn = ale_for_day(day_id, True)
+    files = {"%s_D%02d.ale" % (_safe(proj["name"]), day["n"]): ale_data, "day_report.pdf": render_pdf(doc), "day_report.html": render_html(doc), "day_report.csv": render_csv(doc)}
     paths = io.StringIO(); w = csv.writer(paths); w.writerow(["job", "copy", "path"])
     mhls = []
     for j in db.q("SELECT id FROM job WHERE day_id=?", (day_id,)):
         for d in db.q("SELECT * FROM job_dest WHERE job_id=? AND state='complete'", (j["id"],)):
             w.writerow([j["id"], d["role"], os.path.join(d["root"] or "", d["rel_dir"] or "")])
             if d["mhl_path"]: mhls.append(d["mhl_path"])
+    if ale_warn: files["ale_notes.txt"] = ("\n".join(ale_warn) + "\n").encode()
     files["media_paths.csv"] = paths.getvalue().encode()
     files["mhl_files.txt"] = ("\n".join(mhls) + "\n").encode()
     written = []

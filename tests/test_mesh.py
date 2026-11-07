@@ -65,8 +65,8 @@ def secret_of(n):
         c.close()
 
 
-def signed(n, path, slot, secret, epoch, method="GET", hdr=None, body=b""):
-    h = hdr or group.sign(slot, method, path, body, secret_hex=secret, epoch_no=epoch)
+def signed(n, path, slot, key, epoch, method="GET", hdr=None, body=b"", to=0):
+    h = hdr or group.sign(to, method, path, body, as_slot=slot, key_hex=key, epoch_no=epoch)
     r = urllib.request.Request("http://127.0.0.1:%d%s" % (n.port, path), method=method, headers=h, data=body or None)
     try:
         with urllib.request.urlopen(r, timeout=10) as x:
@@ -83,14 +83,15 @@ def test_sync_routes_take_signed_requests_only_once_a_group_exists(trio):
     assert a.get("/api/node/status", token=TOKEN)[0] == 401                      # the shared bearer token is retired
     assert a.get("/api/node/status")[0] == 401 and a.get("/api/node/changes?cls=0&after=0")[0] == 401
     sec, ep = secret_of(a)
-    st, j, h = signed(a, "/api/node/status", 1, sec, ep)
+    k1, k2 = group._derive(sec, 1, 0), group._derive(sec, 2, 0)
+    st, j, h = signed(a, "/api/node/status", 1, k1, ep)
     assert st == 200 and j["group_epoch"] == ep
-    assert signed(a, "/api/node/status", 1, sec, ep, hdr=h)[0] == 401              # replay of the same request
+    assert signed(a, "/api/node/status", 1, k1, ep, hdr=h)[0] == 401              # replay of the same request
     assert signed(a, "/api/node/status", 1, "ab" * 32, ep)[0] == 401              # a member key from a different group secret
-    st, j, _ = signed(a, "/api/node/changes?cls=0&after=0", 1, sec, ep, hdr=group.sign(1, "GET", "/api/node/status", b"", secret_hex=sec, epoch_no=ep))
+    st, j, _ = signed(a, "/api/node/changes?cls=0&after=0", 1, k1, ep, hdr=group.sign(0, "GET", "/api/node/status", b"", as_slot=1, key_hex=k1, epoch_no=ep))
     assert st == 401                                                              # a signature for another path is no signature for this one
-    assert signed(a, "/api/node/status", 7, sec, ep)[0] == 401                    # not a member
-    assert signed(a, "/api/node/changes?cls=0&after=0", 2, sec, ep)[0] == 200      # a real member, a real route
+    assert signed(a, "/api/node/status", 7, k1, ep)[0] == 401                    # not a member
+    assert signed(a, "/api/node/changes?cls=0&after=0", 2, k2, ep)[0] == 200      # a real member, a real route
 
 
 def test_three_machines_mesh_one_offline_then_catch_up(trio):

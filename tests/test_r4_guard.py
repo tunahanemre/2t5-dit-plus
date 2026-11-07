@@ -95,6 +95,7 @@ def test_empty_hash_list_is_an_mhl_error_with_retry_and_a_log(w):
     d = dest(jid, "A")
     w.hub._seal(jid, "A", d, None)
     assert dest(jid, "A")["mhl_ok"] == 0 and "hash list" in dest(jid, "A")["reason"]
+    db.run("UPDATE job_file_dest SET state='verified' WHERE job_id=? AND role='A'", (jid,))          # the copy itself is fine; only the hash list failed (_settle recounts verified files, audit C1)
     w.hub._settle(jid, db.one("SELECT * FROM job WHERE id=?", (jid,)), None, {}, 1)
     j = db.one("SELECT * FROM job WHERE id=?", (jid,))
     assert j["state"] == "mhl_error" and j["unsafe"] == 1 and "MHL error" in j["reason"] and "verified byte for byte" in j["reason"]

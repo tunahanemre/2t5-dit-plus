@@ -196,7 +196,9 @@ def _do(hub, verb, a):
 def read(hub, what, q):
     """Read verbs: thin, JSON, no side effects."""
     from . import api
-    if what == "projects": return {"projects": db.q("SELECT id,name,client,status FROM project ORDER BY id")}
+    if what == "projects":
+        live = " WHERE %s AND id NOT IN (SELECT alias_id FROM alias WHERE tbl='project')" % dual.LIVE if node.configured() else ""      # soft-deleted projects are hidden, as on the page
+        return {"projects": db.q("SELECT id,name,client,status FROM project%s ORDER BY id" % live)}
     if what == "project": return api.project_detail(int(q["id"]))
     if what == "days": return {"days": db.q("SELECT * FROM shoot_day WHERE project_id=? ORDER BY n", (int(q["project"]),))}
     if what == "cameras": return {"cameras": db.q("SELECT id,label,brand,model,operator,expected_json FROM camera WHERE project_id=?", (int(q["project"]),))}

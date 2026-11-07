@@ -37,7 +37,10 @@ def test_ws02_ws03_ws04_are_never_cards_even_when_they_look_like_one(w):
             w.hub.mark_card(m) if m in w.hub.vols else (_ for _ in ()).throw(ValueError("not attached"))
     m = _mkvol(w, "STUDIO-SYS-04", ".system-mount-sentinel")
     kind, _ = volumes.classify({"mount": m, "name": "STUDIO-SYS-04", "internal": False, "disk_image": True})
-    assert kind == "drive"                                                                  # a sentinel volume is a destination candidate, never a card
+    assert kind == "system"                                                                 # carries a 2T5 system sentinel: never a card, never a target (audit C2, 2026-11-07)
+    m = _mkvol(w, "STUDIO-SYS-03", ".2t5-dit-drive")
+    kind, _ = volumes.classify({"mount": m, "name": "STUDIO-SYS-03", "internal": False, "disk_image": True})
+    assert kind == "drive"                                                                  # a prepared (DIT sentinel) system volume is a destination candidate, never a card
 
 
 def test_system_volumes_are_written_only_under_the_dedicated_folder(w):

@@ -33,7 +33,7 @@ def migrate_to_internal():
     new, old = config.db_path(), config.path("dit.db")
     if os.path.exists(new) or not os.path.exists(old):
         return {"moved": False, "why": "nothing to move" if not os.path.exists(old) else "internal database already exists"}
-    why = guard.prove(config.DATA_GUARD)
+    why = guard.prove_data(config.DATA_GUARD)
     if why:
         raise OSError("data volume not usable: %s" % why)
     os.makedirs(os.path.dirname(new), exist_ok=True)
@@ -65,15 +65,25 @@ def migrate_to_internal():
     return {"moved": True, "to": new, "kept": "dit.db.moved-" + stamp, "tables": len(counts)}
 
 
+NOISE = {"node_meta", "grp_member", "grp_code", "grp_meta", "door_log", "sqlite_sequence", "repl_chg", "repl_flag", "repl_meta", "node_chg", "row_hist", "disk_speed"}
+
+
 def _fp():
-    p = db._path
-    out = []
-    for ext in ("", "-wal"):
-        try:
-            st = os.stat(p + ext); out.append("%d:%d" % (st.st_mtime_ns, st.st_size))
-        except OSError:
-            out.append("-")
-    return "|".join(out)
+    """Fingerprint of the substantive payload, not of the file: polled signed requests (grp_member.last_seen), sync cursors (node_meta) and the change log
+    touch the database every few seconds and must not make STUDIO-SYS-01 receive a full copy 144 times a day (audit M2; same lesson as the STUDIO-SYS-02 incident)."""
+    import hashlib
+    h = hashlib.sha256()
+    try:
+        for r in db.q("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"):
+            t = r["name"]
+            if t in NOISE or t.startswith("sqlite_"):
+                continue
+            h.update(t.encode())
+            for row in db.q('SELECT * FROM "%s" ORDER BY rowid' % t):
+                h.update(repr(tuple(row.values())).encode())
+    except Exception:
+        return "err:%f" % time.time()
+    return h.hexdigest()
 
 
 class HomeCopy(threading.Thread):
@@ -110,7 +120,7 @@ class HomeCopy(threading.Thread):
 
     def copy_now(self):
         if config.DATA_GUARD:
-            why = guard.prove(config.DATA_GUARD)
+            why = guard.prove_data(config.DATA_GUARD)
             if why:
                 self.last_err = "data volume not usable: %s" % why
                 return False

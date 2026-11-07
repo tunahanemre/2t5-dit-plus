@@ -15,13 +15,45 @@ IDX = None
 READY = True                      # main() sets it False until the data volume is proven and the role's parts are running
 BOOT = {"why": ""}
 log = logging.getLogger("dit.http")
-TOKEN_POST = {"/api/group/rekey", "/api/group/join-request", "/api/calc/plan", "/api/calc/check", "/api/repl/fence", "/api/repl/stepdown", "/api/node/accept"}                       # machine-to-machine, bearer token, allowed on the tailnet listener
+TOKEN_POST = {"/api/group/rekey", "/api/group/pairkey", "/api/group/join-request", "/api/calc/plan", "/api/calc/check", "/api/repl/fence", "/api/repl/stepdown", "/api/node/accept"}                       # machine-to-machine, bearer token, allowed on the tailnet listener
 OWNER_POST = {"/api/group/make", "/api/group/invite", "/api/group/revoke", "/api/group/rotate", "/api/group/accept", "/api/repl/promote", "/api/repl/rejoin", "/api/repl/reseed", "/api/node/choose"}   # the owner, on THIS machine's loopback listener only
 
 
 def _live():
     """True only for a process that may act: a real Hub AND the primary role (a fenced machine is read-only from the moment it is fenced)."""
     return bool(getattr(HUB, "live", True)) and role.may_offload()
+
+
+
+def _host_ok(host):
+    """Only this machine's own names are served: an IP literal, localhost, a single-label name (MagicDNS short / Bonjour), *.ts.net and *.local.
+    A rebinding page can only bring a name of its own with dots in it."""
+    if not host:
+        return True
+    h = host.strip().lower()
+    if h.startswith("["):
+        h = h[1:h.find("]")] if "]" in h else h
+    elif h.count(":") == 1:
+        h = h.rsplit(":", 1)[0]
+    if not h:
+        return False
+    try:
+        import ipaddress; ipaddress.ip_address(h.strip("[]")); return True
+    except ValueError:
+        pass
+    return h == "localhost" or "." not in h or h.endswith(".ts.net") or h.endswith(".local")
+
+
+
+def _keeper_addr_ok(url):
+    """The join exchange travels over plain http: only a private / tailnet / local address may be the keeper (audit M5)."""
+    import ipaddress
+    h = urllib.parse.urlparse(url if "://" in (url or "") else "http://" + (url or "")).hostname or ""
+    try:
+        ip = ipaddress.ip_address(h)
+        return ip.is_private or ip.is_loopback or ip.is_link_local or ip in ipaddress.ip_network("100.64.0.0/10")
+    except ValueError:
+        return h == "localhost" or "." not in h or h.endswith(".ts.net") or h.endswith(".local")
 
 
 class ReadOnlyHub(chain.Hub):
@@ -81,6 +113,7 @@ J = lambda **k: k
 
 
 class Handler(BaseHTTPRequestHandler):
+    timeout = 120                                          # a stalled client cannot hold a thread forever (audit L4)
     server_version = "2T5-DIT/" + VERSION
     read_only = False
 
@@ -102,15 +135,20 @@ class Handler(BaseHTTPRequestHandler):
 
     def _body(self):
         n = int(self.headers.get("Content-Length") or 0)
+        if n < 0: raise ValueError("bad Content-Length")
         if n > 2_000_000: raise ValueError("body too large")
         raw = self.rfile.read(n) if n else b"{}"
         self._raw = raw if n else b""                     # exactly the bytes the sender signed (an empty body is signed as empty)
-        return json.loads(raw.decode() or "{}")
+        j = json.loads(raw.decode() or "{}")
+        if not isinstance(j, dict): raise ValueError("the body must be a JSON object")
+        return j
 
     def _dispatch(self, method):
         self._raw = b""
         u = urllib.parse.urlparse(self.path)
         path, qs = u.path, {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+        if not _host_ok(self.headers.get("Host")):               # DNS rebinding: a page on evil.example that resolves to this Mac sends Host: evil.example (audit H3)
+            return self._send(403, {"error": "this address is not one of this machine's own names"})
         if not READY and path != "/api/health":
             return self._send(503, {"error": "starting: %s" % (BOOT["why"] or "please wait")}) if path.startswith("/api/") else self._static(path)
         if method == "GET" and not path.startswith("/api/"):
@@ -160,8 +198,11 @@ class Handler(BaseHTTPRequestHandler):
     def _sse(self, qs):
         """Server-Sent Events: one `data:` frame every 1/hz s (default 5 Hz, 1..10) built from the engine's own counters. Nothing is
         written to the database and no file is read. `max_s` ends the stream (tests); otherwise it runs until the page goes away."""
-        hz = max(1.0, min(float(qs.get("hz", 5) or 5), 10.0))
-        end = time.monotonic() + float(qs["max_s"]) if qs.get("max_s") else None
+        try:
+            hz = max(1.0, min(float(qs.get("hz", 5) or 5), 10.0))
+            end = time.monotonic() + float(qs["max_s"]) if qs.get("max_s") else None
+        except ValueError:
+            return self._send(400, {"error": "hz and max_s are numbers"})
         self.send_response(200)
         for k, v in (("Content-Type", "text/event-stream"), ("Cache-Control", "no-store"), ("Connection", "close"), ("X-Accel-Buffering", "no"),
                      ("X-Content-Type-Options", "nosniff")):
@@ -182,7 +223,7 @@ class Handler(BaseHTTPRequestHandler):
     def _static(self, path):
         if path in ("/", ""): path = "/index.html"
         p = os.path.normpath(os.path.join(UI, path.lstrip("/")))
-        if not p.startswith(UI) or not os.path.isfile(p):
+        if not (p == UI or p.startswith(UI.rstrip(os.sep) + os.sep)) or not os.path.isfile(p):
             return self._send(404, {"error": "not found"})
         ct = mimetypes.guess_type(p)[0] or "application/octet-stream"
         self._send(200, open(p, "rb").read(), ct)
@@ -457,6 +498,8 @@ def _set(q, body, h):
             if k == "dest_template" and v:
                 bad = wildcards.validate(v)
                 if bad: raise ValueError("destination template: " + "; ".join(bad))
+            if k == "group_rotate_days" and (isinstance(v, bool) or not isinstance(v, int) or not 1 <= v <= 365): raise ValueError("group_rotate_days is a whole number of days, 1 to 365")
+            if k == "group_rotate" and not isinstance(v, bool): raise ValueError("group_rotate is on or off")
             if k in ("reserve_gb",) and (not isinstance(v, (int, float)) or v < 0): raise ValueError("reserve_gb must be a number of GB, 0 or more")
             if k == "reserve_gb_by_role" and (not isinstance(v, dict) or any(r not in ("A", "B", "D") or not isinstance(g, (int, float)) or g < 0 for r, g in v.items())): raise ValueError("reserve_gb_by_role is {\"A\": GB, \"B\": GB}")
             if k == "report_preset" and v not in reports2.presets() and v not in (body.get("report_presets") or {}): raise ValueError("unknown preset %s" % v)
@@ -558,6 +601,7 @@ def _grp_join(q, body, h):
 def _grp_accept(q, body, h):
     """On the joining machine: ask the keeper (its address) with the code, then become a member under the slot it assigns."""
     import urllib.request as ur
+    if not _keeper_addr_ok(body.get("keeper")): return 400, {"error": "the address of the machine that made the group must be on this network or the tailnet (a private, tailnet, .local or .ts.net address), not a public one"}
     n = node.get() if node.configured() else {"uuid": db.get_setting("machine_uuid") or __import__("uuid").uuid4().hex}
     if not db.get_setting("machine_uuid"): db.set_setting("machine_uuid", n["uuid"])
     r = ur.Request(body["keeper"].rstrip("/") + "/api/group/join-request", method="POST", headers={"Content-Type": "application/json"},
@@ -577,6 +621,12 @@ def _grp_members(q, body, h):
 def _grp_rekey(q, body, h):
     if not group.enabled(): return 409, {"error": "this machine is not in a group"}
     try: return group.rekey_serve(h.headers, h.command, h.path, h._raw)
+    except group.Refused as e: raise repl.AuthError(str(e))
+
+@route("POST", "/api/group/pairkey")
+def _grp_pairkey(q, body, h):
+    if not group.enabled(): return 409, {"error": "this machine is not in a group"}
+    try: return group.pairkey_serve(h.headers, h.command, h.path, h._raw)
     except group.Refused as e: raise repl.AuthError(str(e))
 
 @route("POST", "/api/group/revoke")

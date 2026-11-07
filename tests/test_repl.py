@@ -318,9 +318,10 @@ def test_guard_accepts_a_real_mounted_volume_with_the_sentinel(world):
     img.make("DATAVOL", 32, "Journaled HFS+")
     mp = img.attach("DATAVOL")
     from dit import guard
-    assert guard.prove(mp) == "no drive sentinel (not prepared)"
+    assert guard.prove_data(mp) == "no drive sentinel (not prepared)"
     open(os.path.join(mp, ".system-mount-sentinel"), "w").close()
-    assert guard.prove(mp) is None
+    assert guard.prove_data(mp) is None                          # the data guard accepts the STUDIO-SYS-01 sentinel ...
+    assert guard.prove(mp) is not None                           # ... and the same volume is never a copy target (audit C2)
     # the standby boots with its data folder made BELOW the proven root, one level at a time
     S = world.mk("standby", "standby", free_port(), free_port(), world.empty)
     S.env["DIT_DATA"] = os.path.join(mp, "01-APPS", "dit-server", "data"); S.env["DIT_DATA_GUARD"] = mp

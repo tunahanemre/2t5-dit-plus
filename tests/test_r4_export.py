@@ -100,9 +100,10 @@ def test_thumbnail_columns_and_offline_placeholder(lite):
     assert "First frame" not in csv_ and "Name" in csv_
 
 
-def test_user_run_export(lite):
+def test_user_run_export(lite, monkeypatch):
     import os
-    from dit import export, db
+    from dit import export, db, config
+    monkeypatch.setattr(config, "VOLUMES", "/nonexistent-volumes-root")          # the sandbox lives on STUDIO-SYS-01; real exports are refused there (audit M6)
     jid = seed(lite, CLIPS)
     out = os.path.join(lite.root, "out"); os.makedirs(out)
     r = export.run({"report": "clips", "format": "csv", "scope": {"kind": "job", "id": jid}, "layout": "DIT", "folder": out, "csv": {"sep": ";"}})

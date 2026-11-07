@@ -32,7 +32,7 @@ CANON_MP4 = re.compile(r"^MVI_(\d{4})\.MP4$", re.I)
 
 def card_key(job):
     """A card is the volume (UUID) or, failing that, the registered card label: never a file name."""
-    return (job.get("source_uuid") or job.get("card_label") or job.get("source_name") or "?").strip()
+    return (job.get("source_uuid") or job.get("card_label") or job.get("source_name") or "job-%s" % job.get("id")).strip()      # never one shared key for unrelated cards (audit L9)
 
 
 def _frames(tc, fps):

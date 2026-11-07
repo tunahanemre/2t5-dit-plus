@@ -61,7 +61,7 @@ def probe(mount):
     except OSError:
         total = free = 0
     return {
-        "name": os.path.basename(mount), "mount": mount, "device": p.get("DeviceIdentifier"), "whole_disk": whole,
+        "name": os.path.basename(mount), "volume_name": p.get("VolumeName"), "mount": mount, "device": p.get("DeviceIdentifier"), "whole_disk": whole,
         "volume_uuid": drive_detect.clean_uuid(p.get("VolumeUUID")),
         "hw_serial": info.get("serial_number"), "serial_alt": info.get("serial_alt"),
         "model": info.get("device_model") or p.get("MediaName"), "fs": p.get("FilesystemName") or p.get("FilesystemType"),
@@ -88,8 +88,10 @@ def camera_family(mount):
 def classify(v):
     """-> (kind, why). kind: 'system' | 'drive' | 'card' | 'unclassified'."""
     m = v["mount"]
-    if v.get("name") in config.EXCLUDED_VOLUMES or os.path.basename(m.rstrip("/")) in config.EXCLUDED_VOLUMES:
+    if guard.excluded_name(v.get("name"), v.get("volume_name"), os.path.basename(m.rstrip("/"))):
         return "system", "excluded volume (never a card, never a target)"
+    if guard.system_sentinel(m):
+        return "system", "2T5 system volume (it carries %s): never a card, never a target" % guard.system_sentinel(m)
     try:
         if os.path.realpath(m) == "/" or guard.dev(m) == guard.dev("/"):
             return "system", "boot volume"
@@ -97,7 +99,7 @@ def classify(v):
         return "system", "unreadable"
     if v["internal"] and not v.get("disk_image"):
         return "system", "internal disk"
-    if v.get("name") in config.SYSTEM_VOLUMES:       # STUDIO-SYS-02/03/04: never a card, and the top level is not scanned; a destination only after an explicit Prepare
+    if guard.system_volume_name(v.get("name"), v.get("volume_name")):       # STUDIO-SYS-02/03: never a card, and the top level is not scanned; a destination only after an explicit Prepare
         if guard.sentinel_of(m):
             return "drive", "system volume with a drive sentinel (written only under its dedicated folder)"
         return "unclassified", "system volume: never a card; Prepare it as a destination to use it"
@@ -124,6 +126,8 @@ def prepare_drive(mount, token):
     """Write the drive sentinel ONCE, on the user's click. Refuses the boot disk."""
     if guard.dev(mount) == guard.dev("/"):
         raise guard.GuardError("refusing the internal disk")
+    if guard.excluded_name(os.path.basename(mount.rstrip("/"))) or guard.system_sentinel(mount):
+        raise guard.GuardError("refusing a 2T5 system volume")
     p = os.path.join(mount, config.DRIVE_SENTINEL)
     if os.path.exists(p):
         return open(p).read().strip()

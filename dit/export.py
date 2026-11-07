@@ -22,8 +22,16 @@ def folder_ok(folder):
     if not os.path.isdir(folder):
         return "that folder does not exist (it is not created for you)"
     real = os.path.realpath(folder)
-    if real.startswith(os.path.join(config.VOLUMES, config.DRIVE_COPY_VOLUME)):
-        return "the Drive-copy volume is a live Google Drive mirror: exports are not written there"
+    from . import guard
+    vol_root = config.VOLUMES.rstrip("/") + "/"
+    if real.startswith(vol_root):
+        top = real[len(vol_root):].split("/")[0]
+        if guard.base_name(top) == config.DRIVE_COPY_VOLUME:
+            return "the Drive-copy volume is a live Google Drive mirror: exports are not written there"
+        if guard.excluded_name(top):
+            return "%s is excluded (never written to)" % top
+        if guard.system_sentinel(os.path.join(vol_root, top)):
+            return "%s is a 2T5 system volume: exports are not written there" % top
     if not os.access(real, os.W_OK):
         return "that folder is not writable"
     return None
@@ -56,7 +64,8 @@ def scope_jobs(scope):
 def filename(preset, report, scope_label, project, fmt, now=None, template=None):
     t = time.localtime(now) if now else time.localtime()
     tpl = template or PRESETS.get(preset or "report-scope-date") or PRESETS["report-scope-date"]
-    base = tpl.format(report=NAMES.get(report, report), scope=scope_label, project=project, date=time.strftime("%Y-%m-%d", t), time=time.strftime("%H%M", t))
+    vals = {"report": NAMES.get(report, report), "scope": scope_label, "project": project, "date": time.strftime("%Y-%m-%d", t), "time": time.strftime("%H%M", t)}
+    base = re.sub(r"\{([^{}]*)\}", lambda m: str(vals.get(m.group(1), "")), tpl)          # plain placeholders only: no attribute access, an unknown one is empty (audit L5)
     return _safe(base) + "." + fmt
 
 

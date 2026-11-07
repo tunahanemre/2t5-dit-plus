@@ -18,55 +18,60 @@ def test_first_launch_is_single_machine_mode(w):
         group.invite()                                                  # nothing to invite to until it is a group
 
 
+def _as(member, to, method, path, body=b"", **kw):
+    """Headers as member `member` would send them to `to`: with the pair key that member holds (derived here by the keeper, the test's stand-in for the member)."""
+    return group.sign(to, method, path, body, as_slot=member, key_hex=kw.pop("key_hex", None) or group._derive(group._get("secret"), member, to), **kw)
+
+
 def test_codes_slots_revoke_rotate_and_signatures(w):
     group.start_single()
     g = group.make_group("MacBook", "100.64.0.1:2560")
     assert g["mode"] == "group" and [m["slot"] for m in g["members"]] == [0]
     inv = group.invite("owner", 600, "100.64.0.1:2560")
     code = inv["code"]
-    assert len(code.replace("-", "")) == 12 and inv["qr_svg"].startswith("<svg") and code in inv["qr_text"]
+    assert len(code.replace("-", "")) == 20 and inv["qr_svg"].startswith("<svg") and code in inv["qr_text"]
     assert not any(code in str(r) for r in db.q("SELECT * FROM grp_code"))                      # only a hash is kept
     r1 = group.join_request(code, "uuid-mini", "Mac mini", "100.64.0.2:2560")
-    assert r1["slot"] == 1 and group.unwrap(r1["secret"], code) == group._get("secret")
+    assert r1["slot"] == 1 and group.unwrap(r1["keys"]["0"], code) == group._derive(group._get("secret"), 1, 0)     # the joiner gets its OWN pair keys, never the master
+    assert "secret" not in r1
     with pytest.raises(group.Refused, match="already used"):
         group.join_request(code, "uuid-x", "Other")                                              # single use
     exp = group.invite("owner", -1)["code"]
     with pytest.raises(group.Refused, match="expired"):
         group.join_request(exp, "uuid-y", "Late")                                                # time limited
     with pytest.raises(group.Refused, match="not valid"):
-        group.join_request("AAAA-BBBB-CCCC", "uuid-z", "Guess")
+        group.join_request("AAAA-BBBB-CCCC-DDDD-EEEE", "uuid-z", "Guess")
     r2 = group.join_request(group.invite()["code"], "uuid-air", "MacBook Air")
     assert r2["slot"] == 2 and {p["slot"] for p in r2["peers"]} == {0, 1}                        # slot assigned on join, members page data
-    # signed requests
+    # signed requests: member 1 talks to the keeper (slot 0, this process)
     body = b'{"a":1}'
-    h = group.sign(1, "POST", "/api/node/x", body)
+    h = _as(1, 0, "POST", "/api/node/x", body)
     assert group.verify(h, "POST", "/api/node/x", body) == 1
     with pytest.raises(group.Refused, match="replayed"):
         group.verify(h, "POST", "/api/node/x", body)
     with pytest.raises(group.Refused, match="bad signature"):
-        group.verify(group.sign(1, "POST", "/api/node/x", body), "POST", "/api/node/y", body)   # path changed
+        group.verify(_as(1, 0, "POST", "/api/node/x", body), "POST", "/api/node/y", body)       # path changed
     with pytest.raises(group.Refused, match="bad signature"):
-        group.verify(group.sign(1, "POST", "/api/node/x", body), "POST", "/api/node/x", b"{}")  # body changed
+        group.verify(_as(1, 0, "POST", "/api/node/x", body), "POST", "/api/node/x", b"{}")      # body changed
     with pytest.raises(group.Refused, match="clock"):
-        group.verify(group.sign(1, "GET", "/p", ts=time.time() - 1000), "GET", "/p")
+        group.verify(_as(1, 0, "GET", "/p", ts=time.time() - 1000), "GET", "/p")
     with pytest.raises(group.Refused, match="unsigned"):
         group.verify({}, "GET", "/p")
-    # revoke: the member's requests stop at once, the others keep working
-    group.revoke(1)
-    with pytest.raises(group.Refused, match="no longer"):
-        group.verify(group.sign(1, "GET", "/p"), "GET", "/p")
-    assert group.verify(group.sign(2, "GET", "/p"), "GET", "/p") == 2
-    # rotate: an old signature is still honoured for the grace period (so a Mac that was away can re-key), then it stops
-    old = group.sign(2, "GET", "/q")
-    group.rotate()
-    assert group.verify(old, "GET", "/q") == 2
-    group._set("prev_until", time.time() - 1)                                                   # the grace is over
-    with pytest.raises(group.Refused, match="too old"):
-        group.verify(group.sign(2, "GET", "/q2", epoch_no=1, secret_hex=group._get("prev_secret")), "GET", "/q2")
+    with pytest.raises(group.Refused, match="different member"):
+        group.verify(_as(1, 2, "GET", "/p"), "GET", "/p")                                        # signed for slot 2, not for this machine
+    # a member cannot sign as another: slot 2's key with slot 1's name is no signature
     with pytest.raises(group.Refused, match="bad signature"):
-        group.verify(group.sign(2, "GET", "/q3", epoch_no=2, secret_hex="cd" * 32), "GET", "/q3")   # a wrong key at the current epoch
-    assert group.verify(group.sign(2, "GET", "/q"), "GET", "/q") == 2                            # signed with the new key
-    assert group.state()["epoch"] == 2 and [m["slot"] for m in group.state()["members"] if m["revoked_at"]] == [1]
+        group.verify(_as(1, 0, "GET", "/forge", key_hex=group._derive(group._get("secret"), 2, 0)), "GET", "/forge")
+    # revoke: the member's requests stop at once, the others keep working; revoke ROTATES, so its keys are dead too
+    e0 = group.epoch()
+    group.revoke(1)
+    assert group.epoch() == e0 + 1
+    with pytest.raises(group.Refused, match="no longer"):
+        group.verify(_as(1, 0, "GET", "/p", epoch_no=e0), "GET", "/p")
+    with pytest.raises(group.Refused, match="older group key"):
+        group.verify(_as(2, 0, "GET", "/p", epoch_no=e0), "GET", "/p")                           # old epoch: refused everywhere except the re-key route
+    assert group.verify(_as(2, 0, "GET", "/p", epoch_no=group.epoch(), key_hex=group._derive(group._get("secret"), 2, 0)), "GET", "/p") == 2
+    assert group.state()["epoch"] == e0 + 1 and [m["slot"] for m in group.state()["members"] if m["revoked_at"]] == [1]
     assert "secret" not in str(group.state())
 
 
@@ -75,12 +80,13 @@ def test_a_single_machine_that_worked_alone_joins_later_and_keeps_its_work(w):
     group.make_group("Keeper")
     code = group.invite()["code"]
     resp = group.join_request(code, "uuid-solo", "Solo Mac")
-    secret = group._get("secret")
+    master = group._get("secret")
     _fresh_db(w, "solo.db")                                                                     # the lone machine's own database, months of work in it
     group.start_single()
     pid = projects.create_project("2026-11-SOLO-WORK", "S")
     assert group.state()["mode"] == "single"
     s = group.accept_join(resp, code, "uuid-solo", "Solo Mac")
-    assert s["mode"] == "group" and s["this_slot"] in (0, resp["slot"]) and group._get("secret") == secret and group._get("my_slot") == "1"
+    assert s["mode"] == "group" and s["this_slot"] in (0, resp["slot"]) and group._get("secret") is None and group._get("my_slot") == "1"
+    assert db.one("SELECT key FROM grp_pairkey WHERE peer=0")["key"] == group._derive(master, 1, 0)
     assert db.one("SELECT name FROM project WHERE id=?", (pid,))["name"] == "2026-11-SOLO-WORK"   # its own work is untouched
     assert {m["slot"] for m in s["members"]} == {0, 1}

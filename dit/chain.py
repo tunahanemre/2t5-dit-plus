@@ -193,8 +193,8 @@ class Hub:
         """Write the drive sentinel once, on the user's click, then classify the volume again."""
         import uuid
         nm = os.path.basename(mount.rstrip("/"))
-        if nm in config.EXCLUDED_VOLUMES:
-            raise ValueError("%s is excluded: it is never a card and never a target" % nm)
+        if guard.excluded_name(nm) or guard.system_sentinel(mount):
+            raise ValueError("%s is excluded or a 2T5 system volume: it is never a card and never a target" % nm)
         if nm == config.DRIVE_COPY_VOLUME and not db.get_setting("drive_copy_enabled", False):
             raise ValueError("Drive copy (%s) opens after Show: it is locked until the setting 'drive_copy_enabled' is switched on" % nm)
         tok = "2T5-DRIVE-" + uuid.uuid4().hex[:12]
@@ -206,7 +206,7 @@ class Hub:
     def mark_card(self, mount):
         """The user says an unclassified volume is a card."""
         v = self.vols.get(mount)
-        if v and (v.get("name") in config.SYSTEM_VOLUMES or v.get("name") in config.EXCLUDED_VOLUMES or guard.sentinel_of(mount)):
+        if v and (guard.system_volume_name(v.get("name")) or guard.excluded_name(v.get("name")) or guard.sentinel_of(mount) or guard.system_sentinel(mount)):
             raise ValueError("%s is a system or drive volume: it can never be a card" % v.get("name"))
         if v:
             v["kind"] = "card"; v["family"] = "marked by you"
@@ -220,7 +220,7 @@ class Hub:
     def _attach(self, mount):
         if self.ignore.get(mount, 0) > time.time():
             return
-        if os.path.basename(mount.rstrip("/")) in config.EXCLUDED_VOLUMES:
+        if guard.excluded_name(os.path.basename(mount.rstrip("/"))):
             with self.lock:                                   # STUDIO-SYS-01 is excluded ALWAYS: not probed, not classified, never read or written
                 self.vols[mount] = {"name": os.path.basename(mount), "mount": mount, "kind": "system", "why": "excluded volume (never a card, never a target)", "seen": db.now()}
             return
@@ -305,6 +305,18 @@ class Hub:
             if not (c["volume_uuid"] or c["serial"] or c["id_token"]) and c["volume_name"] and base_name(c["volume_name"]) == base_name(v["name"]):
                 return c, "volume name (registered by label only)"
         return None, None
+
+    def source_is_job_card(self, job, need_known=True):
+        """The job's source path is a directory AND the volume mounted there is the card this job was made for (volume UUID compared when both are known)."""
+        sp = job.get("source_path")
+        if not (sp and os.path.isdir(sp)):
+            return False
+        v = self.vols.get(sp)
+        if v is None:
+            return not need_known
+        if job.get("source_uuid") and v.get("volume_uuid") and job["source_uuid"] != v["volume_uuid"]:
+            return False
+        return True
 
     def find_job_for(self, v):
         for j in db.q("SELECT * FROM job WHERE state IN ('paused','waiting','blocked','one_copy','attention','mhl_error','queued') ORDER BY id DESC"):
@@ -506,7 +518,7 @@ class Hub:
             # card needed?
             pending = db.one("SELECT COUNT(*) n FROM job_file_dest WHERE job_id=? AND state NOT IN ('verified') AND role IN (%s)" % ",".join("?" * len(need_roles)), [job_id] + need_roles)["n"]
             have_files = db.one("SELECT COUNT(*) n FROM job_file WHERE job_id=?", (job_id,))["n"]
-            src_ok = bool(job["source_path"] and os.path.isdir(job["source_path"]) and any(m == job["source_path"] for m in self.vols))
+            src_ok = self.source_is_job_card(job)
             if have_files == 0 and not src_ok and need_roles:
                 db.run("UPDATE job SET state='paused', reason='the card is not connected' WHERE id=?", (job_id,))
                 return
@@ -579,6 +591,12 @@ class Hub:
         self._d_report_once(job_id, dests)
 
     def _d_report_once(self, job_id, dests):
+        try:                                   # best effort like the other reports: a failing report copy never changes the state of a finished job (audit M1)
+            self._d_report_once_inner(job_id, dests)
+        except Exception:
+            log.exception("drive copy report (job %s)", job_id)
+
+    def _d_report_once_inner(self, job_id, dests):
         """The Drive copy gets the card report (HTML + PDF) ONCE per job, beside the media. Never re-issued: the Drive is a live upload channel."""
         d = dests.get("D")
         if not d or d.get("skip"):
@@ -635,7 +653,7 @@ class Hub:
                         notify.alert("drive_missing", "Copy %s drive %s is not connected." % (r, pj["name"]), card_key=pj["name"], level="warn", dedupe="drivemissing:%s:%s" % (job["project_id"], r))
             if not d_only:
                 notify.resolve("nodrive:%s" % job_id)
-            src = job["source_path"] if job["source_path"] and os.path.isdir(job["source_path"]) and not d_only else None       # a Drive-copy-only run never reads the card
+            src = job["source_path"] if self.source_is_job_card(job, need_known=False) and not d_only else None       # a Drive-copy-only run never reads the card; a DIFFERENT card on the same mount path is never read as this job's (audit H4)
             settings = {k: db.get_setting(k) for k in ("source_verify", "free_margin", "stall_secs", "settle_secs", "reserve_gb", "reserve_gb_by_role", "allow_partial", "allow_duplicates")}
             rl = db.get_setting("read_limits", {}) or {}
             settings["src_read_limit"] = float(rl.get((prog.tele.disks.get("src") or {}).get("name")) or rl.get("src") or 0) or None
@@ -781,7 +799,9 @@ class Hub:
             log.exception("verify method")
         sv = job["source_verified"]
         no_mhl = [d["role"] for d in comp if not d.get("mhl_path") or d.get("mhl_ok") == 0]
-        if len(comp) >= 2 and sv != 0 and not no_mhl:
+        if len(comp) >= 2 and sv is None and getattr(eng, "source_unreadable", False):
+            state, unsafe, reason = "attention", 1, "both copies are verified, but re-reading the card at the end failed (the card or reader errored). Keep the card: do NOT clear it until it has been checked."
+        elif len(comp) >= 2 and sv != 0 and not no_mhl:
             state, unsafe, reason = "done", 0, None
         elif len(comp) >= 2 and sv != 0:
             why = "; ".join((db.one("SELECT reason FROM job_dest WHERE job_id=? AND role=?", (job_id, r_)) or {}).get("reason") or "" for r_ in no_mhl).strip("; ")

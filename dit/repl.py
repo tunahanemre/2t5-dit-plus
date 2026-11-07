@@ -405,7 +405,7 @@ class Replicator(threading.Thread):
 
     def volume_ok(self):
         if config.DATA_GUARD:
-            why = guard.prove(config.DATA_GUARD)
+            why = guard.prove_data(config.DATA_GUARD)
             if why:
                 self._set(state="volume", detail="data volume %s: %s" % (config.DATA_GUARD, why))
                 return False
@@ -570,7 +570,7 @@ class Replicator(threading.Thread):
         dest = os.path.join(config.DATA, rel)
         config.makedirs(os.path.dirname(dest))
         if config.DATA_GUARD:
-            why = guard.prove(config.DATA_GUARD)
+            why = guard.prove_data(config.DATA_GUARD)
             if why:
                 raise OSError(why)
         tmp = dest + ".partial"

@@ -63,6 +63,12 @@ def stamp(old=None):
     return _fmt_ms(now)
 
 
+def max_stamp(*vals):
+    """The newest of some stamps (None / '0' ignored): a delete or restore must be newer than whatever the other Mac stamped, whatever its clock says."""
+    vs = [v for v in vals if v and v != "0"]
+    return max(vs, key=_to_ms) if vs else None
+
+
 def now_utc():
     return _fmt_ms(int(time.time() * 1000))
 
@@ -502,6 +508,7 @@ def apply_items(items, peer_slot, peer_now, recovering_rows=False):
         for it in items:
             t = it["tbl"]
             if t not in PK:
+                cnt["unknown"] = cnt.get("unknown", 0) + 1            # a table this build does not know (a newer peer): counted and shown, never silent (audit L6)
                 continue
             row = dict(it["row"])
             lc = cols(t)
@@ -688,13 +695,15 @@ def is_deleted(row):
 def delete_project(pid):
     if not db.one("SELECT 1 FROM project WHERE id=?", (pid,)):
         raise ValueError("unknown project")
-    db.run("UPDATE project SET deleted_at=? WHERE id=?", (stamp(None), pid))
+    cur = db.one("SELECT deleted_at, restored_at FROM project WHERE id=?", (pid,))
+    db.run("UPDATE project SET deleted_at=? WHERE id=?", (stamp(max_stamp(cur["deleted_at"], cur["restored_at"])), pid))        # never lower than the last stamp the other Mac may have written (audit M4)
     db.run("UPDATE project SET deleted_by=? WHERE id=?", (node.slot(), pid))
     audit.log("project_deleted", project_id=pid)
 
 
 def restore_project(pid):
-    db.run("UPDATE project SET restored_at=? WHERE id=?", (stamp(None), pid))
+    cur = db.one("SELECT deleted_at, restored_at FROM project WHERE id=?", (pid,)) or {}
+    db.run("UPDATE project SET restored_at=? WHERE id=?", (stamp(max_stamp(cur.get("deleted_at"), cur.get("restored_at"))), pid))
     audit.log("project_restored", project_id=pid)
 
 
@@ -708,16 +717,16 @@ def _report_group(rid):
 def delete_report(rid):
     """Hide the revision (all formats) on both Macs and move its local files to reports/_deleted/<date>/. Files on a copy drive (STUDIO-SYS-02 included)
     are never touched: they were written once per job and are left alone."""
-    t = stamp(None)
     for r in _report_group(rid):
+        t = stamp(max_stamp(r.get("deleted_at"), r.get("restored_at")))
         db.run("UPDATE report SET deleted_at=? WHERE id=?", (t, r["id"]))
         trash_file(r)
     audit.log("report_deleted", report_id=rid)
 
 
 def restore_report(rid):
-    t = stamp(None)
     for r in _report_group(rid):
+        t = stamp(max_stamp(r.get("deleted_at"), r.get("restored_at")))
         db.run("UPDATE report SET restored_at=? WHERE id=?", (t, r["id"]))
         untrash_file(r)
     audit.log("report_restored", report_id=rid)
@@ -774,7 +783,8 @@ def _call(base, path, params=None, timeout=6, method="GET", body=None, raw=False
     data = json.dumps(body).encode() if body is not None else None
     hdr = {"X-DIT-Slot": str(n.get("slot")), "X-DIT-Uuid": n.get("uuid") or "", "X-DIT-Name": n.get("name") or ""}
     if group.enabled():
-        hdr.update(group.sign(group.my_slot(), method, full, data or b""))          # a group: every request is signed, no bearer secret travels
+        to = group.slot_of_url(base)
+        hdr.update(group.sign(group.keeper_slot() if to is None else to, method, full, data or b""))          # a group: every request is signed with the pair key, no bearer secret travels
     else:
         tok = role.token()
         if not base or not tok:
@@ -839,6 +849,8 @@ class NodeSync(threading.Thread):
         while not self.stop.is_set():
             try:
                 ok = self.tick_all()
+                try: group.auto_rotate_due()
+                except Exception: log.exception("scheduled group rotate")
                 backoff = POLL_EVERY if ok else min(60.0, backoff * 1.5)
             except Exception as e:
                 log.exception("nodesync tick")
@@ -889,6 +901,15 @@ class NodeSync(threading.Thread):
                 return base, j
             if code in (401, 403):
                 self.refused = "%s" % (j.get("error") if isinstance(j, dict) else code)
+                if group.enabled() and isinstance(j, dict) and int(j.get("group_epoch") or 0) > group.epoch():       # this Mac missed a rotate: re-key from the keeper, then look again
+                    try:
+                        if group.rekey_from_keeper():
+                            code, j, _ = _call(base, "/api/node/status", timeout=3)
+                            if code == 200:
+                                self.good = base; self.refused = None
+                                return base, j
+                    except (PeerDown, group.Refused, Exception) as e:
+                        log.info("re-key: %s", e)
             last = PeerDown("status %s" % code)
         raise last or PeerDown("no peer address")
 
@@ -910,11 +931,9 @@ class NodeSync(threading.Thread):
             self._set(state="not_syncing", reason="the other Mac is on a different version (protocol/schema): sync is paused, both keep working")
             return True
         if group.enabled():
-            if int(ps.get("group_epoch") or 0) > group.epoch():          # this Mac missed a rotate: ask the peer (which holds the new key) for it
+            if int(ps.get("group_epoch") or 0) > group.epoch():          # this Mac missed a rotate: ask the keeper for its new keys
                 try:
-                    code, j, _ = _call(base, "/api/group/rekey", method="POST", body={}, timeout=10)
-                    if code == 200:
-                        group.rekey_apply(j)
+                    group.rekey_from_keeper()
                 except (PeerDown, Exception) as e:
                     log.info("re-key: %s", e)
             try:
@@ -992,7 +1011,7 @@ class NodeSync(threading.Thread):
                 cnt, touched = apply_items(j["items"], peer_slot, ps.get("now"))
                 cur = j["upto"]
                 meta_set("cur:%s:%d" % (peer_uuid, k), cur)
-                self._set(applied_rows=self.st["applied_rows"] + cnt["applied"])
+                self._set(applied_rows=self.st["applied_rows"] + cnt["applied"], refused_rows=self.st.get("refused_rows", 0) + cnt["refused"] + cnt.get("unknown", 0))
                 if touched:
                     self.files_dirty = True
                 batches += 1
@@ -1163,6 +1182,9 @@ def link_info(hub=None):
     else:
         text = "Not syncing: %s" % i.get("reason")
     tone = {"synced": "ok", "catching_up": "warn", "starting": "warn"}.get(i["state"], "bad")
+    if i.get("refused_rows"):
+        text += " - %d row(s) from the other Mac were NOT applied (unknown table or wrong owner)" % i["refused_rows"]
+        tone = "warn" if tone == "ok" else tone
     return {**base, **i, "tone": tone, "text": text, "files_pending": i.get("files_pending"), "home": _home_info()}
 
 

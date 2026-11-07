@@ -57,6 +57,8 @@ DEFAULTS = {
     "report_presets": {},                      # extra report presets {"name": {"kinds":["thumbs","clips","volume","card"],"layout":..,"formats":[..]}}
     "report_preset": "Auto per card",          # the preset run automatically for every finished card
     "thumb_mode": "fpl",                       # fpl = first / poster (middle) / last, p105090 = 10 / 50 / 90 %
+    "group_rotate": False,                     # True: the keeper rotates the group keys every group_rotate_days (OFF = nothing rotates, keys never expire; revoke still works and rotates)
+    "group_rotate_days": 30,
     "write_limits": {},                        # {"drive name or role": MB/s}: a per-volume write/read-back ceiling (empty = none)
     "read_limits": {},                         # {"volume name or 'src' or role": MB/s}: a per-volume READ ceiling (the card during the copy, a destination during read-back)
     "stall_secs": 120,                         # careful reading: a source read that gives nothing for this long is given up (file skipped once, logged)
@@ -69,7 +71,7 @@ def ensure_dirs():
     mount root, never with a bare makedirs: an unmounted mount point is a plain folder on the boot disk."""
     if DATA_GUARD:
         from . import guard
-        why = guard.prove(DATA_GUARD)
+        why = guard.prove_data(DATA_GUARD)
         if why:
             raise OSError("data volume %s not usable: %s" % (DATA_GUARD, why))
         rel = os.path.relpath(DATA, DATA_GUARD)
@@ -87,7 +89,7 @@ def makedirs(p):
         return
     if DATA_GUARD and os.path.abspath(p).startswith(os.path.abspath(DATA_GUARD) + os.sep):
         from . import guard
-        why = guard.prove(DATA_GUARD)
+        why = guard.prove_data(DATA_GUARD)
         if why:
             raise OSError("data volume %s not usable: %s" % (DATA_GUARD, why))
         guard.safe_mkdirs(DATA_GUARD, os.path.relpath(p, DATA_GUARD))
