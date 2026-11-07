@@ -28,6 +28,11 @@ SONY = re.compile(r"^C(\d{4})\.(MP4|MXF)$", re.I)
 SONY_SIDE = re.compile(r"^C(\d{4})M\d{2}\.XML$", re.I)
 CANON_MXF = re.compile(r"^([A-Z]\d{3})C(\d{3})_(\w+?)\.(MXF|CRM)$", re.I)
 CANON_MP4 = re.compile(r"^MVI_(\d{4})\.MP4$", re.I)
+DJI = re.compile(r"^DJI_(\d{4})\.(MP4|MOV)$", re.I)                       # DJI splits at the 4 GB file limit into the next number (DJI manuals)
+DJI_SIDE = re.compile(r"^DJI_(\d{4})\.(SRT|LRF)$", re.I)
+PANA = re.compile(r"^P(\d{7})\.(MOV|MP4)$", re.I)                         # Panasonic LUMIX on FAT32: consecutive numbers at 4 GB
+RED_SEG = re.compile(r"^(?P<base>.+)_(?P<seg>\d{3})\.R3D$", re.I)         # RED: <clip>_001.R3D, _002.R3D ... inside the clip's .RDC folder
+TIME_TOL_S = 3.0                                                           # creation-time sanity: a chapter starts where the previous one ended, give or take this
 
 
 def card_key(job):
@@ -44,9 +49,13 @@ def _frames(tc, fps):
 
 
 def _num(name):
-    for rx in (SONY, CANON_MXF, CANON_MP4):
+    for rx in (SONY, CANON_MXF, CANON_MP4, DJI, PANA):
         m = rx.match(name)
         if m:
+            if rx is DJI:
+                return ("dji", "", int(m.group(1)))
+            if rx is PANA:
+                return ("pana", "", int(m.group(1)))
             if rx is SONY:
                 return ("sony", "", int(m.group(1)))
             if rx is CANON_MXF:
@@ -75,15 +84,59 @@ def _continues(prev, cur):
         if abs(f_in - f_out) <= 1 and size >= SPLIT_MIN_TC:
             return True, "timecode continues from the previous file"
         return False, ""
+    gap = _time_gap(prev, cur)                                          # no timecode (DJI, Panasonic, phones): the creation times prove it instead
+    if gap is not None:
+        if abs(gap) <= TIME_TOL_S and size >= SPLIT_MIN_TC:
+            return True, "creation time continues from the previous file"
+        return False, ""
     if size >= SPLIT_MIN_NO_TC:
         return True, "size at the 4 GB limit and consecutive clip number only (timecode not readable)"
     return False, ""
 
 
-def _agg(members, kind, basis, note="", sidecars=()):
+def _ts(t):
+    import datetime
+    try:
+        return datetime.datetime.fromisoformat(str(t).replace("Z", "+00:00")).timestamp()
+    except (ValueError, TypeError):
+        return None
+
+
+def _time_gap(prev, cur):
+    """Seconds between the end of `prev` (creation time + duration) and the start of `cur`; None when either time or the duration is unknown."""
+    pt, ct = prev.get("tech") or {}, cur.get("tech") or {}
+    a, b, d = _ts(pt.get("date")), _ts(ct.get("date")), pt.get("duration")
+    if a is None or b is None or not d:
+        return None
+    return b - (a + float(d))
+
+
+def sanity(members):
+    """The one cheap check on a chaptered take (the join itself is the documented naming rule): the file number can repeat after a card format or on another day, so the
+    chapters must also line up: same settings, creation times / timecodes that continue. -> list of plain sentences; empty = fine or not checkable."""
+    out = []
+    for prev, cur in zip(members, members[1:]):
+        pt, ct = prev.get("tech") or {}, cur.get("tech") or {}
+        diff = [k for k in ("fps", "width", "height", "codec") if pt.get(k) and ct.get(k) and pt.get(k) != ct.get(k)]
+        if diff:
+            out.append("%s and %s differ in %s (a repeated file number?)" % (os.path.basename(prev["rel"]), os.path.basename(cur["rel"]), ", ".join(diff)))
+            continue
+        fps = pt.get("fps") or ct.get("fps") or 25
+        f_out, f_in = _frames(pt.get("tc_out"), fps), _frames(ct.get("timecode"), fps)
+        if f_out is not None and f_in is not None:
+            if abs(f_in - f_out) > max(2, int(round(fps * TIME_TOL_S))):
+                out.append("timecode does not continue from %s to %s (%+d frames)" % (os.path.basename(prev["rel"]), os.path.basename(cur["rel"]), f_in - f_out))
+            continue
+        gap = _time_gap(prev, cur)
+        if gap is not None and abs(gap) > 60:
+            out.append("%s starts %.0f s %s the end of %s (a repeated file number?)" % (os.path.basename(cur["rel"]), abs(gap), "after" if gap > 0 else "before", os.path.basename(prev["rel"])))
+    return out
+
+
+def _agg(members, kind, basis, note="", sidecars=(), flags=()):
     ms = list(members)
     return {"id": ms[0]["rel"], "members": [m["rel"] for m in ms], "sidecars": [s["rel"] for s in sidecars], "kind": kind, "basis": basis, "note": note,
-            "n": len(ms) + len(list(sidecars))}
+            "n": len(ms) + len(list(sidecars)), "flags": list(flags)}
 
 
 def group(files):
@@ -91,10 +144,10 @@ def group(files):
     byrel = {f["rel"]: f for f in files}
     used, takes = set(), []
 
-    def take(members, kind, basis, note="", sidecars=()):
+    def take(members, kind, basis, note="", sidecars=(), flags=()):
         for m in list(members) + list(sidecars):
             used.add(m["rel"])
-        takes.append(_agg(members, kind, basis, note, sidecars))
+        takes.append(_agg(members, kind, basis, note, sidecars, flags))
 
     # GoPro chapters
     g = {}
@@ -120,7 +173,9 @@ def group(files):
         note = ("chapter %s missing" % ", ".join("%02d" % c for c in miss)) if miss else ""
         if len(vids) == 1 and not side:
             continue
-        take([f for _, f in vids], "chapters" if len(vids) > 1 else "single", "file number %s, chapters in name order" % num, note, side)
+        mem = [f for _, f in vids]
+        fl = ([("chapter %s missing: the take is incomplete" % ", ".join("%02d" % c for c in miss))] if miss else []) + (sanity(mem) if len(mem) > 1 else [])
+        take(mem, "chapters" if len(vids) > 1 else "single", "file number %s, chapters in name order" % num, note, side, fl)
 
     # Insta360
     ins = {}
@@ -135,7 +190,22 @@ def group(files):
             continue
         take([f for _, f in vids], "lens files" if len(vids) > 1 else "single", "same recording stamp %s_%s and number %s" % (key[1], key[2], key[3]), "", side)
 
-    # Sony / Canon FAT32 splits (and Sony XML sidecars)
+    # RED: <clip>_001.R3D, _002.R3D ... in one folder are the segments of ONE clip
+    red = {}
+    for f in files:
+        m = RED_SEG.match(os.path.basename(f["rel"]))
+        if m:
+            red.setdefault((os.path.dirname(f["rel"]), m.group("base")), []).append((int(m.group("seg")), f))
+    for (d, base), items in sorted(red.items()):
+        items.sort(key=lambda x: x[0])
+        if len(items) < 2:
+            continue
+        segs = [s for s, _ in items]
+        miss = [s for s in range(1, max(segs) + 1) if s not in segs]
+        fl = (["segment %s missing: the clip is incomplete" % ", ".join("%03d" % s for s in miss)] if miss else []) + sanity([f for _, f in items])
+        take([f for _, f in items], "segments", "same clip name %s, segments in number order" % base, "segment %s missing" % ", ".join("%03d" % s for s in miss) if miss else "", (), fl)
+
+    # Sony / Canon / DJI / Panasonic FAT32 splits (and Sony XML, DJI SRT sidecars)
     cand = sorted([f for f in files if f["rel"] not in used and _num(os.path.basename(f["rel"]))], key=lambda f: f["rel"])
     side_sony = {}
     for f in files:
@@ -157,6 +227,8 @@ def group(files):
             s = side_sony.get((os.path.dirname(r["rel"]), n[2])) if n and n[0] == "sony" else None
             if s and s["rel"] not in used:
                 sc.append(s)
+            if n and n[0] == "dji":
+                sc += [f for f in files if f["rel"] not in used and os.path.dirname(f["rel"]) == os.path.dirname(r["rel"]) and DJI_SIDE.match(os.path.basename(f["rel"])) and int(DJI_SIDE.match(os.path.basename(f["rel"])).group(1)) == n[2]]
         if len(run) > 1:
             weak = any("only" in b for b in basis)
             take(run, "split", basis[0] if len(set(basis)) == 1 else "; ".join(sorted(set(basis))),

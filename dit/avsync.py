@@ -376,6 +376,31 @@ def wave_align(v, vpath, a, apath, want_drift=True):
     return res
 
 
+def local_align(v, vpath, a, apath, span_s=1.0):
+    """Waveform check for a sound file that is expected to line up with the video already (the camera's own WAV, or a file the timecode placed): GCC-PHAT within +-span_s,
+    no whole-file search, so it also works when the WAV is no longer than the clip. -> {a_at_v0, conf, z}; None when either side has no audio to compare."""
+    if not HAVE_NP or os.path.splitext(v["rel"])[1].lower() in NO_AUDIO_DECODE or not (v["m"].get("technical") or {}).get("audio"):
+        return None
+    info = bwf.read(apath)
+    if not info.get("ok") or not info.get("frames"):
+        return None
+    rate = info["format"]["rate"]
+    head = camera_audio(v, vpath, rate, 0, 8.0)
+    if head is None or len(head) < rate or float(np.abs(head).max()) < 1e-4:
+        return None
+    win = head[:int(min(len(head), 6 * rate))]
+    span = int(span_s * rate)
+    seg = soundqc.read_block(apath, info, 0, len(win) + span)
+    if seg is None or not len(seg):
+        return None
+    seg = seg.mean(axis=1) if seg.shape[1] > 1 else seg[:, 0]
+    seg = np.concatenate([np.zeros(span, np.float32), seg, np.zeros(span, np.float32)])
+    lag, z = _gcc(seg, win, rate)
+    if lag is None:
+        return None
+    return {"a_at_v0": int(lag - span), "conf": _conf(z), "z": round(z, 1), "rate": rate}
+
+
 def clap_align(v, vpath, a, apath):
     """Method (c): the clap transient. WAV: the sharpest onset in its first 20 s. Camera: the same onset in its scratch audio, or the slate reader's clap frame. -> {a_at_v0, conf}."""
     if not HAVE_NP:
@@ -459,9 +484,25 @@ def _mklink(v, a, a_at_v0, method, conf, ev, extra=None):
     return lk
 
 
-def evaluate(v, pool, audio_ok=True):
+def _stem_key(c):
+    return (c["job_id"], os.path.dirname(c["rel"]), os.path.splitext(os.path.basename(c["rel"]))[0].upper())
+
+
+def camera_wavs(clips):
+    """{(job, folder, stem): [sound clip]} of the sound files that sit next to a video of the same name (the camera's own WAV). They belong to that video only."""
+    vs = {_stem_key(c) for c in clips if c["kind"] == "video"}
+    out = {}
+    for c in clips:
+        if c["kind"] == "sound" and _stem_key(c) in vs:
+            out.setdefault(_stem_key(c), []).append(c)
+    return out
+
+
+def evaluate(v, pool, audio_ok=True, camwav=None):
     """Match one video clip against the sound pool -> (state, links, cands, pending). Pure given the files; `audio_ok` False defers the waveform work (a copy is running)."""
     cands, pending = [], False
+    own = _stem_key(v)
+    pool = [a for a in pool if _stem_key(a) not in (camwav or {})]            # a camera WAV (same name, same folder as a video) belongs to that video only: it never competes in the general pool
     vpath = media_path(*v["key"]) if audio_ok else None
     scored = []
     for a in pool:
@@ -520,6 +561,26 @@ def evaluate(v, pool, audio_ok=True):
             lk = _mklink(v, a, off, method, conf, ev, extra)
             if lk["seg"][1] - lk["seg"][0] >= 0.5:
                 links.append(lk)
+    # a WAV the camera itself recorded next to the video (GoPro RAW Audio: same name, same folder): linked at once, offset 0, confirmed by the waveform when the camera has audio
+    for a in (camwav or {}).get(_stem_key(v), []):
+        s = a["m"].get("sound") or {}
+        if not s.get("rate"):
+            continue
+        off, method, conf, extra = 0, "camera-wav", 0.8, {"notes": ["camera WAV recorded next to the video: offset 0, not confirmed by the waveform"]}
+        apath = media_path(*a["key"]) if audio_ok else None
+        if vpath and apath and has_cam_audio:
+            try:
+                wv = local_align(v, vpath, a, apath)
+            except Exception:
+                wv = None
+            if wv and wv.get("conf", 0) >= MATCH_MIN and "a_at_v0" in wv:
+                off, method, conf = wv["a_at_v0"], "camera-wav+waveform", max(wv["conf"], 0.97)
+                extra = {"z": wv.get("z"), "notes": ["camera WAV confirmed by the waveform"] + ([] if abs(off) <= s["rate"] // 25 else ["the waveform puts it %.2f s from the video start" % (off / s["rate"])])}
+        elif not audio_ok and has_cam_audio:
+            pending = True
+        lk = _mklink(v, a, off, method, conf, {}, extra)
+        links.append(lk)
+        cands.append({"ajob": a["job_id"], "arel": a["rel"], "aname": a["name"], "score": conf, "method": method, "offset": off, "evidence": {}})
     # choose: per recorder lane keep the non-overlapping best; a second recorder always gets its own lane
     links.sort(key=lambda l: -l["confidence"])
     chosen = []
@@ -636,6 +697,7 @@ def sweep(project_id=None, audio_ok=True, limit=50):
     pool = [c for c in clips if c["kind"] == "sound" and (c["m"].get("sound") or {}).get("rate")]
     eff = effective_all()
     done = 0
+    cw = camera_wavs(clips)
     for v in vids:
         e = eff.get(v["key"])
         if e and e["locked"]:
@@ -647,7 +709,7 @@ def sweep(project_id=None, audio_ok=True, limit=50):
             put("auto", v["key"], "unmatched", [], [], sg)
             done += 1
             continue
-        state, links, cands, pending = evaluate(v, pool, audio_ok)
+        state, links, cands, pending = evaluate(v, pool, audio_ok, cw)
         if e and (e["state"], [(l["ajob"], l["arel"], l["a_at_v0"], l["method"]) for l in e["links"]]) == (state, [(l["ajob"], l["arel"], l["a_at_v0"], l["method"]) for l in links]) and not pending:
             put("auto", v["key"], state, links, cands, sg, note="unchanged")
         else:

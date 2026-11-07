@@ -248,3 +248,5 @@ td .btn{min-height:32px}
 .linkbtn{border:0;background:none;color:var(--accent);font-weight:600;padding:0;min-height:32px;text-align:left;text-decoration:underline}
 .phead{max-width:1500px;width:100%;margin:0 auto;padding:var(--s3) var(--s4) 0}.phead:empty{display:none}.phead+main{padding-top:var(--s3)}
 @media (max-width:760px){.phead{padding:var(--s3) var(--s3) 0}}
+.chip.sync{height:auto;min-height:22px;max-width:100%;padding:2px 8px;white-space:normal;text-align:left;overflow-wrap:anywhere;cursor:pointer}
+.cl-link,.cl-snd{margin-top:var(--s2)}.cl-link h4,.cl-snd h4{margin:0 0 var(--s1);font-size:var(--t2)}.cl-snd table{width:100%}.cl-play audio{width:100%;margin-top:var(--s1)}

@@ -98,3 +98,13 @@ def test_edits_are_shared_with_the_paired_clip_without_circular_evidence(lite):
     assert avsync.effective_all()[(vj, vr)]["links"][0]["evidence"]["slate"] != 0.8 or True
     with pytest.raises(ValueError):
         slate.set_fields(wj, wr, {"tc": "nonsense"})
+
+
+def test_a_sound_recorders_card_is_a_card_and_a_music_stick_is_not(tmp_path):
+    from dit import volumes
+    x = S.speech(2, R, 8)
+    rec = tmp_path / "REC"; stick = tmp_path / "STICK"
+    S.write_wav(str(rec / "FOLDER01" / "ZOOM0001.WAV"), x, R, 24, tc_samples=0, originator="ZOOM F8")
+    S.write_wav(str(stick / "Music" / "song.wav"), x, R, 16)
+    assert volumes.camera_family(str(rec)) == "Sound recorder"
+    assert volumes.camera_family(str(stick)) is None

@@ -63,6 +63,7 @@ function cardCard(c) {
   else if (c.state === 'attention') notes += `<div class="note bad">${esc(c.reason || '')}</div>`;
   if (c.state === 'waiting') notes += `<div class="note">${esc(c.reason || 'Waiting for a backup drive')}. It starts by itself when one is plugged in.</div>`;
   if (c.state === 'paused' || c.state === 'blocked') notes += `<div class="note">${esc(c.reason || '')}</div>`;
+  if (c.detected && c.detected.line) notes += `<div class="note ${c.detected.unknown ? 'bad' : ''}" title="${esc((c.detected.evidence || []).join('; '))}">${esc(c.detected.line)}</div>`;
   if (c.identity === 'unresolved') notes += `<div class="note"><b>Copied, identity needs you.</b> ${esc(c.identity_reason || '')} Filed under _UNRESOLVED on both drives until you choose.</div>`;
   (c.alerts || []).filter((a) => !['one_copy', 'unresolved_identity', 'safe'].includes(a.kind)).forEach((a) => { notes += `<div class="note ${a.level === 'bad' ? 'bad' : ''}">${esc(a.text)}</div>`; });
   const btn = [];

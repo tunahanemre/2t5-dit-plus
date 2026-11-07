@@ -14,7 +14,7 @@
     if (lk && lk.links && lk.links.length) {
       lk.links.forEach((l) => out.push(`<button type="button" class="chip val sync" data-link="${esc(l.pair)}" style="border-left:3px solid ${col(l.group)}" title="${esc(l.method)}, confidence ${l.confidence}${l.locked ? ', set by hand' : ''}">${c.kind === 'sound' ? 'video' : 'synced'} ${esc(l.other.name)} · ${esc(l.method)} ${esc(off(l.offset_frames))}${l.locked ? ' · locked' : ''}${l.drift_flag ? ' · drift' : ''}</button>`));
     } else if (lk && lk.state === 'candidates') out.push(`<button type="button" class="chip warn sync" data-link="cand">${(lk.cands || []).length} possible ${c.kind === 'sound' ? 'video' : 'sound'} match${(lk.cands || []).length === 1 ? '' : 'es'}</button>`);
-    else if (c.kind === 'sound' || (c.kind === 'video' && lk)) out.push(`<button type="button" class="chip sync" data-link="none">${c.kind === 'sound' ? 'no video linked' : 'no sound linked'}</button>`);
+    else if (c.kind === 'sound' || (c.kind === 'video' && lk && lk.state !== 'pending')) out.push(`<button type="button" class="chip sync" data-link="none">${c.kind === 'sound' ? 'no video linked' : 'no sound linked'}</button>`);
     const s = c.sound;
     if (s) {
       (s.chips || []).forEach((q) => out.push(`<span class="chip ${q.level === 'bad' ? 'bad' : 'warn'}" title="${esc(q.text)}">${esc(q.id === 'rate' ? s.rate + ' Hz' : q.id)}</span>`));

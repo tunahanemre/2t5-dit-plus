@@ -86,8 +86,18 @@ def build(job_id, read_root_dir, tele=None):
             if r.get("sound") and iss.get(r["file"]):
                 r["sound"]["chips"] = (r["sound"].get("chips") or []) + [{"id": "tc", "level": "warn", "text": t} for t in iss[r["file"]]]
                 db.run("UPDATE clip SET meta_json=? WHERE job_id=? AND rel=?", (json.dumps(r), job_id, r["file"]))
-        from . import avsync
+        from . import avsync, camprofile
         avsync.kick()
+        tech = {r["file"]: r["technical"] for r in recs}
+        every = [{"rel": f["rel"], "size": f["size"], "tech": tech.get(f["rel"]) or {}} for f in db.q("SELECT rel,size FROM job_file WHERE job_id=?", (job_id,))]
+        texts = {}
+        for f in every:
+            if f["rel"].upper().endswith("MISC/VERSION.TXT"):
+                try:
+                    texts[f["rel"]] = open(os.path.join(read_root_dir, f["rel"]), errors="ignore").read(8192)
+                except OSError:
+                    pass
+        camprofile.record(job_id, every, texts)         # "Detected: GoPro HERO12 Black ..." for the card and its clips (or "unknown pattern" with the evidence saved)
     except Exception:
         pass
     return recs

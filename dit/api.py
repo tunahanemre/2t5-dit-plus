@@ -29,7 +29,7 @@ def job_card(hub, j):
             "identity": j["identity"], "identity_reason": j.get("identity_reason"), "evidence": ((g.get("evidence") or {}).get("items") or [])[:12], "decision": g.get("decision"),
             "progress": prog, "files": j["total_files"], "bytes": j["total_bytes"], "copies": dests, "safe": state == "done", "unsafe": bool(j["unsafe"]),
             "source_verified": j["source_verified"], "alerts": alerts, "started": j.get("started"), "finished": j.get("finished"), "day_id": j["day_id"], "project_id": j["project_id"],
-            "can_resolve": j["identity"] == "unresolved"}
+            "can_resolve": j["identity"] == "unresolved", "detected": _detected(j["id"])}
 
 
 def drive_card(hub, v=None, row=None):
@@ -98,7 +98,15 @@ def project_detail(pid):
             "drives": db.q("SELECT a.role, d.* FROM drive_assign a JOIN drive d ON d.id=a.drive_id WHERE a.project_id=?", (pid,))}
 
 
-SOUND_FILTERS = ("kind", "scene", "take", "shot", "circled", "wild", "roomtone", "falsestart", "rate", "qc", "recorder", "tape", "state", "track", "locked")
+def _detected(job_id):
+    try:
+        from . import camprofile
+        return camprofile.summary(job_id) or None
+    except Exception:
+        return None
+
+
+SOUND_FILTERS =("kind", "scene", "take", "shot", "circled", "wild", "roomtone", "falsestart", "rate", "qc", "recorder", "tape", "state", "track", "locked")
 
 
 def _sound_view(m):
@@ -152,7 +160,8 @@ def library(q=None, limit=300):
         lidx = {"video": {}, "sound": {}}
     for jid in sorted(per, reverse=True):
         rs = {r["rel"]: r for r in per[jid]}
-        tks = takes.group([{"rel": rel, "size": metas[(jid, rel)].get("size") or 0, "tech": metas[(jid, rel)].get("technical") or {}} for rel in sorted(rs)])
+        extras = [{"rel": x["rel"], "size": x["size"], "tech": {}} for x in db.q("SELECT rel,size FROM job_file WHERE job_id=?", (jid,)) if x["rel"] not in rs and not x["rel"].upper().endswith("MISC/VERSION.TXT")]   # LRV, THM, SRT ...: attached to their take, never listed as clips
+        tks = [t for t in takes.group([{"rel": rel, "size": metas[(jid, rel)].get("size") or 0, "tech": metas[(jid, rel)].get("technical") or {}} for rel in sorted(rs)] + extras) if t["members"][0] in rs]
         for tk in tks:
             r = rs[tk["members"][0]]
             m = metas[(jid, r["rel"])]
@@ -161,7 +170,7 @@ def library(q=None, limit=300):
             if ql and not all(t in hay for t in ql):
                 continue
             kind = avsync.kind_of(m)
-            lk = (lidx["video"] if kind == "video" else lidx["sound"]).get((jid, r["rel"])) if kind != "other" else None
+            lk = ((lidx["video"] if kind == "video" else lidx["sound"]).get((jid, r["rel"])) or {"state": "unmatched" if kind == "sound" else "pending", "locked": False, "links": [], "cands": []}) if kind != "other" else None
             if flt and not all(_sound_filter(k_, v_, m, kind, lk) for k_, v_ in flt):
                 continue
             t = m.get("technical") or {}
@@ -176,7 +185,9 @@ def library(q=None, limit=300):
                         "duration": sum(float(d) for d in durs) if len(durs) > 1 else t.get("duration"), "tc": t.get("timecode"), "checksum": (m.get("checksum") or {}).get("value"),
                         "size": sum(metas[(jid, x)].get("size") or 0 for x in allr), "thumb": bool(r["thumb"]), "copies": copies, "rels": allr,
                         "user": (m.get("user") or {}), "card": r["card_label"] or r["source_name"], "project_id": r["project_id"],
-                        "kind": kind, "link": lk, "sound": _sound_view(m) if kind == "sound" else None, "slate_read": m.get("slate_read"),
+                        "take_flags": tk.get("flags") or [], "take_members": tk["members"] if len(tk["members"]) > 1 else None, "sidecars": tk["sidecars"] or None,
+                        "thumb_last": tk["members"][-1] if len(tk["members"]) > 1 else None, "detected": (_detected(jid) or {}).get("line"),
+                        "kind": kind, "link": lk,"sound": _sound_view(m) if kind == "sound" else None, "slate_read": m.get("slate_read"),
                         "note": "; ".join(x for x in (t.get("note"), tk["basis"] if len(allr) > 1 else None, tk["note"] or None) if x) or None})
             if len(out) >= limit:
                 return out
