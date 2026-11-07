@@ -11,6 +11,14 @@ STILL_EXT = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".dng", ".cr3", ".arw", "
 NEEDS_TOOL = {".r3d": "RED (REDline / exiftool)", ".braw": "Blackmagic RAW SDK", ".arx": "ARRI tool", ".ari": "ARRI tool", ".crm": "Canon tool"}
 
 
+def db_get(key, default):
+    try:
+        from . import db
+        return db.get_setting(key, default)
+    except Exception:
+        return default
+
+
 def tool(name):
     for d in BIN:
         p = os.path.join(d, name)
@@ -55,6 +63,83 @@ def _vfr(v):
     return bool(a and r and abs(a - r) / r > 0.01)
 
 
+PCM_NAMES = {"pcm_s16le": "Linear PCM", "pcm_s24le": "Linear PCM", "pcm_s32le": "Linear PCM", "pcm_f32le": "Linear PCM", "pcm_s16be": "Linear PCM", "pcm_s24be": "Linear PCM",
+             "aac": "AAC", "mp3": "MP3", "ac3": "AC-3", "alac": "ALAC", "flac": "FLAC", "opus": "Opus"}
+GENERIC_TRACK_NAMES = {"", "soundhandler", "sound media handler", "sound handler", "audio", "audiohandler", "core media audio"}
+
+
+def audio_info(streams):
+    """Audio metadata from the ffprobe audio streams: a one-line description, track count, channels, sample rate, bit depth and track names (only real names)."""
+    if not streams:
+        return {}
+    a = streams[0]
+    ch = sum(int(x.get("channels") or 0) for x in streams)
+    name = PCM_NAMES.get(a.get("codec_name")) or a.get("codec_long_name") or a.get("codec_name") or "audio"
+    rate = int(a["sample_rate"]) if str(a.get("sample_rate") or "").isdigit() else None
+    names = []
+    for i, x in enumerate(streams):
+        t = {k.lower(): v for k, v in (x.get("tags") or {}).items()}
+        nm = (t.get("title") or t.get("handler_name") or "").strip()
+        names.append(nm if nm.lower() not in GENERIC_TRACK_NAMES else "Int %d" % (i + 1))
+    bits = a.get("bits_per_sample") or a.get("bits_per_raw_sample")
+    return {"audio_text": "%d ch, %s%s" % (ch, name, (", %d Hz" % rate) if rate else ""), "audio_tracks": len(streams), "audio_channels": ch, "audio_rate": rate,
+            "audio_bits": int(bits) if str(bits or "").isdigit() and int(bits) else None, "audio_names": names}
+
+
+# exiftool tag candidates per normalised field, first present wins (cameras name these differently); numeric ones come back as numbers with -n
+EXIF_MAP = {"asa": ("ISO", "ExposureIndex", "ISOSpeed", "ASA", "CameraISO"), "fstop": ("FNumber", "Aperture", "LensFNumber", "IrisFNumber"),
+            "shutter_angle": ("ShutterAngle",), "wb_kelvin": ("ColorTemperature", "WhiteBalanceKelvin", "WhitePointKelvin", "KelvinTemperature"), "tint": ("Tint", "WhiteBalanceTint"),
+            "look": ("LookName", "LutName", "Look", "LookFileName"), "sensor_fps": ("SensorFrameRate", "CaptureFrameRate", "SensorFPS", "SensorFps"),
+            "lens_model": ("LensModel", "LensType", "Lens"), "focus_distance": ("FocusDistance", "FocusDistance2", "SubjectDistance"), "nd": ("NDFilter", "NDFilterValue"),
+            "gps": ("GPSPosition",), "scene": ("Scene", "SceneNumber"), "shot": ("Shot", "ShotNumber"), "take": ("Take", "TakeNumber"), "episode": ("Episode",),
+            "recorder_model": ("RecorderModel",), "camera_orientation": ("CameraOrientation",)}
+EXIF_TAGS = sorted({t for v in EXIF_MAP.values() for t in v} | {"ExposureTime", "ShutterSpeed"})
+
+
+def exposure_from_exif(e, fps=None):
+    """Normalise exiftool output (-j -n) into our exposure / camera fields. Only what the file really carries; nothing is guessed.
+    Shutter angle: the tag when present, else 360 x fps x exposure time (a 1/50 s shutter at 25 fps is 180 degrees)."""
+    out = {}
+    for field, tags in EXIF_MAP.items():
+        for t in tags:
+            v = e.get(t)
+            if v not in (None, "", 0, "0", "undef"):
+                out[field] = v
+                break
+    if "shutter_angle" not in out and fps:
+        try:
+            et = float(e.get("ExposureTime") or e.get("ShutterSpeed") or 0)
+            if et > 0:
+                out["shutter_angle"] = round(360.0 * float(fps) * et, 1)
+        except (TypeError, ValueError):
+            pass
+    for k in ("asa", "wb_kelvin", "sensor_fps"):
+        if k in out:
+            try:
+                out[k] = round(float(out[k]), 3) if k == "sensor_fps" else int(round(float(out[k])))
+            except (TypeError, ValueError):
+                out.pop(k)
+    if "fstop" in out:
+        try:
+            out["fstop"] = round(float(out["fstop"]), 2)
+        except (TypeError, ValueError):
+            out.pop("fstop")
+    return out
+
+
+def _exif_extra(path, fps):
+    ex = tool("exiftool")
+    if not ex:
+        return {}
+    out = _run([ex, "-j", "-n"] + ["-" + t for t in EXIF_TAGS] + [path], 20)
+    if not out:
+        return {}
+    try:
+        return exposure_from_exif(json.loads(out)[0], fps)
+    except Exception:
+        return {}
+
+
 def probe(path):
     ext = os.path.splitext(path)[1].lower()
     m = {"name": os.path.basename(path), "size": None, "readable": False}
@@ -89,6 +174,9 @@ def probe(path):
             val = next((tags[k] for k in keys if tags.get(k)), None)
             if val:
                 m[k_out] = val
+        m.update(audio_info([x for x in data.get("streams", []) if x.get("codec_type") == "audio"]))
+        if db_get("exif_extra", True):
+            m.update(_exif_extra(path, m.get("fps")))
         if m.get("fps") and m.get("duration") and m["timecode"]:
             m["tc_out"] = tc_add(m["timecode"], m["duration"], m["fps"])
         m["fps_flag"] = bool(m.get("fps") and abs(m["fps"] - float(config.DEFAULTS["fps_standard"])) > 0.01)

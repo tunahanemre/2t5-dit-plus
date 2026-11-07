@@ -33,7 +33,7 @@ def build(job_id, read_root_dir, tele=None):
             old = db.one("SELECT meta_json FROM clip WHERE job_id=? AND rel=?", (job_id, f["rel"]))
             prev = json.loads(old["meta_json"]) if old and old["meta_json"] else {}
             th = thumbs_mod.make(p, tdir, "%s/%s" % (job_id, f["rel"]), m, mode, prev.get("mark_in"), prev.get("mark_out"), prev.get("poster_override"))
-            m["_prev"] = {k: prev.get(k) for k in ("mark_in", "mark_out", "poster_override")}
+            m["_prev"] = {k: prev.get(k) for k in ("mark_in", "mark_out", "poster_override", "user")}
         if tele:
             tele.item("metadata")
             if th:
@@ -51,7 +51,10 @@ def build(job_id, read_root_dir, tele=None):
                 "schema": "2t5-dit-clip/1", "file": f["rel"], "name": os.path.basename(f["rel"]), "size": f["size"],
                 "technical": {k: m.get(k) for k in ("container", "codec", "width", "height", "fps", "fps_flag", "duration", "timecode", "tc_out", "reel", "audio",
                                                    "date", "camera", "lens", "body_serial", "note", "readable",
-                                                   "profile", "pix_fmt", "bit_depth", "transfer", "primaries", "video_bps", "vfr", "make", "model", "software", "firmware")} | _rate(f["size"], m.get("duration")),
+                                                   "profile", "pix_fmt", "bit_depth", "transfer", "primaries", "video_bps", "vfr", "make", "model", "software", "firmware",
+                                                   "audio_text", "audio_tracks", "audio_channels", "audio_rate", "audio_bits", "audio_names", "asa", "fstop", "shutter_angle",
+                                                   "wb_kelvin", "tint", "look", "sensor_fps", "lens_model", "focus_distance", "nd", "gps", "scene", "shot", "take", "episode",
+                                                   "recorder_model", "camera_orientation")} | _rate(f["size"], m.get("duration")),
                 "project": proj["name"], "shooting_day": "D%02d" % day["n"], "date": day["date"],
                 "camera": {"label": cam["label"], "asset_uid": cam.get("gear_uid"), "asset_code": gear_cam and gear_cam.get("code"),
                            "brand": cam.get("brand"), "model": cam.get("model"), "serial": cam.get("body_serial")} if cam else None,

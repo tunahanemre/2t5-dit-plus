@@ -34,6 +34,8 @@ DEFAULTS = {
     "ro_remount": True,              # remount cards read-only on detection
     "write_streams_per_drive": 2,
     "free_margin": 0.05,
+    "exif_extra": True,              # read exposure / camera fields (ASA, F-stop, shutter angle, white balance, look ...) with exiftool when it is installed
+    "export_folder": "",             # the folder the last user-run export used (remembered)
     "day_margin": 0.10,
     "min_free_block_gb": 5,
     "warn_free_gb": 15,

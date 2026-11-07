@@ -6,7 +6,7 @@ import json, logging, mimetypes, os, re, socket, subprocess, sys, threading, tim
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from dit import homecopy, config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, clipmeta, door, group, VERSION
+from dit import homecopy, config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, reports3, slate, export, ale, csvout, clipmeta, door, group, VERSION
 
 PORT = int(os.environ.get("DIT_PORT", "2560"))
 UI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
@@ -355,15 +355,36 @@ def _rb(q, body, h):
     elif lvl == "clip": reports.build_clip_report(int(body["job_id"]), body["rel"])
     elif lvl == "preset": reports2.build_for_job(int(body["id"]), body.get("preset") or "Auto per card")
     elif lvl in ("thumbs", "clips"):
-        doc = reports2.thumb_doc(int(body["id"])) if lvl == "thumbs" else reports2.clips_doc(int(body["id"]), body.get("layout") or "Standard")
+        doc = reports2.thumb_doc(int(body["id"]), opts=body.get("opts")) if lvl == "thumbs" else reports2.clips_doc(int(body["id"]), body.get("layout") or "Standard", opts=body.get("opts"))
         reports.issue(doc, reports._roots_for_job(int(body["id"])))
     elif lvl == "volume": reports.issue(reports2.volume_doc(int(body["id"]), body["role"]), reports._roots_for_job(int(body["id"])))
+    elif lvl == "contact": reports.issue(reports3.contact_doc(int(body["id"]), opts=body.get("opts")), reports._roots_for_job(int(body["id"])))
+    elif lvl == "shootday":
+        d = db.one("SELECT project_id FROM shoot_day WHERE id=?", (int(body["id"]),))
+        reports.issue(reports3.shootday_doc(int(body["id"]), opts=body.get("opts")), reports._roots_for_project(d["project_id"]))
     return {"ok": True}
+
+@route("GET", "/api/export/options")
+def _export_opts(q, body, h):
+    return {"reports": export.NAMES, "formats": export.FORMATS, "filename_presets": export.PRESETS, "folder": export.remembered_folder(), "layouts": list(reports2.layouts()),
+            "ale": {"groups": ale.GROUPS, "match": list(ale.MATCH), "default_groups": ale.DEFAULT_GROUPS}, "csv": csvout.DEFAULTS}
+
+@route("POST", "/api/export")
+def _export(q, body, h):
+    try:
+        return export.run(body)
+    except (ValueError, KeyError) as e:
+        return 400, {"error": str(e)}
+
+@route("POST", "/api/clip/fields")
+def _clip_fields(q, body, h):
+    """Edit slate / review fields of one clip: scene shot take episode flag label rating caption comment. The newest edit of a field wins."""
+    return {"ok": True, "user": slate.set_fields(int(body["job_id"]), body["rel"], body["fields"])}
 
 @route("GET", "/api/report/furniture")
 def _rfurn(q, body, h):
     hd = db.get_setting("report_header", {}) or {}
-    return {"layouts": reports2.layouts(), "presets": reports2.presets(), "columns": list(reports2.COLS), "auto": db.get_setting("report_preset", "Auto per card"),
+    return {"layouts": reports2.layouts(), "presets": reports2.presets(), "columns": list(reports2.COLS), "roles": [[k, l] for k, l in reports2.ROLES], "auto": db.get_setting("report_preset", "Auto per card"),
             "custom": {"header": hd, "layouts": db.get_setting("report_layouts", {}) or {}, "presets": db.get_setting("report_presets", {}) or {}},
             "header": {k: v for k, v in reports2.header(int(q["project"])).items() if k != "logos"} if q.get("project") else None}
 
@@ -393,7 +414,7 @@ def _set(q, body, h):
             if k == "report_presets":
                 for n, p in (v or {}).items():
                     if p.get("layout") not in reports2.layouts() and p.get("layout") not in (v or {}) : raise ValueError("preset %s: unknown layout %s" % (n, p.get("layout")))
-                    if set(p.get("kinds") or []) - {"card", "thumbs", "clips", "volume"}: raise ValueError("preset %s: unknown report kind" % n)
+                    if set(p.get("kinds") or []) - {"card", "thumbs", "clips", "volume", "contact"}: raise ValueError("preset %s: unknown report kind" % n)
             if k == "report_preset" and v not in reports2.presets() and v not in (body.get("report_presets") or {}): raise ValueError("unknown preset %s" % v)
             db.set_setting(k, v); audit.log("setting", key=k, value=v)
     return {"ok": True}

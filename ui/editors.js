@@ -61,6 +61,7 @@
       <b>Header</b> <span class="muted">(top of every report; logos are files on this Mac, nothing is bundled)</span>
       <div class="row"><label class="f">Production<input id="rh-production" size="24" value="${esc(h.production || '')}" placeholder="the project name is used when empty"></label><label class="f">Company<input id="rh-company" size="16" value="${esc(h.company == null ? '2T5 Film' : h.company)}"></label>
       <label class="f">Director<input id="rh-director" size="14" value="${esc(h.director || '')}"></label><label class="f">Producer<input id="rh-producer" size="14" value="${esc(h.producer || '')}"></label><label class="f">Contact<input id="rh-contact" size="22" value="${esc(h.contact || '')}"></label></div>
+      <div class="row"><span class="muted">Production Info box (switch it on per report): </span>${(f.roles || []).filter(([k]) => k !== 'director' && k !== 'producer').map(([k, l]) => `<label class="f">${esc(l)}<input data-role="${esc(k)}" size="14" value="${esc(((h.roles || {})[k]) || '')}"></label>`).join('')}</div>
       <div class="row"><label class="f">Logo files, one path per line (PNG, JPG or SVG under 2 MB)<textarea id="rh-logos" rows="2" cols="48">${esc((h.logos || []).join('\n'))}</textarea></label></div>
       <div class="row"><button class="btn pri" id="rh-save" ${S.ro ? 'disabled' : ''}>Save header</button></div></div>
       <div class="panel"><b>Column layouts</b>
@@ -72,7 +73,7 @@
       <div class="panel"><b>Presets</b> <span class="muted">(what gets built together; the automatic one runs for every finished card)</span>
       <table><tr><th>Name</th><th>Reports</th><th>Layout</th><th>Thumbnails</th><th>Formats</th><th></th></tr>${Object.entries(f.presets).map(([n, p]) => `<tr><td>${esc(n)}${n === f.auto ? ' <span class="chip ok">runs per card</span>' : ''}${n in c.presets ? '' : ' <span class="muted">built in</span>'}</td><td>${esc((p.kinds || []).join(', '))}</td><td>${esc(p.layout || '')}</td><td>${p.thumb_mode === 'p105090' ? '10 / 50 / 90 %' : 'first / poster / last'}</td><td>${esc((p.formats || []).join(', '))}</td><td>${n in c.presets && !S.ro ? `<button class="btn" data-pre-rm="${esc(n)}">Remove</button>` : ''}</td></tr>`).join('')}</table>
       <div class="row"><label class="f">Preset name<input id="pr-name" size="16" placeholder="My preset"></label>
-      ${['card', 'thumbs', 'clips', 'volume'].map((k) => `<label class="chk"><input type="checkbox" data-kind="${k}" ${k === 'thumbs' ? 'checked' : ''}> ${k}</label>`).join('')}
+      ${['card', 'thumbs', 'clips', 'contact', 'volume'].map((k) => `<label class="chk"><input type="checkbox" data-kind="${k}" ${k === 'thumbs' ? 'checked' : ''}> ${k}</label>`).join('')}
       <label class="f">Layout<select id="pr-layout">${Object.keys(f.layouts).map((n) => `<option>${esc(n)}</option>`).join('')}</select></label>
       <label class="f">Thumbnails<select id="pr-thumb"><option value="fpl">first / poster / last</option><option value="p105090">10 / 50 / 90 %</option></select></label>
       ${['html', 'pdf', 'csv'].map((k) => `<label class="chk"><input type="checkbox" data-fmt="${k}" ${k !== 'csv' ? 'checked' : ''}> ${k}</label>`).join('')}
@@ -87,7 +88,8 @@
     host.addEventListener('click', async (e) => {
       const b = e.target.closest('button'); if (!b) return;
       if (b.dataset.mv) { const [i, d] = b.dataset.mv.split(':').map(Number); const j = i + d; if (j >= 0 && j < order.length) { [order[i], order[j]] = [order[j], order[i]]; paintOrder(); } return; }
-      if (b.id === 'rh-save') { const logos = $('#rh-logos').value.split('\n').map((x) => x.trim()).filter(Boolean); return save('report_header', { production: val($('#rh-production')), company: val($('#rh-company')), director: val($('#rh-director')), producer: val($('#rh-producer')), contact: val($('#rh-contact')), logos }, 'Header saved: it is on every report built from now on.'); }
+      if (b.id === 'rh-save') { const logos = $('#rh-logos').value.split('\n').map((x) => x.trim()).filter(Boolean); return save('report_header', { production: val($('#rh-production')), company: val($('#rh-company')), director: val($('#rh-director')), producer: val($('#rh-producer')), contact: val($('#rh-contact')), logos,
+        roles: Object.assign({ director: val($('#rh-director')), producer: val($('#rh-producer')) }, ...[...host.querySelectorAll('[data-role]')].map((i) => ({ [i.dataset.role]: i.value.trim() }))) }, 'Header saved: it is on every report built from now on.'); }
       if (b.id === 'ly-save') { const n = val($('#ly-name')); if (!n || !order.length) return say('rp-msg', 'Give the layout a name and tick at least one column.', true); return save('report_layouts', { ...c.layouts, [n]: order.slice() }, 'Layout saved.'); }
       if (b.dataset.layRm) { const o = { ...c.layouts }; delete o[b.dataset.layRm]; return save('report_layouts', o, 'Layout removed (reports already built are untouched).'); }
       if (b.dataset.layEdit) { const n = b.dataset.layEdit; $('#ly-name').value = n; order = (c.layouts[n] || []).slice(); $$('[data-col]', host).forEach((x) => { x.checked = order.includes(x.dataset.col); }); paintOrder(); return; }

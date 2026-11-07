@@ -265,8 +265,14 @@ def render_csv(doc):
                 w.writerow([c["name"], c["size"], c["duration"], c["tc_in"], c["tc_out"], c["fps"], c["codec"], c["res"], c["camera"], c["lens"], c["checksum"]] + [c.get("v_" + r, "") for r in s["roles"]]
                            + [" | ".join(c.get("files_list") or [])])
         elif s.get("table"):
-            w.writerow([s["h"]]); w.writerow(s["table"]["cols"])
-            for r in s["table"]["rows"]: w.writerow(r)
+            w.writerow([s["h"]])
+            for k, v in s.get("kv") or []: w.writerow([k, v])                  # a section may carry both (the Report Summary does)
+            ic = s["table"].get("imgcols") or 0                                # image columns (thumbnails) are not written to CSV
+            w.writerow(s["table"]["cols"][ic:])
+            for r in s["table"]["rows"]: w.writerow(r[ic:])
+        elif s.get("stats") is not None:
+            w.writerow([s["h"]]); w.writerow(["", "Clips", "Seconds", "Bytes"])
+            for r in s["stats"]: w.writerow([r["label"], r["clips"], round(r["sec"], 2), r["bytes"]])
         elif s.get("kv"):
             w.writerow([s["h"]])
             for k, v in s["kv"]: w.writerow([k, v])

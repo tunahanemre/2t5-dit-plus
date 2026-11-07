@@ -9,20 +9,29 @@ All of it renders to HTML and PDF through the same document model as reports.py 
 """
 from __future__ import annotations
 import base64, html, io, json, os, time
-from . import config, db, reports, expect, takes, meta, VERSION
+from . import config, db, reports, expect, takes, meta, categories, columns, slate, VERSION
 
-LAYOUTS = {
-    "Standard": ["Clip", "Duration", "TC in", "TC out", "fps", "Codec", "Res", "Camera", "Verified"],
-    "Camera": ["Clip", "Camera", "Lens", "Roll", "Duration", "fps", "Codec", "Res", "Size", "GB/min"],
-    "Post": ["Clip", "TC in", "TC out", "Duration", "fps", "Res", "Reel", "Checksum"],
-    "Verification": ["Clip", "Size", "Checksum", "Verified"],
-}
+LAYOUTS = columns.LAYOUTS
 PRESETS = {
     "Auto per card": {"kinds": ["card", "thumbs", "clips"], "layout": "Standard", "thumb_mode": "fpl", "formats": ["html", "pdf"]},
     "Thumbnails only": {"kinds": ["thumbs"], "layout": "Standard", "thumb_mode": "fpl", "formats": ["html", "pdf"]},
     "Post handover": {"kinds": ["clips", "volume"], "layout": "Post", "thumb_mode": "p105090", "formats": ["html", "pdf", "csv"]},
 }
-HEADER_DEFAULT = {"production": "", "company": "2T5 Film", "director": "", "producer": "", "contact": "", "logos": []}
+HEADER_DEFAULT = {"production": "", "company": "2T5 Film", "director": "", "producer": "", "contact": "", "logos": [], "roles": {}}
+# Production Info box: eleven roles, in two columns (crew on the left, production on the right). Key = stored name in report_header["roles"].
+ROLES = [("director", "Director"), ("cinematographer", "Cinematographer"), ("camera_assistant", "Camera Assistant"), ("second_camera_assistant", "2nd Camera Assistant"),
+         ("dit", "DIT"), ("data_manager", "Data Manager"), ("producer", "Producer"), ("location", "Location"), ("sound_mixer", "Sound Mixer"),
+         ("script_supervisor", "Script Supervisor"), ("copyright", "Copyright")]
+
+
+def production_info(hd):
+    """The 11 roles as (label, value) in box order. Older headers kept `director` and `producer` as top-level keys: they still fill their role."""
+    roles = dict(hd.get("roles") or {})
+    for k in ("director", "producer"):
+        if not roles.get(k) and hd.get(k):
+            roles[k] = hd[k]
+    return [(label, roles.get(k) or "") for k, label in ROLES]
+
 
 
 def layouts():
@@ -48,10 +57,23 @@ def header(project_id, rows=None):
         except OSError:
             pass
     return {"production": h.get("production") or p["name"], "project": p["name"], "client": p.get("client"), "company": h.get("company"), "director": h.get("director"),
-            "producer": h.get("producer"), "contact": h.get("contact"), "date_from": days[0]["date"] if days else None, "date_to": days[-1]["date"] if days else None, "logos": logos}
+            "producer": h.get("producer"), "contact": h.get("contact"), "roles": production_info(h), "date_from": days[0]["date"] if days else None, "date_to": days[-1]["date"] if days else None, "logos": logos}
 
 
-def _clip_info(job_id):
+def _job_files(job_id, opts=None):
+    """EVERY file of the job (media, sidecars, documents, transcodes) with its probed technical data when it has any: the basis of the summary by category."""
+    opts = opts or {}
+    out = []
+    for f in db.q("SELECT f.rel, f.size, c.meta_json FROM job_file f LEFT JOIN clip c ON c.job_id=f.job_id AND c.rel=f.rel WHERE f.job_id=? ORDER BY f.rel", (job_id,)):
+        t = (json.loads(f["meta_json"]).get("technical") if f.get("meta_json") else None) or {}
+        k = categories.category(f["rel"], t)
+        if (opts.get("ignore_audio") and k == "audio") or (opts.get("ignore_sidecars") and k in ("sidecar", "document")):
+            continue
+        out.append({"rel": f["rel"], "size": f["size"], "tech": t})
+    return out
+
+
+def _clip_info(job_id, opts=None):
     """Every clip of a job with its record, verification state per copy and thumbs. One entry per file; takes are NOT merged here (a thumbnail report shows files)."""
     j = db.one("SELECT * FROM job WHERE id=?", (job_id,))
     dests = db.q("SELECT role, state FROM job_dest WHERE job_id=? ORDER BY role", (job_id,))
@@ -71,6 +93,8 @@ def _clip_info(job_id):
         v = ver.get(c["rel"], {})
         if not meta.is_media(c["rel"]):
             continue                                                  # sidecars (XML, THM, LRV ...) are in the card report, not here
+        if (opts or {}).get("ignore_audio") and categories.is_audio_clip(t, c["rel"]):
+            continue                                                  # "ignore audio clips": sound files stay out of the clip and thumbnail reports
         out.append({"rel": c["rel"], "name": os.path.basename(c["rel"]), "size": c["size"], "hash": c["src_hash"], "tech": t, "meta": m, "frames": frames, "ver": v,
                     "verified": bool(v) and all(s == "verified" for s in v.values()) and len(v) >= len([d for d in dests if d["state"] == "complete"]) > 0})
     return j, dests, out
@@ -88,7 +112,7 @@ def method_text(algo, source_verified=None):
         algo.upper(), {1: "matched", 0: "DIFFERED", None: "not performed"}[source_verified])
 
 
-def summary(job_id, clips, roles):
+def summary(job_id, clips, roles, opts=None):
     mins = sum(float(c["tech"].get("duration") or 0) for c in clips) / 60
     size = sum(c["size"] or 0 for c in clips)
     roll = verification_rollup(clips, roles)
@@ -101,72 +125,123 @@ def summary(job_id, clips, roles):
           ("Verified per copy", ", ".join("Copy %s %d/%d" % (r, n, len(clips)) for r, n in roll["per_copy"].items())),
           ("Actual GB per recorded minute", "%.3f" % act if act else ""), ("Predicted GB per recorded minute", "%.3f" % (sum(pred) / len(pred)) if pred else "not in the library"),
           ("Settings differences (information)", flags)]
-    return {"h": "Report Summary", "kv": kv}
+    rows, _ = categories.summary_rows(_job_files(job_id, opts), hide_empty=bool((opts or {}).get("hide_empty")))
+    return {"h": "Report Summary", "kv": kv, "table": {"cols": ["Files", "Clips", "Duration", "Size"], "rows": rows}}
 
 
-def _tc(t):
-    return t.get("timecode") or ""
+COLS = columns.COLS            # layout column name -> function(clip info, roles) -> text; the registry lives in columns.py
 
 
-COLS = {  # layout column name -> function(clip info, roles) -> text
-    "Clip": lambda c, r: c["rel"], "Duration": lambda c, r: reports._dur(c["tech"].get("duration")), "TC in": lambda c, r: _tc(c["tech"]), "TC out": lambda c, r: c["tech"].get("tc_out") or "",
-    "fps": lambda c, r: str(c["tech"].get("fps") or ""), "Codec": lambda c, r: c["tech"].get("codec") or "",
-    "Res": lambda c, r: ("%sx%s" % (c["tech"].get("width"), c["tech"].get("height"))) if c["tech"].get("width") else "",
-    "Camera": lambda c, r: (c["meta"].get("camera") or {}).get("label") or "", "Lens": lambda c, r: c["meta"].get("lens") or "", "Roll": lambda c, r: c["meta"].get("roll") or "",
-    "Reel": lambda c, r: c["tech"].get("reel") or "", "Size": lambda c, r: reports._fmt_b(c["size"]), "Checksum": lambda c, r: c["hash"] or "",
-    "GB/min": lambda c, r: str(c["tech"].get("gb_per_min") or ""),
-    "Verified": lambda c, r: "verified on " + "+".join(r) if c["verified"] else ", ".join("%s: %s" % (k, v) for k, v in sorted(c["ver"].items())) or "-",
-}
-
-
-def _base(level, ref, project_id, title, subtitle, sections, flags=()):
+def _base(level, ref, project_id, title, subtitle, sections, flags=(), opts=None):
+    """opts["production_info"]: a Production Info box after the summary (off by default, per report)."""
     p = db.one("SELECT name FROM project WHERE id=?", (project_id,))
+    hd = header(project_id)
+    sections = list(sections)
+    if (opts or {}).get("production_info"):
+        sections.insert(1 if sections and sections[0].get("h") == "Report Summary" else 0, {"h": "Production Info", "kv": hd["roles"]})
     return {"level": level, "ref": ref, "project": p["name"], "title": title, "subtitle": subtitle, "flags": list(flags), "sections": sections, "project_id": project_id,
-            "header": header(project_id)}
+            "header": hd}
 
 
-def thumb_doc(job_id, mode=None):
-    j, dests, clips = _clip_info(job_id)
+def thumb_doc(job_id, mode=None, opts=None):
+    j, dests, clips = _clip_info(job_id, opts)
     roles = [d["role"] for d in dests if d["state"] == "complete"]
     day = db.one("SELECT * FROM shoot_day WHERE id=?", (j["day_id"],))
-    sec = [summary(job_id, clips, roles), {"h": "Thumbnails", "thumbs": [
+    card_cols = layouts().get((opts or {}).get("card_layout")) if (opts or {}).get("card_layout") else None      # key/value card per clip, e.g. "Thumbnail Report"
+    sec = [summary(job_id, clips, roles, opts), {"h": "Thumbnails", "thumbs": [
         {"name": c["rel"], "frames": [{"kind": f["kind"], "frame": f["frame"], "path": f["path"], "sha256": f["sha256"]} for f in c["frames"]],
-         "line": " · ".join(x for x in [reports._dur(c["tech"].get("duration")), _tc(c["tech"]), str(c["tech"].get("fps") or ""), c["tech"].get("codec") or "",
+         "line": " · ".join(x for x in [reports._dur(c["tech"].get("duration")), c["tech"].get("timecode") or "", str(c["tech"].get("fps") or ""), c["tech"].get("codec") or "",
                                         (c["meta"].get("camera") or {}).get("label") or ""] if x),
-         "verified": "verified" if c["verified"] else "NOT fully verified"} for c in clips]}]
+         "verified": "verified" if c["verified"] else "NOT fully verified",
+         **({"kv": [(k, COLS[k](c, roles)) for k in card_cols if k in COLS], "flag": bool(slate.get(c["meta"], "flag", False))} if card_cols else {})} for c in clips]}]
     return _base("thumbs", "job%d" % job_id, j["project_id"], "Thumbnail report - %s" % (j.get("card_label") or j["source_name"]),
-                 "D%02d %s · %s" % (day["n"], day["date"], j.get("card_label") or j["source_name"]), sec)
+                 "D%02d %s · %s" % (day["n"], day["date"], j.get("card_label") or j["source_name"]), sec, opts=opts)
 
 
-def clips_doc(job_id, layout="Standard"):
-    j, dests, clips = _clip_info(job_id)
+def clips_doc(job_id, layout="Standard", opts=None):
+    j, dests, clips = _clip_info(job_id, opts)
     roles = [d["role"] for d in dests if d["state"] == "complete"]
     cols = layouts().get(layout) or LAYOUTS["Standard"]
+    layout_cols = list(cols)
     day = db.one("SELECT * FROM shoot_day WHERE id=?", (j["day_id"],))
     rows = [[COLS.get(k, lambda c, r: "")(c, roles) for k in cols] for c in clips]
+    imgcols = 0
+    n_th = int((opts or {}).get("thumb_cols") or 0)
+    if n_th in (1, 3):                                   # 1 = the poster frame; 3 = first / custom (poster) / last. A missing frame file prints the offline placeholder.
+        want = [("poster", "p50")] if n_th == 1 else [("first", "p10"), ("poster", "p50"), ("last", "p90")]
+        heads = ["Frame"] if n_th == 1 else ["First frame", "Custom frame", "Last frame"]
+        for i, c in enumerate(clips):
+            cells = [{"img": next((f["path"] for f in c["frames"] if f["kind"] in w_), None)} for w_ in want]
+            rows[i] = cells + rows[i]
+        cols = heads + cols
+        imgcols = n_th
     blocks = [{"name": c["rel"], "frames": [{"kind": f["kind"], "frame": f["frame"], "path": f["path"], "sha256": f["sha256"]} for f in c["frames"]],
-               "kv": [(k, COLS[k](c, roles)) for k in cols if k != "Clip"]} for c in clips]
-    sec = [summary(job_id, clips, roles), {"h": "Layout: %s" % layout, "table": {"cols": cols, "rows": rows}}, {"h": "Clips", "clipblocks": blocks}]
+               "kv": [(k, COLS[k](c, roles)) for k in layout_cols if k != "Clip" and k in COLS]} for c in clips]
+    sec = [summary(job_id, clips, roles, opts), {"h": "Layout: %s" % layout, "table": {"cols": cols, "rows": rows, "imgcols": imgcols}}, {"h": "Clips", "clipblocks": blocks}]
     return _base("clips", "job%d-%s" % (job_id, layout.lower()), j["project_id"], "Clip report - %s" % (j.get("card_label") or j["source_name"]),
-                 "D%02d %s · layout %s" % (day["n"], day["date"], layout), sec)
+                 "D%02d %s · layout %s" % (day["n"], day["date"], layout), sec, opts=opts)
 
 
-def volume_doc(job_id, role):
-    j, dests, clips = _clip_info(job_id)
-    d = next((x for x in db.q("SELECT d.*, dr.name drive_name, dr.capacity cap FROM job_dest d LEFT JOIN drive dr ON dr.id=d.drive_id WHERE d.job_id=? AND d.role=?", (job_id, role))), None)
-    if not d:
-        raise ValueError("no destination %s on job %s" % (role, job_id))
-    free = None
+def _tree(files, root_name):
+    """Folder tree from relative paths: {name, size, files, children[], file entries}. Sizes roll up."""
+    root = {"name": root_name, "size": 0, "kids": {}, "file": None}
+    for f in files:
+        node_ = root
+        parts = f["rel"].split("/")
+        node_["size"] += f["size"] or 0
+        for i, part in enumerate(parts):
+            last = i == len(parts) - 1
+            kid = node_["kids"].setdefault(part, {"name": part, "size": 0, "kids": {}, "file": None})
+            kid["size"] += f["size"] or 0
+            if last:
+                kid["file"] = f
+            node_ = kid
+    def fin(n):
+        return {"name": n["name"], "size": n["size"], "file": n["file"], "kids": [fin(k) for k in sorted(n["kids"].values(), key=lambda k: (k["file"] is not None, k["name"].lower()))]}
+    return fin(root)
+
+
+def volume_doc(job_id, role, opts=None):
+    """What one volume holds for a job: the card ("source") or a copy (A, B, D). Folder tree with sizes, 'X of Y used', source path per file, hash types."""
+    opts = opts or {}
+    j = db.one("SELECT * FROM job WHERE id=?", (job_id,))
+    _, dests, clips = _clip_info(job_id, opts)
+    files = _job_files(job_id, opts)
+    ver = {(r["rel"], r["role"]): r for r in db.q("SELECT rel, role, state, hash FROM job_file_dest WHERE job_id=?", (job_id,))}
+    shash = {r["rel"]: r["src_hash"] for r in db.q("SELECT rel, src_hash FROM job_file WHERE job_id=?", (job_id,))}
+    meta_by = {c["rel"]: c["meta"] for c in clips}
+    algo = (j.get("algo") or "xxh64")
+    types = [t.lower() for t in (opts.get("hashes") or [algo])]
+    free = cap = None
+    if role == "source":
+        d = {"drive_name": j.get("source_name"), "root": j.get("source_path"), "rel_dir": "", "state": "source", "mhl_path": None, "cap": None}
+    else:
+        d = next((x for x in db.q("SELECT d.*, dr.name drive_name, dr.capacity cap FROM job_dest d LEFT JOIN drive dr ON dr.id=d.drive_id WHERE d.job_id=? AND d.role=?", (job_id, role))), None)
+        if not d:
+            raise ValueError("no destination %s on job %s" % (role, job_id))
     try:
-        free = os.statvfs(d["root"]).f_bavail * os.statvfs(d["root"]).f_frsize if d.get("root") and os.path.isdir(d["root"]) else None
+        if d.get("root") and os.path.isdir(d["root"]):
+            st = os.statvfs(d["root"]); free = st.f_bavail * st.f_frsize; cap = st.f_blocks * st.f_frsize
     except OSError:
         pass
+    cap = cap or d.get("cap")
     states = {c["rel"]: c["ver"].get(role, "-") for c in clips}
-    sec = [{"h": "Volume", "kv": [("Volume", d.get("drive_name") or ""), ("Copy", role), ("State", d["state"]), ("Path", os.path.join(d.get("root") or "", d.get("rel_dir") or "")),
-                                  ("Capacity", reports._fmt_b(d.get("cap"))), ("Free now", reports._fmt_b(free) if free is not None else "volume not connected"),
-                                  ("Files verified", "%s of %s" % (sum(1 for s in states.values() if s == "verified"), len(states))), ("ASC MHL", os.path.basename(d.get("mhl_path") or "") or "-")]},
-           {"h": "Files", "table": {"cols": ["File", "Size", "Checksum", "State"], "rows": [[c["rel"], reports._fmt_b(c["size"]), c["hash"] or "", states[c["rel"]]] for c in clips]}}]
-    return _base("volume", "job%d-%s" % (job_id, role), j["project_id"], "Volume report - Copy %s" % role, "%s · job %d" % (d.get("drive_name") or role, job_id), sec)
+    ents = []
+    for f in files:
+        rel = f["rel"]
+        v = ver.get((rel, role))
+        h = {t: ((shash.get(rel) if role == "source" else (v or {}).get("hash") or shash.get(rel)) if t == algo else None) for t in types}
+        src = (meta_by.get(rel) or {}).get("source_path") or ("%s/%s" % (j.get("source_path") or "", rel))
+        ents.append({"rel": rel, "size": f["size"], "source": src, "hashes": h, "state": "source" if role == "source" else (v or {}).get("state", "-")})
+    used = ("%s of %s used" % (reports._fmt_b(cap - free), reports._fmt_b(cap))) if (cap and free is not None) else "volume not connected: %s written by this job" % reports._fmt_b(sum(e["size"] or 0 for e in ents))
+    kv = [("Volume", d.get("drive_name") or ""), ("Copy", "card (source)" if role == "source" else role), ("State", d["state"]), ("Path", os.path.join(d.get("root") or "", d.get("rel_dir") or "")),
+          ("Capacity", reports._fmt_b(cap)), ("Used", used), ("Free now", reports._fmt_b(free) if free is not None else "volume not connected"),
+          ("Files verified", "%s of %s" % (sum(1 for s_ in states.values() if s_ == "verified"), len(states))), ("ASC MHL", os.path.basename(d.get("mhl_path") or "") or "-"),
+          ("Hash types", ", ".join(t + ("" if t == algo else " (not recorded for this job)") for t in types))]
+    sec = [{"h": "Volume", "kv": kv},
+           {"h": "Files", "table": {"cols": ["File", "Size", "Checksum", "State"], "rows": [[c["rel"], reports._fmt_b(c["size"]), c["hash"] or "", states[c["rel"]]] for c in clips]}},
+           {"h": "Folder tree", "tree": _tree(ents, j.get("source_name") or "volume"), "hash_types": types}]
+    return _base("volume", "job%d-%s" % (job_id, role), j["project_id"], "Volume report - %s" % ("card" if role == "source" else "Copy " + role), "%s · job %d" % (d.get("drive_name") or role, job_id), sec, opts=opts)
 
 
 def day_stats(day_id):
@@ -187,8 +262,22 @@ def day_stats(day_id):
 
 
 # ---------- renderers for the two new section kinds ---------------------------------------------------------------------------------------------
+OFFLINE_SVG = ("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 160 90' role='img' aria-label='media offline'><rect width='160' height='90' fill='#d9d7d2'/>"
+               "<text x='80' y='50' font-size='11' text-anchor='middle' fill='#5f636c' font-family='sans-serif'>media offline</text></svg>")
+
+
 def _img(path):
-    return "data:image/jpeg;base64,%s" % base64.b64encode(open(path, "rb").read()).decode()
+    try:
+        return "data:image/jpeg;base64,%s" % base64.b64encode(open(path, "rb").read()).decode()
+    except OSError:                                      # the frame went away between building and rendering: the offline placeholder, never a failed report
+        return "data:image/svg+xml;base64,%s" % base64.b64encode(OFFLINE_SVG.encode()).decode()
+
+
+def _cell_html(x):
+    if isinstance(x, dict):                              # an image cell: the frame, or the placeholder when the file is gone
+        p = x.get("img")
+        return "<td class=ic>%s</td>" % (("<img alt='' src='%s'>" % _img(p)) if p and os.path.isfile(p) else OFFLINE_SVG)
+    return "<td>%s</td>" % html.escape(str(x if x is not None else ""))
 
 
 def render_html(doc):
@@ -209,11 +298,27 @@ def render_html(doc):
             body.append("<dl>" + "".join("<dt>%s</dt><dd>%s</dd>" % (e(str(k)), e(str(v if v is not None else ""))) for k, v in s["kv"]) + "</dl>")
         if s.get("table"):
             t = s["table"]
-            body.append("<table><tr>%s</tr>%s</table>" % ("".join("<th>%s</th>" % e(c) for c in t["cols"]), "".join("<tr>%s</tr>" % "".join("<td>%s</td>" % e(str(x if x is not None else "")) for x in r) for r in t["rows"])))
+            body.append("<table><tr>%s</tr>%s</table>" % ("".join("<th>%s</th>" % e(c) for c in t["cols"]), "".join("<tr>%s</tr>" % "".join(_cell_html(x) for x in r) for r in t["rows"])))
         if s.get("thumbs") is not None:
-            body.append("<div class=tg>" + "".join("<figure class=tc><div class=fr>%s</div><figcaption><b>%s</b><br>%s<br><span class='%s'>%s</span></figcaption></figure>" % (
+            body.append("<div class=tg>" + "".join("<figure class=tc><div class=fr>%s</div><figcaption><b>%s</b><br>%s<br><span class='%s'>%s</span></figcaption>%s</figure>" % (
                 "".join("<span><img alt='%s' src='%s'><small>%s</small></span>" % (e(f["kind"], quote=True), _img(f["path"]), e(f["kind"])) for f in t["frames"]) or "<span class=none>no frames</span>",
-                e(t["name"]), e(t["line"]), "ok" if t["verified"] == "verified" else "bad", e(t["verified"])) for t in s["thumbs"]) + "</div>")
+                e(t["name"]), e(t["line"]), "ok" if t["verified"] == "verified" else "bad", e(t["verified"]),
+                ("<dl class=card>%s</dl>" % "".join("<dt>%s</dt><dd>%s</dd>" % (e(k), e(str(v))) for k, v in t["kv"])) if t.get("kv") else "") for t in s["thumbs"]) + "</div>")
+        if s.get("tree") is not None:
+            def _t(n, types):
+                f = n["file"]
+                if f:
+                    hs = "".join("<span class=mono> %s %s</span>" % (e(k), e(v or "-")) for k, v in f["hashes"].items())
+                    return "<li><b>%s</b> <small>%s</small><div class=src>Source: %s%s</div></li>" % (e(n["name"]), e(reports._fmt_b(n["size"])), e(f["source"]), hs)
+                return "<li><details open><summary><b>%s</b> <small>%s</small></summary><ul>%s</ul></details></li>" % (e(n["name"]), e(reports._fmt_b(n["size"])), "".join(_t(k, types) for k in n["kids"]))
+            body.append("<ul class=tree>%s</ul>" % _t(s["tree"], s.get("hash_types")))
+        if s.get("gallery") is not None:
+            body.append("<div class=gal>" + "".join("<figure class=gt>%s<figcaption>%s</figcaption></figure>" % (
+                ("<img alt='' src='%s'>" % _img(t["path"])) if t.get("path") and os.path.isfile(t["path"]) else OFFLINE_SVG, e(t["name"])) for t in s["gallery"]) + "</div>")
+        if s.get("stats") is not None:
+            body.append("<table class=st><tr><th></th><th>Clips</th><th>Duration</th><th>Size</th><th class=barc></th></tr>%s</table>" % "".join(
+                "<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td class=barc>%s</td></tr>" % (e(r["label"]), r["clips"], e(reports._dur(r["sec"]) if r["sec"] else ""), e(reports._fmt_b(r["bytes"])),
+                    ("<div class=bar><i style='width:%s%%'></i></div><small>%s%%</small>" % (r["pct"], r["pct"])) if r.get("pct") is not None else "") for r in s["stats"]))
         if s.get("clipblocks") is not None:
             for b in s["clipblocks"]:
                 body.append("<section class=cb><h3>%s</h3><div class=fr>%s</div><dl>%s</dl></section>" % (e(b["name"]), "".join("<span><img alt='%s' src='%s'><small>%s · frame %s</small></span>" % (
@@ -224,6 +329,9 @@ def render_html(doc):
 .tg{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:14px}.tc{margin:0;border:1px solid var(--line);background:var(--surface);padding:8px;break-inside:avoid}
 .fr{display:flex;gap:4px}.fr span{flex:1;min-width:0}.fr img{width:100%;display:block;border-radius:3px}.fr small{display:block;color:var(--muted);font-size:10.5px}
 figcaption{font-size:12px;margin-top:6px}.ok{color:var(--ok)}.bad{color:var(--warn);font-weight:650}.cb{break-inside:avoid;margin:12px 0}.cb h3{margin:0 0 6px;font-size:14px}.none{color:var(--muted)}
+ul.tree{list-style:none;padding-left:14px;font-size:12.5px}ul.tree ul{list-style:none;padding-left:16px;border-left:1px solid var(--line)}.src{color:var(--muted);font-size:11px;overflow-wrap:anywhere}.mono{font-family:ui-monospace,Menlo,monospace;font-size:11px}
+dl.card{grid-template-columns:42% 1fr;font-size:11.5px;margin-top:6px}dl.card dt,dl.card dd{padding:2px 6px}td.ic{width:96px;padding:2px}td.ic img,td.ic svg{width:96px;display:block}.gal{display:flex;flex-wrap:wrap;gap:10px}.gt{margin:0;width:200px;break-inside:avoid}.gt img,.gt svg{width:100%;display:block;border-radius:3px}.gt figcaption{font-size:11px;text-align:center;overflow-wrap:anywhere}
+.barc{width:34%}.bar{display:inline-block;width:70%;height:9px;background:var(--line);border-radius:2px;vertical-align:middle}.bar i{display:block;height:100%;background:var(--accent);border-radius:2px}.barc small{margin-left:6px;color:var(--muted)}
 @media print{body{background:#fff;padding:8mm}.tg{grid-template-columns:repeat(2,1fr)}}"""
     return ("<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>%s</title><style>%s</style><main>%s</main>" % (
         e(doc["title"]), css, "".join(body))).encode()
@@ -246,6 +354,8 @@ def render_pdf(doc):
           P(" · ".join(x for x in [hd.get("client"), "%s to %s" % (hd["date_from"], hd["date_to"]) if hd.get("date_from") else None, hd.get("contact")] if x)),
           Paragraph(html.escape(doc["title"]), st["Title"]), Paragraph(html.escape(doc["subtitle"]), st["BodyText"])]
     ts = TableStyle([("GRID", (0, 0), (-1, -1), .25, colors.HexColor("#d6d3cc")), ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#faf9f7")), ("VALIGN", (0, 0), (-1, -1), "TOP")])
+    def _kvt(kv):
+        k = Table([[P(a), P(b)] for a, b in kv], colWidths=[40 * mm, 90 * mm]); k.setStyle(ts); return k
     def frames(fr, w=62 * mm):
         cells = []
         for f in fr:
@@ -259,9 +369,47 @@ def render_pdf(doc):
         if s.get("kv"):
             t = Table([[P(k), P(v)] for k, v in s["kv"]], colWidths=[55 * mm, 200 * mm]); t.setStyle(ts); fl.append(t)
         if s.get("table"):
-            tb = s["table"]; t = Table([[P(c) for c in tb["cols"]]] + [[P(x) for x in r] for r in tb["rows"]], repeatRows=1); t.setStyle(ts); fl.append(t)
+            tb = s["table"]
+            def _pc(x):
+                if isinstance(x, dict):
+                    try:
+                        return Image(x["img"], width=24 * mm, height=13.5 * mm) if x.get("img") and os.path.isfile(x["img"]) else P("media offline")
+                    except Exception:
+                        return P("media offline")
+                return P(x)
+            t = Table([[P(c) for c in tb["cols"]]] + [[_pc(x) for x in r] for r in tb["rows"]], repeatRows=1); t.setStyle(ts); fl.append(t)
+        if s.get("tree") is not None:
+            def _flat(n, depth, out):
+                f = n["file"]
+                out.append(Paragraph("&nbsp;" * 4 * depth + "<b>%s</b> %s%s" % (html.escape(n["name"]), reports._fmt_b(n["size"]), ("  Source: " + html.escape(f["source"]) + "".join("  %s %s" % (k, html.escape(v or "-")) for k, v in f["hashes"].items())) if f else ""), small))
+                for k in n["kids"]:
+                    _flat(k, depth + 1, out)
+            rows_ = []
+            _flat(s["tree"], 0, rows_)
+            fl.extend(rows_)
+        if s.get("gallery") is not None:
+            cells = []
+            for t in s["gallery"]:
+                try:
+                    im = Image(t["path"], width=44 * mm, height=44 * mm * 9 / 16) if t.get("path") and os.path.isfile(t["path"]) else P("media offline")
+                except Exception:
+                    im = P("media offline")
+                cells.append([im, P(t["name"])])
+            per = 6
+            rows = [[Table([[c[0]], [c[1]]], colWidths=[46 * mm]) for c in cells[i:i + per]] for i in range(0, len(cells), per)]
+            if rows:
+                tt = Table(rows, hAlign="LEFT"); fl.append(tt)
+        if s.get("stats") is not None:
+            from reportlab.graphics.shapes import Drawing, Rect
+            data = [[P(""), P("Clips"), P("Duration"), P("Size"), P("")]]
+            for r in s["stats"]:
+                bar = ""
+                if r.get("pct") is not None:
+                    bar = Drawing(60 * mm, 3 * mm); bar.add(Rect(0, 0, 40 * mm, 3 * mm, fillColor=colors.HexColor("#e5e3de"), strokeColor=None)); bar.add(Rect(0, 0, 40 * mm * r["pct"] / 100.0, 3 * mm, fillColor=colors.HexColor(reports.ACCENT), strokeColor=None))
+                data.append([P(r["label"]), P(r["clips"]), P(reports._dur(r["sec"]) if r["sec"] else ""), P(reports._fmt_b(r["bytes"])), bar])
+            t = Table(data, colWidths=[60 * mm, 20 * mm, 30 * mm, 30 * mm, 60 * mm]); t.setStyle(ts); fl.append(t)
         for t in s.get("thumbs") or []:
-            fl.append(KeepTogether([P("%s   %s   [%s]" % (t["name"], t["line"], t["verified"]), ParagraphStyle("b", parent=small, fontSize=8, fontName="Helvetica-Bold")), frames(t["frames"], 56 * mm), Spacer(1, 4)]))
+            fl.append(KeepTogether([P("%s   %s   [%s]" % (t["name"], t["line"], t["verified"]), ParagraphStyle("b", parent=small, fontSize=8, fontName="Helvetica-Bold")), frames(t["frames"], 56 * mm)] + ([_kvt(t["kv"])] if t.get("kv") else []) + [Spacer(1, 4)]))
         for b in s.get("clipblocks") or []:
             kv = Table([[P(k), P(v)] for k, v in b["kv"]], colWidths=[40 * mm, 90 * mm]); kv.setStyle(ts)
             fl.append(KeepTogether([P(b["name"], ParagraphStyle("b", parent=small, fontSize=9, fontName="Helvetica-Bold")), frames(b["frames"], 56 * mm), kv, Spacer(1, 6)]))
@@ -275,7 +423,7 @@ def _use_renderers():
     base = dict(reports.RENDER)
     def pick(fmt):
         def f(doc):
-            if doc.get("level") in ("thumbs", "clips", "volume"):
+            if doc.get("level") in ("thumbs", "clips", "volume", "contact", "shootday"):
                 if fmt == "html": return render_html(doc)
                 if fmt == "pdf": return render_pdf(doc)
             return base[fmt](doc)
@@ -296,6 +444,9 @@ def build_for_job(job_id, preset="Auto per card"):
         made.append(reports.issue(thumb_doc(job_id), reports._roots_for_job(job_id)))
     if "clips" in pr["kinds"]:
         made.append(reports.issue(clips_doc(job_id, pr.get("layout", "Standard")), reports._roots_for_job(job_id)))
+    if "contact" in pr["kinds"]:
+        from . import reports3
+        made.append(reports.issue(reports3.contact_doc(job_id), reports._roots_for_job(job_id)))
     if "volume" in pr["kinds"]:
         for d in db.q("SELECT role FROM job_dest WHERE job_id=? AND state='complete'", (job_id,)):
             made.append(reports.issue(volume_doc(job_id, d["role"]), reports._roots_for_job(job_id)))
