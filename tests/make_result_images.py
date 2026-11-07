@@ -13,7 +13,7 @@ DEFAULT = ["clips/en_marker.mp4", "clips/tr_hand.mp4", "clips/tail_upside_down.m
 
 def card(path, out):
     res = R.read_clip(path, meta.probe(path))
-    W, H = 1500, 560
+    W, H = 1760, 560
     im = Image.new("RGB", (W, H), (24, 26, 30))
     d = ImageDraw.Draw(im)
     title, small, big = F.font("print", 30), F.font("print_light", 22), F.font("print", 46)
