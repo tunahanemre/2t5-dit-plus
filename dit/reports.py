@@ -407,6 +407,26 @@ def ale_for_day(day_id, with_warnings=False):
     return (data, warn) if with_warnings else data
 
 
+def _handover_card_reports(day_id, files):
+    """The thumbnail report and the clip report of every card of the day, as HTML and PDF, into `files` (thumbnail_reports/ and clip_reports/). Returns notes for any that could not be made:
+    one card's failure never stops the hand-off, and it is never silent (the notes travel in report_notes.txt)."""
+    from . import reports2
+    notes = []
+    for j in db.q("SELECT id, card_label, source_name FROM job WHERE day_id=? ORDER BY id", (day_id,)):
+        if not db.one("SELECT 1 x FROM clip WHERE job_id=? LIMIT 1", (j["id"],)):
+            continue
+        label = _safe(j.get("card_label") or j.get("source_name") or "card") + "_job%s" % j["id"]
+        for folder, make, suffix in (("thumbnail_reports", reports2.thumb_doc, "thumbnails"), ("clip_reports", reports2.clips_doc, "clips")):
+            try:
+                doc = make(j["id"])
+                page = reports2.render_html(doc)
+                files["%s/%s_%s.html" % (folder, label, suffix)] = page.encode() if isinstance(page, str) else page
+                files["%s/%s_%s.pdf" % (folder, label, suffix)] = reports2.render_pdf(doc)
+            except Exception as e:
+                notes.append("%s for card %s was not made: %s" % (suffix, label, type(e).__name__))
+    return notes
+
+
 def handover(day_id):
     """<drive>/<project>/_HANDOVER/D01_date/ : ALE, CSV, report (PDF+HTML), media paths, MHL list. Written to every connected assigned drive."""
     day = db.one("SELECT * FROM shoot_day WHERE id=?", (day_id,))
@@ -428,6 +448,8 @@ def handover(day_id):
                 except OSError:
                     pass
     if ale_warn: files["ale_notes.txt"] = ("\n".join(ale_warn) + "\n").encode()
+    notes = _handover_card_reports(day_id, files)
+    if notes: files["report_notes.txt"] = ("\n".join(notes) + "\n").encode()
     files["media_paths.csv"] = paths.getvalue().encode()
     files["mhl_files.txt"] = ("\n".join(mhls) + "\n").encode()
     written = []

@@ -3,6 +3,7 @@ import json, os
 
 import pytest
 from conftest import new_project
+from helpers_lite import lite  # noqa: F401  (fixture)
 from dit import calc, config, db, notify
 
 
@@ -85,6 +86,28 @@ def test_img_name_alone_is_not_an_iphone():
     assert camprofile.detect([f("DCIM/101ABCDE/IMG_0001.MOV", make="Canon")])["id"] != "iphone"
     assert camprofile.detect([f("DCIM/101ABCDE/IMG_0001.MOV", make="Apple", model="iPhone 15 Pro")])["id"] == "iphone"      # metadata make / model
     assert camprofile.detect([f("DCIM/100APPLE/IMG_0001.MOV")])["id"] == "iphone"                                           # the Apple folder pattern
+
+
+# ---- item 12: the hand-off folder carries the thumbnail report and the clip report ----------------------------------------------------------
+def test_handover_has_the_thumbnail_report_and_the_clip_report(lite, monkeypatch):
+    from helpers_lite import seed, tech
+    from dit import guard, reports
+    jid = seed(lite, [{"rel": "CLIPS/A001_C001.mov", "size": 10_000_000, "tech": tech(4.0)}, {"rel": "CLIPS/A001_C002.mov", "size": 8_000_000, "tech": tech(2.0)}])
+    out = os.path.join(lite.root, "drive-A")
+    os.makedirs(out)
+    monkeypatch.setattr(reports, "_roots_for_project", lambda pid: [(out, None)])
+    monkeypatch.setattr(guard, "prove", lambda root, uuid_check=True: None)
+    monkeypatch.setattr(guard, "safe_mkdirs", lambda root, rel: os.makedirs(os.path.join(root, rel), exist_ok=True) or os.path.join(root, rel))
+    folders = reports.handover(lite.did)
+    assert len(folders) == 1
+    names = sorted(os.path.relpath(os.path.join(dp, f), folders[0]) for dp, _, fs in os.walk(folders[0]) for f in fs)
+    assert any(n.startswith("thumbnail_reports/") and n.endswith(".pdf") for n in names), names
+    assert any(n.startswith("thumbnail_reports/") and n.endswith(".html") for n in names)
+    assert any(n.startswith("clip_reports/") and n.endswith(".pdf") for n in names)
+    assert any(n.startswith("clip_reports/") and n.endswith(".html") for n in names)
+    assert "day_report.pdf" in names and "report_notes.txt" not in names                 # nothing failed
+    html = open(os.path.join(folders[0], [n for n in names if n.startswith("clip_reports/") and n.endswith(".html")][0])).read()
+    assert "A001_C001.mov" in html
 
 
 # ---- END ----
