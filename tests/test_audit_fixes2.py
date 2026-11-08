@@ -169,6 +169,7 @@ def test_export_open_validates_the_file_and_calls_open_once(w, monkeypatch):
     from dit import guard
     monkeypatch.setattr(guard, "volume_uuid", lambda r: None)
     f = os.path.join(vols, "GOODDRIVE", "report.pdf"); open(f, "w").write("x")
+    monkeypatch.delenv("DIT_NO_GUI_OPEN", raising=False)    # subprocess.run is replaced below, so /usr/bin/open never really runs
     calls = []
     real = subprocess.run
     monkeypatch.setattr(server.subprocess, "run", lambda args, **k: (calls.append(args), real(["/usr/bin/true"], capture_output=True, text=True))[1] if args and args[0] == "/usr/bin/open" else real(args, **k))
