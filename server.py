@@ -734,6 +734,9 @@ def _export_open(q, body, h):
         return 400, {"error": bad}
     if not body.get("reveal") and os.path.splitext(p)[1].lower() not in (".html", ".pdf", ".csv", ".ale", ".txt", ".json", ".xml", ".fcpxml", ".edl", ".aaf", ".zip", ".xlsx", ".md", ".png", ".jpg", ".jpeg"):
         return 400, {"error": "only documents this app makes can be opened from here (a program or disk image is never opened)"}
+    if os.environ.get("DIT_NO_GUI_OPEN"):   # tests/sandboxes: never pop Finder on his screen
+        audit.log("export_open_skipped", file=os.path.basename(p), reveal=bool(body.get("reveal")))
+        return {"ok": True, "skipped": "DIT_NO_GUI_OPEN"}
     r = subprocess.run(["/usr/bin/open"] + (["-R"] if body.get("reveal") else []) + [p], capture_output=True, text=True, timeout=15)
     if r.returncode != 0:
         return 500, {"error": (r.stderr or "open failed").strip()[:200]}
