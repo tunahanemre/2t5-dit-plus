@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>2T5 DIT+ Player</title>
+<!-- 2T5 DIT+ Player: the window Finder opens for RAW files. One page, no project / card / offload screens, no link into the main DIT+ window. Contract: docs/standalone-player-ui.md -->
+<link rel="icon" type="image/png" sizes="32x32" href="/assets/brand/favicon-32.png">
+<link rel="apple-touch-icon" href="/assets/brand/apple-touch-icon.png">
+<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/player.css">
+<link rel="stylesheet" href="/proxies.css">
+<link rel="stylesheet" href="/brand.css">
+<link rel="stylesheet" href="/solo.css">
+<script src="/theme.js"></script>
+</head>
+<body class="solo-page">
+<header class="sl-top">
+  <span class="sl-brand"><span class="mk" role="img" aria-label="2T5 Film logo"></span>DIT+ Player</span>
+  <span class="sl-name" id="sl-name"></span>
+  <button type="button" class="btn" id="sl-pl" aria-pressed="false" aria-controls="sl-drawer" title="Playlist (&#8984;P)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h12M4 12h12M4 18h8M19 9v8M16 14l3 3 3-3"/></svg><span class="lbl"> Playlist</span></button>
+  <button type="button" class="btn pri" id="sl-ex" title="Export this clip (&#8984;E)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg><span class="lbl"> Export</span><kbd>&#8984;E</kbd></button>
+  <button type="button" class="btn" id="sl-gear" aria-label="Player settings" title="Player settings (&#8984;,)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg></button>
+</header>
+<aside class="sl-drawer" id="sl-drawer" aria-label="Playlist" data-own-keys></aside>
+<div class="sl-hello" id="sl-hello"><span class="mk" role="img" aria-label="2T5 Film logo"></span><b>2T5 DIT+ Player</b><span>Open a RAW file from Finder, or drop files or a folder here.</span></div>
+<div class="sl-drop" id="sl-drop" role="status">Drop files, a folder or a sound file (WAV) here</div>
+<div class="undo" id="undo" role="status" aria-live="polite" hidden></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="/solo-shim.js"></script>
+<script src="/kit.js"></script>
+<script src="/player-gl.js"></script>
+<script src="/player.js"></script>
+<script src="/proxies.js"></script>
+<script src="/solo.js"></script>
+</body>
+</html>
