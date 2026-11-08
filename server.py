@@ -6,7 +6,7 @@ import hashlib, json, logging, mimetypes, os, re, socket, subprocess, sys, threa
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from dit import player, proxy, dailies, luts, power, decoders, homecopy, config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, reports3, slate, slatereader, export, joblog, wildcards, ale, csvout, clipmeta, door, group, avsync, nle, VERSION
+from dit import player, proxy, dailies, luts, power, decoders, homecopy, config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, reports3, slate, slatereader, export, joblog, wildcards, ale, csvout, clipmeta, door, group, avsync, nle, standalone, VERSION
 
 PORT = int(os.environ.get("DIT_PORT", "2560"))
 UI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
@@ -198,7 +198,7 @@ class Handler(BaseHTTPRequestHandler):
             if origin and urllib.parse.urlparse(origin).netloc != self.headers.get("Host"):
                 return self._send(403, {"error": "cross-origin request refused"})
             live = _live() or (role.role() == "fenced" and bool(re.match(r"^/api/job/\d+/pause$", path)))      # a fenced machine may still PAUSE a running copy, nothing else
-            if path in TOKEN_POST:
+            if path in TOKEN_POST or path.startswith("/api/standalone/"):       # finder-open: /api/standalone/* checks loopback + its own token inside dit/standalone.py
                 pass
             elif path in OWNER_POST and self.read_only:
                 return self._send(403, {"error": "this is an owner action: do it on this machine itself (its own address), not over the tailnet"})
@@ -339,6 +339,14 @@ def _frame(cid, q, body, h):
 def _clip_proxy(cid, q, body, h):
     jid, rel = proxy.parse_id(cid)
     return {"ok": True, "proxy": proxy.request(jid, rel, now=True)}
+
+# ---- finder-open: the Player app's standalone routes (all logic, token and loopback check in dit/standalone.py) ----
+@route("GET", "/api/standalone/(.+)")
+def _sa_get(rest, q, body, h): return standalone.dispatch("GET", rest, q, body, h)
+
+@route("POST", "/api/standalone/(.+)")
+def _sa_post(rest, q, body, h): return standalone.dispatch("POST", rest, q, body, h)
+# ---- end finder-open ----
 
 @route("GET", "/api/luts")
 def _luts(q, body, h): return luts.listing()
@@ -1160,6 +1168,10 @@ def main():
         role.seed(os.environ["DIT_ROLE"], config.PEER)    # first start only; the role FILE wins from then on
     READY = False
     BOOT["why"] = "starting"
+    try:                                                                    # finder-open: the per-launch token of the Player app (dit/standalone.py)
+        standalone.start()
+    except OSError:
+        log.exception("standalone token")
     serve("127.0.0.1", PORT, Handler)
     if os.environ.get("DIT_BIND_TAILNET", "1") != "0":
         threading.Thread(target=tailnet_loop, daemon=True, name="tailnet").start()
