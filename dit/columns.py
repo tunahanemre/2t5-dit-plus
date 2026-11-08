@@ -4,7 +4,7 @@ A column is a function (clip info, copy roles) -> text. The clip info is reports
 Empty when the file does not carry the value: nothing is guessed. Layouts are ordered lists of column names; a user layout may use any of them."""
 from __future__ import annotations
 import os
-from . import reports, slate, db
+from . import reports, slate, db, names
 
 TIMECODE_COLS = {"TC in", "TC out"}                # kept as text on export (see csvout)
 
@@ -49,7 +49,14 @@ def S(c):
 
 def _tracks(c, r):
     s = S(c)
-    return ", ".join("%d %s" % (i + 1, n) for i, n in enumerate(s.get("track_names") or []))
+    nm = names.sound_names(c["job_id"], c["rel"], c["meta"]) if c.get("job_id") else list(s.get("track_names") or [])        # the user's own names where there are any (dit/names.py)
+    return ", ".join("%d %s" % (i + 1, n) for i, n in enumerate(nm))
+
+
+def _audio_names(c):
+    if not c.get("job_id"):
+        return c["tech"].get("audio_names") or []
+    return names.sound_names(c["job_id"], c["rel"], c["meta"]) if S(c) else names.camera_names(c["job_id"], c["meta"])
 
 
 def _peak(c, r):
@@ -120,7 +127,7 @@ COLS = {
     "Registration date": lambda c, r: str(c["meta"].get("copied_at") or ""), "Shooting date": lambda c, r: str(T(c, "date") or c["meta"].get("date") or ""),
     # ---- audio
     "Audio": lambda c, r: str(T(c, "audio")), "Audio codec": lambda c, r: str(T(c, "audio_text") or T(c, "audio")), "Audio tracks": _num("audio_tracks"), "Audio rate": _num("audio_rate"),
-    "Audio bits": _num("audio_bits"), "Audio track names": lambda c, r: ", ".join(c["tech"].get("audio_names") or []),
+    "Audio bits": _num("audio_bits"), "Audio track names": lambda c, r: ", ".join(_audio_names(c)),
     # ---- production (the report header's roles)
     "Production": lambda c, r: (db.get_setting("report_header", {}) or {}).get("production") or "", "Director": _hd("Director"), "Cinematographer": _hd("Cinematographer"),
     "DIT": _hd("DIT"), "Data Manager": _hd("Data Manager"), "Sound Mixer": _hd("Sound Mixer"), "Location": _hd("Location"), "Producer": _hd("Producer"),

@@ -56,9 +56,13 @@ def write_wav(path, data, rate=48000, bits=24, tc_samples=None, originator="", o
             if k in ix:
                 x.append("<%s>%s</%s>" % (k, ix[k], k))
         if "TIMECODE_RATE" in ix or tc_samples is not None:
-            x.append("<SPEED><TIMECODE_RATE>%s</TIMECODE_RATE><TIMECODE_FLAG>%s</TIMECODE_FLAG><FILE_SAMPLE_RATE>%d</FILE_SAMPLE_RATE><AUDIO_BIT_DEPTH>%d</AUDIO_BIT_DEPTH>"
+            x.append("<SPEED>%s<TIMECODE_FLAG>%s</TIMECODE_FLAG><FILE_SAMPLE_RATE>%d</FILE_SAMPLE_RATE><AUDIO_BIT_DEPTH>%d</AUDIO_BIT_DEPTH>"
                      "<TIMESTAMP_SAMPLE_RATE>%d</TIMESTAMP_SAMPLE_RATE><TIMESTAMP_SAMPLES_SINCE_MIDNIGHT_HI>%d</TIMESTAMP_SAMPLES_SINCE_MIDNIGHT_HI><TIMESTAMP_SAMPLES_SINCE_MIDNIGHT_LO>%d</TIMESTAMP_SAMPLES_SINCE_MIDNIGHT_LO></SPEED>"
-                     % (ix.get("TIMECODE_RATE", "25/1"), ix.get("TIMECODE_FLAG", "NDF"), rate, bits, rate, (tc_samples or 0) >> 32, (tc_samples or 0) & 0xFFFFFFFF))
+                     % ("" if ix.get("NO_TC_RATE") else "<TIMECODE_RATE>%s</TIMECODE_RATE>" % ix.get("TIMECODE_RATE", "25/1"), ix.get("TIMECODE_FLAG", "NDF"), rate, bits, rate, (tc_samples or 0) >> 32, (tc_samples or 0) & 0xFFFFFFFF))
+        if ix.get("FILE_SET"):
+            x.append("<FILE_SET>" + "".join("<%s>%s</%s>" % (k, v, k) for k, v in ix["FILE_SET"].items()) + "</FILE_SET>")
+        if ix.get("FILE_UID"):
+            x.append("<FILE_UID>%s</FILE_UID>" % ix["FILE_UID"])
         if tracks:
             x.append("<TRACK_LIST><TRACK_COUNT>%d</TRACK_COUNT>" % len(tracks) + "".join("<TRACK><CHANNEL_INDEX>%d</CHANNEL_INDEX><INTERLEAVE_INDEX>%d</INTERLEAVE_INDEX><NAME>%s</NAME><FUNCTION>%s</FUNCTION></TRACK>" % (i + 1, i + 1, t, t) for i, t in enumerate(tracks)) + "</TRACK_LIST>")
         if ix.get("USER"):

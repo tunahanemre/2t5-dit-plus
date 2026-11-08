@@ -100,6 +100,12 @@ CREATE TABLE IF NOT EXISTS gap_note(
 CREATE INDEX IF NOT EXISTS ix_gap_note ON gap_note(project_id, camera_label);
 CREATE TRIGGER IF NOT EXISTS gap_note_no_update BEFORE UPDATE ON gap_note WHEN dit_applying()=0 BEGIN SELECT RAISE(ABORT,'gap_note is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS gap_note_no_delete BEFORE DELETE ON gap_note WHEN dit_applying()=0 BEGIN SELECT RAISE(ABORT,'gap_note is append-only'); END;
+CREATE TABLE IF NOT EXISTS track_name(
+  id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, scope TEXT NOT NULL, ref TEXT NOT NULL, ch INTEGER NOT NULL DEFAULT 0, field TEXT NOT NULL DEFAULT 'name',
+  name TEXT NOT NULL DEFAULT '', from_name TEXT, supersedes INTEGER, who TEXT, via TEXT, created TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS ix_track_name_k ON track_name(project_id, scope, ref, ch);
+CREATE TRIGGER IF NOT EXISTS track_name_no_update BEFORE UPDATE ON track_name WHEN dit_applying()=0 BEGIN SELECT RAISE(ABORT,'track_name is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS track_name_no_delete BEFORE DELETE ON track_name WHEN dit_applying()=0 BEGIN SELECT RAISE(ABORT,'track_name is append-only'); END;
 CREATE TABLE IF NOT EXISTS pjob(
   id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, kind TEXT NOT NULL DEFAULT 'dailies', preset_json TEXT NOT NULL, dest_json TEXT, state TEXT NOT NULL DEFAULT 'queued',
   pos REAL NOT NULL DEFAULT 0, created TEXT NOT NULL, started TEXT, finished TEXT, reason TEXT, auto INTEGER NOT NULL DEFAULT 0, bytes_out INTEGER NOT NULL DEFAULT 0, busy_secs REAL NOT NULL DEFAULT 0,
@@ -156,7 +162,7 @@ def one(sql, args=()):
     r = conn().execute(sql, args).fetchone()
     return dict(r) if r else None
 
-_ID_TABLES = ("project", "shoot_day", "camera", "card", "drive", "job", "report", "alert", "event", "av_sync", "card_clearance", "gap_note")
+_ID_TABLES = ("project", "shoot_day", "camera", "card", "drive", "job", "report", "alert", "event", "av_sync", "card_clearance", "gap_note", "track_name")
 _INS = re.compile(r"^\s*INSERT\s+INTO\s+(\w+)\s*\(([^)]*)\)\s*VALUES\s*\(", re.I)
 
 

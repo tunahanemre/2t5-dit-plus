@@ -12,13 +12,14 @@ from __future__ import annotations
 import hashlib, hmac, json, os, secrets, time
 from . import audit, config, db, dual, node, expect, guard, projects, reports, reports2, clipmeta, notify, live, volumes
 
-READ_VERBS = {"whoami", "projects", "project", "days", "cameras", "drives", "jobs", "job", "live", "verify", "reports", "checks", "running", "alerts", "audit", "group", "door_log", "drives_pending", "clearance", "clearances", "decode", "gaps"}
+READ_VERBS = {"whoami", "projects", "project", "days", "cameras", "drives", "jobs", "job", "live", "verify", "reports", "checks", "running", "alerts", "audit", "group", "door_log", "drives_pending", "clearance", "clearances", "decode", "gaps", "sync.card", "mc.groups", "names.list"}
 # verb -> (rights needed, privileged). privileged = needs the dit token even though post-agent is also "read": same rule, listed for the page and the tests
 WRITE_VERBS = {
     "project.create": 0, "project.rename": 0, "day.create": 0, "day.rename": 0, "camera.expect": 0, "expect.set": 0, "drive.assign": 0, "report.build": 0,
     "job.second_copy": 0, "job.reverify": 0, "clip.poster": 0,
     "report.delete": 1, "report.restore": 1, "project.delete": 1, "project.restore": 1, "drive.eject": 1, "drive_copy.unlock": 1, "drive_copy.lock": 1, "studio_sys_02.unlock": 1, "studio_sys_02.lock": 1,   # studio_sys_02.* = the old names of drive_copy.* (kept so existing agents keep working; the public docs list only drive_copy.*)
     "card.clearance": 1, "clearance.withdraw": 1, "gap.explain": 1, "gap.reopen": 1, "group.invite": 1, "group.revoke": 1, "group.rotate": 1,
+    "names.set": 0, "mc.regroup": 0, "mc.release": 0,           # track names and multicam groups: rows, audited with via='door:<agent>' (docs/AGENT-DOOR.md)
     "slate.claim": 0, "slate.fill": 0, "slate.skip": 0,        # agents fill unreadable slates (dit/slateagent.py, docs/slate-agents.md); fill never overwrites a value, "unsure" only suggests
 }
 NEVER = {"volume.format", "volume.erase", "media.delete", "file.delete", "offload.start_without_card", "card.format", "card.erase", "drive.format"}
@@ -245,6 +246,21 @@ def _do(hub, verb, a, agent=None):
         else:
             r = gaps.reopen(int(a["id"]), a.get("who"), a.get("note"), via=via)
         return {"summary": "%s (entered by the %s agent)" % (verb, agent), **r}, None
+    if verb == "names.set":
+        from . import names
+        try:
+            r = names.set_name(a["project_id"], a["scope"], a["ref"], a.get("ch", 0), a.get("name", ""), a.get("from_name"), a.get("swap_with"), a.get("on"), who=agent or "agent", via="door:%s" % agent)
+        except names.NameError_ as e:
+            raise ValueError(str(e))
+        return {**r, "summary": "name set (%s %s)" % (a["scope"], a.get("ch", 0))}, None
+    if verb in ("mc.regroup", "mc.release"):
+        from . import multicam
+        via = "door:%s" % agent
+        if verb == "mc.regroup":
+            r = multicam.regroup(a.get("members"), a.get("anchor"), a.get("name"), agent or "agent", via)
+            return {**r, "summary": "group %s made" % (r["group"] or {}).get("gid")}, None
+        r = multicam.release(a["gid"], agent or "agent", via)
+        return {**r, "summary": "group %s given back to the automatic grouping" % a["gid"]}, None
     if verb in ("drive_copy.unlock", "drive_copy.lock", "studio_sys_02.unlock", "studio_sys_02.lock"):
         db.set_setting("drive_copy_enabled", verb.endswith(".unlock"))
         return {"summary": "Drive copy %s" % ("unlocked" if verb.endswith(".unlock") else "locked")}, ("/api/settings" if verb.endswith(".unlock") else None)
@@ -293,4 +309,13 @@ def read(hub, what, q):
     if what == "gaps":
         from . import gaps
         return gaps.compute(int(q["project"]), q.get("camera"), q.get("day"))
+    if what == "sync.card":
+        from . import syncstatus
+        return syncstatus.card(int(q["job_id"]))
+    if what == "mc.groups":
+        from . import multicam
+        return multicam.groups_payload(int(q["project_id"]), int(q["day_id"]) if q.get("day_id") else None)
+    if what == "names.list":
+        from . import names
+        return names.listing(int(q["project_id"]), q.get("recorder"), int(q["job_id"]) if q.get("job_id") else None)
     raise KeyError("no such read: %s" % what)

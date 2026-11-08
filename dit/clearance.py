@@ -347,6 +347,7 @@ def compute(hub, job_id):
         from . import avsync
         if hasattr(avsync, "card_status"):
             sync = {**avsync.card_status(job["id"]), "advisory": True, "available": True}
+            sync["summary"] = _sync_summary(sync)
     except Exception:
         pass
     return {"job": job, "copies": copies, "blockers": blockers, "warnings": warnings, "recheck": rc, "counts": cnt, "gap_info": gap_info, "sync": sync, "data_age": age, "here": here,
@@ -395,6 +396,35 @@ def _signer_suggestions(job):
     last = db.get_setting("clearance_last_signer", "")
     pre = [out[0]] if out and False else ([last] if last else (out[:1]))
     return {"prefill": pre, "suggest": out[:12]}
+
+
+def _sync_summary(s):
+    """One plain line about sound sync for the panel. Information only: clips the sync pass explains (wild, room tone, MOS) are not counted as unmatched."""
+    try:
+        v, a = s.get("video") or {}, s.get("sound") or {}
+        parts = []
+        if v.get("clips"):
+            expl = sum((v.get("explained") or {}).values())
+            want = max(0, v["clips"] - expl)
+            left = max(0, want - v.get("matched", 0) - v.get("waiting", 0))
+            p = "%d of %d clips matched to sound" % (v.get("matched", 0), want)
+            if v.get("waiting"):
+                p += "; %d still waiting" % v["waiting"]
+            if left:
+                p += "; %d not matched yet" % left
+            parts.append(p)
+        if a.get("files"):
+            expl = sum((a.get("explained") or {}).values())
+            want = max(0, a["files"] - expl)
+            p = "%d of %d sound files matched" % (a.get("matched", 0), want)
+            if a.get("waiting"):
+                p += "; %d waiting for the picture" % a["waiting"]
+            parts.append(p)
+        if not parts:
+            return "No sound sync to report for this card (information only)"
+        return "; ".join(parts) + " (information only)"
+    except Exception:
+        return "Sync status not available"
 
 
 def panel(hub, job_id):

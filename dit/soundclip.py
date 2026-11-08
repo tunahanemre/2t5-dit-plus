@@ -35,7 +35,8 @@ def describe(path, probe, tdir=None, key="", qc=True):
     snd = {"ok": True, "rate": fm["rate"], "bits": fm["bits"], "channels": fm["channels"], "float": fm["float"], "frames": info["frames"], "duration": info["duration"],
            "start_seconds": info.get("start_seconds"), "tc_samples": info.get("tc_samples"), "tc_source": info.get("tc_source"), "tc_fps": fps, "tc_label": label, "drop": drop,
            "bext": {k: bx.get(k) for k in ("description", "originator", "originator_ref", "date", "time", "version")} if bx else None,
-           "ixml": {k: ix.get(k) for k in ("project", "scene", "take", "tape", "note", "circled", "wild_track", "false_start", "no_good", "tc_rate_text", "tc_flag", "file_uid", "ubits")} | {"tracks": ix.get("tracks") or []} if ix else None,
+           "ixml": {k: ix.get(k) for k in ("project", "scene", "take", "tape", "note", "circled", "wild_track", "false_start", "no_good", "tc_rate_text", "tc_flag", "file_uid", "ubits", "file_set", "file_sample_rate", "master_speed", "current_speed")} | {"tracks": ix.get("tracks") or []} if ix else None,
+           "tc_fps_source": "read" if ix.get("tc_fps") else "assumed",
            "flags": info["flags"], "recorder": info["recorder"], "problems": info["problems"], "tracks": tracks, "chips": chips,
            "track_names": [names.get(i + 1) or "Tr%d" % (i + 1) for i in range(fm["channels"])]}
     probe.update(timecode=label, duration=probe.get("duration") or info["duration"], audio_rate=fm["rate"], audio_bits=fm["bits"], audio_channels=fm["channels"], audio_tracks=fm["channels"],

@@ -18,7 +18,7 @@ Storage: the append-only table `av_sync` (one row per auto result or manual acti
 a clip is its newest manual/release row, else its newest auto row. The "slate reader" hook: `video_slate()` reads meta["slate_read"] = {scene, shot, take, clap_frame} when present."""
 from __future__ import annotations
 import hashlib, json, logging, math, os, re, threading, time
-from . import db, dual, node, tc as tcm, bwf, soundqc, slate as slatem, config, meta as metam
+from . import db, dual, node, tc as tcm, bwf, soundqc, slate as slatem, config, meta as metam, audit
 
 log = logging.getLogger("dit.avsync")
 try:
@@ -45,6 +45,13 @@ _lock = threading.RLock()
 def kick():
     """Something that can change a match happened: wake the worker now."""
     _wake.set()
+
+
+def card_status(job_id):
+    """The sync status of one card, for the cleared-to-format panel (card-safety spec 14): exactly what GET /api/sync/card returns,
+    always advisory. Cached rows only, no media I/O. Raises KeyError for a job that does not exist (the panel then says 'not available')."""
+    from . import syncstatus
+    return {**syncstatus.card(job_id), "advisory": True}
 
 
 # ---------------------------------------------------------------------------------------------------------------- clips
@@ -100,12 +107,12 @@ def _local_dt(s):
     return d
 
 
-def load_clips(project_id=None):
-    """Every clip of the (open) project(s) with its context: [{job_id, rel, name, kind, m, project_id, day_id, day_date, card, key}]."""
+def load_clips(project_id=None, job_id=None):
+    """Every clip of the (open) project(s) with its context: [{job_id, rel, name, kind, m, project_id, day_id, day_date, card, key}]. `job_id` narrows it to one offload."""
     sql = ("SELECT c.job_id, c.rel, c.meta_json, j.project_id, j.day_id, j.card_label, j.source_name, d.date day_date FROM clip c JOIN job j ON j.id=c.job_id "
-           "LEFT JOIN shoot_day d ON d.id=j.day_id" + (" WHERE j.project_id=?" if project_id else "") + " ORDER BY c.job_id, c.rel")
+           "LEFT JOIN shoot_day d ON d.id=j.day_id" + (" WHERE " + " AND ".join(x for x, v in (("j.project_id=?", project_id), ("c.job_id=?", job_id)) if v) if (project_id or job_id) else "") + " ORDER BY c.job_id, c.rel")
     out = []
-    for r in db.q(sql, (project_id,) if project_id else ()):
+    for r in db.q(sql, tuple(v for v in (project_id, job_id) if v)):
         try:
             m = json.loads(r["meta_json"] or "{}")
         except ValueError:
@@ -379,6 +386,7 @@ def wave_align(v, vpath, a, apath, want_drift=True):
                 if lg is not None and _conf(z2) >= MATCH_MIN:
                     drift = (s1 + lg) - exp
                     res["drift_samples"] = int(drift)
+                    res["drift_t_s"] = round(float(t2), 3)             # the video time the slip was measured at (the head was matched at window_start_s): the export's piecewise correction uses both
                     res["drift_frames"] = round(drift / rate * fps, 3)
                     res["drift_flag"] = abs(res["drift_frames"]) > DRIFT_FRAMES
                 else:
@@ -504,6 +512,67 @@ def _stem_key(c):
     return (c["job_id"], os.path.dirname(c["rel"]), os.path.splitext(os.path.basename(c["rel"]))[0].upper())
 
 
+def _snd(a):
+    return a["m"].get("sound") or {}
+
+
+def backup_copies(pool):
+    """{backup key: kept key}: exact duplicates of a recorder file (same checksum, or same iXML FILE_UID at the same start and length). One copy is linked; the others are listed
+    as 'backup copy of <name>' with no track and no extra lane (a sound team's second card is not a second recorder)."""
+    groups = {}
+    for a in pool:
+        s, ck = _snd(a), (a["m"].get("checksum") or {}).get("value")
+        uid = (s.get("ixml") or {}).get("file_uid")
+        if ck:
+            groups.setdefault(("ck", ck, s.get("channels"), s.get("frames")), []).append(a)
+        if uid:
+            groups.setdefault(("uid", uid, s.get("tc_samples"), s.get("frames"), s.get("channels")), []).append(a)
+    out = {}
+    for lst in groups.values():
+        if len(lst) > 1:
+            lst = sorted(lst, key=lambda a: (a["job_id"], a["rel"]))
+            for a in lst[1:]:
+                out.setdefault(a["key"], lst[0]["key"])
+    return out
+
+
+def families(pool, dups=None):
+    """{leader key: [sibling sound clips]}: MONO files of one recorder take (a recorder that writes one file per mic). A family is named by the iXML FILE_SET family id when the recorder
+    writes one, else it is the same recorder, the same start sample, the same length and the same slate. The leader is matched; the siblings follow it at the same offset, each on
+    its own track. Exact duplicates (backup copies) are never siblings."""
+    dups = backup_copies(pool) if dups is None else dups
+    fam = {}
+    for a in pool:
+        s = _snd(a)
+        if a["key"] in dups or int(s.get("channels") or 0) != 1:
+            continue
+        fs = (s.get("ixml") or {}).get("file_set") or {}
+        rk = recorder_key(a)
+        if fs.get("family_uid") or fs.get("family_name"):
+            k = ("uid", rk, fs.get("family_uid") or fs.get("family_name"), s.get("tc_samples"), s.get("frames"))
+        elif s.get("tc_samples") is not None and s.get("frames") and _unit_known(rk):
+            # no FILE_SET: only a recorder we can tell apart (a serial), the same start and length, the SAME scene and take written in iXML, and a track name of its own in each
+            # file. Two overlapping files of one unit with no such marks stay what they were: one is the stronger match, the other a candidate (UNVERIFIED against a real mono
+            # recorder: the family rule is conservative until a sample file shows what that recorder writes).
+            sl = sound_slate(a["m"])
+            tn = [t.get("name") for t in ((s.get("ixml") or {}).get("tracks") or []) if t.get("name")]
+            if not (sl["scene"] and sl["take"] and tn):
+                continue
+            k = ("tc", rk, s["tc_samples"], s["frames"], sl["scene"], sl["take"])
+        else:
+            continue
+        fam.setdefault(k, []).append(a)
+    out = {}
+    for lst in fam.values():
+        if len(lst) > 1:
+            names_ = [((_snd(a).get("ixml") or {}).get("tracks") or [{}])[0].get("name") for a in lst]
+            if len({n for n in names_ if n}) < len(lst) and not any(((_snd(a).get("ixml") or {}).get("file_set") or {}).get("family_uid") for a in lst):
+                continue                                          # two files with the same track name are not two mics
+            lst = sorted(lst, key=lambda a: (a["job_id"], a["rel"]))
+            out[lst[0]["key"]] = lst[1:]
+    return out
+
+
 def camera_wavs(clips):
     """{(job, folder, stem): [sound clip]} of the sound files that sit next to a video of the same name (the camera's own WAV). They belong to that video only."""
     vs = {_stem_key(c) for c in clips if c["kind"] == "video"}
@@ -514,11 +583,19 @@ def camera_wavs(clips):
     return out
 
 
-def evaluate(v, pool, audio_ok=True, camwav=None):
-    """Match one video clip against the sound pool -> (state, links, cands, pending). Pure given the files; `audio_ok` False defers the waveform work (a copy is running)."""
-    cands, pending = [], False
+def evaluate(v, pool, audio_ok=True, camwav=None, fam=None):
+    """Match one video clip against the sound pool -> (state, links, cands, pending). Pure given the files; `audio_ok` False defers the waveform work (a copy is running).
+    `pending` is False, "deferred" (a copy is running, the waveform waits) or "skipped(why)" (the waveform could not run HERE because a file is not on this Mac: the result
+    rests on timecode / slate alone and must never replace a result the other Mac made with the media)."""
+    cands, pending, skipped = [], False, None
     own = _stem_key(v)
     pool = [a for a in pool if _stem_key(a) not in (camwav or {})]            # a camera WAV (same name, same folder as a video) belongs to that video only: it never competes in the general pool
+    dups, fams = fam if fam is not None else (None, None)
+    if dups is None:
+        dups = backup_copies(pool)
+        fams = families(pool, dups)
+    sib = {s["key"]: s for lst in fams.values() for s in lst}
+    pool = [a for a in pool if a["key"] not in dups and a["key"] not in sib]  # backup copies are never matched; mono siblings follow their leader (below)
     vpath = media_path(*v["key"]) if audio_ok else None
     scored = []
     for a in pool:
@@ -537,12 +614,14 @@ def evaluate(v, pool, audio_ok=True, camwav=None):
         wv = None
         if (sc, a, ev) in wave_targets and has_cam_audio:
             if not audio_ok:
-                pending = True
+                pending = "deferred"
             elif vpath and apath:
                 try:
                     wv = wave_align(v, vpath, a, apath)
                 except Exception:
                     log.exception("waveform alignment")
+            else:
+                skipped = skipped or ("the %s is not on this Mac" % ("picture file" if not vpath else "sound file"))
         results.append((sc, a, ev, wv, apath))
     links = []
     for sc, a, ev, wv, apath in results:
@@ -550,7 +629,9 @@ def evaluate(v, pool, audio_ok=True, camwav=None):
         tco = ev.get("tc_offset")
         s = a["m"]["sound"]
         if wv and wv.get("conf", 0) >= MATCH_MIN and "a_at_v0" in wv:
-            off = wv["a_at_v0"]; extra = {k: wv.get(k) for k in ("z", "z_fine", "drift_frames", "drift_flag", "drift_note", "drift_samples")}
+            off = wv["a_at_v0"]; extra = {k: wv.get(k) for k in ("z", "z_fine", "drift_frames", "drift_flag", "drift_note", "drift_samples", "drift_t_s", "window_start_s")}
+            if tco is not None:
+                extra["tc_error_s"] = round((tco - off) / s["rate"], 4)          # how far the camera / recorder timecodes were from the truth the waveform found (health model, D1)
             if tco is not None and abs(off - tco) <= max(1, s["rate"] / _fps_of(v)):
                 method, conf = "timecode+waveform", max(wv["conf"], 0.97)
             else:
@@ -593,7 +674,9 @@ def evaluate(v, pool, audio_ok=True, camwav=None):
                 off, method, conf = wv["a_at_v0"], "camera-wav+waveform", max(wv["conf"], 0.97)
                 extra = {"z": wv.get("z"), "notes": ["camera WAV confirmed by the waveform"] + ([] if abs(off) <= s["rate"] // 25 else ["the waveform puts it %.2f s from the video start" % (off / s["rate"])])}
         elif not audio_ok and has_cam_audio:
-            pending = True
+            pending = "deferred"
+        elif has_cam_audio and audio_ok and not (vpath and apath):
+            skipped = skipped or ("the %s is not on this Mac" % ("picture file" if not vpath else "sound file"))
         lk = _mklink(v, a, off, method, conf, {}, extra)
         links.append(lk)
         cands.append({"ajob": a["job_id"], "arel": a["rel"], "aname": a["name"], "score": conf, "method": method, "offset": off, "evidence": {}})
@@ -620,10 +703,24 @@ def evaluate(v, pool, audio_ok=True, camwav=None):
         for i, lk in enumerate(seq):
             lk["seq"] = i + 1
             lk["gap_before_s"] = round(lk["seg"][0] - seq[i - 1]["seg"][1], 3) if i else None
-    chosen.sort(key=lambda l: (l["lane"], l["seq"]))
+    for lk in list(chosen):                                              # the mono siblings of a matched file: same offset, same lane and place, one track each
+        sibs = fams.get((lk["ajob"], lk["arel"]))
+        if not sibs:
+            continue
+        lk["fam"] = "f%s_%s" % (lk["ajob"], hashlib.sha1(lk["arel"].encode()).hexdigest()[:6])
+        lk["fam_idx"] = 0
+        for i, sa in enumerate(sibs, 1):
+            sl = _mklink(v, sa, lk["a_at_v0"], lk["method"], lk["confidence"], {}, {"notes": ["mono file of the same take as %s" % lk["aname"]], "fam": lk["fam"], "fam_idx": i, "family_of": lk["aname"]})
+            sl.update(recorder=lk["recorder"], lane=lk["lane"], seq=lk["seq"], gap_before_s=lk.get("gap_before_s"), evidence=lk.get("evidence"), wave=lk.get("wave"))
+            chosen.append(sl)
+    chosen.sort(key=lambda l: (l["lane"], l["seq"], l.get("fam_idx", 0)))
     used = {(l["ajob"], l["arel"]) for l in chosen}
     rest = sorted([c for c in cands if (c["ajob"], c["arel"]) not in used and c["score"] >= CAND_MIN], key=lambda c: -c["score"])[:3]
     state = "matched" if chosen else ("candidates" if rest else "unmatched")
+    if skipped and not pending:
+        pending = "skipped(%s)" % skipped
+    for lk in chosen:
+        lk["wave"] = "skipped" if pending and str(pending).startswith("skipped") else ("deferred" if pending else ("ran" if str(lk.get("method", "")).find("waveform") >= 0 or lk.get("z") is not None else "not needed"))
     return state, chosen, rest, pending
 
 
@@ -632,9 +729,21 @@ def _now():
     return dual.now_utc()
 
 
+def wave_note(pending):
+    """The text stored in `note` for an auto row: what the waveform did. deferred = a copy is running (retried when it ends); skipped(why) = a file is not on this Mac."""
+    return "wave: %s" % pending if pending else "wave: ran"
+
+
 def put(kind, vkey, state, links, cands, sig="", note="", pending=0):
+    """Append a result row. An identical result is not written again: same state, links, candidates and pending flag, and either the same fingerprint or a pending (waiting) row,
+    so a clip whose sound card sits on the other Mac does not grow the table (and the other Mac's copy of it) on every sweep."""
+    lj, cj = json.dumps(links), json.dumps(cands)
+    if kind in ("auto", "mc"):
+        last = db.one("SELECT state,links_json,cand_json,sig,pending,note FROM av_sync WHERE vjob=? AND vrel=? AND kind=? ORDER BY created DESC, id DESC LIMIT 1", (vkey[0], vkey[1], kind))
+        if last and (last["state"], last["links_json"], last["cand_json"], bool(last["pending"])) == (state, lj, cj, bool(pending)) and (last["sig"] == sig or pending) and (last["note"] or "") == (note or ""):
+            return None
     return db.run("INSERT INTO av_sync(kind,vjob,vrel,state,links_json,cand_json,sig,created,pending,note) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                  (kind, vkey[0], vkey[1], state, json.dumps(links), json.dumps(cands), sig, _now(), 1 if pending else 0, note))
+                  (kind, vkey[0], vkey[1], state, lj, cj, sig, _now(), 1 if pending else 0, note))
 
 
 def latest(vkey):
@@ -650,21 +759,27 @@ def latest(vkey):
 def effective_all():
     """{vkey: {state, locked, links, cands, pending, created}} for every video clip that has a result. One query; the library payload uses it."""
     out, seen_man = {}, set()
-    rows = db.q("SELECT * FROM av_sync ORDER BY created DESC, id DESC")
-    newest_ctl = {}
+    rows = db.q("SELECT * FROM av_sync WHERE kind IN ('auto','manual','release') ORDER BY created DESC, id DESC")
+    newest_ctl, newest_auto, good = {}, {}, {}
     for r in rows:
         k = (r["vjob"], r["vrel"])
         if r["kind"] in ("manual", "release") and k not in newest_ctl:
             newest_ctl[k] = r
-    for r in rows:
-        k = (r["vjob"], r["vrel"])
-        if k in out:
-            continue
+        elif r["kind"] == "auto":
+            newest_auto.setdefault(k, r)
+            if not r["pending"]:
+                good.setdefault(k, r)                    # a row made WITHOUT the media (pending) never replaces one made with it, whichever Mac wrote it
+    for k in set(newest_ctl) | set(newest_auto):
         ctl = newest_ctl.get(k)
         if ctl is not None and ctl["kind"] == "manual":
             out[k] = {"state": ctl["state"], "locked": True, "links": json.loads(ctl["links_json"]), "cands": json.loads(ctl["cand_json"] or "[]"), "pending": False, "created": ctl["created"], "by": "manual"}
-        elif r["kind"] == "auto":
-            out[k] = {"state": r["state"], "locked": False, "links": json.loads(r["links_json"]), "cands": json.loads(r["cand_json"] or "[]"), "pending": bool(r["pending"]), "created": r["created"], "by": "auto", "sig": r["sig"]}
+            continue
+        r = good.get(k) or newest_auto.get(k)
+        if r is None:
+            continue
+        n = newest_auto[k]
+        out[k] = {"state": r["state"], "locked": False, "links": json.loads(r["links_json"]), "cands": json.loads(r["cand_json"] or "[]"), "pending": bool(r["pending"]), "created": r["created"],
+                  "by": "auto", "sig": r["sig"], "note": r["note"], "newest": {"sig": n["sig"], "pending": bool(n["pending"]), "note": n["note"]}}
     return out
 
 
@@ -705,6 +820,16 @@ def camera_wav_count(job_id):
     return (_eff_cache["wavs"] or {}).get(job_id, 0)
 
 
+def waiting_text(e):
+    """A plain sentence for a result that is still waiting, else None."""
+    n = (e or {}).get("note") or ""
+    if not (e or {}).get("pending"):
+        return None
+    if n.startswith("wave: skipped"):
+        return "waiting for the %s on the other Mac" % ("sound card" if "sound file" in n else "picture card") if "not on this Mac" in n else "waiting for a file that is not on this Mac"
+    return "sync still running"
+
+
 def link_index(eff=None):
     """Both directions of the live links for the library payload: {'video': {vkey: info}, 'sound': {akey: info}}. info = {state, locked, links: [...], cands: [...]}."""
     eff = eff if eff is not None else effective_cached()
@@ -717,12 +842,13 @@ def link_index(eff=None):
             ak = (lk["ajob"], lk["arel"])
             base = {"pair": pair_id(k, ak), "group": group_id(ak), "method": lk.get("method"), "confidence": lk.get("confidence"), "offset_frames": lk.get("offset_frames"),
                     "offset_samples": lk.get("a_at_v0"), "lane": lk.get("lane", 1), "seq": lk.get("seq", 1), "gap_s": lk.get("gap_before_s"), "seg": lk.get("seg"),
-                    "drift_frames": lk.get("drift_frames"), "drift_flag": bool(lk.get("drift_flag")), "locked": e["locked"], "notes": lk.get("notes") or [], "rate": lk.get("rate"), "fps": lk.get("fps"), "no_evidence": bool(lk.get("no_evidence"))}
+                    "drift_frames": lk.get("drift_frames"), "drift_flag": bool(lk.get("drift_flag")), "locked": e["locked"], "notes": lk.get("notes") or [], "rate": lk.get("rate"), "fps": lk.get("fps"), "no_evidence": bool(lk.get("no_evidence")),
+                    "fam": lk.get("fam"), "fam_idx": lk.get("fam_idx", 0), "recorder": lk.get("recorder")}
             vl.append({**base, "other": {"job_id": ak[0], "rel": ak[1], "name": lk.get("aname") or os.path.basename(ak[1]), "kind": "sound"}})
             sound.setdefault(ak, {"state": "matched", "locked": False, "links": [], "cands": []})
             sound[ak]["links"].append({**base, "other": {"job_id": k[0], "rel": k[1], "name": vname, "kind": "video"}})
             sound[ak]["locked"] = sound[ak]["locked"] or e["locked"]
-        video[k] = {"state": e["state"], "locked": e["locked"], "links": vl, "pending": e.get("pending", False),
+        video[k] = {"state": e["state"], "locked": e["locked"], "links": vl, "pending": e.get("pending", False), "waiting": waiting_text(e),
                     "cands": [{**c, "pair": pair_id(k, (c["ajob"], c["arel"])), "other": {"job_id": c["ajob"], "rel": c["arel"], "name": c.get("aname"), "kind": "sound"}} for c in e["cands"]]}
         for c in e["cands"]:
             ak = (c["ajob"], c["arel"])
@@ -734,17 +860,36 @@ def link_index(eff=None):
 
 
 # ---------------------------------------------------------------------------------------------------------------- live sweep
-def _sig(v, pool):
+def _have(key, cache):
+    """Is this clip's media on THIS Mac (a connected verified copy)? Cached for one sweep."""
+    if cache is None:
+        return None
+    if key not in cache:
+        cache[key] = bool(media_path(*key))
+    return cache[key]
+
+
+def _sig(v, pool, have=None):
+    """Fingerprint of everything a result depends on, including which of the files are present on this Mac: a result made without a file is re-made when the file appears,
+    and not before (so a skipped result is not re-evaluated on every wake)."""
     t = v["m"].get("technical") or {}
     vs = video_slate(v["m"])
     base = [v["job_id"], v["rel"], t.get("timecode"), user_val(v["m"], "tc"), t.get("fps"), t.get("duration"), t.get("date"), vs, bool(t.get("audio")), (v["m"].get("checksum") or {}).get("value")]
+    # extras are added only when they differ from the ordinary case, so a fingerprint stored before this version stays valid for an ordinary clip (no mass re-evaluation after an upgrade)
+    if t.get("audio") and _have(v["key"], have) is False:
+        base.append("picture file absent")
+    if user_val(v["m"], "mos"):
+        base.append("mos")
     ps = []
     for a in pool:
         if not _eligible(v, a):
             continue
         s = a["m"].get("sound") or {}
-        ps.append([a["job_id"], a["rel"], s.get("start_seconds"), s.get("duration"), sound_slate(a["m"]), user_val(a["m"], "tc"), (a["m"].get("checksum") or {}).get("value"),
-                   ((a["m"].get("sound") or {}).get("recorder") or {}).get("serial")])
+        row = [a["job_id"], a["rel"], s.get("start_seconds"), s.get("duration"), sound_slate(a["m"]), user_val(a["m"], "tc"), (a["m"].get("checksum") or {}).get("value"),
+               ((a["m"].get("sound") or {}).get("recorder") or {}).get("serial")]
+        if t.get("audio") and _have(a["key"], have) is False:
+            row.append("sound file absent")
+        ps.append(row)
     return hashlib.sha1(json.dumps([base, sorted(ps, key=str)], default=str, sort_keys=True).encode()).hexdigest()[:16]
 
 
@@ -758,25 +903,37 @@ def sweep(project_id=None, audio_ok=True, limit=50):
     eff = effective_all()
     done = 0
     cw = camera_wavs(clips)
+    _dups = backup_copies(pool)
+    fam = (_dups, families(pool, _dups))
+    have: dict = {}
     for v in vids:
         e = eff.get(v["key"])
         if e and e["locked"]:
             continue
-        sg = _sig(v, pool)
-        if e and e.get("sig") == sg and not (e.get("pending") and audio_ok):
+        sg = _sig(v, pool, have)
+        nw = (e or {}).get("newest") or {}
+        # re-evaluate when the evidence moved, or when the last result was only DEFERRED (a copy was running) and the waveform may run now. A result that was SKIPPED
+        # (a file is not on this Mac) waits for the fingerprint to change, which includes the file turning up.
+        if e and nw.get("sig") == sg and not (nw.get("pending") and audio_ok and str(nw.get("note") or "").startswith("wave: deferred")):
             continue
         if not pool and not e:
             put("auto", v["key"], "unmatched", [], [], sg)
             done += 1
             continue
-        state, links, cands, pending = evaluate(v, pool, audio_ok, cw)
-        if e and (e["state"], [(l["ajob"], l["arel"], l["a_at_v0"], l["method"]) for l in e["links"]]) == (state, [(l["ajob"], l["arel"], l["a_at_v0"], l["method"]) for l in links]) and not pending:
+        state, links, cands, pending = evaluate(v, pool, audio_ok, cw, fam)
+        if e and not pending and (e["state"], [(l["ajob"], l["arel"], l["a_at_v0"], l["method"]) for l in e["links"]]) == (state, [(l["ajob"], l["arel"], l["a_at_v0"], l["method"]) for l in links]):
             put("auto", v["key"], state, links, cands, sg, note="unchanged")
         else:
-            put("auto", v["key"], state, links, cands, sg, pending=pending)
+            put("auto", v["key"], state, links, cands, sg, note=wave_note(pending), pending=pending)
         done += 1
         if done >= limit:
             break
+    if done:
+        try:
+            from . import syncstatus
+            syncstatus.run_alerts(project_id)
+        except Exception:
+            log.exception("sync alerts")
     return done
 
 
@@ -802,6 +959,8 @@ class Worker(threading.Thread):
                 from . import power
                 light_ok, _why = power.gate(light=True)
                 sweep(audio_ok=not busy and light_ok)
+                from . import multicam                      # camera to camera work is optional heavy work: it never runs at the light floor (paused below 30 % in Power saver)
+                multicam.sweep(audio_ok=not busy and power.gate(light=False)[0])
             except Exception:
                 log.exception("sound sync sweep")
 
@@ -816,7 +975,8 @@ def _clip(job_id, rel):
     if not r:
         raise KeyError("no such clip: %s" % rel)
     m = json.loads(r["meta_json"] or "{}")
-    return {"job_id": r["job_id"], "rel": r["rel"], "name": os.path.basename(r["rel"]), "kind": kind_of(m), "m": m, "project_id": r["project_id"], "day_id": r["day_id"], "key": (r["job_id"], r["rel"])}
+    return {"job_id": r["job_id"], "rel": r["rel"], "name": os.path.basename(r["rel"]), "kind": kind_of(m), "m": m, "project_id": r["project_id"], "day_id": r["day_id"], "key": (r["job_id"], r["rel"]),
+            "card": r["card_label"] or r["source_name"]}
 
 
 def _current_links(vkey):
@@ -836,8 +996,47 @@ def _relane(v_links):
     return sorted(v_links, key=lambda l: (l["lane"], l["seq"]))
 
 
-def pair(vjob, vrel, ajob, arel, offset_samples=None, offset_frames=None, replace=False):
+MAX_SHIFT_S = 24 * 3600          # a hand-set offset or nudge beyond a day is a typo, not a sync
+
+
+def _rel_ok(rel):
+    if not isinstance(rel, str) or not rel or len(rel) > 1024 or os.path.isabs(rel) or "\0" in rel or ".." in rel.replace("\\", "/").split("/"):
+        raise ValueError("That is not a clip path inside a card")
+    return rel
+
+
+def _int(x, what):
+    if isinstance(x, bool) or x is None:
+        raise ValueError("%s must be a whole number" % what)
+    try:
+        if isinstance(x, float) and x != int(x):
+            raise ValueError
+        return int(x)
+    except (TypeError, ValueError):
+        raise ValueError("%s must be a whole number" % what)
+
+
+def _bound_samples(n, rate, what="the offset"):
+    if abs(n) > MAX_SHIFT_S * rate:
+        raise ValueError("%s is more than 24 hours: check the number" % what)
+    return n
+
+
+def audit_write(action, who, via, **kw):
+    """Every write that changes what goes into a deliverable is on the audit chain, with who and through what. The audit file being unwritable never loses the row (the row is the record)."""
+    try:
+        audit.log(action, who=who, via=via, **kw)
+    except Exception:
+        log.warning("audit line for %s could not be written", action)
+
+
+def pair(vjob, vrel, ajob, arel, offset_samples=None, offset_frames=None, replace=False, who="owner", via="page"):
     """A person pairs a video clip with a sound file. The offset is worked out (timecode, waveform, clap) unless given. Locks the clip against auto runs."""
+    _rel_ok(vrel); _rel_ok(arel)
+    if offset_samples is not None:
+        _bound_samples(_int(offset_samples, "The offset"), 48000 * 2)
+    if offset_frames is not None and abs(float(offset_frames)) > MAX_SHIFT_S * 120:
+        raise ValueError("The offset is more than 24 hours: check the number")
     v, a = _clip(vjob, vrel), _clip(ajob, arel)
     if v["kind"] != "video" or a["kind"] != "sound" or not (a["m"].get("sound") or {}).get("rate"):
         raise ValueError("pair a video clip with a sound file")
@@ -864,26 +1063,40 @@ def pair(vjob, vrel, ajob, arel, offset_samples=None, offset_frames=None, replac
     keep = [] if replace else [l for l in cur if (l["ajob"], l["arel"]) != (ajob, arel)]
     links = _relane(keep + [lk])
     put("manual", v["key"], "matched", links, [], note="pair")
+    audit_write("sync_pair", who, via, vjob=int(vjob), vrel=vrel, ajob=int(ajob), arel=arel, offset=lk.get("a_at_v0"), method=lk.get("method"))
     kick()
     return lk
 
 
-def unpair(vjob, vrel, ajob=None, arel=None):
+def unpair(vjob, vrel, ajob=None, arel=None, who="owner", via="page"):
+    _rel_ok(vrel)
+    if arel is not None:
+        _rel_ok(arel)
     cur, _e = _current_links((int(vjob), vrel))
     keep = [l for l in cur if ajob is not None and (l["ajob"], l["arel"]) != (int(ajob), arel)]
     links = _relane(keep) if keep else []
     put("manual", (int(vjob), vrel), "matched" if links else "unmatched", links, [], note="unpair" if links else "unpaired by hand")
+    audit_write("sync_unpair", who, via, vjob=int(vjob), vrel=vrel, ajob=ajob, arel=arel)
     kick()
     return links
 
 
-def nudge(vjob, vrel, ajob, arel, delta_frames=None, delta_samples=None, set_samples=None):
+def nudge(vjob, vrel, ajob, arel, delta_frames=None, delta_samples=None, set_samples=None, who="owner", via="page"):
+    _rel_ok(vrel); _rel_ok(arel)
+    if set_samples is not None:
+        _bound_samples(_int(set_samples, "The offset"), 48000 * 2)
+    if delta_samples is not None:
+        _bound_samples(_int(delta_samples, "The nudge"), 48000 * 2, "The nudge")
+    if delta_frames is not None and abs(float(delta_frames)) > MAX_SHIFT_S * 120:
+        raise ValueError("The nudge is more than 24 hours: check the number")
     v = _clip(vjob, vrel)
     cur, _e = _current_links(v["key"])
     out = []
     hit = False
+    tgt = next((l for l in cur if (l["ajob"], l["arel"]) == (int(ajob), arel)), None)
+    fam = tgt.get("fam") if tgt else None                       # the mono files of one take move together
     for l in cur:
-        if (l["ajob"], l["arel"]) == (int(ajob), arel):
+        if (l["ajob"], l["arel"]) == (int(ajob), arel) or (fam and l.get("fam") == fam):
             if set_samples is not None:
                 new = int(set_samples)
             else:
@@ -899,13 +1112,18 @@ def nudge(vjob, vrel, ajob, arel, delta_frames=None, delta_samples=None, set_sam
         raise KeyError("that sound file is not linked to this clip")
     out = _relane(out)
     put("manual", v["key"], "matched", out, [], note="nudge")
+    res = [l for l in out if (l["ajob"], l["arel"]) == (int(ajob), arel)][0]
+    audit_write("sync_nudge", who, via, vjob=int(vjob), vrel=vrel, ajob=int(ajob), arel=arel, offset=res.get("a_at_v0"))
     kick()
-    return [l for l in out if (l["ajob"], l["arel"]) == (int(ajob), arel)][0]
+    return res
 
 
-def release(vjob, vrel):
+def release(vjob, vrel, who="owner", via="page"):
     """Give the clip back to the automatic matching."""
+    _rel_ok(vrel)
+    _clip(vjob, vrel)
     put("release", (int(vjob), vrel), "unmatched", [], [], note="released")
+    audit_write("sync_release", who, via, vjob=int(vjob), vrel=vrel)
     kick()
     return True
 
@@ -925,4 +1143,5 @@ def unmatched():
         i = (idx["video"] if c["kind"] == "video" else idx["sound"]).get(c["key"])
         if i is None or i["state"] != "matched":
             out[c["kind"]].append({"job_id": c["job_id"], "rel": c["rel"], "name": c["name"], "state": (i or {}).get("state", "unmatched"), "candidates": (i or {}).get("cands", [])[:3]})
-    return out
+    from . import syncstatus                       # each entry gains reason / explained / waiting (a room-tone file or a MOS shot is explained, not a problem)
+    return syncstatus.annotate_unmatched(out)

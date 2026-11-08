@@ -368,6 +368,94 @@ def _ratio(fps):
     return Fraction(fps).limit_denominator(1000)
 
 
+def sound_links(job_id, rel):
+    """EVERY linked recorder file of a video clip (av-sync), in lane / sequence / family order: sequential files of a split take, a second recorder, mono files of one take.
+    -> [{path, offset, rate, name, lane, seq, fam_idx, seg, channels, ch_names, ch_on, mix}]; [] when nothing usable is linked."""
+    out = []
+    try:
+        from . import avsync, names
+        info = avsync.link_index()["video"].get((job_id, rel)) or {}
+        pid = (db.one("SELECT project_id FROM job WHERE id=?", (job_id,)) or {}).get("project_id")
+        bk = names.book(pid) if pid is not None else None
+        for lk in sorted(info.get("links") or [], key=lambda l: (l.get("lane", 1), l.get("seq", 1), l.get("fam_idx", 0))):
+            o = lk["other"]
+            p = avsync.media_path(o["job_id"], o["rel"])
+            if not p or lk.get("offset_samples") is None or not lk.get("rate"):
+                continue
+            r = db.one("SELECT meta_json FROM clip WHERE job_id=? AND rel=?", (o["job_id"], o["rel"]))
+            m = json.loads(r["meta_json"] or "{}") if r else {}
+            a = {"job_id": o["job_id"], "rel": o["rel"], "m": m, "name": o.get("name")}
+            n = int((m.get("sound") or {}).get("channels") or 1)
+            chn = names.channel_names(bk, a) if bk is not None and m.get("sound") else [{"ch": i + 1, "name": "Tr%d" % (i + 1)} for i in range(n)]
+            on = [names.channel_on(bk, a, c["ch"]) for c in chn] if bk is not None and m.get("sound") else [True] * len(chn)
+            out.append({"path": p, "offset": int(lk["offset_samples"]), "rate": int(lk["rate"]), "name": o.get("name"), "lane": lk.get("lane", 1), "seq": lk.get("seq", 1), "fam_idx": lk.get("fam_idx", 0),
+                        "seg": lk.get("seg") or [0.0, 0.0], "channels": n, "ch_names": [c["name"] for c in chn], "ch_on": on, "mix": names.mix_channels(a) if m.get("sound") else []})
+    except Exception:
+        log.exception("sound links")
+    return out
+
+
+def synced_audio(links, idx0, player, ratio, n_prev, max_streams=16):
+    """The audio of a proxy made from the recorder files. -> (inputs, filters, maps, metadata, detail).
+    Normal presets: every recorder channel becomes its OWN mono stream tagged with its name (title and handler_name), so the name survives in the proxy; sequential files of one lane are
+    placed in time and summed (silence between), at most 16 streams, the rest in one 'mix' stream. The Player proxy is one stereo stream made explicitly from the MIX channels (or an
+    equal-gain sum of the isolated channels when there is no mix): a plain -ac 2 would drop channel 4 of a 6-channel file (ffmpeg reads 6 as 5.1) or fold a quad badly."""
+    inputs, fc, maps, md = [], [], [], []
+    k = idx0
+    chans, mixl = {}, []
+
+    def place(label_in, lo):
+        return ("[%s]adelay=%d:all=1" % (label_in, int(round(lo * 1000)))) if lo > 0.0005 else "[%s]anull" % label_in
+    for lk in links:
+        lo, hi = lk["seg"]
+        if hi - lo <= 0:
+            continue
+        s0 = max(0.0, lo + lk["offset"] / float(lk["rate"]))
+        inputs += ["-ss", "%.6f" % s0, "-t", "%.6f" % (hi - lo), "-i", lk["path"]]
+        if player:
+            mix = lk["mix"] or []
+            if len(mix) >= 2:
+                pan = "pan=stereo|c0=c%d|c1=c%d" % (mix[0] - 1, mix[1] - 1)
+            elif len(mix) == 1:
+                pan = "pan=stereo|c0=c%d|c1=c%d" % (mix[0] - 1, mix[0] - 1)
+            else:
+                w = 1.0 / max(1, lk["channels"])
+                s = "+".join("%.4f*c%d" % (w, i) for i in range(lk["channels"]))
+                pan = "pan=stereo|c0=%s|c1=%s" % (s, s)
+            lab = "p%d" % k
+            fc.append("[%d:a]%s[%sx]" % (k, pan, lab))
+            fc.append(place(lab + "x", lo) + "[%s]" % lab)
+            mixl.append(lab)
+        else:
+            for ch in range(1, lk["channels"] + 1):
+                lab = "n%d_%d" % (k, ch)
+                fc.append("[%d:a]pan=mono|c0=c%d[%sx]" % (k, ch - 1, lab))
+                fc.append(place(lab + "x", lo) + "[%s]" % lab)
+                chans.setdefault((lk["lane"], lk["fam_idx"], ch), []).append((lab, lk["ch_names"][ch - 1] if len(lk["ch_names"]) >= ch else "Tr%d" % ch))
+        k += 1
+    if player:
+        if not mixl:
+            return [], [], [], [], ""
+        out = "pmix"
+        fc.append(("".join("[%s]" % m for m in mixl) + "amix=inputs=%d:normalize=0:duration=longest[%s]" % (len(mixl), out)) if len(mixl) > 1 else "[%s]anull[%s]" % (mixl[0], out))
+        return inputs, fc, ["-map", "[%s]" % out], [], "stereo from the mix channels"
+    keys = sorted(chans)
+    extra = keys[max_streams:] if len(keys) > max_streams else []
+    for j, key in enumerate(keys[:max_streams if not extra else max_streams - 1]):
+        labs = chans[key]
+        out = "o%d" % j
+        fc.append(("".join("[%s]" % l for l, _n in labs) + "amix=inputs=%d:normalize=0:duration=longest[%s]" % (len(labs), out)) if len(labs) > 1 else "[%s]anull[%s]" % (labs[0][0], out))
+        nm = re.sub(r"[^\w .+-]", "", labs[0][1]) or "Tr%d" % key[2]
+        maps += ["-map", "[%s]" % out]
+        md += ["-metadata:s:a:%d" % (n_prev + len(maps) // 2 - 1), "title=%s" % nm, "-metadata:s:a:%d" % (n_prev + len(maps) // 2 - 1), "handler_name=%s" % nm]
+    if extra:
+        labs = [l for key in extra for l, _n in chans[key]]
+        fc.append("".join("[%s]" % l for l in labs) + "amix=inputs=%d:normalize=0:duration=longest[omix]" % len(labs) if len(labs) > 1 else "[%s]anull[omix]" % labs[0])
+        maps += ["-map", "[omix]"]
+        md += ["-metadata:s:a:%d" % (n_prev + len(maps) // 2 - 1), "title=mix", "-metadata:s:a:%d" % (n_prev + len(maps) // 2 - 1), "handler_name=mix"]
+    return inputs, fc, maps, md, "%d named mono streams" % (len(maps) // 2)
+
+
 def sound_link(job_id, rel):
     """The first linked recorder file of a video clip (av-sync): (path, offset_samples, rate, channels, label) or None."""
     try:
@@ -482,15 +570,37 @@ def build_cmd(facts, preset, out, hw, lutinfo, total_frames):
     a_fam = CODECS[preset["codec"]]["fam"]
     acodec = ["-c:a", "pcm_s24le"] if a_fam in ("prores", "dnxhr") else ["-c:a", "aac", "-b:a", "192k"]
     amap, aextra, ainfo = [], [], "none"
-    sl = (facts.get("sound") or sound_link(facts["job_id"], facts["rel"])) if a_mode in ("synced", "both") else None   # finder-open: facts["sound"] = (wav, offset samples, rate, name) of a standalone clip
-    if a_mode in ("camera", "both") or (a_mode == "synced" and not sl):
+    fcs, amd, a_detail, n_out = [], [], None, 0                 # filter graph pieces, per-stream names, what was done, audio streams mapped so far
+    sl, sls = None, []
+    if a_mode in ("synced", "both"):
+        if facts.get("sound"):                                  # finder-open: facts["sound"] = (wav, offset samples, rate, name) of a standalone clip
+            sl = facts["sound"]
+        else:
+            sls = sound_links(facts["job_id"], facts["rel"])    # every linked file, not just the first (a split take, a second recorder, mono files of one take)
+            if sls and preset.get("avid"):                      # the Avid MXF preset writes one essence per file: it keeps the single stream (its names go in the ALE)
+                sl = (sls[0]["path"], sls[0]["offset"], sls[0]["rate"], sls[0]["name"])
+                sls = []
+    if a_mode in ("camera", "both") or (a_mode == "synced" and not (sl or sls)):
         if cam_in is not None and (n_cam or fam == "braw" and t.get("audio")):
             if a_fam == "player" and n_cam >= 2 and (mono_cam if mono_cam is not None else int(t.get("audio_channels") or 0) == n_cam):
-                amap += ["-filter_complex", "[%d:a:0][%d:a:1]amerge=inputs=2,pan=stereo|c0=c0|c1=c1[pa]" % (cam_in, cam_in), "-map", "[pa]"]
+                fcs.append("[%d:a:0][%d:a:1]amerge=inputs=2,pan=stereo|c0=c0|c1=c1[pa]" % (cam_in, cam_in))
+                amap += ["-map", "[pa]"]
+                n_out = 1
             else:
                 amap += ["-map", "%d:a?" % cam_in]
+                n_out = max(1, n_cam)
             ainfo = "camera"
-    if sl:
+    if sls:
+        s_in, s_fc, s_maps, s_md, a_detail = synced_audio(sls, len([x for x in inputs if x == "-i"]), player, facts["ratio"], n_out)
+        if s_maps:
+            inputs += s_in
+            fcs += s_fc
+            amap += s_maps
+            amd += s_md
+            ainfo = "synced" if ainfo == "none" else "camera+synced"
+        elif a_mode == "synced":
+            ainfo = ainfo + " (no recorder sound linked: camera audio used)" if ainfo != "none" else "none"
+    elif sl:
         wav, off, rate_hz, nm = sl
         idx = len([x for x in inputs if x == "-i"])
         if off >= 0:
@@ -501,10 +611,10 @@ def build_cmd(facts, preset, out, hw, lutinfo, total_frames):
         ainfo = "synced" if ainfo == "none" else "camera+synced"
     elif a_mode == "synced":
         ainfo = ainfo + " (no recorder sound linked: camera audio used)" if ainfo != "none" else "none"
-    if player and amap and "[pa]" not in " ".join(amap):
+    if player and amap and not fcs:
         aextra += ["-ac", "2"]
-    ctrl = ["-an"] if not amap else amap + acodec + aextra
-    md = []
+    ctrl = ["-an"] if not amap else (["-filter_complex", ";".join(fcs)] if fcs else []) + amap + acodec + aextra
+    md = list(amd)
     tl = track_tc(preset, facts["tc"], facts["fps"])
     if tl:
         md += ["-metadata:s:v:0", "timecode=%s" % tl]
@@ -513,7 +623,8 @@ def build_cmd(facts, preset, out, hw, lutinfo, total_frames):
     fmt = "mxf" if preset.get("avid") else ("mp4" if player else "mov")
     argv = [ff, "-v", "error", "-y"] + inputs + vmap + ["-vf", ",".join(vf)] + _vcodec_args(preset["codec"], hw, W, H) + ["-fps_mode", "passthrough"] + ctrl + md + \
            (["-movflags", "+faststart"] if fmt in ("mov", "mp4") else []) + (["-frames:v", str(int(total_frames)), "-t", "%.6f" % (total_frames / float(facts["ratio"]))] if total_frames else []) + ["-f", fmt, out]
-    return dec, argv, {"W": W, "H": H, "audio": ainfo, "env": pre_info.get("env") or {}, "lut": lutinfo["name"] if lutinfo else None}
+    return dec, argv, {"W": W, "H": H, "audio": ainfo, "audio_detail": a_detail, "audio_prev": n_out, "env": pre_info.get("env") or {}, "lut": lutinfo["name"] if lutinfo else None,
+                       "sound_links": [{"path": x["path"], "offset": x["offset"], "rate": x["rate"], "seg": x["seg"], "lane": x["lane"], "fam_idx": x["fam_idx"], "channels": x["channels"], "mix": x["mix"]} for x in sls]}
 
 
 # ---------------------------------------------------------------------------------------------------------------- running child processes (with stop / suspend)
@@ -803,6 +914,61 @@ def verify_output(out, facts, preset, expect_tc, expect_frames, expect_audio):
     return {"ok": all(c["ok"] for c in chk.values()), "checks": chk, "w": v.get("width"), "h": v.get("height"), "codec": v.get("codec_name"), "profile": v.get("profile")}
 
 
+def verify_sync(out, facts, info, preset, win=3.0, rate=48000):
+    """D9: is the recorder sound in the finished proxy where the link says it is? Decode the proxy's recorder stream at three points and the recorder file at the same place and
+    find the lag between them (GCC-PHAT, the matcher's own code). Within half a frame (a frame for AAC, whose encoder adds its own priming) = in sync. A wrong sign or a dropped
+    offset in the encoder shows as many frames. -> {ok True|False|None (not enough sound to tell), lags_frames, points, tolerance_frames}; None when nothing to check."""
+    links = info.get("sound_links") or []
+    if not links or info.get("audio") not in ("synced", "camera+synced"):
+        return None
+    from . import avsync, bwf, soundqc
+    if not avsync.HAVE_NP:
+        return None
+    np = avsync.np
+    fps = float(facts["fps"])
+    dur = facts["frames"] / fps
+    prev = int(info.get("audio_prev") or 0)
+    player = CODECS[preset["codec"]]["fam"] == "player"
+    first = sorted(links, key=lambda l: (l["lane"], l["fam_idx"]))[0]
+    tol = (1.0 if CODECS[preset["codec"]]["fam"] in ("h264", "h265", "player") else 0.5) / fps
+    lags, tried = [], 0
+    ff = meta.tool("ffmpeg")
+    for p in (0.15, 0.5, 0.85):
+        t = dur * p
+        if t + win > dur:
+            continue
+        lk = next((l for l in links if l["lane"] == first["lane"] and l["fam_idx"] == first["fam_idx"] and l["seg"][0] <= t and t + win <= l["seg"][1]), None)
+        if lk is None:
+            continue
+        tried += 1
+        r = subprocess.run([ff, "-v", "error", "-ss", "%.6f" % t, "-t", "%.3f" % win, "-i", out, "-map", "0:a:%d" % prev, "-ac", "1", "-ar", str(rate), "-f", "f32le", "-"], capture_output=True, timeout=60)
+        x = np.frombuffer(r.stdout, dtype=np.float32)
+        if len(x) < rate or float(np.abs(x).max()) < 1e-4:
+            continue
+        iw = bwf.read(lk["path"])
+        if not iw.get("ok"):
+            continue
+        start = int(lk["offset"] + t * lk["rate"])
+        pad = int(0.5 * rate)
+        s0 = start - pad
+        blk = soundqc.read_block(lk["path"], iw, max(0, s0), len(x) + 2 * pad)
+        if blk is None or not len(blk):
+            continue
+        ref = blk.mean(axis=1) if (player or blk.shape[1] == 1) else blk[:, 0]
+        if player and lk["mix"]:
+            ref = blk[:, [c - 1 for c in lk["mix"]]].mean(axis=1)
+        ref = np.concatenate([np.zeros(max(0, -s0), np.float32), ref.astype(np.float32)])
+        if len(ref) < len(x):
+            continue
+        lag, z = avsync._gcc(ref, x, rate)
+        if lag is None or avsync._conf(z) < avsync.MATCH_MIN:
+            continue
+        lags.append(round((lag - pad) / float(rate) * fps, 3))
+    if not lags:
+        return {"ok": None, "lags_frames": [], "points": tried, "tolerance_frames": round(tol * fps, 2)}
+    return {"ok": all(abs(l) <= tol * fps + 1e-6 for l in lags), "lags_frames": lags, "points": tried, "tolerance_frames": round(tol * fps, 2)}
+
+
 def _may_replace(path, replace_ok):
     """An existing file is only ever replaced when it is OUR OWN earlier output: a player proxy under _DIT-PROXIES, or a path the queue itself made before (replace_ok)."""
     return bool(replace_ok) or scratch.is_ours(path)
@@ -888,7 +1054,23 @@ def encode_clip(facts, preset, out_final, runner, hw_first=True, verify=True, re
     tl = track_tc(preset, facts["tc"], facts["fps"])
     exp_audio = None if info["audio"] == "none" else 1
     ver = verify_output(out_final, facts, preset, tl, facts["frames"], exp_audio)
-    ver["applied"] = {"lut": info.get("lut"), "audio": info.get("audio"), "size": [info.get("W"), info.get("H")]}
+    try:
+        sv = verify_sync(out_final, facts, info, preset)
+    except Exception:
+        log.exception("proxy sound sync check")
+        sv = None
+    if sv is not None:
+        ver["sync"] = sv
+        if sv["ok"] is not None:
+            ver["checks"]["sync"] = {"ok": sv["ok"], "want": "0 frames (within %s)" % sv["tolerance_frames"], "got": sv["lags_frames"]}
+            ver["ok"] = all(c["ok"] for c in ver["checks"].values())
+    try:
+        from . import names as _names
+        pid = (db.one("SELECT project_id FROM job WHERE id=?", (facts["job_id"],)) or {}).get("project_id")
+        nv = _names.names_version(pid)["version"] if pid is not None else 0
+    except Exception:
+        nv = 0
+    ver["applied"] = {"lut": info.get("lut"), "audio": info.get("audio"), "audio_detail": info.get("audio_detail"), "size": [info.get("W"), info.get("H")], "names_version": nv}
     return {"ok": ver["ok"], "verify": ver, "bytes": os.path.getsize(out_final), "secs": round(time.time() - t0, 2), "frames": facts["frames"], "info": info,
             "reason": None if ver["ok"] else "verification failed: " + ", ".join(k for k, c in ver["checks"].items() if not c["ok"])}
 

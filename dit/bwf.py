@@ -60,6 +60,10 @@ def parse_ixml(text):
     out["tc_rate_text"] = sp["TIMECODE_RATE"]                         # '25/1' or '24000/1001'
     out["tc_fps"] = _rate_text(sp["TIMECODE_RATE"])
     out["speed_note"] = sp["NOTE"]
+    out["file_sample_rate"] = int(sp["FILE_SAMPLE_RATE"]) if str(sp["FILE_SAMPLE_RATE"] or "").isdigit() else None
+    out["master_speed"], out["current_speed"] = sp["MASTER_SPEED"], sp["CURRENT_SPEED"]
+    fs = {k: g("FILE_SET/" + t) for k, t in (("family_uid", "FAMILY_UID"), ("family_name", "FAMILY_NAME"), ("total", "TOTAL_FILES"), ("index", "FILE_SET_INDEX"))}
+    out["file_set"] = fs if any(fs.values()) else None                 # a recorder that writes one mono file per mic names the set here (EBU iXML FILE_SET); not every recorder does
     tr = []
     for t in root.findall("TRACK_LIST/TRACK"):
         idx = (t.findtext("CHANNEL_INDEX") or t.findtext("INTERLEAVE_INDEX") or "").strip()
