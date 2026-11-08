@@ -77,6 +77,11 @@
 .pl-tn{display:flex;flex-direction:column;min-width:0}.pl-tn b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
 .mtr{grid-column:1/-1;display:block;height:6px;background:var(--track);overflow:hidden}.mtr i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--ok) 0 70%,var(--warn) 70% 90%,var(--bad) 90%);transition:width .08s linear}
 .pl-vg{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin:8px 0}
+.pl-vg>.small{align-self:center;min-width:56px}                       /* Zebra / Peaking names sit level with their button groups, not below them */
+.pl-vg>label.f{flex:1 1 0;min-width:0}.pl-vg select,.pl-side select{width:100%;max-width:100%;min-width:0;box-sizing:border-box}   /* the View LUT select stays inside the panel */
+.pl-view .pl-vg:has(.seg+.seg){flex-direction:column;align-items:flex-start}                         /* Peaking: colour row, then sensitivity row, instead of a ragged wrap */
+.pl-side{padding-bottom:calc(32px + env(safe-area-inset-bottom))}                                    /* the last line (exact frame stills) is never cut by the panel bottom */
+.pl-view .chk{align-items:flex-start;line-height:1.4}
 .pl-zn input{width:70px}
 .pl-view .seg span{min-height:30px;padding:0 10px}
 .pl-sec .seg span{min-height:32px;padding:0 10px;font-size:12px}
