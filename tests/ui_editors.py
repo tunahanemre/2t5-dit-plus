@@ -3,7 +3,7 @@
 Runs a real node server on private data (single node, nothing reachable)."""
 import json, os, signal, subprocess, sys, tempfile, time, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from helpers import SANDBOX, wait_for
+from helpers import quiet_first_run, SANDBOX, wait_for
 PORT = 2572
 
 
@@ -18,6 +18,7 @@ vols = tempfile.mkdtemp(prefix="uievols-")
 env = dict(os.environ, DIT_STATE_DIR=os.path.join(root, "state"), DIT_ROLE="node", DIT_SLOT="0", DIT_NODE_RECOVERING="0", DIT_BIND_TAILNET="0", DIT_DATA=os.path.join(root, "data"),
            DIT_VOLUMES=vols, DIT_PORT=str(PORT), DIT_TELEGRAM_ENV=os.path.join(root, "none.env"), DIT_REPL_TOKEN="t" * 40, DIT_PEER="http://127.0.0.1:9", HOME=root)
 env["DIT_RESERVE_GB"] = "0"
+quiet_first_run(env['DIT_STATE_DIR'])
 srv = subprocess.Popen([os.environ.get("DIT_VENV_PY", sys.executable), os.path.join(os.path.dirname(__file__), "..", "server.py")], env=env, stdout=open(os.path.join(root, "srv.log"), "w"), stderr=subprocess.STDOUT)
 
 

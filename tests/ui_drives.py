@@ -61,6 +61,8 @@ def install(pg):
         r = route.fetch(); j = r.json()
         if M["mock"]:
             j["drives_pending"] = len(M["pending"]); j.setdefault("settings", {})["card_start"] = M["card_start"]
+        else:                                                   # "older server" phase: the merged server has the feature, so take it out of the answer the page sees
+            j.pop("drives_pending", None); j.pop("pending_drives", None); j.get("settings", {}).pop("card_start", None)
         if M["ro"]:
             j["read_only"] = True
         route.fulfill(json=j)

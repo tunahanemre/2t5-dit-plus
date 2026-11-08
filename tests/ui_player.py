@@ -7,7 +7,7 @@ zebra (adjustable, animated, still under reduced motion); peaking; overlays (sev
 Run: ~/.pyenv/shims/python3 tests/ui_player.py   (server runs in DIT_VENV_PY, default the av-sync venv with numpy)"""
 import json, os, subprocess, sys, tempfile, time, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from helpers import SANDBOX, wait_for
+from helpers import quiet_first_run, SANDBOX, wait_for
 import player_fixture as FX
 PORT = 2596
 SB = __import__("tempfile").gettempdir() + "/dit-sandbox/dit-server"
@@ -18,6 +18,7 @@ base_env = dict(os.environ, HOME=root, DIT_RESERVE_GB="0")
 subprocess.run([py, os.path.join(os.path.dirname(__file__), "ui_avsync_seed.py"), root], check=True, env=base_env)
 vols = tempfile.mkdtemp(prefix="uiplvols-")
 env = dict(base_env, DIT_STATE_DIR=os.path.join(root, "state"), DIT_DATA=os.path.join(root, "data"), DIT_VOLUMES=vols, DIT_PORT=str(PORT), DIT_BIND_TAILNET="0", DIT_TELEGRAM_ENV=os.path.join(root, "none.env"))
+quiet_first_run(env['DIT_STATE_DIR'])
 srv = subprocess.Popen([py, os.path.join(os.path.dirname(__file__), "..", "server.py")], env=env, stdout=open(os.path.join(root, "srv.log"), "w"), stderr=subprocess.STDOUT)
 media = FX.make_media(os.path.join(root, "fxmedia"))
 ST = {"scenario": "ready", "log": None}

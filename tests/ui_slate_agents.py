@@ -9,7 +9,7 @@ Screenshots (dark and light, 1440 and 390) go to SHOT_DIR.
 usage: DIT_VENV_PY=~/.2t5-dit/test-venv/bin/python python3 tests/ui_slate_agents.py SHOT_DIR"""
 import copy, json, os, subprocess, sys, tempfile, time, urllib.parse, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from helpers import SANDBOX, wait_for
+from helpers import quiet_first_run, SANDBOX, wait_for
 PORT = 2576
 FIX = __import__("tempfile").gettempdir() + "/dit-sandbox/dit-server/slate-ocr/clips"
 shots = sys.argv[1] if len(sys.argv) > 1 else None
@@ -25,6 +25,7 @@ seed = subprocess.run([PY, os.path.join(os.path.dirname(__file__), "ui_slate_see
 assert seed.returncode == 0, seed.stderr[-2000:]
 env = dict(os.environ, DIT_STATE_DIR=os.path.join(root, "state"), DIT_ROLE="node", DIT_SLOT="0", DIT_NODE_RECOVERING="0", DIT_BIND_TAILNET="0", DIT_DATA=os.path.join(root, "data"),
            DIT_VOLUMES=vols, DIT_PORT=str(PORT), DIT_TELEGRAM_ENV=os.path.join(root, "none.env"), DIT_REPL_TOKEN="t" * 40, DIT_PEER="http://127.0.0.1:9", HOME=root, DIT_RESERVE_GB="0")
+quiet_first_run(env['DIT_STATE_DIR'])
 srv = subprocess.Popen([PY, os.path.join(os.path.dirname(__file__), "..", "server.py")], env=env, stdout=open(os.path.join(root, "srv.log"), "w"), stderr=subprocess.STDOUT)
 
 

@@ -39,7 +39,7 @@ def item(id, name, required, nf, status, h, **kw):
 PROV = lambda cl, ge, co: [
     {"id": "claude", "name": "Claude", "installed": True, "signed_in": cl, "has_key": False, "usable": cl, "found_at": "/opt/homebrew/bin/claude", "version": "2.1", "how": how("link", "Open the Claude install page", url="https://docs.claude.com/en/docs/claude-code/setup", note="Install it, then open Terminal, type claude and sign in.")},
     {"id": "gemini", "name": "Gemini", "installed": ge, "signed_in": False, "has_key": False, "usable": False, "found_at": None, "version": None, "how": how("link", "Open the Gemini install page", url="https://github.com/google-gemini/gemini-cli", note="Install it, then open Terminal, type gemini and sign in.")},
-    {"id": "codex", "name": "ChatGPT (Codex)", "installed": True, "signed_in": co, "has_key": False, "usable": co, "found_at": "/opt/homebrew/bin/codex", "version": "0.4", "how": how("link", "Open the ChatGPT (Codex) install page", url="https://github.com/openai/codex")}]
+    {"id": "openai", "cli": "codex", "name": "ChatGPT (Codex)", "installed": True, "signed_in": co, "has_key": False, "usable": co, "found_at": "/opt/homebrew/bin/codex", "version": "0.4", "how": how("link", "Open the ChatGPT (Codex) install page", url="https://github.com/openai/codex")}]
 
 
 def fresh():
@@ -71,11 +71,11 @@ def by(id):
 
 
 def gates():
-    g = {k: None for k in ("r3d", "arri", "braw", "slate_reading", "slate_ai", "sound_sync", "aaf_export", "video_tools")}
+    g = {k: None for k in ("r3d", "arri", "braw", "slate_reading", "slate_ai", "slate_agents", "group_sync", "sound_sync", "aaf_export", "video_tools")}
     def mk(feature, dep, error):
         i = by(dep)
         return None if i["status"] == "ok" else {"error": error, "feature": feature, "dep": dep, "name": i["name"], "status": i["status"], "required": i["required"], "message": "Needs %s." % i["name"], "how": i["how"], "can_install": i["can_install"]}
-    g["r3d"] = mk("r3d", "redline", "needs_decoder"); g["arri"] = mk("arri", "art_cmd", "needs_decoder"); g["braw"] = mk("braw", "braw_sdk", "needs_decoder"); g["slate_ai"] = mk("slate_ai", "slate_ai", "needs_tool")
+    g["r3d"] = mk("r3d", "redline", "needs_decoder"); g["arri"] = mk("arri", "art_cmd", "needs_decoder"); g["braw"] = mk("braw", "braw_sdk", "needs_decoder"); g["slate_ai"] = g["slate_agents"] = mk("slate_agents", "slate_ai", "needs_tool"); g["group_sync"] = mk("group_sync", "tailscale", "needs_tool")
     return g
 
 

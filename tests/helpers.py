@@ -158,3 +158,11 @@ def wait_for(fn, timeout=60, step=0.25, what="condition"):
             return v
         time.sleep(step)
     raise AssertionError("timed out waiting for " + what)
+
+
+def quiet_first_run(state_dir):
+    """Page scripts that are not about the first-run screen: leave this Mac's 'set-up done' marker in the private state folder, so the 'Get this Mac ready' screen does not open over the page under test."""
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from dit import firstrun
+    os.makedirs(state_dir, exist_ok=True)
+    json.dump({"mac_id": firstrun.mac_id(), "host": "test", "done_at": "2026-11-08T00:00:00+0000", "required_missing": [], "optional_skipped": []}, open(os.path.join(state_dir, "setup.json"), "w"))
