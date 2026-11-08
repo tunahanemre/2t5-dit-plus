@@ -9,7 +9,7 @@ All of it renders to HTML and PDF through the same document model as reports.py 
 """
 from __future__ import annotations
 import base64, html, io, json, os, time
-from . import config, db, reports, expect, takes, meta, categories, columns, slate, VERSION
+from . import config, db, reports, expect, takes, meta, categories, columns, slate, brand, VERSION
 
 LAYOUTS = columns.LAYOUTS
 PRESETS = {
@@ -292,7 +292,7 @@ def _cell_html(x):
 
 def render_html(doc):
     e = html.escape
-    body = []
+    body = [brand.header_html()]                         # BRAND: 2T5 logo above the production header (dit/brand.py)
     hd = doc.get("header") or {}
     logos = "".join("<img class=logo alt='' src='%s'>" % e(l, quote=True) for l in hd.get("logos") or [])
     body.append("<header class=hd>%s<div><div class=brand>%s</div><div class=prod>%s</div><div class=sub>%s%s</div></div></header>" % (
@@ -333,8 +333,8 @@ def render_html(doc):
             for b in s["clipblocks"]:
                 body.append("<section class=cb><h3>%s</h3><div class=fr>%s</div><dl>%s</dl></section>" % (e(b["name"]), "".join("<span><img alt='%s' src='%s'><small>%s · frame %s</small></span>" % (
                     e(f["kind"], quote=True), _img(f["path"]), e(f["kind"]), f["frame"]) for f in b["frames"]), "".join("<dt>%s</dt><dd>%s</dd>" % (e(k), e(str(v))) for k, v in b["kv"])))
-    body.append("<p class=foot>Issued %s by 2T5 DIT+ %s. Revision %s. A correction is a new revision; this file is not edited.</p>" % (time.strftime("%Y-%m-%d %H:%M"), VERSION, doc.get("rev", 1)))
-    css = reports.CSS % reports.ACCENT + """
+    body.append("<p class=foot>Issued %s by 2T5 DIT+ %s. Revision %s. A correction is a new revision; this file is not edited.</p>%s" % (time.strftime("%Y-%m-%d %H:%M"), VERSION, doc.get("rev", 1), brand.footer_html()))
+    css = reports.CSS % reports.ACCENT + brand.CSS + """
 .hd{display:flex;gap:16px;align-items:center;border-bottom:2px solid var(--accent);padding-bottom:10px}.logo{height:42px}.prod{font-size:18px;font-weight:650}
 .tg{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:14px}.tc{margin:0;border:1px solid var(--line);background:var(--surface);padding:8px;break-inside:avoid}
 .fr{display:flex;gap:4px}.fr span{flex:1;min-width:0}.fr img{width:100%;display:block;border-radius:3px}.fr small{display:block;color:var(--muted);font-size:10.5px}
@@ -358,9 +358,9 @@ def render_pdf(doc):
     h2 = ParagraphStyle("h2", parent=st["Heading4"], textColor=colors.HexColor("#5f636c"), spaceBefore=10, fontSize=9)
     P = lambda t, s=small: Paragraph(html.escape(str(t if t is not None else "")), s)
     buf = io.BytesIO()
-    d = SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=10 * mm, rightMargin=10 * mm, topMargin=10 * mm, bottomMargin=10 * mm, title=doc["title"], author="2T5 DIT+")
+    d = SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=10 * mm, rightMargin=10 * mm, topMargin=10 * mm, bottomMargin=15 * mm, title=doc["title"], author="2T5 DIT+")
     hd = doc.get("header") or {}
-    fl = [Paragraph("<font color='%s'><b>%s</b></font> &nbsp; %s" % (reports.ACCENT, html.escape(hd.get("company") or ""), html.escape(hd.get("production") or "")), st["BodyText"]),
+    fl = [brand.pdf_header(), Spacer(1, 4), Paragraph("<font color='%s'><b>%s</b></font> &nbsp; %s" % (reports.ACCENT, html.escape(hd.get("company") or ""), html.escape(hd.get("production") or "")), st["BodyText"]),
           P(" · ".join(x for x in [hd.get("client"), "%s to %s" % (hd["date_from"], hd["date_to"]) if hd.get("date_from") else None, hd.get("contact")] if x)),
           Paragraph(html.escape(doc["title"]), st["Title"]), Paragraph(html.escape(doc["subtitle"]), st["BodyText"])]
     ts = TableStyle([("GRID", (0, 0), (-1, -1), .25, colors.HexColor("#d6d3cc")), ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#faf9f7")), ("VALIGN", (0, 0), (-1, -1), "TOP")])
@@ -424,7 +424,7 @@ def render_pdf(doc):
             kv = Table([[P(k), P(v)] for k, v in b["kv"]], colWidths=[40 * mm, 90 * mm]); kv.setStyle(ts)
             fl.append(KeepTogether([P(b["name"], ParagraphStyle("b", parent=small, fontSize=9, fontName="Helvetica-Bold")), frames(b["frames"], 56 * mm), kv, Spacer(1, 6)]))
     fl.append(P("Issued %s by 2T5 DIT+ %s. Revision %s. A correction is a new revision." % (time.strftime("%Y-%m-%d %H:%M"), VERSION, doc.get("rev", 1))))
-    d.build(fl)
+    d.build(fl, onFirstPage=brand.pdf_footer, onLaterPages=brand.pdf_footer)   # BRAND: "Made with 2T5 DIT+ · 2T5 Film" on every page
     return buf.getvalue()
 
 
