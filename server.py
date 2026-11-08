@@ -81,7 +81,7 @@ class ReadOnlyHub(chain.Hub):
 
     def active_project(self):
         pid = (repl.REPLICATOR.active_project_id if repl.REPLICATOR else None) or db.get_setting("active_project_id")
-        return db.one("SELECT * FROM project WHERE id=? AND status='open'", (pid,)) if pid else None
+        return super().active_project(pid)         # the same rules as the live Hub: open, and never a deleted project
 
 
 def tailnet_ip():
@@ -477,6 +477,10 @@ def _day(q, body, h): return {"id": projects.add_day(int(body["project_id"]), bo
 @route("POST", "/api/day/close")
 def _dayclose(q, body, h):
     did = int(body["id"]); d = db.one("SELECT * FROM shoot_day WHERE id=?", (did,))
+    if not d: raise ValueError("no such day")
+    open_cards = db.q("SELECT id,state FROM job WHERE day_id=? AND state NOT IN ('done','cancelled')", (did,))
+    if open_cards and not body.get("force"):                  # the handover goes to post: not while a card is still copying or not safe (send force to close anyway)
+        raise ValueError("%d card(s) of this day are not finished and safe yet (%s). Finish or cancel them first, or close the day anyway." % (len(open_cards), ", ".join(sorted({c["state"] for c in open_cards}))))
     db.run("UPDATE shoot_day SET status='closed', closed=? WHERE id=?", (db.now(), did))
     reports.build_day_reports(did); folders = reports.handover(did)
     jobs = db.q("SELECT state,total_bytes FROM job WHERE day_id=?", (did,))
@@ -496,7 +500,7 @@ def _card(q, body, h):
                                      body.get("brand", ""), body.get("model", ""), body.get("capacity"), body.get("gear_uid"))}
 
 @route("POST", "/api/drive/prepare")
-def _dp(q, body, h): HUB.prepare_drive(body["mount"]); return {"ok": True}
+def _dp(q, body, h): HUB.prepare_drive(body["mount"], bool(body.get("confirm_card_layout"))); return {"ok": True}
 
 @route("POST", "/api/drive/assign")
 def _da(q, body, h): projects.assign_drive(int(body["drive_id"]), int(body["project_id"]), body["role"], bool(body.get("force"))); HUB.reconcile_jobs(); return {"ok": True}
@@ -519,13 +523,13 @@ def _drem(q, body, h): return {"drives": choice.remembered(HUB), "card_start": d
 @route("POST", "/api/drives/(k[0-9a-f]+)/choose")
 def _dchoose(key, q, body, h):
     _human_only(h)
-    try: return HUB.choose_drive(key, body.get("role"), body.get("project_id"), body.get("copy"))
+    try: return HUB.choose_drive(key, body.get("role"), body.get("project_id"), body.get("copy"), bool(body.get("confirm_card_layout")))
     except KeyError as e: return 404, {"error": e.args[0]}
 
 @route("POST", "/api/drives/(k[0-9a-f]+)/(?:copy|start)")
 def _dcopy(key, q, body, h):
     _human_only(h)
-    try: return HUB.copy_card(key)
+    try: return HUB.copy_card(key, (body or {}).get("mount"))
     except KeyError as e: return 404, {"error": e.args[0]}
 
 @route("POST", "/api/drives/(k[0-9a-f]+)/forget")
@@ -538,7 +542,7 @@ def _dforget(key, q, body, h):
 def _drole(key, q, body, h):
     """Setup -> Drives: change the remembered role. Never touches the volume; a drive that becomes 'target' still needs Prepare (POST /api/drive/prepare)."""
     _human_only(h)
-    try: return HUB._rechoose(key, body.get("role"))                    # same as /choose on a remembered drive
+    try: return HUB._rechoose(key, body.get("role"), bool(body.get("confirm_card_layout")))                  # same as /choose on a remembered drive
     except KeyError as e: return 404, {"error": e.args[0]}
 
 @route("POST", "/api/volume/mark-card")
@@ -784,6 +788,14 @@ def _gi(q, body, h):
 @route("POST", "/api/settings")
 def _set(q, body, h):
     for k, v in body.items():
+        if k == "active_project_id":                                    # null clears the active project; an id sets it (same checks as the project picker)
+            if v is None:
+                db.set_setting("active_project_id", None); audit.log("project_active", project="")
+                if repl.REPLICATOR: repl.REPLICATOR.active_project_id = None
+            else:
+                if isinstance(v, bool) or not isinstance(v, int): raise ValueError("active_project_id is a project id, or null to clear it")
+                projects.set_active(v)
+            continue
         if k in config.DEFAULTS:
             if k == "report_layouts":
                 bad = [c for n, cols in (v or {}).items() for c in cols if c not in reports2.COLS]
@@ -1281,7 +1293,7 @@ def boot():
         def attach_and_index(mount):
             orig(mount)
             v = HUB.vols.get(mount)
-            if v and v.get("kind") in ("card", "drive") and v.get("name") != config.DRIVE_COPY_VOLUME:       # the Drive copy is never indexed (no walks of a live upload channel)
+            if v and v.get("kind") in ("card", "drive") and not guard.is_drive_copy(v.get("name")):       # the Drive copy is never indexed (no walks of a live upload channel)
                 key = IDX.see(v, v["kind"])
                 busy = lambda m: any(db.one("SELECT 1 FROM job_dest WHERE job_id=? AND root=?", (jid, m)) for jid in HUB.running)
                 threading.Timer(15.0, lambda: IDX.reindex(key, busy)).start()

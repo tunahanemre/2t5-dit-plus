@@ -23,6 +23,8 @@ def create_project(name, client="", descr="", daily_gb=200):
 def set_active(pid):
     p = db.one("SELECT * FROM project WHERE id=?", (pid,))
     if not p: raise Refused("unknown project")
+    if p.get("deleted_at") and (not p.get("restored_at") or p["restored_at"] < p["deleted_at"]):
+        raise Refused("that project was deleted: restore it first")
     db.set_setting("active_project_id", pid)
     audit.log("project_active", project=p["name"])
 
@@ -74,9 +76,9 @@ def assign_drive(drive_id, pid, role, force=False):
     from . import config
     from . import guard
     if guard.excluded_name(d["name"]) or guard.excluded_uuid(d.get("volume_uuid")): raise Refused("%s is excluded: never a card, never a target" % d["name"])
-    if (role == "D") != (d["name"] == config.DRIVE_COPY_VOLUME):
+    if (role == "D") != guard.is_drive_copy(d["name"]):
         raise Refused("role D (Drive copy) is for %s only, and %s can only be the Drive copy" % (config.DRIVE_COPY_VOLUME, config.DRIVE_COPY_VOLUME))
-    if d["name"] == config.DRIVE_COPY_VOLUME and not db.get_setting("drive_copy_enabled", False):
+    if guard.is_drive_copy(d["name"]) and not db.get_setting("drive_copy_enabled", False):
         raise Refused("Drive copy (STUDIO-SYS-02) opens after Show")
     other = db.one("SELECT p.name FROM drive_assign a JOIN project p ON p.id=a.project_id WHERE a.drive_id=? AND a.project_id!=?", (drive_id, pid))
     if other and not force:

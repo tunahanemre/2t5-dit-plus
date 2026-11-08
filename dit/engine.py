@@ -403,13 +403,24 @@ class Offload:
         """A final file already there (resume after a crash between rename and journal): accept it only if it is byte-identical
         to the recorded source hash. Never replaced. Returns True when the file needs no copying for this role."""
         final = os.path.join(self.full(role), rel)
-        if not os.path.lexists(final) or not f.get("src_hash"):
+        if not os.path.lexists(final):
             return False
+        want = f.get("src_hash")
+        if not want:
+            # the journal lost its last rows (power cut) but the finished, renamed file is on disk: compare it with the card, or with a verified copy, instead of refusing as a name clash
+            src, _from_card = self._src_for(rel)
+            if src is None or src == final:
+                return False
+            try:
+                want = hash_file(src, self.algo, None, self.stop)
+            except OSError:
+                return False
+            db.run("UPDATE job_file SET src_hash=? WHERE job_id=? AND rel=? AND src_hash IS NULL", (want, self.job_id, rel))
         try:
             got = hash_file(final, self.algo, None, self.stop)
         except OSError:
             return False
-        if got == f["src_hash"]:
+        if got == want:
             self._finish_file(role, rel, final, got)
             return True
         self._fd(rel, role, "failed", None, "name clash: a different file already has this name; it was not replaced")
@@ -660,7 +671,11 @@ class Offload:
 
     def source_verify(self):
         """Re-read the card and compare with the hash taken during the copy. True/False, or None when skipped."""
-        if not self.settings.get("source_verify", True) or not self.source or not os.path.isdir(self.source):
+        if not self.settings.get("source_verify", True) or not self.source:
+            return None
+        if not os.path.isdir(self.source):
+            self.source_note = "source check skipped: the card was removed before the final re-read"
+            self.source_unreadable = True                          # the card was there when this run started and is gone now: not a plain "safe" (data-safety-03)
             return None
         self.progress.phase = "source check"
         bad = []

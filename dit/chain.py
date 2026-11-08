@@ -15,6 +15,8 @@ from . import config, db, guard, volumes, engine, ident, notify, audit, mhl, cli
 log = logging.getLogger("dit.chain")
 TERMINAL = ("done",)
 OPEN_STATES = ("queued", "waiting", "running", "paused", "blocked", "one_copy", "attention", "mhl_error", "failed")
+WAIT_CARD = "waiting for the card: "          # a job paused because the card went away; only the card coming back (or Retry) wakes it
+REVERIFY_BAD = "re-verify found a problem"      # job_dest.reason on a copy that a re-read found damaged or missing: that copy no longer counts as verified
 PROJECT_RE = re.compile(r"^\d{4}-\d{2}-[A-Z0-9]{2,10}(-[A-Z0-9]+)*$")
 
 
@@ -157,9 +159,14 @@ class Hub:
             log.exception("handler %s", getattr(fn, "__name__", fn))
 
     # ---- helpers ---------------------------------------------------------
-    def active_project(self):
-        pid = db.get_setting("active_project_id")
-        return db.one("SELECT * FROM project WHERE id=? AND status='open'", (pid,)) if pid else None
+    def active_project(self, pid=None):
+        pid = pid or db.get_setting("active_project_id")
+        if not pid:
+            return None
+        p = db.one("SELECT * FROM project WHERE id=? AND status='open'", (pid,))
+        if p and p.get("deleted_at") and (not p.get("restored_at") or p["restored_at"] < p["deleted_at"]):
+            return None                            # a deleted project is never the active one: a card must not offload into a project nobody can see (restoring it brings it back)
+        return p
 
     def active_day(self, project, create=True):
         today = time.strftime("%Y-%m-%d")
@@ -225,13 +232,16 @@ class Hub:
             out[a["role"]] = a
         return out
 
-    def prepare_drive(self, mount):
-        """Write the drive sentinel once, on the user's click, then classify the volume again."""
+    def prepare_drive(self, mount, confirm_card_layout=False):
+        """Write the drive sentinel once, on the user's click, then classify the volume again. A volume that shows a camera card layout is refused unless the click says so twice."""
         import uuid
         nm = os.path.basename(mount.rstrip("/"))
         if guard.excluded_name(nm) or guard.excluded_uuid(guard.volume_uuid(mount)):
             raise ValueError("%s is excluded: it is never a card and never a target" % nm)
-        if nm == config.DRIVE_COPY_VOLUME and not db.get_setting("drive_copy_enabled", False):
+        fam = volumes.camera_family(mount)
+        if (fam or volumes.read_card_id(mount)) and not confirm_card_layout:
+            raise ValueError("%s looks like a camera card (%s). Nothing was written to it. Use it as a backup drive only if you are sure: ask again with confirm_card_layout" % (nm, fam or "it carries a card id file"))
+        if guard.is_drive_copy(nm) and not db.get_setting("drive_copy_enabled", False):
             raise ValueError("Drive copy (%s) opens after Show: it is locked until the setting 'drive_copy_enabled' is switched on" % nm)
         tok = "2T5-DRIVE-" + uuid.uuid4().hex[:12]
         volumes.prepare_drive(mount, tok)
@@ -347,7 +357,7 @@ class Hub:
                     return v
         raise KeyError("no drive waiting for a choice with key %s (unplugged, or already answered)" % key)
 
-    def choose_drive(self, key, role, project_id=None, copy=None):
+    def choose_drive(self, key, role, project_id=None, copy=None, confirm_card_layout=False):
         """The user's one click on a drive that has never been seen on this Mac. card = copy it now; target = Prepare it (writes the drive marker) and,
         with project_id + copy 'A'/'B', assign it; ignore = never touched again."""
         if role not in choice.ROLES:
@@ -355,7 +365,7 @@ class Hub:
         try:
             v = self._pending_by_key(key)
         except KeyError:
-            return self._rechoose(key, role)                       # not waiting: the same call changes the role of a remembered drive
+            return self._rechoose(key, role, confirm_card_layout)  # not waiting: the same call changes the role of a remembered drive
         mount = v["mount"]
         if role == "card":
             why = choice.card_blocked(v)
@@ -365,7 +375,7 @@ class Hub:
             notify.resolve("newdrive:" + key)
             v.update(kind="card", family=v.get("family") or "chosen by you", card_hold=False)
             audit.log("drive_chosen", name=v["name"], key=key, role="card", mount=mount)
-            threading.Thread(target=self._safe, args=(self._on_card, v, True), daemon=True).start()       # "Copy this card" always means copy now
+            threading.Thread(target=self._safe, args=(self._on_card, v, True, True), daemon=True).start()       # "Copy this card" always means copy now
             return {"ok": True, "role": "card", "copying": True}
         if role == "ignore":
             choice.remember(v, "ignore")
@@ -378,7 +388,7 @@ class Hub:
         if project_id and not copy:
             raise ValueError("which copy: A or B?")
         existed = choice.find(v)
-        self.prepare_drive(mount)                                  # raises (and writes nothing) for an excluded volume or the locked Drive copy; remembers 'target'
+        self.prepare_drive(mount, confirm_card_layout)             # raises (and writes nothing) for an excluded volume, a card layout or the locked Drive copy; remembers 'target'
         notify.resolve("newdrive:" + key)
         nv = self.vols.get(mount) or {}
         audit.log("drive_chosen", name=v["name"], key=key, role="target", mount=mount, was_remembered=bool(existed))
@@ -390,7 +400,7 @@ class Hub:
             out["next"] = None; out["assigned"] = copy
         return out
 
-    def _rechoose(self, key, role):
+    def _rechoose(self, key, role, confirm_card_layout=False):
         """Setup -> Drives: change a remembered answer. Plugged in: it applies at once (target = Prepare, on this click; card/ignore = the drive is looked at again, a card is protected
         and then waits for Copy or starts, per card_start). Not plugged in: it applies at the next plug-in."""
         if role not in choice.ROLES:
@@ -406,7 +416,7 @@ class Hub:
             if why:
                 raise ValueError("%s can never be a card: %s" % (row["name"], why))
         if role == "target" and v is not None and v.get("kind") != "drive":
-            self.prepare_drive(m)                                  # raises (nothing written) for an excluded volume or the locked Drive copy
+            self.prepare_drive(m, confirm_card_layout)             # raises (nothing written) for an excluded volume, a card layout or the locked Drive copy
         choice.set_role(key, role)
         applied = False
         if v is not None and role != "target":
@@ -416,15 +426,20 @@ class Hub:
             applied = True
         return {"ok": True, "role": role, "was": row["role"], "applied": applied, "needs_prepare": role == "target" and v is None}
 
-    def copy_card(self, key):
-        """The 'Copy this card' button for a remembered card that is waiting (card_start 'ask')."""
+    def copy_card(self, key, mount=None):
+        """The 'Copy this card' button for a remembered card that is waiting (card_start 'ask'). Two cards that share a reader serial and a label share a key:
+        `mount` picks one; without it the card still waiting for its click is taken, so a second click starts the second card (stranger-drives-player-02)."""
         with self.lock:
             vs = [v for v in self.vols.values() if v.get("drive_key") == key and v.get("kind") == "card"]
-        if not vs:
-            raise KeyError("no remembered card with key %s is plugged in" % key)
-        v = vs[0]
+            if mount:
+                vs = [v for v in vs if v.get("mount") == mount]
+            if not vs:
+                raise KeyError("no remembered card with key %s is plugged in" % key)
+            waiting = [v for v in vs if v.get("awaiting_copy")]
+            v = (waiting or vs)[0]
+            v.pop("awaiting_copy", None)                           # taken now, so the next click for the same key finds the other card
         audit.log("card_copy_clicked", name=v["name"], key=key)
-        threading.Thread(target=self._safe, args=(self._on_card, v, True), daemon=True).start()
+        threading.Thread(target=self._safe, args=(self._on_card, v, True, True), daemon=True).start()
         return {"ok": True}
 
     def forget_drive(self, key):
@@ -438,6 +453,7 @@ class Hub:
         v = self.vols.pop(mount, None)
         if not v:
             return
+        self.boot_mounts.discard(mount)                             # unplugged: a new plug-in is a new card event, not something that was already there at start-up
         if v.get("drive_key"):
             notify.resolve("newdrive:" + v["drive_key"]); notify.resolve("cardwait:" + v["drive_key"])
         audit.log("detached", name=v["name"], kind=v.get("kind"), mount=mount)
@@ -516,8 +532,11 @@ class Hub:
         except OSError:
             return []
 
-    def find_job_for(self, v):
-        for j in db.q("SELECT * FROM job WHERE state IN ('running','paused','waiting','blocked','one_copy','attention','mhl_error','queued') ORDER BY id DESC"):      # 'running' too: a job whose card was just pulled is still "running" for a moment, and the card coming back must not start a second job for it
+    def find_job_for(self, v, any_state=False):
+        states = "SELECT * FROM job WHERE state IN ('running','paused','waiting','blocked','one_copy','attention','mhl_error','queued') ORDER BY id DESC"      # 'running' too: a job whose card was just pulled is still "running" for a moment, and the card coming back must not start a second job for it
+        if any_state:                                               # every job this card ever had, finished ones included (a restart must not offload an already-copied card again)
+            states = "SELECT * FROM job WHERE state NOT IN ('cancelled') ORDER BY id DESC"
+        for j in db.q(states):
             if j["source_uuid"] and v.get("volume_uuid"):
                 if j["source_uuid"] == v["volume_uuid"]:
                     return j                                        # the volume UUID is authoritative, whatever macOS calls the mount
@@ -526,11 +545,14 @@ class Hub:
                 return j
         return None
 
-    def _on_card(self, v, start=True):
+    def _on_card(self, v, start=True, explicit=False):
         """A card the user has said is a card. start=False (card_start 'ask'): protect it (read-only remount, at INSERT, so macOS adds nothing to it) and wait for 'Copy this card';
         no job, no copy. A card already mounted when the server started is not touched at all until the user clicks Copy."""
-        if v["mount"] in self.boot_mounts and not v.get("readonly_mount") and self.find_job_for(v):
-            audit.log("remount_skipped", mount=v["mount"], note="mounted before the server started and a job for it is open: left as it is")      # a restart never disturbs a mounted volume mid-job
+        booted_done = None
+        if v["mount"] in self.boot_mounts and not explicit and not v.get("readonly_mount"):
+            booted_done = self.find_job_for(v, any_state=True)       # a job of ANY state, finished ones included
+        if v["mount"] in self.boot_mounts and not v.get("readonly_mount") and (booted_done or self.find_job_for(v)):
+            audit.log("remount_skipped", mount=v["mount"], note="mounted before the server started and a job for it exists: left as it is")      # a restart never disturbs a mounted volume mid-job
         elif not start and v["mount"] in self.boot_mounts:
             audit.log("remount_skipped", mount=v["mount"], note="mounted before the server started and waiting for Copy: left as it is")
         elif db.get_setting("ro_remount", True) and not v.get("readonly_mount"):
@@ -552,6 +574,11 @@ class Hub:
             audit.log("card_waiting", name=v["name"], mount=v["mount"], note="remembered card, card_start is ask: nothing copied until 'Copy this card'")
             notify.alert("card_waiting", "%s is a remembered card. Nothing is copied until you press Copy this card (Setup lets you switch to starting by itself)." % v["name"],
                          card_key=v["name"], level="info", dedupe="cardwait:%s" % v.get("drive_key"), telegram=False)
+            return
+        if booted_done and not self.find_job_for(v):
+            v["awaiting_copy"] = True                              # already offloaded before the restart and still plugged in: no new job by itself, only an explicit 'Copy this card'
+            self.vols[v["mount"]] = v
+            audit.log("card_waiting", name=v["name"], mount=v["mount"], note="mounted before the server started and already has a finished job: nothing copied until 'Copy this card'")
             return
         v.pop("awaiting_copy", None); v.pop("card_hold", None)
         if v.get("drive_key"):
@@ -596,15 +623,28 @@ class Hub:
                          card_key=self.job_view_key(jid), level="warn", dedupe="unres:%s" % jid, job_id=jid)
         self.schedule(jid)
 
+    def next_roll(self, project_id, camera_id, letter, card):
+        """The next reel name for a CAMERA, shared by every card of that camera in the project (A001, A002 ... never A001 twice, so post never gets two reels with one name).
+        The counter is the highest number any of this camera's jobs already carries, plus one."""
+        prefix = letter or "R"
+        top = 0
+        if camera_id:
+            for r in db.q("SELECT roll FROM job WHERE project_id=? AND camera_id=? AND roll IS NOT NULL", (project_id, camera_id)):
+                m = re.match(r"^[A-Z](\d+)$", r["roll"] or "")
+                if m:
+                    top = max(top, int(m.group(1)))
+        n = top + 1 if camera_id else ((card or {}).get("next_roll") or 1)
+        if card:
+            db.run("UPDATE card SET next_roll=? WHERE id=?", (n + 1, card["id"]))
+        return "%s%03d" % (prefix, n)
+
     def create_job(self, proj, day, v, card, cam, ev, dec, how, resolved):
         stamp = time.strftime("%Y%m%d-%H%M%S")
         cardid = slug(v["name"]) + (("-" + v["volume_uuid"][-4:]) if v.get("volume_uuid") else "")
         roll = None
         if resolved and card:
-            n = card["next_roll"]
             letter = ident.letter_of(cam["label"]) if cam else None
-            roll = "%s%03d" % (letter or "R", n)
-            db.run("UPDATE card SET next_roll=next_roll+1 WHERE id=?", (card["id"],))
+            roll = self.next_roll(proj["id"], cam["id"] if cam else card.get("camera_id"), letter, card)
         operator = (card or {}).get("operator") or (cam or {}).get("operator") if resolved else None
         jid = db.run("INSERT INTO job(project_id,day_id,card_id,state,source_path,source_uuid,source_name,source_serial,roll,algo,created,guess_json,camera_id,operator,card_label,identity,identity_reason) "
                      "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -651,7 +691,7 @@ class Hub:
 
     def dest_prefix(self, v):
         """STUDIO-SYS-02/03/04 are written only under ONE dedicated folder (setting system_volume_folder), never at the volume root (mount guard first)."""
-        if v.get("name") in config.SYSTEM_VOLUMES:
+        if guard.system_volume_name(v.get("name")):
             return (db.get_setting("system_volume_folder", "_DIT-OFFLOADS") or "_DIT-OFFLOADS").strip("/") + "/"
         return ""
 
@@ -713,7 +753,7 @@ class Hub:
             dconn = None                       # the Drive copy (role D): opt-in, locked by default, cascaded from a verified copy, never counted as copy A or B
             if db.get_setting("drive_copy_enabled", False) and assign.get("D"):
                 drow = assign["D"]; dv = self.vol_of_drive(drow)
-                if dv and dv.get("name") == config.DRIVE_COPY_VOLUME and not guard.prove(dv["mount"]):
+                if dv and guard.is_drive_copy(dv.get("name")) and not guard.prove(dv["mount"]):
                     dconn = (drow, dv)
             d_need = bool(dconn) and existing.get("D", {}).get("state") != "complete"
             need_roles = [r for r in ("A", "B") if existing.get(r, {}).get("state") != "complete" and r in conn]
@@ -790,7 +830,7 @@ class Hub:
         if not row or db.one("SELECT 1 FROM job_dest WHERE job_id=? AND role='D' AND state='complete'", (job["id"],)):
             return False
         v = self.vol_of_drive(row)
-        return bool(v and v.get("name") == config.DRIVE_COPY_VOLUME and not guard.prove(v["mount"]))
+        return bool(v and guard.is_drive_copy(v.get("name")) and not guard.prove(v["mount"]))
 
     def _finalize_d(self, job_id, eng, dests):
         """A Drive-copy-only run on a job that was already settled: seal the MHL, mark the destination, write the job report once. The job's own
@@ -880,7 +920,7 @@ class Hub:
             try:
                 src_ok = eng.run()
             except engine.SourceLost as e:
-                db.run("UPDATE job SET state='paused', reason=? WHERE id=?", ("card removed or unreadable: %s" % e, job_id))
+                db.run("UPDATE job SET state='paused', reason=? WHERE id=?", ("%s%s" % (WAIT_CARD, e), job_id))      # reconcile_jobs leaves it alone: only the card coming back (or Retry) wakes it, so a pulled card costs no CPU
                 notify.alert("card_removed", "Copy paused: the card was removed or stopped reading (%s). Plug it back; it resumes and only unfinished files are redone." % e,
                              card_key=key, level="warn", dedupe="cardgone:%s" % job_id, job_id=job_id)
                 return
@@ -924,7 +964,8 @@ class Hub:
         eng.progress.phase = "finalizing"
         tele = eng.progress.tele
         tele.phase("mhl", of=sum(1 for d in dests.values() if not d.get("skip")))
-        db.run("UPDATE job SET source_verified=? WHERE id=?", (None if src_ok is None else int(src_ok), job_id))
+        if src_ok is not None:              # a run without the card says nothing: it never erases an earlier "the card read back differently" (0). Only a real re-read of the card changes it.
+            db.run("UPDATE job SET source_verified=? WHERE id=?", (int(src_ok), job_id))
         for role, d in dests.items():
             if d.get("skip"):
                 continue
@@ -982,37 +1023,13 @@ class Hub:
         key = self.job_view_key(job_id)
         comp = [d for d in db.q("SELECT * FROM job_dest WHERE job_id=?", (job_id,)) if d["state"] == "complete" and d["role"] != "D"]    # the Drive copy is never copy A or B
         for d in list(comp):                   # a stored complete flag is not trusted: recount against the files the job knows (audit C1)
+            if (d.get("reason") or "").startswith(REVERIFY_BAD):      # a later re-read found this copy damaged or missing a file: it does not count until a clean full re-verify (data-safety-08)
+                comp.remove(d)
+                continue
             miss = engine.missing_files(job_id, d["role"])
             if miss:
                 comp.remove(d)
                 db.run("UPDATE job_dest SET state='missing', reason=? WHERE job_id=? AND role=?", ("%d file(s) of this card are not on copy %s yet (e.g. %s)" % (len(miss), d["role"], miss[0].split("/")[-1]), job_id, d["role"]))
-        # metadata, reports (best effort: they never change the copy's status)
-        try:
-            if comp and (not job.get("meta_done") or {d["role"] for d in comp} != set(json.loads(job.get("mhl_json") or "[]"))):
-                first = comp[0]
-                tele = getattr(getattr(eng, "progress", None), "tele", None)
-                recs = clipmeta.build(job_id, os.path.join(first["root"], first["rel_dir"]), tele)
-                try:
-                    from . import expect
-                    flags = expect.annotate(job_id, recs)             # information only: never changes the copy's status
-                    for r_ in recs:
-                        db.run("UPDATE clip SET meta_json=? WHERE job_id=? AND rel=?", (json.dumps(r_), job_id, r_["file"]))
-                    if flags:
-                        notify.alert("settings_check", "Settings check (info only): %d difference(s). %s" % (len(flags), "; ".join(flags[:4])), card_key=key, level="info",
-                                     dedupe="settings:%s" % job_id, telegram=False, job_id=job_id)
-                except Exception:
-                    log.exception("settings check")
-                for d in comp:
-                    clipmeta.write_to_drive(job_id, d["role"], recs)
-                self._camera_agreement(job_id, recs)
-                db.run("UPDATE job SET meta_done=1, mhl_json=? WHERE id=?", (json.dumps([d["role"] for d in comp]), job_id))
-                try:                           # look for a clapperboard in the verified copy, in the background (own low-priority thread; waits while a copy runs)
-                    slatereader.schedule(job_id, os.path.join(first["root"], first["rel_dir"]))
-                except Exception:
-                    log.exception("slate reader")
-        except Exception as e:
-            log.exception("metadata")
-            notify.alert("meta_failed", "Metadata could not be written: %s" % e, card_key=key, level="info", dedupe="meta:%s" % job_id, telegram=False)
         job = db.one("SELECT * FROM job WHERE id=?", (job_id,))
         try:                                   # alert if the verification method ever changes (a real ShotPut upgrade silently went size-only for two weeks)
             meth = "%s+readback+%s" % (job["algo"], "source" if db.get_setting("source_verify", True) else "nosource")
@@ -1048,43 +1065,81 @@ class Hub:
             state, unsafe = "attention", 1
             reason = ("%d file(s) on the card could not be read and were skipped once (not retried, to spare the card): %s. Everything else is copied and verified. "
                       "Do NOT clear the card. Retry only after the card or reader has been checked." % (len(unread), "; ".join("%s (%s)" % (u["rel"].split("/")[-1], u["why"]) for u in unread[:6])))
-        db.run("UPDATE job SET state=?, unsafe=?, reason=?, finished=? WHERE id=?", (state, unsafe, reason, db.now() if state == "done" else None, job_id))
-        audit.log("job_" + state, job=job_id, copies=len(comp))
-        try:
-            from . import reports
-            tele = getattr(getattr(eng, "progress", None), "tele", None)
-            if tele:
-                tele.phase("reports", of=2)
-            reports.build_job_reports(job_id)
+        def commit_state():
+            db.run("UPDATE job SET state=?, unsafe=?, reason=?, finished=? WHERE id=?", (state, unsafe, reason, db.now() if state == "done" else None, job_id))
+            audit.log("job_" + state, job=job_id, copies=len(comp))
+
+        def announce():
+            notify.resolve("onecopy:%s" % job_id) if state == "done" else None
+            notify.resolve("nodrive:%s" % job_id)
+            if state == "done":
+                tail = ""
+                if job["identity"] == "unresolved":
+                    tail = " Identity needs you: filed under _UNRESOLVED (%s)." % (job["identity_reason"] or "")
+                notify.alert("safe", "Safe to eject: 2 verified copies, %d files, %.1f GB.%s" % (job["total_files"], job["total_bytes"] / 1e9, tail), card_key=key,
+                             level="ok" if not tail else "warn", dedupe="safe:%s:%d" % (job_id, len(comp)), job_id=job_id)
+                notify.resolve_job(job_id, ("one_copy", "no_drive", "blocked", "card_removed", "copy_error"))
+            elif state == "one_copy":
+                notify.alert("one_copy", reason + ". Not safe to eject or reformat yet.", card_key=key, level="bad", dedupe="onecopy:%s" % job_id, job_id=job_id)
+            elif state == "attention":
+                notify.alert("source_mismatch", reason, card_key=key, level="bad", dedupe="srcmm:%s" % job_id, job_id=job_id)
+            elif state == "failed":
+                notify.alert("copy_error", "No copy verified. Do not clear the card.", card_key=key, level="bad", dedupe="failed:%s" % job_id, job_id=job_id)
+
+        def build_meta():
+            # metadata and thumbnails: AFTER the state and the 'safe' alert are written (speed-4). Best effort: they never change the copy's status.
             try:
-                from . import reports2                       # thumbnail / clip / volume reports of the "Auto per card" preset (best effort, like the card report)
-                reports2.build_for_job(job_id, db.get_setting("report_preset", "Auto per card"))
-            except Exception:
-                log.exception("preset reports")
-            if tele: tele.item("reports")
-            reports.build_day_reports(job["day_id"])
-            if tele:
-                tele.item("reports")
-                tele.finish_phase("reports")
-        except Exception as e:
-            log.exception("reports")
-            notify.alert("report_failed", "Report could not be built: %s" % e, card_key=key, level="warn", dedupe="rep:%s" % job_id, telegram=False)
-        notify.resolve("onecopy:%s" % job_id) if state == "done" else None
-        notify.resolve("nodrive:%s" % job_id)
+                if comp and (not job.get("meta_done") or {d["role"] for d in comp} != set(json.loads(job.get("mhl_json") or "[]"))):
+                    first = comp[0]
+                    tele = getattr(getattr(eng, "progress", None), "tele", None)
+                    recs = clipmeta.build(job_id, os.path.join(first["root"], first["rel_dir"]), tele)
+                    try:
+                        from . import expect
+                        flags = expect.annotate(job_id, recs)             # information only: never changes the copy's status
+                        for r_ in recs:
+                            db.run("UPDATE clip SET meta_json=? WHERE job_id=? AND rel=?", (json.dumps(r_), job_id, r_["file"]))
+                        if flags:
+                            notify.alert("settings_check", "Settings check (info only): %d difference(s). %s" % (len(flags), "; ".join(flags[:4])), card_key=key, level="info",
+                                         dedupe="settings:%s" % job_id, telegram=False, job_id=job_id)
+                    except Exception:
+                        log.exception("settings check")
+                    for d in comp:
+                        clipmeta.write_to_drive(job_id, d["role"], recs)
+                    self._camera_agreement(job_id, recs)
+                    db.run("UPDATE job SET meta_done=1, mhl_json=? WHERE id=?", (json.dumps([d["role"] for d in comp]), job_id))
+                    try:                           # look for a clapperboard in the verified copy, in the background (own low-priority thread; waits while a copy runs)
+                        slatereader.schedule(job_id, os.path.join(first["root"], first["rel_dir"]))
+                    except Exception:
+                        log.exception("slate reader")
+            except Exception as e:
+                log.exception("metadata")
+                notify.alert("meta_failed", "Metadata could not be written: %s" % e, card_key=key, level="info", dedupe="meta:%s" % job_id, telegram=False)
+        def build_reports():
+            try:
+                from . import reports
+                tele = getattr(getattr(eng, "progress", None), "tele", None)
+                if tele:
+                    tele.phase("reports", of=2)
+                reports.build_job_reports(job_id)
+                try:
+                    from . import reports2                       # thumbnail / clip / volume reports of the "Auto per card" preset (best effort, like the card report)
+                    reports2.build_for_job(job_id, db.get_setting("report_preset", "Auto per card"))
+                except Exception:
+                    log.exception("preset reports")
+                if tele: tele.item("reports")
+                reports.build_day_reports(job["day_id"])
+                if tele:
+                    tele.item("reports")
+                    tele.finish_phase("reports")
+            except Exception as e:
+                log.exception("reports")
+                notify.alert("report_failed", "Report could not be built: %s" % e, card_key=key, level="warn", dedupe="rep:%s" % job_id, telegram=False)
+
+        if db.get_setting("done_before_metadata", True):    # speed-4: the job is 'Verified: safe to eject' as soon as both copies and the card check pass; thumbnails, metadata and reports follow
+            commit_state(); announce(); build_meta(); build_reports()
+        else:                                                # the older order (the test suite switches to it): metadata first, the state after it
+            build_meta(); commit_state(); build_reports(); announce()
         self.sync_layout(job_id)
-        if state == "done":
-            tail = ""
-            if job["identity"] == "unresolved":
-                tail = " Identity needs you: filed under _UNRESOLVED (%s)." % (job["identity_reason"] or "")
-            notify.alert("safe", "Safe to eject: 2 verified copies, %d files, %.1f GB.%s" % (job["total_files"], job["total_bytes"] / 1e9, tail), card_key=key,
-                         level="ok" if not tail else "warn", dedupe="safe:%s:%d" % (job_id, len(comp)), job_id=job_id)
-            notify.resolve_job(job_id, ("one_copy", "no_drive", "blocked", "card_removed", "copy_error"))
-        elif state == "one_copy":
-            notify.alert("one_copy", reason + ". Not safe to eject or reformat yet.", card_key=key, level="bad", dedupe="onecopy:%s" % job_id, job_id=job_id)
-        elif state == "attention":
-            notify.alert("source_mismatch", reason, card_key=key, level="bad", dedupe="srcmm:%s" % job_id, job_id=job_id)
-        elif state == "failed":
-            notify.alert("copy_error", "No copy verified. Do not clear the card.", card_key=key, level="bad", dedupe="failed:%s" % job_id, job_id=job_id)
 
     def _camera_agreement(self, job_id, recs):
         job = db.one("SELECT * FROM job WHERE id=?", (job_id,))
@@ -1128,9 +1183,7 @@ class Hub:
             cid = db.run("INSERT INTO card(project_id,camera_id,operator,card_label,serial,volume_uuid,volume_name,id_token,created) VALUES(?,?,?,?,?,?,?,?,?)",
                          (job["project_id"], cam["id"], operator, label, job["source_serial"], job["source_uuid"], job["source_name"], tok, db.now()))
             card = db.one("SELECT * FROM card WHERE id=?", (cid,))
-        letter = ident.letter_of(cam["label"])
-        roll = "%s%03d" % (letter or "R", card["next_roll"])
-        db.run("UPDATE card SET next_roll=next_roll+1 WHERE id=?", (card["id"],))
+        roll = self.next_roll(job["project_id"], cam["id"], ident.letter_of(cam["label"]), card)
         db.run("UPDATE job SET camera_id=?, operator=?, card_id=?, card_label=?, identity='resolved', identity_reason=?, roll=?, meta_done=0 WHERE id=?",
                (cam["id"], operator, card["id"], label, "resolved by you: %s" % cam["label"], roll, job_id))
         audit.log("resolve", job=job_id, camera=cam["label"], operator=operator, card=label)
@@ -1189,7 +1242,7 @@ class Hub:
         for j in db.q("SELECT id,state FROM job WHERE state IN ('waiting','paused','blocked','one_copy','attention','queued') ORDER BY id"):
             if j["id"] in self.running:
                 continue
-            if j["state"] == "paused" and ((db.one("SELECT reason FROM job WHERE id=?", (j["id"],)) or {}).get("reason") or "").startswith(("paused by you", "halted:")):
+            if j["state"] == "paused" and ((db.one("SELECT reason FROM job WHERE id=?", (j["id"],)) or {}).get("reason") or "").startswith(("paused by you", "halted:", WAIT_CARD)):
                 continue
             self.schedule(j["id"])
         for j in db.q("SELECT id FROM job WHERE identity='resolved' AND state IN ('done','one_copy')"):
@@ -1225,7 +1278,11 @@ class Hub:
 
     def retry(self, job_id):
         j = db.one("SELECT state FROM job WHERE id=?", (job_id,))
-        if j and j["state"] == "mhl_error":
+        if not j:
+            raise KeyError("no such job")
+        if j["state"] == "cancelled":
+            raise ValueError("job %s was cancelled: it cannot be retried" % job_id)
+        if j["state"] == "mhl_error":
             threading.Thread(target=self._safe, args=(self.retry_mhl, job_id), daemon=True).start()
             return
         db.run("UPDATE job_dest SET state='failed', reason='retry of skipped files' WHERE job_id=? AND state='complete' AND role!='D' AND EXISTS "
@@ -1242,24 +1299,42 @@ class Hub:
         import random
         for jid in job_ids:
             job = db.one("SELECT * FROM job WHERE id=?", (jid,))
+            if not job:
+                continue
+            changed = False
             for d in db.q("SELECT * FROM job_dest WHERE job_id=? AND state='complete'", (jid,)):
                 if not d["root"] or guard.prove(d["root"]) or not os.path.isdir(os.path.join(d["root"], d["rel_dir"])):
                     out["missing"].append("job %d copy %s not connected" % (jid, d["role"])); continue
                 rows = db.q("SELECT rel,hash FROM job_file_dest WHERE job_id=? AND role=? AND state='verified'", (jid, d["role"]))
                 if sample:
                     rows = random.sample(rows, min(sample, len(rows)))
+                bad_here = []
                 for r in rows:
                     p = os.path.join(d["root"], d["rel_dir"], r["rel"])
                     try:
                         h = engine.hash_file(p, job["algo"])
                     except OSError:
-                        out["bad"].append("%s (copy %s): missing or unreadable" % (r["rel"], d["role"])); continue
+                        bad_here.append("%s (copy %s): missing or unreadable" % (r["rel"], d["role"])); continue
                     out["checked"] += 1
                     if h != r["hash"]:
-                        out["bad"].append("%s (copy %s): hash differs" % (r["rel"], d["role"]))
+                        bad_here.append("%s (copy %s): hash differs" % (r["rel"], d["role"]))
                 if full and mhl.available():
                     ok, txt = mhl.official_check(os.path.join(d["root"], d["rel_dir"]))
                     out["mhl"]["%d%s" % (jid, d["role"])] = ok
+                out["bad"] += bad_here
+                if d["role"] == "D":
+                    continue                                       # the Drive copy is never copy A or B: it cannot make a job unsafe
+                if bad_here:                                       # the copy no longer counts as verified: the job leaves 'Safe to eject' until a clean full re-verify
+                    db.run("UPDATE job_dest SET reason=? WHERE job_id=? AND role=?", ("%s: %s" % (REVERIFY_BAD, "; ".join(bad_here[:3])), jid, d["role"]))
+                    changed = True
+                elif not sample and (d.get("reason") or "").startswith(REVERIFY_BAD):
+                    db.run("UPDATE job_dest SET reason=NULL WHERE job_id=? AND role=?", (jid, d["role"]))     # a full, clean re-read clears it
+                    changed = True
+            if changed and jid not in self.running:
+                try:
+                    self._settle(jid, db.one("SELECT * FROM job WHERE id=?", (jid,)), None, {}, "unset")
+                except Exception:
+                    log.exception("settle after re-verify (job %s)", jid)
         audit.log("reverify", who=who, jobs=job_ids, checked=out["checked"], bad=len(out["bad"]), sample=sample)
         if out["bad"]:
             notify.alert("verification_failed", "Re-verification found %d problem(s): %s" % (len(out["bad"]), "; ".join(out["bad"][:3])), card_key="re-verify", level="bad",

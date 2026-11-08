@@ -995,7 +995,7 @@ def dest_problem(out_dir, clip):
         s = os.path.dirname(f)
         if p == s or p.startswith(s + os.sep):
             return "that is the clip's own folder: an export never goes next to the source"
-    if p == "/Volumes/STUDIO-SYS-02" or p.startswith("/Volumes/STUDIO-SYS-02/"):
+    if p.startswith("/Volumes/") and guard.is_drive_copy(p.split("/")[2]):
         return "STUDIO-SYS-02 is the live Drive mirror: no exports there"
     for bad in ("/System", "/usr", "/bin", "/sbin", "/etc", "/private/var/db", "/Library", "/Applications", "/Volumes/Macintosh HD/System"):
         if p == bad or p.startswith(bad + os.sep):

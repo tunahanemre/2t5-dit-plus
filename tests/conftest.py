@@ -54,6 +54,7 @@ def w():
     db.set_setting('reserve_gb', 0)          # the test drives are tiny images; the 1 GB reserve has its own tests
     db.set_setting('read_slates', False)     # the slate reader (ON by default in the app) has its own tests; the other e2e clips are testsrc patterns, not boards
     db.set_setting('make_proxies', False)    # the player-proxy / dailies worker runs inside every Hub: the older tests offload fake media and must not queue encodes
+    db.set_setting('done_before_metadata', False)   # production marks a card 'safe' before its thumbnails and metadata are built (speed-4); the older e2e tests read metadata the moment the job is 'done', so they keep the older order. tests/test_b2_job_engine.py covers the new one.
     from dit import repl
     repl.prepare_for_role("primary", 1)          # the whole suite runs WITH the change-log triggers on the primary's write path
     w.hub = chain.Hub(volumes_dir=w.imgs.vols)

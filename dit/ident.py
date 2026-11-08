@@ -187,7 +187,17 @@ def norm(s):
 
 
 def letter_of(label):
-    m = re.search(r"([A-Z])\s*$", (label or "").strip())
+    s = (label or "").strip()
+    m = re.match(r"^([A-Za-z])[\s_-]+cam(?:era)?$", s, re.I)                    # 'A CAM', 'A-Cam', 'B Cam'
+    if m:
+        return m.group(1).upper()
+    m = re.match(r"^cam(?:era)?[\s_-]*([A-Za-z])$", s, re.I)                    # 'Cam A', 'Camera B', 'CAM-C', 'CamA'
+    if m:
+        return m.group(1).upper()
+    m = re.search(r"(?:^|[\s_-])([A-Z])$", s)                                   # a lone capital at the end: 'Alexa Mini B', 'A'
+    if m:
+        return m.group(1)
+    m = re.search(r"[a-z]([A-Z])$", s)                                          # 'AlexaB'
     return m.group(1) if m else None
 
 
