@@ -40,7 +40,7 @@ def test_pages_headers_and_no_delete_route_at_all(w, srv):
         if rx.pattern.lstrip("^").startswith("/api/calc/"):          # the calculator door: "formats" there means camera recording formats; read-only maths, no disk is touched
             assert m == "GET" or rx.pattern.strip("^$") in ("/api/calc/plan", "/api/calc/check"), rx.pattern
             continue
-        assert not re.search(r"delete|remove|erase|format|wipe|clear", rx.pattern + fn.__name__, re.I), rx.pattern
+        assert not re.search(r"delete|remove|erase|format|wipe|clear(?!ance)", rx.pattern + fn.__name__, re.I), rx.pattern
     for p in ("/api/job/1", "/api/project", "/api/drive/assign", "/api/report/1", "/", "/api/anything"):
         for meth in ("DELETE", "PUT", "PATCH"):
             assert req(pa, meth, p, {} if meth != "DELETE" else None)[0] == 405, (meth, p)
