@@ -333,7 +333,7 @@ def test_export_in_out_range_starts_timecode_at_the_in_point(sa):
 def test_export_destinations_are_refused(sa, monkeypatch):
     p = mp4(sa.tmp, "x/X1.mp4", dur=1.0)
     sid = sa.post("/api/standalone/open", {"paths": [p]})[1]["added"][0]["id"]
-    for bad, word in ((str(sa.tmp / "media" / "x"), "own folder"), (str(sa.tmp / "media" / "x" / "sub"), "own folder"), ("/Volumes/STUDIO-SYS-02/exports", "STUDIO-SYS-02"), ("/System/Library", "system"),
+    for bad, word in ((str(sa.tmp / "media" / "x"), "own folder"), (str(sa.tmp / "media" / "x" / "sub"), "own folder"), ("/Volumes/STUDIO-SYS-02/exports", "protected"), ("/System/Library", "system"),
                       (str(sa.tmp / "missing" / "deeper"), "parent")):
         st, d, _ = sa.post("/api/standalone/%s/export" % sid, {"preset": "edit", "out_dir": bad})
         assert st == 400 and word in d["error"], (bad, d)
