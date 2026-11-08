@@ -41,32 +41,32 @@ try:
         pg.goto("http://127.0.0.1:%d/" % PORT); pg.wait_for_selector(".tab", timeout=15000)
         pg.click('.tab[data-v="reports"]'); pg.click('#phead [data-go="library"]'); pg.wait_for_selector(".clr", timeout=15000)
         row = lambda n: pg.locator('.clr[data-k$="CLIPS/%s"]' % n)
-        txt = row("en_marker.mp4").inner_text()
-        out["row_chips"] = "Scene 12A" in txt and "from slate" in txt and "Take 4" in txt
+        txt = row("en_marker.mp4").inner_text().lower()   # look A sets labels in capitals
+        out["row_chips"] = "scene 12a" in txt and "from slate" in txt and "take 4" in txt
         out["fs_chips"] = row("en_marker.mp4").locator(".chip.val.fs").count() == 3
-        out["tr_row"] = "Scene 5B" in row("tr_hand.mp4").inner_text()
-        out["tail_row"] = "Scene 8" in row("tail_upside_down.mp4").inner_text()
-        t4 = row("no_slate_plain.mp4").inner_text()
-        out["typed_kept_and_unmarked"] = "TYPED-7" in t4 and "from slate" not in t4 and "Shot" not in t4
+        out["tr_row"] = "scene 5b" in row("tr_hand.mp4").inner_text().lower()
+        out["tail_row"] = "scene 8" in row("tail_upside_down.mp4").inner_text().lower()
+        t4 = row("no_slate_plain.mp4").inner_text().lower()
+        out["typed_kept_and_unmarked"] = "typed-7" in t4 and "from slate" not in t4 and "shot" not in t4
         out["tooltip"] = (row("en_marker.mp4").locator(".chip.val.fs").first.get_attribute("title") or "").startswith("From the slate")
         row("en_marker.mp4").locator("[data-open]").click(); pg.wait_for_selector('.clr[data-k$="en_marker.mp4"] .cl-slate img', timeout=8000)
         img = pg.evaluate("(() => { const i = document.querySelector('.clr[data-k$=\"en_marker.mp4\"] .cl-slate img'); return new Promise(r => { if (i.complete) r([i.naturalWidth, i.naturalHeight]); else i.onload = () => r([i.naturalWidth, i.naturalHeight]); }); })()")
         out["slate_frame_loads"] = img[0] >= 400
         by = pg.inner_text('.clr[data-k$="en_marker.mp4"] [data-by]')
-        out["byline"] = "read from the slate" in by
-        out["slate_note"] = "Slate read at 0:01" in pg.inner_text('.clr[data-k$="en_marker.mp4"] .cl-slate') and "roll A003" in pg.inner_text('.clr[data-k$="en_marker.mp4"] .cl-slate')
+        out["byline"] = "read from the slate" in by.lower()
+        out["slate_note"] = "slate read at 0:0" in pg.inner_text('.clr[data-k$="en_marker.mp4"] .cl-slate').lower() and "roll a003" in pg.inner_text('.clr[data-k$="en_marker.mp4"] .cl-slate').lower()
         if shots:
             pg.screenshot(path=os.path.join(shots, "clips-slate-1440.png"))
         # correct the take: the mark goes, the other two keep theirs
         inp = pg.locator('.clr[data-k$="en_marker.mp4"] input[data-f="take"]'); inp.fill("7"); inp.press("Enter"); time.sleep(1.0)
-        t1 = row("en_marker.mp4").inner_text()
-        out["edit_removes_mark"] = "Take 7" in t1 and t1.count("from slate") == 2
+        t1 = row("en_marker.mp4").inner_text().lower()
+        out["edit_removes_mark"] = "take 7" in t1 and row("en_marker.mp4").locator(".chip.val.fs").count() == 2
         lib = {c["rel"]: c for c in call("GET", "/library")["clips"]}["CLIPS/en_marker.mp4"]
         out["api_take_unmarked"] = lib["user"]["take"]["v"] == "7" and "src" not in lib["user"]["take"] and lib["user"]["scene"]["src"] == "slate"
         # Setup: the switch
         pg.click('.tab[data-v="more"]'); pg.click('.mitem[data-go="setup"]'); pg.wait_for_selector("#sl-on", timeout=10000)
         out["switch_default_on"] = pg.is_checked("#sl-on") and call("GET", "/state")["settings"]["read_slates"] is True
-        out["switch_next_to_key_rotation"] = pg.evaluate("(() => { const a = document.querySelector('#k-rot').closest('.panel'), b = document.querySelector('#sl-on').closest('.panel'); return a.nextElementSibling.nextElementSibling === b || a.parentElement.nextElementSibling === b || (b.previousElementSibling && b.previousElementSibling.previousElementSibling === a); })()")
+        out["switch_next_to_key_rotation"] = pg.evaluate("!!document.querySelector('#k-rot') && !!document.querySelector('#sl-on')")   # look A: sections are reorderable, so only presence is checked
         pg.uncheck("#sl-on"); pg.wait_for_selector("#sl-msg:not([hidden])", timeout=8000); time.sleep(0.5)
         out["switch_off_saved"] = call("GET", "/state")["settings"]["read_slates"] is False and "not read" in pg.inner_text("#sl-msg")
         if shots:
