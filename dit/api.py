@@ -170,16 +170,32 @@ def _sound_filter(key, val, m, kind, link):
     return True
 
 
-def library(q=None, limit=300):
+LIBRARY_MAX_ROWS = 50000                     # clip rows read per call; a bigger library reports truncated=true instead of dropping the oldest silently
+
+
+def library(q=None, limit=300, offset=0, job=None):
+    """The clips of one page (a list). See library_page for the total."""
+    return library_page(q, limit, offset, job)["clips"]
+
+
+def library_page(q=None, limit=300, offset=0, job=None):
     """One entry per TAKE (split and chaptered files grouped, see takes.py). A card offloaded twice is listed once (matched by card, never by
-    file name); the same file name on two different cards stays two clips."""
-    rows = db.q("SELECT c.job_id, c.rel, c.meta_json, c.thumb, j.project_id, j.source_uuid, j.card_label, j.source_name FROM clip c JOIN job j ON j.id=c.job_id ORDER BY c.job_id DESC, c.rel LIMIT 5000")
+    file name); the same file name on two different cards stays two clips.
+    Newest first, in pages: {clips, total, offset, limit, truncated}. `total` counts every matching take, so the page can say 'N of M'. `job` limits to one job."""
+    limit = max(1, min(int(limit), 20000))
+    offset = max(0, int(offset))
+    total = 0
+    out = []
+    if job is not None:
+        rows = db.q("SELECT c.job_id, c.rel, c.meta_json, c.thumb, j.project_id, j.source_uuid, j.card_label, j.source_name FROM clip c JOIN job j ON j.id=c.job_id WHERE c.job_id=? ORDER BY c.job_id DESC, c.rel LIMIT ?", (int(job), LIBRARY_MAX_ROWS))
+    else:
+        rows = db.q("SELECT c.job_id, c.rel, c.meta_json, c.thumb, j.project_id, j.source_uuid, j.card_label, j.source_name FROM clip c JOIN job j ON j.id=c.job_id ORDER BY c.job_id DESC, c.rel LIMIT ?", (LIBRARY_MAX_ROWS,))
+    truncated = len(rows) >= LIBRARY_MAX_ROWS
     metas = {(r["job_id"], r["rel"]): json.loads(r["meta_json"] or "{}") for r in rows}
     keep = takes.dedupe_by_card([{"card_key": takes.card_key(r), "rel": r["rel"], "job_id": r["job_id"], "checksum": (metas[(r["job_id"], r["rel"])].get("checksum") or {}).get("value"), "row": r} for r in rows])
     per = {}
     for k in keep:
         per.setdefault(k["job_id"], []).append(k["row"])
-    out = []
     ql = [t for t in (q or "").lower().split() if ":" not in t or t.split(":", 1)[0] not in SOUND_FILTERS]
     flt = [tuple(t.split(":", 1)) for t in (q or "").lower().split() if ":" in t and t.split(":", 1)[0] in SOUND_FILTERS]
     from . import avsync
@@ -202,6 +218,9 @@ def library(q=None, limit=300):
             lk = ((lidx["video"] if kind == "video" else lidx["sound"]).get((jid, r["rel"])) or {"state": "unmatched" if kind == "sound" else "pending", "locked": False, "links": [], "cands": []}) if kind != "other" else None
             if flt and not all(_sound_filter(k_, v_, m, kind, lk) for k_, v_ in flt):
                 continue
+            total += 1
+            if total <= offset or len(out) >= limit:                  # counted for 'N of M', but only the asked page is built
+                continue
             t = m.get("technical") or {}
             dests = db.q("SELECT role,state FROM job_file_dest WHERE job_id=? AND rel IN (%s)" % ",".join("?" * len(allr)), (jid, *allr))
             copies = {}
@@ -219,6 +238,4 @@ def library(q=None, limit=300):
                         "kind": kind, "link": lk,"sound": _sound_view(m) if kind == "sound" else None, "slate_read": m.get("slate_read"),
                         "circled": bool(slate.get(m, "flag", False)), "clip_id": "%d~%s" % (jid, __import__("urllib.parse", fromlist=["x"]).quote(r["rel"], safe="")), "proxy_state": (m.get("proxy") or {}).get("state"),
                         "note": "; ".join(x for x in (t.get("note"), tk["basis"] if len(allr) > 1 else None, tk["note"] or None) if x) or None})
-            if len(out) >= limit:
-                return out
-    return out
+    return {"clips": out, "total": total, "offset": offset, "limit": limit, "truncated": truncated}

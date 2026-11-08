@@ -68,7 +68,7 @@
     const ready = j.verdict || j.phase === 'thumbs' || j.phase === 'reports', k = j.job_id + '|' + (j.verdict ? 'f' : j.phase), cur = FR.get(j.job_id);
     if (ready && (!cur || cur.k !== k) && !(cur && cur.busy)) {
       FR.set(j.job_id, { k, busy: true, list: cur ? cur.list : [] });
-      api('/library?q=').then((r) => { FR.set(j.job_id, { k, busy: false, list: r.clips.filter((c) => c.job_id === j.job_id && c.kind !== 'sound' && c.thumb).slice(-5) }); sig = ''; schedule(); }).catch(() => FR.set(j.job_id, { k, busy: false, list: [] }));
+      api('/library?q=&limit=20000&job=' + j.job_id).then((r) => { FR.set(j.job_id, { k, busy: false, list: r.clips.filter((c) => c.job_id === j.job_id && c.kind !== 'sound' && c.thumb).slice(-5) }); sig = ''; schedule(); }).catch(() => FR.set(j.job_id, { k, busy: false, list: [] }));
     }
     const l = cur && cur.list || [];
     return l.length ? `<div class="frames" aria-label="Latest frames from this card">${l.map((c) => `<figure><img alt="" loading="lazy" src="/api/thumb/${c.job_id}/${encodeURIComponent(c.rel)}"><figcaption>${esc((c.name || c.rel).split('/').pop())}</figcaption></figure>`).join('')}</div>` : '';

@@ -520,6 +520,16 @@ def kick(reason="event"):
         _arm(DEBOUNCE_S, reason)
 
 
+def _on_power(why):
+    """The charger was connected. A run that gave up because of the battery starts again (after the usual short debounce)."""
+    if _state.get("battery_blocked"):
+        _state["battery_blocked"] = False
+        kick("charger")
+
+
+power.LISTENERS.append(_on_power)
+
+
 def _arm(delay, reason):
     if _state["timer"] is not None:
         _state["timer"].cancel()
@@ -534,6 +544,7 @@ def _fire(reason):
         _state["timer"] = None
         ok, why, transient = can_run()
         _state["last"], _state["reason"] = time.time(), reason
+        _state["battery_blocked"] = (not ok) and str(why).startswith("Waiting: battery")
         if not ok:
             log.info("slate agent: not started (%s): %s", reason, why)
             if transient and _state["retry"] < len(RETRY_S):

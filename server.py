@@ -308,7 +308,13 @@ def _job(jid, q, body, h):
             "events": db.q("SELECT ts,kind,text FROM event WHERE job_id=? ORDER BY id", (int(jid),))}
 
 @route("GET", "/api/library")
-def _library(q, body, h): return {"clips": api.library(q.get("q"))}
+def _library(q, body, h):
+    try:
+        limit, offset = int(q.get("limit") or 300), int(q.get("offset") or 0)
+        job = int(q["job"]) if q.get("job") not in (None, "") else None
+    except ValueError:
+        return 400, {"error": "limit, offset and job are whole numbers"}
+    return api.library_page(q.get("q"), limit, offset, job)
 
 @route("GET", "/api/thumb/(\\d+)/(.+)")
 def _thumb(jid, rel, q, body, h):

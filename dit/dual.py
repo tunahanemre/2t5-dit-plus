@@ -22,6 +22,17 @@ BATCH = 400
 CHUNK = 1024 * 1024
 SYNC_EVERY = float(os.environ.get("DIT_SYNC_EVERY", "30"))
 POLL_EVERY = float(os.environ.get("DIT_POLL_EVERY", "8"))
+IDLE_AFTER = 5                                # this many quiet ticks in a row ...
+IDLE_POLL_EVERY = float(os.environ.get("DIT_IDLE_POLL_EVERY", "30"))   # ... on battery: look every 30 s instead of 8
+
+
+def _on_battery():
+    try:
+        from . import power
+        r = power.read()
+        return bool(r["has_battery"] and not r["ac"] and not r["charging"])
+    except Exception:
+        return False
 
 # table -> primary key columns
 SHARED = {"project": ["id"], "shoot_day": ["id"], "camera": ["id"], "camera_lens": ["camera_id", "gear_uid"], "card": ["id"],
@@ -897,12 +908,18 @@ class NodeSync(threading.Thread):
 
     def run(self):
         backoff = POLL_EVERY
+        idle = 0
         while not self.stop.is_set():
+            before = (self.st.get("applied_rows"), self.st.get("files_pending"))
             try:
                 ok = self.tick_all()
                 try: group.auto_rotate_due()
                 except Exception: log.exception("scheduled group rotate")
+                quiet = ok and (self.st.get("applied_rows"), self.st.get("files_pending")) == before and not self.st.get("files_pending")
+                idle = idle + 1 if quiet else 0
                 backoff = POLL_EVERY if ok else min(60.0, backoff * 1.5)
+                if idle >= IDLE_AFTER and _on_battery():          # nothing new for a while and no charger: look less often (a kick still wakes it at once)
+                    backoff = max(backoff, IDLE_POLL_EVERY)
             except Exception as e:
                 log.exception("nodesync tick")
                 self._set(state="not_syncing", reason="internal error: %s: %s" % (type(e).__name__, e))

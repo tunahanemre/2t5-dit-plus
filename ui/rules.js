@@ -8,7 +8,7 @@
 
   async function wizard() {
     const cur = (S.st.settings || {}).dest_template || '';
-    const lib = await api('/library?q=');
+    const lib = await api('/library?q=&limit=20000');
     const cards = [...new Map(lib.clips.map((c) => [c.job_id, c.card || ('job ' + c.job_id)])).entries()].sort((a, b) => b[0] - a[0]);
     const own = cur && !EXAMPLES.some(([x]) => x === cur);
     const dlg = KIT.dialog({ title: 'Destination folders', wide: true, html: `<div id="wmsg" class="note" hidden role="status"></div>

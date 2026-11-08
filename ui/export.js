@@ -12,7 +12,7 @@
 
   async function open(ctx) {
     ctx = ctx || {};
-    const [o, lib, pr] = await Promise.all([api('/export/options'), api('/library?q='), api('/projects')]);
+    const [o, lib, pr] = await Promise.all([api('/export/options'), api('/library?q=&limit=20000'), api('/projects')]);
     const clips = lib.clips, chosen = ctx.clips || [], cur = S.st && S.st.project;
     const det = cur ? await api('/project/' + cur.id).catch(() => null) : null;
     const cards = [...new Map(clips.map((c) => [c.job_id, c.card || ('job ' + c.job_id)])).entries()];
@@ -140,7 +140,7 @@
     h.innerHTML = made.map((m) => `<div class="mkrow"><span class="okline" aria-hidden="true">&#10003;</span><div class="grow"><b>${esc(m.name)}</b><div class="mono muted">${esc(m.folder)}</div>${(m.warnings || []).map((w) => `<div class="small">${esc(w)}</div>`).join('')}</div><button class="btn" data-copy="${esc(m.folder + '/' + m.name)}">Copy path</button>${S.ro ? '' : `<button class="btn" data-fopen="${esc(m.folder + '/' + m.name)}">Open</button><button class="btn" data-fopen="${esc(m.folder + '/' + m.name)}" data-reveal="1">Reveal in Finder</button>`}</div>`).join('');
   }
   async function make() {
-    const [o, lib, pr] = await Promise.all([api('/export/options'), api('/library?q='), api('/projects')]);
+    const [o, lib, pr] = await Promise.all([api('/export/options'), api('/library?q=&limit=20000'), api('/projects')]);
     const clips = lib.clips, cur = S.st && S.st.project, det = cur ? await api('/project/' + cur.id).catch(() => null) : null;
     const cards = [...new Map(clips.map((c) => [c.job_id, c.card || ('job ' + c.job_id)])).entries()].sort((a, b) => b[0] - a[0]), days = det ? det.days : [];
     const M = { scope: days.length ? 'day' : cards.length ? 'card' : 'project', look: 'clips3', fmt: 'html' };
