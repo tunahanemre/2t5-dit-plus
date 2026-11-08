@@ -333,7 +333,7 @@ class Hub:
         with self.lock:
             out = [choice.pending_item(v) for v in self.vols.values() if v.get("kind") == "needs_choice"]
             for v in self.vols.values():
-                if v.get("kind") == "card" and v.get("awaiting_copy") and v.get("drive_key"):
+                if v.get("kind") == "card" and self.card_awaiting(v) and v.get("drive_key"):
                     it = choice.pending_item(v)
                     cam = db.one("SELECT cam.label FROM card c JOIN camera cam ON cam.id=c.camera_id WHERE c.volume_uuid=? ORDER BY c.id DESC LIMIT 1", (v.get("volume_uuid"),)) if v.get("volume_uuid") else None
                     it.update(kind="start", suggestion="card", why="A remembered camera card. Nothing is copied until you click.", camera=cam["label"] if cam else None)
@@ -424,6 +424,8 @@ class Hub:
             raise KeyError("no remembered card with key %s is plugged in" % key)
         v = vs[0]
         audit.log("card_copy_clicked", name=v["name"], key=key)
+        if not self.card_awaiting(v) and self.find_job_for(v):
+            return {"ok": True, "already": True}            # already copying: a second click must not start a second job
         threading.Thread(target=self._safe, args=(self._on_card, v, True), daemon=True).start()
         return {"ok": True}
 
@@ -516,6 +518,19 @@ class Hub:
         except OSError:
             return []
 
+    def card_awaiting(self, v):
+        """True while a remembered card truly waits for its Copy click. A card whose copy has already started (or finished) after it was held is no longer waiting,
+        so a restart never leaves a stale 'Nothing has been copied yet' prompt over a verified card (review ux-shoot-day-01)."""
+        if not v.get("awaiting_copy"):
+            return False
+        u = v.get("volume_uuid")
+        if u:
+            m = db.one("SELECT MAX(id) m FROM job WHERE source_uuid=?", (u,))["m"] or 0
+            if m > (v.get("awaiting_after_job") or 0):
+                v.pop("awaiting_copy", None)
+                return False
+        return True
+
     def find_job_for(self, v):
         for j in db.q("SELECT * FROM job WHERE state IN ('running','paused','waiting','blocked','one_copy','attention','mhl_error','queued') ORDER BY id DESC"):      # 'running' too: a job whose card was just pulled is still "running" for a moment, and the card coming back must not start a second job for it
             if j["source_uuid"] and v.get("volume_uuid"):
@@ -546,8 +561,11 @@ class Hub:
             if not ok:
                 notify.alert("ro_failed", "Could not make %s read-only (%s). The copy still opens it read-only; macOS may add hidden index files to the card." % (v["name"], note),
                              card_key=v["name"], level="info", dedupe="rofail:%s" % v["name"], telegram=False)
+        if not start and v["mount"] in self.boot_mounts and self.find_job_for(v):
+            start = True                                    # still mounted from before a restart and its copy is already open: the Copy click was given; never hold it again (review ux-shoot-day-01)
         if not start:
             v["awaiting_copy"] = True
+            v["awaiting_after_job"] = (db.one("SELECT MAX(id) m FROM job WHERE source_uuid=?", (v["volume_uuid"],))["m"] or 0) if v.get("volume_uuid") else 0
             self.vols[v["mount"]] = v
             audit.log("card_waiting", name=v["name"], mount=v["mount"], note="remembered card, card_start is ask: nothing copied until 'Copy this card'")
             notify.alert("card_waiting", "%s is a remembered card. Nothing is copied until you press Copy this card (Setup lets you switch to starting by itself)." % v["name"],
@@ -1135,6 +1153,7 @@ class Hub:
                (cam["id"], operator, card["id"], label, "resolved by you: %s" % cam["label"], roll, job_id))
         audit.log("resolve", job=job_id, camera=cam["label"], operator=operator, card=label)
         notify.resolve("unres:%s" % job_id)
+        db.run("UPDATE alert SET level='ok', text=substr(text,1,instr(text,' Identity needs you')-1) WHERE job_id=? AND kind='safe' AND active=1 AND instr(text,' Identity needs you')>0", (job_id,))    # the banner no longer says the identity is open (review ux-shoot-day-07)
         self.sync_layout(job_id)
         j = db.one("SELECT * FROM job WHERE id=?", (job_id,))
         if j["state"] in ("done", "one_copy", "attention", "mhl_error"):

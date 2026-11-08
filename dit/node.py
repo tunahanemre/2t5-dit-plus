@@ -71,13 +71,32 @@ def hwid():
         return "unknown"
 
 
+_GENERIC = {"", "mac", "macbook", "localhost", "macbook-pro", "macbook-air", "imac", "mac-mini", "macmini", "mac-studio"}
+
+
+def default_name(host=None, model=None):
+    """A name a person can tell apart on the link bar ('Synced with MacBook Pro'). The host name is used when it is specific (studio-mac); a generic one
+    ('Mac', 'localhost', 'MacBook-Pro') is replaced by the model family when the Mac says it (review sync-9)."""
+    h = (host if host is not None else socket.gethostname()).split(".")[0]
+    if h.strip().lower() not in _GENERIC:
+        return h
+    try:
+        m = model if model is not None else __import__("subprocess").run(["/usr/sbin/sysctl", "-n", "hw.model"], capture_output=True, text=True, timeout=3).stdout.strip()
+    except Exception:
+        m = ""
+    for pre, nm in (("MacBookPro", "MacBook Pro"), ("MacBookAir", "MacBook Air"), ("MacBook", "MacBook"), ("Macmini", "Mac mini"), ("MacStudio", "Mac Studio"), ("iMac", "iMac"), ("MacPro", "Mac Pro")):
+        if m.startswith(pre):
+            return nm
+    return h or "This Mac"
+
+
 def seed(slot_no, name=None, peer=None, recovering=True):
     """First-time identity. Only when there is no file; the file wins afterwards."""
     with _lock:
         if _read():
             reset_cache()
             return get()
-        d = {"slot": int(slot_no), "uuid": uuid.uuid4().hex, "name": name or socket.gethostname().split(".")[0], "hwid": hwid(),
+        d = {"slot": int(slot_no), "uuid": uuid.uuid4().hex, "name": name or default_name(), "hwid": hwid(),
              "peer": peer or config.PEER, "recovering": bool(recovering), "recovery": "none", "created": time.strftime("%Y-%m-%dT%H:%M:%S")}
         _write(d)
         reset_cache()

@@ -253,13 +253,19 @@ class Handler(BaseHTTPRequestHandler):
         self.close_connection = True
         try:
             self.wfile.write(b"retry: 1000\n\n")
+            last_key, last_w = None, 0.0
             while end is None or time.monotonic() < end:
                 t0 = time.monotonic()
                 snap = live.shared_snapshot(HUB, 0.5 / hz) if HUB is not None else {"t": time.time(), "jobs": [], "finished": [], "queue": [], "peer": live.peer_view()}
                 snap = {**snap, "dailies": dailies.live_view(), "drives_pending": len(HUB.pending_drives()) if HUB is not None else 0}          # running proxy / dailies jobs, same channel as the offload progress
-                self.wfile.write(b"data: " + json.dumps(snap, default=str).encode() + b"\n\n")
-                self.wfile.flush()
-                time.sleep(max(0.0, 1.0 / hz - (time.monotonic() - t0)))
+                idle = not snap.get("jobs") and not snap.get("dailies")
+                key = json.dumps({**snap, "t": 0}, default=str, sort_keys=True)
+                # nothing running and nothing changed: one frame every 2 s keeps the page "live"; the 5 Hz stream is for a running copy (review speed-7)
+                if not (idle and key == last_key and t0 - last_w < 2.0):
+                    self.wfile.write(b"data: " + json.dumps(snap, default=str).encode() + b"\n\n")
+                    self.wfile.flush()
+                    last_key, last_w = key, t0
+                time.sleep(max(0.0, (1.0 if idle else 1.0 / hz) - (time.monotonic() - t0)))
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
 
@@ -289,7 +295,16 @@ def _health(q, body, h):
     return {"ok": True, "version": VERSION, "role": role.role(), "live": bool(getattr(HUB, "live", True)), "epoch": role.get().get("epoch"), "now": db.now(), "watcher": HUB.watcher.is_alive(), "ascmhl": __import__("dit.mhl", fromlist=["x"]).available(), "volumes": len(HUB.vols), "running": list(HUB.running)}
 
 @route("GET", "/api/state")
-def _state(q, body, h): return {**api.state(HUB), "read_only": bool((h.read_only and not db.get_setting("remote_actions", False)) or not _live()), "role": role.role(), "dual": node.configured()}
+def _state(q, body, h):
+    st = {**api.state(HUB), "read_only": bool((h.read_only and not db.get_setting("remote_actions", False)) or not _live()), "role": role.role(), "dual": node.configured()}
+    # An unchanged screen answers 304 with no body (review speed-7: ~48 KB/s per idle window). The tag ignores the clock and the 'N s ago' link text, which change every second.
+    lk = st.get("link") or {}
+    key = {**st, "now": 0, "link": {k: v for k, v in lk.items() if k not in ("text", "synced_at", "checked_at", "last_ok", "at")}}
+    body_bytes = json.dumps(st, default=str).encode()
+    tag = '"%s"' % hashlib.md5(json.dumps(key, default=str, sort_keys=True).encode()).hexdigest()[:16]
+    if h.headers.get("If-None-Match") == tag:
+        return 304, b"", "application/json", [("ETag", tag)]
+    return 200, body_bytes, "application/json", [("ETag", tag)]
 
 @route("GET", "/api/projects")
 def _projects(q, body, h):
@@ -423,8 +438,15 @@ def _power_set(q, body, h):
 @route("GET", "/api/reports")
 def _reports(q, body, h):
     if node.configured():
-        return {"reports": db.q("SELECT id,level,ref,rev,fmt,sha256,created,project_id,rslot FROM report WHERE %s ORDER BY created DESC, id DESC LIMIT 300" % dual.LIVE)}
-    return {"reports": db.q("SELECT id,level,ref,rev,fmt,sha256,created,project_id FROM report ORDER BY id DESC LIMIT 300")}
+        rows = db.q("SELECT id,level,ref,rev,fmt,sha256,created,project_id,rslot FROM report WHERE %s ORDER BY created DESC, id DESC LIMIT 300" % dual.LIVE)
+    else:
+        rows = db.q("SELECT id,level,ref,rev,fmt,sha256,created,project_id FROM report ORDER BY id DESC LIMIT 300")
+    names = {}
+    for r in rows:                                   # a readable name per report (cached per level+ref), the raw level and ref stay for the buttons
+        k = (r["level"], r["ref"])
+        if k not in names: names[k] = api.report_title(*k)
+        r["title"] = names[k]
+    return {"reports": rows}
 
 @route("GET", "/api/report/(\\d+)")
 def _report(rid, q, body, h):
@@ -497,6 +519,14 @@ def _card(q, body, h):
 
 @route("POST", "/api/drive/prepare")
 def _dp(q, body, h): HUB.prepare_drive(body["mount"]); return {"ok": True}
+
+@route("POST", "/api/volume/eject")
+def _veject(q, body, h):
+    """The Eject button on a verified card or an idle backup drive (door.eject_volume has the safety checks)."""
+    _human_only(h)
+    try: return door.eject_volume(HUB, body["mount"])
+    except door.Denied as e: return e.code, {"error": str(e)}
+    except (ValueError, KeyError) as e: return 400, {"error": str(e.args[0]) if e.args else str(e)}
 
 @route("POST", "/api/drive/assign")
 def _da(q, body, h): projects.assign_drive(int(body["drive_id"]), int(body["project_id"]), body["role"], bool(body.get("force"))); HUB.reconcile_jobs(); return {"ok": True}
