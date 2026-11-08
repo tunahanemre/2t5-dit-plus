@@ -260,3 +260,32 @@ def test_static_no_insert_path_can_bypass_the_allocator_or_replace_rows():
     src = re.sub(r'""".*?"""', "", open(os.path.join(root, "dual.py")).read(), flags=re.S)
     src = "\n".join(l.split("  #")[0] for l in src.splitlines() if not l.strip().startswith("#"))
     assert "INSERT OR REPLACE" not in src          # the applier is upsert on the primary key only
+
+
+# ---- track names and multicam rows (sync-sound pass): replicated like av_sync, same-name project merge repoints them, a re-sent row is a no-op ----
+def test_track_name_and_mc_rows_replicate_merge_with_the_project_and_a_resend_is_a_noop(macs):
+    from dit import names, avsync, multicam
+    macs.a.use()
+    pa = proj("2026-11-NAMES")
+    names.set_name(pa, "angle", names.cam_ref("A cam"), 0, "Wide", who="owner", via="page")
+    avsync.put("mc", (1, "A.mov"), "grouped", {"gid": "m1", "members": [], "gen": 1}, [], "", "")
+    items = serve_all()
+    assert {i["tbl"] for i in items} >= {"track_name", "av_sync"}
+    macs.b.use()
+    pb = proj("2026-11-NAMES")                                         # the same project, created on this Mac too
+    names.set_name(pb, "angle", names.cam_ref("B cam"), 0, "Close", who="owner", via="page")
+    dual.apply_items(items, 0, dual.now_utc())
+    snap = (db.q("SELECT * FROM track_name ORDER BY id"), db.q("SELECT * FROM av_sync ORDER BY id"))
+    dual.apply_items(items, 0, dual.now_utc())                         # delivered twice: nothing changes, nothing aborts (the append-only guard stands aside for the applier)
+    assert (db.q("SELECT * FROM track_name ORDER BY id"), db.q("SELECT * FROM av_sync ORDER BY id")) == snap
+    assert len(snap[0]) == 2 and len(snap[1]) == 1
+    canon = dual.canonical_project(pb) if hasattr(dual, "canonical_project") else None
+    alias = db.one("SELECT canon_id FROM alias WHERE tbl='project'")
+    assert alias is not None
+    both = {r["name"] for r in db.q("SELECT name FROM track_name WHERE project_id=?", (alias["canon_id"],))}
+    assert both == {"Wide", "Close"}                                    # both Macs' names live on the one canonical project
+    assert multicam.effective()[(1, "A.mov")]["data"]["gid"] == "m1"
+    with pytest.raises(sqlite3.DatabaseError):
+        db.conn().execute("UPDATE track_name SET name='x'")           # still append-only for everyone else
+    # an old Mac without the new kinds: its effective results ignore them
+    assert (1, "A.mov") not in avsync.effective_all()
