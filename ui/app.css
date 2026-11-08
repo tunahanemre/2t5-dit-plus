@@ -32,11 +32,11 @@ button,input,select,textarea{font:inherit;color:inherit}button{cursor:pointer}
 /* ---------- header: brand, project and day, one status, theme ---------- */
 .top{display:flex;align-items:center;gap:var(--s3);padding:0 22px;height:60px;background:color-mix(in srgb,var(--bg) 70%,var(--surface));border-bottom:1px solid var(--line);min-width:0}
 .brand{font:800 15px var(--mono);letter-spacing:.14em;white-space:nowrap;color:var(--ink)}
-.brand::after{content:"";display:inline-block;width:9px;height:9px;margin-left:8px;border-radius:50%;background:var(--bad);box-shadow:0 0 10px var(--glow-bad);vertical-align:1px;animation:pl 1.6s ease-in-out infinite}
 .tag,.chip{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border:1px solid var(--line2);font:600 11px var(--mono);letter-spacing:.04em;color:var(--muted);background:var(--surface2);white-space:nowrap}
 button.chip:hover{background:var(--surface);border-color:var(--faint)}
 .chip.ok{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 55%,transparent)}.chip.warn{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 60%,transparent)}.chip.bad{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 60%,transparent)}
 #proj{max-width:42vw;overflow:hidden;text-overflow:ellipsis;display:inline-block;line-height:24px;height:30px;color:var(--ink)}
+@media (max-width:520px){.top #proj{max-width:none;flex:1 1 0;min-width:0;text-align:left}.top>.grow{display:none}#proj .pj-d{display:none}}
 .stat{display:inline-flex;align-items:center;gap:8px;height:var(--tap);padding:0 var(--s3);border:1px solid transparent;background:none;font:700 12px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--ink);white-space:nowrap}
 .stat:hover,.stat[aria-expanded=true]{background:var(--surface2);border-color:var(--line)}
 .sdot{width:11px;height:11px;border-radius:50%;background:var(--faint);flex:none}.stat.ok .sdot,.stat:not(.warn):not(.bad) .sdot{background:var(--ok);box-shadow:0 0 12px var(--glow-ok)}.stat.warn .sdot{background:var(--warn);box-shadow:0 0 12px var(--glow-warn)}.stat.bad .sdot{background:var(--bad);box-shadow:0 0 12px var(--glow-bad)}
@@ -94,7 +94,8 @@ input,select,textarea{height:var(--tap);padding:0 10px;border:1px solid var(--li
 input:focus,select:focus,textarea:focus{border-color:var(--accent);outline:0;box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 22%,transparent)}
 label.f,div.f{display:flex;flex-direction:column;gap:var(--s1);font-size:var(--t1);color:var(--muted)}
 .row{display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center;margin:var(--s2) 0}
-.chk{display:inline-flex;gap:6px;align-items:center;font-size:var(--t2)}input[type=checkbox],input[type=radio]{height:auto;width:auto;accent-color:var(--accent)}
+.chk{display:inline-flex;gap:6px;align-items:center;font-size:var(--t2)}input[type=checkbox],input[type=radio]{height:auto;width:auto;min-width:13px;flex:none;accent-color:var(--accent)}
+.chk,.swt{min-height:var(--tap)}
 .panel{background:var(--surface);border:1px solid var(--line);box-shadow:inset 0 1px 0 var(--hi);padding:var(--s4);margin:var(--s3) 0}
 .note{border:1px solid color-mix(in srgb,var(--warn) 55%,var(--line));background:color-mix(in srgb,var(--warn) 11%,var(--surface));padding:var(--s2) var(--s3);font-size:var(--t2)}
 .note.bad{border-color:color-mix(in srgb,var(--bad) 60%,var(--line));background:color-mix(in srgb,var(--bad) 13%,var(--surface))}.note.ok{border-color:color-mix(in srgb,var(--ok) 55%,var(--line));background:color-mix(in srgb,var(--ok) 10%,var(--surface))}
@@ -116,6 +117,10 @@ dl.kv{margin:6px 0 0;display:grid;grid-template-columns:minmax(90px,34%) 1fr;fon
 table{border-collapse:collapse;width:100%;background:var(--surface);border:1px solid var(--line);font-size:var(--t1)}th,td{padding:var(--s2) 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;overflow-wrap:anywhere}
 th{color:var(--muted);font:700 10.5px var(--mono);letter-spacing:.1em;text-transform:uppercase;background:var(--surface2)}
 td .btn{min-height:32px}
+main a:not([class]),.note a:not([class]){color:var(--accent);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
+main a:not([class]):visited{color:var(--accent)}main a:not([class]):hover{color:var(--ink)}
+input::placeholder,textarea::placeholder{color:var(--muted);opacity:1}
+th .u{text-transform:none}
 @media (max-width:640px){
   table.rt,table.rt tbody,table.rt tr,table.rt td{display:block}
   table.rt{background:none;border:0}table.rt tr.hd{display:none}
@@ -146,7 +151,7 @@ td .btn{min-height:32px}
 .fin1.ok{border-color:color-mix(in srgb,var(--ok) 60%,var(--line));background:linear-gradient(90deg,color-mix(in srgb,var(--ok) 10%,var(--surface)),var(--surface) 60%)}.fin1.bad{border-color:var(--bad);background:linear-gradient(90deg,color-mix(in srgb,var(--bad) 14%,var(--surface)),var(--surface) 60%)}
 .fin1 b{font:800 16px var(--sans)}.fin1 .v{font-weight:650}.fin1.ok .v{color:var(--ok)}.fin1.bad .v{color:var(--bad)}
 .fin1+.det{margin:-4px 0 var(--s2)}
-.pulse{display:inline-flex;align-items:center;gap:6px;font:700 11px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}.pulse i{width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 10px var(--glow-ok);animation:pl 1.6s ease-in-out infinite}@keyframes pl{50%{opacity:.25}}
+.pulse{display:inline-flex;align-items:center;gap:6px;font:700 11px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}.pulse i{width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 10px var(--glow-ok);animation:pl 1.6s ease-in-out 8}@keyframes pl{50%{opacity:.25}}
 .pulse.off i{background:var(--bad);animation:none}
 
 /* ---------- live job: a monitor with framing corners ---------- */
@@ -239,7 +244,7 @@ td .btn{min-height:32px}
 .pcard b{font-size:var(--t2)}.pcard .mono{color:var(--muted);overflow-wrap:anywhere}.pcard .ex{font-size:var(--t1);overflow-wrap:anywhere}
 .rules-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:var(--s3)}
 .rule{border:1px solid var(--line);background:var(--surface2);padding:var(--s3)}.rule h4{margin:0 0 4px;font-size:var(--t2)}.rule p{margin:4px 0;font-size:var(--t1);color:var(--muted)}
-.swt{display:flex;gap:var(--s3);align-items:flex-start}.swt input{width:18px;height:18px;margin-top:2px}
+.swt{display:flex;gap:var(--s3);align-items:flex-start}.swt input{width:18px;height:18px;min-width:18px;margin-top:2px}
 .mklist{display:flex;flex-direction:column;gap:var(--s2);margin-top:var(--s3)}
 .mkrow{display:flex;gap:var(--s3);align-items:center;flex-wrap:wrap;background:var(--surface);border:1px solid color-mix(in srgb,var(--ok) 60%,var(--line));padding:var(--s3) var(--s4)}.mkrow .mono{overflow-wrap:anywhere}
 
@@ -290,6 +295,9 @@ td .btn{min-height:32px}
   .pgh h1{font-size:22px}
 }
 @media (max-width:520px){.stat .st-t{display:none}.stat{padding:0 var(--s2)}}
+/* 44 px touch targets on a phone and on any touch screen (the maintainer: one finger on a DIT cart) */
+@media (max-width:760px),(pointer:coarse){:root{--tap:44px}td .btn,.undo button,.linkbtn{min-height:44px}#proj{height:44px;line-height:42px}.stars button{min-height:44px}button.chip{min-height:44px}}
+@media (max-width:600px){.row>div.grow{flex:1 1 100%}}
 @media (pointer:coarse){.btn,select,input:not([type=checkbox]):not([type=radio]),.tab{min-height:44px}.stars button{min-width:36px;min-height:40px}.seg span{min-height:40px}.flagb{height:44px}.stars{height:44px}.ibtn,.stat{height:44px;width:auto;min-width:44px}.sel0 input{width:22px;height:22px}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
 

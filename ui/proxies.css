@@ -8,7 +8,8 @@
 .px-job{display:inline-flex;align-items:center;gap:4px}.px-jb{cursor:pointer;gap:8px}.px-jb .bar.mini{width:46px;height:6px;margin:0}.px-jb .bar.mini i{background:var(--accent)}
 .px-sa{min-height:28px;padding:0 8px;font-size:11px}
 @media (max-width:520px){.px-job .px-sa{display:none}.px-jb .bar.mini{display:none}}
-.powersaver .pulse i,.powersaver .brand::after{animation:none}
+html.powersaver *,html.powersaver *::before,html.powersaver *::after,html.tab-hidden *,html.tab-hidden *::before,html.tab-hidden *::after{animation-play-state:paused!important}
+html.powersaver .pulse i,html.powersaver .live i,html.powersaver .ph.cur::before,html.powersaver .skel,html.powersaver .boot-mark .mk{animation:none}
 
 /* queue panel and job cards */
 .qpanel .row .grow{flex:1}

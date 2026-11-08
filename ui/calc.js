@@ -52,7 +52,7 @@
       <div class="kvs"><span>Data rate, all cameras</span><b>${j.total_GB_min} GB/min · ${j.total_GB_hour} GB/h</b><span>Per shooting day</span><b>${j.total_GB_day} GB</b>
       ${j.days > 1 ? `<span>Whole shoot (${j.days} days)</span><b>${sz(j.total_GB_shoot)}</b>` : ''}<span>Space for ${j.copies} cop${j.copies === 1 ? 'y' : 'ies'}</span><b>${sz(j.space_needed_GB)}</b>
       ${j.offload_minutes_day != null ? `<span>Offload of one day at ${j.drive_mbs} MB/s</span><b>${hm(j.offload_minutes_day)}</b>` : ''}</div>
-      <table><tr><th>Camera</th><th>Mbps</th><th>GB/min</th><th>GB/h</th><th>GB/day</th><th>Per ${j.card_gb} GB card</th><th>Cards/day</th><th>Basis</th></tr>${rows}</table>
+      <table><tr><th>Camera</th><th><span class="u">Mbit/s</span></th><th><span class="u">GB/min</span></th><th><span class="u">GB/h</span></th><th><span class="u">GB/day</span></th><th>Per ${j.card_gb} GB card</th><th>Cards/day</th><th>Basis</th></tr>${rows}</table>
       ${j.unverified_rows ? `<p class="muted small">${j.unverified_rows} row${j.unverified_rows === 1 ? '' : 's'} marked <span class="est">est.</span> ${j.unverified_rows === 1 ? 'is' : 'are'} scaled from a nearby format, not the maker's own number.</p>` : ''}`;
   }
   async function viewCalc() {

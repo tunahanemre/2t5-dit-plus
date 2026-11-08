@@ -112,10 +112,21 @@
     t.textContent = down ? 'Reconnecting' : !lastAt ? 'Connecting' : s < 3 ? 'Updated just now' : 'Updated ' + s + ' s ago';
   }
   setInterval(tick, 1000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { sig = ''; schedule(); } });
+  /* a hidden tab closes the stream (the server stops building 5 snapshots a second for nobody) and animations pause; showing it again reconnects */
+  const hz = () => (document.documentElement.classList.contains('powersaver') ? 1 : 5);
+  let hzUsed = 5, wasOn = false;
+  document.addEventListener('visibilitychange', () => {
+    document.documentElement.classList.toggle('tab-hidden', document.hidden);
+    if (document.hidden) { if (es) { es.close(); es = null; } return; }
+    if (wasOn) connect();
+    sig = ''; schedule();
+  });
+  /* Power saver turning on or off changes the rate: reconnect once */
+  new MutationObserver(() => { if (es && !document.hidden && hz() !== hzUsed) connect(); }).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
   function connect() {
     if (es) es.close();
-    es = new EventSource('/api/live/stream?hz=5');
+    wasOn = true; if (document.hidden) { es = null; return; }
+    hzUsed = hz(); es = new EventSource('/api/live/stream?hz=' + hzUsed);
     es.onmessage = (e) => {
       try {
         const d = JSON.parse(e.data); if (d.dailies !== undefined && typeof DITQueue !== 'undefined') DITQueue.live(d.dailies); lastAt = Date.now(); down = false; frames++; tick();
