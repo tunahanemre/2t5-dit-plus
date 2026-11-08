@@ -70,7 +70,7 @@ def add(name, b64):
     if not os.path.isfile(p):
         with open(p + ".tmp", "wb") as f:
             f.write(raw)
-        os.replace(p + ".tmp", p)
+        os.rename(p + ".tmp", p)                           # the target does not exist (checked above): nothing is overwritten
     h["logos"] = cur + [p]
     db.set_setting("report_header", h)
     return listing()
