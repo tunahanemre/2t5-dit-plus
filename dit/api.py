@@ -1,7 +1,9 @@
 """Everything the page and agents see, as plain functions returning JSON-able data."""
 from __future__ import annotations
-import json, os, shutil, time
+import json, logging, os, shutil, time
 from . import choice, firstrun, config, db, guard, notify, audit, ident, gear as gearmod, projects, reports, chain, takes, repl, node, dual, slate, VERSION
+
+log = logging.getLogger("dit.api")
 
 
 def fmt_free():
@@ -14,6 +16,23 @@ def _job_progress(hub, jid):
     return r["progress"].snapshot() if r else None
 
 
+def _safety(j):
+    """Card safety on the tile (spec 7.1): the fixed clearance row, the decode chip and the gap chip. Cheap: stored numbers and one indexed query; never a card walk, never a gap computation."""
+    out = {"clearance": None, "decode_chip": None, "gap_chip": None, "decode": None}
+    try:
+        from . import clearance, clipmeta, gaps
+        out["clearance"] = clearance.tile(j["id"], j)
+        if j["state"] in ("done", "one_copy", "attention", "mhl_error"):
+            c = clipmeta.job_counts(j["id"])
+            out["decode_chip"] = (c or {}).get("chip") or "Decode: not checked"
+            out["decode"] = {k: (c or {}).get(k) for k in ("ok", "warn", "failed", "not_checked", "pending", "total", "summary")} if c else None
+            g = gaps.card_gaps(j["id"], warm_only=True)
+            out["gap_chip"] = "Gaps: checking" if g is None else ("Gaps: none" if g["count"] == 0 else "Gaps: %d" % g["count"])
+    except Exception:
+        log.exception("card safety payload")
+    return out
+
+
 def job_card(hub, j):
     cam = db.one("SELECT * FROM camera WHERE id=?", (j["camera_id"],)) if j.get("camera_id") else None
     gcam = db.one("SELECT code,uid,name FROM gear WHERE uid=?", (cam["gear_uid"],)) if cam and cam.get("gear_uid") else None
@@ -22,14 +41,14 @@ def job_card(hub, j):
     prog = _job_progress(hub, j["id"])
     alerts = db.q("SELECT id,kind,level,text FROM alert WHERE job_id=? AND active=1 ORDER BY id", (j["id"],))
     state = j["state"]
-    label = {"done": "Verified: safe to eject", "one_copy": "ONE COPY ONLY: not safe to eject or reformat", "running": (prog or {}).get("phase", "working"), "waiting": "Waiting for a backup drive",
-             "paused": "Paused", "blocked": "Blocked", "attention": "Needs attention: do not clear the card", "mhl_error": "MHL error: copies verified, ASC MHL needs a retry", "failed": "Failed", "queued": "Starting", "cancelled": "Cancelled (nothing was copied)"}.get(state, state)
+    label = {"done": "Verified: safe to eject", "one_copy": "ONE COPY ONLY: not safe to eject or format", "running": (prog or {}).get("phase", "working"), "waiting": "Waiting for a backup drive",
+             "paused": "Paused", "blocked": "Blocked", "attention": "Needs attention: do not format the card", "mhl_error": "MHL error: copies verified, ASC MHL needs a retry", "failed": "Failed", "queued": "Starting", "cancelled": "Cancelled (nothing was copied)"}.get(state, state)
     return {"job_id": j["id"], "state": state, "label": label, "reason": j.get("reason"), "camera": cam["label"] if cam else None, "camera_model": ((cam or {}).get("brand") or "") + " " + ((cam or {}).get("model") or ""),
             "camera_code": gcam and gcam.get("code"), "operator": j.get("operator"), "card_label": j.get("card_label"), "roll": j.get("roll"), "source_name": j["source_name"],
             "identity": j["identity"], "identity_reason": j.get("identity_reason"), "evidence": ((g.get("evidence") or {}).get("items") or [])[:12], "decision": g.get("decision"),
             "progress": prog, "files": j["total_files"], "bytes": j["total_bytes"], "copies": dests, "safe": state == "done", "unsafe": bool(j["unsafe"]),
             "source_verified": j["source_verified"], "alerts": alerts, "started": j.get("started"), "finished": j.get("finished"), "day_id": j["day_id"], "project_id": j["project_id"],
-            "can_resolve": j["identity"] == "unresolved", "detected": _detected(j["id"])}
+            "can_resolve": j["identity"] == "unresolved", "detected": _detected(j["id"]), **_safety(j)}
 
 
 def drive_card(hub, v=None, row=None):
@@ -99,6 +118,11 @@ def state(hub):
                  "drive_key": v.get("drive_key"), "awaiting_copy": bool(hub.card_awaiting(v)), "mount": m}
             if j:
                 seen_jobs.add(j["id"]); c.update(job_card(hub, j))
+                try:
+                    from . import clearance
+                    c["replug"] = clearance.replug(j["id"], v)       # the sentence a re-plugged card carries (A.7); the listing ran once at plug-in
+                except Exception:
+                    log.exception("replug sentence")
             if c["awaiting_copy"]:
                 c.update({"state": "waiting_copy", "label": "Remembered card: press Copy this card to start"})
             elif j:

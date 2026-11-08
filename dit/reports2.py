@@ -135,6 +135,11 @@ def summary(job_id, clips, roles, opts=None):
           ("Verified per copy", ", ".join("Copy %s %d/%d" % (r, n, len(clips)) for r, n in roll["per_copy"].items())),
           ("Actual GB per recorded minute", "%.3f" % act if act else ""), ("Predicted GB per recorded minute", "%.3f" % (sum(pred) / len(pred)) if pred else "no prediction (%s is not in the data-rate library, or the project has no expected format; the actual figure above is measured from the clips)" % (next((c["tech"].get("camera") for c in clips if c["tech"].get("camera")), None) or "this camera")),
           ("Settings differences (information)", flags)]
+    try:
+        from . import safetyreport
+        kv += safetyreport.kv_rows(job_id)
+    except Exception:
+        pass
     rows, _ = categories.summary_rows(_job_files(job_id, opts), hide_empty=bool((opts or {}).get("hide_empty")))
     return {"h": "Report Summary", "kv": kv, "table": {"cols": ["Files", "Clips", "Duration", "Size"], "rows": rows}}
 

@@ -19,9 +19,13 @@ TOKEN_POST = {"/api/group/rekey", "/api/group/pairkey", "/api/group/join-request
 OWNER_POST = {"/api/slate-ai/key", "/api/export/open", "/api/group/make", "/api/group/invite", "/api/group/revoke", "/api/group/rotate", "/api/group/accept", "/api/repl/promote", "/api/repl/rejoin", "/api/repl/reseed", "/api/node/choose"}   # the owner, on THIS machine's loopback listener only
 
 
+CARD_SAFETY_POST = {"/api/clearance/sign", "/api/clearance/withdraw", "/api/gaps/explain", "/api/gaps/reopen"}     # card safety: a signature is given in this Mac's own window (page token AND owner)
+CARD_SAFETY_POST_RX = re.compile(r"^/api/(clearance/\d+/recheck-card|job/\d+/decode/recheck)$")
+
+
 def _owner_path(path):
     """Owner-only POSTs: the fixed list, plus the first-run check (install an item, mark this Mac done): they change THIS Mac, so never over the tailnet, and a standby Mac may use them too."""
-    return path in OWNER_POST or path in ("/api/setup/done", "/api/slates/ai/key", "/api/slates/ai/test", "/api/slate-ai/test") or bool(re.match(r"^/api/setup/deps/[a-z0-9_]+/install$", path))
+    return path in OWNER_POST or path in CARD_SAFETY_POST or bool(CARD_SAFETY_POST_RX.match(path)) or path in ("/api/setup/done", "/api/slates/ai/key", "/api/slates/ai/test", "/api/slate-ai/test") or bool(re.match(r"^/api/setup/deps/[a-z0-9_]+/install$", path))
 
 
 def _live():
@@ -656,18 +660,31 @@ def _day(q, body, h): return {"id": projects.add_day(int(body["project_id"]), bo
 
 @route("POST", "/api/day/close")
 def _dayclose(q, body, h):
+    from dit import clearance, gaps
     did = int(body["id"]); d = db.one("SELECT * FROM shoot_day WHERE id=?", (did,))
     if not d: raise ValueError("no such day")
     open_cards = db.q("SELECT id,state FROM job WHERE day_id=? AND state NOT IN ('done','cancelled')", (did,))
     if open_cards and not body.get("force"):                  # the handover goes to post: not while a card is still copying or not safe (send force to close anyway)
         raise NeedsForce("%d card(s) of this day are not finished and safe yet (%s). Finish or cancel them first, or close the day anyway." % (len(open_cards), ", ".join(sorted({c["state"] for c in open_cards}))))
+    cl = clearance.closing(did)
+    if cl["not_cleared"] and db.get_setting("day_close_requires_clearance", False) and not body.get("force"):
+        raise NeedsForce("%d verified card(s) of this day are not cleared to format yet (%s). Clear them first, or close the day anyway." % (len(cl["not_cleared"]), ", ".join(str(x["card"] or x["job"]) for x in cl["not_cleared"][:6])))
     db.run("UPDATE shoot_day SET status='closed', closed=? WHERE id=?", (db.now(), did))
     reports.build_day_reports(did); folders = reports.handover(did)
     jobs = db.q("SELECT state,total_bytes FROM job WHERE day_id=?", (did,))
-    notify.alert("day_summary", "Day D%02d closed: %d card(s), %.1f GB. %s Day report and Resolve handover folder written." % (d["n"], len(jobs), sum(j["total_bytes"] for j in jobs) / 1e9,
-                 "All cards safe." if all(j["state"] == "done" for j in jobs) else "Cards outstanding: %d." % sum(1 for j in jobs if j["state"] != "done")),
+    if cl["gaps_open"] or cl["gaps_unexplained_cards"]:
+        notify.alert("gaps_at_close", "Day D%02d closed with %d open gap%s%s. They are listed in the day report." % (d["n"], cl["gaps_open"], "" if cl["gaps_open"] == 1 else "s",
+                     (" and expected cards missing: " + ", ".join(cl["gaps_unexplained_cards"])) if cl["gaps_unexplained_cards"] else ""), card_key="end of day", level="warn", dedupe="gapsclose:%d" % did, project_id=d["project_id"])
+    notify.alert("day_summary", "Day D%02d closed: %d card(s), %.1f GB. %d card%s verified, %d cleared to format.%s Day report and Resolve handover folder written." % (d["n"], len(jobs), sum(j["total_bytes"] for j in jobs) / 1e9,
+                 cl["verified"], "" if cl["verified"] == 1 else "s", cl["cleared"], "" if all(j["state"] in ("done", "cancelled") for j in jobs) else " Cards outstanding: %d." % sum(1 for j in jobs if j["state"] not in ("done", "cancelled"))),
                  card_key="end of day", level="ok", dedupe="day:%d" % did, project_id=d["project_id"])
-    return {"ok": True, "handover": folders}
+    return {"ok": True, "handover": folders, "not_cleared": cl["not_cleared"], "gaps_open": cl["gaps_open"], "verified": cl["verified"], "cleared": cl["cleared"]}
+
+@route("GET", "/api/day/(\\d+)/closing")
+def _dayclosing(did, q, body, h):
+    from dit import clearance
+    if not db.one("SELECT 1 FROM shoot_day WHERE id=?", (int(did),)): return 404, {"error": "no such day"}
+    return clearance.closing(int(did))
 
 @route("POST", "/api/camera")
 def _cam(q, body, h):
@@ -1307,9 +1324,85 @@ def _exp_get(q, body, h):
 
 @route("POST", "/api/expect")
 def _exp_set(q, body, h):
-    res = expect.set_(body.get("scope", "project"), int(body["id"]), body.get("settings") or {})
+    res = (expect.merge_ if body.get("merge") else expect.set_)(body.get("scope", "project"), int(body["id"]), body.get("settings") or {})
     audit.log("expect_set", scope=body.get("scope"), id=body["id"], settings=res)
     return {"ok": True, "set_here": res}
+
+
+# ---------------- card safety: cleared to format, decode check, gap check (spec 2026-11-08) ----------------
+def _cs_err(fn):
+    """Run a card-safety action and map its refusals: Conflict -> 409 (with the fresh panel / blockers), unknown id -> 404, bad input -> 400 (ValueError is mapped by the caller)."""
+    from dit import clearance
+    try:
+        return fn()
+    except clearance.Conflict as e:
+        return 409, {"error": str(e), **getattr(e, "extra", {})}
+    except KeyError as e:
+        a = str(e.args[0]) if e.args else ""
+        if re.fullmatch(r"\w+", a):
+            return 400, {"error": "this request is missing '%s'" % a}
+        return 404, {"error": a or "not found"}
+    except PermissionError as e:
+        return 409, {"error": str(e)}
+
+@route("GET", "/api/clearance/(\\d+)")
+def _clr_get(jid, q, body, h):
+    from dit import clearance
+    return _cs_err(lambda: clearance.panel(HUB, int(jid)))
+
+@route("POST", "/api/clearance/(\\d+)/recheck-card")
+def _clr_recheck(jid, q, body, h):
+    from dit import clearance
+    return _cs_err(lambda: clearance.recheck_card(HUB, int(jid), force=bool(body.get("force"))))
+
+@route("POST", "/api/clearance/sign")
+def _clr_sign(q, body, h):
+    from dit import clearance
+    return _cs_err(lambda: clearance.sign(HUB, body))
+
+@route("POST", "/api/clearance/withdraw")
+def _clr_wd(q, body, h):
+    from dit import clearance
+    return _cs_err(lambda: clearance.withdraw(HUB, body))
+
+@route("GET", "/api/clearances")
+def _clr_list(q, body, h):
+    from dit import clearance
+    return {"clearances": clearance.list_(q.get("project"), q.get("day"), q.get("job"), q.get("state"))}
+
+@route("GET", "/api/job/(\\d+)/decode")
+def _decode_get(jid, q, body, h):
+    if not db.one("SELECT 1 FROM job WHERE id=?", (int(jid),)): return 404, {"error": "no such job"}
+    return clipmeta.decode_summary(int(jid), q.get("state"), min(int(q.get("limit", 200)), 1000), int(q.get("offset", 0)))
+
+@route("POST", "/api/job/(\\d+)/decode/recheck")
+def _decode_recheck(jid, q, body, h):
+    if not db.one("SELECT 1 FROM job WHERE id=?", (int(jid),)): return 404, {"error": "no such job"}
+    rels = body.get("rels")
+    if rels is not None:
+        if not isinstance(rels, list) or len(rels) > 1000: raise ValueError("rels must be a list of at most 1000 files")
+        known = {r["rel"] for r in db.q("SELECT rel FROM clip WHERE job_id=?", (int(jid),))}
+        for r in rels:
+            if not isinstance(r, str) or r.startswith("/") or ".." in r.split("/") or "\x00" in r or r not in known:
+                raise ValueError("that file is not part of this offload")
+    return _cs_err(lambda: clipmeta.recheck_decode(int(jid), rels, bool(body.get("override_power"))))
+
+@route("GET", "/api/gaps")
+def _gaps_get(q, body, h):
+    from dit import gaps
+    return gaps.compute(int(q["project"]), q.get("camera"), q.get("day"))
+
+@route("POST", "/api/gaps/explain")
+def _gaps_explain(q, body, h):
+    from dit import gaps, safetyutil
+    if safetyutil.is_fenced(): return 409, {"error": "This Mac is fenced; do it on the active Mac."}
+    return _cs_err(lambda: gaps.explain(int(body["project_id"]), body.get("camera_label", ""), body.get("scope", "clip"), body.get("keys"), body.get("title"), body.get("who"), body.get("note")))
+
+@route("POST", "/api/gaps/reopen")
+def _gaps_reopen(q, body, h):
+    from dit import gaps, safetyutil
+    if safetyutil.is_fenced(): return 409, {"error": "This Mac is fenced; do it on the active Mac."}
+    return _cs_err(lambda: gaps.reopen(int(body["id"]), body.get("who"), body.get("note")))
 
 @route("GET", "/api/calc/running")
 def _crun(q, body, h): return expect.running(int(q["project"]))
@@ -1527,6 +1620,11 @@ def boot():
     else:
         repl.prepare_for_role(mode, r.get("epoch", 0))        # BEFORE anything else writes: primary gets the change-log triggers, everyone else none
     if mode in ("primary", "node"):
+        try:
+            from dit import clearance as _clr
+            _clr.migrate_legacy()                         # the names-only format_clear rows become 'recorded before the checks existed' signs; idempotent, the old table stays
+        except Exception:
+            log.exception("clearance migration")
         if mode == "primary" and repl.meta_get("promoted_boot_epoch") != str(r["epoch"]) and r.get("promoted_from_seq") is not None and r.get("promoted_at"):
             repl.on_promoted_boot(); repl.meta_set("promoted_boot_epoch", r["epoch"])
         HUB = chain.Hub()

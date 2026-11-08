@@ -131,6 +131,15 @@ def shootday_doc(day_id, opts=None):
     proj = db.one("SELECT * FROM project WHERE id=?", (day["project_id"],))
     clips = day_clips(day_id, opts)
     sec = stats_boxes(clips, opts)
+    try:
+        from . import safetyreport, gaps as _gaps
+        _w, n_cl, n_ver = safetyreport.day_columns(day_id)
+        from . import clipmeta
+        fails = sum((clipmeta.job_counts(j["id"]) or {}).get("failed", 0) for j in db.q("SELECT id FROM job WHERE day_id=?", (day_id,)))
+        okc = sum((clipmeta.job_counts(j["id"]) or {}).get("ok", 0) for j in db.q("SELECT id FROM job WHERE day_id=?", (day_id,)))
+        sec = sec + [{"h": "Card safety", "kv": [("Cards verified", n_ver), ("Cleared to format", n_cl), ("Clips decoded OK", okc), ("Clips that failed the decode check", fails), ("Open gaps", _gaps.compute(proj["id"], day_id=day_id)["totals"]["open"])]}]
+    except Exception:
+        pass
     return reports2._base("shootday", "day%d" % day_id, proj["id"], "Shooting Day statistics - D%02d" % day["n"], "%s · %s" % (proj["name"], day["date"]),
                           [{"h": "Report Summary", "kv": [("Files", len(clips)), ("Clips", sum(1 for c in clips if c["cat"] == "video")), ("Cards", len({c["job"]["id"] for c in clips}))]}] + sec, opts=opts)
 

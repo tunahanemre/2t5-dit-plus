@@ -482,6 +482,11 @@ def decode_alerts(job_id):
         notify.alert("decode_warn", "%d clip%s decoded with messages from the decoder." % (c["warn"], "" if c["warn"] == 1 else "s"), card_key=key, level="info", dedupe="decodewarn:%s" % job_id, telegram=False, job_id=job_id)
     else:
         notify.resolve("decodewarn:%s" % job_id)
+    try:                                                   # a signed job whose clips now fail the decode check is no longer valid (one alert), valid again resolves it
+        from . import clearance
+        clearance.after_settle(job_id)
+    except Exception:
+        log.exception("clearance validity")
 
 
 def _copy_root(job_id):

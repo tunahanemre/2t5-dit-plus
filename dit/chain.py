@@ -532,7 +532,13 @@ class Hub:
         if not job or not self.source_is_job_card(job):
             return []
         try:
-            return engine.card_unseen_files(job["id"], job["source_path"])
+            out = engine.card_unseen_files(job["id"], job["source_path"])
+            if job.get("state") in ("done", "one_copy", "attention", "mhl_error") or job.get("finished"):      # a settled job: a file with the SAME NAME but another size or time is just as unsafe as a new one (a card formatted and shot again)
+                try:
+                    out = out + [r for r in engine.card_changes(job["id"], job["source_path"])["changed"] if r not in out]
+                except (engine.ListUnfinished, engine.SourceLost):
+                    pass
+            return out
         except OSError:
             return []
 
@@ -587,6 +593,13 @@ class Hub:
                              card_key=v["name"], level="info", dedupe="rofail:%s" % v["name"], telegram=False)
         if not start and v["mount"] in self.boot_mounts and self.find_job_for(v):
             start = True                                    # still mounted from before a restart and its copy is already open: the Copy click was given; never hold it again (review ux-shoot-day-01)
+        try:                                                  # a finished job for this card: list it ONCE for the "Cleared to format" sentence (never per poll)
+            fj = self.find_job_for(v, any_state=True)
+            if fj and fj["state"] in ("done", "one_copy", "attention") and fj.get("source_path") and not v.get("recheck"):
+                from . import clearance
+                threading.Thread(target=clearance.plug_check, args=(self, self.vols.get(v["mount"], v), fj["id"]), daemon=True, name="dit-plug-check").start()
+        except Exception:
+            log.exception("plug check")
         if not start:
             v["awaiting_copy"] = True
             v["awaiting_after_job"] = (db.one("SELECT MAX(id) m FROM job WHERE source_uuid=?", (v["volume_uuid"],))["m"] or 0) if v.get("volume_uuid") else 0
@@ -930,7 +943,7 @@ class Hub:
             key = self.job_view_key(job_id)
             miss = [r for r in ("A", "B") if r not in dests] if not d_only else []
             if miss:
-                notify.alert("one_copy", "ONE COPY ONLY - %s. Not safe to eject or reformat yet. It completes by itself when the missing drive is plugged in." %
+                notify.alert("one_copy", "ONE COPY ONLY - %s. Not safe to eject or format yet. It completes by itself when the missing drive is plugged in." %
                              "; ".join(notes.get(r, "Copy %s not connected" % r) for r in miss), card_key=key, level="bad", dedupe="onecopy:%s" % job_id, job_id=job_id)
                 for r in miss:
                     pj = self.assignments(job["project_id"]).get(r)
@@ -1068,14 +1081,14 @@ class Hub:
         sv = job["source_verified"]
         no_mhl = [d["role"] for d in comp if not d.get("mhl_path") or d.get("mhl_ok") == 0]
         if len(comp) >= 2 and sv is None and getattr(eng, "source_unreadable", False):
-            state, unsafe, reason = "attention", 1, "both copies are verified, but re-reading the card at the end failed (the card or reader errored). Keep the card: do NOT clear it until it has been checked."
+            state, unsafe, reason = "attention", 1, "both copies are verified, but re-reading the card at the end failed (the card or reader errored). Keep the card: do NOT format it until it has been checked."
         elif len(comp) >= 2 and sv != 0 and not no_mhl:
             state, unsafe, reason = "done", 0, None
         elif len(comp) >= 2 and sv != 0:
             why = "; ".join((db.one("SELECT reason FROM job_dest WHERE job_id=? AND role=?", (job_id, r_)) or {}).get("reason") or "" for r_ in no_mhl).strip("; ")
             state, unsafe, reason = "mhl_error", 1, "MHL error: both copies are verified byte for byte, but the ASC MHL for copy %s is missing or failed its check%s. Not marked safe. Retry the MHL." % (",".join(no_mhl), (" (" + why + ")") if why else "")
         elif len(comp) >= 2:
-            state, unsafe, reason = "attention", 1, job_id and "two copies verified, but re-reading the card gave different bytes (flaky card or reader). Do NOT clear the card."
+            state, unsafe, reason = "attention", 1, job_id and "two copies verified, but re-reading the card gave different bytes (flaky card or reader). Do NOT format the card."
         elif len(comp) == 1:
             miss = [r for r in ("A", "B") if r not in [d["role"] for d in comp]]
             state, unsafe = "one_copy", 1
@@ -1085,12 +1098,12 @@ class Hub:
         unseen = self.card_unseen(db.one("SELECT * FROM job WHERE id=?", (job_id,))) if comp else []
         if unseen:                           # the card is mounted and holds files this job never copied: never "done" / "safe" (audit N1)
             state, unsafe = "attention", 1
-            reason = ("the card holds %d file(s) this job has not copied yet (e.g. %s). Plug in the backup drives so they are copied; do NOT clear the card." % (len(unseen), unseen[0].split("/")[-1]))
+            reason = ("the card holds %d file(s) this job has not copied yet (e.g. %s). Plug in the backup drives so they are copied; do NOT format the card." % (len(unseen), unseen[0].split("/")[-1]))
         unread = db.q("SELECT rel, MAX(error) why FROM job_file_dest WHERE job_id=? AND state='skipped' GROUP BY rel ORDER BY rel", (job_id,))
         if unread:                           # careful mode: files the card could not give. Everything else is verified; the card is NOT cleared.
             state, unsafe = "attention", 1
             reason = ("%d file(s) on the card could not be read and were skipped once (not retried, to spare the card): %s. Everything else is copied and verified. "
-                      "Do NOT clear the card. Retry only after the card or reader has been checked." % (len(unread), "; ".join("%s (%s)" % (u["rel"].split("/")[-1], u["why"]) for u in unread[:6])))
+                      "Do NOT format the card. Retry only after the card or reader has been checked." % (len(unread), "; ".join("%s (%s)" % (u["rel"].split("/")[-1], u["why"]) for u in unread[:6])))
         def commit_state():
             db.run("UPDATE job SET state=?, unsafe=?, reason=?, finished=? WHERE id=?", (state, unsafe, reason, db.now() if state == "done" else None, job_id))
             audit.log("job_" + state, job=job_id, copies=len(comp))
@@ -1112,11 +1125,11 @@ class Hub:
                              level="ok" if not tail else "warn", dedupe="safe:%s:%d" % (job_id, len(comp)), job_id=job_id)
                 notify.resolve_job(job_id, ("one_copy", "no_drive", "blocked", "card_removed", "copy_error"))
             elif state == "one_copy":
-                notify.alert("one_copy", reason + ". Not safe to eject or reformat yet.", card_key=key, level="bad", dedupe="onecopy:%s" % job_id, job_id=job_id)
+                notify.alert("one_copy", reason + ". Not safe to eject or format yet.", card_key=key, level="bad", dedupe="onecopy:%s" % job_id, job_id=job_id)
             elif state == "attention":
                 notify.alert("source_mismatch", reason, card_key=key, level="bad", dedupe="srcmm:%s" % job_id, job_id=job_id)
             elif state == "failed":
-                notify.alert("copy_error", "No copy verified. Do not clear the card.", card_key=key, level="bad", dedupe="failed:%s" % job_id, job_id=job_id)
+                notify.alert("copy_error", "No copy verified. Do not format the card.", card_key=key, level="bad", dedupe="failed:%s" % job_id, job_id=job_id)
 
         def build_meta():
             # metadata and thumbnails: AFTER the state and the 'safe' alert are written (speed-4). Best effort: they never change the copy's status.
