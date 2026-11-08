@@ -1216,6 +1216,8 @@ def reveal(jid):
     p = j["out"][-1]
     if not os.path.isfile(p):
         raise KeyError("the file is gone")
+    if os.environ.get("DIT_NO_GUI_OPEN"):   # tests/sandboxes: never pop Finder on his screen (2026-11-08)
+        return {"ok": True, "skipped": "DIT_NO_GUI_OPEN"}
     subprocess.Popen(["/usr/bin/open", "-R", p])
     return {"ok": True}
 
