@@ -133,10 +133,10 @@
     const host = $('.cl-play', row) || $('.cl-play'); if (!host) return;
     if (cur) { cur.a.pause(); cur.stop(); cur = null; }
     const src = `/api/audio/${c.job_id}/${encodeURIComponent(c.rel)}?track=${encodeURIComponent(track)}`;
-    host.innerHTML = `<audio class="ghost-audio" controls preload="none" src="${src}" aria-label="Sound"></audio><div class="pbar"><button type="button" class="btn" data-pp aria-label="Pause">${PAUSE}</button><span class="ptime mono">0:00</span><span class="bar"><i style="width:0%"></i></span></div>`;
+    host.innerHTML = `<audio class="ghost-audio" controls preload="none" src="${src}" aria-label="Sound"></audio><div class="pbar"><button type="button" class="btn" data-pp aria-label="Pause">${PAUSE}</button><span class="ptime mono">0:00</span><span class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Sound position"><i style="width:0%"></i></span></div>`;
     const a = $('audio', host), btn = $('[data-pp]', host), t = $('.ptime', host), b = $('.bar i', host), w = $('[data-wave]', row);
     const stop = () => { if (w) w.classList.remove('playing'); btn.innerHTML = PLAY; btn.setAttribute('aria-label', 'Play'); };
-    a.addEventListener('timeupdate', () => { const d = a.duration || (c.sound && c.sound.duration) || 0, f = d ? a.currentTime / d : 0; t.textContent = clock(a.currentTime) + (d ? ' / ' + clock(d) : ''); b.style.width = (f * 100).toFixed(1) + '%'; if (w) w.style.setProperty('--at', (f * 100).toFixed(1) + '%'); });
+    a.addEventListener('timeupdate', () => { const d = a.duration || (c.sound && c.sound.duration) || 0, f = d ? a.currentTime / d : 0; t.textContent = clock(a.currentTime) + (d ? ' / ' + clock(d) : ''); b.style.width = (f * 100).toFixed(1) + '%'; b.parentNode.setAttribute('aria-valuenow', String(Math.round(f * 100))); if (w) w.style.setProperty('--at', (f * 100).toFixed(1) + '%'); });
     a.addEventListener('ended', stop); a.addEventListener('pause', stop); a.addEventListener('play', () => { if (w) w.classList.add('playing'); btn.innerHTML = PAUSE; btn.setAttribute('aria-label', 'Pause'); });
     btn.addEventListener('click', () => { a.paused ? a.play().catch(() => {}) : a.pause(); });
     cur = { a, stop }; a.play().catch(() => stop());

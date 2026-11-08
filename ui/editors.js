@@ -62,7 +62,10 @@
       <div class="row"><label class="f">Production<input id="rh-production" size="24" value="${esc(h.production || '')}" placeholder="the project name is used when empty"></label><label class="f">Company<input id="rh-company" size="16" value="${esc(h.company == null ? '2T5 Film' : h.company)}"></label>
       <label class="f">Director<input id="rh-director" size="14" value="${esc(h.director || '')}"></label><label class="f">Producer<input id="rh-producer" size="14" value="${esc(h.producer || '')}"></label><label class="f">Contact<input id="rh-contact" size="22" value="${esc(h.contact || '')}"></label></div>
       <div class="row"><span class="muted">Production Info box (switch it on per report): </span>${(f.roles || []).filter(([k]) => k !== 'director' && k !== 'producer').map(([k, l]) => `<label class="f">${esc(l)}<input data-role="${esc(k)}" size="14" value="${esc(((h.roles || {})[k]) || '')}"></label>`).join('')}</div>
-      <div class="row"><label class="f">Logo files, one path per line (PNG, JPG or SVG under 2 MB)<textarea id="rh-logos" rows="2" cols="48">${esc((h.logos || []).join('\n'))}</textarea></label></div>
+      <div class="lg-box"><b class="small">Logos</b>
+        <div class="lg-drop" id="lg-drop" ${S.ro ? 'aria-disabled="true"' : ''}><span id="lg-hint">Drop a picture here (PNG, JPG or SVG, under 2 MB)</span><button type="button" class="btn" id="lg-pick" ${S.ro ? 'disabled' : ''}>Choose file</button><input type="file" id="lg-file" accept="image/png,image/jpeg,image/svg+xml,.png,.jpg,.jpeg,.svg" hidden aria-label="Choose a logo picture"></div>
+        <div class="lg-msg"><div id="lg-note" class="note" role="status" hidden></div></div>
+        <ul class="lg-list" id="lg-list"></ul></div>
       <div class="row"><button class="btn pri" id="rh-save" ${S.ro ? 'disabled' : ''}>Save header</button></div></div>
       <div class="panel"><b>Column layouts</b>
       <table><tr><th>Name</th><th>Columns, in order</th><th></th></tr>${Object.entries(f.layouts).map(([n, cols]) => `<tr><td>${esc(n)}${n in c.layouts ? '' : ' <span class="muted">built in</span>'}</td><td>${chips(cols)}</td><td>${n in c.layouts && !S.ro ? `<button class="btn" data-lay-rm="${esc(n)}">Remove</button> <button class="btn" data-lay-edit="${esc(n)}">Edit</button>` : ''}</td></tr>`).join('')}</table>
@@ -83,12 +86,36 @@
     let order = [];
     const paintOrder = () => { $('#ly-order').innerHTML = order.map((x, i) => `<span class="chip">${esc(x)} <button class="btn ghost" data-mv="${i}:-1" aria-label="Move earlier">&uarr;</button><button class="btn ghost" data-mv="${i}:1" aria-label="Move later">&darr;</button></span>`).join(' ') || '<span class="muted">tick the columns you want</span>'; };
     paintOrder();
+    /* logos: the list lives on the server (the upload route stores the picture and lists it); this only paints it */
+    let logos = (h.logos || []).slice();
+    const paintLogos = () => { $('#lg-list').innerHTML = logos.map((p) => `<li><span class="mono" title="${esc(p)}">${esc(p.split('/').pop())}</span>${S.ro ? '' : `<button type="button" class="btn" data-lg-off="${esc(p)}">Remove</button>`}</li>`).join('') || '<li class="muted">No logo yet: reports show the title only.</li>'; };
+    paintLogos();
+    const lgSay = (t, bad) => { const n = $('#lg-note'); n.hidden = !t; n.className = 'note ' + (bad ? 'bad' : 'ok'); n.textContent = t || ''; };
+    const lgSend = async (file) => {
+      if (!file) return;
+      if (!/\.(png|jpe?g|svg)$/i.test(file.name) && !/^image\/(png|jpeg|svg\+xml)$/.test(file.type)) return lgSay('Only PNG, JPG or SVG pictures can be used as a logo.', true);
+      if (file.size > 1999999) return lgSay('That picture is ' + (file.size / 1e6).toFixed(1) + ' MB: use one under 2 MB.', true);
+      try {
+        const data = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => no(new Error('The picture could not be read.')); r.readAsDataURL(file); });
+        const j = await api('/report/logo', { name: file.name, data });
+        logos = j.logos.map((x) => x.path); paintLogos(); lgSay('Added ' + file.name + '. It is on every report built from now on.');
+      } catch (e) { lgSay(e.message, true); }
+    };
+    if (!S.ro) {
+      $('#lg-pick').addEventListener('click', () => $('#lg-file').click());                       /* the page opens the chooser only when the person clicks; tests set the file on the input directly */
+      $('#lg-file').addEventListener('change', async (e) => { const f = e.target.files[0]; e.target.value = ''; await lgSend(f); });
+      const dz = $('#lg-drop');
+      ['dragenter', 'dragover'].forEach((t) => dz.addEventListener(t, (e) => { e.preventDefault(); dz.classList.add('over'); }));
+      ['dragleave', 'drop'].forEach((t) => dz.addEventListener(t, (e) => { e.preventDefault(); dz.classList.remove('over'); }));
+      dz.addEventListener('drop', async (e) => { const f = e.dataTransfer && e.dataTransfer.files[0]; await lgSend(f); });
+    }
     const save = async (setting, value, ok) => { try { await api('/settings', { [setting]: value }); say('rp-msg', ok); await show('reports'); } catch (e) { say('rp-msg', e.message, true); } };
     host.addEventListener('change', (e) => { const c1 = e.target.dataset && e.target.dataset.col; if (c1) { order = e.target.checked ? order.concat(c1) : order.filter((x) => x !== c1); paintOrder(); } });
     host.addEventListener('click', async (e) => {
       const b = e.target.closest('button'); if (!b) return;
       if (b.dataset.mv) { const [i, d] = b.dataset.mv.split(':').map(Number); const j = i + d; if (j >= 0 && j < order.length) { [order[i], order[j]] = [order[j], order[i]]; paintOrder(); } return; }
-      if (b.id === 'rh-save') { const logos = $('#rh-logos').value.split('\n').map((x) => x.trim()).filter(Boolean); return save('report_header', { production: val($('#rh-production')), company: val($('#rh-company')), director: val($('#rh-director')), producer: val($('#rh-producer')), contact: val($('#rh-contact')), logos,
+      if (b.dataset.lgOff) { try { const j = await api('/report/logo/drop', { path: b.dataset.lgOff }); logos = j.logos.map((x) => x.path); paintLogos(); lgSay('Removed from the list. The picture file stays in the app data folder.'); } catch (err) { lgSay(err.message, true); } return; }
+      if (b.id === 'rh-save') { return save('report_header', { production: val($('#rh-production')), company: val($('#rh-company')), director: val($('#rh-director')), producer: val($('#rh-producer')), contact: val($('#rh-contact')), logos,
         roles: Object.assign({ director: val($('#rh-director')), producer: val($('#rh-producer')) }, ...[...host.querySelectorAll('[data-role]')].map((i) => ({ [i.dataset.role]: i.value.trim() }))) }, 'Header saved: it is on every report built from now on.'); }
       if (b.id === 'ly-save') { const n = val($('#ly-name')); if (!n || !order.length) return say('rp-msg', 'Give the layout a name and tick at least one column.', true); return save('report_layouts', { ...c.layouts, [n]: order.slice() }, 'Layout saved.'); }
       if (b.dataset.layRm) { const o = { ...c.layouts }; delete o[b.dataset.layRm]; return save('report_layouts', o, 'Layout removed (reports already built are untouched).'); }

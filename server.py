@@ -6,7 +6,7 @@ import hashlib, json, logging, mimetypes, os, re, socket, subprocess, sys, threa
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from dit import firstrun, player, proxy, dailies, luts, power, decoders, homecopy, config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, reports3, slate, slatereader, slateagent, slateai, export, joblog, wildcards, ale, csvout, clipmeta, choice, door, group, avsync, nle, standalone, VERSION
+from dit import firstrun, player, proxy, dailies, luts, power, decoders, homecopy, config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, logos, reports3, slate, slatereader, slateagent, slateai, export, joblog, wildcards, ale, csvout, clipmeta, choice, door, group, avsync, nle, standalone, VERSION
 
 PORT = int(os.environ.get("DIT_PORT", "2560"))
 UI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
@@ -62,6 +62,10 @@ def _keeper_addr_ok(url):
         return ip.is_private or ip.is_loopback or ip.is_link_local or ip in ipaddress.ip_network("100.64.0.0/10")
     except ValueError:
         return h == "localhost" or "." not in h or h.endswith(".ts.net") or h.endswith(".local")
+
+
+class NeedsForce(ValueError):
+    """A refusal the person can overrule: the page shows the text and a button that repeats the request with force=true."""
 
 
 class ReadOnlyHub(chain.Hub):
@@ -251,7 +255,8 @@ class Handler(BaseHTTPRequestHandler):
     def _body(self):
         n = int(self.headers.get("Content-Length") or 0)
         if n < 0: raise ValueError("bad Content-Length")
-        if n > (20_000_000 if urllib.parse.urlparse(self.path).path == "/api/luts" else 2_000_000): raise ValueError("body too large")
+        _p = urllib.parse.urlparse(self.path).path
+        if n > (20_000_000 if _p == "/api/luts" else 3_000_000 if _p == "/api/report/logo" else 2_000_000): raise ValueError("body too large")      # a 2 MB logo is 2.7 MB as base64
         raw = self.rfile.read(n) if n else b"{}"
         self._consumed = True
         self._raw = raw if n else b""                     # exactly the bytes the sender signed (an empty body is signed as empty)
@@ -313,7 +318,7 @@ class Handler(BaseHTTPRequestHandler):
                         a = e.args[0] if e.args else ""
                         return self._send(400, {"error": ("this request is missing '%s'" % a) if isinstance(a, str) and re.fullmatch(r"\w+", a) else str(a or e)})
                     except ValueError as e:
-                        return self._send(400, {"error": str(e)})
+                        return self._send(400, {"error": str(e), "can_force": True} if isinstance(e, NeedsForce) else {"error": str(e)})
                     except Exception as e:
                         log.exception("route %s", path)
                         return self._send(500, {"error": "server error: %s" % type(e).__name__})
@@ -496,6 +501,23 @@ def _lut_upload(q, body, h):
     if body.get("make_default"): db.set_setting("show_lut_id", e["id"])
     return {"ok": True, "lut": e}
 
+@route("GET", "/api/report/logos")
+def _logos(q, body, h): return {"logos": logos.listing()}
+
+@route("POST", "/api/report/logo")
+def _logo_add(q, body, h):
+    """Add a report logo from a picture the person chose or dropped: {name, data: base64}. PNG, JPG or SVG under 2 MB; stored in the app data folder."""
+    if h.read_only: return 403, {"error": "logos are added on this Mac itself, not over the tailnet"}
+    out = logos.add(body.get("name"), body.get("data")); audit.log("report_logo_add", name=str(body.get("name") or "")[:80])
+    return {"ok": True, "logos": out}
+
+@route("POST", "/api/report/logo/drop")
+def _logo_drop(q, body, h):
+    """Take a logo off the header list (the picture file stays in the data folder: this server never erases a file)."""
+    if h.read_only: return 403, {"error": "logos are changed on this Mac itself, not over the tailnet"}
+    out = logos.drop(body.get("path")); audit.log("report_logo_off", path=str(body.get("path") or "")[:200])
+    return {"ok": True, "logos": out}
+
 @route("GET", "/api/decoders")
 def _decoders(q, body, h):
     st = decoders.status()
@@ -614,7 +636,7 @@ def _dayclose(q, body, h):
     if not d: raise ValueError("no such day")
     open_cards = db.q("SELECT id,state FROM job WHERE day_id=? AND state NOT IN ('done','cancelled')", (did,))
     if open_cards and not body.get("force"):                  # the handover goes to post: not while a card is still copying or not safe (send force to close anyway)
-        raise ValueError("%d card(s) of this day are not finished and safe yet (%s). Finish or cancel them first, or close the day anyway." % (len(open_cards), ", ".join(sorted({c["state"] for c in open_cards}))))
+        raise NeedsForce("%d card(s) of this day are not finished and safe yet (%s). Finish or cancel them first, or close the day anyway." % (len(open_cards), ", ".join(sorted({c["state"] for c in open_cards}))))
     db.run("UPDATE shoot_day SET status='closed', closed=? WHERE id=?", (db.now(), did))
     reports.build_day_reports(did); folders = reports.handover(did)
     jobs = db.q("SELECT state,total_bytes FROM job WHERE day_id=?", (did,))
