@@ -108,6 +108,8 @@ def install(pg):
         w = waiting_rels(); route.fulfill(json={"n": len(w), "online": M["online"], "clips": [{"job_id": JID[0], "rel": r} for r in w]})
     pg.route("**/api/library*", lib); pg.route("**/api/state", state); pg.route("**/api/settings", settings); pg.route("**/api/clip/fields", fields)
     pg.route("**/api/clip/*/slate/*", act); pg.route("**/api/door/slates/pending", pending)
+    pg.route("**/api/setup/deps", lambda r: r.fulfill(json={"mac": {"host": "test"}, "first_run": False, "setup_needed": False, "items": []}))   # the first-run API is not part of this check
+    pg.route("**/api/setup/gates", lambda r: r.fulfill(json={"gates": {}}))
 
 
 AUDIT = """() => {
