@@ -302,3 +302,8 @@ td .btn{min-height:32px}
 .linkbtn{border:0;background:none;color:var(--accent);font-weight:600;padding:0;min-height:32px;text-align:left;text-decoration:underline}
 .phead{max-width:1500px;width:100%;margin:0 auto;padding:var(--s3) 26px 0}.phead:empty{display:none}.phead+main{padding-top:var(--s3)}
 @media (max-width:760px){.phead{padding:var(--s3) 14px 0}}
+/* Disks page: tick boxes + the "..." menu on each index card (2026-11-08). Small on purpose; a UI polish round follows. */
+.ixbar{align-items:flex-end}.dc h3 .ixc{margin-right:2px;flex:none}
+.mm{position:relative}.mm>summary{list-style:none;display:inline-flex;align-items:center;justify-content:center;min-width:var(--tap)}.mm>summary::-webkit-details-marker{display:none}
+.mm-b{position:absolute;right:0;bottom:calc(100% + 4px);z-index:5;background:var(--surface);border:1px solid var(--line2);padding:var(--s2);min-width:170px}
+.mm-b .btn{width:100%;justify-content:flex-start}

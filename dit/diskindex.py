@@ -7,7 +7,7 @@ the stage-and-swap Re-index (scan into a stage database, snapshot of the old ind
 A card is indexed by names, sizes and dates only. Not run on a drive that has an offload running."""
 from __future__ import annotations
 import gzip, json, os, re, sqlite3, threading, time
-from . import config, engine
+from . import audit, choice, config, engine
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS ix_drive(key TEXT PRIMARY KEY, name TEXT, serial TEXT, uuid TEXT, capacity INTEGER, kind TEXT, last_seen TEXT, attached INTEGER NOT NULL DEFAULT 0, mount TEXT);
@@ -25,7 +25,13 @@ CREATE TABLE IF NOT EXISTS ix_swap_pending(drive_key TEXT PRIMARY KEY, ts TEXT N
 """
 # a chunked swap (too big for one transaction) leaves ix_swap_pending behind if it dies: the saved snapshot is then put back at the next start
 _NEW_SNAP_COLS = (("moved", "INTEGER"), ("renamed", "INTEGER"), ("snap_path", "TEXT"), ("changes_path", "TEXT"))      # 2026-11-01, from Assets' index_history
-STAGE_SCHEMA = "CREATE TABLE files_stage(path TEXT PRIMARY KEY, name TEXT NOT NULL, size INTEGER NOT NULL DEFAULT 0, mtime INTEGER) WITHOUT ROWID"
+# a soft remove is two stamps on the drive row (removed_at / restored_at, the same shape and the same maximum-merge as a deleted project or report);
+# the file-index rows stay where they are, hidden, so Undo is instant. NOTHING here ever touches a drive or a file on it.
+_DRIVE_COLS = (("removed_at", "TEXT"), ("restored_at", "TEXT"), ("removed_by", "TEXT"))
+_PX_COLS = (("removed_at", "TEXT"), ("restored_at", "TEXT"))
+LIVE_D = "(d.removed_at IS NULL OR (d.restored_at IS NOT NULL AND d.restored_at >= d.removed_at))"       # SQL: the drive aliased d is not removed
+KIND_LABELS = ("card", "backup drive", "ignored", "unknown")
+STAGE_SCHEMA ="CREATE TABLE files_stage(path TEXT PRIMARY KEY, name TEXT NOT NULL, size INTEGER NOT NULL DEFAULT 0, mtime INTEGER) WITHOUT ROWID"
 ATOMIC_MAX_ROWS = 150000          # a swap that changes at most this many rows runs as ONE transaction (all or nothing)
 
 
@@ -98,6 +104,44 @@ def _write_changes(c, path):
     os.rename(tmp, path)
 
 
+def is_removed(r):
+    """A drive row (or a peer row) that is currently removed from the index: removed_at is set and no restore is as new."""
+    return bool(r.get("removed_at")) and (not r.get("restored_at") or r["restored_at"] < r["removed_at"])
+
+
+def kind_label(row, role=None):
+    """What the index card says the volume IS NOW: card / backup drive / ignored / unknown. `role` is the remembered ask-once answer (card, target, ignore) when there is one;
+    it wins over what the volume was when it was indexed. A 2T5-* / 4TE## name (or a system volume) can NEVER show 'card', whatever was stored then or chosen since."""
+    blocked = choice.name_blocked(row.get("name"))
+    if role == "ignore":
+        return "ignored"
+    if role == "target":
+        return "backup drive"
+    if role == "card":
+        return "unknown" if blocked else "card"
+    k = row.get("kind")
+    if blocked:
+        return "backup drive" if k == "drive" else "unknown"
+    return {"card": "card", "drive": "backup drive"}.get(k, "unknown")
+
+
+def remembered_role(row):
+    """The ask-once answer for an indexed drive (choice.find: UUID, else serial + same name, else name + capacity), or None. Never raises."""
+    try:
+        r = choice.find({"volume_uuid": row.get("uuid"), "hw_serial": row.get("serial"), "name": row.get("name"), "capacity": row.get("capacity")})
+        return r["role"] if r else None
+    except Exception:
+        return None
+
+
+def _days_since(ts, now=None):
+    try:
+        t = time.mktime(time.strptime(ts[:19], "%Y-%m-%dT%H:%M:%S"))
+    except (TypeError, ValueError):
+        return None
+    return max(0, int(((now or time.time()) - t) // 86400))
+
+
 class BadPath(ValueError):
     pass
 
@@ -135,7 +179,13 @@ class DiskIndex:
         for col, ddl in _NEW_SNAP_COLS:
             if col not in have:
                 c.execute("ALTER TABLE ix_snap ADD COLUMN %s %s" % (col, ddl))
+        for tbl, cols in (("ix_drive", _DRIVE_COLS), ("px_drive", _PX_COLS)):
+            have = {r[1] for r in c.execute("PRAGMA table_info(%s)" % tbl)}
+            for col, ddl in cols:
+                if col not in have:
+                    c.execute("ALTER TABLE %s ADD COLUMN %s %s" % (tbl, col, ddl))
         c.commit(); c.close()
+        self.role_lookup = remembered_role           # swappable (tests, a Mac whose ask-once table is elsewhere)
         self.recover_pending()
 
     def _c(self):
@@ -151,27 +201,106 @@ class DiskIndex:
             c.execute("INSERT INTO ix_drive(key,name,serial,uuid,capacity,kind,last_seen,attached,mount) VALUES(?,?,?,?,?,?,?,1,?) ON CONFLICT(key) DO UPDATE SET "
                       "name=excluded.name, serial=COALESCE(excluded.serial,serial), uuid=COALESCE(excluded.uuid,uuid), capacity=excluded.capacity, kind=excluded.kind, last_seen=excluded.last_seen, attached=1, mount=excluded.mount",
                       (key, v["name"], v.get("hw_serial"), v.get("volume_uuid"), v.get("capacity"), kind, time.strftime("%Y-%m-%dT%H:%M:%S"), v["mount"]))
+            cur = c.execute("SELECT removed_at, restored_at FROM ix_drive WHERE key=?", (key,)).fetchone()
+            if cur and is_removed(dict(cur)):             # plugged in again = a new intent: it is indexed again like any drive (the remove is undone, audited)
+                c.execute("UPDATE ix_drive SET restored_at=? WHERE key=?", (self._stamp(cur["removed_at"], cur["restored_at"]), key))
+                audit.log("index_restored", drive=v["name"], key=key, why="plugged in again")
         return key
 
     def gone(self, mount):
         with self.lock, self._c() as c:
             c.execute("UPDATE ix_drive SET attached=0 WHERE mount=?", (mount,))
 
-    def drives(self):
+    @staticmethod
+    def _stamp(*olds):
+        """A stamp newer than any the other Mac may have written (dual.stamp: wall clock, never below the newest old stamp + 1 ms)."""
+        from . import dual
+        return dual.stamp(dual.max_stamp(*olds))
+
+    def drives(self, show="live", kind=None, away_days=None, now=None):
+        """The index cards. show: live (default) | removed | all. kind: one of KIND_LABELS. away_days: only drives NOT attached whose last sight is more than N days ago
+        (never seen counts as long ago). Each row carries kind_label (the volume's role NOW), never_card, days_away, removed. `kind` stays what it was when indexed (history is not rewritten)."""
+        if show not in ("live", "removed", "all"):
+            raise ValueError("show is live, removed or all")
+        if kind and kind not in KIND_LABELS:
+            raise ValueError("kind is one of: " + ", ".join(KIND_LABELS))
         with self._c() as c:
-            rows = [dict(r) for r in c.execute("SELECT * FROM ix_drive ORDER BY name")]
+            rows = [dict(r) for r in c.execute("SELECT * FROM ix_drive ORDER BY name COLLATE NOCASE, key")]
+            out = []
             for r in rows:
+                r["removed"] = is_removed(r)
+                if (show == "live" and r["removed"]) or (show == "removed" and not r["removed"]):
+                    continue
+                role = self.role_lookup(r) if self.role_lookup else None
+                r["role"] = role
+                r["kind_label"] = kind_label(r, role)
+                r["never_card"] = choice.name_blocked(r.get("name")) is not None
+                r["days_away"] = None if r["attached"] else _days_since(r.get("last_seen"), now)
+                if kind and r["kind_label"] != kind:
+                    continue
+                if away_days is not None and (r["attached"] or (r["days_away"] is not None and r["days_away"] <= int(away_days))):
+                    continue
                 s = c.execute("SELECT * FROM ix_snap WHERE drive_key=? AND complete=1 ORDER BY id DESC LIMIT 1", (r["key"],)).fetchone()
                 r["last"] = dict(s) if s else None
                 r["running"] = r["key"] in self.running
                 r["files"] = c.execute("SELECT COUNT(*) FROM ix_cur WHERE drive_key=?", (r["key"],)).fetchone()[0]
-        return rows
+                out.append(r)
+        return out
+
+    # ---- remove from the index (soft) and Undo -----------------------------------------------------------------------
+    def forget(self, keys, busy=lambda mount: False, by="user"):
+        """Take drives / cards off the index page. Only index rows are hidden (a stamp on the drive row); nothing on any drive is read, written or deleted, and the
+        file-index rows stay so Undo (restore) brings it all back. Refused for a drive that is being indexed, has a swap unfinished, or (attached) has a copy running.
+        -> {"removed": [{key,name,files,removed_at}], "refused": [{key,name,reason}], "missing": [key]}"""
+        out = {"removed": [], "refused": [], "missing": []}
+        with self.lock, self._c() as c:
+            for key in dict.fromkeys(keys):
+                d = c.execute("SELECT * FROM ix_drive WHERE key=?", (key,)).fetchone()
+                if not d:
+                    out["missing"].append(key); continue
+                d = dict(d)
+                if is_removed(d):
+                    continue                                              # already removed: nothing to do, not an error
+                why = None
+                if key in self.running:
+                    why = "it is being indexed right now"
+                elif c.execute("SELECT 1 FROM ix_swap_pending WHERE drive_key=?", (key,)).fetchone():
+                    why = "an index update on it is unfinished"
+                elif d["attached"] and d["mount"] and busy(d["mount"]):
+                    why = "it is plugged in and a copy is running on it"
+                if why:
+                    out["refused"].append({"key": key, "name": d["name"], "reason": why}); continue
+                at = self._stamp(d["removed_at"], d["restored_at"])
+                c.execute("UPDATE ix_drive SET removed_at=?, removed_by=? WHERE key=?", (at, by, key))
+                n = c.execute("SELECT COUNT(*) FROM ix_cur WHERE drive_key=?", (key,)).fetchone()[0]
+                out["removed"].append({"key": key, "name": d["name"], "files": n, "removed_at": at})
+        for r in out["removed"]:
+            audit.log("index_removed", drive=r["name"], key=r["key"], files=r["files"], by=by, note="index rows hidden; nothing on the drive was touched")
+        return out
+
+    def restore(self, keys, by="user"):
+        """Undo a remove: stamp restored_at newer than removed_at. -> {"restored": [{key,name}], "missing": [key]}"""
+        out = {"restored": [], "missing": []}
+        with self.lock, self._c() as c:
+            for key in dict.fromkeys(keys):
+                d = c.execute("SELECT * FROM ix_drive WHERE key=?", (key,)).fetchone()
+                if not d:
+                    out["missing"].append(key); continue
+                d = dict(d)
+                if not is_removed(d):
+                    continue
+                c.execute("UPDATE ix_drive SET restored_at=? WHERE key=?", (self._stamp(d["removed_at"], d["restored_at"]), key))
+                out["restored"].append({"key": key, "name": d["name"]})
+        for r in out["restored"]:
+            audit.log("index_restored", drive=r["name"], key=r["key"], by=by)
+        return out
 
     # ---- re-index: stage, then swap ---------------------------------------
     def reindex(self, key, busy=lambda mount: False, wait=False):
         with self.lock, self._c() as c:
             d = c.execute("SELECT * FROM ix_drive WHERE key=?", (key,)).fetchone()
             if not d: return {"ok": False, "error": "unknown drive"}
+            if is_removed(dict(d)): return {"ok": False, "error": "it is removed from the index: restore it first"}
             if key in self.running: return {"ok": False, "error": "already indexing"}
             if not d["attached"] or not d["mount"] or not os.path.isdir(d["mount"]): return {"ok": False, "error": "drive not attached"}
             if busy(d["mount"]): return {"ok": False, "error": "an offload is running on this drive; the index waits for it"}
@@ -390,24 +519,28 @@ class DiskIndex:
         fq = build_fts_query(q)
         if not fq: return []
         with self._c() as c:
-            return [dict(r) for r in c.execute("SELECT c.drive_key, d.name drive, c.path, c.size, c.mtime FROM ix_fts f JOIN ix_cur c ON c.id=f.rowid JOIN ix_drive d ON d.key=c.drive_key WHERE ix_fts MATCH ? LIMIT ?", (fq, limit))]
+            return [dict(r) for r in c.execute("SELECT c.drive_key, d.name drive, c.path, c.size, c.mtime FROM ix_fts f JOIN ix_cur c ON c.id=f.rowid JOIN ix_drive d ON d.key=c.drive_key WHERE ix_fts MATCH ? AND " + LIVE_D + " LIMIT ?", (fq, limit))]
 
     def holders(self, name, size):
         with self._c() as c:
-            return [dict(r) for r in c.execute("SELECT d.name drive, d.attached, c.path FROM ix_cur c JOIN ix_drive d ON d.key=c.drive_key WHERE c.name=? AND c.size=?", (name, size))]
+            return [dict(r) for r in c.execute("SELECT d.name drive, d.attached, c.path FROM ix_cur c JOIN ix_drive d ON d.key=c.drive_key WHERE c.name=? AND c.size=? AND " + LIVE_D, (name, size))]
 
     # ---- the other Mac's disk index (pulled over the node link; derived data, replaced whole per drive, never written to a drive) ----
     def serve_summary(self):
         """What this Mac offers a peer: its drives with the last complete snapshot marker. Names, sizes and dates only."""
         out = []
-        for d in self.drives():
+        for d in self.drives(show="all"):
             last = d.get("last") or {}
-            out.append({"key": d["key"], "name": d["name"], "serial": d["serial"], "uuid": d["uuid"], "capacity": d["capacity"], "kind": d["kind"], "last_seen": d["last_seen"],
-                        "attached": d["attached"], "files": d["files"], "snap_id": last.get("id"), "snap_finished": last.get("finished")})
+            out.append({"key": d["key"], "name": d["name"], "serial": d["serial"], "uuid": d["uuid"], "capacity": d["capacity"], "kind": d["kind"], "kind_label": d["kind_label"], "last_seen": d["last_seen"],
+                        "attached": d["attached"], "files": d["files"], "snap_id": last.get("id"), "snap_finished": last.get("finished"),
+                        "removed_at": d["removed_at"], "restored_at": d["restored_at"]})      # the remove travels as the two stamps: the other Mac hides / shows its copy by them
         return out
 
     def serve_rows(self, key, after=0, limit=5000):
         with self._c() as c:
+            d = c.execute("SELECT removed_at, restored_at FROM ix_drive WHERE key=?", (key,)).fetchone()
+            if d and is_removed(dict(d)):
+                return {"rows": [], "upto": int(after), "more": False}
             rows = [dict(r) for r in c.execute("SELECT id,path,name,size,mtime FROM ix_cur WHERE drive_key=? AND id>? ORDER BY id LIMIT ?", (key, int(after), int(limit)))]
         return {"rows": rows, "upto": rows[-1]["id"] if rows else int(after), "more": len(rows) >= int(limit)}
 
@@ -432,8 +565,9 @@ class DiskIndex:
                 c.execute("DELETE FROM px_cur WHERE slot=? AND drive_key=?", (int(slot), d["key"]))
                 c.execute("INSERT OR REPLACE INTO px_cur(slot,drive_key,path,name,size,mtime) SELECT slot,drive_key,path,name,size,mtime FROM px_stage WHERE slot=? AND drive_key=?", (int(slot), d["key"]))
                 c.execute("DELETE FROM px_stage WHERE slot=? AND drive_key=?", (int(slot), d["key"]))
-                c.execute("INSERT OR REPLACE INTO px_drive(slot,key,peer,name,serial,uuid,capacity,kind,last_seen,attached,files,snap_id,snap_finished,pulled) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                          (int(slot), d["key"], peer, d["name"], d["serial"], d["uuid"], d["capacity"], d["kind"], d["last_seen"], d["attached"], d["files"], d["snap_id"], d["snap_finished"], time.strftime("%Y-%m-%dT%H:%M:%S")))
+                c.execute("INSERT OR REPLACE INTO px_drive(slot,key,peer,name,serial,uuid,capacity,kind,last_seen,attached,files,snap_id,snap_finished,pulled,removed_at,restored_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                          (int(slot), d["key"], peer, d["name"], d["serial"], d["uuid"], d["capacity"], d["kind"], d["last_seen"], d["attached"], d["files"], d["snap_id"], d["snap_finished"], time.strftime("%Y-%m-%dT%H:%M:%S"),
+                           d.get("removed_at"), d.get("restored_at")))
                 c.execute("COMMIT")
             except BaseException:
                 c.execute("ROLLBACK"); raise
@@ -443,9 +577,29 @@ class DiskIndex:
         with self.lock, self._c() as c:
             c.execute("UPDATE px_drive SET attached=?, last_seen=? WHERE slot=? AND key=?", (d["attached"], d["last_seen"], int(slot), d["key"]))
 
-    def peer_drives(self):
+    def peer_stamps(self, slot, d):
+        """The other Mac's remove / restore stamps for one of its drives, merged as the maximum of each (a stamp never goes back). True when the drive is now removed.
+        Nothing is deleted here: the pulled rows stay, hidden, so a restore on the other Mac shows them again without a second pull."""
+        ra, rs = d.get("removed_at"), d.get("restored_at")
+        with self.lock, self._c() as c:
+            cur = c.execute("SELECT removed_at, restored_at FROM px_drive WHERE slot=? AND key=?", (int(slot), d["key"])).fetchone()
+            ra = max([x for x in (ra, cur["removed_at"] if cur else None) if x] or [None], default=None)
+            rs = max([x for x in (rs, cur["restored_at"] if cur else None) if x] or [None], default=None)
+            if cur:
+                c.execute("UPDATE px_drive SET removed_at=?, restored_at=? WHERE slot=? AND key=?", (ra, rs, int(slot), d["key"]))
+        return is_removed({"removed_at": ra, "restored_at": rs})
+
+    def peer_drives(self, include_removed=False):
         with self._c() as c:
-            return [dict(r) for r in c.execute("SELECT * FROM px_drive ORDER BY slot,name")]
+            rows = [dict(r) for r in c.execute("SELECT * FROM px_drive ORDER BY slot,name")]
+        out = []
+        for r in rows:
+            r["removed"] = is_removed(r)
+            if r["removed"] and not include_removed:
+                continue
+            r["kind_label"] = kind_label(r)                      # the other Mac's own role answer is not known here; the name rule still applies (never 'card' for 2T5-* / 4TE##)
+            out.append(r)
+        return out
 
     def peer_search(self, q, limit=100):
         q = (q or "").strip()
@@ -454,4 +608,4 @@ class DiskIndex:
         like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
         with self._c() as c:
             return [dict(r) for r in c.execute("SELECT c.slot, d.peer, d.name drive, d.attached, c.path, c.size, c.mtime FROM px_cur c JOIN px_drive d ON d.slot=c.slot AND d.key=c.drive_key "
-                                               "WHERE c.path LIKE ? ESCAPE '\\' ORDER BY c.path LIMIT ?", (like, int(limit)))]
+                                               "WHERE c.path LIKE ? ESCAPE '\\' AND " + LIVE_D + " ORDER BY c.path LIMIT ?", (like, int(limit)))]

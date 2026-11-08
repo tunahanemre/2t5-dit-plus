@@ -449,7 +449,14 @@ def _catalogue(q, body, h): return cameras.listing()
 def _rules(q, body, h): return {"rules": ident.FORMAT_RULES}
 
 @route("GET", "/api/index/drives")
-def _ixd(q, body, h): return {"drives": IDX.drives()}
+def _ixd(q, body, h):
+    """?show=live|removed|all (default live) &kind=card|backup drive|ignored|unknown &away_days=N (not attached for more than N days). Each row has kind_label, never_card, days_away, removed."""
+    ad = q.get("away_days")
+    if ad not in (None, ""):
+        if not re.fullmatch(r"\d{1,5}", ad): raise ValueError("away_days is a whole number of days")
+        ad = int(ad)
+    else: ad = None
+    return {"drives": IDX.drives(show=q.get("show") or "live", kind=q.get("kind") or None, away_days=ad)}
 
 @route("GET", "/api/index/browse")
 def _ixb(q, body, h): return IDX.browse(q["drive"], q.get("path", ""))
@@ -542,7 +549,33 @@ def _drole(key, q, body, h):
     except KeyError as e: return 404, {"error": e.args[0]}
 
 @route("POST", "/api/volume/mark-card")
-def _mc(q, body, h): HUB.mark_card(body["mount"]); return {"ok": True}
+def _mc(q, body, h): HUB.mark_card(body["mount"]); return {"ok": True}       # raises ValueError (400, plain words) for a volume that is not attached, or that can never be a card
+
+# ---- take drives / cards off the Disks page: a soft remove of INDEX rows only, with Undo; the person at the keyboard, never an agent ----
+def _index_keys(body):
+    keys = body.get("drives")
+    if not isinstance(keys, list) or not keys or len(keys) > 500 or not all(isinstance(k, str) and 0 < len(k) <= 300 for k in keys):
+        raise ValueError("drives is a list of 1 to 500 drive keys")
+    return keys
+
+@route("POST", "/api/index/forget")
+def _ixforget(q, body, h):
+    _human_only(h)
+    keys = _index_keys(body)
+    def busy(mount):
+        for jid in list(HUB.running):
+            if db.one("SELECT 1 FROM job j WHERE j.id=? AND j.source_path=?", (jid, mount)) or db.one("SELECT 1 FROM job_dest WHERE job_id=? AND root=?", (jid, mount)):
+                return True
+        return False
+    r = IDX.forget(keys, busy)
+    if r["refused"] and not r["removed"]:
+        return 409, {"error": "; ".join("%s: %s" % (x["name"], x["reason"]) for x in r["refused"]), **r}
+    return r
+
+@route("POST", "/api/index/restore")
+def _ixrestore(q, body, h):
+    _human_only(h)
+    return IDX.restore(_index_keys(body))
 
 @route("POST", "/api/job/(\\d+)/retry")
 def _retry(jid, q, body, h): HUB.retry(int(jid)); return {"ok": True}
