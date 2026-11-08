@@ -1169,7 +1169,8 @@ def main():
     READY = False
     BOOT["why"] = "starting"
     try:                                                                    # finder-open: the per-launch token of the Player app (dit/standalone.py)
-        standalone.start()
+        standalone.start(PORT)
+        standalone.COPYING = lambda: bool(getattr(HUB, "running", None))
     except OSError:
         log.exception("standalone token")
     serve("127.0.0.1", PORT, Handler)

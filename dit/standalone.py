@@ -68,11 +68,14 @@ def _jsave(name, obj):
     os.replace(tmp, p)
 
 
-def start():
-    """Server start: a fresh token (file mode 0600), a new session; the previous playlist moves to 'last'."""
+def start(port=None):
+    """Server start: a fresh token (file mode 0600), a new session; the previous playlist moves to 'last'. `port` is written next to the token (Quick Look extensions read it)."""
     global TOKEN, SESSION, LAST
     _mk(appdir())
     _mk(appdir("standalone"))
+    if port:
+        with open(appdir("standalone.port"), "w") as pf:
+            pf.write(str(int(port)))
     TOKEN = secrets.token_hex(32)
     SESSION = secrets.token_hex(6)
     tp = appdir("standalone.token")
@@ -511,7 +514,43 @@ def _lut_pre(c, lut):
 
 
 def frame(sid, f, w, lut=None):
-    c = ensure_probe(get_clip(sid))
+    return _frame_of(ensure_probe(get_clip(sid)), f, w, lut)
+
+
+_peek_sem = threading.BoundedSemaphore(2)
+
+
+def peek(path, f=None, w=240):
+    """A JPEG of one frame of a media file WITHOUT opening it into the playlist (Quick Look thumbnails / previews). Only media files of known types; it returns a picture, never file bytes.
+    Cached in the app folder; at most two decodes at once (Finder asks for a whole folder). -> (bytes, None) | (None, (code, text))."""
+    if not isinstance(path, str) or not path:
+        return None, (400, "path is needed")
+    p = _real(path)
+    if not _media_ok(p) or not os.path.isfile(p):
+        return None, (404, "not a media file")
+    w = max(32, min(int(w or 240), 1920))
+    st = os.stat(p)
+    key = hashlib.sha1(("%s|%d|%d|%s|%d" % (p, st.st_size, int(st.st_mtime), f, w)).encode()).hexdigest()[:20]
+    cp = cache("peek", key + ".jpg")
+    if os.path.isfile(cp):
+        return open(cp, "rb").read(), None
+    if not _peek_sem.acquire(timeout=20):
+        return None, (503, "busy")
+    try:
+        c = {"id": "peek-" + key, "key": p, "files": [p], "name": os.path.basename(p), "dir": os.path.dirname(p), "sounds": [], "sound_scan": True}
+        ensure_probe(c)
+        total = sum(_frames(t) or 0 for t in c["mtech"]) or 1
+        data, err = _frame_of(c, int(total * 0.1) if f is None else int(f), w, None)
+        if data:
+            with open(cp + ".tmp", "wb") as fh:
+                fh.write(data)
+            os.replace(cp + ".tmp", cp)
+        return data, err
+    finally:
+        _peek_sem.release()
+
+
+def _frame_of(c, f, w, lut=None):
     if c.get("missing"):
         return None, (404, "the file is no longer there")
     total = sum(_frames(t) or 0 for t in c["mtech"]) or None
@@ -525,6 +564,8 @@ def frame(sid, f, w, lut=None):
         fam = decoders.family(path, tech)
         if not decoders.can_decode(fam):
             return None, (501, decoders.note_for(fam))
+    if fam == "arri":
+        w = max(int(w), 256)                                       # art-cmd renders no smaller than 256 px wide (measured: it refuses 240)
     pre, err = _lut_pre(c, lut)
     if err:
         return None, err
@@ -824,6 +865,7 @@ def facts_for(c, path, tech=None):
 
 # ---------------------------------------------------------------------------------------------------------------- the worker: player proxies and exports, one at a time
 _PROXY_FAILED = {}
+COPYING = None                                # set by server.py: callable -> True while an offload copies on this Mac
 _Q = collections.deque()
 _Q_CV = threading.Condition()
 JOBS = collections.OrderedDict()
@@ -868,6 +910,8 @@ def _work():
                 _Q_CV.wait(30)
             kind, sid, jid = _Q[0]
         ok, why = power.gate(light=False)
+        if ok and COPYING and COPYING():                           # a running offload always wins (same rule as the DIT+ queue)
+            ok, why = False, "Waiting: a card is copying"
         if not ok:
             if jid in JOBS:
                 JOBS[jid].update(state="waiting", waiting=why)
@@ -1375,6 +1419,10 @@ def dispatch(method, rest, q, body, h):
             if r == "playlist": return playlist_doc()
             if r == "playlist/last": return last_doc()
             if r == "info": return info_doc()
+            if r == "peek":
+                data, err = peek(q.get("path"), q.get("f"), q.get("w") or 240)
+                if err: return err[0], {"error": err[1]}
+                return 200, data, "image/jpeg"
             if r == "settings": return settings_doc()
             if r == "presets": return presets_doc()
             if r == "exports": return exports_doc()

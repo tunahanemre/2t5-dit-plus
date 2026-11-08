@@ -361,6 +361,36 @@ def test_export_waits_when_power_saver_says_so(sa, monkeypatch):
     monkeypatch.setattr(power, "gate", lambda light=False, override=False: (True, None))
 
 
+def test_peek_gives_a_picture_of_a_media_file_only_and_adds_nothing_to_the_playlist(sa):
+    p = mp4(sa.tmp, "q/Q1.mp4", fps=25, dur=2.0)
+    secret = sa.tmp / "q" / "notes.txt"
+    secret.write_text("private")
+    url = "/api/standalone/peek?path=%s&w=320" % urllib.parse.quote(p)
+    assert sa.get(url, token=False)[0] == 401 and sa.ro(url)[0] == 403
+    st, jpg, h = sa.get(url)
+    assert st == 200 and h["Content-Type"] == "image/jpeg" and jpg[:2] == b"\xff\xd8"
+    assert M.number_of(sa.get(url + "&f=17")[1]) == 17
+    for bad in (str(secret), "/etc/passwd", str(sa.tmp / "nope.mp4"), ""):
+        assert sa.get("/api/standalone/peek?path=%s" % urllib.parse.quote(bad))[0] in (400, 404), bad
+    assert sa.get("/api/standalone/playlist")[1]["items"] == []                       # a thumbnail is not an open
+    assert os.listdir(standalone.appdir("standalone", "peek"))
+
+
+def test_a_running_offload_holds_the_export_queue(sa, monkeypatch):
+    p = mp4(sa.tmp, "c/C1.mp4", dur=1.0)
+    sid = sa.post("/api/standalone/open", {"paths": [p]})[1]["added"][0]["id"]
+    out = sa.tmp / "exports4"
+    out.mkdir()
+    state = {"copying": True}
+    monkeypatch.setattr(standalone, "COPYING", lambda: state["copying"])
+    r = sa.post("/api/standalone/%s/export" % sid, {"preset": "edit", "out_dir": str(out)})[1]
+    time.sleep(1.5)
+    j = next(x for x in sa.get("/api/standalone/exports")[1]["jobs"] if x["id"] == r["job"]["id"])
+    assert j["state"] == "waiting" and "card is copying" in j["waiting"]
+    state["copying"] = False
+    assert wait_job(sa, j["id"])["state"] == "done"
+
+
 # ------------------------------------------------------------------------------------------------------------ settings, presets, Finder default
 def test_settings_and_named_presets(sa):
     s = sa.get("/api/standalone/settings")[1]
