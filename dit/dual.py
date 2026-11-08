@@ -15,7 +15,7 @@ from . import config, db, node, role, audit, group, VERSION
 
 log = logging.getLogger("dit.dual")
 
-PROTOCOL = 3                                   # bump when the wire format or the replicated column set changes meaning
+PROTOCOL = 4                                   # bump when the wire format or the replicated column set changes meaning
 SEP = "\x1f"
 SKEW_LIMIT_S = 300                             # a peer row stamped more than this after the peer's own clock is quarantined
 BATCH = 400
@@ -38,14 +38,14 @@ def _on_battery():
 SHARED = {"project": ["id"], "shoot_day": ["id"], "camera": ["id"], "camera_lens": ["camera_id", "gear_uid"], "card": ["id"],
           "drive": ["id"], "drive_assign": ["project_id", "role"]}
 OWNED = {"job": ["id"], "job_dest": ["job_id", "role"], "job_file": ["job_id", "rel"], "job_file_dest": ["job_id", "rel", "role"],
-         "clip": ["job_id", "rel"], "report": ["id"], "alert": ["id"], "event": ["id"], "av_sync": ["id"]}
+         "clip": ["job_id", "rel"], "report": ["id"], "alert": ["id"], "event": ["id"], "av_sync": ["id"], "track_name": ["id"]}
 PK = {**SHARED, **OWNED}
-OWNER_COL = {"job": "id", "job_dest": "job_id", "job_file": "job_id", "job_file_dest": "job_id", "clip": "job_id", "report": "id", "alert": "id", "event": "id", "av_sync": "id"}
-CLS = {**{t: 0 for t in SHARED}, "job": 1, "report": 1, "alert": 1, "event": 1, "av_sync": 1, "job_dest": 2, "job_file": 2, "job_file_dest": 2, "clip": 2}
-ID_TABLES = ("project", "shoot_day", "camera", "card", "drive", "job", "report", "alert", "event", "av_sync")
+OWNER_COL = {"job": "id", "job_dest": "job_id", "job_file": "job_id", "job_file_dest": "job_id", "clip": "job_id", "report": "id", "alert": "id", "event": "id", "av_sync": "id", "track_name": "id"}
+CLS = {**{t: 0 for t in SHARED}, "job": 1, "report": 1, "alert": 1, "event": 1, "av_sync": 1, "track_name": 1, "job_dest": 2, "job_file": 2, "job_file_dest": 2, "clip": 2}
+ID_TABLES = ("project", "shoot_day", "camera", "card", "drive", "job", "report", "alert", "event", "av_sync", "track_name")
 STAMPED = ("project", "shoot_day", "camera", "camera_lens", "card", "drive", "drive_assign")
 DELETABLE = ("project", "report")
-FK_PROJECT = ("shoot_day", "camera", "card", "job", "report", "alert", "drive_assign")
+FK_PROJECT = ("shoot_day", "camera", "card", "job", "report", "alert", "drive_assign", "track_name")
 LIVE = "(deleted_at IS NULL OR (restored_at IS NOT NULL AND restored_at >= deleted_at))"
 
 
@@ -347,7 +347,7 @@ def changes(cls, after, limit=BATCH):
     return repl.serve_guard(go)
 
 
-RECOVERY_ORDER = ["project", "shoot_day", "camera", "camera_lens", "card", "drive", "drive_assign", "job", "report", "alert", "event", "job_dest", "job_file", "job_file_dest", "clip", "av_sync"]
+RECOVERY_ORDER = ["project", "shoot_day", "camera", "camera_lens", "card", "drive", "drive_assign", "job", "report", "alert", "event", "job_dest", "job_file", "job_file_dest", "clip", "av_sync", "track_name"]
 
 
 def recovery_rows(t, after_rowid, slot, limit=BATCH):
