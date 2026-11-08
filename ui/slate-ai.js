@@ -1,6 +1,6 @@
 'use strict';
 /* Setup, Slates: "Slate reading AI". Which AI reads a slate frame the built-in reader could not: None / Claude / Gemini / ChatGPT, through its command-line tool (CLI) or an API key.
-   Per-Mac settings (server, feature/first-run-api): slate_ai_provider none|claude|gemini|openai, slate_ai_mode cli|api_key, slate_ai_model (optional), slate_ai_key_set {provider: bool}.
+   Per-Mac settings (server, dit/slateai.py): slate_ai_provider none|claude|gemini|openai|local, slate_ai_mode cli|api_key, slate_ai_model (optional), slate_ai_key_set {provider: bool} (also in /api/state.settings and top level).
    Keys never go through settings: POST /api/slates/ai/key {provider, key} puts one in this Mac's Keychain ('' removes it). POST /api/slates/ai/test -> {ok, fields, confidence, note}.
    CLI found / signed in comes from the first-run items slate-ai-cli-<provider> (status ok = found and signed in, broken = found, not signed in, missing = not found).
    In-page messages only. Classic script: uses $, $$, esc, api, poll, KIT, S. */
@@ -10,8 +10,8 @@
   const cur = () => (S.st && S.st.settings) || {};
   const prov = (s) => (P[s.slate_ai_provider] ? s.slate_ai_provider : 'none');
   const mode = (s) => (s.slate_ai_mode === 'api_key' ? 'api_key' : 'cli');
-  const ALIAS = { openai: 'codex' };                                   // the first-run check calls ChatGPT's tool 'codex'
-  const prov1 = (p) => { const it = window.DITReady && DITReady.item('slate_ai'); return it && (it.providers || []).find((x) => x.id === (ALIAS[p] || p)) || null; };
+  /* the first-run item 'slate_ai' lists providers under the same ids as the setting (claude | gemini | openai | local); `cli` is the tool's command name (openai -> codex) */
+  const prov1 = (p) => { const it = window.DITReady && DITReady.item('slate_ai'); return it && (it.providers || []).find((x) => x.id === p) || null; };
 
   function service(s) {
     const p = prov(s);
@@ -25,7 +25,7 @@
     const st = pr.installed && pr.signed_in ? ['Found and signed in', 'ok'] : pr.installed ? ['Found, not signed in', 'warn'] : ['Not found on this Mac', 'bad'];
     const u = /^https?:\/\//i.test(h.url || '') ? h.url : '';
     return `<div class="ai-box"><span class="chip ${st[1]}">${st[0]}</span> <span class="small muted">${esc(nm)}${pr.version ? ' ' + esc(pr.version) : ''}${pr.found_at ? ' at ' + esc(pr.found_at) : ''}</span>
-      ${pr.usable ? '' : `<p class="small">${esc(pr.installed ? 'Open Terminal, type ' + (pr.id === 'codex' ? 'codex' : pr.id) + ' and sign in once, then press Check.' : (h.note || 'Install it, sign in once, then press Check.'))}${u && !pr.installed ? ` <a class="btn" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(h.label || 'Get the ' + nm)}<span class="vh"> (opens in a new tab)</span></a>` : ''}</p>`}
+      ${pr.usable ? '' : `<p class="small">${esc(pr.installed ? 'Open Terminal, type ' + (pr.cli || pr.id) + ' and sign in once, then press Check.' : (h.note || 'Install it, sign in once, then press Check.'))}${u && !pr.installed ? ` <a class="btn" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(h.label || 'Get the ' + nm)}<span class="vh"> (opens in a new tab)</span></a>` : ''}</p>`}
       <button type="button" class="btn" data-ai-check>Check</button></div>`;
   }
   function html(s, ro) {

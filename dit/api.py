@@ -91,7 +91,17 @@ def state(hub):
     recent = [job_card(hub, j) for j in db.q("SELECT * FROM job ORDER BY id DESC LIMIT 30") if j["id"] not in seen_jobs]
     alerts = db.q("SELECT id,kind,level,text,card_key,created,tg_state FROM alert WHERE active=1 ORDER BY id DESC LIMIT 40")
     return {"version": VERSION, "now": db.now(), "project": proj, "day": day, "cards": cards, "pending_drives": hub.pending_drives(), "drives_pending": len(hub.pending_drives()), "recent_jobs": recent, "alerts": alerts, "internal": fmt_free(), "telegram": notify.status(),
-            "setup_needed": firstrun.needed(), "keep_awake": hub.keep.active, "last_wake": hub.last_wake, "link": (dual.link_info(hub) if node.configured() else repl.link_info(hub)), "live": getattr(hub, "live", True), "settings": {k: db.get_setting(k) for k in config.DEFAULTS}}
+            "setup_needed": firstrun.needed(), "keep_awake": hub.keep.active, "last_wake": hub.last_wake, "link": (dual.link_info(hub) if node.configured() else repl.link_info(hub)), "live": getattr(hub, "live", True), "settings": {**{k: db.get_setting(k) for k in config.DEFAULTS}, "slate_ai_key_set": _ai_keys()},
+            "slate_ai_provider": db.get_setting("slate_ai_provider", "none"), "slate_ai_mode": db.get_setting("slate_ai_mode", "cli"), "slate_ai_model": db.get_setting("slate_ai_model", ""), "slate_ai_key_set": _ai_keys()}
+
+
+def _ai_keys():
+    """{claude|gemini|openai|local: bool}: is an API key stored in this Mac's Keychain (existence only, never the key)."""
+    try:
+        from . import slateai
+        return slateai.keys_set()
+    except Exception:
+        return {}
 
 
 def project_detail(pid):

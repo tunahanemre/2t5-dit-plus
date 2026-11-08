@@ -1,4 +1,4 @@
-// Command app is the native macOS window for the 2T5 DIT server (Wails v2, same approach as 2T5 DECK+: Go shell + webview).
+// Command app is the native macOS window for the 2T5 DIT+ server (Wails v2, same approach as 2T5 DECK+: Go shell + webview).
 // The window shows the DIT page served by the local server; the launchd job stays the server. See app.go.
 package main
 

@@ -13,8 +13,8 @@
   const PERM = ['removable_volumes', 'local_network', 'full_disk_access', 'notifications'];       // macOS does not let anyone ask: `unknown` is normal, never an error
   const ACTIVE = (s) => s === 'queued' || s === 'running' || s === 'paused' || /^waiting/.test(s || '');
   /* the inline "Needs X" for features that have no gate of their own is read from the items' needed_for text */
-  const FEAT_ITEM = { group: /group|other mac|sharing/i };
-  const FEAT_GATE = { raw: ['r3d', 'arri', 'braw'], agents: ['slate_ai'] };
+  const FEAT_ITEM = { group: /group|other mac|sharing/i };                       // fallback for an older server that has no group_sync gate
+  const FEAT_GATE = { raw: ['r3d', 'arri', 'braw'], agents: ['slate_agents'], group: ['group_sync'] };
   const items = () => (R.d && R.d.items) || [];
   const lc = (t) => String(t).replace(/^[A-Z](?![A-Z])/, (c) => c.toLowerCase());
   const lacking = (i) => ['missing', 'outdated', 'broken'].includes(i.status);
@@ -157,7 +157,8 @@
   }
   function need(feat) {
     if (!R.d) return '';
-    if (FEAT_GATE[feat]) { const g = R.g && FEAT_GATE[feat].map((k) => R.g[k]).find(Boolean); return gate(g); }
+    if (FEAT_GATE[feat] && R.g && FEAT_GATE[feat].some((k) => k in R.g)) { const g = FEAT_GATE[feat].map((k) => R.g[k]).find(Boolean); return gate(g); }      // the server knows this gate
+    if (FEAT_GATE[feat] && feat !== 'group') return '';
     const re = FEAT_ITEM[feat]; if (!re) return '';
     const a = items().filter((i) => lacking(i) && (i.needed_for || []).some((t) => re.test(t))).slice(0, 2);
     return a.map((i) => gate({ dep: i.id, name: i.name, can_install: i.can_install })).join(' ');

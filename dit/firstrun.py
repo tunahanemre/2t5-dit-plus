@@ -15,8 +15,9 @@ from . import config, db, decoders, meta, audit
 NAME = "2T5 DIT+"
 APP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CACHE_TTL = 60.0
-KEYCHAIN_SERVICE = "2T5 DIT+ slate AI"        # one generic-password item per provider; account = anthropic | gemini | openai (the slate-agent settings screen stores them here)
-KEYCHAIN_ACCOUNTS = {"claude": "anthropic", "gemini": "gemini", "codex": "openai"}
+KEYCHAIN_SERVICE = "2T5 DIT+ slate AI"        # one generic-password item per provider; account = the provider name: claude | gemini | openai | local (same as dit/slateai.py, which stores them)
+KEYCHAIN_ACCOUNTS = {"claude": "claude", "gemini": "gemini", "openai": "openai", "local": "local"}
+AI_PROVIDERS = ("none", "claude", "gemini", "openai", "local")       # = dit/slateai.PROVIDERS (setting slate_ai_provider); slate_ai_mode is cli | api_key. The ChatGPT command line tool is called `codex`.
 
 SETTINGS = {
     "removable": "x-apple.systempreferences:com.apple.preference.security?Privacy_RemovableVolumes",
@@ -314,21 +315,29 @@ def p_braw_sdk():
 
 
 def _providers():
-    """The slate-reading AIs this Mac could use: command line tools (claude, gemini, codex) and keys kept in the Keychain. Looks only in standard places."""
+    """The slate-reading AIs this Mac could use: command line tools (claude, gemini, codex for openai) and keys kept in the Keychain. Looks only in standard places.
+    Ids are the provider names of the slate side (claude | gemini | openai | local)."""
     out = []
     specs = [("claude", "Claude", "https://docs.claude.com/en/docs/claude-code/setup", "claude",
               lambda: _exists(os.path.join(_home(), ".claude", ".credentials.json")) or _keychain("Claude Code-credentials", None) or bool(os.environ.get("ANTHROPIC_API_KEY"))),
              ("gemini", "Gemini", "https://github.com/google-gemini/gemini-cli", "gemini",
               lambda: _exists(os.path.join(_home(), ".gemini", "oauth_creds.json")) or bool(os.environ.get("GEMINI_API_KEY"))),
-             ("codex", "ChatGPT (Codex)", "https://github.com/openai/codex", "codex",
+             ("openai", "ChatGPT (Codex)", "https://github.com/openai/codex", "codex",
               lambda: _exists(os.path.join(_home(), ".codex", "auth.json")) or bool(os.environ.get("OPENAI_API_KEY")))]
     for pid, name, url, exe, signed in specs:
         path = _which(exe)
         key = _keychain(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNTS[pid])
         sin = bool(path and signed())
-        out.append({"id": pid, "name": name, "installed": bool(path), "signed_in": sin, "has_key": key, "usable": bool(sin or key), "found_at": path,
+        out.append({"id": pid, "name": name, "installed": bool(path), "signed_in": sin, "has_key": key, "usable": bool(sin or key), "found_at": path, "cli": exe,
                     "version": _version_of(path) if path else None,
                     "how": _how("link", "Open the %s install page" % name, url=url, note="Install it, then open Terminal, type %s and sign in." % exe)})
+    try:
+        base = (db.get_setting("slate_ai_base_url", "") or "").strip()
+    except Exception:
+        base = ""
+    out.append({"id": "local", "name": "A local model server", "installed": False, "signed_in": False, "has_key": _keychain(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNTS["local"]),
+                "usable": bool(base), "found_at": base or None, "cli": None, "version": None,        # not probed over the network here: usable = an address is set (Test in Setup: Slates proves it)
+                "how": _how("settings", "Open Setup: Slates", url=IN_APP_SLATES, note="Type the address of an Ollama or LM Studio server in Setup: Slates.")})
     return out
 
 
@@ -341,28 +350,44 @@ def _keychain(service, account):
 def p_slate_ai():
     prov = _providers()
     try:
-        chosen = (db.get_setting("slate_ai_provider", "") or "").strip().lower()
-        mode = (db.get_setting("slate_ai_mode", "") or "").strip().lower()
+        chosen = (db.get_setting("slate_ai_provider", "none") or "none").strip().lower()
+        mode = (db.get_setting("slate_ai_mode", "cli") or "cli").strip().lower()
     except Exception:
-        chosen, mode = "", ""
+        chosen, mode = "none", "cli"
+    if chosen not in AI_PROVIDERS:
+        chosen = "none"
+    if mode not in ("cli", "api_key"):
+        mode = "cli"
     by = {p["id"]: p for p in prov}
     name = "Slate reading AI"
     nf = ["Reading clapperboards with an AI (scene, shot, take)"]
-    if mode == "off":
-        return _item("slate_ai", name, False, nf, "ok", None, None, _how("settings", "Open Setup: Slates", url=IN_APP_SLATES, note="Slate reading with an AI is switched off. Turn it on there."), providers=prov, chosen=chosen or None)
-    pool = [by[chosen]] if chosen in by else prov
-    use = next((p for p in pool if p["usable"]), None)
-    if use:
-        return _item("slate_ai", name, False, nf, "ok", use["version"], use["found_at"], _how("settings", "Open Setup: Slates", url=IN_APP_SLATES, note="Choose which AI reads your slates."),
-                     providers=prov, chosen=chosen or use["id"])
-    inst = next((p for p in pool if p["installed"]), None)
-    if inst:
-        how = _how("settings", "Open Setup: Slates", url=IN_APP_SLATES, note="%s is installed but not signed in. Open Terminal, type %s and sign in, or add a key in Setup: Slates." % (inst["name"], inst["id"]))
-        return _item("slate_ai", name, False, nf, "broken", inst["version"], inst["found_at"], how, providers=prov, chosen=chosen or None)
-    first = by[chosen] if chosen in by else prov[0]
-    how = dict(first["how"])
-    how["note"] = "Slate reading with an AI needs one of Claude, Gemini or ChatGPT (Codex) on this Mac, or a key saved in Setup: Slates. Use whichever you already have. " + how["note"]
-    return _item("slate_ai", name, False, nf, "missing", None, None, how, providers=prov, chosen=chosen or None)
+    pick = _how("settings", "Open Setup: Slates", url=IN_APP_SLATES, note="Choose which AI reads your slates.")
+    extra = dict(providers=prov, chosen=(None if chosen == "none" else chosen), mode=mode)
+    if chosen == "none":                                     # nothing chosen: nothing is ever sent. The item says what this Mac could use.
+        real = [p for p in prov if p["id"] != "local"]
+        use = next((p for p in real if p["usable"]), None)
+        if use:
+            return _item("slate_ai", name, False, nf, "ok", use["version"], use["found_at"], pick, **extra)
+        inst = next((p for p in real if p["installed"]), None)
+        if inst:
+            how = _how("settings", "Open Setup: Slates", url=IN_APP_SLATES, note="%s is installed but not signed in. Open Terminal, type %s and sign in, or add a key in Setup: Slates." % (inst["name"], inst["cli"]))
+            return _item("slate_ai", name, False, nf, "broken", inst["version"], inst["found_at"], how, **extra)
+        how = dict(prov[0]["how"])
+        how["note"] = "Slate reading with an AI needs one of Claude, Gemini or ChatGPT (Codex) on this Mac, or a key saved in Setup: Slates. Use whichever you already have. " + how["note"]
+        return _item("slate_ai", name, False, nf, "missing", None, None, how, **extra)
+    p = by[chosen]                                           # one is chosen: it must work the way it was chosen (command line tool signed in | key in the Keychain | a local address)
+    ok = p["usable"] if chosen == "local" else (p["signed_in"] if mode == "cli" else p["has_key"])
+    if ok:
+        return _item("slate_ai", name, False, nf, "ok", p["version"] if mode == "cli" else None, p["found_at"], pick, **extra)
+    if mode == "cli" and p["installed"]:
+        how = _how("settings", "Open Setup: Slates", url=IN_APP_SLATES, note="%s is installed but not signed in. Open Terminal, type %s and sign in, or add a key in Setup: Slates." % (p["name"], p["cli"]))
+        return _item("slate_ai", name, False, nf, "broken", p["version"], p["found_at"], how, **extra)
+    if mode == "api_key":
+        how = _how("settings", "Open Setup: Slates", url=IN_APP_SLATES, note="Add your %s key in Setup: Slates. It is kept in this Mac's Keychain." % p["name"])
+        return _item("slate_ai", name, False, nf, "missing", None, None, how, **extra)
+    how = dict(p["how"])
+    how["note"] = "%s is chosen for slate reading but is not on this Mac. %s" % (p["name"], how["note"])
+    return _item("slate_ai", name, False, nf, "missing", None, None, how, **extra)
 
 
 _ts_cache = {"t": 0, "v": None}
@@ -433,7 +458,9 @@ AUTO_IDS = {"ffmpeg", "redline", "art_cmd", "python_parts", "python_sync", "pyth
 PROBE_BY_ID = {f.__name__[2:]: f for f in PROBES}
 # feature -> the items it needs (used by gate())
 FEATURES = {"r3d": ["rosetta", "redline"], "arri": ["art_cmd"], "braw": ["braw_sdk"], "slate_reading": ["apple_vision", "clt"], "slate_ai": ["slate_ai"], "sound_sync": ["python_sync"],
-            "aaf_export": ["python_aaf"], "video_tools": ["ffmpeg"]}
+            "aaf_export": ["python_aaf"], "video_tools": ["ffmpeg"],
+            "slate_agents": ["slate_ai"],           # an AI (command line tool, key or local server) reads the slates the built-in reader cannot (the UI asks DITReady.need('agents'))
+            "group_sync": ["tailscale"]}            # the other Mac / a group away from the same Wi-Fi (the UI asks DITReady.need('group'))
 DECODER_FEATURES = {"r3d", "arri", "braw"}
 
 
@@ -539,14 +566,24 @@ def mark_done():
     miss = [i["id"] for i in problems(its)]
     skipped = [i["id"] for i in its if not i["required"] and i["status"] in ("missing", "broken", "outdated")]
     rec = {"mac_id": mac_id(), "host": socket.gethostname(), "done_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "required_missing": miss, "optional_skipped": skipped}
+    if miss:                                                          # "Continue anyway": the person saw the list and went on. The screen stays quiet for exactly these items; a DIFFERENT required item going missing brings it back.
+        rec["skipped"] = {"at": rec["done_at"], "items": list(miss)}
     os.makedirs(config.STATE_DIR, exist_ok=True)                    # internal disk, never a guarded volume
     tmp = _marker_path() + ".tmp"
     with open(tmp, "w") as f:
         json.dump(rec, f, indent=1, sort_keys=True)
         f.flush(); os.fsync(f.fileno())
     os.rename(tmp, _marker_path())
-    audit.log("setup_done", host=rec["host"], required_missing=miss, optional_skipped=skipped)
-    return {"ok": True, "first_run": False, "setup_needed": bool(miss), "required_missing": miss, "optional_skipped": skipped}
+    audit.log("setup_done", host=rec["host"], required_missing=miss, optional_skipped=skipped, continued_anyway=bool(miss))
+    invalidate()
+    return {"ok": True, "first_run": False, "setup_needed": bool(miss), "required_missing": miss, "optional_skipped": skipped, "skipped": bool(miss), "quiet": True}
+
+
+def skipped_items():
+    """Required items the person chose to go on without ('Continue anyway'), [] when none."""
+    m = marker() or {}
+    s = m.get("skipped") or {}
+    return list(s.get("items") or []) if isinstance(s, dict) else []
 
 
 def needed():
@@ -555,7 +592,7 @@ def needed():
         if first_run():
             return True
         if time.time() - _need["t"] > CACHE_TTL:
-            _need.update(t=time.time(), v=bool(problems(items(only_required=True))))
+            _need.update(t=time.time(), v=bool([i for i in problems(items(only_required=True)) if i["id"] not in skipped_items()]))      # items the person already continued without stay quiet
         return _need["v"]
     except Exception:
         return False
@@ -567,7 +604,8 @@ def mac_info():
 
 def deps_doc(refresh=False):
     its = items(refresh=refresh)
-    return {"mac": mac_info(), "product": NAME, "first_run": first_run(), "setup_needed": first_run() or bool(problems(its)), "items": its}
+    sk = skipped_items()
+    return {"mac": mac_info(), "product": NAME, "first_run": first_run(), "setup_needed": first_run() or bool(problems(its)), "skipped": sk, "quiet": not first_run() and not [i for i in problems(its) if i["id"] not in sk], "items": its}
 
 
 # ---------------------------------------------------------------------------------------------------------------- feature gating
@@ -825,7 +863,7 @@ DOC_HOW = {
     "python_sync": "The app installs it itself from the copies it keeps (button).",
     "python_aaf": "The app installs it itself from the copies it keeps (button).",
     "redline": "The app downloads it, checks it and installs it for you only (button). No password. Needs the Command Line Tools and, on Apple Silicon, Rosetta.",
-    "slate_ai": "Use whichever you already have: the Claude, Gemini or ChatGPT (Codex) command line tool from its official page, or a key saved in Setup: Slates.",
+    "slate_ai": "Use whichever you already have: the Claude, Gemini or ChatGPT (Codex) command line tool from its official page, a key saved in Setup: Slates, or a local model server.",
 }
 DOC_KIND = {"auto": "The app installs it itself (button).", "link": "Download page: %s", "settings": "System Settings: %s", "command": "Paste in Terminal: `%s`"}
 

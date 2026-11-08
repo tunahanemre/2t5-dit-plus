@@ -75,7 +75,29 @@ def key_get(provider):
     return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else None
 
 
-def key_set(provider, key):
+_KEYS_SEEN = {"t": 0.0, "v": {}}
+
+
+def keys_set(refresh=False):
+    """{provider: bool} - is a key stored in the Keychain for each provider. Asks the Keychain only whether the item EXISTS (no -w: no secret is read, no prompt),
+    cached for 20 s because /api/state is polled; a save or removal clears the cache."""
+    if KEYSTORE is not None:
+        return {p: bool(KEYSTORE.get(p)) for p in ("claude", "gemini", "openai", "local")}
+    now = time.time()
+    if not refresh and _KEYS_SEEN["v"] and now - _KEYS_SEEN["t"] < 20:
+        return dict(_KEYS_SEEN["v"])
+    out = {}
+    for p in ("claude", "gemini", "openai", "local"):
+        try:
+            r = subprocess.run(["/usr/bin/security", "find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", p], capture_output=True, timeout=5)
+            out[p] = r.returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            out[p] = False
+    _KEYS_SEEN.update(t=now, v=out)
+    return dict(out)
+
+
+def _key_set(provider, key):
     """Store (or, with an empty key, remove) the key in the login Keychain. Returns True when it is stored / gone."""
     if provider not in ("claude", "gemini", "openai", "local"):
         raise ValueError("unknown provider")
@@ -95,6 +117,14 @@ def key_set(provider, key):
     if r.returncode != 0:
         raise ValueError("the Keychain refused the key (exit %d)" % r.returncode)
     return True
+
+
+def key_set(provider, key):
+    """Store (or, with an empty key, remove) the key in the login Keychain. Returns True when it is stored / gone. Clears the 'is a key stored' cache either way."""
+    try:
+        return _key_set(provider, key)
+    finally:
+        _KEYS_SEEN["t"] = 0.0
 
 
 def redact(text, *secrets):
@@ -507,7 +537,7 @@ def test_sample():
     c = cfg()
     ok, why = ready(c)
     if not ok:
-        return {"ok": False, "error": why}
+        return {"ok": False, "error": why, "note": why, "fields": {}, "confidence": None}
     scratch = scratch_dir()
     f = os.path.join(scratch, "slate-sample.jpg")
     sample_image(f)
@@ -516,9 +546,12 @@ def test_sample():
     try:
         ans = parse_answer(ask(c, lambda names: build_prompt(item, names), [f], scratch))
     except Exception as e:
-        return {"ok": False, "error": redact(e, key_get(c["provider"])), "ms": int((time.time() - t0) * 1000)}
+        er = redact(e, key_get(c["provider"]))
+        return {"ok": False, "error": er, "note": er, "fields": {}, "confidence": None, "ms": int((time.time() - t0) * 1000)}
     clear, unsure, note = verdict(ans, item)
     got = {**unsure, **clear}
     matched = [k for k, v in SAMPLE.items() if got.get(k) == v]
+    err = None if ans else "the AI gave no usable answer"
+    # `fields` / `confidence` / `note` = what the page (Setup: Slates, "Test with a sample slate") shows: the values read, how many of the 3 were exactly right, and a plain note
     return {"ok": len(matched) == 3, "matched": matched, "wrong": [k for k, v in got.items() if v != SAMPLE.get(k)], "answer": {"clear": clear, "unsure": unsure}, "ms": int((time.time() - t0) * 1000),
-            "error": None if ans else "the AI gave no usable answer"}
+            "error": err, "fields": got, "confidence": None, "note": err or ("" if len(matched) == 3 else "It read %d of 3 sample fields right." % len(matched))}

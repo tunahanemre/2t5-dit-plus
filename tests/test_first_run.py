@@ -135,17 +135,81 @@ def test_setup_needed_follows_required_items_only(fx):
     fx.specs.add("xxhash"); fr.invalidate(); assert not fr.needed()
 
 
-def test_slate_ai_providers_any_of_three_or_a_key(fx):
+def test_slate_ai_providers_use_the_slate_sides_names(fx):
+    """Integration: provider ids and Keychain accounts are the slate side's (claude | gemini | openai | local); the ChatGPT tool is the `codex` command."""
+    from dit import slateai
     fx.present.discard(os.path.join(fx.home, ".claude", ".credentials.json"))
-    d = get(doc(), "slate_ai"); assert d["status"] == "broken" and {p["id"] for p in d["providers"]} == {"claude", "gemini", "codex"}       # installed, none signed in
+    d = get(doc(), "slate_ai"); assert d["status"] == "broken" and {p["id"] for p in d["providers"]} == {"claude", "gemini", "openai", "local"}       # installed, none signed in
+    assert next(p for p in d["providers"] if p["id"] == "openai")["cli"] == "codex" and d["mode"] == "cli" and d["chosen"] is None
     assert d["how"]["url"] == fr.IN_APP_SLATES
-    fx.keychain.add((fr.KEYCHAIN_SERVICE, "gemini")); assert get(doc(), "slate_ai")["status"] == "ok"                              # a Keychain key counts
+    assert fr.KEYCHAIN_SERVICE == slateai.KEYCHAIN_SERVICE and set(fr.KEYCHAIN_ACCOUNTS) == set(slateai.PROVIDERS) - {"none"} and all(k == v for k, v in fr.KEYCHAIN_ACCOUNTS.items())
+    assert fr.AI_PROVIDERS == slateai.PROVIDERS
+    fx.keychain.add((fr.KEYCHAIN_SERVICE, "gemini")); assert get(doc(), "slate_ai")["status"] == "ok"                              # a Keychain key counts (account = gemini)
+    fx.keychain.clear(); fx.keychain.add((fr.KEYCHAIN_SERVICE, "anthropic")); assert get(doc(), "slate_ai")["status"] == "broken"   # the old account name no longer counts
     fx.keychain.clear(); fx.present.add(os.path.join(fx.home, ".gemini", "oauth_creds.json")); assert get(doc(), "slate_ai")["status"] == "ok"
-    db.set_setting("slate_ai_provider", "codex"); d = get(doc(), "slate_ai"); assert d["status"] == "broken" and d["chosen"] == "codex"      # the chosen one must be usable
+    db.set_setting("slate_ai_provider", "openai"); d = get(doc(), "slate_ai"); assert d["status"] == "broken" and d["chosen"] == "openai"      # the chosen one must be usable
     fx.no_cli = ("claude", "gemini", "codex"); d = get(doc(), "slate_ai")
     assert d["status"] == "missing" and d["how"]["kind"] == "link" and "openai/codex" in d["how"]["url"]
-    db.set_setting("slate_ai_provider", ""); d = get(doc(), "slate_ai"); assert d["how"]["url"].startswith("https://") and not d["required"]
-    db.set_setting("slate_ai_mode", "off"); assert get(doc(), "slate_ai")["status"] == "ok"
+    db.set_setting("slate_ai_provider", "none"); d = get(doc(), "slate_ai"); assert d["how"]["url"].startswith("https://") and not d["required"] and d["status"] == "missing"
+
+
+def test_slate_ai_follows_provider_and_mode(fx):
+    claude_login = os.path.join(fx.home, ".claude", ".credentials.json")
+    db.set_setting("slate_ai_provider", "claude"); db.set_setting("slate_ai_mode", "cli")
+    d = get(doc(), "slate_ai"); assert d["status"] == "ok" and d["chosen"] == "claude" and d["mode"] == "cli"                      # signed in command line tool
+    fx.present.discard(claude_login); assert get(doc(), "slate_ai")["status"] == "broken"                                       # installed, not signed in
+    db.set_setting("slate_ai_mode", "api_key"); d = get(doc(), "slate_ai"); assert d["status"] == "missing" and "Keychain" in d["how"]["note"]    # api_key mode needs the key, a CLI does not help
+    fx.keychain.add((fr.KEYCHAIN_SERVICE, "claude")); assert get(doc(), "slate_ai")["status"] == "ok"
+    db.set_setting("slate_ai_provider", "local"); db.set_setting("slate_ai_mode", "cli"); assert get(doc(), "slate_ai")["status"] == "ok"          # a local server needs an address (the default is set), no tool
+    db.set_setting("slate_ai_base_url", ""); assert get(doc(), "slate_ai")["status"] == "missing"
+    db.set_setting("slate_ai_provider", "off"); assert get(doc(), "slate_ai")["chosen"] is None                                  # an old/foreign value is treated as none, never an error
+    assert "off" not in (fr.AI_PROVIDERS)
+
+
+def test_gates_slate_agents_and_group_sync(fx):
+    g = fr.gates(); assert "slate_agents" in g and "group_sync" in g and g["slate_agents"] is None and g["group_sync"] is None
+    fx.present.discard(os.path.join(fx.home, ".claude", ".credentials.json")); fx.present.discard(os.path.join(fx.home, ".gemini", "oauth_creds.json")); fx.present.discard(os.path.join(fx.home, ".codex", "auth.json"))
+    x = fr.gate("slate_agents"); assert x and x["dep"] == "slate_ai" and x["feature"] == "slate_agents" and x["error"] == "needs_tool" and x["how"]["url"] == fr.IN_APP_SLATES
+    fx.ts = None; fr._ts_cache.update(t=0, v=None)
+    x = fr.gate("group_sync"); assert x and x["dep"] == "tailscale" and x["feature"] == "group_sync" and x["status"] == "missing"
+    fx.ts = "NeedsLogin"; fr._ts_cache.update(t=0, v=None); x = fr.gate("group_sync"); assert x and x["status"] == "broken"
+    fx.ts = "Running"; fr._ts_cache.update(t=0, v=None); assert fr.gate("group_sync") is None
+
+
+def test_continue_anyway_is_remembered_on_the_server(fx, monkeypatch):
+    """The 'Continue anyway' click (POST /api/setup/done with a required item missing) leaves a marker: /api/state.setup_needed stays quiet for exactly those items."""
+    from dit import api
+    hub = types.SimpleNamespace(active_project=lambda: None, vols={}, keep=types.SimpleNamespace(active=False), last_wake=None, live=True, pending_drives=lambda: [])
+    monkeypatch.setattr(api, "fmt_free", lambda: {}); monkeypatch.setattr(api.notify, "status", lambda: {}); monkeypatch.setattr(api.node, "configured", lambda: False)
+    monkeypatch.setattr(api.repl, "link_info", lambda h: {})
+    fx.specs -= {"reportlab"}; fr.invalidate()
+    assert api.state(hub)["setup_needed"] is True                                    # a new Mac with a required item missing
+    r = fr.mark_done()
+    assert r["skipped"] is True and r["required_missing"] == ["python_parts"] and r["quiet"] is True
+    assert fr.marker()["skipped"]["items"] == ["python_parts"] and fr.skipped_items() == ["python_parts"]
+    fr.invalidate(); assert api.state(hub)["setup_needed"] is False and fr.needed() is False       # quiet afterwards
+    d = fr.deps_doc(refresh=True); assert d["setup_needed"] is True and d["skipped"] == ["python_parts"] and d["quiet"] is True    # the check page still tells the truth
+    fx.specs -= {"xxhash"}; fr.invalidate(); assert fr.needed() is False            # still the same item (python_parts): still quiet
+    os.rename(fx.vend / "ffprobe", fx.vend / "gone")                                 # a DIFFERENT required item going missing brings the screen back
+    fr.invalidate(); assert fr.needed() is True and api.state(hub)["setup_needed"] is True
+    audit_tail = [a for a in __import__("dit.audit", fromlist=["tail"]).tail(10) if a["a"] == "setup_done"]; assert audit_tail and audit_tail[-1].get("continued_anyway") is True
+
+
+def test_done_with_nothing_missing_is_not_a_skip(fx):
+    r = fr.mark_done(); assert r["skipped"] is False and fr.skipped_items() == [] and "skipped" not in fr.marker()
+
+
+def test_state_carries_the_slate_ai_names(fx, monkeypatch):
+    from dit import api, slateai
+    monkeypatch.setattr(slateai, "KEYSTORE", {"claude": "sk-ant-x"})
+    hub = types.SimpleNamespace(active_project=lambda: None, vols={}, keep=types.SimpleNamespace(active=False), last_wake=None, live=True, pending_drives=lambda: [])
+    monkeypatch.setattr(api, "fmt_free", lambda: {}); monkeypatch.setattr(api.notify, "status", lambda: {}); monkeypatch.setattr(api.node, "configured", lambda: False)
+    monkeypatch.setattr(api.repl, "link_info", lambda h: {})
+    db.set_setting("slate_ai_provider", "claude"); db.set_setting("slate_ai_mode", "cli"); db.set_setting("slate_ai_model", "sonnet")
+    s = api.state(hub)
+    assert s["slate_ai_model"] == "sonnet" and s["slate_ai_provider"] == "claude" and s["slate_ai_mode"] == "cli"
+    assert s["slate_ai_key_set"] == {"claude": True, "gemini": False, "openai": False, "local": False} and s["settings"]["slate_ai_key_set"] == s["slate_ai_key_set"]
+    assert s["settings"]["slate_ai_model"] == "sonnet" and "sk-ant-x" not in json.dumps(s)                     # existence only, never the key
 
 
 def test_nothing_assumes_the_studio(fx):
@@ -179,7 +243,7 @@ def test_mark_done_with_a_required_item_missing_keeps_setup_needed(fx):
 
 def test_state_carries_setup_needed(fx, monkeypatch):
     from dit import api
-    hub = types.SimpleNamespace(active_project=lambda: None, vols={}, keep=types.SimpleNamespace(active=False), last_wake=None, live=True)
+    hub = types.SimpleNamespace(active_project=lambda: None, vols={}, keep=types.SimpleNamespace(active=False), last_wake=None, live=True, pending_drives=lambda: [])
     monkeypatch.setattr(api, "fmt_free", lambda: {}); monkeypatch.setattr(api.notify, "status", lambda: {}); monkeypatch.setattr(api.node, "configured", lambda: False)
     monkeypatch.setattr(api.repl, "link_info", lambda h: {})
     assert api.state(hub)["setup_needed"] is True

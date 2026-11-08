@@ -17,7 +17,7 @@ The first time the app opens on a Mac, and again whenever something goes missing
 | RED decoder (REDline) | Optional | RED R3D files: playing, thumbnails, proxies | The app downloads it, checks it and installs it for you only (button). No password. Needs the Command Line Tools and, on Apple Silicon, Rosetta. |
 | ARRIRAW decoder (art-cmd) | Optional | ARRIRAW files: playing, thumbnails, proxies | The app installs it itself (button). |
 | Blackmagic RAW SDK | Optional | Blackmagic RAW (.braw): playing, thumbnails, proxies, slates | Download page: https://www.blackmagicdesign.com/developer/products/braw/sdk-and-software |
-| Slate reading AI | Optional | Reading clapperboards with an AI (scene, shot, take) | Use whichever you already have: the Claude, Gemini or ChatGPT (Codex) command line tool from its official page, or a key saved in Setup: Slates. |
+| Slate reading AI | Optional | Reading clapperboards with an AI (scene, shot, take) | Use whichever you already have: the Claude, Gemini or ChatGPT (Codex) command line tool from its official page, a key saved in Setup: Slates, or a local model server. |
 | Tailscale | Optional | Sharing with your other Mac or a group when you are not on the same Wi-Fi | Download page: https://tailscale.com/download/mac |
 | Permission to find other Macs on your Wi-Fi | Optional | Sharing with your other Mac or a group on the same Wi-Fi | System Settings: Open Privacy settings |
 | Full Disk Access | Optional | Only if macOS still blocks a card after you allowed removable drives | System Settings: Open Privacy settings |

@@ -21,7 +21,7 @@ OWNER_POST = {"/api/slate-ai/key", "/api/export/open", "/api/group/make", "/api/
 
 def _owner_path(path):
     """Owner-only POSTs: the fixed list, plus the first-run check (install an item, mark this Mac done): they change THIS Mac, so never over the tailnet, and a standby Mac may use them too."""
-    return path in OWNER_POST or path == "/api/setup/done" or bool(re.match(r"^/api/setup/deps/[a-z0-9_]+/install$", path))
+    return path in OWNER_POST or path in ("/api/setup/done", "/api/slates/ai/key", "/api/slates/ai/test", "/api/slate-ai/test") or bool(re.match(r"^/api/setup/deps/[a-z0-9_]+/install$", path))
 
 
 def _live():
@@ -119,7 +119,7 @@ J = lambda **k: k
 
 class Handler(BaseHTTPRequestHandler):
     timeout = 120                                          # a stalled client cannot hold a thread forever (audit L4)
-    server_version = "2T5-DIT/" + VERSION
+    server_version = "2T5-DIT+/" + VERSION
     read_only = False
 
     def log_message(self, *a): pass
@@ -904,16 +904,16 @@ def _slates_pending(q, body, h):
 @route("GET", "/api/slate-ai/status")
 def _ai_status(q, body, h): return {**slateai.status(), "agent": slateagent.status(), "agent_fill": slateagent.enabled()}
 
-@route("POST", "/api/slate-ai/key")
+@route("POST", "/api/(?:slate-ai|slates/ai)/key")                  # /api/slates/ai/* = the names the page (Setup: Slates) calls; /api/slate-ai/* = the first names. Same handlers.
 def _ai_key(q, body, h):
     """Save (or, with an empty key, remove) an API key in the macOS Keychain. This Mac's own address only. The key is never stored elsewhere, logged or returned."""
     p = (body or {}).get("provider")
     try: slateai.key_set(p, (body or {}).get("key", ""))
     except ValueError as e: return 400, {"error": str(e)}
     audit.log("slate_ai_key", provider=p, saved=bool(((body or {}).get("key") or "").strip()))
-    return {"ok": True, "provider": p, "key_saved": bool(slateai.key_get(p))}
+    return {"ok": True, "provider": p, "key_saved": bool(slateai.key_get(p)), "key_set": slateai.keys_set(refresh=True)}
 
-@route("POST", "/api/slate-ai/test")
+@route("POST", "/api/(?:slate-ai|slates/ai)/test")
 def _ai_test(q, body, h): return slateai.test_sample()
 
 @route("POST", "/api/slate-ai/run")
