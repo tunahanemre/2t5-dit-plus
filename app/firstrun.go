@@ -99,12 +99,30 @@ func (a *App) Install() error {
 	return a.EnsureServer(30 * time.Second)
 }
 
+// offloadsRunning: how many offloads the running service reports in /api/health "running" (0 when it does not answer).
+func (a *App) offloadsRunning() int {
+	m, _ := a.Health()
+	r, _ := m["running"].([]any)
+	return len(r)
+}
+
 func (a *App) installHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost || a.bundle == "" {
 		http.Error(w, "not allowed", http.StatusForbidden)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
+	// Installing stops the running service first. Never do that when setup is not needed (a second press, a stale page) or while an offload is copying.
+	if need, _ := a.SetupNeeded(); !need {
+		w.WriteHeader(http.StatusConflict)
+		json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "2T5 DIT+ is already set up on this Mac. Nothing was changed."})
+		return
+	}
+	if n := a.offloadsRunning(); n > 0 {
+		w.WriteHeader(http.StatusConflict)
+		json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": fmt.Sprintf("%d offload(s) are copying right now. Setting up restarts the service and would stop the copy in the middle of a file. Try again when they are finished.", n)})
+		return
+	}
 	if err := a.Install(); err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})

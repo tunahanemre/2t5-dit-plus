@@ -74,6 +74,40 @@ func TestInstallEndpointOnlyPostAndReportsTheRealError(t *testing.T) {
 	}
 }
 
+func TestInstallEndpointRefusesWhenSetupIsNotNeeded(t *testing.T) {
+	a := bundleApp(t)
+	p := a.plistPath()
+	os.MkdirAll(filepath.Dir(p), 0o755)
+	os.WriteFile(p, []byte("x"), 0o644) // the service entry exists and its state cannot be read: not "needed"
+	called := false
+	a.installFn = func() ([]byte, error) { called = true; return []byte("{}"), nil }
+	h := httptest.NewServer(a.Handler())
+	defer h.Close()
+	r, _ := http.Post(h.URL+"/_native/install", "text/plain", nil)
+	b, _ := io.ReadAll(r.Body)
+	if r.StatusCode != 409 || called || !strings.Contains(string(b), "already set up") {
+		t.Fatalf("a second press must not restart the service: %d called=%v %s", r.StatusCode, called, b)
+	}
+}
+
+func TestInstallEndpointRefusesWhileAnOffloadIsRunning(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"ok":true,"running":[{"id":7}]}`))
+	}))
+	defer srv.Close()
+	a := bundleApp(t)
+	a.port = strings.TrimPrefix(srv.URL, "http://127.0.0.1:")
+	called := false
+	a.installFn = func() ([]byte, error) { called = true; return []byte("{}"), nil }
+	h := httptest.NewServer(a.Handler())
+	defer h.Close()
+	r, _ := http.Post(h.URL+"/_native/install", "text/plain", nil)
+	b, _ := io.ReadAll(r.Body)
+	if r.StatusCode != 409 || called || !strings.Contains(string(b), "copying right now") {
+		t.Fatalf("setup must wait for the offload: %d called=%v %s", r.StatusCode, called, b)
+	}
+}
+
 func TestSourceCheckoutIsNotAskedToSetUp(t *testing.T) {
 	a := NewApp("1", "x", false)
 	a.bundle = ""
