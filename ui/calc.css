@@ -1,0 +1,66 @@
+/* Calculator layout (feature/calc-layout). Loaded after app.css/features.css, so it overrides the older .calc rules in app.css without editing them.
+   Layout: [ inputs | summary ] side by side, equal height; the results table is a full-width panel under both. One 4-column grid per camera. */
+.calc{display:grid;grid-template-columns:minmax(0,1fr) minmax(340px,500px);grid-template-areas:"in out" "tbl tbl";gap:var(--s4);align-items:stretch}
+.calc>.in{grid-area:in;min-width:0}.calc>.out{grid-area:out;position:static;min-width:0;display:flex}.calc>.tbl{grid-area:tbl;min-width:0}
+.calc>.out>.panel,.calc>.tbl>.panel{margin:0}.calc>.out>.panel{flex:1}
+.calc .cam{margin:0 0 var(--s3)}
+/* camera form: ONE 4-column grid, every field edge sits on it */
+.calc .g4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--s3) var(--s2);margin:0;align-items:end}
+.calc .g4+.g4{margin-top:var(--s3);padding-top:var(--s3);border-top:1px solid var(--line)}
+.calc .g4>.f{min-width:0}.calc .g4 input,.calc .g4 select{width:100%}
+.calc .g4 .s2{grid-column:span 2}.calc .g4 .s4{grid-column:1/-1}
+.calc .g4 .hint{grid-column:span 2;align-self:center;font-size:var(--t1);color:var(--muted)}
+.calc .g4 .rm{grid-column:4;justify-self:stretch}.calc .g4 .rm .btn{width:100%}
+.calc .gh{font:700 10.5px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--faint);margin:0 0 var(--s2)}
+.calc .in>.btn{margin:0 0 var(--s2)}
+/* headline: one size that fits, the numbers carry the weight */
+.calc .big{font:500 var(--t3)/1.4 var(--sans);margin:0 0 var(--s2);display:flex;flex-wrap:wrap;gap:2px var(--s3);color:var(--muted)}
+.calc .big>span{white-space:nowrap}.calc .big b{font:700 1.4em/1.2 var(--mono);font-variant-numeric:tabular-nums;color:var(--ink);margin-right:4px}
+.calc .big small{flex:1 1 100%;font:500 var(--t1) var(--sans);color:var(--muted)}
+.calc .kvs{margin:var(--s3) 0 0}.calc .kvs b{font-variant-numeric:tabular-nums;white-space:nowrap}
+.calc .kvs span{min-width:0}
+/* results table: own scroll box, headers never break */
+.calc .tw{overflow-x:auto;max-width:100%}
+.calc table.ct{min-width:640px;width:100%}
+.calc table.ct th,.calc table.ct td{white-space:nowrap;overflow-wrap:normal;word-break:keep-all;font-variant-numeric:tabular-nums}
+.calc table.ct th{vertical-align:bottom}.calc table.ct th abbr{text-decoration:none;cursor:help}
+.calc table.ct .n{text-align:right}.calc table.ct td:first-child{font-weight:700}
+.calc .note-est{margin:var(--s3) 0 0}
+@media (max-width:1100px){.calc{grid-template-columns:minmax(0,1fr) minmax(280px,340px)}}
+@media (max-width:900px){.calc{grid-template-columns:minmax(0,1fr);grid-template-areas:"out" "in" "tbl"}.calc>.out{display:block}}
+@media (max-width:560px){
+  .calc .g4{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .calc .g4 .s2,.calc .g4 .s4,.calc .g4 .hint,.calc .g4 .rm{grid-column:1/-1}
+  .calc .big{font-size:var(--t3)}
+}
+
+/* ===== APP-WIDE (small, marked): a button beside form fields aligns to the INPUT box, not the labels; no glow on buttons (look A) =====
+   Cause: .row used align-items:center, so a bare button centred itself against label+input and floated up beside the label. */
+.row:has(>label.f,>div.f){align-items:flex-end}
+.btn.pri{box-shadow:none}
+
+/* ===== APP-WIDE (marked): NLE target cards: selected = same box, same inner layout, only border color + fill change (no nested ring, no glow, no hover lift) ===== */
+.nle-in{border:2px solid var(--line2);transition:border-color .15s,background-color .15s}
+.nle:hover .nle-in{transform:none}
+.nle input:checked+.nle-in{border-color:var(--accent);background:var(--accent-soft);box-shadow:none}
+.nle input:focus-visible+.nle-in{outline:2px solid var(--ink);outline-offset:-4px}
+
+/* ===== APP-WIDE (marked): the export button's label follows the target ("Export for DaVinci Resolve" is the longest): fixed width so the footer never moves ===== */
+#n-go{min-width:17.5em}
+
+/* ===== APP-WIDE (marked): names stay on ONE line, cut in the middle with the full name in the tooltip (nmHtml in layout.js) ===== */
+.nm{display:inline-flex;min-width:0;max-width:100%;white-space:nowrap;overflow-wrap:normal;word-break:keep-all}
+.nm-a{overflow:hidden;text-overflow:ellipsis;min-width:0}.nm-b{flex:none}
+dl.kv{grid-template-columns:fit-content(62%) minmax(0,1fr)}
+dl.kv dt{min-width:0;overflow-wrap:normal}dl.kv dd{min-width:0}
+
+/* ===== APP-WIDE (marked): CARDS AND DRIVES = wide landscape cards, equal height per row, actions pinned to the same right-hand slot ===== */
+.grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,560px),1fr));align-items:stretch}
+.dc.dr{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1.3fr) auto;grid-template-areas:"m s f";column-gap:var(--s4);align-items:start}
+.dc.dr>.dm{grid-area:m;min-width:0}.dc.dr>.ds{grid-area:s;min-width:0;display:flex;flex-direction:column;gap:var(--s2)}
+.dc.dr>.foot{grid-area:f;margin:0;padding:0;border:0;display:flex;flex-direction:column;gap:var(--s2);align-self:start;align-items:stretch;justify-content:flex-start}
+.dc.dr>.foot .btn{width:100%}
+.dc.dr h3{flex-wrap:wrap;min-width:0;row-gap:var(--s1)}.dc.dr h3 .chip{flex:none}.dc.dr h3 .nm{flex:1 1 calc(100% - 44px)}
+.dc.dr>.dm{min-width:240px}
+@media (max-width:700px){.dc.dr>.dm{min-width:0}}
+@media (max-width:700px){.dc.dr{grid-template-columns:minmax(0,1fr);grid-template-areas:"m" "s" "f"}.dc.dr>.foot{flex-direction:row;flex-wrap:wrap}.dc.dr>.foot .btn{width:auto}}

@@ -94,18 +94,23 @@ function driveCard(c) {
   const tone = c.state === 'Assigned' ? 'ok' : (c.state === 'Not attached' || c.state === 'Full' || c.state.startsWith('Belongs')) ? 'warn' : '';
   const btn = [];
   if (!S.ro && c.attached && c.state.startsWith('Not proven')) btn.push(`<button class="btn" data-a="prepare" data-mount="${esc(c.mount)}">Prepare drive</button>`);
-  return `<article class="dc" data-key="${esc(c.key)}"><h3><button class="grip" data-grip aria-label="Drag to reorder"><i></i><i></i><i></i></button>${esc(c.name)}${c.role ? `<span class="chip ok">Copy ${esc(c.role)}</span>` : ''}<span class="chip">drive</span></h3>
-  <div class="state ${tone}">${esc(c.state)}</div>
+  /* calc-layout: wide landscape card (dm = name + chips, ds = status, foot = actions), names on one line via nmHtml (layout.js) */
+  return `<article class="dc dr" data-key="${esc(c.key)}"><div class="dm"><h3><button class="grip" data-grip aria-label="Drag to reorder"><i></i><i></i><i></i></button>${nmHtml(c.name)}${c.role ? `<span class="chip ok">Copy ${esc(c.role)}</span>` : ''}<span class="chip">drive</span></h3></div>
+  <div class="ds"><div class="state ${tone}">${esc(c.state)}</div>
   ${pct != null ? `<span class="bar ${pct > 90 ? 'warn' : ''}"><i style="width:${pct}%"></i></span><div class="where">${fb(free)} free of ${fb(c.capacity)}${c.days_left != null ? ` · about ${c.days_left} shooting day${c.days_left === 1 ? '' : 's'} left${c.days_estimate ? ' (estimate)' : ''}` : ''}</div>` : ''}
   ${c.state === 'Not attached' ? '<div class="note">Plug this drive in: it is assigned to the active project. Work that needs it waits or runs on the other copy.</div>' : ''}
   ${(c.other_projects || []).length ? `<div class="note">Belongs to ${esc(c.other_projects.join(', '))}. It is not used for this project.</div>` : ''}
-  <details class="sec2" data-det="${esc(c.key)}"${S.det.has(c.key) ? ' open' : ''}><summary>Details</summary><dl class="kv"><dt>Serial</dt><dd>${esc(c.serial || 'not readable')}</dd><dt>Volume UUID</dt><dd>${esc(c.uuid || '')}</dd>${(c.used_by || []).map((u) => `<dt>${esc(u.project)}</dt><dd>Copy ${esc(u.role)} · ${fb(u.bytes)} used</dd>`).join('')}</dl></details>
-  <div class="foot"><span class="grow"></span>${btn.join('')}</div></article>`;
+  <details class="sec2" data-det="${esc(c.key)}"${S.det.has(c.key) ? ' open' : ''}><summary>Details</summary><dl class="kv"><dt>Serial</dt><dd>${esc(c.serial || 'not readable')}</dd><dt>Volume UUID</dt><dd>${esc(c.uuid || '')}</dd>${(c.used_by || []).map((u) => `<dt>${nmHtml(u.project)}</dt><dd>Copy ${esc(u.role)} · ${fb(u.bytes)} used</dd>`).join('')}</dl></details></div>
+  <div class="foot">${btn.join('')}</div></article>`;
 }
 function otherCard(c) {
-  return `<article class="dc" data-key="${esc(c.key)}"><h3><button class="grip" data-grip aria-label="Drag to reorder"><i></i><i></i><i></i></button>${esc(c.name)}<span class="chip">unknown drive</span></h3>
-  <div class="where">${esc(c.why || '')}. ${fb(c.capacity)}. Nothing was done to it.</div>
-  <div class="foot"><span class="grow"></span>${S.ro ? '' : `<button class="btn" data-a="markcard" data-mount="${esc(c.mount)}">This is a camera card</button><button class="btn" data-a="prepare" data-mount="${esc(c.mount)}">Use as backup drive</button>`}</div></article>`;
+  /* calc-layout: plain words; "This is a camera card" is never offered on 2T5-* / 4TE* / marker drives (neverCard, layout.js; the server refuses it too) */
+  const remembered = /not prepared/i.test(c.why || ''), never = neverCard(c);
+  const why = remembered ? 'Backup drive, not set up yet.' : (c.why || '') + '.';
+  const acts = S.ro ? '' : `${never || remembered ? '' : `<button class="btn" data-a="markcard" data-mount="${esc(c.mount)}">This is a camera card</button>`}<button class="btn" data-a="prepare" data-mount="${esc(c.mount)}">${remembered ? 'Set up' : 'Use as backup drive'}</button>`;
+  return `<article class="dc dr" data-key="${esc(c.key)}"><div class="dm"><h3><button class="grip" data-grip aria-label="Drag to reorder"><i></i><i></i><i></i></button>${nmHtml(c.name)}<span class="chip">unknown drive</span></h3></div>
+  <div class="ds"><div class="where">${esc(why)} ${fb(c.capacity)}. Nothing was done to it.</div></div>
+  <div class="foot">${acts}</div></article>`;
 }
 function resolveForm(c) {
   const cams = (S.proj && S.proj.cameras) || [];
