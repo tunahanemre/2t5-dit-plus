@@ -13,7 +13,7 @@ HARD SAFETY (offload-safety rules; a test proves the first three by forbidding t
 from __future__ import annotations
 import concurrent.futures, errno, fcntl, json, os, threading, time, logging
 import xxhash
-from . import config, db, guard, live
+from . import config, db, flush, guard, live
 
 log = logging.getLogger("dit.engine")
 F_NOCACHE = getattr(fcntl, "F_NOCACHE", 48)
@@ -220,6 +220,8 @@ class Offload:
         self.settle = float(self.settings.get("settle_secs") or 0)
         self.source_dev = None
         self.source_unreadable = False
+        mode = self.settings.get("copy_flush") or db.get_setting("copy_flush", config.DEFAULTS["copy_flush"])
+        self.flusher = flush.Flusher(mode)           # copy_flush = per_file | batched (default batched)
 
     # ---- journal helpers -------------------------------------------------
     def _fd(self, rel, role, state, h=None, err=None):
@@ -586,11 +588,7 @@ class Offload:
             fh, tmp, final = o
             try:
                 t_sync = time.monotonic()
-                fh.flush()
-                try:
-                    fcntl.fcntl(fh.fileno(), F_FULLFSYNC)
-                except OSError:
-                    os.fsync(fh.fileno())
+                self.flusher.after_write(role, fh, tmp, sent.get(role, 0))     # per_file: F_FULLFSYNC now; batched: fsync now, drive flush before the read-back (dit/flush.py)
                 fh.close()
                 tele.meter("w:" + role).add(0, time.monotonic() - t_sync)
                 if f.get("mtime_ns"):
@@ -614,8 +612,36 @@ class Offload:
         self.progress.tele.phase("verify")
         self.progress.parts = 1 + len([r for r, d in self.dests.items() if not d.get("skip") and not d.get("cascade")]) + (1 if self.settings.get("source_verify", True) else 0)
         errs = []
+        def commit(role, done):
+            """batched flush: the renames of this group are made durable BEFORE the files are journaled 'verified' (a crash in between leaves them 'written': read back again on resume)."""
+            if not done:
+                return
+            try:
+                self.flusher.commit_renames(role, self.dests[role]["root"])
+            except OSError as e:
+                self._kill_role(role, "flush after rename failed: %s" % (e.strerror or e))
+                del done[:]
+                return
+            for rel, final, got in done:
+                self._finish_file(role, rel, final, got)
+            del done[:]
         def one(role):
+            done = []                                     # renamed, hash-checked, waiting for the rename flush (batched mode)
+            try:
+                one_(role, done)
+            finally:
+                commit(role, done)
+        def one_(role, done):
             rows = db.q("SELECT d.rel, d.hash FROM job_file_dest d WHERE d.job_id=? AND d.role=? AND d.state IN ('written','copied') ORDER BY d.rel", (self.job_id, role))
+            if self.flusher.mode == "batched" and rows:     # data first: nothing is read back (or renamed) before it is durable on this destination
+                def _rb(rel):
+                    p = os.path.join(self.full(role), rel)
+                    return p + ".partial" if (os.path.exists(p + ".partial") or not os.path.exists(p)) else p
+                try:
+                    self.flusher.barrier(role, [_rb(r["rel"]) for r in rows], self.dests[role]["root"])
+                except OSError as e:
+                    self._kill_role(role, "flush before read-back failed: %s" % (e.strerror or e))
+                    return
             for r in rows:
                 if self.stop.is_set():
                     return
@@ -643,7 +669,15 @@ class Offload:
                             if os.path.lexists(final):
                                 raise OSError(errno.EEXIST, "name clash at rename: %s not replaced" % r["rel"])
                             os.rename(path, final)
-                        self._finish_file(role, r["rel"], final, got)
+                        if self.flusher.mode == "batched":
+                            self.flusher.renamed(role, final)
+                            done.append((r["rel"], final, got))
+                            if len(done) >= flush.COMMIT_FILES:
+                                commit(role, done)
+                                if role in self.dead:
+                                    return
+                        else:
+                            self._finish_file(role, r["rel"], final, got)
                     except OSError as e:
                         self._fd(r["rel"], role, "failed", None, e.strerror or str(e))
                 else:

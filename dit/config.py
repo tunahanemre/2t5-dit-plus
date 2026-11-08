@@ -75,7 +75,8 @@ DEFAULTS = {
     "slate_ai_base_url": "http://127.0.0.1:11434/v1",   # provider "local" only: an OpenAI-compatible server (Ollama, LM Studio ...)
     "write_limits": {},                    # {"drive name or role": MB/s}: a per-volume write/read-back ceiling (empty = none)
     "read_limits": {},                         # {"volume name or 'src' or role": MB/s}: a per-volume READ ceiling (the card during the copy, a destination during read-back)
-    "stall_secs": 120,                         # careful reading: a source read that gives nothing for this long is given up (file skipped once, logged)
+    "copy_flush": "batched",                   # per_file | batched. batched: plain fsync per file, ONE drive flush (F_FULLFSYNC) per destination before the read-back and after the renames (dit/flush.py); per_file = the old flush after every file
+    "stall_secs": 120,                        # careful reading: a source read that gives nothing for this long is given up (file skipped once, logged)
     "settle_secs": 30,                         # careful reading: pause after a skipped file so a sick device can settle (no endless retries, no USB reset storms)
     "sync_sound": True,                        # match sound files to video clips by themselves (timecode, slate, waveform); one Settings toggle "Sync sound"
     "project_sample_rate": 48000,              # a sound file at another rate gets a QC chip
