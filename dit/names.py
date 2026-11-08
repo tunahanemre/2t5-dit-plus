@@ -106,6 +106,55 @@ class Book:
         return max(self.rows) if self.rows else 0
 
 
+_cache: dict = {}
+
+
+def camera_label(m, card=None):
+    """What a camera is called when nobody named it: its label, else its operator, else the card it came on. One rule for angles, camera audio names, groups and exports."""
+    cam = (m or {}).get("camera") or {}
+    return str(cam.get("label") or cam.get("operator") or card or "camera").strip()
+
+
+def book(project_id):
+    """A Book of the project, re-read only when its rows changed (reports and exports ask for a name once per cell)."""
+    r = db.one("SELECT COUNT(*) n, COALESCE(MAX(id),0) m FROM track_name WHERE project_id=?", (project_id,))
+    tok = (db.conn().execute("PRAGMA database_list").fetchone()[2], r["n"], r["m"])
+    c = _cache.get(project_id)
+    if c and c[0] == tok:
+        return c[1]
+    b = Book(project_id)
+    _cache[project_id] = (tok, b)
+    return b
+
+
+def _project_of(job_id):
+    r = db.one("SELECT project_id FROM job WHERE id=?", (int(job_id),))
+    return r["project_id"] if r else None
+
+
+def sound_names(job_id, rel, m):
+    """The effective channel names of a sound clip (reports, ALE, the sound log): the user's name, else the mixer's, else Tr<n>."""
+    pid = _project_of(job_id)
+    s = (m or {}).get("sound") or {}
+    if pid is None or not s.get("channels"):
+        return list(s.get("track_names") or [])
+    a = {"job_id": int(job_id), "rel": rel, "m": m, "name": rel.rsplit("/", 1)[-1]}
+    return [c["name"] for c in channel_names(book(pid), a)]
+
+
+def camera_names(job_id, m):
+    """The effective names of a camera's scratch audio channels: the user's name, else the file's own, else Int <n>."""
+    t = (m or {}).get("technical") or {}
+    defaults = list(t.get("audio_names") or [])
+    pid = _project_of(job_id)
+    r = db.one("SELECT COALESCE(NULLIF(card_label,''), source_name) c FROM job WHERE id=?", (int(job_id),))
+    label = camera_label(m, (r or {}).get("c"))
+    if pid is None or not label:
+        return defaults
+    b = book(pid)
+    return [camaudio(b, label, i + 1, defaults[i] if i < len(defaults) else None) for i in range(max(len(defaults), int(t.get("audio_tracks") or 0)))]
+
+
 def sound_facts(a):
     """The naming facts of a sound clip dict ({job_id, rel, m}): recorder key, per channel iXML name and function."""
     s = (a["m"].get("sound") or {})

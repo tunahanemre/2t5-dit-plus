@@ -227,8 +227,7 @@ def _cheap(a, b):
 
 
 def angle_of(v):
-    cam = v["m"].get("camera") or {}
-    return (cam.get("label") or cam.get("operator") or v.get("card") or "camera").strip()
+    return names.camera_label(v["m"], v.get("card"))
 
 
 def _norm_label(s):
@@ -543,8 +542,8 @@ def _sweep_project(pid, clips, audio_ok, force=False):
                           "drift_frames": None, "drift_flag": False})
         day = nodes[first]["day_id"]
         sl = avsync.video_slate(nodes[first]["m"])
-        default_name = ("Sc %s Tk %s" % (sl["scene"], sl["take"])) if sl["scene"] and sl["take"] else "G%s-%d" % (day, len(dayn.setdefault(day, [])) + 1)
-        dayn[day].append(gid)
+        dayn.setdefault(day, []).append(gid)
+        default_name = ("Sc %s Tk %s" % (sl["scene"], sl["take"])) if sl["scene"] and sl["take"] else "G%s-%d" % (day, len(dayn[day]))
         content = {"gid": gid, "name_default": default_name, "day_id": day, "anchor": anchor, "fps": fps, "members": mlist, "sound": sound, "notes": snotes,
                    "span_s": round(max(m["start_samples"] / G_RATE + m["dur_s"] for m in mlist), 3), "dropped": [[list(a), list(b)] for a, b, _e in g["dropped"]]}
         old = prev_eff.get(row_key)

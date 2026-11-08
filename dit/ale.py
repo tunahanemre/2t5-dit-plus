@@ -19,7 +19,7 @@ GROUP_COLS = {
     "cdl": ["ASC_SOP", "ASC_SAT"],
     "production": ["Production", "Director", "DOP", "Sound Mixer", "Producer", "Location", "Script Supervisor"],
     "extended": ["UUID", "Bin Name", "Checksum", "Import Plugin"],
-    "sync": ["Sound TC", "Sound File", "Sync Method", "Sync Offset", "Sync Confidence", "Sync Lane", "Sync Drift"],
+    "sync": ["Sound TC", "Sound File", "Sync Method", "Sync Offset", "Sync Confidence", "Sync Lane", "Sync Drift", "Angle", "Multicam Group", "Angle Offset"],
     "sound": ["Recorder", "Sound Tracks", "Sample Rate", "Bit Depth", "Peak dBFS", "LUFS", "Circled Sound", "Sound Flags", "Sound QC"],
 }
 DEFAULT_GROUPS = ["general", "slate", "exposure", "format", "user", "audio", "file", "production"]
@@ -138,7 +138,7 @@ def _cell(col, d, o):
     if col in ("Custom 1", "Custom 2", "Custom 3"): return ""
     if col == "Audio Codec": return t.get("audio_text") or t.get("audio") or ""
     if col == "Number Of Audio Tracks": return str(t.get("audio_tracks") or "")
-    if col == "Audio Track Names": return ", ".join(t.get("audio_names") or [])
+    if col == "Audio Track Names": return ", ".join(columns._audio_names(c))
     if col == "Source File": return fname if (o.get("match") or "source_file") == "source_file" else fname
     if col == "File path": return d["copy"]
     if col == "Drive": return (d["copy"].split("/")[2] if d["copy"].startswith("/Volumes/") else "")
@@ -159,11 +159,37 @@ def _cell(col, d, o):
     if col == "Checksum": return c["hash"] or ""
     if col == "Import Plugin": return "2T5 DIT+"
     if col in ("Sound TC", "Sound File", "Sync Method", "Sync Offset", "Sync Confidence", "Sync Lane", "Sync Drift"): return _sync_cell(col, d)
+    if col in ("Angle", "Multicam Group", "Angle Offset"): return _mc_cell(col, d)
     if col in ("Recorder", "Sound Tracks", "Sample Rate", "Bit Depth", "Peak dBFS", "LUFS", "Circled Sound", "Sound Flags", "Sound QC"):
         k = {"Sound Tracks": "Tracks", "Bit Depth": "Sample rate", "Sample Rate": "Sample rate", "Circled Sound": "Circled", "Sound Flags": "Flags", "Sound QC": "QC"}.get(col, col)
         v = columns.COLS[k](c, [])
         return v.split(" / ")[1] if col == "Bit Depth" and " / " in v else (v.split(" / ")[0] if col == "Sample Rate" else v)
     return ""
+
+
+_mc_cache: dict = {}
+
+
+def _mc_cell(col, d):
+    """Angle name, multicam group name and the signed offset (frames, at the clip's rate) from the group start. Empty for a clip that is in no group. Avid builds the groups itself
+    (Group Clips works from matching timecode: Sound TC is the practical handle); these columns sort and label."""
+    from . import multicam, names
+    j = d["j"]
+    pid = j["project_id"]
+    if pid not in _mc_cache:
+        groups, member_of, _s = multicam.index(pid)
+        _mc_cache[pid] = (groups, member_of, names.book(pid))
+    groups, member_of, bk = _mc_cache[pid]
+    k = (d["c"]["job_id"], d["c"]["rel"])
+    gid = member_of.get(k)
+    if not gid:
+        return ""
+    g = groups[gid]
+    m = next(x for x in g["members"] if (x["vjob"], x["vrel"]) == k)
+    if col == "Angle": return names.angle(bk, pid, m["angle_default"])
+    if col == "Multicam Group": return names.group_name(bk, gid, g["name_default"])
+    fps = d["t"].get("fps") or g["fps"]
+    return "%.2f" % (m["start_samples"] / multicam.G_RATE * float(fps))
 
 
 def _sync_cell(col, d):
@@ -198,6 +224,7 @@ def _dur_tc(t):
 def build(job_ids, opts=None):
     """-> (bytes, warnings). opts: groups, project_fps ('auto' or a number), allow_mixed_fps, copy (A/B/D/source), match, scene_take, name."""
     o = dict(opts or {})
+    _mc_cache.clear()
     groups = [g for g in (o.get("groups") or DEFAULT_GROUPS) if g in GROUP_COLS]
     if "general" not in groups:
         groups.insert(0, "general")                            # always

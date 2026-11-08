@@ -379,6 +379,7 @@ def wave_align(v, vpath, a, apath, want_drift=True):
                 if lg is not None and _conf(z2) >= MATCH_MIN:
                     drift = (s1 + lg) - exp
                     res["drift_samples"] = int(drift)
+                    res["drift_t_s"] = round(float(t2), 3)             # the video time the slip was measured at (the head was matched at window_start_s): the export's piecewise correction uses both
                     res["drift_frames"] = round(drift / rate * fps, 3)
                     res["drift_flag"] = abs(res["drift_frames"]) > DRIFT_FRAMES
                 else:
@@ -621,7 +622,7 @@ def evaluate(v, pool, audio_ok=True, camwav=None, fam=None):
         tco = ev.get("tc_offset")
         s = a["m"]["sound"]
         if wv and wv.get("conf", 0) >= MATCH_MIN and "a_at_v0" in wv:
-            off = wv["a_at_v0"]; extra = {k: wv.get(k) for k in ("z", "z_fine", "drift_frames", "drift_flag", "drift_note", "drift_samples")}
+            off = wv["a_at_v0"]; extra = {k: wv.get(k) for k in ("z", "z_fine", "drift_frames", "drift_flag", "drift_note", "drift_samples", "drift_t_s", "window_start_s")}
             if tco is not None:
                 extra["tc_error_s"] = round((tco - off) / s["rate"], 4)          # how far the camera / recorder timecodes were from the truth the waveform found (health model, D1)
             if tco is not None and abs(off - tco) <= max(1, s["rate"] / _fps_of(v)):
