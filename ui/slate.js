@@ -5,18 +5,43 @@
 (() => {
   const LABELS = ['Red', 'Orange', 'Yellow', 'Green', 'Blue', 'Purple', 'Pink', 'Grey'];
   const TXT = [['scene', 'Scene', 's'], ['shot', 'Shot', 's'], ['take', 'Take', 's'], ['episode', 'Episode', 's']];
-  const NAMES = { scene: 'Scene', shot: 'Shot', take: 'Take', episode: 'Episode', flag: 'Flag', label: 'Label', rating: 'Rating', caption: 'Caption', comment: 'Comment' };
-  const L = { clips: [], view: [], sel: new Set(), open: new Set(), last: -1, who: {}, me: 0, group: false, q: '', grid: false, kind: 'all', under: new Set(), dk: null, dkh: null };
+  const NAMES = { scene: 'Scene', shot: 'Shot', take: 'Take', episode: 'Episode', roll: 'Roll', camera: 'Camera', flag: 'Flag', label: 'Label', rating: 'Rating', caption: 'Caption', comment: 'Comment' };
+  const SHORT = { scene: 'Sc', shot: 'Sh', take: 'Tk', roll: 'Roll', camera: 'Cam', episode: 'Ep' };
+  const L = { clips: [], view: [], sel: new Set(), open: new Set(), last: -1, who: {}, me: 0, group: false, q: '', grid: false, kind: 'all', under: new Set(), dk: null, dkh: null, wait: false, pend: null, busy: new Set() };
   const key = (c) => c.job_id + '|' + c.rel;
   const val = (c, f) => { const e = (c.user || {})[f]; return e && e.v != null ? e.v : (f === 'rating' ? 0 : f === 'flag' ? false : ''); };
 
-  /* "changed on <Mac>": the fields grouped by the Mac that last wrote them, newest group first */
+  /* ---------- agents fill unreadable slates ----------
+     A value's source is 'typed' (the server may leave src off), 'slate' or 'agent:<name>'. Setting slate_agent_fill (default on); when it is off nothing new is shown:
+     no suggestion, no "waiting" count. Values an agent already filled keep their mark (honest provenance) and their Undo. */
+  const AGF = ['scene', 'shot', 'take', 'roll', 'camera'];                                   // the slate fields that carry a source
+  const agentOn = () => !!(S.st && S.st.settings && 'slate_agent_fill' in S.st.settings && S.st.settings.slate_agent_fill !== false);
+  const srcAgent = (e) => (e && typeof e.src === 'string' && e.src.indexOf('agent:') === 0 ? e.src.slice(6) || 'agent' : '');
+  const agentFields = (c) => AGF.filter((f) => srcAgent((c.user || {})[f]) && val(c, f) !== '');
+  const agentNames = (c) => [...new Set(agentFields(c).map((f) => srcAgent(c.user[f])))];
+  const cid = (c) => c.clip_id || (c.job_id + '~' + encodeURIComponent(c.rel));
+  const sugText = (s) => { const f = (s && s.fields) || {}; return [...AGF, 'episode'].filter((k) => f[k] != null && f[k] !== '').map((k) => `${SHORT[k]} ${f[k]}`).join(' · '); };
+  const noVals = (c) => !['scene', 'shot', 'take'].some((f) => val(c, f) !== '');
+  /* a slate that was found but not read, nothing typed, and no suggestion yet: it waits for an agent (the server's own list wins when it sends one) */
+  const waiting = (c) => { if (!agentOn() || c.kind === 'sound') return false; if (L.pend && L.pend.set) return L.pend.set.has(key(c)); return !!(c.slate && c.slate.unread && noVals(c) && !(c.suggestion && c.suggestion.fields)); };
+  const waitN = () => (L.pend && typeof L.pend.n === 'number' ? L.pend.n : L.clips.filter(waiting).length);
+  const macOnline = () => !S.down &&!(L.pend && L.pend.online === false);
+  /* the small "agent" mark: a filled square tag, never confused with the dashed "from slate" chip */
+  const agTag = (name) => `<small class="ag" title="Filled by agent ${esc(name)}">agent</small>`;
+
+  /* "changed on <Mac>": the fields grouped by the Mac that last wrote them, newest group first; agent fills say which agent */
   function byLine(c) {
     const g = {};
-    Object.entries(c.user || {}).forEach(([f, e]) => { if (!e || !e.ts) return; const k = (e.src === 'slate' ? 's' : 'm') + (e.by == null ? 0 : e.by); const x = g[k] = g[k] || { f: [], ts: '' }; x.f.push(NAMES[f] || f); if (e.ts > x.ts) x.ts = e.ts; });
+    Object.entries(c.user || {}).forEach(([f, e]) => {
+      if (!e || !e.ts) return;
+      const ag = srcAgent(e), k = JSON.stringify([ag ? 'a' : e.src === 'slate' ? 's' : 'm', ag, e.by == null ? 0 : e.by]);
+      const x = g[k] = g[k] || { f: [], ts: '' }; x.f.push(NAMES[f] || f); if (e.ts > x.ts) x.ts = e.ts;
+    });
     const parts = Object.entries(g).sort((a, b) => (a[1].ts < b[1].ts ? 1 : -1)).slice(0, 2);
     if (!parts.length) return '';
-    return parts.map(([k, x]) => `${esc(x.f.join(', '))} ${k[0] === 's' ? 'read from the slate' : 'changed'} on <b>${esc(macName(+k.slice(1)))}</b> · ${esc(KIT.ago(x.ts))}`).join(' &nbsp;|&nbsp; ');
+    return parts.map(([k, x]) => { const [t, ag, by] = JSON.parse(k), when = ` · ${esc(KIT.ago(x.ts))}`;
+      if (t === 'a') return `${esc(x.f.join(', '))} filled by agent <b>${esc(ag)}</b>${when}`;
+      return `${esc(x.f.join(', '))} ${t === 's' ? 'read from the slate' : 'changed'} on <b>${esc(macName(+by))}</b>${when}`; }).join(' &nbsp;|&nbsp; ');
   }
   const macName = (slot) => { if (!L.group) return 'this Mac'; const n = L.who[slot]; return slot === L.me ? (n ? n + ' (this Mac)' : 'this Mac') : (n || 'Mac ' + slot); };
 
@@ -24,9 +49,10 @@
   /* the slate values that are set, as read-only chips on the closed row */
   function chipsHtml(c) {
     const out = [];
-    [['scene', 'Scene'], ['shot', 'Shot'], ['take', 'Take'], ['episode', 'Episode']].forEach(([f, l]) => {
+    [['scene', 'Scene'], ['shot', 'Shot'], ['take', 'Take'], ['roll', 'Roll'], ['camera', 'Camera'], ['episode', 'Episode']].forEach(([f, l]) => {
       const v = val(c, f); if (v === '') return;
-      const e = (c.user || {})[f] || {}, fs = e.src === 'slate';           // a value read from the clapperboard says so; typing over it removes the mark
+      const e = (c.user || {})[f] || {}, fs = e.src === 'slate', ag = srcAgent(e);   // a value read from the clapperboard or filled by an agent says so; typing over it removes the mark
+      if (ag) return out.push(`<span class="chip val fa" title="Filled by agent ${esc(ag)}. Click Edit to correct it: what you type is yours.">${l} ${esc(v)} ${agTag(ag)}</span>`);
       out.push(`<span class="chip val${fs ? ' fs' : ''}"${fs ? ` title="From the slate (${Math.round((e.conf || 0) * 100)}% sure). Click Edit to correct it."` : ''}>${l} ${esc(v)}${fs ? ' <small>from slate</small>' : ''}</span>`);
     });
     const lab = val(c, 'label'); if (lab) out.push(`<span class="chip val"><i class="dot c-${esc(lab)}"></i>${esc(lab)}</span>`);
@@ -40,11 +66,36 @@
     const s = c.slate; if (!s || !s.thumb) return '';
     const v = ['scene', 'shot', 'take'].map((f) => { const e = (c.user || {})[f]; return e && e.v ? f[0].toUpperCase() + f.slice(1) + ' ' + e.v : ''; }).filter(Boolean).join(' ');
     const unread = !v && s.unread;           // a slate was seen, nothing was sure enough to write: say so, never a guess
-    return `<button type="button" class="slate${unread ? ' unread' : ''}" data-slate title="${unread ? "A clapperboard was found but could not be read with enough certainty. Click to type scene / shot / take from the frame." : 'Read from the clapperboard. Click to correct it.'}"><img alt="" loading="lazy" src="/api/thumb/${c.job_id}/${encodeURIComponent(c.rel)}?kind=slate"><span>${unread ? `<span class="sv">Slate found, couldn't read</span>` : `<span class="sv">${esc(v || 'Slate')}</span> <span class="sf">from slate</span>`}</span></button>`;
+    const ags = agentNames(c), wait = unread && waiting(c);
+    const anySlate = AGF.some((f) => ((c.user || {})[f] || {}).src === 'slate' && val(c, f) !== '');
+    const sf = ags.length ? `<span class="sf ag">${anySlate ? 'slate + agent' : 'filled by agent'}</span>` : `<span class="sf">from slate</span>`;
+    return `<button type="button" class="slate${unread ? ' unread' : ''}" data-slate title="${unread ? "A clapperboard was found but could not be read with enough certainty. Click to type scene / shot / take from the frame." : ags.length ? 'Filled by agent ' + esc(ags.join(', ')) + ' from the clapperboard frame. Click to correct it.' : 'Read from the clapperboard. Click to correct it.'}"><img alt="" loading="lazy" src="/api/thumb/${c.job_id}/${encodeURIComponent(c.rel)}?kind=slate"><span>${unread ? `<span class="sv">Slate found, couldn't read</span>${wait ? ' <span class="sf wt">waiting for an agent</span>' : ''}` : `<span class="sv">${esc(v || 'Slate')}</span> ${sf}`}</span></button>`;
+  }
+  /* what sits next to the slate chip: the agent's suggestion (Accept / Dismiss + its note) and, once an agent filled something, "Undo agent fill".
+     Nothing at all when the setting is off and no agent filled anything. */
+  function agentBlock(c) {
+    const out = [], busy = L.busy.has(key(c)) ? ' disabled aria-busy="true"' : '', ro = S.ro ? ' disabled' : '', sg = c.suggestion;
+    if (agentOn() && sg && sg.fields && sugText(sg) && noVals(c)) {
+      const who = sg.agent || 'agent';
+      out.push(`<div class="sug" role="group" aria-label="Agent suggestion"><div class="sug-t"><span class="ag">agent</span><span>Agent suggests <b>${esc(sugText(sg))}</b></span></div>
+        ${sg.note ? `<div class="sug-n small">${esc(sg.note)}</div>` : ''}<div class="sug-w small muted">From ${esc(who)}. Nothing is filled until you accept.</div>
+        <div class="sug-b"><button type="button" class="btn pri" data-sug-accept${busy}${ro}>Accept</button><button type="button" class="btn" data-sug-dismiss${busy}${ro}>Dismiss</button></div></div>`);
+    }
+    if (agentFields(c).length) out.push(`<button type="button" class="btn ghost ua" data-undo-agent title="Remove what ${esc(agentNames(c).join(', '))} filled in. Values you typed stay."${busy}${ro}>Undo agent fill</button>`);
+    return `<div class="agz" data-agz>${out.join('')}</div>`;
+  }
+  /* the "who filled this" chip of the slate section (editor and drawer) */
+  function provChip(c) {
+    const ags = agentNames(c), sl = c.slate || {};
+    if (!ags.length && sl.unread && noVals(c)) return `<span class="chip val">couldn't read${agentOn() && waiting(c) ? ' · waiting for an agent' : ''}</span>`;
+    const a = ags.length ? `<span class="chip val fa">filled by agent ${esc(ags.join(', '))}</span>` : '';
+    const anySlate = AGF.some((f) => ((c.user || {})[f] || {}).src === 'slate' && val(c, f) !== '');
+    const s = (!ags.length || anySlate) ? `<span class="chip val fs">from slate${sl.conf != null ? ' · ' + Math.round(sl.conf * 100) + '% sure' : ''}</span>` : '';
+    return (anySlate || !ags.length ? s : '') + a;
   }
   function editorHtml(c) {
     const ro = S.ro ? 'disabled' : '', lab = val(c, 'label');
-    return `<div class="cl-ed"><div class="cl-f">${TXT.map(([f, l]) => `<label class="f">${l}<input class="s" data-f="${f}" value="${esc(val(c, f))}" ${ro} maxlength="60" autocomplete="off"></label>`).join('')}
+    return `<div class="cl-ed"><div class="cl-f">${TXT.map(([f, l]) => `<label class="f${srcAgent((c.user || {})[f]) && val(c, f) !== '' ? ' fa' : ''}">${l}${srcAgent((c.user || {})[f]) && val(c, f) !== '' ? ' ' + agTag(srcAgent(c.user[f])) : ''}<input class="s" data-f="${f}" value="${esc(val(c, f))}" ${ro} maxlength="60" autocomplete="off"></label>`).join('')}
         <label class="f">Label<select data-f="label" ${ro}><option value="">No label</option>${LABELS.map((x) => `<option ${x === lab ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
         <label class="f fl">Caption<input data-f="caption" value="${esc(val(c, 'caption'))}" ${ro} maxlength="2000"></label>
         <label class="f fl">Comment<input data-f="comment" value="${esc(val(c, 'comment'))}" ${ro} maxlength="2000"></label></div>
@@ -56,7 +107,8 @@
     const more = Object.entries(s.fields || {}).filter(([f]) => !['scene', 'shot', 'take'].includes(f)).map(([f, v]) => `${esc(f)} ${esc(v)}`).join(' · ');
     const at = s.t == null ? '' : ` at ${Math.floor(s.t / 60)}:${String(Math.floor(s.t % 60)).padStart(2, '0')} (${s.region === 'tail' ? 'end of clip' + (s.upside_down ? ', upside down' : '') : 'start of clip'})`;
     return `<div class="cl-slate">${s.thumb ? `<img alt="Slate frame" loading="lazy" src="/api/thumb/${c.job_id}/${encodeURIComponent(c.rel)}?kind=slate">` : ''}
-      <div class="small muted">${s.unread && !Object.keys(s.fields || {}).length ? `Slate found${at}, but not read with enough certainty, so nothing was filled in. Type scene / shot / take from this frame.` : `Slate read${at}${s.conf != null ? `, ${Math.round(s.conf * 100)}% sure` : ''}.`}${more ? `<br>Also on the slate: ${more}` : ''}</div></div>`;
+      <div class="small muted">${agentFields(c).length ? `Slate found${at}, not read with enough certainty. Filled by agent ${esc(agentNames(c).join(', '))} from this frame; correct it if it is wrong.`
+        : s.unread && !Object.keys(s.fields || {}).length ? `Slate found${at}, but not read with enough certainty, so nothing was filled in. ${agentOn() ? 'An agent may fill or suggest it. Or type' : 'Type'} scene / shot / take from this frame.` : `Slate read${at}${s.conf != null ? `, ${Math.round(s.conf * 100)}% sure` : ''}.`}${more ? `<br>Also on the slate: ${more}` : ''}</div></div>`;
   }
   function rowHtml(c, i) {
     const k = key(c), ro = S.ro ? 'disabled' : '', rate = val(c, 'rating'), isOpen = L.open.has(k);
@@ -72,7 +124,7 @@
       ${thumb}
       <div class="cl-id"><div class="nm"><button type="button" class="nmb" data-drawer title="Open the details of this ${snd ? 'sound file' : 'clip'}"><b>${esc(cname(c))}</b></button>${c.parts > 1 ? ` <span class="chip">${c.parts} ${c.take === 'chapters' ? 'chapters' : 'parts'}</span>` : ''}${D ? D.pill(c) : ''}</div>
         <div class="small muted meta">${swatch}${esc(who.join(' · '))}</div><div class="small muted">${esc(tech)}</div>${snd && D ? D.tracks(c) : ''}${snd ? '<div class="cl-play"></div>' : ''}
-        ${snd ? '' : slateChip(c)}${D ? D.linkLine(c) : ''}<div class="chips">${cps}<span data-chips style="display:contents">${chipsHtml(c)}</span></div></div>
+        ${snd ? '' : slateChip(c) + agentBlock(c)}${D ? D.linkLine(c) : ''}<div class="chips">${cps}<span data-chips style="display:contents">${chipsHtml(c)}</span></div></div>
       <div class="cl-act"><button type="button" class="flagb" data-flag aria-pressed="${val(c, 'flag') ? 'true' : 'false'}" ${ro}>${val(c, 'flag') ? 'Flagged' : 'Flag'}</button>
         <span class="stars" role="group" aria-label="Rating">${[1, 2, 3, 4, 5].map((n) => `<button type="button" data-rate="${n}" aria-pressed="${n <= rate}" aria-label="${n} star${n > 1 ? 's' : ''}" ${ro}>&#9733;</button>`).join('')}</span>
         ${snd ? '' : '<button type="button" class="btn ghost" data-play-clip title="Play this clip (Space)">Play</button>'}<button type="button" class="btn ghost" data-drawer>Details</button><button type="button" class="btn ghost" data-open aria-expanded="${isOpen}">${isOpen ? 'Close' : 'Edit'}</button></div>
@@ -89,9 +141,13 @@
     clips.forEach((c) => { if (c.kind === 'sound' && !placed.has(key(c))) out.push(c); });
     return out;
   }
-  const visible = () => { L.under = new Set(); return L.kind === 'sound' ? L.clips.filter((c) => c.kind === 'sound') : L.kind === 'video' ? L.clips.filter((c) => c.kind !== 'sound') : arrange(L.clips); };
+  const waitOn = () => L.wait && agentOn();
+  const visible = () => { L.under = new Set(); if (waitOn()) return L.clips.filter(waiting); return L.kind === 'sound' ? L.clips.filter((c) => c.kind === 'sound') : L.kind === 'video' ? L.clips.filter((c) => c.kind !== 'sound') : arrange(L.clips); };
   const KINDS = [['all', 'All'], ['video', 'Video'], ['sound', 'Sound'], ['match', 'Match']];
-  const kindEmpty = () => (L.q ? `No clips match &ldquo;${esc(L.q)}&rdquo;. <button class="btn" data-lclear>Clear search</button>`
+  /* the line above the "Waiting for an agent" list, and its empty state: while the Mac is offline nothing can be filled, so it says the clips wait until it is back */
+  const waitNote = () => `<div class="wait-note" role="status"><span class="ag">agent</span><span>${macOnline() ? 'An agent fills these, or suggests values for you to accept, when it is connected.' : 'This Mac is offline. These slates wait until it is online again; nothing is lost.'}</span></div>`;
+  const kindEmpty = () => (waitOn() ? (macOnline() ? 'Nothing is waiting for an agent. Slates that cannot be read show up here.' : 'Nothing to show while this Mac is offline. Unreadable slates will wait until it is online again.')
+    : L.q ? `No clips match &ldquo;${esc(L.q)}&rdquo;. <button class="btn" data-lclear>Clear search</button>`
     : L.kind === 'sound' ? 'No sound files yet. Plug in the recorder card: it is offloaded like any other card and matched to the video by itself.' : L.kind === 'video' ? 'No video clips yet. They appear here after the first offload.' : 'No clips yet. They appear here after the first offload.');
 
   const find = (k) => L.clips.find((c) => key(c) === k);
@@ -101,6 +157,9 @@
     const row = rowOf(c); if (!row) return;
     const by = $('[data-by]', row); if (by) by.innerHTML = byLine(c);
     $('[data-chips]', row).innerHTML = chipsHtml(c);
+    const sl = $('.slate', row); if (sl) { const h = document.createElement('div'); h.innerHTML = slateChip(c); if (h.firstElementChild) sl.replaceWith(h.firstElementChild); }   // its label follows who filled the values
+    const az = $('[data-agz]', row); if (az) az.outerHTML = agentBlock(c);
+    TXT.forEach(([f]) => { const inp = $(`[data-f="${f}"]`, row), lb = inp && inp.closest('label'); if (!lb) return; const a = val(c, f) !== '' && srcAgent((c.user || {})[f]); lb.classList.toggle('fa', !!a); $$('small.ag', lb).forEach((x) => x.remove()); if (a) inp.insertAdjacentHTML('beforebegin', ' ' + agTag(a)); });
     const fl = $('[data-flag]', row); fl.setAttribute('aria-pressed', !!val(c, 'flag')); fl.textContent = val(c, 'flag') ? 'Flagged' : 'Flag';
     $$('[data-rate]', row).forEach((b) => b.setAttribute('aria-pressed', +b.dataset.rate <= val(c, 'rating')));
   }
@@ -121,6 +180,50 @@
       c.user = r.user; patchRow(c); KIT.say(msg, ''); if (window.DITPlayer) DITPlayer.refresh(c);
       KIT.undo(say(c, field, value) + '.', async () => { const r2 = await api('/clip/fields', { job_id: c.job_id, rel: c.rel, fields: { [field]: before } }); c.user = r2.user; if (S.view === 'library') redraw(c); if (window.DITPlayer) DITPlayer.refresh(c); });
     } catch (e) { KIT.say(msg, `${NAMES[field]} not saved on ${cname(c)}: ${e.message}`, 'bad'); redraw(c); }
+  }
+
+  /* the count of slates waiting for an agent comes from the server; an older server without the route just means we count here */
+  async function pending() {
+    L.pend = null; if (!agentOn()) return;
+    try {
+      const rp = await fetch('/api/door/slates/pending'), p = rp.ok ? await rp.json() : null;   // plain fetch: api() would turn a 403 into the page-wide read-only banner
+      if (!p || typeof p !== 'object') return;
+      const set = Array.isArray(p.clips) ? new Set(p.clips.map((x) => x.job_id + '|' + x.rel)) : null;
+      L.pend = { n: typeof p.n === 'number' ? p.n : typeof p.count === 'number' ? p.count : set ? set.size : null, online: p.online, set };
+    } catch (e) { L.pend = null; }
+  }
+  /* Accept / Dismiss a suggestion, or undo what an agent filled. Every result is an in-page message, Accept also offers Undo. */
+  const AGR = { accept: 'accept-suggestion', dismiss: 'dismiss-suggestion', undo: 'undo-agent' };
+  function repaintAgent(c, focusSel) {
+    if (S.view !== 'library') return;
+    if (waitOn()) { paintList(); const b = $('#lwait'); if (b && !b.hidden) b.focus({ preventScroll: true }); else { const q = $('#lq'); if (q) q.focus({ preventScroll: true }); } }
+    else { redraw(c); const r = rowOf(c), t = r && ($(focusSel, r) || $('.nmb', r)); if (t) t.focus({ preventScroll: true }); paintBulk(); }
+    if (L.dkh && L.dk === key(c) && window.DITSync) { const b = L.dkh.el.querySelector('.drw-body'), sc = b.scrollTop; L.dkh.set(DITSync.drawerBody(c)); b.scrollTop = sc; }
+    if (window.DITPlayer) DITPlayer.refresh(c);
+  }
+  async function agentAct(c, what) {
+    const k = key(c), n = cname(c), sg = c.suggestion; if (L.busy.has(k) || S.ro) return;
+    L.busy.add(k); redraw(c);
+    try {
+      const r = await api(`/clip/${cid(c)}/slate/${AGR[what]}`, {});
+      if (r.user) c.user = r.user;
+      c.suggestion = what === 'undo' ? ('suggestion' in r ? r.suggestion : c.suggestion) : null;
+      L.busy.delete(k); await pending();
+      if (!r.user) { await load(); return; }                               // the server sent no new values: take the truth from the library
+      repaintAgent(c, what === 'accept' ? '[data-undo-agent]' : '[data-slate]');
+      if (what === 'accept') KIT.undo(`${(sg && sg.agent) || 'Agent'} filled ${sugText(sg)} on ${n}.`, async () => { const u = await api(`/clip/${cid(c)}/slate/undo-agent`, {}); if (u.user) c.user = u.user; if ('suggestion' in u) c.suggestion = u.suggestion; await pending(); repaintAgent(c, '[data-slate]'); });
+      else toast(what === 'dismiss' ? `Suggestion dismissed on ${n}. The agent can suggest again.` : `Agent fill undone on ${n}. What you typed is unchanged.`);
+    } catch (e) {
+      L.busy.delete(k); toast(`${what === 'accept' ? 'Not accepted' : what === 'dismiss' ? 'Not dismissed' : 'Agent fill not undone'} on ${n}: ${e.message}`, 6000); if (S.view === 'library') redraw(c);
+    }
+  }
+  /* click on the agent buttons, in a row or in the drawer; true when it was one of ours */
+  function agentClick(b, c) {
+    if (!b || !c) return false;
+    if (b.dataset.sugAccept !== undefined) { agentAct(c, 'accept'); return true; }
+    if (b.dataset.sugDismiss !== undefined) { agentAct(c, 'dismiss'); return true; }
+    if (b.dataset.undoAgent !== undefined) { agentAct(c, 'undo'); return true; }
+    return false;
   }
 
   /* ---------- bulk ---------- */
@@ -161,21 +264,25 @@
     if (L.kind === 'match' && window.DITMatch) { host.classList.remove('lib-grid'); L.view = []; DITMatch.paint(host, L.clips, { reload: load, open: openDrawer, find }); paintBulk(); return; }
     L.view = visible();
     host.classList.toggle('lib-grid', L.grid);
-    host.innerHTML = L.view.length ? `<div class="lbody">${L.view.map(rowHtml).join('')}</div>` : `<div class="panel list-empty">${kindEmpty()}</div>`;
+    host.innerHTML = (waitOn() ? waitNote() : '') + (L.view.length ? `<div class="lbody">${L.view.map(rowHtml).join('')}</div>` : `<div class="panel list-empty">${kindEmpty()}</div>`);
     paintBulk();
   }
   function paintBulk() {
     const keep = {}; $$('[data-b]').forEach((x) => { keep[x.dataset.b] = x.value; });
     $('#bulk').innerHTML = bulkHtml();
     $$('[data-b]').forEach((x) => { if (keep[x.dataset.b] != null) x.value = keep[x.dataset.b]; });
-    const total = L.kind === 'match' ? L.clips.length : L.view.length, n = L.sel.size; $('#lcount').textContent = `${total} ${L.kind === 'sound' ? 'sound file' : 'clip'}${total === 1 ? '' : 's'}${n ? ' · ' + n + ' selected' : ''}`;
+    const total = L.kind === 'match' ? L.clips.length : L.view.length, n = L.sel.size; $('#lcount').textContent = `${total} ${L.kind === 'sound' && !waitOn() ? 'sound file' : 'clip'}${total === 1 ? '' : 's'}${n ? ' · ' + n + ' selected' : ''}`;
+    const wb = $('#lwait');                                  // "Waiting for an agent (N)": only with the setting on, and only when something waits (or the filter is on, so it can be turned off)
+    if (wb) { const wn = agentOn() ? waitN() : 0; wb.hidden = !(agentOn() && (wn > 0 || L.wait)); wb.setAttribute('aria-pressed', String(waitOn())); wb.textContent = `Waiting for an agent (${wn})`; }
     $('#lall').textContent = n && n === L.clips.length ? 'Select none' : 'Select all';
     const ex = $('#lexport'); if (ex) ex.textContent = n ? `Export ${n}...` : 'Export...';
     const g = $('#lgrid'); if (g) { g.textContent = L.grid ? 'List' : 'Grid'; g.setAttribute('aria-pressed', String(L.grid)); }
   }
   async function load() {
     const j = await api('/library?q=' + encodeURIComponent(L.q));
-    L.clips = j.clips; L.sel = new Set([...L.sel].filter((k) => L.clips.some((c) => key(c) === k))); L.last = -1; paintList();
+    L.clips = j.clips; L.sel = new Set([...L.sel].filter((k) => L.clips.some((c) => key(c) === k))); L.last = -1;
+    await pending();
+    paintList();
     if (L.dkh && L.dk) { const c = find(L.dk); if (c) { const sc = L.dkh.el.querySelector('.drw-body').scrollTop; L.dkh.set(DITSync.drawerBody(c)); L.dkh.el.querySelector('.drw-body').scrollTop = sc; } }
   }
   /* the clip drawer: poster, slate frame, linked sound with nudge, checks, details. Esc / scrim / Close; focus returns to what opened it. */
@@ -188,13 +295,14 @@
     d.el.addEventListener('click', (e) => {
       const cc = find(L.dk); if (!cc) return;
       const b = e.target.closest && e.target.closest('button'); if (!b) return;
+      if (agentClick(b, cc)) return;
       if (b.dataset.drwEdit !== undefined) { d.close(); L.open.add(L.dk); redraw(cc); const r = rowOf(cc); if (r) r.scrollIntoView({ block: 'center' }); return; }
       DITSync.click(e, cc, load, d.el);
     });
   }
   /* a link pill / coverage segment / candidate: scroll to the other clip and flash it in the pair colour */
   function jump(k, pcl) {
-    if (L.kind !== 'all') { L.kind = 'all'; paintList(); }
+    if (L.kind !== 'all' || L.wait) { L.kind = 'all'; L.wait = false; paintList(); }
     const c = find(k); if (!c) return; let r = rowOf(c);
     if (!r && L.q) { L.q = ''; const q = $('#lq'); if (q) q.value = ''; load().then(() => jump(k, pcl)); return; }
     if (!r) return;
@@ -204,12 +312,13 @@
     const nb = $('[data-drawer]', r); if (nb) nb.focus({ preventScroll: true });
   }
   async function viewLibrary() {
-    L.q = ''; L.sel = new Set(); L.open = new Set();
+    L.q = ''; L.sel = new Set(); L.open = new Set(); L.wait = false;
     try { L.kind = localStorage.getItem('dit-libkind') || 'all'; if (!KINDS.some((x) => x[0] === L.kind)) L.kind = 'all'; } catch (e) { L.kind = 'all'; }
     try { L.grid = localStorage.getItem('dit-libgrid') === '1'; } catch (e) { L.grid = false; }
     try { const g = await api('/group'); L.group = g.mode === 'group'; L.me = g.this_slot || 0; L.who = Object.fromEntries((g.members || []).map((m) => [m.slot, m.name])); } catch (e) { L.group = false; }
     $('#main').innerHTML = `<div class="lib-bar"><input id="lq" type="search" aria-label="Search clips" placeholder="Search clips: name, camera, scene, caption, codec, checksum. Filters: kind:sound qc:clipping scene:12 take:3 circled:yes wild:yes state:unmatched" autocomplete="off"><span class="muted small" id="lcount" aria-live="polite"></span>
       <span class="subnav" id="lkind" role="group" aria-label="Show">${KINDS.map(([v, l]) => `<button type="button" data-kind="${v}" aria-pressed="${v === L.kind}">${l}</button>`).join('')}</span>
+      <button type="button" class="btn" id="lwait" aria-pressed="false" hidden>Waiting for an agent (0)</button>
       <button class="btn" id="lgrid" aria-pressed="false">Grid</button><button class="btn" id="lall">Select all</button><button class="btn pri" id="lexport">Export...</button></div>
       <div id="lmsg" class="note" hidden></div><div id="bulk"></div><div id="lib"><span class="skel"></span><span class="skel"></span></div>`;
     $('#lq').addEventListener('input', debounce(() => { L.q = $('#lq').value; load().catch((e) => KIT.say($('#lmsg'), e.message, 'bad')); }, 250));
@@ -230,7 +339,9 @@
       }
       const b = t.closest && t.closest('button');
       const row = t.closest && t.closest('.clr'), c = row && find(row.dataset.k);
-      if (b && b.dataset.kind) { L.kind = b.dataset.kind; try { localStorage.setItem('dit-libkind', L.kind); } catch (x) {} paintList(); return; }
+      if (b && b.dataset.kind) { L.kind = b.dataset.kind; L.wait = false; try { localStorage.setItem('dit-libkind', L.kind); } catch (x) {} paintList(); return; }
+      if (b && b.id === 'lwait') { L.wait = !L.wait; if (L.wait && L.kind === 'match') L.kind = 'all'; paintList(); return; }
+      if (b && c && agentClick(b, c)) return;
       if (b && c && b.dataset.drawer !== undefined) { openDrawer(c); return; }
       if (b && c && b.dataset.slate !== undefined) { L.open.add(row.dataset.k); redraw(c); const f = rowOf(c) && $('[data-f="scene"]', rowOf(c)); if (f) f.focus(); return; }
       if (b && c && window.DITSync && DITSync.click(e, c, load, row)) return;
@@ -250,6 +361,6 @@
     };
     await load();
   }
-  window.DITSlate = { key, L, jump, drawer: openDrawer, find, reload: () => load(), edit, val, cname };
+  window.DITSlate = { key, L, jump, drawer: openDrawer, find, reload: () => load(), edit, val, cname, agentBlock, provChip, agentOn };
   if (typeof VIEWS !== 'undefined') VIEWS.library = viewLibrary;
 })();
