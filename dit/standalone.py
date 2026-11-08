@@ -18,7 +18,6 @@ HEADER = "X-DIT-Standalone"
 RAW_EXT = {".braw", ".r3d", ".ari", ".arx"}
 VIDEO_EXT = RAW_EXT | {".mxf", ".mov", ".mp4", ".m4v", ".mts", ".m2ts", ".avi", ".mkv", ".mpg", ".webm"}
 AUDIO_EXT = {".wav", ".bwf", ".aif", ".aiff", ".mp3", ".m4a", ".flac", ".caf"}
-CARD_MARKS = ("DCIM", "PRIVATE", "CLIP", "BPAV", "MP_ROOT", "CONTENTS", "XDROOT", "AVF_INFO", "MISC", "ARRI", "BRAW", "Clip")
 MAX_FOLDER_CLIPS = 500
 
 TOKEN = None
@@ -92,6 +91,7 @@ def start(port=None):
         LAST = (_jload("player-playlist.last.json", {}).get("items")) or []
     with _lock:
         CLIPS.clear(); BY_KEY.clear(); STATE["current"] = None
+    _load_jobs()
     return TOKEN
 
 
@@ -870,6 +870,10 @@ COPYING = None                                # set by server.py: callable -> Tr
 _Q = collections.deque()
 _Q_CV = threading.Condition()
 JOBS = collections.OrderedDict()
+BATTERY_WAIT_S = 60                           # how long the worker sleeps between looks at the battery while the floor holds an export back
+COPY_WAIT_S = 5                               # a card is copying: look again soon (an offload is short and always wins)
+JOBS_FILE = "player-exports.json"
+KEEP_JOBS = 60
 _worker = None
 _cur = {"runner": None, "job": None}
 
@@ -895,6 +899,82 @@ def request_player_proxy(sid):
     return {"state": "queued"}
 
 
+def _persist_jobs():
+    """The export list survives a restart: written after every change of the list, small (the newest KEEP_JOBS)."""
+    try:
+        with _lock:
+            rows = list(JOBS.values())[-KEEP_JOBS:]
+            _jsave(JOBS_FILE, {"jobs": rows})
+    except (OSError, TypeError, ValueError):
+        log.warning("could not save the export list", exc_info=True)
+
+
+def _load_jobs():
+    """Server start: read the saved list. Anything that was queued, waiting or running when the app stopped is marked 'interrupted' (Retry runs it again), and the half-made
+    work folders of those jobs are cleared. Nothing runs by itself after a restart."""
+    from . import scratch
+    JOBS.clear()
+    with _Q_CV:
+        _Q.clear()
+    saved = _jload(JOBS_FILE, {}).get("jobs") or []
+    for j in saved:
+        if not isinstance(j, dict) or not isinstance(j.get("id"), str) or not re.match(r"^[0-9a-f]{10}$", j["id"]):
+            continue
+        if j.get("state") in ("queued", "waiting", "running"):
+            j.update(state="interrupted", waiting=None, eta_s=None, reason="The app was closed before this export finished. Retry runs it again.")
+            work = os.path.join(j.get("out_dir") or "", "dit-px-export-%s" % j["id"])
+            try:
+                if os.path.isdir(work):
+                    for x in os.listdir(work):
+                        try:
+                            scratch.drop(os.path.join(work, x))
+                        except (ValueError, OSError):
+                            pass
+                    scratch.drop_empty_dir(work)
+            except (OSError, ValueError):
+                pass
+        JOBS[j["id"]] = j
+    if saved:
+        _persist_jobs()
+
+
+def _requeue(j, front=False):
+    """Put a job (failed / stopped / interrupted / waiting) back on the queue. After a restart its clip id is gone: the clip is opened again from its source path."""
+    if j["clip_id"] not in CLIPS and j.get("src"):
+        if not os.path.isfile(j["src"]):
+            raise ValueError("the source file is no longer there")
+        r = open_paths([j["src"]])
+        got = [x["id"] for x in (r.get("added") or [])] + list(r.get("existing") or [])
+        if not got:
+            raise ValueError("the source file could not be opened again")
+        j["clip_id"] = got[0]
+    j.update(state="queued", reason=None, pct=0.0, finished=None, waiting=None)
+    with _Q_CV:
+        item = ("export", j["clip_id"], j["id"])
+        try:
+            _Q.remove(item)
+        except ValueError:
+            pass
+        (_Q.appendleft if front else _Q.append)(item)
+        _Q_CV.notify_all()
+    _ensure_worker()
+    _persist_jobs()
+
+
+def start_now(jid):
+    """"Start now": lifts the battery floor for this one export and moves it to the front. A running offload still wins."""
+    j = JOBS.get(jid)
+    if not j:
+        raise KeyError("no such export")
+    if j["state"] == "running":
+        return {"ok": True}
+    if j["state"] == "done":
+        raise ValueError("that export is already done")
+    j["override"] = True
+    _requeue(j, front=True)
+    return {"ok": True}
+
+
 def _jobs_for(sid):
     return [_pub(j) for j in JOBS.values() if j["clip_id"] == sid]
 
@@ -910,13 +990,15 @@ def _work():
             while not _Q:
                 _Q_CV.wait(30)
             kind, sid, jid = _Q[0]
-        ok, why = power.gate(light=False)
+        ok, why = power.gate(light=False, override=bool(JOBS.get(jid, {}).get("override")))      # "Start now" lifts the battery floor for that one job
+        copying = False
         if ok and COPYING and COPYING():                           # a running offload always wins (same rule as the DIT+ queue)
-            ok, why = False, "Waiting: a card is copying"
+            ok, why, copying = False, "Waiting: a card is copying", True
         if not ok:
             if jid in JOBS:
                 JOBS[jid].update(state="waiting", waiting=why)
-            time.sleep(5)
+            with _Q_CV:                                            # a long wait on battery (a timer wake-up every few seconds costs charge); Start now / Stop wake it at once
+                _Q_CV.wait(COPY_WAIT_S if copying else BATTERY_WAIT_S)
             continue
         with _Q_CV:
             if not _Q or _Q[0] != (kind, sid, jid):
@@ -937,6 +1019,8 @@ def _work():
                 _JOB_BUILDING.pop(sid, None)
             elif jid in JOBS:
                 JOBS[jid].update(state="failed", reason="%s" % e)
+        if jid:
+            _persist_jobs()
 
 
 def _do_player(sid):
@@ -1019,21 +1103,29 @@ def dest_problem(out_dir, clip):
             return "that volume is not mounted"
         root = top
     if root and root != "/":
-        if any(os.path.exists(os.path.join(root, m)) for m in CARD_MARKS) or re.search(r"\.(RDM|RDC)$", "".join(os.listdir(root)[:200]), re.I):
+        if _is_card_root(root):
             return "that looks like a camera card: exports never go onto a card"
-        if guard.never_card_reason(root, os.path.basename(root)) is None and False:
-            return "that volume is a card"
     for f in clip["files"]:                                        # the source's own card volume
         try:
             if os.stat(f).st_dev == os.stat(parent).st_dev:
                 sroot = _mount_root(f)
-                if sroot and sroot != "/" and any(os.path.exists(os.path.join(sroot, m)) for m in CARD_MARKS):
+                if sroot and sroot != "/" and _is_card_root(sroot):
                     return "that is the same card the clip is on"
         except OSError:
             pass
     if not os.access(parent, os.W_OK):
         return "that folder is not writable"
     return None
+
+
+def _is_card_root(root):
+    """Same positive test as the offload side (volumes.camera_family): a small root with a real camera layout (PRIVATE/M4ROOT, DCIM, BPAV ...) or RED/ARRI roll folders.
+    A big drive that merely has a folder called Misc, Clip or Private is a normal drive."""
+    from . import volumes
+    try:
+        return volumes.camera_family(root) is not None
+    except OSError:
+        return False
 
 
 def _mount_root(path):
@@ -1104,9 +1196,11 @@ def submit_export(sid, body):
     if name and re.search(r"[/\\:\x00]", name):
         raise ValueError("the name cannot hold / \\ or :")
     job = {"id": jid, "clip_id": sid, "name": c["name"], "state": "queued", "pct": 0.0, "eta_s": None, "out": [], "bytes": 0, "waiting": None, "verify": None, "reason": None, "started": None,
-           "finished": None, "out_dir": _real(out_dir), "range": list(rng) if rng else None, "want_name": name or None, "preset": preset, "preset_name": preset.get("name")}
+           "finished": None, "out_dir": _real(out_dir), "range": list(rng) if rng else None, "want_name": name or None, "preset": preset, "preset_name": preset.get("name"),
+           "src": c["files"][0], "override": False}
     with _lock:
         JOBS[jid] = job
+    _persist_jobs()
     with _Q_CV:
         _Q.append(("export", sid, jid))
         _Q_CV.notify()
@@ -1194,6 +1288,9 @@ def stop_job(jid):
             except ValueError:
                 pass
         j.update(state="stopped", waiting=None)
+        with _Q_CV:
+            _Q_CV.notify_all()
+        _persist_jobs()
     elif j["state"] == "running" and _cur["job"] == jid and _cur["runner"]:
         _cur["runner"].stop()
     return {"ok": True}
@@ -1474,21 +1571,24 @@ def dispatch(method, rest, q, body, h):
                     jobs.append(submit_export(i, body))
                 if not jobs: raise ValueError("ids is a list of playlist ids")
                 return {"ok": True, "jobs": jobs}
-            m = re.match(r"^exports/([0-9a-f]{10})/(stop|retry|remove|reveal)$", r)
+            m = re.match(r"^exports/([0-9a-f]{10})/(stop|retry|remove|reveal|start-now)$", r)
             if m:
                 jid, act = m.groups()
                 if act == "stop": return stop_job(jid)
                 if act == "reveal": return reveal(jid)
+                if act == "start-now": return start_now(jid)
                 if act == "remove":
                     if JOBS.get(jid, {}).get("state") == "running": raise ValueError("stop it first")
-                    JOBS.pop(jid, None); return {"ok": True}
+                    with _Q_CV:
+                        j0 = JOBS.pop(jid, None)
+                        if j0:
+                            try: _Q.remove(("export", j0["clip_id"], jid))
+                            except ValueError: pass
+                    _persist_jobs(); return {"ok": True}
                 j = JOBS.get(jid)
                 if not j: raise KeyError("no such export")
-                if j["state"] not in ("failed", "stopped"): raise ValueError("only a failed or stopped export can be retried")
-                j.update(state="queued", reason=None, pct=0.0, finished=None)
-                with _Q_CV:
-                    _Q.append(("export", j["clip_id"], jid)); _Q_CV.notify()
-                _ensure_worker()
+                if j["state"] not in ("failed", "stopped", "interrupted"): raise ValueError("only a failed, stopped or interrupted export can be retried")
+                _requeue(j)
                 return {"ok": True}
             m = re.match(r"^" + _ID + r"/(.+)$", r)
             if m:
