@@ -177,7 +177,7 @@
     if (String(before) === String(value)) return;
     try {
       const r = await api('/clip/fields', { job_id: c.job_id, rel: c.rel, fields: { [field]: value } });
-      c.user = r.user; patchRow(c); KIT.say(msg, ''); if (window.DITPlayer) DITPlayer.refresh(c);
+      c.user = r.user; patchRow(c); KIT.say(msg, r.note || ''); if (window.DITPlayer) DITPlayer.refresh(c);
       KIT.undo(say(c, field, value) + '.', async () => { const r2 = await api('/clip/fields', { job_id: c.job_id, rel: c.rel, fields: { [field]: before } }); c.user = r2.user; if (S.view === 'library') redraw(c); if (window.DITPlayer) DITPlayer.refresh(c); });
     } catch (e) { KIT.say(msg, `${NAMES[field]} not saved on ${cname(c)}: ${e.message}`, 'bad'); redraw(c); }
   }
@@ -250,7 +250,7 @@
     try {
       const r = await api('/clip/fields/bulk', { clips: chosen.map((c) => ({ job_id: c.job_id, rel: c.rel })), fields: f });
       chosen.forEach((c, i) => { c.user = r.users[i]; patchRow(c); });
-      KIT.say(msg, `Set ${Object.keys(f).map((k) => NAMES[k].toLowerCase()).join(', ')} on ${r.n} clip${r.n > 1 ? 's' : ''}.`, 'ok');
+      KIT.say(msg, `Set ${Object.keys(f).map((k) => NAMES[k].toLowerCase()).join(', ')} on ${r.n} clip${r.n > 1 ? 's' : ''}.` + (r.note ? ' ' + r.note : ''), 'ok');
       KIT.undo(`${Object.keys(f).map((k) => NAMES[k]).join(', ')} set on ${r.n} clip${r.n > 1 ? 's' : ''}.`, async () => {
         for (const p of prev) { const r2 = await api('/clip/fields', { job_id: p.c.job_id, rel: p.c.rel, fields: p.old }); p.c.user = r2.user; patchRow(p.c); }
       });

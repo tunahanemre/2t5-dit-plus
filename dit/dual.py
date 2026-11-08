@@ -572,7 +572,7 @@ def apply_items(items, peer_slot, peer_now, recovering_rows=False):
             _fix_fk(c, t, row)
             if t in OWNED:
                 owner = node.slot_of(row[OWNER_COL[t]])
-                if t == "report" and owner != peer_slot:           # a delete stamp on someone else's report: stamps only
+                if t == "report" and owner != peer_slot and not (recovering_rows and owner == me):     # a delete stamp on someone else's report: stamps only (but a wiped Mac gets ITS OWN reports back whole)
                     cur = c.execute("SELECT deleted_at,restored_at,deleted_by FROM report WHERE id=?", (row["id"],)).fetchone()
                     if cur is not None:
                         _apply_stamps(c, "report", row, cur)
@@ -998,6 +998,15 @@ class NodeSync(threading.Thread):
             self._set(state="not_syncing", reason="both Macs claim slot %s with the same identity (a copied data folder): choose 'this is a new install' on one of them" % node.slot())
             self._set(slot_choice=True)
             return True
+        if verdict == "slot_reuse" and node.get().get("recovery") == "newinstall":
+            try:                                              # "this is a new install" was chosen: tell the other Mac once, so it stops asking. Ids stay in the safe recovery sub-range.
+                code, _j, _ = _call(base, "/api/node/accept", method="POST", body={}, timeout=10)
+            except PeerDown as e:
+                return self._lost(e)
+            if code == 200:
+                node.update(recovery="done")
+                audit.log("new_install_accepted", peer=ps.get("name"))
+                verdict = "accepted"
         if verdict == "slot_reuse":
             n = node.get()
             if n.get("recovery") in ("none", None):
@@ -1008,8 +1017,11 @@ class NodeSync(threading.Thread):
         if verdict == "accepted" and node.get().get("recovering") and node.get().get("recovery") in ("none", "asked", None):
             node.update(recovering=False, recovery="done")        # first contact settled: a new slot, ids from the recovery sub-range stay valid
         if node.get().get("recovery") == "restore":
-            if not self.recover(base, ps):
-                return True
+            try:
+                if not self.recover(base, ps):
+                    return True
+            except PeerDown as e:
+                return self._lost(e)
         skew = (_to_ms(ps.get("now")) - _to_ms(now_utc())) / 1000.0
         self._set(skew_s=round(skew, 1), slot_choice=False)
         peer_uuid, peer_slot = ps["uuid"], ps["slot"]
@@ -1034,10 +1046,19 @@ class NodeSync(threading.Thread):
             self._set(state="catching_up", reason="")
             return True
         self._set(state="catching_up", reason="")
-        self.cycle(base, ps)
+        try:
+            self.cycle(base, ps)
+        except PeerDown as e:                                  # the link dropped mid-sync (sleep, Wi-Fi): the normal case for two Macs, said in plain words
+            return self._lost(e)
         self.st["last_apply"] = time.time()
         self.finish(held, skew)
         return True
+
+    def _lost(self, e):
+        log.info("link lost during sync: %s", e)
+        ff = self.st["first_fail"] or time.time()
+        self._set(state="not_syncing", reason="the other Mac is not reachable since %s. Working on its own; syncs by itself when it is back" % time.strftime("%H:%M", time.localtime(ff)), first_fail=ff, peer=None)
+        return False
 
     def finish(self, held, skew):
         sweep_tombstones()
@@ -1190,6 +1211,7 @@ class NodeSync(threading.Thread):
     # ---- recovery: this Mac was wiped; the peer serves its own rows back ----
     def recover(self, base, ps):
         me = node.slot()
+        refused = 0
         for t in RECOVERY_ORDER:
             cur = int(meta_get("recov:%s" % t, 0) or 0)
             while True:
@@ -1197,7 +1219,10 @@ class NodeSync(threading.Thread):
                 if code != 200:
                     raise PeerDown("recovery: %s" % code)
                 if j["items"]:
-                    apply_items(j["items"], ps["slot"], ps.get("now"), recovering_rows=True)
+                    cnt, touched = apply_items(j["items"], ps["slot"], ps.get("now"), recovering_rows=True)
+                    refused += cnt["refused"] + cnt.get("unknown", 0)
+                    if touched:
+                        self.files_dirty = True                # restored reports / clips: their files are pulled by the next cycle
                 cur = j["upto"]; meta_set("recov:%s" % t, cur)
                 if not j["more"]:
                     break
@@ -1215,7 +1240,10 @@ class NodeSync(threading.Thread):
                 off += len(b)
         _call(base, "/api/node/accept", method="POST", body={}, timeout=10)
         node.update(recovering=False, recovery="done")
-        audit.log("recovered_from_peer", peer=ps.get("name"))
+        audit.log("recovered_from_peer", peer=ps.get("name"), refused=refused)
+        if refused:
+            log.warning("recovery: %d row(s) from the other Mac were not accepted", refused)
+            self._set(refused_rows=refused, refused_at=time.time())          # shown in the sync line like any other refusal
         return True
 
 
