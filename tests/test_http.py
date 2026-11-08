@@ -27,7 +27,7 @@ def srv(w):
 def test_pages_headers_and_no_delete_route_at_all(w, srv):
     pa, pb = srv
     code, body, h = req(pa, "GET", "/")
-    assert code == 200 and b"2T5 DIT" in body and "no-store" in h["Cache-Control"] and "default-src 'self'" in h["Content-Security-Policy"]
+    assert code == 200 and b"2T5 DIT" in body and "no-cache" in h["Cache-Control"] and h["ETag"] and "default-src 'self'" in h["Content-Security-Policy"]
     assert req(pa, "GET", "/api/state")[0] == 200
     # not one route on the server can delete, erase or format: none is named so, and DELETE/PUT/PATCH are refused everywhere
     # (the maintainer 2026-11-07: reports and projects CAN be deleted, as a synced tombstone; files go to reports/_deleted/. Those four POST routes are the only
@@ -44,7 +44,7 @@ def test_pages_headers_and_no_delete_route_at_all(w, srv):
     for p in ("/api/job/1", "/api/project", "/api/drive/assign", "/api/report/1", "/", "/api/anything"):
         for meth in ("DELETE", "PUT", "PATCH"):
             assert req(pa, meth, p, {} if meth != "DELETE" else None)[0] == 405, (meth, p)
-    # media is never served by this server: no route reads a path from the client except thumbnails keyed by job + clip
+    # footage is served only for clips the job copied (and on the tailnet only when tailnet_media is on): see tests/test_b5_security.py
     assert req(pa, "GET", "/..%2f..%2fetc%2fpasswd")[0] == 404
 
 

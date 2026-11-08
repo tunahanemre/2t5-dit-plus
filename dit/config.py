@@ -54,6 +54,7 @@ DEFAULTS = {
     "warn_free_gb": 15,
     "thumb_cap_gb": 5,
     "remote_actions": False,         # phone / mini may act, not only read
+    "tailnet_media": False,          # other devices on the tailnet may play footage, frames and sound from this Mac (off: they see the lists and thumbnails only)
     "auto_open_day": True,
     "fps_standard": 25,
     "keep_awake": True,

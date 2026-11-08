@@ -53,7 +53,10 @@ def _host_ok(host):
 def _keeper_addr_ok(url):
     """The join exchange travels over plain http: only a private / tailnet / local address may be the keeper (audit M5)."""
     import ipaddress
-    h = urllib.parse.urlparse(url if "://" in (url or "") else "http://" + (url or "")).hostname or ""
+    u = urllib.parse.urlparse(url if "://" in (url or "") else "http://" + (url or ""))
+    if u.scheme not in ("http", "https"):
+        return False                                    # file:, ftp: and the rest are never a keeper
+    h = u.hostname or ""
     try:
         ip = ipaddress.ip_address(h)
         return ip.is_private or ip.is_loopback or ip.is_link_local or ip in ipaddress.ip_network("100.64.0.0/10")
@@ -114,23 +117,89 @@ def route(method, pattern):
 
 
 ROUTES = []
+SENT = object()                  # a route that has already written its own response returns this
 J = lambda **k: k
 
 
+def _compressible(ctype):
+    c = (ctype or "").split(";")[0].strip().lower()
+    return c.startswith("text/") or c in ("application/json", "application/javascript", "text/javascript", "image/svg+xml", "application/xml")
+
+
+def _gzip(data):
+    import gzip
+    return gzip.compress(bytes(data), compresslevel=5, mtime=0)
+
+
+# One page token per launch (DIT_PAGE_TOKEN=off turns the check off: tests only). The loopback page gets it as a cookie with the page itself; the actions that
+# change what the app does or where data goes (settings, groups, deletes, owner actions) need it. An agent that has only its door token cannot use them:
+# it must go through the door, which is rights-checked and audit-logged. This is a speed bump against the wrong route, not a wall against a same-user process
+# that deliberately fetches the page first.
+_pt = os.environ.get("DIT_PAGE_TOKEN")
+PAGE_TOKEN = None if _pt == "off" else (_pt or __import__("secrets").token_urlsafe(24))
+# Settings that decide where data goes or who may act: loopback owner only, even when 'remote actions' is on.
+OWNER_SETTINGS = {"tailnet_media", "slate_ai_provider", "slate_ai_mode", "slate_ai_base_url", "slate_ai_model", "slate_agent_fill", "drive_copy_enabled", "remote_actions", "export_folder",
+                  "assets_url", "group_rotate", "group_rotate_days"}
+_PAGE_PATH = re.compile(r"^/api/(project|report)/\d+/(delete|restore)$")
+_DECODE = threading.BoundedSemaphore(2)                    # at most two footage decodes at once for the GET routes (frames, audio previews, slate images)
+
+
+def _page_path(path):
+    return _owner_path(path) or path == "/api/settings" or bool(_PAGE_PATH.match(path))
+
+
+def _tailnet_media_refused(h):
+    """Footage, frames and sound are the client's material: the tailnet listener serves them only when the owner switched 'tailnet_media' on."""
+    if h.read_only and not db.get_setting("tailnet_media", False):
+        return 403, {"error": "this Mac does not share footage over the tailnet (switch 'tailnet_media' on, on that Mac itself, to allow it)"}
+    return None
+
+
+def _decoding(h, fn):
+    """Run one decode (ffmpeg / RAW) under the shared cap. Over the tailnet it also waits for the battery floor. 503 = try again in a moment."""
+    if h.read_only:
+        ok, why = power.gate(light=True)
+        if not ok: return 503, {"error": why or "waiting for power"}
+    if not _DECODE.acquire(timeout=3):
+        return 503, {"error": "busy decoding other frames: try again in a moment"}
+    try:
+        return fn()
+    finally:
+        _DECODE.release()
+
+
 class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"                          # keep-alive: the page polls every 1.5 s, one connection instead of one per request
     timeout = 120                                          # a stalled client cannot hold a thread forever (audit L4)
     server_version = "2T5-DIT+/" + VERSION
     read_only = False
+    _consumed = True
+
+    def _page_ok(self):
+        if PAGE_TOKEN is None: return True
+        ck = self.headers.get("Cookie") or ""
+        name = "dit_page_%d" % self.server.server_address[1]
+        for part in ck.split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == name and v and __import__("hmac").compare_digest(v, PAGE_TOKEN): return True
+        return False
 
     def log_message(self, *a): pass
 
-    def _send(self, code, body, ctype="application/json", extra=()):
+    def _send(self, code, body, ctype="application/json", extra=(), cache="no-store"):
         if not isinstance(body, (bytes, bytearray)):
             body = json.dumps(body, default=str).encode()
+        enc = []
+        if len(body) > 1400 and _compressible(ctype) and "gzip" in (self.headers.get("Accept-Encoding") or "") and not any(k.lower() == "content-range" for k, _v in extra):
+            body = _gzip(body); enc = [("Content-Encoding", "gzip")]
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Vary", "Accept-Encoding")
+        for k, v in enc: self.send_header(k, v)
+        if self.command == "POST" and not self._consumed:        # a body we never read would corrupt the next request on a kept-alive connection
+            self.close_connection = True; self.send_header("Connection", "close")
+        self.send_header("Cache-Control", cache)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'")
@@ -179,6 +248,7 @@ class Handler(BaseHTTPRequestHandler):
         if n < 0: raise ValueError("bad Content-Length")
         if n > (20_000_000 if urllib.parse.urlparse(self.path).path == "/api/luts" else 2_000_000): raise ValueError("body too large")
         raw = self.rfile.read(n) if n else b"{}"
+        self._consumed = True
         self._raw = raw if n else b""                     # exactly the bytes the sender signed (an empty body is signed as empty)
         j = json.loads(raw.decode() or "{}")
         if not isinstance(j, dict): raise ValueError("the body must be a JSON object")
@@ -186,6 +256,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _dispatch(self, method):
         self._raw = b""
+        self._consumed = method != "POST" or not (self.headers.get("Content-Length") or "").strip().lstrip("0")
         u = urllib.parse.urlparse(self.path)
         path, qs = u.path, {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
         if not _host_ok(self.headers.get("Host")):               # DNS rebinding: a page on evil.example that resolves to this Mac sends Host: evil.example (audit H3)
@@ -207,6 +278,8 @@ class Handler(BaseHTTPRequestHandler):
                 pass
             elif _owner_path(path) and self.read_only:
                 return self._send(403, {"error": "this is an owner action: do it on this machine itself (its own address), not over the tailnet"})
+            elif not self.read_only and _page_path(path) and not self._page_ok():
+                return self._send(403, {"error": "this action is only taken from the 2T5 DIT+ window itself: reload the window and try again (an agent uses its door)"})
             else:
                 if self.read_only and not db.get_setting("remote_actions", False):
                     return self._send(403, {"error": "this address is read-only; act from the MacBook itself (or switch 'remote actions' on there)"})
@@ -219,6 +292,7 @@ class Handler(BaseHTTPRequestHandler):
                     try:
                         body = self._body() if method == "POST" else {}
                         res = fn(*mt.groups(), q=qs, body=body, h=self)
+                        if res is SENT: return
                         if isinstance(res, player.FileBody): return self._file(res)
                         if isinstance(res, tuple): return self._send(*res)
                         return self._send(200, res)
@@ -230,7 +304,10 @@ class Handler(BaseHTTPRequestHandler):
                         return self._send(409, {"error": str(e)})
                     except (projects.Refused, group.Refused) as e:
                         return self._send(400, {"error": str(e)})
-                    except (ValueError, KeyError) as e:
+                    except KeyError as e:
+                        a = e.args[0] if e.args else ""
+                        return self._send(400, {"error": ("this request is missing '%s'" % a) if isinstance(a, str) and re.fullmatch(r"\w+", a) else str(a or e)})
+                    except ValueError as e:
                         return self._send(400, {"error": str(e)})
                     except Exception as e:
                         log.exception("route %s", path)
@@ -269,7 +346,22 @@ class Handler(BaseHTTPRequestHandler):
         if not (p == UI or p.startswith(UI.rstrip(os.sep) + os.sep)) or not os.path.isfile(p):
             return self._send(404, {"error": "not found"})
         ct = mimetypes.guess_type(p)[0] or "application/octet-stream"
-        self._send(200, open(p, "rb").read(), ct)
+        st = os.stat(p)
+        return self._validated(p, st, ct, cookie=not self.read_only and PAGE_TOKEN is not None)
+
+    def _validated(self, p, st, ct, cookie=False):
+        """Send a file the browser may keep but must re-check: ETag from its size + mtime, 304 when unchanged (a reload or an app launch costs headers, not 500 KB)."""
+        etag = '"%x-%x"' % (st.st_mtime_ns, st.st_size)
+        extra = [("ETag", etag)]
+        if cookie:
+            extra.append(("Set-Cookie", "dit_page_%d=%s; Path=/; HttpOnly; SameSite=Strict" % (self.server.server_address[1], PAGE_TOKEN)))
+        if etag in [x.strip() for x in (self.headers.get("If-None-Match") or "").split(",")]:
+            self._send(304, b"", ct, extra=extra, cache="no-cache")
+            return SENT
+        with open(p, "rb") as f:
+            data = f.read()
+        self._send(200, data, ct, extra=extra, cache="no-cache")
+        return SENT
 
     def do_GET(self): self._dispatch("GET")
     def do_POST(self): self._dispatch("POST")
@@ -323,22 +415,25 @@ def _thumb(jid, rel, q, body, h):
         t = next((x for x in m.get("thumbs") or [] if x["kind"] == q["kind"]), None)
         path = os.path.join(os.path.dirname(c["thumb"] or ""), t["file"]) if t and c["thumb"] else None
     if not path or not os.path.isfile(path): return 404, {"error": "no thumbnail"}
-    return 200, open(path, "rb").read(), "image/png" if path.lower().endswith(".png") else "image/jpeg"
+    return h._validated(path, os.stat(path), "image/png" if path.lower().endswith(".png") else "image/jpeg")        # ETag + 304: a thumbnail is fetched once, then only re-checked
 
 # ---------------- built-in player, proxies / dailies, LUTs, power (docs/player-api.md) ----------------
 @route("GET", "/api/clips/([^/]+)/play")
 def _play(cid, q, body, h): return player.play_doc(cid)
 
 @route("GET", "/api/clips/([^/]+)/media")
-def _media(cid, q, body, h): return player.media(cid, q.get("kind"))
+def _media(cid, q, body, h): return _tailnet_media_refused(h) or player.media(cid, q.get("kind"))
 
 @route("GET", "/api/clips/([^/]+)/frame")
 def _frame(cid, q, body, h):
+    if _tailnet_media_refused(h): return _tailnet_media_refused(h)
     try: f = int(q["f"]); w = int(q.get("w") or 640)
     except (KeyError, ValueError): return 400, {"error": "f (frame number) and w (pixels) are whole numbers"}
-    data, err = player.frame(cid, f, w, q.get("lut"))
-    if err: return err[0], {"error": err[1]}
-    return 200, data, "image/jpeg"
+    def go():
+        data, err = player.frame(cid, f, w, q.get("lut"))
+        if err: return err[0], {"error": err[1]}
+        return 200, data, "image/jpeg"
+    return _decoding(h, go)
 
 @route("POST", "/api/clips/([^/]+)/proxy")
 def _clip_proxy(cid, q, body, h):
@@ -593,7 +688,10 @@ def _resolve(jid, q, body, h):
 
 @route("POST", "/api/reverify")
 def _rv(q, body, h):
-    ids = body.get("job_ids") or [j["id"] for j in db.q("SELECT id FROM job WHERE day_id=?", (int(body["day_id"]),))] if body.get("day_id") else body.get("job_ids")
+    if body.get("job_ids"): ids = body["job_ids"]
+    elif body.get("day_id"): ids = [j["id"] for j in db.q("SELECT id FROM job WHERE day_id=?", (int(body["day_id"]),))]
+    else: raise ValueError("send day_id (a shoot day) or job_ids (a list of cards) to verify again")
+    if not isinstance(ids, list): raise ValueError("job_ids is a list of card numbers")
     return HUB.reverify([int(i) for i in ids], True)
 
 @route("POST", "/api/index/reindex")
@@ -634,6 +732,8 @@ def _export_open(q, body, h):
     bad = export.folder_ok(os.path.dirname(p))
     if bad:
         return 400, {"error": bad}
+    if not body.get("reveal") and os.path.splitext(p)[1].lower() not in (".html", ".pdf", ".csv", ".ale", ".txt", ".json", ".xml", ".fcpxml", ".edl", ".aaf", ".zip", ".xlsx", ".md", ".png", ".jpg", ".jpeg"):
+        return 400, {"error": "only documents this app makes can be opened from here (a program or disk image is never opened)"}
     r = subprocess.run(["/usr/bin/open"] + (["-R"] if body.get("reveal") else []) + [p], capture_output=True, text=True, timeout=15)
     if r.returncode != 0:
         return 500, {"error": (r.stderr or "open failed").strip()[:200]}
@@ -665,7 +765,10 @@ def _nle_targets(q, body, h):
 
 # ---------------- first-run check (docs/first-run.md) ----------------------
 @route("GET", "/api/setup/deps")
-def _setup_deps(q, body, h): return firstrun.deps_doc(refresh=q.get("refresh") in ("1", "true"))
+def _setup_deps(q, body, h):
+    if q.get("refresh") in ("1", "true"):
+        return _decoding(h, lambda: (200, firstrun.deps_doc(refresh=True)))          # a refresh runs the tool checks: same cap as the decoders
+    return firstrun.deps_doc(refresh=False)
 
 @route("GET", "/api/setup/gates")
 def _setup_gates(q, body, h): return {"gates": firstrun.gates()}
@@ -711,6 +814,7 @@ def _sync_release(q, body, h):
 def _audio(jid, rel, q, body, h):
     """Play a sound clip in the page: the mix (default) or one track (?track=3), as MP3 made from the verified copy and cached. Byte ranges are honoured so the player can seek."""
     from dit import soundqc, bwf
+    if _tailnet_media_refused(h): return _tailnet_media_refused(h)
     rel = urllib.parse.unquote(rel)
     p = avsync.media_path(int(jid), rel)
     if not p: return 404, {"error": "no connected verified copy to play from"}
@@ -718,7 +822,9 @@ def _audio(jid, rel, q, body, h):
     track = q.get("track") or "mix"
     if not info.get("ok") or not (track == "mix" or track.isdigit()): return 400, {"error": "cannot play that"}
     dst = os.path.join(config.path("thumbs", str(int(jid))), "preview-%s-%s.mp3" % (hashlib.sha1(rel.encode()).hexdigest()[:12], track))
-    if not os.path.isfile(dst) and not soundqc.preview(p, info, track, dst): return 500, {"error": "could not make a preview"}
+    if not os.path.isfile(dst):
+        r = _decoding(h, lambda: None if soundqc.preview(p, info, track, dst) else (500, {"error": "could not make a preview"}))
+        if r: return r
     data = open(dst, "rb").read()
     rng = re.match(r"bytes=(\d*)-(\d*)", h.headers.get("Range") or "")
     if rng and (rng.group(1) or rng.group(2)):
@@ -780,6 +886,11 @@ def _gi(q, body, h):
 
 @route("POST", "/api/settings")
 def _set(q, body, h):
+    unknown = sorted(k for k in body if k not in config.DEFAULTS)
+    if unknown: raise ValueError("no such setting: %s" % ", ".join(unknown))              # never 'Saved' for a name that saves nothing
+    if h.read_only and OWNER_SETTINGS & set(body):
+        return 403, {"error": "these settings decide where data goes or who may act: change them on this machine itself, not over the tailnet (%s)" % ", ".join(sorted(OWNER_SETTINGS & set(body)))}
+    todo = []
     for k, v in body.items():
         if k in config.DEFAULTS:
             if k == "report_layouts":
@@ -809,8 +920,10 @@ def _set(q, body, h):
             if k in ("reserve_gb",) and (not isinstance(v, (int, float)) or v < 0): raise ValueError("reserve_gb must be a number of GB, 0 or more")
             if k == "reserve_gb_by_role" and (not isinstance(v, dict) or any(r not in ("A", "B", "D") or not isinstance(g, (int, float)) or g < 0 for r, g in v.items())): raise ValueError("reserve_gb_by_role is {\"A\": GB, \"B\": GB}")
             if k == "report_preset" and v not in reports2.presets() and v not in (body.get("report_presets") or {}): raise ValueError("unknown preset %s" % v)
-            db.set_setting(k, v); audit.log("setting", key=k, value=v)
-            if k == "slate_agent_fill" and v or k == "slate_ai_provider" and v != "none": slateagent.kick("setting-on")          # switched on / an AI chosen: clips that were waiting get their turn (debounced)
+            todo.append((k, v))
+    for k, v in todo:                                                                        # the whole body was valid: now write it
+        db.set_setting(k, v); audit.log("setting", key=k, value=v)
+        if k == "slate_agent_fill" and v or k == "slate_ai_provider" and v != "none": slateagent.kick("setting-on")          # switched on / an AI chosen: clips that were waiting get their turn (debounced)
     return {"ok": True}
 
 @route("POST", "/api/alert/(\\d+)/dismiss")
@@ -929,13 +1042,16 @@ def _slates_status(q, body, h): return slateagent.status()
 
 @route("GET", "/api/door/slates/([^/]+)/(frame|crop)")
 def _slates_image(cid, kind, q, body, h):
-    try:
-        jid, rel = proxy.parse_id(cid)
-        t = float(q.get("t", 0))
-        j = slateagent.frame_jpeg(jid, rel, t, int(q.get("w", slateagent.FRAME_W))) if kind == "frame" else slateagent.crop_jpeg(jid, rel, t)
-    except (KeyError, ValueError) as e:
-        return 404, {"error": str(e)}
-    return 200, j, "image/jpeg"
+    if _tailnet_media_refused(h): return _tailnet_media_refused(h)
+    def go():
+        try:
+            jid, rel = proxy.parse_id(cid)
+            t = float(q.get("t", 0))
+            j = slateagent.frame_jpeg(jid, rel, t, int(q.get("w", slateagent.FRAME_W))) if kind == "frame" else slateagent.crop_jpeg(jid, rel, t)
+        except (KeyError, ValueError) as e:
+            return 404, {"error": str(e)}
+        return 200, j, "image/jpeg"
+    return _decoding(h, go)
 
 def _slate_verb(verb, cid, body, h):
     if h.read_only: return 403, {"error": "the agent door works on this machine's own address only (loopback), never over the tailnet"}
@@ -980,7 +1096,8 @@ def _grp_inv(q, body, h): return group.invite("owner", int(body.get("ttl", group
 @route("POST", "/api/group/join-request")
 def _grp_join(q, body, h):
     """Called by a joining machine; the one-time code is the credential (single use, time limited)."""
-    try: return group.join_request(body["code"], body["uuid"], body.get("name") or "machine", body.get("url"), want_slot=body.get("want_slot"))
+    if "code" in body: return 400, {"error": "the join code must never be sent: update the other machine to this version of 2T5 DIT+ and try again"}
+    try: return group.join_request(None, body["uuid"], body.get("name") or "machine", body.get("url"), want_slot=body.get("want_slot"), code_id=body["code_id"], proof=body.get("proof"))
     except group.Refused as e: return 403, {"error": str(e)}
 
 @route("POST", "/api/group/accept")
@@ -991,7 +1108,7 @@ def _grp_accept(q, body, h):
     n = node.get() if node.configured() else {"uuid": db.get_setting("machine_uuid") or __import__("uuid").uuid4().hex}
     if not db.get_setting("machine_uuid"): db.set_setting("machine_uuid", n["uuid"])
     r = ur.Request(body["keeper"].rstrip("/") + "/api/group/join-request", method="POST", headers={"Content-Type": "application/json"},
-                   data=json.dumps({"code": body["code"], "uuid": n["uuid"], "name": body.get("name") or socket.gethostname(), "url": body.get("url"), "want_slot": node.slot() if node.configured() else None}).encode())
+                   data=json.dumps({"code_id": group.code_id_of(body["code"]), "proof": group.join_proof(group.wrap_key_of(body["code"]), n["uuid"]), "uuid": n["uuid"], "name": body.get("name") or socket.gethostname(), "url": body.get("url"), "want_slot": node.slot() if node.configured() else None}).encode())
     try:
         with ur.urlopen(r, timeout=15) as x: resp = json.loads(x.read().decode())
     except Exception as e:
