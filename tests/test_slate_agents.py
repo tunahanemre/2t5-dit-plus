@@ -321,6 +321,29 @@ def test_person_routes_accept_dismiss_undo(srv):
     assert call(pa, "POST", "/api/clip/%s/slate/undo-agent" % c3, {})[0] == 409
 
 
+def test_ui_contract_shapes_restore_and_light_pending(srv, monkeypatch):
+    l, pa, pb = srv
+    monkeypatch.setattr(A, "NET_CHECK", lambda: True); A._net["t"] = 0
+    c1 = cid(l, "A001C001.mov")
+    code, j = call(pa, "GET", "/api/door/slates/pending?count=1")
+    assert code == 200 and j["n"] == 2 and j["online"] is True and j["clips"][0] == {"job_id": l.jid, "rel": "A001C001.mov"}
+    assert "frames" in call(pa, "GET", "/api/door/slates/pending")[1]["clips"][0]
+    call(pa, "POST", "/api/door/slates/%s/fill" % c1, {"fields": {"scene": "4"}, "confidence": "unsure", "note": "faint"}, "dit", l.dit)
+    lib = __import__("dit.api", fromlist=["x"]).library(None)
+    assert next(x for x in lib if x["clip_id"] == c1)["suggestion"] == {"fields": {"scene": "4"}, "agent": "dit", "note": "faint"}
+    code, j = call(pa, "POST", "/api/clip/%s/slate/dismiss-suggestion" % c1, {})
+    assert code == 200 and j["suggestion"] is None
+    code, j = call(pa, "POST", "/api/clip/%s/slate/restore-suggestion" % c1, {})
+    assert code == 200 and j["suggestion"]["fields"] == {"scene": "4"}
+    assert call(pa, "POST", "/api/clip/%s/slate/restore-suggestion" % c1, {})[0] == 409                 # not dismissed any more
+    code, j = call(pa, "POST", "/api/clip/%s/slate/accept-suggestion" % c1, {})
+    assert code == 200 and j["suggestion"] is None and j["user"]["scene"]["v"] == "4"
+    call(pa, "POST", "/api/door/slates/%s/fill" % cid(l, "A001C002.mov"), {"fields": {"shot": "2"}, "confidence": "clear"}, "dit", l.dit)
+    code, j = call(pa, "POST", "/api/clip/%s/slate/undo-agent" % cid(l, "A001C002.mov"), {})
+    assert code == 200 and "user" in j and j["suggestion"] is None
+    assert "slate_agent_fill" in config.DEFAULTS                                                          # so /api/state settings carries it
+
+
 # ---------------------------------------------------------------------------------------------------------------- frames cut on request
 def test_frame_and_crop_come_from_the_verified_copy(world):
     ff = meta.tool("ffmpeg")

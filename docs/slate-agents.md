@@ -35,6 +35,7 @@ The page gets the marks in the library payload: `slate.provenance`, `slate.sugge
 * `POST /api/door/slates/{clip_id}/skip {note}` -> "I looked and could not tell": remembered with the reason, not asked again for this reading.
 * The same three verbs exist on `/api/door/act`: `slate.claim`, `slate.fill`, `slate.skip` (args include `clip_id`). `post-agent` (rights `read`) is refused (403) on all of them; no token = 401; the tailnet listener never takes them.
 * Person routes (the page, no token): `POST /api/clip/{clip_id}/slate/accept-suggestion {fields?: [...]}`, `.../dismiss-suggestion`, `.../undo-agent` (every `agent:` field goes back to empty, `slate_agent.result = "undone"`). Audit rows `slate_agent_accept`, `slate_agent_dismiss`, `slate_agent_undo`.
+* `POST /api/clip/{clip_id}/slate/restore-suggestion` (Undo of Dismiss; a dismissed suggestion is open again). accept / dismiss / restore / undo-agent answer `{ok, user, suggestion}` (`suggestion` = the open one `{fields, agent, note}` or null); the library item also carries `suggestion`. `GET /api/door/slates/pending` also returns `{n, online}`; `?count=1` gives only `{enabled, n, online, clips:[{job_id, rel}]}`. `/api/state` settings carries `slate_agent_fill`.
 * `GET /api/door/slates/status` -> `{enabled, pending, running, can_run_now, why_not, claude, last_event}`.
 * `clip_id` = `<job_id>~<url-encoded rel>` as in the player API.
 

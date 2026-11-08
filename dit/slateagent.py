@@ -364,6 +364,26 @@ def skip(clip_id, agent, note="", owner=None):
 
 
 # ---------------------------------------------------------------------------------------------------------------- the person's side (page buttons)
+def suggestion_view(m):
+    """The OPEN suggestion of a clip for the page: {fields, agent, note} or None (dismissed / accepted ones are not shown)."""
+    sg = m.get("slate_suggest")
+    return {"fields": sg.get("fields"), "agent": sg.get("agent"), "note": sg.get("note")} if sg and sg.get("status") == "open" else None
+
+
+def restore_suggestion(clip_id):
+    """Undo of Dismiss: a dismissed suggestion is open again."""
+    jid, rel = proxy.parse_id(clip_id)
+    with _lock:
+        m = _row(jid, rel)
+        sg = m.get("slate_suggest")
+        if not sg or sg.get("status") != "dismissed":
+            raise Refused("there is no dismissed suggestion on this clip")
+        m["slate_suggest"] = {**sg, "status": "open", "ts": dual.stamp(sg.get("ts"))}
+        _save(jid, rel, m)
+        audit.log("slate_agent_restore", job=jid, clip=rel, agent=sg.get("agent"))
+    return {"ok": True, "suggestion": suggestion_view(m), "user": m.get("user") or {}}
+
+
 def accept_suggestion(clip_id, fields=None):
     """Take the agent's suggestion: the values still empty are written AS TYPED (a person accepted them; "from" keeps who suggested). -> {"filled": {...}, "skipped": {...}}"""
     jid, rel = proxy.parse_id(clip_id)
@@ -386,7 +406,7 @@ def accept_suggestion(clip_id, fields=None):
         m["slate_suggest"] = {**sg, "status": "open" if left else "accepted", "fields": left or sg.get("fields"), "ts": dual.stamp(sg.get("ts"))}
         _save(jid, rel, m)
         audit.log("slate_agent_accept", job=jid, clip=rel, agent=sg.get("agent"), fields=done)
-    return {"ok": True, "filled": done, "skipped": skipped, "user": m["user"]}
+    return {"ok": True, "filled": done, "skipped": skipped, "user": m["user"], "suggestion": suggestion_view(m)}
 
 
 def dismiss_suggestion(clip_id):
@@ -399,7 +419,7 @@ def dismiss_suggestion(clip_id):
         m["slate_suggest"] = {**sg, "status": "dismissed", "ts": dual.stamp(sg.get("ts"))}
         _save(jid, rel, m)
         audit.log("slate_agent_dismiss", job=jid, clip=rel, agent=sg.get("agent"))
-    return {"ok": True}
+    return {"ok": True, "suggestion": None, "user": m.get("user") or {}}
 
 
 def undo_agent(clip_id):
@@ -419,7 +439,7 @@ def undo_agent(clip_id):
         _mark(m, "person", "undone", "undone by a person", undone)
         _save(jid, rel, m)
         audit.log("slate_agent_undo", job=jid, clip=rel, fields=undone)
-    return {"ok": True, "cleared": undone, "user": user}
+    return {"ok": True, "cleared": undone, "user": user, "suggestion": suggestion_view(m)}
 
 
 # ---------------------------------------------------------------------------------------------------------------- when to run the runner
@@ -456,6 +476,16 @@ def online():
         except OSError:
             continue
     return False
+
+
+_net = {"t": 0.0, "v": False}
+
+
+def online_cached(ttl=60.0):
+    """online(), remembered for a minute (the page asks often; a failed connect costs up to 3 s)."""
+    if time.time() - _net["t"] > ttl:
+        _net["v"], _net["t"] = bool(online()), time.time()
+    return _net["v"]
 
 
 def _running():

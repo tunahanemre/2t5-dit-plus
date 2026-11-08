@@ -820,7 +820,10 @@ def _slates_pending(q, body, h):
     """Clips whose slate was found but whose scene / shot / take is empty, with frames, what OCR half-read, the neighbours' values. Reads need no token."""
     try: lim = max(1, min(int(q.get("limit", 20)), 100))
     except ValueError: return 400, {"error": "limit is a number"}
-    return {"enabled": slateagent.enabled(), "clips": slateagent.pending(lim, q.get("project"), q.get("include_checked") in ("1", "true"), q.get("scope", "mine"))}
+    clips = slateagent.pending(1000 if q.get("count") in ("1", "true") else lim, q.get("project"), q.get("include_checked") in ("1", "true"), q.get("scope", "mine"))
+    if q.get("count") in ("1", "true"):                       # light form for the page: how many, and are we online
+        return {"enabled": slateagent.enabled(), "n": len(clips), "online": slateagent.online_cached(), "clips": [{"job_id": c["job_id"], "rel": c["rel"]} for c in clips]}
+    return {"enabled": slateagent.enabled(), "n": len(clips), "online": slateagent.online_cached(), "clips": clips}
 
 @route("GET", "/api/door/slates/status")
 def _slates_status(q, body, h): return slateagent.status()
@@ -859,6 +862,9 @@ def _slate_accept(cid, q, body, h): return _slate_person(slateagent.accept_sugge
 
 @route("POST", "/api/clip/([^/]+)/slate/dismiss-suggestion")
 def _slate_dismiss(cid, q, body, h): return _slate_person(slateagent.dismiss_suggestion, cid)
+
+@route("POST", "/api/clip/([^/]+)/slate/restore-suggestion")
+def _slate_restore(cid, q, body, h): return _slate_person(slateagent.restore_suggestion, cid)
 
 @route("POST", "/api/clip/([^/]+)/slate/undo-agent")
 def _slate_undo(cid, q, body, h): return _slate_person(slateagent.undo_agent, cid)
