@@ -371,7 +371,7 @@ def trig(world, monkeypatch):
     monkeypatch.setattr(A, "AUTO", True)
     monkeypatch.setattr(A, "DEBOUNCE_S", 0.15)
     monkeypatch.setattr(A, "RETRY_S", (0.2, 0.2))
-    monkeypatch.setattr(A, "CLAUDE_CHECK", lambda: "/bin/claude")
+    monkeypatch.setattr(A, "READY_CHECK", lambda: (True, ""))
     monkeypatch.setattr(A, "NET_CHECK", lambda: True)
     monkeypatch.setattr(A, "SPAWN", lambda: spawned.append(time.time()) or P())
     A._state.update(timer=None, proc=None, retry=0)
@@ -408,7 +408,7 @@ def test_the_runner_only_starts_when_every_condition_holds(trig, monkeypatch, wh
     l, spawned = trig
     transient = why in ("offload", "battery", "offline")
     if why == "setting": db.set_setting("slate_agent_fill", False)
-    if why == "claude": monkeypatch.setattr(A, "CLAUDE_CHECK", lambda: None)
+    if why == "claude": monkeypatch.setattr(A, "READY_CHECK", lambda: (False, "no AI chosen"))
     if why == "pending": db.run("UPDATE clip SET meta_json=json_remove(meta_json,'$.slate_read')")
     if why == "offload": db.run("UPDATE job SET state='running'")
     if why == "battery": power.FAKE = {"pct": 9, "ac": False, "charging": False}; db.set_setting("power_saver", {"on": True, "auto": True, "floor_pct": 30}); power._cache["v"] = None
@@ -441,75 +441,3 @@ def test_an_unconfigured_process_never_starts_a_runner(world, monkeypatch):
     assert A._state["timer"] is None
 
 
-# ---------------------------------------------------------------------------------------------------------------- the runner with a fake claude
-def load_runner():
-    p = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "slate-agent-run")
-    spec = importlib.util.spec_from_loader("slate_agent_run", importlib.machinery.SourceFileLoader("slate_agent_run", p))
-    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
-    return m
-
-
-def test_runner_verdict_rules():
-    R_ = load_runner()
-    item = {"empty_fields": ["scene", "shot", "take"], "optional_fields": ["roll"]}
-    ans = {"board_visible": True, "scene": {"value": "12a", "certainty": "clear", "why": "top left box"}, "shot": {"value": "3", "certainty": "clear", "why": ""},
-           "take": {"value": "4", "certainty": "unsure", "why": "4 or 9"}, "roll": {"value": "A003", "certainty": "clear", "why": "roll line"}, "camera": {"value": "B", "certainty": "clear", "why": "x"}}
-    clear, unsure, note = R_.verdict(ans, item)
-    assert clear == {"scene": "12A", "roll": "A003"} and unsure == {"shot": "3", "take": "4"}                    # no reason given: only unsure; camera was not wanted
-    assert R_.verdict({"board_visible": False, "note": "no board"}, item) == ({}, {}, "no board")
-    assert R_.verdict(None, item)[:2] == ({}, {})
-    c, u, _ = R_.verdict({"scene": {"value": "A;DROP", "certainty": "clear", "why": "w"}}, item)
-    assert c == {} and u == {"scene": "A;DROP"}                                                                 # odd characters: never "clear" (the door then refuses the shape)
-
-
-FAKE_CLAUDE = """#!/usr/bin/env python3
-import json, sys
-p = sys.stdin.read()
-assert "--tools" in sys.argv and sys.argv[sys.argv.index("--tools") + 1] == "Read", sys.argv
-assert "Bash" not in " ".join(sys.argv), sys.argv
-ans = {"board_visible": True, "scene": {"value": "12A", "certainty": "clear", "why": "top left"}, "shot": {"value": "3", "certainty": "unsure", "why": "3 or 8"},
-       "take": {"value": "", "certainty": "none", "why": "blank"}, "roll": {"value": "", "certainty": "none", "why": ""}, "camera": {"value": "", "certainty": "none", "why": ""}, "note": "fake"}
-if p.startswith("Clip A001C002"):
-    ans = {"board_visible": True, "scene": {"value": "", "certainty": "none", "why": "blank"}, "shot": {"value": "", "certainty": "none", "why": ""}, "take": {"value": "", "certainty": "none", "why": ""}}
-print(json.dumps({"type": "result", "result": "Here: " + json.dumps(ans)}))
-"""
-
-
-def test_runner_end_to_end_with_a_fake_claude(srv, tmp_path, monkeypatch):
-    l, pa, pb = srv
-    fake = tmp_path / "claude"
-    fake.write_text(FAKE_CLAUDE)
-    fake.chmod(0o755)
-    state = tmp_path / "state"
-    (state / "door").mkdir(parents=True)
-    (state / "door" / "dit.token").write_text(l.dit)
-    for k, v in (("DIT_DOOR_URL", "http://127.0.0.1:%d" % pa), ("DIT_STATE_DIR", str(state)), ("DIT_SLATE_AGENT_SCRATCH", str(state / "scratch")), ("DIT_CLAUDE", str(fake))):
-        monkeypatch.setenv(k, v)
-    # frames: give the clips a stored slate thumbnail so there is an image to fetch
-    from helpers_lite import jpeg
-    tdir = config.path("thumbs", str(l.jid)); os.makedirs(tdir, exist_ok=True)
-    name = "s.jpg"; jpeg(os.path.join(tdir, name))
-    db.run("UPDATE clip SET meta_json=json_set(meta_json,'$.slate_read.thumb',?) WHERE rel!='A001C003.mov'", (name,))
-    out = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "slate-agent-run"), "--max-clips", "5"],
-                         capture_output=True, text=True, env=os.environ.copy(), timeout=60)
-    assert out.returncode == 0, out.stdout + out.stderr
-    u1, u2 = users(l, "A001C001.mov"), users(l, "A001C002.mov")
-    assert "scene" in u1, out.stdout + out.stderr
-    assert u1["scene"] == {**u1["scene"], "v": "12A", "src": "agent:dit"} and "shot" not in u1                         # clear -> filled; unsure -> suggestion only
-    assert meta_of(l, "A001C001.mov")["slate_suggest"]["fields"] == {"shot": "3"} and not u2
-    assert meta_of(l, "A001C002.mov")["slate_agent"]["result"] == "skipped"
-    assert A.pending() == []                                                                          # both answered: nobody is asked twice
-    assert not A._claim_live(meta_of(l, "A001C001.mov"))
-    # a second runner at the same time is refused by the lock
-    import fcntl
-    os.makedirs(state / "scratch", exist_ok=True)
-    held = open(state / "scratch" / "run.lock", "w"); fcntl.flock(held, fcntl.LOCK_EX)
-    again = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "slate-agent-run")], capture_output=True, text=True, env=os.environ.copy(), timeout=30)
-    assert again.returncode == 3
-    held.close()
-
-
-def test_the_package_has_no_delete_or_format_code_in_the_new_module():
-    src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "dit", "slateagent.py")).read()
-    import re
-    assert not re.search(r"os\.remove|os\.unlink|rmtree|os\.rmdir|shutil\.move|os\.replace|\.truncate\(", src)

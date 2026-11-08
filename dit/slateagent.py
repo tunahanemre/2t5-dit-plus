@@ -1,7 +1,7 @@
 """Agents fill unreadable slates.
 
 The slate reader (dit/slatereader.py) never writes a value it is not sure of, so many real boards end as "Slate found, couldn't read" with the frame kept.
-Here a connected agent (the `dit` agent through the door, on the Claude subscription) looks at those frames and fills what is plainly written.
+Here a connected agent (the `dit` agent through the door) or the AI the user chose (dit/slateai.py: Claude, Gemini, OpenAI or a local model, by CLI or API key) looks at those frames and fills what is plainly written.
 
 Rules (docs/slate-agents.md):
   * Provenance on every slate field entry in clip.user[field]: no "src" = typed by a person · "slate" = the reader · "agent:<name>" = an agent · "agent-undone" = an agent's value
@@ -12,7 +12,7 @@ Rules (docs/slate-agents.md):
     clip edit), so two Macs can never both fill one clip. A claim (slate_claim) covers overlapping runs on one Mac and is visible to the peer.
   * Setting `slate_agent_fill` (default ON). Off: every fill / suggestion is refused, no runner starts.
   * The runner (bin/slate-agent-run) is started by EVENTS (a slate found but not read; a job's slates read; start-up; the setting switched on), debounced, and only when
-    the internet is up, the `claude` CLI exists, Power saver allows light work and no run is going. No timer polls.
+    the internet is up, the chosen AI provider is usable (CLI found or API key saved), Power saver allows light work and no run is going. No timer polls.
 """
 from __future__ import annotations
 import json, logging, os, re, shutil, socket, subprocess, sys, threading, time, urllib.parse
@@ -447,35 +447,32 @@ AUTO = False                                   # server.boot() turns this on; te
 DEBOUNCE_S = float(os.environ.get("DIT_SLATE_AGENT_DEBOUNCE", "120"))
 RETRY_S = (600, 600, 1800)                     # a blocked start (offline, battery, offload running) is tried again at most three times, then it waits for the next event
 BATTERY_FLOOR = 15
-NET_HOSTS = (("api.anthropic.com", 443),)
 _state = {"timer": None, "proc": None, "retry": 0, "last": None, "reason": None}
 NET_CHECK = None                               # tests replace these
-CLAUDE_CHECK = None
+READY_CHECK = None                             # () -> (ok, why): the chosen AI provider can be used (dit/slateai.ready)
 SPAWN = None
 
 
-def find_claude():
-    if CLAUDE_CHECK is not None:
-        return CLAUDE_CHECK()
-    env = os.environ.get("DIT_CLAUDE")
-    if env and os.access(env, os.X_OK):
-        return env
-    for c in (shutil.which("claude"), os.path.expanduser("~/.local/bin/claude"), "/opt/homebrew/bin/claude", "/usr/local/bin/claude"):
-        if c and os.access(c, os.X_OK):
-            return c
-    return None
+def ai_ready():
+    if READY_CHECK is not None:
+        return READY_CHECK()
+    from . import slateai
+    return slateai.ready()
 
 
 def online():
+    """The service the chosen provider talks to answers on TCP 443 (a local model server needs no internet)."""
     if NET_CHECK is not None:
         return NET_CHECK()
-    for h, p in NET_HOSTS:
-        try:
-            socket.create_connection((h, p), timeout=3).close()
-            return True
-        except OSError:
-            continue
-    return False
+    from . import slateai
+    host = slateai.host_to_check()
+    if host is None:
+        return True
+    try:
+        socket.create_connection((host, 443), timeout=3).close()
+        return True
+    except OSError:
+        return False
 
 
 _net = {"t": 0.0, "v": False}
@@ -497,8 +494,9 @@ def can_run():
     """-> (ok, why, transient). transient: worth trying again later (no network, battery, an offload or a run going)."""
     if not enabled():
         return False, "the setting is off", False
-    if not find_claude():
-        return False, "the claude CLI is not installed on this Mac", False
+    ok, why = ai_ready()
+    if not ok:
+        return False, why, False
     if _running():
         return False, "a run is going", False
     if pending_count() == 0:
@@ -549,22 +547,25 @@ def _fire(reason):
             log.exception("slate agent: could not start the runner")
 
 
-def runner_path():
-    return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "slate-agent-run")
-
-
 def _spawn():
+    """The run happens in a thread of the server (dit/slateai.py: the chosen provider's CLI or API); the provider's CLI is its own nice'd child process."""
     if SPAWN is not None:
         _state["proc"] = SPAWN()
         return
-    logf = open(config.path("logs", "slate-agent.log"), "a")
-    port = os.environ.get("DIT_PORT", "2560")
-    env = {**os.environ, "DIT_DOOR_URL": "http://127.0.0.1:%s" % port, "DIT_CLAUDE": find_claude() or "", "DIT_STATE_DIR": config.STATE_DIR, "DIT_SLATE_AGENT_SCRATCH": os.path.join(config.STATE_DIR, "slate-agent-scratch")}
-    _state["proc"] = subprocess.Popen(["/usr/bin/nice", "-n", "12", sys.executable, runner_path()], stdout=logf, stderr=subprocess.STDOUT, env=env, cwd=os.path.dirname(runner_path()))
-    log.info("slate agent: runner started (pid %s)", _state["proc"].pid)
+    from . import slateai
+    _state["proc"] = slateai.Job()
+    log.info("slate agent: run started")
+
+
+def _release_claim(clip_id, owner):
+    jid, rel = proxy.parse_id(clip_id)
+    with _lock:
+        m = _row(jid, rel)
+        _release(m, owner)
+        _save(jid, rel, m)
 
 
 def status():
     ok, why, transient = can_run() if enabled() else (False, "the setting is off", False)
-    return {"enabled": enabled(), "pending": pending_count(), "running": _running(), "can_run_now": ok, "why_not": why or None, "claude": bool(find_claude()), "auto": AUTO,
+    return {"enabled": enabled(), "pending": pending_count(), "running": _running(), "can_run_now": ok, "why_not": why or None, "auto": AUTO,
             "last_event": _state["reason"], "last_event_at": _state["last"]}

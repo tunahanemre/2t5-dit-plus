@@ -1,63 +1,23 @@
 #!/usr/bin/env python3
-"""slate-agent-run: the dit agent reads the slates the reader could not (docs/slate-agents.md).
+"""slate-agent-run: start a run of the AI the user chose for unreadable slates, now, and wait for it (docs/slate-agents.md).
 
-Started by the server on an event (dit/slateagent.py), or by hand:  bin/slate-agent-run [--max-clips 8] [--only CLIP_ID] [--dry-run] [--model sonnet]
+  bin/slate-agent-run [--max-clips 8] [--only CLIP_ID] [--dry-run]
 
-For each pending clip it claims the clip, saves the frames into its own scratch folder, and starts ONE headless `claude -p --model sonnet` with the single tool Read
-(no Bash, no Edit, no Write, no web, no MCP, no skills, no settings, no CLAUDE.md, no saved session). The model answers with a JSON verdict per field; THIS script posts it to
-the agent door with the dit token, which the model never sees. certainty "clear" -> fill the empty field; "unsure" -> a suggestion for the person; nothing -> skip with the reason.
-Exit 0 done, 3 another run holds the lock, 4 nothing to do / cannot start (no token, no claude), 2 other failure.
-Environment: DIT_DOOR_URL (default http://127.0.0.1:2560) · DIT_CLAUDE (path of the claude CLI) · DIT_STATE_DIR · DIT_SLATE_AGENT_SCRATCH · DIT_DOOR_TOKEN or <state>/door/dit.token
-(make it once with `bin/dit-door issue dit full --save`). Stdlib only."""
+The work happens inside the 2T5 DIT+ server (dit/slateai.py): it uses the provider set on THIS Mac (setting slate_ai_provider: claude, gemini, openai or local; by command line tool or
+API key from the Keychain), with the same rules for every provider. The server also starts it by itself on events (a slate found but not read, an offload ended), debounced; this command is for
+doing it by hand. Exit 0 done, 2 the server refused or cannot be reached, 3 a run was already going.
+Environment: DIT_DOOR_URL (default http://127.0.0.1:2560). Stdlib only."""
 from __future__ import annotations
-import argparse, fcntl, json, os, re, shutil, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
+import argparse, json, os, sys, time, urllib.error, urllib.request
 
-AGENT = os.environ.get("DIT_DOOR_AGENT", "dit")
 URL = os.environ.get("DIT_DOOR_URL", "http://127.0.0.1:2560")
-STATE = os.environ.get("DIT_STATE_DIR") or os.path.expanduser("~/.2t5-dit")
-SCRATCH = os.environ.get("DIT_SLATE_AGENT_SCRATCH") or os.path.join(STATE, "slate-agent-scratch")
-FIELDS = ("scene", "shot", "take", "roll", "camera")
-
-SYSTEM = ("You are the DIT agent of 2T5 Film, a film production company. You read clapperboards (slates) in still frames, one clip at a time. "
-          "You have exactly one tool, Read, and you use it only to look at the image files named in the task. You never guess: an empty answer is always better than a wrong one, "
-          "because a wrong scene or take number ends up in the editor's timeline.")
-
-PROMPT = """Clip {name} (project {project}, card {card}).
-
-Look at these images with the Read tool, all frames of the SAME clapperboard (the first is a small stored frame, the others are larger; the last may be the board straightened):
-{images}
-{upside}
-The automatic reader could not fill: {empty}. It half-read: {ocr}.
-Values on neighbouring clips of the same card (context ONLY: never copy them, never count up from them): {neigh}
-
-For each field below decide the certainty:
-  "clear"  - you can read every character plainly, in the box or on the line that carries THAT field's label on the board.
-  "unsure" - you see something there but a character could be another one (4/9, 1/7, 0/6/8, 5/S, 2/Z), or you cannot tell which box it belongs to.
-  "none"   - the box is blank, hidden, out of focus, cut off, or you cannot tell.
-Fields: scene (labels: SCENE, SC, SAHNE, SZENE, SCENA, ESC...), shot (SHOT, PLAN, SET-UP, EINSTELLUNG; a lone "SLATE" number counts as shot only if the board has no other shot label), take (TAKE, TK, CEKIM, DUBLE, PRISE), roll (ROLL, MAG), camera (CAM, CAMERA, KAMERA).
-Rules: report the value exactly as written, upper case, keeping letters and slashes (12A, 73/74, 5B, 7.2, A003). Never take production names, dates, fps, timecode, a sticker or a name for a number.
-A value is never "clear" because it would be a likely continuation of the neighbours. A take letter is A to E; a take number is 1 to 40.
-Only these fields are wanted: {wanted}. Say "none" for any field you do not need.
-
-Answer with ONE JSON object and nothing else:
-{{"board_visible": true, "scene": {{"value": "", "certainty": "none", "why": ""}}, "shot": {{"value": "", "certainty": "none", "why": ""}}, "take": {{"value": "", "certainty": "none", "why": ""}}, "roll": {{"value": "", "certainty": "none", "why": ""}}, "camera": {{"value": "", "certainty": "none", "why": ""}}, "note": ""}}
-"why" says in a few words where on the board you saw it."""
 
 
-def log(*a):
-    print(time.strftime("%H:%M:%S"), *a, flush=True)
-
-
-def call(method, path, body=None, token=None, raw=False, timeout=60):
-    h = {"Content-Type": "application/json"}
-    if token:
-        h["Authorization"] = "Bearer " + token
-        h["X-DIT-Agent"] = AGENT
-    r = urllib.request.Request(URL + path, method=method, data=json.dumps(body).encode() if body is not None else None, headers=h)
+def call(method, path, body=None):
+    r = urllib.request.Request(URL + path, method=method, data=json.dumps(body).encode() if body is not None else None, headers={"Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(r, timeout=timeout) as x:
-            data = x.read()
-            return x.status, (data if raw else json.loads(data.decode() or "{}"))
+        with urllib.request.urlopen(r, timeout=60) as x:
+            return x.status, json.loads(x.read().decode() or "{}")
     except urllib.error.HTTPError as e:
         try:
             return e.code, json.loads(e.read().decode() or "{}")
@@ -67,166 +27,22 @@ def call(method, path, body=None, token=None, raw=False, timeout=60):
         return 0, {"error": "cannot reach the 2T5 DIT+ server at %s: %s" % (URL, e)}
 
 
-def token():
-    if os.environ.get("DIT_DOOR_TOKEN"):
-        return os.environ["DIT_DOOR_TOKEN"].strip()
-    try:
-        return open(os.path.join(STATE, "door", AGENT + ".token")).read().strip()
-    except OSError:
-        return None
-
-
-def claude_cli():
-    for c in (os.environ.get("DIT_CLAUDE"), shutil.which("claude"), os.path.expanduser("~/.local/bin/claude"), "/opt/homebrew/bin/claude", "/usr/local/bin/claude"):
-        if c and os.access(c, os.X_OK):
-            return c
-    return None
-
-
-def fetch_images(item, folder):
-    """Frames + board crop of one clip -> [(path, label)]. Fixed file names, overwritten on every clip: the scratch folder never grows."""
-    out = []
-    urls = [(f["url"], "frame at %s" % f["tc"]) for f in item["frames"]] + [(u, "the board straightened") for u in item.get("board_crops", [])[:1]]
-    for k, (u, label) in enumerate(urls[:5]):
-        code, data = call("GET", u, raw=True, timeout=120)
-        if code == 200 and data[:2] == b"\xff\xd8":
-            p = os.path.join(folder, "slate-%d.jpg" % k)
-            with open(p, "wb") as f:
-                f.write(data)
-            out.append((p, label))
-    return out
-
-
-def build_prompt(item, images):
-    nb = item.get("neighbours") or {}
-    def one(x):
-        return "none" if not x else "%s: %s" % (x["clip_name"], ", ".join("%s %s" % (f, x[f]) for f in FIELDS if x.get(f)) or "nothing filled")
-    wanted = list(item["empty_fields"]) + list(item.get("optional_fields") or [])
-    return PROMPT.format(name=item["clip_name"], project=item.get("project"), card=item.get("card"), images="\n".join("  - %s (%s)" % (p, l) for p, l in images),
-                         upside="(The frames were turned upright for you.)\n" if item.get("upside_down") else "",
-                         empty=", ".join(item["empty_fields"]), ocr=json.dumps(item.get("ocr_partial") or {}) + " " + json.dumps(item.get("ocr_maybe") or {}),
-                         neigh="previous clip " + one(nb.get("previous")) + "; next clip " + one(nb.get("next")), wanted=", ".join(wanted))
-
-
-def ask_claude(prompt, model, cli, timeout):
-    """-> the model's answer as a dict, or None. One tool (Read), no settings, no MCP, no skills, no saved session, answers from the scratch folder only."""
-    cmd = [cli, "-p", "--model", model, "--tools", "Read", "--allowedTools", "Read", "--permission-mode", "dontAsk", "--strict-mcp-config", "--disable-slash-commands",
-           "--setting-sources", "project", "--no-session-persistence", "--output-format", "json", "--append-system-prompt", SYSTEM, "--add-dir", SCRATCH]
-    try:
-        r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=timeout, cwd=SCRATCH)
-    except (subprocess.TimeoutExpired, OSError) as e:
-        log("claude failed:", e)
-        return None
-    if r.returncode != 0:
-        log("claude exit %s: %s" % (r.returncode, (r.stderr or r.stdout)[-300:].strip()))
-        return None
-    try:
-        env = json.loads(r.stdout)
-        text = env.get("result") if isinstance(env, dict) else r.stdout
-    except ValueError:
-        text = r.stdout
-    m = re.search(r"\{.*\}", text or "", re.S)
-    if not m:
-        log("no JSON in the answer:", (text or "")[:200])
-        return None
-    try:
-        return json.loads(m.group(0))
-    except ValueError:
-        log("unreadable JSON in the answer:", m.group(0)[:200])
-        return None
-
-
-def verdict(ans, item):
-    """-> (clear {field: value}, unsure {field: value}, note). Only wanted fields; a 'clear' without a reason, or with a strange character, is only 'unsure'."""
-    wanted = set(item["empty_fields"]) | set(item.get("optional_fields") or [])
-    clear, unsure, notes = {}, {}, []
-    if not ans or ans.get("board_visible") is False:
-        return clear, unsure, (ans or {}).get("note") or "no board visible"
-    for f in FIELDS:
-        a = ans.get(f)
-        if f not in wanted or not isinstance(a, dict):
-            continue
-        v, c = str(a.get("value") or "").strip().upper(), str(a.get("certainty") or "none").lower()
-        if not v or c == "none":
-            if a.get("why"):
-                notes.append("%s: %s" % (f, a["why"]))
-            continue
-        if c == "clear" and (not str(a.get("why") or "").strip() or not re.fullmatch(r"[A-Z0-9][A-Z0-9/.\- ]{0,15}", v)):
-            c = "unsure"
-        (clear if c == "clear" else unsure)[f] = v
-        notes.append("%s: %s" % (f, a.get("why") or ""))
-    return clear, unsure, "; ".join(notes + ([ans["note"]] if ans.get("note") else []))[:480]
-
-
-def one_clip(item, tok, model, cli, timeout, dry):
-    cid, name = item["clip_id"], item["clip_name"]
-    cq = urllib.parse.quote(cid, safe="~%")
-    code, j = call("POST", "/api/door/slates/%s/claim" % cq, {}, tok)
-    if code != 200:
-        log(name, "not claimed:", j.get("error"))
-        return {"clip": name, "result": "not-claimed", "why": j.get("error")}
-    os.makedirs(SCRATCH, exist_ok=True)
-    images = fetch_images(item, SCRATCH)
-    if not images:
-        call("POST", "/api/door/slates/%s/skip" % cq, {"note": "no frame could be fetched"}, tok)
-        return {"clip": name, "result": "skipped", "why": "no frame"}
-    ans = ask_claude(build_prompt(item, images), model, cli, timeout)
-    if ans is None:
-        call("POST", "/api/door/slates/%s/skip" % cq, {"note": "the agent gave no usable answer; will not be asked again for this reading"}, tok)
-        return {"clip": name, "result": "skipped", "why": "no answer"}
-    clear, unsure, note = verdict(ans, item)
-    res = {"clip": name, "clear": clear, "unsure": unsure, "note": note}
-    if dry:
-        res["result"] = "dry-run"
-        return res
-    if clear:
-        code, j = call("POST", "/api/door/slates/%s/fill" % cq, {"fields": clear, "agent": AGENT, "confidence": "clear", "note": note}, tok)
-        res["fill"] = j if code == 200 else {"error": j.get("error"), "code": code}
-    if unsure:
-        call("POST", "/api/door/slates/%s/claim" % cq, {}, tok)
-        code, j = call("POST", "/api/door/slates/%s/fill" % cq, {"fields": unsure, "agent": AGENT, "confidence": "unsure", "note": note}, tok)
-        res["suggest"] = j if code == 200 else {"error": j.get("error"), "code": code}
-    if not clear and not unsure:
-        code, j = call("POST", "/api/door/slates/%s/skip" % cq, {"note": note or "nothing readable"}, tok)
-        res["result"] = "skipped"
-    else:
-        res["result"] = "filled" if clear else "suggested"
-    return res
-
-
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--max-clips", type=int, default=8)
     ap.add_argument("--only")
-    ap.add_argument("--model", default="sonnet")
-    ap.add_argument("--timeout", type=int, default=300)
-    ap.add_argument("--dry-run", action="store_true", help="ask the model, post nothing")
-    ap.add_argument("--include-checked", action="store_true", help="also clips the agent already answered for (tests)")
+    ap.add_argument("--dry-run", action="store_true", help="ask the AI, write nothing")
     a = ap.parse_args(argv)
-    tok, cli = token(), claude_cli()
-    if not cli:
-        log("the claude CLI was not found"); return 4
-    if not tok and not a.dry_run:
-        log("no dit token: run bin/dit-door issue dit full --save"); return 4
-    os.makedirs(SCRATCH, exist_ok=True)
-    lock = open(os.path.join(SCRATCH, "run.lock"), "w")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        log("another run holds the lock"); return 3
-    code, j = call("GET", "/api/door/slates/pending?limit=%d%s" % (a.max_clips, "&include_checked=1" if a.include_checked else ""))
+    code, j = call("POST", "/api/slate-ai/run", {"max_clips": a.max_clips, "only": a.only, "dry_run": a.dry_run})
     if code != 200:
-        log("cannot list pending:", j.get("error")); return 2
-    if not j.get("enabled"):
-        log("'Agents can fill unreadable slates' is off"); return 4
-    items = [x for x in j["clips"] if not a.only or x["clip_id"] == a.only]
-    log("pending: %d clip(s)" % len(items))
-    out = []
-    for it in items:
-        r = one_clip(it, tok, a.model, cli, a.timeout, a.dry_run)
-        log("clip %s -> %s" % (it["clip_name"], json.dumps(r)))
-        out.append(r)
-    print("RESULT " + json.dumps({"clips": len(items), "results": out}), flush=True)
+        print(j.get("error")); return 3 if "already" in str(j.get("error")) else 2
+    time.sleep(1)
+    while True:
+        code, st = call("GET", "/api/slate-ai/status")
+        if code == 200 and not st.get("running"):
+            break
+        time.sleep(3)
+    print(json.dumps(st.get("last_run"), indent=1))
     return 0
 
 

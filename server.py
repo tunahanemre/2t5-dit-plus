@@ -6,7 +6,7 @@ import hashlib, json, logging, mimetypes, os, re, socket, subprocess, sys, threa
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from dit import player, proxy, dailies, luts, power, decoders, homecopy, config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, reports3, slate, slatereader, slateagent, export, joblog, wildcards, ale, csvout, clipmeta, door, group, avsync, nle, VERSION
+from dit import player, proxy, dailies, luts, power, decoders, homecopy, config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, reports3, slate, slatereader, slateagent, slateai, export, joblog, wildcards, ale, csvout, clipmeta, door, group, avsync, nle, VERSION
 
 PORT = int(os.environ.get("DIT_PORT", "2560"))
 UI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
@@ -16,7 +16,7 @@ READY = True                      # main() sets it False until the data volume i
 BOOT = {"why": ""}
 log = logging.getLogger("dit.http")
 TOKEN_POST = {"/api/group/rekey", "/api/group/pairkey", "/api/group/join-request", "/api/calc/plan", "/api/calc/check", "/api/repl/fence", "/api/repl/stepdown", "/api/node/accept"}                       # machine-to-machine, bearer token, allowed on the tailnet listener
-OWNER_POST = {"/api/export/open", "/api/group/make", "/api/group/invite", "/api/group/revoke", "/api/group/rotate", "/api/group/accept", "/api/repl/promote", "/api/repl/rejoin", "/api/repl/reseed", "/api/node/choose"}   # the owner, on THIS machine's loopback listener only
+OWNER_POST = {"/api/slate-ai/key", "/api/export/open", "/api/group/make", "/api/group/invite", "/api/group/revoke", "/api/group/rotate", "/api/group/accept", "/api/repl/promote", "/api/repl/rejoin", "/api/repl/reseed", "/api/node/choose"}   # the owner, on THIS machine's loopback listener only
 
 
 def _live():
@@ -730,12 +730,16 @@ def _set(q, body, h):
             if k == "group_rotate" and not isinstance(v, bool): raise ValueError("group_rotate is on or off")
             if k == "read_slates" and not isinstance(v, bool): raise ValueError("read_slates is on or off")
             if k == "slate_agent_fill" and not isinstance(v, bool): raise ValueError("slate_agent_fill is on or off")
+            if k == "slate_ai_provider" and v not in slateai.PROVIDERS: raise ValueError("slate_ai_provider is one of: " + ", ".join(slateai.PROVIDERS))
+            if k == "slate_ai_mode" and v not in slateai.MODES: raise ValueError("slate_ai_mode is cli or api_key")
+            if k == "slate_ai_model" and (not isinstance(v, str) or len(v) > 80 or not re.fullmatch(r"[A-Za-z0-9._:/\-]*", v)): raise ValueError("slate_ai_model is a model name")
+            if k == "slate_ai_base_url" and (not isinstance(v, str) or (v and not re.fullmatch(r"https?://[A-Za-z0-9._:\-/\[\]]+", v))): raise ValueError("slate_ai_base_url is an http(s) address")
             if k == "ui_order" and (not isinstance(v, dict) or len(json.dumps(v)) > 20000): raise ValueError("ui_order is a small object {page: [section ids]}")
             if k in ("reserve_gb",) and (not isinstance(v, (int, float)) or v < 0): raise ValueError("reserve_gb must be a number of GB, 0 or more")
             if k == "reserve_gb_by_role" and (not isinstance(v, dict) or any(r not in ("A", "B", "D") or not isinstance(g, (int, float)) or g < 0 for r, g in v.items())): raise ValueError("reserve_gb_by_role is {\"A\": GB, \"B\": GB}")
             if k == "report_preset" and v not in reports2.presets() and v not in (body.get("report_presets") or {}): raise ValueError("unknown preset %s" % v)
             db.set_setting(k, v); audit.log("setting", key=k, value=v)
-            if k == "slate_agent_fill" and v: slateagent.kick("setting-on")          # switched on: clips that were waiting get their turn (debounced)
+            if k == "slate_agent_fill" and v or k == "slate_ai_provider" and v != "none": slateagent.kick("setting-on")          # switched on / an AI chosen: clips that were waiting get their turn (debounced)
     return {"ok": True}
 
 @route("POST", "/api/alert/(\\d+)/dismiss")
@@ -824,6 +828,30 @@ def _slates_pending(q, body, h):
     if q.get("count") in ("1", "true"):                       # light form for the page: how many, and are we online
         return {"enabled": slateagent.enabled(), "n": len(clips), "online": slateagent.online_cached(), "clips": [{"job_id": c["job_id"], "rel": c["rel"]} for c in clips]}
     return {"enabled": slateagent.enabled(), "n": len(clips), "online": slateagent.online_cached(), "clips": clips}
+
+# ---- the AI the user chose reads unreadable slates (dit/slateai.py): provider, key in the Keychain, test, run
+@route("GET", "/api/slate-ai/status")
+def _ai_status(q, body, h): return {**slateai.status(), "agent": slateagent.status(), "agent_fill": slateagent.enabled()}
+
+@route("POST", "/api/slate-ai/key")
+def _ai_key(q, body, h):
+    """Save (or, with an empty key, remove) an API key in the macOS Keychain. This Mac's own address only. The key is never stored elsewhere, logged or returned."""
+    p = (body or {}).get("provider")
+    try: slateai.key_set(p, (body or {}).get("key", ""))
+    except ValueError as e: return 400, {"error": str(e)}
+    audit.log("slate_ai_key", provider=p, saved=bool(((body or {}).get("key") or "").strip()))
+    return {"ok": True, "provider": p, "key_saved": bool(slateai.key_get(p))}
+
+@route("POST", "/api/slate-ai/test")
+def _ai_test(q, body, h): return slateai.test_sample()
+
+@route("POST", "/api/slate-ai/run")
+def _ai_run(q, body, h):
+    ok, why = slateai.ready()
+    if not ok: return 409, {"error": why}
+    if slateai._last["running"]: return 409, {"error": "a run is already going"}
+    slateagent._state["proc"] = slateai.Job(only=(body or {}).get("only"), dry=bool((body or {}).get("dry_run")), max_clips=int((body or {}).get("max_clips", 8)))
+    return {"ok": True, "started": True}
 
 @route("GET", "/api/door/slates/status")
 def _slates_status(q, body, h): return slateagent.status()
