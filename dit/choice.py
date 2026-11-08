@@ -31,24 +31,52 @@ def make_key(v):
     """A stable id for the API and the table. serial+name when the reader exposes a serial, else the volume UUID, else name+capacity (weakest)."""
     if v.get("volume_uuid"):
         raw = "uuid|" + v["volume_uuid"]
-    elif v.get("hw_serial"):
+    elif usable_serial(v.get("hw_serial")):
         raw = "hw|%s|%s" % (v["hw_serial"], _norm(v.get("name")))
     else:
         raw = "name|%s|%s" % (_norm(v.get("name")), v.get("capacity") or 0)
     return "k" + hashlib.sha1(raw.encode()).hexdigest()[:14]
 
 
+_KNOWN_DUMMY_SERIALS = {"123456789", "1234567890", "12345678901", "123456789012", "0123456789ab", "0123456789abcdef", "000000000000", "ffffffffffff", "none", "null", "unknown", "n/a"}
+
+
+def usable_serial(s):
+    """False for a serial that cheap USB bridges share between unrelated drives: empty, short, one repeated character, a counting run, or a known dummy."""
+    s = (str(s) if s else "").strip().lower()
+    if len(s) < 6 or s in _KNOWN_DUMMY_SERIALS or len(set(s)) == 1:
+        return False
+    if s.isdigit() and all((int(b) - int(a)) % 10 in (1, 9) for a, b in zip(s, s[1:])):
+        return False
+    return True
+
+
+def _layout_fits(row, v):
+    """Does the volume that just came in still look like the role that was remembered for a drive with this serial and name but a different UUID?
+    card: it has a card layout now, or it is empty and about the same size (a card reformatted in the camera). ignore / target: it has NO card layout
+    (a real card must never be skipped on an old Ignore, and a stranger must never inherit a Card answer)."""
+    is_card = (v.get("was_kind") or v.get("kind")) == "card" or bool(v.get("family"))
+    if row["role"] != "card":
+        return not is_card
+    if is_card:
+        return True
+    names = _root_names(v.get("mount"))
+    size, was = v.get("capacity") or 0, row["size"] or 0
+    return names == [] and was > 0 and size > 0 and abs(size - was) <= 0.03 * was
+
+
 def find(v):
-    """The remembered row for this volume, or None. UUID first, then serial + same name, then (no UUID, no serial) name + capacity."""
+    """The remembered row for this volume, or None. UUID first, then serial + same name (only for a serial that really names one drive, and a layout that still
+    fits the old answer), then (no UUID, no serial) name + capacity."""
     if v.get("volume_uuid"):
         r = db.one("SELECT * FROM drive_choice WHERE volume_uuid=?", (v["volume_uuid"],))
         if r:
             return r
-    if v.get("hw_serial"):
-        r = db.one("SELECT * FROM drive_choice WHERE serial=? AND lower(name)=?", (v["hw_serial"], _norm(v.get("name"))))
-        if r:
-            return r
-    if not v.get("volume_uuid") and not v.get("hw_serial"):
+    if usable_serial(v.get("hw_serial")):
+        rows = db.q("SELECT * FROM drive_choice WHERE serial=? AND lower(name)=?", (v["hw_serial"], _norm(v.get("name"))))
+        if len(db.q("SELECT 1 FROM drive_choice WHERE serial=?", (v["hw_serial"],))) <= 1 and len(rows) == 1 and _layout_fits(rows[0], v):
+            return rows[0]
+    if not v.get("volume_uuid") and not usable_serial(v.get("hw_serial")):
         return db.one("SELECT * FROM drive_choice WHERE serial IS NULL AND volume_uuid IS NULL AND lower(name)=? AND size=?", (_norm(v.get("name")), v.get("capacity") or 0))
     return None
 
@@ -86,7 +114,7 @@ def suggest(v, kind, why):
     names = _root_names(v.get("mount"))
     cap = v.get("capacity") or 0
     if names == [] and 0 < cap <= SMALL_CARD_MAX:
-        return "card", "It is empty and small, like a new camera card."
+        return None, "It is empty, so it could be a new camera card or a new backup drive. Choose which."      # no default: Enter must not pick for him
     if cap >= 10**12:
         return "target", "It is a large drive with no camera files: a backup drive?"
     return "ignore", "No camera card files found at the top of this drive. Choose Card only if it is a camera or recorder card."
@@ -173,6 +201,10 @@ def seed_once():
         return 0
     n = 0
     for d in db.q("SELECT * FROM drive"):
+        # only a drive that was really used as a backup drive: it carries the DIT marker or a finished copy went to it. Never a 2T5-* / 4TE## or system volume.
+        used = d["sentinel_id"] or db.one("SELECT 1 FROM job_dest WHERE drive_id=? AND state='complete' LIMIT 1", (d["id"],))
+        if not used or name_blocked(d["name"]):
+            continue
         if db.one("SELECT 1 FROM drive_choice WHERE (volume_uuid IS NOT NULL AND volume_uuid=?) OR (serial IS NOT NULL AND serial=? AND lower(name)=lower(?))", (d["volume_uuid"], d["hw_serial"], d["name"])):
             continue
         db.run("INSERT INTO drive_choice(drive_key,role,name,serial,volume_uuid,size,fs,family,source,chosen_at,last_seen) VALUES(?,?,?,?,?,?,?,?,?,?,?)",

@@ -17,7 +17,25 @@ CAMERA_MARKERS = [  # (relative path, family)
     ("CLIP", "Sony / BRAW clip folder"), ("PRIVATE/AVCHD", "AVCHD"), ("AVF_INFO", "Panasonic"),
     ("ARRI", "ARRI"), ("RED", "RED"), ("Blackmagic", "Blackmagic"),
 ]
-CAMERA_NAME_RE = re.compile(r"(^[A-Z]\d{3}[A-Z]?\d{0,3}(_\d+)?(\.RDM|\.RDC)?$)|\.RDM$|\.RDC$|\.R3D$|\.braw$", re.I)
+WEAK_MARKERS = {"DCIM", "CLIP", "CONTENTS", "ARRI", "RED", "Blackmagic"}      # folder names an ordinary photo or work drive can have
+WEAK_CARD_MAX = 1100 * 10**9          # a weak marker counts only on a volume up to about 1 TB ...
+CARD_SIBLING_DIRS = {"dcim", "misc", "private", "clip", "contents", "arri", "red", "blackmagic", "avf_info", "bpav", "xdroot", "m4root", "mp_root", "sony", "canon", "avchd", "general", "thmbnl", "userdata"}
+
+
+def _weak_marker_fits(mount, visible, capacity=None):
+    """... and only when every other folder beside it is one a camera writes (a wedding or work folder next to DCIM means a drive, not a card)."""
+    if not capacity:
+        try:
+            u = os.statvfs(mount)
+            capacity = u.f_blocks * u.f_frsize
+        except OSError:
+            return False
+    if capacity > WEAK_CARD_MAX:
+        return False
+    return all(n.lower() in CARD_SIBLING_DIRS for n in visible if os.path.isdir(os.path.join(mount, n)))
+
+
+CAMERA_NAME_RE =re.compile(r"(^[A-Z]\d{3}[A-Z]?\d{0,3}(_\d+)?(\.RDM|\.RDC)?$)|\.RDM$|\.RDC$|\.R3D$|\.braw$", re.I)
 
 
 def _run(cmd, timeout=15):
@@ -72,7 +90,7 @@ def probe(mount):
     }
 
 
-def camera_family(mount):
+def camera_family(mount, capacity=None):
     """Positive evidence of a camera or recorder CARD LAYOUT at the root, else None. Hotfix 2026-11-08: never from media found deep inside a big drive (an archive drive with a
     sound bank three levels down was read as a recorder card and remounted read-only under a running ingest). A card's root is small: more than CARD_ROOT_MAX visible
     entries and it is a drive, not a card."""
@@ -85,6 +103,8 @@ def camera_family(mount):
         return None
     for rel, fam in CAMERA_MARKERS:
         if os.path.isdir(os.path.join(mount, rel)):
+            if rel in WEAK_MARKERS and not _weak_marker_fits(mount, visible, capacity):
+                continue
             return fam
     for n in visible:
         if CAMERA_NAME_RE.search(n):
@@ -117,6 +137,18 @@ def sound_family(mount, depth=config.SOUND_CARD_DEPTH, limit=300):
     return None
 
 
+def _disk_images_allowed():
+    """Disk images are ignored by default (installers and updaters mount them). The test rig and anyone who really offloads from images turns them on:
+    env DIT_ALLOW_DISK_IMAGES=1 or the setting allow_disk_images."""
+    if os.environ.get("DIT_ALLOW_DISK_IMAGES"):
+        return True
+    try:
+        from . import db
+        return bool(db.get_setting("allow_disk_images", False))
+    except Exception:
+        return False
+
+
 def classify(v):
     """-> (kind, why). kind: 'system' | 'drive' | 'card' | 'unclassified'."""
     m = v["mount"]
@@ -131,6 +163,8 @@ def classify(v):
         return "system", "unreadable"
     if v["internal"] and not v.get("disk_image"):
         return "system", "internal disk"
+    if v.get("disk_image") and not _disk_images_allowed():
+        return "system", "disk image (an installer or a mounted file), not a drive: ignored without asking"
     if guard.system_volume_name(v.get("name"), v.get("volume_name")):       # STUDIO-SYS-02/03: never a card, and the top level is not scanned; a destination only after an explicit Prepare
         if guard.sentinel_of(m):
             return "drive", "system volume with a drive sentinel (written only under its dedicated folder)"
@@ -140,7 +174,7 @@ def classify(v):
     never = guard.never_card_reason(m, v.get("name"), v.get("volume_name"), os.path.basename(m.rstrip("/")))
     if never:                                                              # his archive / system drives: never scanned for card layouts, nothing is done to them
         return "unclassified", "unknown drive: %s, never a card (nothing is done to it)" % never
-    fam = camera_family(m)
+    fam = camera_family(m, v.get("capacity"))
     if os.path.isfile(os.path.join(m, config.CARD_ID_FILE)):
         return "card", "card id file"
     if fam:

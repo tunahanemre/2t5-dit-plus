@@ -22,7 +22,7 @@
   let list = [], later = false, lastCount = null, lastFetch = 0, busy = false, sigShown = '', opener = null, known = null, deferredSig = '';
   const ok = () => !!(S.st && 'drives_pending' in S.st);
   const cardOk = (d) => d.card_allowed !== false;
-  const defOf = (d) => d.kind === 'start' ? 'card' : (d.suggestion === 'card' && !cardOk(d)) ? 'ignore' : (d.suggestion || 'ignore');
+  const defOf = (d) => d.kind === 'start' ? 'card' : (d.suggestion === 'card' && !cardOk(d)) ? 'ignore' : (d.suggestion || '');
   const meta = (d) => [d.size != null ? fb(d.size) : '', d.fs || ''].filter(Boolean).join(' · ');
 
   /* ---------- the prompt ---------- */
@@ -50,14 +50,14 @@
       <div class="dv-top"><span class="dv-count">${start ? 'A card is ready' : 'New drive'}${n > 1 ? ` · 1 of ${n}` : ''}</span><button type="button" class="dv-later" data-dv-later>Decide later</button></div>
       <h2 id="dv-h" class="dv-name">${esc(d.name)}</h2>
       <div class="dv-facts">${[esc(meta(d)), start && d.camera ? esc(d.camera) : '', d.mount ? '<span class="mono">' + esc(d.mount) + '</span>' : ''].filter(Boolean).join(' · ')}</div>
-      <p id="dv-d" class="dv-why">${start ? '<b>You chose to copy this card before.</b> ' : '<b>Suggestion: ' + ROLES[defOf(d)] + '.</b> '}${esc(d.why || '')}</p>
+      <p id="dv-d" class="dv-why">${start ? '<b>You chose to copy this card before.</b> ' : (defOf(d) ? '<b>Suggestion: ' + ROLES[defOf(d)] + '.</b> ' : '<b>No suggestion.</b> ')}${esc(d.why || '')}</p>
       ${!cardOk(d) && !start ? `<p class="dv-block" role="note">${esc(d.card_blocked_why || BLOCK_DEFAULT)}</p>` : ''}
       ${S.ro ? '<div class="note">This page is read-only from here. Choose on the MacBook itself.</div>' : ''}
       <div class="dv-btns">${buttons(d)}</div>
       ${n > 1 ? `<div class="dv-next"><b>Waiting after this one</b><ul>${list.slice(1).map((x) => `<li>${esc(x.name)}<span>${esc(meta(x))}</span></li>`).join('')}</ul></div>` : ''}
-      <div class="dv-hint">Enter picks the suggested choice. Nothing is changed on the drive.</div></div>`;
+      <div class="dv-hint">${defOf(d) ? 'Enter picks the suggested choice. ' : 'Pick one of the choices above. '}Nothing is changed on the drive.</div></div>`;
     const first = r.hidden || sigShown !== sig;
-    if (first) { if (r.hidden) opener = document.activeElement; r.innerHTML = html; sigShown = sig; r.hidden = false; document.body.classList.add('dv-open'); const f = $('[data-def]', r) || $('button', r); if (f) f.focus({ preventScroll: true }); }
+    if (first) { if (r.hidden) opener = document.activeElement; r.innerHTML = html; sigShown = sig; r.hidden = false; document.body.classList.add('dv-open'); const f = $('[data-def]', r) || $('[data-dv-later]', r) || $('button', r); if (f) f.focus({ preventScroll: true }); }
     $$('.dv-b', r).forEach((x) => { x.disabled = S.ro || busy; });
   }
 

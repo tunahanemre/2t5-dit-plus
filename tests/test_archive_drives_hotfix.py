@@ -30,7 +30,7 @@ def _vol(root, name, files=(), dirs=(), markers=()):
 
 def _classify(m, name=None):
     name = name or os.path.basename(m)
-    return volumes.classify({"mount": m, "name": name, "volume_name": name, "internal": False, "disk_image": True})
+    return volumes.classify({"mount": m, "name": name, "volume_name": name, "internal": False, "disk_image": True, "capacity": 64 * 10**9})
 
 
 def test_big_drive_with_a_deep_bwf_soundbank_and_2t5_sentinels_is_not_a_card(w):

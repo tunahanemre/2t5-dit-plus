@@ -193,7 +193,7 @@ def test_remembered_card_starts_by_itself_when_card_start_is_auto(ask):
 
 def test_a_card_reformatted_in_camera_is_still_remembered_by_serial_and_label(ask):
     w = ask
-    m = _vol(w, "NO NAME", dirs=["DCIM"], uuid="U-10", serial="READER-9")
+    m = _vol(w, "NO NAME", dirs=["Docs"], uuid="U-10", serial="READER-9")                    # no card layout: an Ignore answer follows the same reader and label
     w.hub.choose_drive(_plug(w, m)["drive_key"], "ignore")                                   # any role proves the match
     _unplug(w, m)
     FACTS[m]["volume_uuid"] = "U-10-NEW"                                                     # reformatted: new UUID, same reader, same label
@@ -277,13 +277,13 @@ def test_a_remembered_role_card_on_a_name_that_became_never_a_card_is_not_a_card
 def test_seeding_on_upgrade_remembers_registered_targets_and_touches_nothing(ask, monkeypatch):
     w = ask
     did = db.run("INSERT INTO drive(name,hw_serial,volume_uuid,capacity,first_seen,last_seen) VALUES(?,?,?,?,?,?)", ("STUDIO-SYS-04", "SER-4", "UUID-4", 2 * 10**12, db.now(), db.now()))
-    db.run("INSERT INTO drive(name,hw_serial,volume_uuid,capacity,first_seen,last_seen) VALUES(?,?,?,?,?,?)", ("BACKUP-X", None, "UUID-X", 10**12, db.now(), db.now()))
+    db.run("INSERT INTO drive(name,hw_serial,volume_uuid,capacity,sentinel_id,first_seen,last_seen) VALUES(?,?,?,?,?,?,?)", ("BACKUP-X", None, "UUID-X", 10**12, "SENT-X", db.now(), db.now()))     # carries the DIT marker: really was a backup drive
     for k in ("drive_choice_seeded", "card_start"):
         db.run("DELETE FROM setting WHERE key=?", (k,))
     monkeypatch.setattr(volumes, "remount_readonly", lambda v: (_ for _ in ()).throw(AssertionError("the upgrade must not remount anything")))
-    assert choice.seed_once() == 2
+    assert choice.seed_once() == 1                                                            # STUDIO-SYS-04 (a 2T5-* volume, no marker) is not seeded
     assert choice.seed_once() == 0                                                            # once only
-    assert {(r["name"], r["role"], r["source"]) for r in choice.remembered()} == {("STUDIO-SYS-04", "target", "seed"), ("BACKUP-X", "target", "seed")}
+    assert {(r["name"], r["role"], r["source"]) for r in choice.remembered()} == {("BACKUP-X", "target", "seed")}
     assert db.get_setting("card_start") == "auto"                                             # a Mac that already works this way keeps working this way
     # a seeded drive follows its answer on the next attach (sentinel present -> an ordinary backup drive)
     m = _vol(w, "BACKUP-X", uuid="UUID-X", markers=[config.DRIVE_SENTINEL])
