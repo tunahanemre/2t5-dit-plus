@@ -16,7 +16,7 @@ vols = tempfile.mkdtemp(prefix="uiidxvols-", dir=SANDBOX)
 scratch = os.path.join(root, "fake-mounts")
 py = os.environ.get("DIT_VENV_PY", sys.executable)
 env = dict(os.environ, HOME=root, DIT_RESERVE_GB="0", DIT_STATE_DIR=os.path.join(root, "state"), DIT_DATA=os.path.join(root, "data"), DIT_VOLUMES=vols, DIT_PORT=str(PORT), DIT_BIND_TAILNET="0",
-           DIT_TELEGRAM_ENV=os.path.join(root, "none.env"), DIT_ROLE="node", DIT_SLOT="0", DIT_NODE_RECOVERING="0", DIT_PEER="http://127.0.0.1:9", DIT_REPL_TOKEN="t" * 40)
+           DIT_TELEGRAM_ENV=os.path.join(root, "none.env"), DIT_ROLE="node", DIT_SLOT="0", DIT_NODE_RECOVERING="0", DIT_PEER="http://127.0.0.1:9", DIT_REPL_TOKEN="t" * 40, DIT_NO_GUI_OPEN="1")
 here = os.path.dirname(os.path.abspath(__file__))
 subprocess.run([py, os.path.join(here, "ui_index_seed.py"), scratch], env=env, check=True)
 srv = subprocess.Popen([py, os.path.join(here, "..", "server.py")], env=env, stdout=open(os.path.join(root, "srv.log"), "w"), stderr=subprocess.STDOUT)
@@ -74,9 +74,35 @@ try:
 
         # 2. filters: kind and "not attached for more than N days"
         pg.select_option("#ix-kind", "card"); pg.wait_for_timeout(600)
-        n_card = cards(); assert n_card == 6, n_card                                           # 4 ZZZ + SONY + (the two archive drives are 'unknown', EAGLE is a backup drive) -> 5? see below
-        out["kind_card_count"] = n_card
-    out["partial"] = True
+        assert cards() == 5, cards()                                                           # 4 ZZZ + SONY; the two archive drives are 'unknown', EAGLE a backup drive
+        pg.fill("#ix-away", "30"); pg.press("#ix-away", "Tab"); pg.wait_for_timeout(700)
+        assert cards() == 4 and pg.locator(".grid .dc", has_text="SONY-CARD-01").count() == 0, cards()      # attached never counts; 120 days away does
+        shot("filters")
+        pg.click('[data-a="ixselall"]'); pg.wait_for_timeout(600)
+        assert pg.locator(".ixc:checked").count() == 4 and "Remove selected (4)" in pg.inner_text('[data-a="ixforgetsel"]')
+        pg.click('[data-a="ixforgetsel"]'); pg.wait_for_selector("#undo:not([hidden])"); pg.wait_for_timeout(600)
+        assert "4 drives and cards removed" in pg.inner_text("#undo") and cards() == 0, pg.inner_text("#undo")
+        shot("removed-four-undo")
+        pg.select_option("#ix-kind", ""); pg.fill("#ix-away", ""); pg.press("#ix-away", "Tab"); pg.wait_for_timeout(600)
+        assert cards() == 4, cards()                                                           # active list: STUDIO-ARCHIVE-A, ARCH05, SONY, EAGLE
+        pg.select_option("#ix-show", "removed"); pg.wait_for_timeout(700)
+        assert cards() == 4 and pg.locator('.grid .dc [data-a="ixrestore"]').count() == 4 and pg.locator('.grid .dc [data-a="browse"]').count() == 0
+        shot("removed-view")
+        pg.locator('.grid .dc [data-a="ixrestore"]').first.click(); pg.wait_for_timeout(900)
+        assert cards() == 3, cards()
+        pg.select_option("#ix-show", "live"); pg.wait_for_timeout(700)
+        assert cards() == 5, cards()
+        # 3. phone width: no sideways scroll, menu reachable
+        pg.set_viewport_size({"width": 390, "height": 844}); pg.wait_for_timeout(500)
+        assert pg.evaluate("document.documentElement.scrollWidth-document.documentElement.clientWidth") <= 1, "390 px scroll"
+        pg.locator(".grid .dc").first.locator("summary").click(); pg.wait_for_timeout(300)
+        r = pg.evaluate("(()=>{const r=document.querySelector('.mm[open] .mm-b').getBoundingClientRect();return [r.x,r.right,innerWidth]})()")
+        assert r[0] >= 0 and r[1] <= r[2] + 1, r
+        shot("phone-menu")
+        out["errors"] = errs; out["dialogs"] = dialogs
+        assert not errs and not dialogs, out
+        b.close()
+    out["ok"] = True
 except Exception:
     import traceback; traceback.print_exc()
 finally:
