@@ -75,6 +75,18 @@ def _run(cmd, timeout=30):
         return None
 
 
+def _run_err(cmd, timeout=30):
+    """Like _run, but -> (stdout or None, first stderr line). The stderr line is why a probe failed ("Invalid data found when processing input")."""
+    try:
+        r = subprocess.run(cmd, capture_output=True, timeout=timeout)
+        err = r.stderr.decode(errors="ignore").strip().splitlines()
+        return (r.stdout if r.returncode == 0 else None), (err[0] if err else "")
+    except subprocess.TimeoutExpired:
+        return None, "no answer in time"
+    except OSError as e:
+        return None, str(e)
+
+
 def is_media(rel):
     return os.path.splitext(rel)[1].lower() in MEDIA_EXT
 
@@ -190,7 +202,9 @@ def probe(path):
     ff = tool("ffprobe")
     data = None
     if ff and ext not in (".r3d", ".arx", ".ari", ".crm"):
-        out = _run([ff, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", path])
+        out, perr = _run_err([ff, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", path])
+        if not out and perr:
+            m["probe_error"] = perr[:300]
         if out:
             try: data = json.loads(out)
             except ValueError: data = None

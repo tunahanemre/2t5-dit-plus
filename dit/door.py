@@ -12,13 +12,13 @@ from __future__ import annotations
 import hashlib, hmac, json, os, secrets, time
 from . import audit, config, db, dual, node, expect, guard, projects, reports, reports2, clipmeta, notify, live, volumes
 
-READ_VERBS = {"whoami", "projects", "project", "days", "cameras", "drives", "jobs", "job", "live", "verify", "reports", "checks", "running", "alerts", "audit", "group", "door_log", "drives_pending"}
+READ_VERBS = {"whoami", "projects", "project", "days", "cameras", "drives", "jobs", "job", "live", "verify", "reports", "checks", "running", "alerts", "audit", "group", "door_log", "drives_pending", "clearance", "clearances", "decode", "gaps"}
 # verb -> (rights needed, privileged). privileged = needs the dit token even though post-agent is also "read": same rule, listed for the page and the tests
 WRITE_VERBS = {
     "project.create": 0, "project.rename": 0, "day.create": 0, "day.rename": 0, "camera.expect": 0, "expect.set": 0, "drive.assign": 0, "report.build": 0,
     "job.second_copy": 0, "job.reverify": 0, "clip.poster": 0,
     "report.delete": 1, "report.restore": 1, "project.delete": 1, "project.restore": 1, "drive.eject": 1, "drive_copy.unlock": 1, "drive_copy.lock": 1, "studio_sys_02.unlock": 1, "studio_sys_02.lock": 1,   # studio_sys_02.* = the old names of drive_copy.* (kept so existing agents keep working; the public docs list only drive_copy.*)
-    "card.clearance": 1, "group.invite": 1, "group.revoke": 1, "group.rotate": 1,
+    "card.clearance": 1, "clearance.withdraw": 1, "gap.explain": 1, "gap.reopen": 1, "group.invite": 1, "group.revoke": 1, "group.rotate": 1,
     "slate.claim": 0, "slate.fill": 0, "slate.skip": 0,        # agents fill unreadable slates (dit/slateagent.py, docs/slate-agents.md); fill never overwrites a value, "unsure" only suggests
 }
 NEVER = {"volume.format", "volume.erase", "media.delete", "file.delete", "offload.start_without_card", "card.format", "card.erase", "drive.format"}
@@ -229,14 +229,22 @@ def _do(hub, verb, a, agent=None):
             raise ValueError(why)
         return {"summary": "ejected %s" % d["name"]}, None
     if verb == "card.clearance":
-        j = db.one("SELECT * FROM job WHERE id=?", (int(a["job_id"]),))
-        if not j or j["state"] != "done":
-            raise Denied("a clearance is only recorded for a job that is verified on two copies", 409)
-        if not [x for x in (a.get("signed_by") or []) if str(x).strip()]:
-            raise ValueError("name who signs off (signed_by)")
-        for who in a["signed_by"]:
-            db.run("INSERT INTO format_clear(ts,job_id,card_label,who,note) VALUES(?,?,?,?,?)", (db.now(), j["id"], j.get("card_label"), str(who), a.get("note")))
-        return {"summary": "recorded: card %s cleared to format by %s (a record only; nothing is formatted)" % (j.get("card_label"), ", ".join(a["signed_by"]))}, None
+        raise Denied("A person signs a card off in the 2T5 DIT+ window; read the warnings with the clearance read verb and ask them to sign there.", 409)
+    if verb == "clearance.withdraw":
+        from . import clearance
+        try:
+            r = clearance.withdraw(hub, {"job_id": a["job_id"], "clearance_ids": a.get("clearance_ids"), "who": a.get("who"), "reason": a.get("reason")}, via="door:" + (agent or "agent"))
+        except clearance.Conflict as e:
+            raise Denied(str(e), 409)
+        return {"summary": "clearance withdrawn for job %s (entered by the %s agent)" % (a["job_id"], agent), **r}, None
+    if verb in ("gap.explain", "gap.reopen"):
+        from . import gaps
+        via = "door:" + (agent or "agent")
+        if verb == "gap.explain":
+            r = gaps.explain(int(a["project_id"]), a.get("camera_label", ""), a.get("scope", "clip"), a.get("keys"), a.get("title"), a.get("who"), a.get("note"), via=via)
+        else:
+            r = gaps.reopen(int(a["id"]), a.get("who"), a.get("note"), via=via)
+        return {"summary": "%s (entered by the %s agent)" % (verb, agent), **r}, None
     if verb in ("drive_copy.unlock", "drive_copy.lock", "studio_sys_02.unlock", "studio_sys_02.lock"):
         db.set_setting("drive_copy_enabled", verb.endswith(".unlock"))
         return {"summary": "Drive copy %s" % ("unlocked" if verb.endswith(".unlock") else "locked")}, ("/api/settings" if verb.endswith(".unlock") else None)
@@ -273,4 +281,16 @@ def read(hub, what, q):
         except ImportError:
             return {"mode": "single", "members": []}
     if what == "door_log": return {"log": db.q("SELECT * FROM door_log ORDER BY id DESC LIMIT %d" % min(int(q.get("n", 50)), 500))}
+    if what == "clearance":
+        from . import clearance
+        return clearance.panel(hub, int(q["job"]))
+    if what == "clearances":
+        from . import clearance
+        return {"clearances": clearance.list_(q.get("project"), q.get("day"), q.get("job"), q.get("state"))}
+    if what == "decode":
+        from . import clipmeta
+        return clipmeta.decode_summary(int(q["job"]), q.get("state"), int(q.get("limit", 200)), int(q.get("offset", 0)))
+    if what == "gaps":
+        from . import gaps
+        return gaps.compute(int(q["project"]), q.get("camera"), q.get("day"))
     raise KeyError("no such read: %s" % what)

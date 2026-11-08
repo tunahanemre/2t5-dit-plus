@@ -15,7 +15,7 @@ from . import config, db, node, role, audit, group, VERSION
 
 log = logging.getLogger("dit.dual")
 
-PROTOCOL = 3                                   # bump when the wire format or the replicated column set changes meaning
+PROTOCOL = 4                                   # bump when the wire format or the replicated column set changes meaning
 SEP = "\x1f"
 SKEW_LIMIT_S = 300                             # a peer row stamped more than this after the peer's own clock is quarantined
 BATCH = 400
@@ -38,14 +38,15 @@ def _on_battery():
 SHARED = {"project": ["id"], "shoot_day": ["id"], "camera": ["id"], "camera_lens": ["camera_id", "gear_uid"], "card": ["id"],
           "drive": ["id"], "drive_assign": ["project_id", "role"]}
 OWNED = {"job": ["id"], "job_dest": ["job_id", "role"], "job_file": ["job_id", "rel"], "job_file_dest": ["job_id", "rel", "role"],
-         "clip": ["job_id", "rel"], "report": ["id"], "alert": ["id"], "event": ["id"], "av_sync": ["id"]}
+         "clip": ["job_id", "rel"], "report": ["id"], "alert": ["id"], "event": ["id"], "av_sync": ["id"], "card_clearance": ["id"], "gap_note": ["id"]}
 PK = {**SHARED, **OWNED}
-OWNER_COL = {"job": "id", "job_dest": "job_id", "job_file": "job_id", "job_file_dest": "job_id", "clip": "job_id", "report": "id", "alert": "id", "event": "id", "av_sync": "id"}
-CLS = {**{t: 0 for t in SHARED}, "job": 1, "report": 1, "alert": 1, "event": 1, "av_sync": 1, "job_dest": 2, "job_file": 2, "job_file_dest": 2, "clip": 2}
-ID_TABLES = ("project", "shoot_day", "camera", "card", "drive", "job", "report", "alert", "event", "av_sync")
+OWNER_COL = {"job": "id", "job_dest": "job_id", "job_file": "job_id", "job_file_dest": "job_id", "clip": "job_id", "report": "id", "alert": "id", "event": "id", "av_sync": "id", "card_clearance": "id", "gap_note": "id"}
+CLS = {**{t: 0 for t in SHARED}, "job": 1, "report": 1, "alert": 1, "event": 1, "av_sync": 1, "card_clearance": 1, "gap_note": 1, "job_dest": 2, "job_file": 2, "job_file_dest": 2, "clip": 2}
+ID_TABLES = ("project", "shoot_day", "camera", "card", "drive", "job", "report", "alert", "event", "av_sync", "card_clearance", "gap_note")
+APPEND_ONLY = ("card_clearance", "gap_note")      # applied insert-or-ignore: a row that exists is never rewritten
 STAMPED = ("project", "shoot_day", "camera", "camera_lens", "card", "drive", "drive_assign")
 DELETABLE = ("project", "report")
-FK_PROJECT = ("shoot_day", "camera", "card", "job", "report", "alert", "drive_assign")
+FK_PROJECT = ("shoot_day", "camera", "card", "job", "report", "alert", "drive_assign", "gap_note")
 LIVE = "(deleted_at IS NULL OR (restored_at IS NOT NULL AND restored_at >= deleted_at))"
 
 
@@ -347,7 +348,7 @@ def changes(cls, after, limit=BATCH):
     return repl.serve_guard(go)
 
 
-RECOVERY_ORDER = ["project", "shoot_day", "camera", "camera_lens", "card", "drive", "drive_assign", "job", "report", "alert", "event", "job_dest", "job_file", "job_file_dest", "clip", "av_sync"]
+RECOVERY_ORDER = ["project", "shoot_day", "camera", "camera_lens", "card", "drive", "drive_assign", "job", "report", "alert", "event", "job_dest", "job_file", "job_file_dest", "clip", "av_sync", "card_clearance", "gap_note"]
 
 
 def recovery_rows(t, after_rowid, slot, limit=BATCH):
@@ -480,6 +481,19 @@ def _upsert(c, t, row, cols, exclude=()):
     c.execute(sql, [row[k] for k in cl])
 
 
+def _insert_ignore(c, t, row, cols):
+    """Append-only tables: an existing row is kept as it is. A duplicate delivery with other bytes is logged, never applied."""
+    pk = PK[t]
+    cl = [k for k in cols if k in row]
+    cur = c.execute("SELECT %s FROM %s WHERE %s" % (",".join(cl), t, " AND ".join("%s=?" % k for k in pk)), [row[k] for k in pk]).fetchone()
+    if cur is not None:
+        if any(cur[i] != row[k] for i, k in enumerate(cl)):
+            log.warning("dual_conflict: %s %s already exists with other content; local row kept", t, [row[k] for k in pk])
+        return False
+    c.execute("INSERT OR IGNORE INTO %s(%s) VALUES(%s)" % (t, ",".join(cl), ",".join("?" * len(cl))), [row[k] for k in cl])
+    return True
+
+
 def _merge_clip_user(c, row):
     """A clip record arrives from its author as a whole row. A slate field typed or edited on THIS Mac must not be lost to it, and a value read from a slate
     (entry "src": "slate") never beats a value a person set, whatever the stamps say; otherwise per field the newer stamp wins (same rule as dit/slate.py)."""
@@ -558,6 +572,8 @@ def apply_items(items, peer_slot, peer_now, recovering_rows=False):
     me = node.slot()
     horizon = _fmt_ms(_to_ms(peer_now) + SKEW_LIMIT_S * 1000) if peer_now else None
 
+    peer_ao = {}                                              # append-only rows (clearances, gap notes) newly applied from the other Mac: one compact audit line per batch (id + digest)
+
     def f(c):
         colc = {}
         def cols(t):
@@ -601,6 +617,9 @@ def apply_items(items, peer_slot, peer_now, recovering_rows=False):
                     else:
                         _apply_stamps(c, "report", row, cur)
                     touched = True
+                elif t in APPEND_ONLY:
+                    if _insert_ignore(c, t, row, lc):
+                        peer_ao.setdefault(t, []).append((row["id"], hashlib.sha256(json.dumps({k: row.get(k) for k in sorted(lc)}, sort_keys=True, default=str).encode()).hexdigest()[:12]))
                 else:
                     if t == "clip":
                         _merge_clip_user(c, row)
@@ -623,7 +642,19 @@ def apply_items(items, peer_slot, peer_now, recovering_rows=False):
 
     with db._wlock:
         with applying():
-            return cnt, db.tx(f)
+            res = cnt, db.tx(f)
+    for tbl, items_ in peer_ao.items():
+        try:
+            audit.log("applied_from_peer", tbl=tbl, peer_slot=peer_slot, n=len(items_), rows=[[i, d] for i, d in items_[:200]])
+        except Exception:
+            log.exception("audit line for rows applied from the peer")
+    if any(i["tbl"] in ("job", "job_file", "gap_note") for i in items):
+        try:
+            from . import gaps
+            gaps.bump()                                      # the gap report is built from both Macs' jobs and notes
+        except Exception:
+            log.exception("gap cache")
+    return res
 
 
 def _apply_stamps(c, t, row, cur):

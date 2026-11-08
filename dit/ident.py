@@ -244,3 +244,65 @@ def decide(ev, cameras, card_camera_id=None):
         return {"action": "start", "camera": clear["camera"], "level": "files-only", "reason": "unknown card, but the files identify %s: %s" % (clear["camera"]["label"], clear["why"])}
     return {"action": "ask", "camera": None, "level": "none",
             "reason": "no registered card and the files do not clearly name one camera" + ("" if not ms else " (weak hints: " + "; ".join(m["why"] for m in ms[:3]) + ")")}
+
+
+# ---------------------------------------------------------------------------------------------------------------------------------------
+# CLIPNAMES: how each camera family names its clips and how the number runs. Read by dit/gaps.py (the missing-clip and missing-reel check).
+# Evidence words are the same three as FORMAT_RULES. Nothing here is "sample file": no real card of these cameras has been opened yet
+# (card safety spec 2026-11-08, section C.1). An unverified counter rule still reports a gap, with the words "(counter rule for X is unverified)".
+# groups: cam (camera letter), reel, clip, series (Canon C/D), chapter, seg.  counter: per_reel | continuous | per_card | unknown.
+# ---------------------------------------------------------------------------------------------------------------------------------------
+_N = r"(?P<%s>%s)"
+CLIPNAMES = [
+    {"id": "arri", "name": "ARRI Alexa Mini / LF / 35, Amira", "rules": [r"^(?P<cam>[A-Z])(?P<reel>\d{3})C(?P<clip>\d{3})_(?P<date>\d{6})_(?P<id>[0-9A-Z]{3,5})$"],
+     "unit": "file (ARRIRAW frame files in one clip folder are one clip)", "counter": "per_reel", "reel_counted": True, "shares_stills": False,
+     "evidence": {"naming": UNV, "counter": UNV}, "src": "knowledge; no ARRI manual or sample file read yet", "gap_default": True},
+    {"id": "red", "name": "RED DSMC2 / DSMC3 / Komodo", "rules": [r"^(?P<cam>[A-Z])(?P<reel>\d{3})_C(?P<clip>\d{3})_(?P<stamp>\d{4})(?P<id>[A-Z0-9]{2})(?:_(?P<seg>\d{3}))?$"],
+     "unit": "the .RDC clip (segments _001 _002 are one clip)", "counter": "per_reel", "reel_counted": True, "shares_stills": False,
+     "evidence": {"naming": UNV, "counter": UNV}, "src": "knowledge; the same format is in camprofile.PROFILES (red)", "gap_default": True},
+    {"id": "bmd", "name": "Blackmagic Pocket / URSA (BRAW)", "rules": [r"^(?P<cam>[A-Z])(?P<reel>\d{3})_(?P<stamp>\d{8})_C(?P<clip>\d{3})$"],
+     "unit": "file", "counter": "per_reel", "reel_counted": True, "shares_stills": False,
+     "evidence": {"naming": UNV, "counter": UNV}, "src": "knowledge (the existing rule's own text says naming=unverified)", "gap_default": True},
+    {"id": "sony", "name": "Sony XAVC / XDCAM (FX3, FX30, FX6, FX9, A7)", "rules": [r"^C(?P<clip>\d{4})$"],
+     "unit": "file (a 4 GB FAT32 split continues in the next number)", "counter": "continuous", "reel_counted": False, "shares_stills": False,
+     "evidence": {"naming": UNV, "counter": UNV}, "src": "split: official doc (FX3 help guide, cameras._SONY_A); naming and counter: unverified. The File Number menu (Series / Reset) is always decided by the data", "gap_default": True},
+    {"id": "venice", "name": "Sony Venice / Venice 2", "rules": [r"^(?P<cam>[A-Z])(?P<reel>\d{3})C(?P<clip>\d{3})_(?P<date>\d{6})_(?P<id>[0-9A-Z]{3,5})$"],
+     "unit": "file", "counter": "per_reel", "reel_counted": True, "shares_stills": False, "auto": False,
+     "evidence": {"naming": UNV, "counter": UNV}, "src": "same shape as ARRI; used only when the camera is a Sony", "gap_default": True},
+    {"id": "canon_cinema", "name": "Canon C70, C300 III, C500 II, R5 C", "rules": [r"^(?P<cam>[A-Z])(?P<reel>\d{3})(?P<series>[CD])(?P<clip>\d{3})_(?P<date>\d{6})(?P<id>[A-Z0-9]{2})(?:_(?P<user>[A-Za-z0-9]+?))?(?:_(?:01P|Proxy))?$"],
+     "unit": "clip (the _01P / _Proxy file is the same clip; a double-slot copy has the same name)", "counter": "per_reel", "reel_counted": True, "shares_stills": False,
+     "evidence": {"naming": OFF, "counter": UNV}, "src": "naming: EOS C70 manual (already cited at the canon row of FORMAT_RULES); counter per reel: unverified. Clip numbers run C001..C999 then D001..D999", "gap_default": True},
+    {"id": "canon_eos", "name": "Canon EOS (R5 etc.) MP4", "rules": [r"^(?:MVI|IMG)_(?P<clip>\d{4})$"],
+     "unit": "file", "counter": "unknown", "reel_counted": False, "shares_stills": True, "brands": ["canon"],
+     "evidence": {"naming": UNV, "counter": UNV}, "src": "menu File numbering (continuous / auto reset / manual reset): decided by the data", "gap_default": True},
+    {"id": "dji", "name": "DJI (Ronin 4D, Osmo, Mavic)", "rules": [r"^DJI_(?P<clip>\d{4})$", r"^DJI_(?P<stamp>\d{14})_(?P<clip>\d{4})_(?P<mode>[A-Z])$"],
+     "unit": "file (4 GB splits continue in the next number)", "counter": "continuous", "reel_counted": False, "shares_stills": True, "brands": ["dji"],
+     "evidence": {"naming": UNV, "counter": UNV}, "src": "knowledge; photos DJI_0001.JPG use the same counter", "gap_default": True},
+    {"id": "gopro", "name": "GoPro HERO6 Black to newest, MAX", "rules": [r"^G[HXLP](?P<chapter>\d{2})(?P<clip>\d{4})$", r"^GOPR(?P<clip>\d{4})$", r"^GP(?P<chapter>\d{2})(?P<clip>\d{4})$"],
+     "unit": "the clip number (chapters 01, 02 ... are one clip)", "counter": "continuous", "reel_counted": False, "shares_stills": True, "brands": ["gopro"],
+     "evidence": {"naming": UNV, "counter": UNV}, "src": "third-party sources (as cameras._GOPRO says)", "gap_default": True},
+    {"id": "insta360", "name": "Insta360 X3 to X6, Ace, GO", "rules": [r"^(?:VID|LRV|PRO_VID|PRO_LRV|IMG)_(?P<date>\d{8})_(?P<time>\d{6})_(?P<lens>\d{2})_(?P<clip>\d{3})$"],
+     "unit": "recording (both lens files and the LRV proxy are one)", "counter": "unknown", "reel_counted": False, "shares_stills": False, "brands": ["insta"],
+     "evidence": {"naming": OFF, "counter": UNV}, "src": "naming: onlinemanual pages (ident insta360 row); counter unknown", "gap_default": False,
+     "why_off": "the counter rule for Insta360 is not known, so no gap is reported"},
+    {"id": "lumix", "name": "Panasonic LUMIX", "rules": [r"^P(?P<folder>\d{3})(?P<clip>\d{4})$"],
+     "unit": "file (FAT32 splits continue in the next number)", "counter": "continuous", "reel_counted": False, "shares_stills": True, "brands": ["panasonic", "lumix"],
+     "evidence": {"naming": UNV, "counter": UNV}, "src": "knowledge", "gap_default": True},
+    {"id": "iphone", "name": "iPhone / Android phones", "rules": [r"^IMG_(?P<clip>\d{4})$"],
+     "unit": "file", "counter": "continuous", "reel_counted": False, "shares_stills": True, "brands": ["apple", "iphone", "samsung", "google", "pixel"],
+     "evidence": {"naming": UNV, "counter": UNV}, "src": "knowledge", "gap_default": False,
+     "why_off": "phone counters are shared with photos and takes are deleted; no gap is reported"},
+    {"id": "zoom", "name": "Zoom recorders", "rules": [r"^ZOOM(?P<clip>\d{4})(?:_(?:Tr\d+|LR|MS))?$"],
+     "unit": "take (the track files of one take are one)", "counter": "continuous", "reel_counted": False, "shares_stills": False, "sound": True,
+     "evidence": {"naming": UNV, "counter": UNV}, "src": "knowledge", "gap_default": False,
+     "why_off": "sound mixers delete false starts and bad takes in the recorder, restart counters per day or card and record one take to two cards, so a missing take is usually deleted on the recorder"},
+    {"id": "tascam", "name": "Tascam recorders", "rules": [r"^TASCAM_(?P<clip>\d{4})(?:S\d+)?$"],
+     "unit": "take", "counter": "continuous", "reel_counted": False, "shares_stills": False, "sound": True,
+     "evidence": {"naming": UNV, "counter": UNV}, "src": "knowledge", "gap_default": False,
+     "why_off": "sound mixers delete false starts and bad takes in the recorder, so a missing take is usually deleted on the recorder"},
+    {"id": "rec_date_take", "name": "Other recorders (date and take)", "rules": [r"^(?P<date>\d{6})_(?P<clip>\d{3,4})$", r"^(?P<scene>\w+)_(?P<take>\w+)$"],
+     "unit": "take", "counter": "unknown", "reel_counted": False, "shares_stills": False, "sound": True,
+     "evidence": {"naming": UNV, "counter": UNV}, "src": "knowledge (ident.py recorder rule)", "gap_default": False,
+     "why_off": "recorder take numbers have no running counter, so no gap is reported"},
+]
+CLIPNAMES_BY_ID = {r["id"]: r for r in CLIPNAMES}

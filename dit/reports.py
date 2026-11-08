@@ -44,7 +44,7 @@ def card_doc(job_id):
     g = json.loads(j.get("guess_json") or "{}")
     ev = (g.get("evidence") or {}).get("items") or []
     comp = [d for d in dests if d["state"] == "complete"]
-    status = "SAFE: two verified copies" if j["state"] == "done" else ("ONE COPY ONLY - not safe to eject or reformat" if j["state"] == "one_copy" else j["state"].upper())
+    status = "SAFE: two verified copies" if j["state"] == "done" else ("ONE COPY ONLY - not safe to eject or format" if j["state"] == "one_copy" else j["state"].upper())
     flags = []
     if j["state"] != "done": flags.append(status + (": " + j["reason"] if j.get("reason") else ""))
     if j["identity"] == "unresolved": flags.append("Identity not resolved: " + (j.get("identity_reason") or ""))
@@ -101,6 +101,12 @@ def card_doc(job_id):
     sec.append({"h": "How the camera was identified", "paras": [j.get("identity_reason") or "", "Decision: %s" % ((g.get("decision") or {}).get("reason") or "")],
                 "table": {"cols": ["Evidence", "Field", "Value", "Source"], "rows": [[e["kind"], e["field"], e["value"], e["source"]] for e in ev]} if ev else None})
     if errs: sec.append({"h": "Errors and warnings", "paras": errs})
+    try:
+        from . import safetyreport
+        flags += safetyreport.failed_flags(job_id)[:20]
+        sec.append(safetyreport.section(job_id))
+    except Exception:
+        pass
     sec.append({"h": "Clips", "clips": clip_rows, "roles": roles})
     try:
         from . import reports2
@@ -116,9 +122,15 @@ def day_doc(day_id):
     proj = db.one("SELECT * FROM project WHERE id=?", (day["project_id"],))
     jobs = db.q("SELECT j.*, c.label camera FROM job j LEFT JOIN camera c ON c.id=j.camera_id WHERE j.day_id=? ORDER BY j.id", (day_id,))
     rows, outstanding, tot, files = [], [], 0, 0
+    try:
+        from . import safetyreport, gaps as _gaps
+        cleared_by_job, n_cleared, n_verified = safetyreport.day_columns(day_id)
+        open_gaps = _gaps.compute(proj["id"], day_id=day_id)["totals"]["open"]
+    except Exception:
+        cleared_by_job, n_cleared, n_verified, open_gaps = {}, 0, 0, 0
     for j in jobs:
         rows.append([j.get("camera") or "UNRESOLVED", j.get("card_label") or j["source_name"], j.get("roll") or "", j.get("operator") or "", j["total_files"], _fmt_b(j["total_bytes"]),
-                     "SAFE (2 copies)" if j["state"] == "done" else j["state"] + (": " + j["reason"] if j.get("reason") else "")])
+                     "SAFE (2 copies)" if j["state"] == "done" else j["state"] + (": " + j["reason"] if j.get("reason") else ""), cleared_by_job.get(j["id"], "")])
         tot += j["total_bytes"]; files += j["total_files"]
         if j["state"] != "done": outstanding.append("%s %s: %s" % (j.get("camera") or "?", j.get("card_label") or j["source_name"], j["state"]))
     drives = []
@@ -129,11 +141,12 @@ def day_doc(day_id):
         drives.append([a["role"], a["name"], _fmt_b(a["capacity"]), _fmt_b(free) if free is not None else "not attached"])
     errs = [x["text"] for x in db.q("SELECT text FROM alert WHERE project_id=? AND substr(created,1,10)=? AND level IN ('warn','bad') ORDER BY id", (proj["id"], day["date"]))]
     check = [("All cards verified on two copies", not outstanding), ("No unresolved identities", not any(j["identity"] == "unresolved" for j in jobs)),
-             ("No source mismatches", not any(j["source_verified"] == 0 for j in jobs)), ("Reports and MHL on both drives", all(j["state"] != "done" or True for j in jobs))]
+             ("No source mismatches", not any(j["source_verified"] == 0 for j in jobs)), ("Reports and MHL on both drives", all(j["state"] != "done" or True for j in jobs)),
+             ("Every card cleared to format", bool(n_verified) and n_cleared == n_verified and not outstanding), ("No unexplained gaps", not open_gaps)]
     return {"level": "day", "ref": "day%d" % day_id, "project": proj["name"], "title": "Shooting day report - D%02d" % day["n"], "subtitle": "%s · %s" % (proj["name"], day["date"]),
             "flags": (["Cards outstanding: " + "; ".join(outstanding)] if outstanding else []), "project_id": proj["id"],
-            "sections": [{"h": "Totals", "kv": [("Cards", len(jobs)), ("Files", files), ("Total size", _fmt_b(tot)), ("Day status", day["status"])]},
-                         {"h": "Cards", "table": {"cols": ["Camera", "Card", "Roll", "Operator", "Files", "Size", "Status"], "rows": rows}},
+            "sections": [{"h": "Totals", "kv": [("Cards", len(jobs)), ("Files", files), ("Total size", _fmt_b(tot)), ("Day status", day["status"]), ("Cleared to format", "%d of %d cards" % (n_cleared, n_verified))]},
+                         {"h": "Cards", "table": {"cols": ["Camera", "Card", "Roll", "Operator", "Files", "Size", "Status", "Cleared"], "rows": rows}},
                          *_day_stats(day_id),
                          {"h": "Free space per drive", "table": {"cols": ["Copy", "Drive", "Capacity", "Free"], "rows": drives}},
                          {"h": "Errors and warnings", "paras": errs or ["None."]},
@@ -451,6 +464,11 @@ def handover(day_id):
     notes = _handover_card_reports(day_id, files)
     if notes: files["report_notes.txt"] = ("\n".join(notes) + "\n").encode()
     files["media_paths.csv"] = paths.getvalue().encode()
+    try:
+        from . import safetyreport
+        files["card_safety.csv"] = safetyreport.card_safety_csv(day_id)
+    except Exception:
+        pass
     files["mhl_files.txt"] = ("\n".join(mhls) + "\n").encode()
     written = []
     for root, _ in _roots_for_project(proj["id"]):
