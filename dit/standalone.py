@@ -599,7 +599,8 @@ def thumb(sid, w=240):
         total = sum(_frames(t) or 0 for t in c["mtech"]) or 1
         data, err = frame(sid, int(total * 0.1), w, None)
         if not data:
-            return (err[0] if err else 404), {"error": err[1] if err else "no thumbnail"}
+            code = err[0] if err else 404
+            return (404 if code == 500 else code), {"error": err[1] if err else "no thumbnail"}          # a file the decoder cannot read has no thumbnail (404), it is not a server error
         with open(p + ".tmp", "wb") as f:
             f.write(data)
         os.replace(p + ".tmp", p)
@@ -1421,7 +1422,7 @@ def dispatch(method, rest, q, body, h):
             if r == "info": return info_doc()
             if r == "peek":
                 data, err = peek(q.get("path"), q.get("f"), q.get("w") or 240)
-                if err: return err[0], {"error": err[1]}
+                if err: return (404 if err[0] == 500 else err[0]), {"error": err[1]}
                 return 200, data, "image/jpeg"
             if r == "settings": return settings_doc()
             if r == "presets": return presets_doc()

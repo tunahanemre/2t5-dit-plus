@@ -34,14 +34,15 @@ func appSupport() string {
 	return filepath.Join(os.Getenv("HOME"), "Library", "Application Support", "2T5 DIT+")
 }
 
-// Native is the object the page may call (window.go.main.Native). Only what a page cannot do itself: native dialogs, Finder, quit.
-type Native struct {
+// Shell is the object the page may call (window.go.main.Shell). Only what a page cannot do itself: native dialogs, Finder, quit.
+// Paths the user picks in a dialog are GRANTED to the page for one use: the shell's proxy lets the page send exactly those to the service (open / sound) and nothing else.
+type Shell struct {
 	ctx context.Context
-	sh  *Shell
+	sh  *Svc
 }
 
-// PickFolder asks for a folder (export folder, LUT library). "" = cancelled.
-func (n *Native) PickFolder(defaultDir string) string {
+// PickFolder asks for a folder (export folder). "" = cancelled. (Not granted: it is a destination, never read as media.)
+func (n *Shell) PickFolder(defaultDir string) string {
 	if st, err := os.Stat(defaultDir); err != nil || !st.IsDir() {
 		defaultDir = ""
 	}
@@ -49,41 +50,53 @@ func (n *Native) PickFolder(defaultDir string) string {
 	return p
 }
 
-// PickFiles opens video / RAW files (or folders through PickOpenFolder) into the playlist.
-func (n *Native) PickFiles() int {
+// PickFiles: the Open dialog. Returns the chosen paths (the page then POSTs them to /api/standalone/open). [] = cancelled.
+func (n *Shell) PickFiles() []string {
 	ps, _ := runtime.OpenMultipleFilesDialog(n.ctx, runtime.OpenDialogOptions{Title: "Open video or RAW files"})
-	if len(ps) > 0 {
-		n.sh.Queue(ps...)
-	}
-	return len(ps)
+	n.sh.Grant(ps...)
+	return append([]string{}, ps...)
 }
 
-// PickOpenFolder opens a folder of clips into the playlist.
-func (n *Native) PickOpenFolder() bool {
+// PickOpenFolder: choose a folder of clips; the path is returned and granted. "" = cancelled.
+func (n *Shell) PickOpenFolder() string {
 	p, _ := runtime.OpenDirectoryDialog(n.ctx, runtime.OpenDialogOptions{Title: "Open a folder of clips"})
 	if p != "" {
-		n.sh.Queue(p)
+		n.sh.Grant(p)
 	}
-	return p != ""
+	return p
 }
 
-// PickSounds attaches the chosen audio files to the clip `id`.
-func (n *Native) PickSounds(id string) int {
+// PickSounds: choose sound files; returns the paths (the page POSTs each to /api/standalone/{id}/sound).
+func (n *Shell) PickSounds() []string {
 	ps, _ := runtime.OpenMultipleFilesDialog(n.ctx, runtime.OpenDialogOptions{Title: "Choose sound files", Filters: []runtime.FileFilter{{DisplayName: "Audio", Pattern: "*.wav;*.bwf;*.aif;*.aiff;*.mp3;*.m4a;*.flac;*.caf"}}})
-	k := 0
-	for _, p := range ps {
-		if err := n.sh.AttachSound(id, p); err == nil {
-			k++
-		}
-	}
-	return k
+	n.sh.Grant(ps...)
+	return append([]string{}, ps...)
+}
+
+// PickLutFolder: choose the folder of .cube files (set as `lut_library_dir` through /settings). "" = cancelled.
+func (n *Shell) PickLutFolder() string {
+	p, _ := runtime.OpenDirectoryDialog(n.ctx, runtime.OpenDialogOptions{Title: "Choose your LUT folder"})
+	return p
 }
 
 // Reveal shows a file in Finder.
-func (n *Native) Reveal(path string) { _ = exec.Command("/usr/bin/open", "-R", path).Start() }
+func (n *Shell) Reveal(path string) { _ = exec.Command("/usr/bin/open", "-R", path).Start() }
 
 // Quit quits the Player. The background service is left as it was.
-func (n *Native) Quit() { runtime.Quit(n.ctx) }
+func (n *Shell) Quit() { runtime.Quit(n.ctx) }
+
+// menuOpen is File > Open: the shell itself queues the chosen files (no page involved).
+func (n *Shell) menuOpen(folder bool) {
+	if folder {
+		if p, _ := runtime.OpenDirectoryDialog(n.ctx, runtime.OpenDialogOptions{Title: "Open a folder of clips"}); p != "" {
+			n.sh.Queue(p)
+		}
+		return
+	}
+	if ps, _ := runtime.OpenMultipleFilesDialog(n.ctx, runtime.OpenDialogOptions{Title: "Open video or RAW files"}); len(ps) > 0 {
+		n.sh.Queue(ps...)
+	}
+}
 
 func main() {
 	port := env("DIT_APP_PORT", "2560")
@@ -97,7 +110,7 @@ func main() {
 		}
 		return
 	}
-	nat := &Native{sh: sh}
+	nat := &Shell{sh: sh}
 	var ctx context.Context
 	early := []string{}
 	// Finder events can arrive before the window exists: they are held and sent once it is up.
@@ -115,8 +128,8 @@ func main() {
 		}
 	}
 	fileMenu := menu.NewMenu()
-	fileMenu.AddText("Open…", keys.CmdOrCtrl("o"), func(_ *menu.CallbackData) { nat.PickFiles() })
-	fileMenu.AddText("Open Folder…", keys.Combo("o", keys.CmdOrCtrlKey, keys.ShiftKey), func(_ *menu.CallbackData) { nat.PickOpenFolder() })
+	fileMenu.AddText("Open…", keys.CmdOrCtrl("o"), func(_ *menu.CallbackData) { nat.menuOpen(false) })
+	fileMenu.AddText("Open Folder…", keys.Combo("o", keys.CmdOrCtrlKey, keys.ShiftKey), func(_ *menu.CallbackData) { nat.menuOpen(true) })
 	appMenu := menu.NewMenu()
 	appMenu.Append(menu.AppMenu())
 	appMenu.Append(menu.SubMenu("File", fileMenu))

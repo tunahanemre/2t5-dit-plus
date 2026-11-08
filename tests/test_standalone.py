@@ -139,6 +139,7 @@ def test_r3d_segments_are_one_take_and_only_those_siblings(sa):
     assert [f["name"] for f in it["files"]] == ["A001_C002_0101AB_001.R3D", "A001_C002_0101AB_002.R3D"]       # the take opens, the other clip does not come along
     st, r2, _ = sa.post("/api/standalone/open", {"paths": [str(d / "A001_C002_0101AB_001.R3D")]})
     assert r2["existing"] == [it["id"]] and not r2["added"]
+    assert sa.get("/api/standalone/%s/thumb" % it["id"])[0] in (404, 501)               # an unreadable R3D has no thumbnail: never a 500
 
 
 # ------------------------------------------------------------------------------------------------------------ no card flow, read-only
@@ -363,7 +364,7 @@ def test_export_waits_when_power_saver_says_so(sa, monkeypatch):
 
 def test_peek_gives_a_picture_of_a_media_file_only_and_adds_nothing_to_the_playlist(sa):
     p = mp4(sa.tmp, "q/Q1.mp4", fps=25, dur=2.0)
-    secret = sa.tmp / "q" / "notes.txt"
+    secret = sa.tmp / "media" / "q" / "notes.txt"
     secret.write_text("private")
     url = "/api/standalone/peek?path=%s&w=320" % urllib.parse.quote(p)
     assert sa.get(url, token=False)[0] == 401 and sa.ro(url)[0] == 403

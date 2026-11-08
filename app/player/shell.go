@@ -24,8 +24,8 @@ import (
 
 const tokenHeader = "X-DIT-Standalone"
 
-// Shell is everything the Player does that is not drawing a window.
-type Shell struct {
+// Svc is everything the Player does that is not drawing a window. (The object the PAGE may call is `Shell` in main.go: window.go.main.Shell.)
+type Svc struct {
 	port      string
 	label     string
 	noLaunchd bool
@@ -40,19 +40,53 @@ type Shell struct {
 	lastErr string
 	notify  func(event string) // tells the page (Wails event); nil in tests
 	debounce time.Duration
+	grants  map[string]time.Time // paths the USER just chose in a native dialog: the page may hand exactly these to the service once
 }
 
-func NewShell(port, label string, noLaunchd bool, tokenFile string) *Shell {
-	return &Shell{port: port, label: label, noLaunchd: noLaunchd, tokenFile: tokenFile, client: &http.Client{Timeout: 5 * time.Second}, debounce: 250 * time.Millisecond}
+const grantTTL = 10 * time.Minute
+
+// Grant records paths chosen by the user in a native dialog (PickFiles, PickSounds ...). The page then sends them back (POST /open, POST /{id}/sound {path}).
+func (s *Svc) Grant(paths ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.grants == nil {
+		s.grants = map[string]time.Time{}
+	}
+	for _, p := range paths {
+		s.grants[p] = time.Now().Add(grantTTL)
+	}
 }
 
-func (s *Shell) base() string { return "http://127.0.0.1:" + s.port }
+// takeGrants: true when EVERY path was granted (and still is); then they are used up. A path nobody chose is refused as a whole.
+func (s *Svc) takeGrants(paths []string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(paths) == 0 {
+		return false
+	}
+	now := time.Now()
+	for _, p := range paths {
+		if t, ok := s.grants[p]; !ok || now.After(t) {
+			return false
+		}
+	}
+	for _, p := range paths {
+		delete(s.grants, p)
+	}
+	return true
+}
 
-func (s *Shell) setErr(e string) { s.mu.Lock(); s.lastErr = e; s.mu.Unlock() }
-func (s *Shell) getErr() string  { s.mu.Lock(); defer s.mu.Unlock(); return s.lastErr }
+func NewShell(port, label string, noLaunchd bool, tokenFile string) *Svc {
+	return &Svc{port: port, label: label, noLaunchd: noLaunchd, tokenFile: tokenFile, client: &http.Client{Timeout: 5 * time.Second}, debounce: 250 * time.Millisecond}
+}
+
+func (s *Svc) base() string { return "http://127.0.0.1:" + s.port }
+
+func (s *Svc) setErr(e string) { s.mu.Lock(); s.lastErr = e; s.mu.Unlock() }
+func (s *Svc) getErr() string  { s.mu.Lock(); defer s.mu.Unlock(); return s.lastErr }
 
 // readToken re-reads the token file (the service makes a new token at every start).
-func (s *Shell) readToken() string {
+func (s *Svc) readToken() string {
 	b, err := os.ReadFile(s.tokenFile)
 	if err != nil {
 		return ""
@@ -64,7 +98,7 @@ func (s *Shell) readToken() string {
 	return t
 }
 
-func (s *Shell) curToken() string {
+func (s *Svc) curToken() string {
 	s.mu.Lock()
 	t := s.token
 	s.mu.Unlock()
@@ -74,7 +108,7 @@ func (s *Shell) curToken() string {
 	return t
 }
 
-func (s *Shell) health() error {
+func (s *Svc) health() error {
 	resp, err := s.client.Get(s.base() + "/api/health")
 	if err != nil {
 		return err
@@ -91,7 +125,7 @@ func (s *Shell) health() error {
 	return nil
 }
 
-func (s *Shell) launchctl(args ...string) (string, error) {
+func (s *Svc) launchctl(args ...string) (string, error) {
 	out, err := exec.Command("/bin/launchctl", args...).CombinedOutput()
 	return string(out), err
 }
@@ -104,7 +138,7 @@ func (e NotSetUp) Error() string {
 }
 
 // EnsureService attaches to the service, or starts it headless through launchd (never `kickstart -k`, which would kill a running offload). It never opens the DIT+ app.
-func (s *Shell) EnsureService(wait time.Duration) error {
+func (s *Svc) EnsureService(wait time.Duration) error {
 	if err := s.health(); err == nil {
 		s.setErr("")
 		return nil
@@ -139,7 +173,7 @@ func (s *Shell) EnsureService(wait time.Duration) error {
 }
 
 // call is a request made by the shell itself (it may open paths).
-func (s *Shell) call(method, path string, body any) (int, []byte, error) {
+func (s *Svc) call(method, path string, body any) (int, []byte, error) {
 	var rd io.Reader
 	if body != nil {
 		b, _ := json.Marshal(body)
@@ -172,7 +206,7 @@ func (s *Shell) call(method, path string, body any) (int, []byte, error) {
 
 // Queue adds paths from Finder (double-click, Open With, Dock drop) or a drop on the window. They are collected for a moment and sent in ONE open call, so ten files
 // opened together become one playlist, not ten calls and not ten windows.
-func (s *Shell) Queue(paths ...string) {
+func (s *Svc) Queue(paths ...string) {
 	s.mu.Lock()
 	s.pending = append(s.pending, paths...)
 	if s.timer != nil {
@@ -183,7 +217,7 @@ func (s *Shell) Queue(paths ...string) {
 }
 
 // Flush sends what is pending now. -> the service's answer, or an error to show.
-func (s *Shell) Flush() error {
+func (s *Svc) Flush() error {
 	s.mu.Lock()
 	paths := s.pending
 	s.pending = nil
@@ -215,14 +249,14 @@ func (s *Shell) Flush() error {
 	return nil
 }
 
-func (s *Shell) emit(ev string) {
+func (s *Svc) emit(ev string) {
 	if s.notify != nil {
 		s.notify(ev)
 	}
 }
 
 // AttachSound attaches an audio file to a clip (a drop on the window, or the sound dialog). Only the shell sends paths.
-func (s *Shell) AttachSound(id, path string) error {
+func (s *Svc) AttachSound(id, path string) error {
 	code, b, err := s.call("POST", "/api/standalone/"+id+"/sound", map[string]any{"path": path})
 	if err != nil || code != 200 {
 		return fmt.Errorf("could not attach the sound (%d): %s %v", code, strings.TrimSpace(string(b)), err)
@@ -232,7 +266,7 @@ func (s *Shell) AttachSound(id, path string) error {
 }
 
 // currentID asks the service which playlist item is current.
-func (s *Shell) currentID() string {
+func (s *Svc) currentID() string {
 	code, b, err := s.call("GET", "/api/standalone/playlist", nil)
 	if err != nil || code != 200 {
 		return ""
@@ -247,7 +281,7 @@ func (s *Shell) currentID() string {
 var audioExt = map[string]bool{".wav": true, ".bwf": true, ".aif": true, ".aiff": true, ".mp3": true, ".m4a": true, ".flac": true, ".caf": true}
 
 // Dropped splits a drop: audio files go to the current clip as sound, everything else into the playlist.
-func (s *Shell) Dropped(paths []string) {
+func (s *Svc) Dropped(paths []string) {
 	var media, sound []string
 	for _, p := range paths {
 		if audioExt[strings.ToLower(filepath.Ext(p))] {
@@ -272,7 +306,7 @@ func (s *Shell) Dropped(paths []string) {
 }
 
 // recover re-opens this session's files after the service restarted (its ids are gone); the page reloads the playlist.
-func (s *Shell) recover() {
+func (s *Svc) recover() {
 	s.mu.Lock()
 	paths := append([]string(nil), s.opened...)
 	s.mu.Unlock()
@@ -292,7 +326,7 @@ button{font:inherit;padding:8px 14px;border-radius:8px;border:1px solid rgba(127
 
 // Handler proxies the window's requests to the service. It adds the token to /api/standalone/*, refuses anything from the page that would hand a path to the service,
 // and shows the real reason when the service is not there.
-func (s *Shell) Handler() http.Handler {
+func (s *Svc) Handler() http.Handler {
 	target, _ := url.Parse(s.base())
 	rp := httputil.NewSingleHostReverseProxy(target)
 	rp.FlushInterval = 100 * time.Millisecond
@@ -315,19 +349,30 @@ func (s *Shell) Handler() http.Handler {
 			r.URL.Path = "/standalone.html"
 		}
 		if strings.HasPrefix(r.URL.Path, "/api/standalone/") {
-			if r.Method == http.MethodPost && (r.URL.Path == "/api/standalone/open") {
-				http.Error(w, `{"error":"only the Player app opens files; use the Open button or drop them on the window"}`, http.StatusForbidden)
-				return
-			}
-			if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/sound") {
-				b, _ := io.ReadAll(io.LimitReader(r.Body, 64<<10))
+			if r.Method == http.MethodPost && (r.URL.Path == "/api/standalone/open" || strings.HasSuffix(r.URL.Path, "/sound")) {
+				// A path may come from the page ONLY if the user just chose it in a native dialog (Shell.PickFiles / PickOpenFolder / PickSounds): the shell granted exactly those.
+				b, _ := io.ReadAll(io.LimitReader(r.Body, 256<<10))
 				var m map[string]any
 				_ = json.Unmarshal(b, &m)
-				if _, has := m["path"]; has {
-					http.Error(w, `{"error":"the page cannot hand a path over; use the sound dialog or drop the file"}`, http.StatusForbidden)
-					return
+				var paths []string
+				if ps, ok := m["paths"].([]any); ok {
+					for _, p := range ps {
+						if str, ok := p.(string); ok {
+							paths = append(paths, str)
+						}
+					}
+				}
+				if p, ok := m["path"].(string); ok {
+					paths = append(paths, p)
+				}
+				if len(paths) > 0 || r.URL.Path == "/api/standalone/open" {
+					if !s.takeGrants(paths) {
+						http.Error(w, `{"error":"the page cannot hand over a path the user did not just choose in the Open or sound dialog"}`, http.StatusForbidden)
+						return
+					}
 				}
 				r.Body = io.NopCloser(bytes.NewReader(b))
+				r.ContentLength = int64(len(b))
 			}
 			r.Header.Set(tokenHeader, s.curToken())
 		} else {
@@ -340,7 +385,7 @@ func (s *Shell) Handler() http.Handler {
 // retryTransport: a 401 on a standalone route means the service restarted (new token): read the file again and send the request once more (GET/HEAD only).
 // A 404 with X-DIT-Standalone-Unknown means the ids are gone: re-open this session's files and let the page reload its playlist.
 type retryTransport struct {
-	s  *Shell
+	s  *Svc
 	rt http.RoundTripper
 }
 

@@ -71,7 +71,7 @@ func newFake(t *testing.T, token string) *fakeService {
 	return f
 }
 
-func newShell(t *testing.T, f *fakeService, token string) (*Shell, string) {
+func newShell(t *testing.T, f *fakeService, token string) (*Svc, string) {
 	dir := t.TempDir()
 	tf := filepath.Join(dir, "standalone.token")
 	os.WriteFile(tf, []byte(token), 0o600)
@@ -136,6 +136,24 @@ func TestThePageCannotOpenPathsOrHandOverASoundPath(t *testing.T) {
 	if w := get(h, "POST", "/api/standalone/abcd/sound", `{"path":"/Users/x/secret.wav"}`, nil); w.Code != 403 {
 		t.Fatalf("page sound path: %d", w.Code)
 	}
+	// a path the user chose in the native dialog is granted ONCE; a second path in the same call that was not chosen refuses the whole call
+	s.Grant("/Volumes/CARD/A001.braw")
+	if w := get(h, "POST", "/api/standalone/open", `{"paths":["/Volumes/CARD/A001.braw","/etc/passwd"]}`, nil); w.Code != 403 {
+		t.Fatalf("mixed open: %d", w.Code)
+	}
+	if w := get(h, "POST", "/api/standalone/open", `{"paths":["/Volumes/CARD/A001.braw"],"play":true}`, nil); w.Code != 200 {
+		t.Fatalf("granted open: %d", w.Code)
+	}
+	if w := get(h, "POST", "/api/standalone/open", `{"paths":["/Volumes/CARD/A001.braw"]}`, nil); w.Code != 403 {
+		t.Fatalf("a grant is used up: %d", w.Code)
+	}
+	s.Grant("/Volumes/CARD/rec.wav")
+	if w := get(h, "POST", "/api/standalone/abcd/sound", `{"path":"/Volumes/CARD/rec.wav"}`, nil); w.Code != 200 {
+		t.Fatalf("granted sound: %d", w.Code)
+	}
+	f.mu.Lock()
+	f.sounds = nil
+	f.mu.Unlock()
 	if w := get(h, "POST", "/api/standalone/abcd/sound", `{"aid":"0123456789"}`, nil); w.Code != 200 {
 		t.Fatalf("a candidate by aid must pass: %d", w.Code)
 	}
