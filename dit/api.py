@@ -1,7 +1,7 @@
 """Everything the page and agents see, as plain functions returning JSON-able data."""
 from __future__ import annotations
 import json, os, shutil, time
-from . import firstrun, config, db, guard, notify, audit, ident, gear as gearmod, projects, reports, chain, takes, repl, node, dual, slate, VERSION
+from . import choice, firstrun, config, db, guard, notify, audit, ident, gear as gearmod, projects, reports, chain, takes, repl, node, dual, slate, VERSION
 
 
 def fmt_free():
@@ -109,7 +109,9 @@ def state(hub):
                 c.update({"state": "queued", "label": "Identifying"})
             cards.append(c)
         else:
-            cards.append({"key": "u:%s" % (v.get("volume_uuid") or v["name"]), "type": "unclassified", "name": v["name"], "serial": v.get("hw_serial"), "capacity": v.get("capacity"), "free": v.get("free"), "mount": m, "why": v.get("why")})
+            nc = choice.card_blocked({**v, "mount": m})            # the same rule mark_card enforces: the page hides "Treat as a card" when it is set (2T5-*, 4TE##, system volume, any .2t5- marker)
+            cards.append({"key": "u:%s" % (v.get("volume_uuid") or v["name"]), "type": "unclassified", "name": v["name"], "serial": v.get("hw_serial"), "capacity": v.get("capacity"), "free": v.get("free"), "mount": m, "why": v.get("why"),
+                          "never_card": nc is not None, "never_card_why": nc})
     attached_ids = {v.get("drive_id") for v in hub.vols.values() if v.get("kind") == "drive"}
     if proj:
         for role, row in hub.assignments(proj["id"]).items():

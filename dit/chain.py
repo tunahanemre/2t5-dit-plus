@@ -256,6 +256,8 @@ class Hub:
     def mark_card(self, mount):
         """The user says an unclassified volume is a card."""
         v = self.vols.get(mount)
+        if not v:                                                  # 2026-11-08 (backend review): this used to return quietly and the page said "Treating it as a card"
+            raise ValueError("%s is not attached (any more): nothing was marked. Plug it in and try again." % (os.path.basename(str(mount).rstrip("/")) or "that volume"))
         if v and (guard.system_volume_name(v.get("name")) or guard.excluded_name(v.get("name")) or guard.sentinel_of(mount) or guard.system_sentinel(mount)
                   or guard.never_card_reason(mount, v.get("name"), v.get("volume_name"))):
             raise ValueError("%s is a system or drive volume: it can never be a card" % v.get("name"))

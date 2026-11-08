@@ -1159,6 +1159,8 @@ class NodeSync(threading.Thread):
         if code != 200:
             raise PeerDown("diskindex %s" % code)
         for d in j["drives"]:
+            if INDEX.peer_stamps(peer_slot, d):               # removed from the index on the other Mac: hidden here too (rows kept, nothing pulled, Undo there shows them again)
+                continue
             mk = INDEX.peer_marker(peer_slot, d["key"])
             if mk and mk["snap_id"] == d["snap_id"] and mk["files"] == d["files"]:
                 INDEX.peer_touch(peer_slot, d)
