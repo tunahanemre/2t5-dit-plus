@@ -4,18 +4,28 @@
   braw     Blackmagic RAW through Blackmagic's own free SDK (BlackmagicRawAPI.framework, installed with the Blackmagic RAW Player / Resolve). The SDK has no
            command line, so `tools/braw2raw.cpp` (ours, ~250 lines) is compiled once with the Command Line Tools clang and then decodes frames to a pipe,
            RAW-to-Rec.709 by the SDK itself.
-  r3d      RED: REDline (ships with REDCINE-X PRO). NOT installed here. Adapter written from RED's REDline guide, untested until the tool exists.
-  arri     ARRIRAW (MXF/ARRIRAW, .ari): ARRI Reference Tool CMD (`art-cmd`). NOT installed here. Adapter written from ARRI's art-cmd manual, untested until
-           the tool exists. ARRI ProRes MXF and ARRICORE need no extra tool when ffmpeg reads them.
+  r3d      RED: REDline (ships inside REDCINE-X PRO; there is no standalone Mac build). x86_64 only, runs under Rosetta. Installed WITHOUT the installer into the app-owned
+           vendor folder (see below) with its Qt frameworks next to it (tools/relocate_redline.py rewrites the absolute /Library/Application Support/red/... paths).
+  arri     ARRIRAW (MXF/ARRIRAW, .ari): ARRI Reference Tool CMD (`art-cmd`, universal binary, Metal). Plain folder bin/ lib/ doc/, no installer needed.
+           ARRI ProRes MXF and ARRICORE need no extra tool when ffmpeg reads them.
+
+Where the two tools live (checksum-pinned by vendor/decoders/MANIFEST.json, fetched by bin/fetch-decoders.sh, never in git): `$DIT_DECODERS_DIR`, else `<app>/vendor/decoders`,
+else `~/.2t5-dit/vendor/decoders` (outside the app folder, so a redeploy keeps it; this is where both Macs have them). Offline-safe: nothing is fetched at run time.
 
 Resolve itself is never used as a decoder (a project is open in it). Nothing here signs up for anything: a missing decoder is reported with the page to get it from."""
 from __future__ import annotations
-import glob, hashlib, os, shutil, subprocess, tempfile, threading
+import glob, hashlib, json, os, re, shutil, subprocess, tempfile, threading
+from fractions import Fraction
 from . import config, meta, scratch
 
 SDK_ROOTS = ["/Applications/Blackmagic RAW/Blackmagic RAW SDK/Mac"]
 LIB_CANDIDATES = [r + "/Libraries" for r in SDK_ROOTS] + ["/Applications/Blackmagic RAW/Blackmagic RAW Player.app/Contents/Frameworks",
                                                          "/Library/Application Support/Blackmagic Design/Blackmagic RAW"]
+_APP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DECODER_DIRS = [os.path.join(_APP, "vendor", "decoders"), os.path.join(os.path.expanduser("~"), ".2t5-dit", "vendor", "decoders")]
+REDLINE_REL = os.path.join("redline", "REDline")
+ARTCMD_REL = os.path.join("art-cmd", "bin", "art-cmd")
+# a system install is still found (REDCINE-X PRO / ART CMD installed the normal way), but only when no vendored copy exists
 REDLINE_CANDIDATES = ["/Applications/REDCINE-X PRO/REDline", "/Applications/REDCINE-X PRO.app/Contents/MacOS/REDline", "/Applications/REDCINE-X PRO/REDCINE-X PRO.app/Contents/MacOS/REDline",
                       "/usr/local/bin/REDline", "/opt/homebrew/bin/REDline"]
 ARTCMD_CANDIDATES = ["/Applications/ARRI Reference Tool/art-cmd", "/Applications/art-cmd/art-cmd", "/usr/local/bin/art-cmd", "/opt/homebrew/bin/art-cmd",
@@ -24,10 +34,10 @@ SRC_BRAW = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 
 # where to get a missing decoder: shown to the maintainer, never followed by the code (no sign-up is ever done by the server or a builder)
 SIGNUPS = {
-    "r3d": {"url": "https://www.reddigitalcinema.com/downloads", "what": "REDCINE-X PRO (includes the REDline command line tool) or the R3D SDK, Mac build",
-            "asks": "the page does not say whether the download needs a RED account or a licence click-through; nothing was opened past the page"},
-    "arri": {"url": "https://www.arri.com/en/learn-help/learn-help-camera-system/tools/arri-reference-tool", "what": "ART CMD 1.1.1 for macOS (the `art-cmd` command line tool)",
-             "asks": "no form or login on the page (the file is served from arri.canto.de); the package carries an EULA.txt that is accepted at install"},
+    "r3d": {"url": "https://www.reddigitalcinema.com/download/redcine-x-pro-mac", "what": "REDCINE-X PRO for macOS (REDline is inside it; there is no standalone Mac REDline)",
+            "asks": "the installer link is public (a click-through terms box on the page); samples and the R3D SDK need a free RED account. On a Mac install it with bin/fetch-decoders.sh, no admin rights"},
+    "arri": {"url": "https://www.arri.com/en/learn-help/learn-help-camera-system/tools/arri-reference-tool", "what": "ART CMD for macOS (the `art-cmd` command line tool)",
+             "asks": "no form or login on the page (the file is served from arri.canto.de). On a Mac install it with bin/fetch-decoders.sh, no admin rights"},
 }
 
 _lock = threading.Lock()
@@ -139,13 +149,229 @@ def braw_pipe_cmd(path, start, count, scale):
     return [braw_bin(), "frames", path, str(int(start)), str(int(count)), scale, braw_lib()]
 
 
-# ---------------------------------------------------------------------------------------------------------------- RED / ARRI (adapters, tool not installed here)
+# ---------------------------------------------------------------------------------------------------------------- RED / ARRI vendor tools
+MANIFEST = os.path.join(_APP, "vendor", "decoders", "MANIFEST.json")
+_sha_cache = {}
+
+
+def decoder_dirs():
+    env = os.environ.get("DIT_DECODERS_DIR")
+    return ([env] if env else []) + DECODER_DIRS
+
+
+def _manifest():
+    try:
+        return json.load(open(MANIFEST)).get("files") or {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _sha256(path):
+    st = os.stat(path)
+    key = (path, st.st_mtime_ns, st.st_size)
+    if key not in _sha_cache:
+        h = hashlib.sha256()
+        with open(path, "rb") as f:
+            for blk in iter(lambda: f.read(1 << 20), b""):
+                h.update(blk)
+        _sha_cache[key] = h.hexdigest()
+    return _sha_cache[key]
+
+
+def vendored(rel):
+    """-> (path, state) of a vendored tool: state 'ok' (checksum equals vendor/decoders/MANIFEST.json), 'mismatch', 'unpinned' (no manifest entry) or 'missing'. Like the bundled ffmpeg, a
+    copy whose checksum differs is NOT used."""
+    want = (_manifest().get(rel) or {}).get("sha256")
+    seen = None
+    for d in decoder_dirs():
+        p = os.path.join(d, rel)
+        if os.path.isfile(p) and os.access(p, os.X_OK):
+            if not want:
+                return p, "unpinned"
+            try:
+                if _sha256(p) == want:
+                    return p, "ok"
+            except OSError:
+                pass
+            seen = p
+    return (seen, "mismatch") if seen else (None, "missing")
+
+
 def redline():
-    return _which(([os.environ["DIT_REDLINE"]] if os.environ.get("DIT_REDLINE") else []) + REDLINE_CANDIDATES, "REDline")
+    env = os.environ.get("DIT_REDLINE")
+    if env:
+        return env if os.access(env, os.X_OK) else None
+    p, st = vendored(REDLINE_REL)
+    if st in ("ok", "unpinned"):
+        return p
+    return _which(REDLINE_CANDIDATES)
 
 
 def art_cmd():
-    return _which(([os.environ["DIT_ARTCMD"]] if os.environ.get("DIT_ARTCMD") else []) + ARTCMD_CANDIDATES, "art-cmd")
+    env = os.environ.get("DIT_ARTCMD")
+    if env:
+        return env if os.access(env, os.X_OK) else None
+    p, st = vendored(ARTCMD_REL)
+    if st in ("ok", "unpinned"):
+        return p
+    return _which(ARTCMD_CANDIDATES)
+
+
+def tool_version(fam):
+    """Version text of an installed RAW tool (cached), or None."""
+    key = ("ver", fam, redline() if fam == "r3d" else art_cmd())
+    if key in _cache:
+        return _cache[key]
+    v = None
+    try:
+        if fam == "arri" and key[2]:
+            r = subprocess.run([key[2], "--version", "--logpath", ""], capture_output=True, timeout=20, cwd=_scratch())
+            m = re.search(r"artcmd:\s*([\d.]+)", r.stdout.decode(errors="ignore"))
+            v = m.group(1) if m else None
+        elif fam == "r3d" and key[2]:
+            v = _redline_version(key[2])
+    except (OSError, subprocess.SubprocessError):
+        v = None
+    _cache[key] = v
+    return v
+
+
+def _redline_version(exe):
+    try:
+        mf = json.load(open(MANIFEST)).get("versions") or {}
+    except (OSError, ValueError):
+        mf = {}
+    return mf.get("r3d")
+
+
+def _scratch_dir(prefix):
+    return tempfile.mkdtemp(prefix=prefix, dir=_scratch())
+
+
+def _drop_dir(d):
+    for f in glob.glob(os.path.join(d, "*")):
+        try:
+            scratch.drop(f)
+        except (OSError, ValueError):
+            pass
+    try:
+        scratch.drop_empty_dir(d)
+    except (OSError, ValueError):
+        pass
+
+
+# ---- RED: REDline
+PRCODEC = {"hq": 0, "422": 1, "lt": 2, "proxy": 3}          # REDline --PRcodec values
+
+
+def r3d_info(path):
+    """{width,height,fps,record_fps,frames,timecode,camera_type,serial,lens,reel,clip,scene,shot,take,audio_channels,segments,date} from `REDline --printMeta 1` (header only, nothing is
+    decoded), or None. `timecode` is the clip's Abs TC (the time-of-day / external timecode REDCINE-X shows), not the edge code."""
+    exe = redline()
+    if not exe:
+        return None
+    key = ("r3d_info", path, _mtime(path))
+    if key in _cache:
+        return _cache[key]
+    v = None
+    try:
+        r = subprocess.run([exe, "--i", path, "--printMeta", "1"], capture_output=True, timeout=60, cwd=_scratch())
+        v = _parse_redline_meta(r.stdout.decode(errors="ignore"))        # --printMeta exits 1 even when it printed everything: judge by what it printed
+    except (OSError, subprocess.SubprocessError):
+        v = None
+    _cache[key] = v
+    return v
+
+
+def _parse_redline_meta(text):
+    kv = {}
+    for ln in text.splitlines():
+        k, sep, val = ln.partition(":\t")
+        if sep and k.strip() and k.strip() not in kv:
+            kv[k.strip()] = val.strip()
+
+    def num(k, cast=float):
+        try:
+            return cast(kv[k])
+        except (KeyError, ValueError):
+            return None
+    w, h, fps, n = num("Frame Width", int), num("Frame Height", int), num("FPS"), num("Total Frames", int)
+    if not (w and h and fps and n):
+        return None
+    d = kv.get("Date") or ""
+    return {"width": w, "height": h, "fps": round(fps, 3), "record_fps": round(num("Record FPS") or fps, 3), "frames": n, "timecode": kv.get("Abs TC") or None, "edge_tc": kv.get("Edge TC") or None,
+            "camera_type": kv.get("Camera Model") or None, "serial": kv.get("Camera PIN") or None, "lens": kv.get("Lens Name") or kv.get("Lens") or None, "reel": kv.get("ReelID") or None,
+            "clip": os.path.splitext(kv.get("Clip Name") or "")[0] or None, "scene": kv.get("Scene") or None, "shot": kv.get("Shot") or None, "take": kv.get("Take") or None,
+            "audio_channels": num("Camera Audio Channels", int) or 0, "segments": num("File Segments", int) or 1, "codec": "REDCODE",
+            "date": "%s-%s-%s" % (d[:4], d[4:6], d[6:8]) if len(d) == 8 else None}
+
+
+def _even(x):
+    return max(2, int(round(x / 2.0)) * 2)
+
+
+def _redline_argv(exe, path, outdir, width, start, count, mode, quality="lt"):
+    """REDline command: mode 'stills' (TIFF per frame start..start+count-1, named f.<frame, 6 digits>.tif by REDline) or 'prores' (the whole clip as one ProRes .mov named inter.mov). REDline's
+    own default look is the Rec.709 monitoring picture (IPP2, default roll-off); `--useMeta` would apply the camera's saved look (often a flat log) so it is NOT used."""
+    info = r3d_info(path) or {}
+    fw, fh = info.get("width"), info.get("height")
+    w = min(int(width), fw) if fw else int(width)
+    # --enableGpuDecode: the REDCODE decompression runs on the GPU instead of the (Rosetta) CPU: the SAME picture (MAE 0.0 against the CPU decode, measured) at ~5x less CPU time
+    argv = [exe, "--i", path, "--outDir", outdir, "--enableGpuDecode", "--silent"]
+    if fw and fh:
+        argv += ["--resizeX", str(_even(w)), "--resizeY", str(_even(w * fh / float(fw)))]
+    if mode == "stills":
+        argv += ["--o", "f", "--format", "1", "--start", str(int(start)), "--end", str(int(start) + int(count) - 1)]
+    else:
+        argv += ["--o", "inter", "--format", "201", "--PRcodec", str(PRCODEC.get(quality, 2))]
+    return argv
+
+
+# ---- ARRI: art-cmd
+ARRI_709 = "Rec.709/D65/BT.1886"
+
+
+def arri_info(path):
+    """{width,height,fps,frames,timecode,drop,camera_type,lens,reel,clip,scene,take,serial,codec} from `art-cmd export` (metadata only, nothing is decoded), or None."""
+    exe = art_cmd()
+    if not exe:
+        return None
+    key = ("arri_info", path, _mtime(path))
+    if key in _cache:
+        return _cache[key]
+    d = _scratch_dir("dit-frame-")
+    v = None
+    try:
+        out = os.path.join(d, "meta.json")
+        r = subprocess.run([exe, "export", "--input", path, "--output", out, "--skip-audio", "--logpath", ""], capture_output=True, timeout=120, cwd=d)
+        if r.returncode == 0 and os.path.isfile(out):
+            v = _parse_arri_meta(json.load(open(out)))
+    except (OSError, subprocess.SubprocessError, ValueError):
+        v = None
+    finally:
+        _drop_dir(d)
+    _cache[key] = v
+    return v
+
+
+def _parse_arri_meta(doc):
+    sets = {s.get("metadataSetName"): s.get("metadataSetPayload") or {} for s in doc.get("clipBasedMetadataSets") or []}
+    desc = {s.get("metadataSetName"): s.get("metadataSetPayload") or {} for s in doc.get("descriptiveMetadataSets") or []}
+    frames = (doc.get("frameBasedMetadata") or {}).get("frames") or []
+    ci, im, pr = sets.get("Clip Info") or {}, sets.get("Image Size") or {}, sets.get("Project Rate") or {}
+    try:
+        rate = Fraction(str(pr.get("timebase") or "0/1"))
+    except (ValueError, ZeroDivisionError):
+        rate = Fraction(0)
+    n = int(ci.get("clipDuration") or len(frames) or 0)
+    rect = im.get("displayRect") or im.get("storedSize") or {}
+    cam, lens, slate = desc.get("Camera Device") or {}, desc.get("Lens Device") or {}, desc.get("Slate Info") or {}
+    tc = frames[0].get("timecode") if frames else None
+    if not (rate and n and rect.get("width")):
+        return None
+    return {"width": int(rect["width"]), "height": int(rect["height"]), "fps": float(rate), "rate": [rate.numerator, rate.denominator], "frames": n, "timecode": tc, "drop": bool(pr.get("dropframe")),
+            "camera_type": cam.get("cameraModel"), "serial": cam.get("cameraSerialNumber"), "lens": lens.get("lensModel"), "reel": slate.get("reelName"), "clip": slate.get("clipName"),
+            "scene": slate.get("scene"), "take": slate.get("take"), "codec": ci.get("videoCodec") or "ARRIRAW", "date": ci.get("clipCreationTime")}
 
 
 def family(path, tech=None):
@@ -161,8 +387,9 @@ def family(path, tech=None):
         return "canon_raw"
     if ext in (".dng", ".cr3", ".arw", ".nef"):
         return "still_raw"
-    if ext == ".mxf" and tech is not None and not tech.get("readable"):
-        return "arri"                                   # an MXF ffprobe cannot open is ARRIRAW (ARRI ProRes / ARRICORE... are read by ffmpeg or art-cmd)
+    if ext == ".mxf" and tech is not None and (tech.get("raw_family") == "arri" or tech.get("codec") == "arriraw" or not tech.get("readable")
+                                              or (tech.get("codec") in (None, "unknown") and not tech.get("width"))):
+        return "arri"                                   # an MXF whose picture ffprobe cannot decode (no codec, 0x0: real ARRIRAW) is ARRIRAW; ARRI ProRes MXF is read by ffmpeg
     return "ffmpeg"
 
 
@@ -175,9 +402,10 @@ def status():
         "ffmpeg": {"installed": bool(ff), "tool": ff, "formats": "ProRes, H.264, HEVC, XAVC, MXF, GoPro, iPhone, DNxHD", "signup": None},
         "braw": {"installed": bool(bl), "tool": bb, "library": bl, "buildable": bool(bl and _sdk_include() and shutil.which("clang++")), "ready": bool(bb),
                  "formats": "Blackmagic RAW (.braw)", "note": "Blackmagic RAW SDK (free, installed with the Blackmagic RAW Player); our helper braw2raw is compiled on first use", "signup": None},
-        "r3d": {"installed": bool(rl), "tool": rl, "ready": bool(rl), "formats": "RED R3D", "note": "REDline adapter written from RED's guide, untested until the tool is installed", "signup": None if rl else SIGNUPS["r3d"]},
-        "arri": {"installed": bool(ac), "tool": ac, "ready": bool(ac), "formats": "ARRIRAW (MXF/ARRIRAW, .ari)", "note": "art-cmd adapter written from ARRI's manual, untested until the tool is installed",
-                 "signup": None if ac else SIGNUPS["arri"]},
+        "r3d": {"installed": bool(rl), "tool": rl, "ready": bool(rl), "version": tool_version("r3d") if rl else None, "pin": vendored(REDLINE_REL)[1], "formats": "RED R3D",
+                "note": "REDline from REDCINE-X PRO (x86_64, runs under Rosetta), vendored with its Qt frameworks", "signup": None if rl else SIGNUPS["r3d"]},
+        "arri": {"installed": bool(ac), "tool": ac, "ready": bool(ac), "version": tool_version("arri") if ac else None, "pin": vendored(ARTCMD_REL)[1], "formats": "ARRIRAW (MXF/ARRIRAW, .ari)",
+                 "note": "ARRI Reference Tool CMD (art-cmd), decodes on the GPU (Metal)", "signup": None if ac else SIGNUPS["arri"]},
     }
 
 
@@ -199,9 +427,11 @@ def note_for(fam):
     if fam == "braw":
         return "Blackmagic RAW needs the Blackmagic RAW SDK (installed with the Blackmagic RAW Player or DaVinci Resolve); it was not found or the helper could not be built."
     if fam == "r3d":
-        return "RED R3D needs REDline (REDCINE-X PRO) or the R3D SDK: %s" % SIGNUPS["r3d"]["url"]
+        why = {"mismatch": "the vendored REDline does not match its pinned checksum", "missing": "REDline is not installed"}.get(vendored(REDLINE_REL)[1], "REDline is not usable")
+        return "RED R3D: %s (run bin/fetch-decoders.sh; REDline comes with REDCINE-X PRO: %s)" % (why, SIGNUPS["r3d"]["url"])
     if fam == "arri":
-        return "ARRIRAW needs the ARRI Reference Tool CMD (art-cmd): %s" % SIGNUPS["arri"]["url"]
+        why = {"mismatch": "the vendored art-cmd does not match its pinned checksum", "missing": "art-cmd is not installed"}.get(vendored(ARTCMD_REL)[1], "art-cmd is not usable")
+        return "ARRIRAW: %s (run bin/fetch-decoders.sh; ARRI Reference Tool CMD: %s)" % (why, SIGNUPS["arri"]["url"])
     if fam == "canon_raw":
         return "Canon Cinema RAW Light has no free command line decoder on this Mac."
     if fam == "still_raw":
@@ -211,29 +441,55 @@ def note_for(fam):
 
 # ---------------------------------------------------------------------------------------------------------------- RAW -> still image sequences (r3d, arri)
 def render_stills(fam, path, start, count, width, outdir):
-    """RED / ARRI: write frames start .. start+count-1 as TIFF into outdir through the vendor tool. -> (sorted file list, error text)."""
+    """RED / ARRI: frames start .. start+count-1 (0-based) through the vendor tool, into outdir. -> (file list, error text).
+    RED: one TIFF per frame (REDline names them f.<frame>.tif); the list is sorted, so files[i] is frame start+i.
+    ARRI: ONE ProRes MXF holding those frames (art-cmd's own TIFFs carry RowsPerStrip 0, which ffmpeg refuses); ffmpeg reads its frame i as frame start+i."""
     os.makedirs(outdir, exist_ok=True)
     if fam == "r3d":
         exe = redline()
         if not exe:
             return [], note_for("r3d")
-        argv = [exe, "--i", path, "--outDir", outdir, "--o", "f", "--format", "1", "--start", str(start), "--end", str(start + count - 1), "--resizeX", str(int(width)), "--silent"]
+        argv = _redline_argv(exe, path, outdir, width, start, count, "stills")
+        pat = ("*.tif", "*.tiff")
     elif fam == "arri":
         exe = art_cmd()
         if not exe:
             return [], note_for("arri")
-        argv = [exe, "process", "--input", path, "--start", str(start), "--duration", str(count), "--target-colorspace", "Rec.709/D65/BT.1886", "--output-width", str(int(width)),
-                "--output", os.path.join(outdir, "%07d.tif")]
+        info = arri_info(path) or {}
+        w = min(int(width), info.get("width") or int(width))
+        argv = [exe, "process", "--input", path, "--start", str(int(start)), "--duration", str(int(count)), "--target-colorspace", ARRI_709, "--output-width", str(w),
+                "--video-codec", "prores422hq", "--output", os.path.join(outdir, "frames.mxf"), "--logpath", ""]
+        pat = ("frames.mxf",)
     else:
         return [], note_for(fam)
     try:
-        r = subprocess.run(argv, capture_output=True, timeout=max(120, count * 4))
+        r = subprocess.run(argv, capture_output=True, timeout=max(120, count * 4), cwd=outdir)
     except (OSError, subprocess.SubprocessError) as e:
         return [], "%s failed: %s" % (os.path.basename(exe), e)
-    files = sorted(glob.glob(os.path.join(outdir, "*.tif")) + glob.glob(os.path.join(outdir, "*.tiff")))
+    files = sorted(f for p in pat for f in glob.glob(os.path.join(outdir, p)))
     if not files:
         return [], "%s made no pictures (%s)" % (os.path.basename(exe), (r.stderr or r.stdout or b"").decode(errors="ignore")[-200:])
     return files, None
+
+
+def intermediate_cmd(fam, path, width, outdir, quality="lt"):
+    """The whole clip through the vendor decoder as ONE ProRes file (Rec.709, `width` px wide at most, camera audio included when the tool carries it): what the proxy / dailies
+    encode reads. Disk use stays at ProRes rate instead of one uncompressed TIFF per frame. -> (argv, output file, env, error text)."""
+    if fam == "arri":
+        exe = art_cmd()
+        if not exe:
+            return None, None, None, note_for("arri")
+        info = arri_info(path) or {}
+        w = min(int(width), info.get("width") or int(width))
+        out = os.path.join(outdir, "inter.mxf")
+        codec = {"proxy": "prores422proxy", "lt": "prores422lt", "hq": "prores422hq"}.get(quality, "prores422lt")
+        return [exe, "process", "--input", path, "--target-colorspace", ARRI_709, "--output-width", str(w), "--video-codec", codec, "--output", out, "--logpath", ""], out, {}, None
+    if fam == "r3d":
+        exe = redline()
+        if not exe:
+            return None, None, None, note_for("r3d")
+        return _redline_argv(exe, path, outdir, width, 0, None, "prores", quality), os.path.join(outdir, "inter.mov"), {}, None
+    return None, None, None, note_for(fam)
 
 
 # ---------------------------------------------------------------------------------------------------------------- one frame as JPEG

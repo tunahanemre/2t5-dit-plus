@@ -50,6 +50,18 @@ def take_of(job_id, rel):
     return [rel], None, metas
 
 
+def member_tech(job_id, rel, metas):
+    """Technical info of one member as the player uses it: the stored metadata, completed from the vendor tool for RAW clips whose stored copy is thin (offloaded before the decoder existed)."""
+    t = (metas.get(rel) or {}).get("technical") or {}
+    if t.get("fps") and t.get("duration") and t.get("width"):
+        return t
+    p = source_path(job_id, rel)
+    if not p:
+        return t
+    fam = decoders.family(p, t)
+    return _tech_of(p, t, fam) if fam in ("braw", "r3d", "arri") else t
+
+
 def frames_of(tech):
     try:
         return max(1, int(round(float(tech["duration"]) * float(tech["fps"]))))
@@ -87,10 +99,13 @@ def _ffprobe_json(path):
 def _tech_of(path, rec_tech, fam):
     """Technical info of a member: the stored metadata, completed from the SDK for Blackmagic RAW when the stored one is thin."""
     t = dict(rec_tech or {})
-    if fam == "braw" and (not t.get("fps") or not t.get("duration") or not t.get("width")):
-        bi = decoders.braw_info(path)
-        if bi:
-            t.update(fps=bi["fps"], width=bi["width"], height=bi["height"], duration=bi["frames"] / bi["fps"] if bi.get("fps") else None, timecode=bi.get("timecode") or t.get("timecode"), codec="braw")
+    if fam in ("braw", "r3d", "arri") and (not t.get("fps") or not t.get("duration") or not t.get("width")):
+        bi = {"braw": decoders.braw_info, "r3d": decoders.r3d_info, "arri": decoders.arri_info}[fam](path)
+        if bi and bi.get("fps"):
+            t.update(fps=bi["fps"], width=bi["width"], height=bi["height"], duration=bi["frames"] / bi["fps"], timecode=bi.get("timecode") or t.get("timecode"),
+                     codec={"braw": "braw", "r3d": "r3d", "arri": "arriraw"}[fam], raw_family=fam if fam != "braw" else t.get("raw_family"))
+            if fam != "braw":
+                t.update(reel=bi.get("reel") or t.get("reel"), camera=bi.get("camera_type") or t.get("camera"))
     return t
 
 

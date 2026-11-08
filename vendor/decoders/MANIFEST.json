@@ -1,0 +1,24 @@
+{
+  "name": "RAW decoders for the DIT player: REDline (RED R3D) and art-cmd (ARRIRAW)",
+  "installed_to": "$DIT_DECODERS_DIR, else ~/.2t5-dit/vendor/decoders (outside the app folder: a redeploy keeps it). Binaries are never in git; bin/fetch-decoders.sh makes them from the pinned downloads.",
+  "versions": {"r3d": "REDCINE-X PRO 65.2.1 (REDline)", "arri": "1.1.1"},
+  "files": {
+    "redline/REDline": {"sha256": "e6d7643d101be872033555dbd8a8b9148859f05e53649c02f32e5a199543d9ed", "note": "RED's REDline from the pkg, load commands relocated (tools/relocate_redline.py) and re-signed ad hoc; x86_64, runs under Rosetta"},
+    "art-cmd/bin/art-cmd": {"sha256": "443acc56c843254289eb43b814a5876e5073f9b81bf96b37253613e850199197", "note": "ARRI's universal binary, unchanged"}
+  },
+  "downloads": {
+    "r3d": {
+      "page": "https://www.reddigitalcinema.com/download/redcine-x-pro-mac",
+      "url": "https://downloads.reddigitalcinema.com/software/rcx/mac/release/65.2.1/REDCINE-X_PRO_Build_65.2.1.pkg",
+      "sha256": "bd6690e37eedfb2a099c26fd77f0dcb43b5b1e14eaebd498bc3222ab698cfbc9",
+      "bytes": 215853796
+    },
+    "arri": {
+      "page": "https://www.arri.com/en/learn-help/learn-help-camera-system/tools/arri-reference-tool",
+      "url": "https://arri.canto.de/rest/share/album/TE4TD/rest/binary/other/vklm035jfd3el0e9u3hcu6nt19/download",
+      "share": "https://arri.canto.de/b/JGL4H",
+      "sha256": "edca5f4bec288c11e2d97078ed6912e0f3b518d30d0dc9f713f94986014e2e84",
+      "bytes": 76049121
+    }
+  }
+}

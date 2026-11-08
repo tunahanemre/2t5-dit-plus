@@ -62,7 +62,7 @@ def build(job_id, read_root_dir, tele=None):
                                                    "profile", "pix_fmt", "bit_depth", "transfer", "primaries", "video_bps", "vfr", "make", "model", "software", "firmware",
                                                    "audio_text", "audio_tracks", "audio_channels", "audio_rate", "audio_bits", "audio_names", "asa", "fstop", "shutter_angle",
                                                    "wb_kelvin", "tint", "look", "sensor_fps", "lens_model", "focus_distance", "nd", "gps", "scene", "shot", "take", "episode",
-                                                   "recorder_model", "camera_orientation")} | _rate(f["size"], m.get("duration")),
+                                                   "recorder_model", "camera_orientation", "raw_family")} | _rate(f["size"], m.get("duration")),
                 "project": proj["name"], "shooting_day": "D%02d" % day["n"], "date": day["date"],
                 "camera": {"label": cam["label"], "asset_uid": cam.get("gear_uid"), "asset_code": gear_cam and gear_cam.get("code"),
                            "brand": cam.get("brand"), "model": cam.get("model"), "serial": cam.get("body_serial")} if cam else None,

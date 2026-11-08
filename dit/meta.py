@@ -239,6 +239,22 @@ def probe(path):
                 m["tc_out"] = tc_add(m["timecode"], m["duration"], m["fps"])
         elif data:
             m["codec"] = "braw"
+    if ext == ".r3d" or ext in (".ari", ".arx") or (ext == ".mxf" and data and not m.get("width") and m.get("codec") in (None, "unknown")):
+        try:                                                 # RED / ARRIRAW: the vendor tool reads the exact frame count, rate, size, camera and timecode from the header (nothing is decoded)
+            from . import decoders
+            fam = "r3d" if ext == ".r3d" else "arri"
+            ri = decoders.r3d_info(path) if fam == "r3d" else decoders.arri_info(path)
+        except Exception:
+            fam, ri = None, None
+        if ri and ri.get("fps"):
+            m.update(readable=True, codec="r3d" if fam == "r3d" else "arriraw", raw_family=fam, width=ri["width"], height=ri["height"], fps=round(float(ri["fps"]), 3),
+                     duration=ri["frames"] / float(ri["fps"]), timecode=ri.get("timecode") or m.get("timecode"), camera=ri.get("camera_type") or m.get("camera"), lens=ri.get("lens") or m.get("lens"),
+                     reel=ri.get("reel") or m.get("reel"), date=ri.get("date") or m.get("date"), body_serial=ri.get("serial") or m.get("body_serial"))
+            m["fps_flag"] = abs(m["fps"] - float(config.DEFAULTS["fps_standard"])) > 0.01
+            if m.get("timecode"):
+                m["tc_out"] = tc_add(m["timecode"], m["duration"], m["fps"])
+        elif fam == "arri" and data:
+            m["raw_family"] = "arri"
     if not m["readable"]:
         m["note"] = "not readable" + ((": needs " + NEEDS_TOOL[ext]) if ext in NEEDS_TOOL else " (no metadata tool understood this file)")
     return m

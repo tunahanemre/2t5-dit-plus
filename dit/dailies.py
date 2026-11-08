@@ -347,6 +347,12 @@ def source_facts(job_id, rel):
     if fam == "braw":
         bi = decoders.braw_info(path) or {}
         fr = bi.get("frames")
+    if fam in ("r3d", "arri"):                           # the vendor tool's header read: exact frame count, rate and reel (the name tags ffprobe finds are not these)
+        ri = (decoders.r3d_info if fam == "r3d" else decoders.arri_info)(path) or {}
+        fr = ri.get("frames")
+        reel_tag = ri.get("reel")
+        if ri.get("rate"):
+            ratio = Fraction(ri["rate"][0], ri["rate"][1])
     fps = float(t.get("fps") or 25)
     if ratio is None:
         ratio = _ratio(fps)
@@ -426,10 +432,10 @@ def build_cmd(facts, preset, out, hw, lutinfo, total_frames):
         inputs = ["-f", "rawvideo", "-pix_fmt", "rgba", "-s", "%dx%d" % (w, h), "-framerate", rate_str(facts["fps"]), "-i", "-", "-i", path]
         vmap = ["-map", "0:v:0"]
         cam_in = 1
-    else:                                               # r3d / arri: stills from the vendor tool, listed for ffmpeg by the caller (facts["list"])
-        inputs = ["-f", "concat", "-safe", "0", "-i", facts["list"]]
+    else:                                               # r3d / arri: the vendor tool wrote the whole clip as one ProRes file (facts["inter"]), Rec.709, with the camera audio when it carries any
+        inputs = ["-i", facts["inter"]]
         vmap = ["-map", "0:v:0"]
-        cam_in = None
+        cam_in = 0 if facts.get("inter_audio") else None
     W, H = out_dims(W0, H0, preset["res"])
     vf = []
     if lutinfo:
@@ -463,13 +469,17 @@ def build_cmd(facts, preset, out, hw, lutinfo, total_frames):
     # audio
     a_mode = preset["audio"]
     n_cam = int(t.get("audio_tracks") or 0) if (t.get("audio") or t.get("audio_tracks")) else 0
+    mono_cam = None
+    if facts.get("inter_audio"):                        # RAW through the vendor tool: what the intermediate really carries
+        n_cam = len(facts["inter_audio"])
+        mono_cam = all(c == 1 for c in facts["inter_audio"])
     a_fam = CODECS[preset["codec"]]["fam"]
     acodec = ["-c:a", "pcm_s24le"] if a_fam in ("prores", "dnxhr") else ["-c:a", "aac", "-b:a", "192k"]
     amap, aextra, ainfo = [], [], "none"
     sl = sound_link(facts["job_id"], facts["rel"]) if a_mode in ("synced", "both") else None
     if a_mode in ("camera", "both") or (a_mode == "synced" and not sl):
         if cam_in is not None and (n_cam or fam == "braw" and t.get("audio")):
-            if a_fam == "player" and n_cam >= 2 and int(t.get("audio_channels") or 0) == n_cam:
+            if a_fam == "player" and n_cam >= 2 and (mono_cam if mono_cam is not None else int(t.get("audio_channels") or 0) == n_cam):
                 amap += ["-filter_complex", "[%d:a:0][%d:a:1]amerge=inputs=2,pan=stereo|c0=c0|c1=c1[pa]" % (cam_in, cam_in), "-map", "[pa]"]
             else:
                 amap += ["-map", "%d:a?" % cam_in]
@@ -538,7 +548,7 @@ def reap_orphans():
     for pid, name in old.items():
         try:
             comm = subprocess.run(["/bin/ps", "-p", str(pid), "-o", "comm="], capture_output=True, text=True, timeout=5).stdout.strip()
-            if comm and os.path.basename(comm) in ("ffmpeg", "braw2raw", "taskpolicy"):
+            if comm and os.path.basename(comm) in ("ffmpeg", "braw2raw", "taskpolicy", "REDline", "art-cmd"):
                 os.kill(int(pid), signal.SIGCONT)
                 os.kill(int(pid), signal.SIGKILL)
                 n += 1
@@ -591,6 +601,39 @@ class Runner:
                 except OSError:
                     pass
             self.suspended = False
+
+    def run_tool(self, argv, env=None, cwd=None):
+        """A plain vendor command (REDline / art-cmd writing a ProRes intermediate): started in the background class like the encode, killed by stop(), frozen by suspend() / resume().
+        -> error text or None. Raises Stopped."""
+        penv = {**os.environ, **(env or {})}
+        self.progress["phase"] = "decoding"
+        try:
+            p = subprocess.Popen(_bg(argv), stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=penv, cwd=cwd)
+        except OSError as e:
+            return "could not start: %s" % e
+        self.procs = [p]
+        PIDS[str(p.pid)] = os.path.basename(argv[0])
+        _write_pids()
+        if self.stop_ev.is_set():
+            self.stop()
+        try:
+            out, err = p.communicate()
+        finally:
+            if p.poll() is None:
+                try:
+                    os.kill(p.pid, signal.SIGCONT)
+                    os.kill(p.pid, signal.SIGKILL)
+                except OSError:
+                    pass
+            PIDS.pop(str(p.pid), None)
+            _write_pids()
+            self.progress.pop("phase", None)
+        if self.stop_ev.is_set():
+            raise Stopped()
+        if p.returncode != 0:
+            tail = ((err or b"") + (out or b"")).decode(errors="ignore").strip().splitlines()[-3:]
+            return "%s failed: %s" % (os.path.basename(argv[0]), " / ".join(tail)[-240:])
+        return None
 
     def run(self, dec, ff, total_frames, env=None):
         """-> error text or None. Raises Stopped."""
@@ -720,15 +763,28 @@ def encode_clip(facts, preset, out_final, runner, hw_first=True, verify=True):
     tmpd = None
     t0 = time.time()
     if facts["fam"] in ("r3d", "arri"):
+        # RED / ARRIRAW: the vendor tool writes the whole clip as ONE ProRes file (Rec.709, at most the output width) next to the output; the encode below reads it. A ProRes file of ~100 Mbit/s
+        # instead of one uncompressed TIFF per frame: a long take never fills the destination drive.
         tmpd = tempfile.mkdtemp(prefix="dit-px-", dir=d)
-        files, err = decoders.render_stills(facts["fam"], facts["path"], 0, facts["frames"] or 1, out_dims(facts["tech"].get("width") or 1920, facts["tech"].get("height") or 1080, preset["res"])[0], tmpd)
-        if not files:
-            return {"ok": False, "reason": err}
-        facts = {**facts, "list": os.path.join(tmpd, "list.txt")}
-        with open(facts["list"], "w") as f:
-            for p in files:
-                f.write("file '%s'\nduration %.6f\n" % (p.replace("'", "'\\''"), 1.0 / float(facts["ratio"])))
-        facts["frames"] = len(files)
+        q = "hq" if CODECS[preset["codec"]]["fam"] in ("prores", "dnxhr") else "lt"
+        wout = out_dims(facts["tech"].get("width") or 1920, facts["tech"].get("height") or 1080, preset["res"])[0]
+        vargv, inter, venv, verr = decoders.intermediate_cmd(facts["fam"], facts["path"], wout, tmpd, q)
+        if verr:
+            _cleanup_dir(tmpd)
+            return {"ok": False, "reason": verr}
+        try:
+            verr = runner.run_tool(vargv, venv, cwd=tmpd)
+        except Stopped:
+            _cleanup_dir(tmpd)
+            raise
+        if verr or not os.path.isfile(inter):
+            _cleanup_dir(tmpd)
+            return {"ok": False, "reason": verr or "the decoder made no picture"}
+        pj = _ffprobe_out(inter)
+        n_in = next((int(s["nb_read_packets"]) for s in pj.get("streams", []) if s.get("codec_type") == "video" and str(s.get("nb_read_packets") or "").isdigit()), None)
+        facts = {**facts, "inter": inter, "inter_audio": [int(s.get("channels") or 1) for s in pj.get("streams", []) if s.get("codec_type") == "audio"]}
+        if n_in and not facts.get("frames"):
+            facts["frames"] = n_in                       # the header's frame count wins; a decoder that returned a different number fails the verification instead of being trusted
     err = None
     try:
         for hw in ([True, False] if hw_first and HW and CODECS[preset["codec"]]["fam"] in ("prores", "h264", "h265") else [False]):
@@ -749,12 +805,7 @@ def encode_clip(facts, preset, out_final, runner, hw_first=True, verify=True):
     finally:
         _unlink(part)
         if tmpd:
-            for f in glob.glob(os.path.join(tmpd, "*")):
-                _unlink(f)
-            try:
-                scratch.drop_empty_dir(tmpd)
-            except OSError:
-                pass
+            _cleanup_dir(tmpd)
     if not verify:
         return {"ok": True, "bytes": os.path.getsize(out_final), "secs": round(time.time() - t0, 2), "frames": facts["frames"], "info": info}
     tl = track_tc(preset, facts["tc"], facts["fps"])
@@ -763,6 +814,16 @@ def encode_clip(facts, preset, out_final, runner, hw_first=True, verify=True):
     ver["applied"] = {"lut": info.get("lut"), "audio": info.get("audio"), "size": [info.get("W"), info.get("H")]}
     return {"ok": ver["ok"], "verify": ver, "bytes": os.path.getsize(out_final), "secs": round(time.time() - t0, 2), "frames": facts["frames"], "info": info,
             "reason": None if ver["ok"] else "verification failed: " + ", ".join(k for k, c in ver["checks"].items() if not c["ok"])}
+
+
+def _cleanup_dir(d):
+    """Our own `dit-px-*` scratch folder: its files, then the empty folder (dit/scratch.py refuses anything else)."""
+    for f in glob.glob(os.path.join(d, "*")):
+        _unlink(f)
+    try:
+        scratch.drop_empty_dir(d)
+    except (OSError, ValueError):
+        pass
 
 
 def _unlink(p):

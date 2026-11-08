@@ -37,12 +37,12 @@ def play_doc(cid, request_proxy=True):
     tech = m.get("technical") or {}
     where, p0 = _location(jid, first)
     fam = decoders.family(p0 or first, tech)
-    if fam == "braw" and p0:
+    if fam in ("braw", "r3d", "arri") and p0:
         tech = proxy._tech_of(p0, tech, fam)
     st = proxy.get_state(jid, first)
     log_name, basis = luts.detect_log(tech, fam, None)
     baked = fam in luts.RAW_LOG
-    frames = [proxy.frames_of(metas[x].get("technical") or {}) or 0 for x in members]
+    frames = [proxy.frames_of(proxy.member_tech(jid, x, metas)) or 0 for x in members]
     doc = {"clip_id": proxy.clip_id(jid, first), "job_id": jid, "rel": first, "name": os.path.basename(first), "status": "unsupported", "src": None, "kind": None, "fps": tech.get("fps"),
            "tc_start": tech.get("timecode"), "duration_frames": sum(frames) or None, "width": tech.get("width"), "height": tech.get("height"), "codec": tech.get("codec"), "camera_log": log_name,
            "camera_log_basis": basis, "view_lut": None if baked else luts.lut_ref(log_name), "view_lut_baked": baked, "audio": [], "chapters": [], "decoder_note": None, "on_other_mac": where == "other_mac",
@@ -146,11 +146,11 @@ def media(cid, kind=None):
     return 404, {"error": "nothing playable yet"}
 
 
-def _member_for(members, metas, f):
+def _member_for(members, metas, f, jid=None):
     """frame f of the take -> (member rel, frame inside it)."""
     start = 0
     for x in members:
-        n = proxy.frames_of(metas[x].get("technical") or {}) or 0
+        n = proxy.frames_of(proxy.member_tech(jid, x, metas) if jid is not None else (metas[x].get("technical") or {})) or 0
         if f < start + n or x == members[-1]:
             return x, max(0, f - start)
         start += n
@@ -165,7 +165,7 @@ def frame(cid, f, w, lut=None):
     where, p0 = _location(jid, first)
     if where != "here":
         return None, (404, "the media is on the other Mac" if where == "other_mac" else "the media is not connected")
-    total = sum(proxy.frames_of(metas[x].get("technical") or {}) or 0 for x in members) or None
+    total = sum(proxy.frames_of(proxy.member_tech(jid, x, metas)) or 0 for x in members) or None
     if f < 0 or (total and f >= total):
         return None, (416, "frame %d is outside the take (0 to %d)" % (f, (total or 1) - 1))
     st = proxy.get_state(jid, first)
@@ -173,7 +173,7 @@ def frame(cid, f, w, lut=None):
     if pf:
         path, tech, fam, ff = pf, {"fps": st.get("fps") or metas[first].get("technical", {}).get("fps")}, "ffmpeg", f
     else:
-        mrel, ff = _member_for(members, metas, f)
+        mrel, ff = _member_for(members, metas, f, jid)
         path = proxy.source_path(jid, mrel)
         if not path:
             return None, (404, "the media is not connected")

@@ -29,7 +29,21 @@ Frame numbers (`f`, `start_frame`) are 0-based from the first frame of the take,
 `GET /api/luts` -> `{luts: [{id,name,group,input,output,dim,size,source,default_for,url,show?}], by_log: {"LogC3": id, ...}, gaps: {...}}`;
 `GET /api/luts/{id}.cube` -> the .cube (WebGL: `dim` 3 -> 3D texture; `dim` 1 -> 1D curve);
 `POST /api/luts {name, cube, make_default?}` -> uploads a project show LUT (validated, <= 20 MB) -> `{ok, lut}`.
-`GET /api/decoders` -> what decodes what on this Mac + the bundled ffmpeg (version, checksum state).
+`GET /api/decoders` -> what decodes what on this Mac + the bundled ffmpeg (version, checksum state). Each RAW row (`braw`, `r3d`, `arri`) has `installed`, `tool`, `version` and `pin`
+(`ok` = the vendored tool's SHA-256 equals `vendor/decoders/MANIFEST.json`; `mismatch` = present but different, NOT used).
+
+### RED R3D and ARRIRAW (measured on official samples, both Macs, 2026-11-08)
+* **Tools**: `REDline` (inside REDCINE-X PRO 65.2.1; x86_64, Rosetta) and `art-cmd` 1.1.1 (universal, Metal). They live in `~/.2t5-dit/vendor/decoders/{redline,art-cmd}` (or `$DIT_DECODERS_DIR`),
+  put there by `bin/fetch-decoders.sh` (no admin rights; checksum-pinned; nothing is fetched at run time; a second Mac gets an rsync of the folder). A tool whose checksum differs is not used.
+* **Probe** (header only, nothing decoded): exact fps, frame count, size, camera, reel, start timecode. RED timecode = `Abs TC` (time of day / external), the one REDCINE-X shows, at the clip's
+  PLAYBACK rate (a KOMODO shot at 59.94 and set to 23.976 reads 23.976). ARRIRAW lives in `.mxf`: `family` is `arri` when ffprobe cannot decode the picture; ARRI ProRes MXF stays `ffmpeg`.
+* **Picture**: Rec.709 from the vendor (REDline default IPP2 look, NOT `--useMeta`; art-cmd `Rec.709/D65/BT.1886`), so `view_lut_baked: true`, `view_lut: null`. No LUT is stacked on top.
+* **/frame**: one frame through the tool (RED: TIFF, ARRI: a one-frame ProRes MXF), then ffmpeg -> JPEG. It is frame `f` of the clip: against the whole-clip render the same frame differs by
+  MAE 1.2-1.4 (ARRI's temporal noise reduction and the ProRes round trip), the neighbours by 4-10.
+* **Proxy / dailies**: the tool writes the WHOLE clip as ONE ProRes file (`dit-px-*` folder next to the output; `lt`, or `hq` for ProRes / DNxHR presets), ffmpeg does everything else (burn-in,
+  LUT, audio, timecode, reel). The header's frame count is the truth: a decoder that returns another number fails the verify. REDline uses `--enableGpuDecode` (same picture, ~5x less CPU).
+* **Audio**: ARRI MXF carries 2 mono tracks, merged to stereo in the player proxy. R3D with in-camera audio is NOT tested (the sample has none).
+* **Not covered**: a multi-segment R3D (`_001`, `_002`) was not available; ARRIRAW `.ari` / `.arx` sequences and ARRI HDE were not available; Canon RAW has no decoder.
 
 ## Proxies and dailies
 

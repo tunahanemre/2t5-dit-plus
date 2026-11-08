@@ -41,11 +41,19 @@ def pj(lite, monkeypatch):
             shutil.copy(src, os.path.join(root, rel))
         return S.make_job(root, card, list(files))
 
+    def add_links(card, files):
+        """files {rel: real file} -> job id. The big camera files (hundreds of MB of RAW) are linked, not copied; the test folder is removed link by link."""
+        root = os.path.join(lite.root, card)
+        for rel, src in files.items():
+            os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)
+            os.symlink(src, os.path.join(root, rel))
+        return S.make_job(root, card, list(files))
+
     def worker():
         wk = dailies.Worker(p.hub)
         return wk
 
-    p.add, p.add_files, p.worker = add, add_files, worker
+    p.add, p.add_files, p.add_links, p.worker = add, add_files, add_links, worker
     yield p
     dailies.WORKER = None
 

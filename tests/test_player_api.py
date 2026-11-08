@@ -158,7 +158,7 @@ def test_raw_without_decoder_says_which_download(pj, monkeypatch):
     open(os.path.join(root, "A001C001_251108_R1AB.ari"), "wb").write(b"ARRI" + b"\0" * 2000)
     jid = S.make_job(root, "CARDR", ["A001_C001.RDC/A001_C001_0101AB_001.R3D", "A001C001_251108_R1AB.ari"])
     r = play(cid(jid, "A001_C001.RDC/A001_C001_0101AB_001.R3D"))
-    assert r["status"] == "needs_decoder" and "reddigitalcinema.com/downloads" in r["decoder_note"] and r["signup"]["url"].startswith("https://www.reddigitalcinema.com")
+    assert r["status"] == "needs_decoder" and "reddigitalcinema.com/download" in r["decoder_note"] and "fetch-decoders" in r["decoder_note"] and r["signup"]["url"].startswith("https://www.reddigitalcinema.com")
     a = play(cid(jid, "A001C001_251108_R1AB.ari"))
     assert a["status"] == "needs_decoder" and "arri.com" in a["decoder_note"] and a["signup"]["url"].startswith("https://www.arri.com")
     jpg, err = player.frame(cid(jid, "A001_C001.RDC/A001_C001_0101AB_001.R3D"), 0, 320)

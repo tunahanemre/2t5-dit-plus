@@ -41,7 +41,8 @@ def make(path, outdir, key, tech, mode=DEFAULT_MODE, mark_in=None, mark_out=None
     import subprocess
     ff = meta.tool("ffmpeg")
     ext = os.path.splitext(path)[1].lower()
-    if ff and ext in meta.NEEDS_TOOL:
+    from . import decoders
+    if ff and (ext in meta.NEEDS_TOOL or decoders.family(path, tech) in ("braw", "r3d", "arri")):          # ARRIRAW lives in .mxf: the family says so, the extension does not
         return _raw_thumbs(path, outdir, key, tech, mode, mark_in, mark_out, poster_override)          # RAW: the vendor decoder (Blackmagic RAW SDK now; REDline / art-cmd when installed)
     if not ff or ext in meta.NEEDS_TOOL or ext in (".mp3", ".wav", ".aac", ".m4a", ".bwf", ".dng", ".cr3", ".arw", ".nef"):
         return []
