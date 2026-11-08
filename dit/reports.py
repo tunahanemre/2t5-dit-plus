@@ -102,6 +102,23 @@ def card_doc(job_id):
                 "table": {"cols": ["Evidence", "Field", "Value", "Source"], "rows": [[e["kind"], e["field"], e["value"], e["source"]] for e in ev]} if ev else None})
     if errs: sec.append({"h": "Errors and warnings", "paras": errs})
     sec.append({"h": "Clips", "clips": clip_rows, "roles": roles})
+    try:                                                                  # sync status is advisory: one short box, never a flag, never a reason a card is "not safe"
+        from . import syncstatus
+        st = syncstatus.card(job_id)
+        if st["video"]["clips"] or st["sound"]["files"]:
+            v, s_ = st["video"], st["sound"]
+            kv = []
+            if v["clips"]:
+                kv.append(("Picture", "%d of %d clips have sound matched%s%s" % (v["matched"], v["clips"], (", %d waiting" % v["waiting"]) if v["waiting"] else "", (", %d need a look" % (v["candidates"] + v["not_placed"])) if v["candidates"] + v["not_placed"] else "")))
+            if s_["files"]:
+                ex = sum(s_["explained"].values())
+                kv.append(("Sound", "%d of %d files matched%s%s" % (s_["matched"], s_["files"], (", %d explained (room tone, wild, backup)" % ex) if ex else "", (", %d need a look" % s_["unmatched"]) if s_["unmatched"] else "")))
+            kv += [("Timecode", ch["text"]) for ch in st["health"]["chips"]]
+            if st["multicam"]["groups"]:
+                kv.append(("Multicam", "%d group(s), %d angles" % (st["multicam"]["groups"], st["multicam"]["angles"])))
+            sec.append({"h": "Sound sync (advisory)", "kv": kv, "paras": ["Sync never holds up clearing a card: media safety rests on the two verified copies."]})
+    except Exception:
+        pass
     try:
         from . import reports2
         sec.insert(0, reports2.summary(job_id, reports2._clip_info(job_id)[2], [d["role"] for d in comp]))

@@ -126,11 +126,28 @@ def stats_boxes(clips, opts=None):
     return boxes
 
 
+def mc_boxes(project_id, day_id):
+    """The Multicam block of the shooting-day document: each group with its angles (start offsets) and sound, and the clips that were not placed with the reason. Names as the user set them."""
+    try:
+        from . import multicam
+        p = multicam.groups_payload(project_id, day_id)
+    except Exception:
+        return []
+    boxes = []
+    if p["groups"]:
+        boxes.append({"h": "Multicam", "table": {"cols": ["Group", "Angles (start from the group's first frame)", "Sound", "Made"], "rows": [
+            [g["name"], ", ".join("%s +%.2f s%s" % (a["angle"], a["start_samples"] / 48000.0, " (check drift)" if a.get("drift_flag") else "") for a in g["angles"]),
+             ", ".join(l["name"] for l in g["sound"]) or "no recorder: the first angle's own sound", "by hand" if g["locked"] else "automatic"] for g in p["groups"]]}})
+    if p["not_placed"]:
+        boxes.append({"h": "Not placed", "table": {"cols": ["Clip", "Angle", "Why"], "rows": [[n["name"], n["angle"], n["reason"]] for n in p["not_placed"]]}})
+    return boxes
+
+
 def shootday_doc(day_id, opts=None):
     day = db.one("SELECT * FROM shoot_day WHERE id=?", (day_id,))
     proj = db.one("SELECT * FROM project WHERE id=?", (day["project_id"],))
     clips = day_clips(day_id, opts)
-    sec = stats_boxes(clips, opts)
+    sec = stats_boxes(clips, opts) + mc_boxes(proj["id"], day_id)
     return reports2._base("shootday", "day%d" % day_id, proj["id"], "Shooting Day statistics - D%02d" % day["n"], "%s · %s" % (proj["name"], day["date"]),
                           [{"h": "Report Summary", "kv": [("Files", len(clips)), ("Clips", sum(1 for c in clips if c["cat"] == "video")), ("Cards", len({c["job"]["id"] for c in clips}))]}] + sec, opts=opts)
 

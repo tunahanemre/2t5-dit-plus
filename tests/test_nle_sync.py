@@ -208,3 +208,18 @@ def test_different_frame_rates_land_where_they_should_in_a_group(lite):
     g = multicam.groups_payload(PID())["groups"][0]
     assert g["fps"] == 25.0 and g["angles"][1]["start_samples"] == 2 * R and g["angles"][1]["start_frames"] == 50
     assert g["angles"][1]["dur_s"] == 8.0
+
+
+def test_card_report_and_shoot_day_document_carry_the_sync_and_multicam_blocks(scene):
+    from dit import reports, reports3
+    avsync.sweep()
+    multicam.sweep(audio_ok=True, force=True)
+    g = multicam.groups_payload(PID())["groups"][0]
+    names.set_name(PID(), "group", g["gid"], 0, "Walk and talk")
+    doc = reports.card_doc(scene.cams[0][0])
+    sync = [s for s in doc["sections"] if s.get("h", "").startswith("Sound sync")]
+    assert sync and any(k == "Picture" for k, _v in sync[0]["kv"]) and "never holds up" in sync[0]["paras"][0]
+    day_id = db.one("SELECT day_id FROM job WHERE id=?", (scene.cams[0][0],))["day_id"]
+    d = reports3.shootday_doc(day_id)
+    mc = [s for s in d["sections"] if s.get("h") == "Multicam"]
+    assert mc and mc[0]["table"]["rows"][0][0] == "Walk and talk" and "CAMA" in mc[0]["table"]["rows"][0][1]
