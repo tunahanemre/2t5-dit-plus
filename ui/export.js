@@ -149,28 +149,34 @@
     const inScope = () => { const p = pick(); return p.kind === 'job' ? clips.filter((c) => c.job_id === p.id) : p.kind === 'project' ? clips.filter((c) => c.project_id === p.id) : null; };
     /* a live mini-preview of the Sound report: circle, waveform, file, tracks, QC chips, linked video (from the clips in scope; nothing drawn when there is no sound file) */
     function soundPreview() {
-      const sc = inScope() || clips, snd = sc.filter((c) => c.kind === 'sound').slice(0, 4);
+      const sc = inScope() || clips, snd = sc.filter((c) => c.kind === 'sound').slice(0, 2);
       if (!snd.length) return '<div class="muted small" style="margin-top:8px">No sound files in this scope yet: the Sound report lists each one with its tracks, QC and linked video.</div>';
       const nm = (c) => String(c.name || c.rel).split('/').pop();
       return `<div class="srep" aria-label="Preview of the Sound report"><div class="srh"><b>Sound report</b><span class="muted small">${sc.filter((c) => c.kind === 'sound').length} file${sc.filter((c) => c.kind === 'sound').length === 1 ? '' : 's'}, first ${snd.length}</span></div>
         ${snd.map((c) => { const s = c.sound || {}, lk = ((c.link || {}).links || [])[0], circ = (s.flags || {}).circled || ((c.user || {}).flag || {}).v; return `<div class="srr"><i class="ring${circ ? ' on' : ''}" title="${circ ? 'circled take' : ''}"></i><span class="swv">${c.thumb ? `<img alt="" src="/api/thumb/${c.job_id}/${encodeURIComponent(c.rel)}">` : ''}</span><b>${esc(nm(c))}</b><span class="small muted">${esc((s.track_names || []).join(', '))}${lk ? ' · video ' + esc(lk.other.name) : ' · no video linked'}</span><span class="qcs">${((s.chips || []).map((q) => `<span class="chip ${q.level === 'bad' ? 'bad' : 'warn'}">${esc(q.id)}</span>`).join('')) || '<span class="chip ok">no QC issues</span>'}</span></div>`; }).join('')}</div>`;
     }
+    /* one plain line per Look, shown in the same fixed-height slot as the Sound log preview, so changing the Look never moves the buttons */
+    const HINT = { clips3: 'One page of clips, three thumbnails across.', contact: 'A contact sheet: a grid of thumbnails with names.', ale: 'A log file that Avid and DaVinci Resolve can import.', csv: 'A spreadsheet with one row per clip.' };
     function paint() {
       const keep = {}; $$('input,select', root).forEach((e) => { if (e.id) keep[e.id] = e.value; });
+      /* a repaint must not collapse Options or drop the keyboard focus: remember both, put them back after */
+      const wasOpen = !!($('#m-opt', root) || {}).open, ae = document.activeElement, fk = ae && ae !== document.body && root.contains(ae) ? (ae.type === 'radio' ? { r: ae.name } : ae.id ? { id: ae.id } : null) : null;
       const sel = M.scope === 'card' ? `<select id="m-card" aria-label="Card">${cards.map(([id, n]) => `<option value="${id}">${esc(n)}</option>`).join('')}</select>`
-        : M.scope === 'day' ? (days.length ? `<select id="m-day" aria-label="Shooting day">${days.map((d) => `<option value="${d.id}">D${String(d.n).padStart(2, '0')} ${esc(d.date)}</option>`).join('')}</select>` : '<span class="muted">No shooting day yet.</span>')
+        : M.scope === 'day' ? (days.length ? `<select id="m-day" aria-label="Shooting day">${days.map((d) => `<option value="${d.id}">D${String(d.n).padStart(2, '0')} ${esc(d.date)}</option>`).join('')}</select>` : '<select id="m-day" aria-label="Shooting day" disabled><option>None yet</option></select>')
         : `<select id="m-proj" aria-label="Project">${pr.projects.map((p) => `<option value="${p.id}" ${cur && p.id === cur.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>`;
       const fmts = M.look === 'soundlog' ? ['html', 'pdf'] : M.look === 'clips3' || M.look === 'contact' ? (o.formats[M.look === 'contact' ? 'contact' : 'clips'] || ['html']).filter((f) => f !== 'csv') : [];
       root.innerHTML = `<div id="mmsg" class="note" hidden role="status"></div>
         <fieldset><legend>Scope</legend><div class="row">${seg('m-scope', [['card', 'Card'], ['day', 'Day'], ['project', 'Project']], M.scope)}${sel}</div></fieldset>
-        <fieldset><legend>Look</legend><div class="row">${seg('m-look', LOOKS, M.look)}</div>${M.look === 'soundlog' || M.look === 'soundcsv' ? soundPreview() : ''}</fieldset>
+        <fieldset><legend>Look</legend><div class="row">${seg('m-look', LOOKS, M.look)}</div><div class="mprev">${M.look === 'soundlog' || M.look === 'soundcsv' ? soundPreview() : `<div class="muted small" style="margin-top:8px">${esc(HINT[M.look] || '')}</div>`}</div></fieldset>
         <details class="sec2" id="m-opt" style="margin-top:12px"><summary>Options</summary>
-          ${fmts.length > 1 ? `<div class="row"><label class="f">Format${seg('m-fmt', fmts.map((f) => [f, f.toUpperCase()]), M.fmt)}</label></div>` : ''}
+          ${fmts.length > 1 ? `<div class="row"><label class="f">Format${seg('m-fmt', fmts.map((f) => [f, f.toUpperCase()]), M.fmt)}</label></div>` : '<div class="row" aria-hidden="true" style="visibility:hidden"><label class="f">Format<span class="seg"><label><span>HTML</span></label><label><span>PDF</span></label></span></label></div>'}   <!-- the slot stays when a Look has one format, so the buttons below never move -->
           <div class="row"><label class="f">Filename<select id="m-fpre">${Object.keys(o.filename_presets).map((k) => `<option value="${esc(k)}">${esc(FNAME_TXT[k] || k)}</option>`).join('')}</select></label><label class="f">or your own, with {report} {scope} {project} {date} {time}<input id="m-fcustom" size="30" placeholder="{project} {scope} {report}"></label></div>
           <div class="row"><label class="f" style="flex:1 1 300px">Folder (remembered)<input id="m-folder" style="width:100%" value="${esc(keep['m-folder'] || o.folder)}" spellcheck="false"></label></div>
           <div class="row"><button class="linkbtn" id="m-all">All options (columns, layout, pictures)...</button></div></details>
         <div class="dlg-foot"><span class="why" id="m-why" role="status"></span><button class="btn" data-dlg-x2>Close</button><button class="btn pri" id="m-go" ${S.ro ? 'disabled' : ''}>Make</button></div>`;
       $$('input,select', root).forEach((e) => { if (e.id && keep[e.id] != null && e.type !== 'radio') e.value = keep[e.id]; });
+      if (wasOpen) $('#m-opt', root).open = true;
+      if (fk) { const el = fk.r ? $(`input[name="${fk.r}"]:checked`, root) : $('#' + fk.id, root); if (el) el.focus({ preventScroll: true }); }
       if (S.ro) $('#m-why', root).textContent = 'This page is read-only from here.';
       else if (!cards.length && M.scope === 'card') { $('#m-why', root).textContent = 'No card has been offloaded yet.'; $('#m-go', root).disabled = true; }
       else if (M.scope === 'day' && !days.length) { $('#m-why', root).textContent = 'There is no shooting day yet.'; $('#m-go', root).disabled = true; }

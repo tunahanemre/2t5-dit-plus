@@ -80,7 +80,7 @@ try:
         assert cards() == 4 and pg.locator(".grid .dc", has_text="SONY-CARD-01").count() == 0, cards()      # attached never counts; 120 days away does
         shot("filters")
         pg.click('[data-a="ixselall"]'); pg.wait_for_timeout(600)
-        assert pg.locator(".ixc:checked").count() == 4 and "Remove selected (4)" in pg.inner_text('[data-a="ixforgetsel"]')
+        assert pg.locator(".ixc:checked").count() == 4 and "Remove selected (4)" in pg.inner_text('[data-a="ixforgetsel"]'), (pg.locator(".ixc:checked").count(), pg.inner_text('[data-a="ixforgetsel"]'))
         pg.click('[data-a="ixforgetsel"]'); pg.wait_for_selector("#undo:not([hidden])"); pg.wait_for_timeout(600)
         assert "4 drives and cards removed" in pg.inner_text("#undo") and cards() == 0, pg.inner_text("#undo")
         shot("removed-four-undo")

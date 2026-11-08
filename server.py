@@ -666,7 +666,7 @@ def _dayclose(q, body, h):
     if not d: raise ValueError("no such day")
     open_cards = db.q("SELECT id,state FROM job WHERE day_id=? AND state NOT IN ('done','cancelled')", (did,))
     if open_cards and not body.get("force"):                  # the handover goes to post: not while a card is still copying or not safe (send force to close anyway)
-        raise NeedsForce("%d card(s) of this day are not finished and safe yet (%s). Finish or cancel them first, or close the day anyway." % (len(open_cards), ", ".join(sorted({c["state"] for c in open_cards}))))
+        raise NeedsForce("%d %s of this day %s not finished and safe yet (%s). Finish or cancel %s first, or close the day anyway." % (len(open_cards), "card" if len(open_cards) == 1 else "cards", "is" if len(open_cards) == 1 else "are", ", ".join(sorted({c["state"] for c in open_cards})), "it" if len(open_cards) == 1 else "them"))
     finishing = db.q("SELECT id,state,card_label,source_name FROM job WHERE day_id=? AND state='done' AND id IN (%s)" % (",".join(str(int(j)) for j in list(HUB.running)) or "0"), (did,))    # still in the hub: thumbnails, clip lists and reports not finished
     if finishing and not body.get("force"):                   # a card is safe but its clip list, thumbnails and reports are still being made: the hand-off would miss it
         raise NeedsForce("%d card(s) of this day are safe but their clip lists and reports are still being made. Wait a minute and close the day again, or close it anyway (the hand-off will say which cards are missing)." % len(finishing))

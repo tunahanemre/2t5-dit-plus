@@ -102,7 +102,7 @@
     const bar = document.createElement('div'); bar.className = 'al-undo'; bar.setAttribute('role', 'status');
     bar.innerHTML = `<span>${esc(text)}</span><button type="button" class="al-b" data-al="undo">${list.length > 1 ? 'Undo all' : 'Undo'}</button>`;
     bar.querySelector('button').addEventListener('click', () => restoreMany(list));
-    drawer.panel.querySelector('.al-bar').after(bar); undoBar = bar; undoTimer = setTimeout(clearSay, 9000);
+    drawer.panel.appendChild(bar); undoBar = bar;       /* overlaid on the bottom of the panel (position:absolute): the list never moves when it appears or goes */ undoTimer = setTimeout(clearSay, 9000);
   }
   function clearSay() { clearTimeout(undoTimer); if (undoBar) undoBar.remove(); undoBar = null; }
 
@@ -112,7 +112,7 @@
     return `<li class="al-row${unread ? ' unread' : ''}" data-id="${a.id}" data-lv="${group(a)}">
       <span class="al-sw" aria-hidden="true"></span>
       <div class="al-main">
-        <div class="al-top"><b class="al-src">${esc(src)}</b>${a.card_key ? `<span class="al-kind">${esc(kindTitle(a.kind))}</span>` : ''}${unread ? '<span class="al-new">New</span>' : ''}<time class="al-t" datetime="${esc(a.created || '')}" title="${esc(a.created || '')}">${esc(ago(a.created))}</time></div>
+        <div class="al-top"><b class="al-src">${esc(src)}</b>${a.card_key ? `<span class="al-kind">${esc(kindTitle(a.kind))}</span>` : ''}<span class="al-new">New</span><time class="al-t" datetime="${esc(a.created || '')}" title="${esc(a.created || '')}">${esc(ago(a.created))}</time></div>
         <p class="al-msg">${esc(a.text)}</p>
         <div class="al-act">${t ? `<button type="button" class="al-b" data-al="show" data-id="${a.id}" aria-label="Show ${esc(src)}">Show</button>` : ''}${isRo() ? '' : `<button type="button" class="al-b" data-al="dismiss" data-id="${a.id}" aria-label="Dismiss: ${esc(src)}">Dismiss</button>`}</div>
       </div></li>`;

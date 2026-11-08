@@ -63,7 +63,7 @@
   }
   async function viewCalc() {
     const d = remembered();
-    $('#main').innerHTML = `<div class="pgh"><h1 style="margin:0;font-size:var(--t4)">Calculator</h1><span class="muted small">Works offline: figures are bundled (<span id="c-lib"></span>).</span></div>
+    $('#main').innerHTML = `<div class="pgh"><h1 style="margin:0;font-size:var(--t4)">Calculator</h1><span class="muted small">Works offline: all figures are built in.<span id="c-lib" hidden></span></span></div>
       <div class="calc"><div class="in"><div id="c-cams"></div><button class="btn" id="c-add">Add camera</button>
         <h2 class="sec">The shoot</h2><div class="panel"><div class="g" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px">
         <label class="f">Hours per day<input id="c-hours" type="number" step="0.25" inputmode="decimal" value="${d.hours}"></label><label class="f">Shoot days<input id="c-days" type="number" inputmode="numeric" value="${d.days}"></label>
@@ -72,7 +72,7 @@
         <div class="out"><div class="panel" id="c-out" aria-live="polite"><span class="skel"></span></div></div>
         <div class="tbl"><div class="panel" id="c-tbl"></div></div></div>`;
     const c = await (await fetch('/api/calc/cameras')).json(); cams = c.cameras; lib = c.library; n = 0;
-    $('#c-lib').textContent = lib;
+    $('#c-lib').textContent = lib; $('#c-lib').parentElement.title = 'Figure sets: ' + lib;
     const add = () => { $('#c-cams').insertAdjacentHTML('beforeend', camHtml(n++)); wire($('#c-cams').lastElementChild); };
     add(); $('#c-add').onclick = add;
     ['hours', 'days', 'card', 'copies', 'mbs'].forEach((k) => ($('#c-' + k).oninput = calc));

@@ -31,7 +31,7 @@ Two collisions were settled by the maintainer's newest wording: L is the LUT (so
 * `POST /api/clip/fields` must accept `circled` (the player's Circle take button; today the server answers 400 "unknown clip field" and the UI says so calmly).
 
 ## False color
-Blackmagic's scheme (Pocket Cinema Camera manual, March 2025, "False Color": chart 95%WC / 80%WC / MG+1 / 18%MG / NBDL / BDL). Colours are sampled from the manual's chart; band edges are read off the chart and expressed in stops around 18% grey:
+Blackmagic's scheme (Pocket Cinema Camera manual, March 2025, "False Color": chart 95%WC / 80%WC / MG+1 / 18%MG / NBDL / BDL). Colors are sampled from the manual's chart; band edges are read off the chart and expressed in stops around 18% grey:
 purple (119,22,119) below -3 · blue (30,0,219) -3 to -2 · green (86,200,60) +-0.4 · pink (241,179,188) +0.5 to +1.25 · yellow (252,247,24) from clip-0.45 · red (226,12,2) from clip-0.15 · the rest greyscale.
 It always measures the ORIGINAL signal (never the LUT'd picture): the code value goes through the clip's camera log curve to scene exposure. Rec.709 clips are measured as IRE on the 709 signal; an unknown curve says "curve unknown, IRE on raw signal".
 

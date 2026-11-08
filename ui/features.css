@@ -194,3 +194,13 @@ label.f.fa{color:var(--ink)}label.f.fa small.ag{margin-left:4px;vertical-align:m
 .lg-msg{min-height:44px;margin-top:6px}.lg-list{list-style:none;margin:0;padding:0}.lg-list li{display:flex;align-items:center;justify-content:space-between;gap:var(--s3);min-height:44px;border-bottom:1px solid var(--line)}
 .lg-list .mono{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #pj-earlier{margin-top:var(--s3)}#pj-earlier-body{padding-top:var(--s2)}
+
+/* ---------- NO JUMPS in the Make a report dialog and the Disks page (review fixes UX-4, UX-6, UX-7, UX-10) ---------- */
+.mprev{height:140px;overflow:auto}                                          /* same height for every Look: the Sound log preview and the one-line hints share it, so Make / Close stay put */
+@media (max-width:760px){.mprev{height:204px}#m-why{flex:1 1 100%;min-height:1.5em}}   /* the message gets its own reserved line on a phone */
+[data-a="ixforgetsel"]{min-width:190px;font-variant-numeric:tabular-nums}                                      /* Remove selected (N): wide enough for (99), so the count never resizes the button */
+@media (max-width:760px),(pointer:coarse){
+  .ixl{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;margin:-14px 0 -14px -14px;cursor:pointer}
+  .sec2>summary{min-height:44px;display:flex;align-items:center}
+  .sgrip{width:44px;height:44px;margin:-9px 4px -9px -14px}
+}
