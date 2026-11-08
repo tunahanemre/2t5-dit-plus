@@ -2,7 +2,7 @@
 /* The built-in player (look A). A thumbnail click, the Play button on a clip row, or Space on a clip row opens a large in-app viewer over the page (a bottom sheet on a phone).
    One calm screen: picture, scrub bar, transport, sound toggle, a few view tools, and the clip's own Flag / Rating / Circle take / slate fields on the side.
    Talks to the server through four routes only:  GET /clips/<id>/play  ·  GET /clips/<id>/frame?f=&w=  ·  POST /clips/<id>/proxy  ·  GET /luts.   Uses $, $$, esc, api, toast, KIT, S, DITSlate, DITGL.
-   Keys: Space play/pause · J reverse · K pause · Shift+L forward (L is the LUT) · arrows 1 frame · Shift+arrows 1 s · I / O in and out · R loop · X clear marks · A sound source · L LUT · F false colour · Z zebra · P peaking · O overlay sets.
+   Keys: Space play/pause · J reverse · K pause · Shift+L forward (L is the LUT) · arrows 1 frame · Shift+arrows 1 s · I / O in and out · R loop · X clear marks · A sound source · L LUT · F false color · Z zebra · P peaking · O overlay sets.
    Sound is WebAudio: the camera sound comes from the picture element, a linked recorder file is decoded and started at a sample-exact position from offset_samples (the sound sample that lines up with the first frame),
    so switching Camera / Recorder / Both only moves gains and never jumps. */
 (() => {
@@ -20,9 +20,9 @@
     next: '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M8 5v14l9-7zM17 5h2v14h-2z"/></svg>',
     max: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
   };
-  /* aspect presets: label, ratio, palette colour of the frame line */
+  /* aspect presets: label, ratio, palette color of the frame line */
   const RATIOS = [['16:9', 16 / 9, 'p1'], ['9:16', 9 / 16, 'p0'], ['4:3', 4 / 3, 'p4'], ['1:1', 1, 'p3'], ['4:5', .8, 'p5'], ['2.39:1', 2.39, 'p2'], ['1.85:1', 1.85, 'p6'], ['2:1', 2, 'p7']];
-  const OPS = [['mask', 'Outside the frame'], ['lines', 'Frame lines and labels'], ['grid', 'Grid, centre and safe areas'], ['fc', 'False colour'], ['zebra', 'Zebra'], ['peak', 'Focus peaking']];
+  const OPS = [['mask', 'Outside the frame'], ['lines', 'Frame lines and labels'], ['grid', 'Grid, centre and safe areas'], ['fc', 'False color'], ['zebra', 'Zebra'], ['peak', 'Focus peaking']];
   const PEAK = { red: [1, .1, .1], green: [.1, 1, .25], white: [1, 1, 1] }, PSENS = [.30, .18, .10];
   const defCfg = () => ({ r: [], custom: '', active: '', off: {}, cross: false, thirds: false, safe: 'off', op: { mask: 60, lines: 100, grid: 100, fc: 100, zebra: 100, peak: 100 } });
   const ratioOf = (s) => { const f = RATIOS.find((x) => x[0] === s); if (f) return f[1]; const m = /^\s*([\d.]+)\s*[:x/]\s*([\d.]+)\s*$/.exec(s || ''); return m && +m[2] ? +m[1] / +m[2] : 0; };
@@ -77,7 +77,7 @@
             <div class="pl-snd" id="pl-snd"></div>
             <div class="pl-tools" role="group" aria-label="View tools">
               <button type="button" class="btn" data-pl="lut" aria-pressed="false" title="LUT on / No LUT (L)">No LUT</button>
-              <button type="button" class="btn" data-pl="false" aria-pressed="false" title="False colour (F)">False colour</button>
+              <button type="button" class="btn" data-pl="false" aria-pressed="false" title="False color (F)">False color</button>
               <button type="button" class="btn" data-pl="zebra" aria-pressed="false" title="Zebra (Z)">Zebra</button>
               <button type="button" class="btn" data-pl="peak" aria-pressed="false" title="Focus peaking (P)">Peaking</button>
               <button type="button" class="btn" data-pl="ov" aria-pressed="false" aria-haspopup="true" aria-expanded="false" title="Overlays: frame lines, masks, grids (O cycles saved sets)">Overlays</button>
@@ -87,7 +87,7 @@
           <section class="pl-sec"><h3>Sound</h3><div id="pl-tracks"></div></section>
           <section class="pl-sec"><h3>View</h3><div id="pl-view"></div></section>
           <section class="pl-sec"><h3>Clip</h3><div id="pl-clip"></div></section>
-          <p class="small muted pl-keys">Space play · J / K / Shift+L shuttle · arrows frame · Shift+arrows second · I / O marks · R loop · A sound · L LUT · F false colour · Z zebra · P peaking · O overlays</p>
+          <p class="small muted pl-keys">Space play · J / K / Shift+L shuttle · arrows frame · Shift+arrows second · I / O marks · R loop · A sound · L LUT · F false color · Z zebra · P peaking · O overlays</p>
         </aside>
       </div></section>`;
   }
@@ -143,7 +143,9 @@
     const p = P, c = p.c, i = p.info || {}, first = !p.applied; p.applied = true;
     p.fps = +i.fps || +c.fps || p.fps; if (i.width) { p.w = +i.width; p.h = +i.height || p.h; }
     p.n = Math.max(1, +i.duration_frames || Math.round((+c.duration || 0) * p.fps) || p.n);
-    p.tc0 = tcFrames(i.tc_start || c.tc, p.fps) || 0; p.curve = G.curveOf(i.camera_log);
+    p.tc0 = tcFrames(i.tc_start || c.tc, p.fps) || 0; p.curve = G.curveFor(i);
+    /* a clip that is on the other Mac or on an unplugged drive has no frames here: never ask /frame for it, show the synced poster */
+    p.noStill = !!(i.on_other_mac || (i.location && i.location !== 'here') || i.status === 'other_mac' || c.on_peer || c.peer);
     p.audio = (i.audio || []).slice(); p.chapters = i.chapters || [];
     const kindTxt = i.kind === 'native' ? 'Original file' : i.kind === 'proxy' ? 'Proxy' : '';
     $('#pl-chips', p.root).innerHTML = [c.camera, kindTxt, i.codec || c.codec, (i.width ? i.width + 'x' + i.height : c.res), p.fps + ' fps', i.camera_log].concat(c.standalone ? [i.tc_start && 'TC ' + i.tc_start, p.n && dur(p.n, p.fps)] : []).filter(Boolean).map((x) => `<span class="chip">${esc(x)}</span>`).join('');
@@ -191,7 +193,7 @@
     const showImg = p.mode === 'still' || p.showStill;
     p.img.hidden = !showImg; p.V.style.opacity = (showImg || gl) ? 0 : 1; if (gl) p.img.style.opacity = 0; else p.img.style.opacity = 1;
     if (gl && s) {
-      const o = { lut: lutActive(), split: p.split && lutActive(), mode: p.tool, curve: p.curve.i, z1: p.z1, skin2: p.z2, peak: p.peak, pcol: PEAK[p.pcol], pt: PSENS[p.psens], t: saver() ? 0 : performance.now() / 1000, fcA: p.cfg.op.fc / 100, zbA: p.cfg.op.zebra / 100, pkA: p.cfg.op.peak / 100 };
+      const o = { lut: lutActive(), split: p.split && lutActive(), mode: (p.tool === 'false' && p.curve.unknown) ? 'none' : p.tool, curve: p.curve.i, z1: p.z1, skin2: p.z2, peak: p.peak, pcol: PEAK[p.pcol], pt: PSENS[p.psens], t: saver() ? 0 : performance.now() / 1000, fcA: p.cfg.op.fc / 100, zbA: p.cfg.op.zebra / 100, pkA: p.cfg.op.peak / 100 };
       p.drawn = p.gl.draw(s, o);
     }
     legend(); badge();
@@ -201,6 +203,7 @@
     const p = P; if (!p) return; const my = ++p.tok; p.showStill = true;
     const im = p.img; im.onload = () => { if (P === p && my === p.tok) { if (!p.w || p.mode === 'still') { p.w = im.naturalWidth; p.h = im.naturalHeight; layout(); } paint(); } };
     im.onerror = () => { if (P === p && my === p.tok) { im.removeAttribute('src'); const c = p.c; if (c.thumb) im.src = `/api/thumb/${c.job_id}/${encodeURIComponent(c.rel)}`; p.stillMissing = true; ui(); } };
+    if (p.noStill) { p.stillMissing = true; const c = p.c; if (c.thumb) { const u = `/api/thumb/${c.job_id}/${encodeURIComponent(c.rel)}`; if (im.getAttribute('src') !== u) im.src = u; } else im.removeAttribute('src'); return; }
     p.stillMissing = false; im.src = `/api${base(p.c)}/frame?f=${f}&w=${frameW()}`;
   }
 
@@ -340,7 +343,7 @@
   function setSrc(k) { const p = P; if (k === 'recorder' || k === 'both') { if (!hasRec()) return; } p.srcSel = k; lsSet('dit-pl-aud', k); audioGains(); renderSound(); toast({ camera: 'Camera sound', recorder: 'Recorder sound', both: 'Camera and recorder together' }[k], 1200); }
   function cycleSrc() { const o = hasRec() ? ['camera', 'recorder', 'both'] : ['camera']; setSrc(o[(o.indexOf(effSrc()) + 1) % o.length]); }
 
-  /* ------------------------------------------------------------ view tools: LUT, false colour, zebra, peaking */
+  /* ------------------------------------------------------------ view tools: LUT, false color, zebra, peaking */
   async function lutSetup() {
     const p = P, cams = ls('dit-pl-lut', {}), sv = cams[p.camName];
     if (!LUTS) { try { const j = await api('/luts'); LUTS = (Array.isArray(j) ? j : j.luts || []).filter((x) => !(x && x.dim === 1)).map((x) => (typeof x === 'string' ? { name: x } : { ...x, src: x.src || x.url })); } catch (e) { LUTS = []; } }
@@ -360,15 +363,15 @@
   /* the zebra stripes move at ~10 frames a second, only while the tab is visible, nothing is playing (a playing picture repaints anyway) and Power saver / reduced motion are off */
   function animCheck() { const p = P; if (!p) return; clearTimeout(p.animR); if (p.tool === 'zebra' && !saver() && !p.playing && !document.hidden) { const f = () => { if (!P || P !== p || p.tool !== 'zebra' || saver() || document.hidden) return; if (!p.playing) paint(); p.animR = setTimeout(f, 100); }; p.animR = setTimeout(f, 100); } }
   function legend() {
-    const p = P, e = $('#pl-legend', p.root), on = p.tool === 'false'; e.hidden = !on; if (!on) { e.innerHTML = ''; return; }
+    const p = P, e = $('#pl-legend', p.root), on = p.tool === 'false' && !p.curve.unknown; e.hidden = !on; if (!on) { e.innerHTML = ''; return; }
     const clip = G.CLIP[p.curve.i], B = G.BANDS(clip), f = (x) => (x >= 0 ? '+' : '&minus;') + Math.abs(x).toFixed(1);
     const lab = { wc95: f(clip - .15), wc80: f(clip - .45), mg1: '+1', mg: '0', nbdl: f(-2.5), bdl: '&lt; &minus;3' }, by = Object.fromEntries(B.map((b) => [b.id, b]));
     const row = (id) => `<span class="pl-lgi" style="--c:rgb(${by[id].col.join(',')})" title="${esc(by[id].note)}"><i></i><b>${by[id].name}</b><small>${lab[id]} st</small></span>`, gap = (c) => `<span class="pl-lgi gap" style="--c:${c}"><i></i></span>`;
-    e.innerHTML = `<div class="pl-lg" role="img" aria-label="False colour legend, ${esc(p.curve.label)}">${row('wc95')}${row('wc80')}${gap('#cfcfcf')}${row('mg1')}${gap('#727272')}${row('mg')}${gap('#3a3a3a')}${row('nbdl')}${row('bdl')}</div><div class="pl-lgn">${esc(p.curve.label)}${p.curve.unknown ? ': IRE on raw signal' : p.curve.i === 0 ? ': IRE' : ': stops from 18% grey'}</div>`;
+    e.innerHTML = `<div class="pl-lg" role="img" aria-label="False color legend, ${esc(p.curve.label)}">${row('wc95')}${row('wc80')}${gap('#cfcfcf')}${row('mg1')}${gap('#727272')}${row('mg')}${gap('#3a3a3a')}${row('nbdl')}${row('bdl')}</div><div class="pl-lgn">${esc(p.curve.label)}${p.curve.unknown ? ': IRE on raw signal' : p.curve.i === 0 ? ': IRE' : ': stops from 18% grey'}</div>`;
   }
   function badge() {
     const p = P, e = $('#pl-badge', p.root), t = [];
-    if (p.tool === 'false') t.push(`False colour · ${p.curve.label} · ${p.curve.note}`);
+    if (p.tool === 'false') t.push(p.curve.unknown ? 'False color is off: this camera\'s log curve is not known yet' : `False color · ${p.curve.label} · ${p.curve.note}`);
     else if (p.tool === 'zebra') t.push(`Zebra ${Math.round(p.z1 * 100)}%${p.z2 ? ' + skin' : ''} · ${lutActive() ? 'on the LUT picture' : 'on the log signal as recorded'}`);
     if (p.peak) t.push(`Peaking · ${p.pcol} · ${['low', 'medium', 'high'][p.psens]}`);
     if (p.split && lutActive()) t.push('Left: No LUT · Right: LUT');
@@ -436,7 +439,7 @@
       <div class="small muted">${p.baked ? 'This picture already went through the camera maker\'s own Rec.709 conversion, so it needs no LUT. ' : ''}${p.gl ? (p.autoLut ? `Picked for ${esc(p.curve.label)}: ${esc(p.autoLut)}.` : 'No LUT was picked for this clip.') : 'The view tools need WebGL2, which this browser does not have. The plain picture still plays.'} The choice is remembered per camera.</div>
       <div class="pl-vg"><span class="small muted">Zebra</span><div class="seg" role="group" aria-label="Zebra level"><label><input type="radio" name="pl-zl" data-z1="0.95" ${p.z1 === .95 ? 'checked' : ''}><span>95%</span></label><label><input type="radio" name="pl-zl" data-z1="1" ${p.z1 === 1 ? 'checked' : ''}><span>100%</span></label></div>
         <label class="f pl-zn">Level<input type="number" min="50" max="100" step="1" value="${Math.round(p.z1 * 100)}" data-zn aria-label="Zebra level in percent"></label><label class="chk"><input type="checkbox" data-z2 ${p.z2 ? 'checked' : ''}> Skin zebra (52 to 56%)</label></div>
-      <div class="pl-vg"><span class="small muted">Peaking</span><div class="seg" role="group" aria-label="Peaking colour">${['red', 'green', 'white'].map((k) => `<label><input type="radio" name="pl-pc" data-pcol="${k}" ${p.pcol === k ? 'checked' : ''}><span>${k[0].toUpperCase() + k.slice(1)}</span></label>`).join('')}</div>
+      <div class="pl-vg"><span class="small muted">Peaking</span><div class="seg" role="group" aria-label="Peaking color">${['red', 'green', 'white'].map((k) => `<label><input type="radio" name="pl-pc" data-pcol="${k}" ${p.pcol === k ? 'checked' : ''}><span>${k[0].toUpperCase() + k.slice(1)}</span></label>`).join('')}</div>
         <div class="seg" role="group" aria-label="Peaking sensitivity">${['Low', 'Medium', 'High'].map((k, i) => `<label><input type="radio" name="pl-ps" data-psens="${i}" ${p.psens === i ? 'checked' : ''}><span>${k}</span></label>`).join('')}</div></div>
       ${['fc', 'zebra', 'peak'].map((k) => slider(k, OPS.find((o) => o[0] === k)[1], p.cfg.op[k])).join('')}
       <label class="chk"><input type="checkbox" data-stills ${p.wantStills ? 'checked' : ''}> Exact frame stills when paused <span class="small muted">(the server's frame, for RAW and for players that cannot step exactly)</span></label>`;
@@ -544,7 +547,7 @@
   document.addEventListener('visibilitychange', () => { if (!P) return; if (document.hidden) clearTimeout(P.animR); else { paint(); animCheck(); } });
   document.addEventListener('pointermove', (e) => {
     const p = P; if (!p) return; const bar = e.target.closest && e.target.closest('.pl-bar'); const hov = p.root.querySelector('.pl-hov'); if (!hov) return;
-    if (!bar) { hov.hidden = true; return; }
+    if (!bar || p.noStill) { hov.hidden = true; return; }      /* no frames to preview for a clip that is not on this Mac */
     const r = bar.getBoundingClientRect(), f = clamp(Math.round((e.clientX - r.left) / r.width * (p.n - 1)), 0, p.n - 1); hov.hidden = false; hov.style.left = clamp(e.clientX - r.left, 62, r.width - 62) + 'px'; $('b', hov).textContent = tcText(p.tc0 + f, p.fps);
     clearTimeout(p.hovT); p.hovT = setTimeout(() => { $('img', hov).src = `/api${base(p.c)}/frame?f=${f}&w=240`; }, 70);
   });

@@ -40,6 +40,7 @@ type Svc struct {
 	lastErr string
 	notify  func(event string) // tells the page (Wails event); nil in tests
 	debounce time.Duration
+	waitSound []string // sound files dropped while no clip was open: attached to the next clip that opens
 	grants  map[string]time.Time // paths the USER just chose in a native dialog: the page may hand exactly these to the service once
 }
 
@@ -245,8 +246,33 @@ func (s *Svc) Flush() error {
 	s.opened = append(s.opened, paths...)
 	s.mu.Unlock()
 	s.setErr("")
+	s.attachWaiting()
 	s.emit("standalone:playlist")
 	return nil
+}
+
+// attachWaiting gives the sound files that were dropped before any clip was open to the clip that is current now.
+func (s *Svc) attachWaiting() {
+	s.mu.Lock()
+	w := s.waitSound
+	s.waitSound = nil
+	s.mu.Unlock()
+	if len(w) == 0 {
+		return
+	}
+	id := s.currentID()
+	if id == "" {
+		s.mu.Lock()
+		s.waitSound = append(w, s.waitSound...)
+		s.mu.Unlock()
+		return
+	}
+	for _, p := range w {
+		if err := s.AttachSound(id, p); err != nil {
+			s.setErr(err.Error())
+			s.emit("standalone:error")
+		}
+	}
 }
 
 func (s *Svc) emit(ev string) {
@@ -301,6 +327,13 @@ func (s *Svc) Dropped(paths []string) {
 					s.emit("standalone:error")
 				}
 			}
+		} else {
+			// Nothing is open yet: keep the sound for the next clip instead of dropping it silently.
+			s.mu.Lock()
+			s.waitSound = append(s.waitSound, sound...)
+			s.mu.Unlock()
+			s.setErr("Open a clip first: the dropped sound is kept and goes to the next clip you open")
+			s.emit("standalone:error")
 		}
 	}
 }
@@ -349,6 +382,11 @@ func (s *Svc) Handler() http.Handler {
 			r.URL.Path = "/standalone.html"
 		}
 		if strings.HasPrefix(r.URL.Path, "/api/standalone/") {
+			if r.URL.Path == "/api/standalone/peek" {
+				// The Player page never asks for a frame of an arbitrary path (it plays clips the service already holds), so the shell refuses it rather than let page script read any file.
+				http.Error(w, `{"error":"the Player page cannot ask for a frame of a path"}`, http.StatusForbidden)
+				return
+			}
 			if r.Method == http.MethodPost && (r.URL.Path == "/api/standalone/open" || strings.HasSuffix(r.URL.Path, "/sound")) {
 				// A path may come from the page ONLY if the user just chose it in a native dialog (Shell.PickFiles / PickOpenFolder / PickSounds): the shell granted exactly those.
 				b, _ := io.ReadAll(io.LimitReader(r.Body, 256<<10))

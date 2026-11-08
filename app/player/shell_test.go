@@ -23,6 +23,7 @@ type fakeService struct {
 	seen   []string // "METHOD path token"
 	sounds []string
 	unknown bool
+	noCurrent bool // the playlist is empty: no current clip
 	srv    *httptest.Server
 }
 
@@ -51,6 +52,10 @@ func newFake(t *testing.T, token string) *fakeService {
 			f.opens = append(f.opens, b.Paths)
 			io.WriteString(w, `{"ok":true,"current":"c1"}`)
 		case r.URL.Path == "/api/standalone/playlist":
+			if f.noCurrent {
+				io.WriteString(w, `{"items":[],"current":""}`)
+				return
+			}
 			io.WriteString(w, `{"items":[],"current":"c1"}`)
 		case strings.HasSuffix(r.URL.Path, "/sound"):
 			var b map[string]any
@@ -256,5 +261,36 @@ func TestThePlayerNeverStartsTheMainApp(t *testing.T) {
 				t.Errorf("%s mentions %q", f, bad)
 			}
 		}
+	}
+}
+
+func TestASoundDroppedWithNothingOpenWaitsForTheNextClip(t *testing.T) {
+	f := newFake(t, "t")
+	f.noCurrent = true
+	s, _ := newShell(t, f, "t")
+	s.Dropped([]string{"/a/rec.wav"})
+	f.mu.Lock()
+	if len(f.sounds) != 0 || len(s.waitSound) != 1 {
+		t.Fatalf("the sound must wait: sounds=%v wait=%v", f.sounds, s.waitSound)
+	}
+	f.noCurrent = false
+	f.mu.Unlock()
+	if s.getErr() == "" {
+		t.Fatal("the user is told the sound is waiting")
+	}
+	s.Queue("/a/clip.mov")
+	time.Sleep(400 * time.Millisecond)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.sounds) != 1 || f.sounds[0] != "/api/standalone/c1/sound" {
+		t.Fatalf("the waiting sound goes to the clip that opened: %v", f.sounds)
+	}
+}
+
+func TestThePageCannotAskForAFrameOfAPath(t *testing.T) {
+	f := newFake(t, "t")
+	s, _ := newShell(t, f, "t")
+	if w := get(s.Handler(), "GET", "/api/standalone/peek?path=/etc/passwd&w=320", "", nil); w.Code != 403 {
+		t.Fatalf("peek: %d", w.Code)
 	}
 }
