@@ -32,8 +32,8 @@
     const sel = T.sel.has(x.id), snd = T.snd[x.id] || 0, nd = x.status === 'needs_decoder', bad = x.status === 'unsupported' || x.status === 'missing';
     return `<div class="sl-row${x.id === T.cur ? ' cur' : ''}" role="option" id="slr-${esc(x.id)}" tabindex="-1" data-id="${esc(x.id)}" aria-selected="${sel}" draggable="${T.sort === 'added'}">
       <input type="checkbox" class="sl-ck" data-ck aria-label="Select ${esc(x.name)}" ${sel ? 'checked' : ''}>
-      <img class="sl-th" alt="" loading="lazy" src="${esc(x.thumb)}" onerror="this.style.visibility='hidden'">
-      <div class="sl-m"><b title="${esc(x.path || x.name)}">${esc(x.name)}</b><span>${esc(dur(x.duration))} &middot; <span class="chip">${esc([x.fps && x.fps + ' fps', x.codec].filter(Boolean).join(' '))}</span></span><span>TC in ${esc(x.tc || '--:--:--:--')}${nd ? ' &middot; needs a decoder' : bad ? ' &middot; ' + esc(x.status) : ''}</span></div>
+      ${x.status === "ok" ? `<img class="sl-th" alt="" loading="lazy" src="${esc(x.thumb)}">` : `<span class="sl-th none" role="img" aria-label="No preview"></span>`}
+      <div class="sl-m"><b title="${esc(x.path || x.name)}">${esc(x.name)}</b><span>${esc(dur(x.duration))}${[x.fps && x.fps + " fps", x.codec].filter(Boolean).length ? " &middot; " + `<span class="chip">${esc([x.fps && x.fps + " fps", x.codec].filter(Boolean).join(" "))}</span>` : ""}</span><span>TC in ${esc(x.tc || '--:--:--:--')}${nd ? ' &middot; needs a decoder' : bad ? ' &middot; ' + esc(x.status) : ''}</span></div>
       <span class="sl-snd${snd ? '' : ' none'}" title="${snd ? 'Sound linked to this clip (' + snd + ')' : 'No recorder sound found'}" role="img" aria-label="${snd ? 'Linked sound' : 'No linked sound'}">${ICON_SND}</span>
       <button type="button" class="sl-x" data-rm aria-label="Remove ${esc(x.name)} from the list" title="Remove from the list">&times;</button></div>`;
   }
@@ -52,7 +52,7 @@
   function markFocus() { const v = view(), id = (v[Math.min(T.focus, v.length - 1)] || {}).id; $$('.sl-row').forEach((r) => r.classList.toggle('focus', r.dataset.id === id)); const lb = $('#sl-lb'); if (lb && id) lb.setAttribute('aria-activedescendant', 'slr-' + id); const r = id && $(`.sl-row[data-id="${CSS.escape(id)}"]`); if (r) r.scrollIntoView({ block: 'nearest' }); }
   function setOpen(on, remember = true) {
     T.open = on; if (remember) lsSet('dit-solo-pl', on); const d = $('#sl-drawer'); d.classList.toggle('on', on); $('#sl-pl').setAttribute('aria-pressed', String(on));
-    const wide = innerWidth > 760; document.documentElement.style.setProperty('--pw', on && wide ? '320px' : '0px');
+    const wide = innerWidth > 760; document.documentElement.style.setProperty('--pw', on && wide ? '340px' : '0px');
     if (on) paintList();
   }
   /* the sound indicator of each row: ask the service which sound it found beside the clip (once per clip, a few at a time) */
@@ -64,6 +64,7 @@
     if (T.items.some((x) => T.snd[x.id] == null)) setTimeout(lazySound, 200);
   }
 
+  document.addEventListener('error', (e) => { const i = e.target; if (i && i.tagName === 'IMG' && i.classList.contains('sl-th')) { const s = document.createElement('span'); s.className = 'sl-th none'; s.setAttribute('role', 'img'); s.setAttribute('aria-label', 'No preview'); i.replaceWith(s); } }, true);   /* a thumbnail that cannot be made (no decoder yet): the mark instead (no inline handler: CSP) */
   /* ------------------------------------------------------------ playing */
   function play(id, quiet) {
     const it = byId(id); if (!it) return; T.cur = id; T.srvCur = id; SOLO.cur = id; const v = view(); T.focus = Math.max(0, v.findIndex((x) => x.id === id));

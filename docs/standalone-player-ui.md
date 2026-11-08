@@ -1,35 +1,31 @@
-# 2T5 DIT+ Player window: the UI and the routes it is built against
+# 2T5 DIT+ Player window: the page side
 
-Branch `feature/finder-open-ui`. Page: `ui/standalone.html` (+ `solo.js`, `solo-shim.js`, `solo.css`; it reuses `player.js`, `player-gl.js`, `proxies.js`, `kit.js`, `theme.js`, `brand.css` unchanged except the small marked `SOLO` hooks).
-The backend's own contract is `docs/standalone-player.md` on `feature/finder-open`; **this page was written before that file existed, so every route below is an ASSUMPTION and a one-place adapter** (`base()` / the `api('/standalone/...')` calls in `ui/solo.js`). Reconcile when the backend contract lands.
+Branch `feature/finder-open-ui`. The routes, token and security are the backend's: **`docs/standalone-player.md` of `feature/finder-open`** (built against commit 0e27124). This page only describes how `ui/standalone.html` uses them.
 
-The window is the player. It never opens the main DIT+ window, has no project, card or offload screen, no link into DIT+, and no "Add to a project".
+Files: `ui/standalone.html` (the one page), `ui/solo.js` (window logic), `ui/solo-shim.js` (the helpers the main page gives the shared modules, plus the route mapping below), `ui/solo.css`, and the unchanged shared modules `player.js`, `player-gl.js`, `proxies.js`, `kit.js`, `theme.js`, `brand.css`. Small marked `SOLO` hooks in `player.js` (own route base per clip, Esc does not close the window, info chips TC + duration, `addAudio`, `solo()`, a waveform under each recorder track) and `proxies.js` (a `hook` for Range and Output, the export body, title, drawer class). The window never opens the main DIT+ window, has no project / card / offload screen, no link into DIT+, no "Add to a project".
 
-## Page
-`/standalone.html?id=<clip id>` (the clip to show first; the rest comes from the session).
-
-## Routes used (all JSON under `/api`, loopback only)
-| route | answer |
+## What the page calls
+| Page action | Route |
 |---|---|
-| `GET /standalone/session` | `{items:[item], current}`: every clip the window has been asked to open (polled every 3 s while visible, so a second Finder open lands in the same window) |
-| `POST /standalone/open {paths}` | `{items:[item], skipped}`: a file or a folder (a folder adds every playable clip in it). The native shell calls it with Finder / drop paths (Wails `OnFileDrop`) |
-| `POST /standalone/forget {ids}` | remove from the session |
-| `GET /standalone/<id>/play` | the same document as `GET /clips/<id>/play` (docs/player-api.md) plus `name`, and `needs` (the first-run gate object) when `status == "needs_decoder"`; `audio[]` already contains the sound the backend found beside the clip (same name, matching TC, GoPro WAVs) unless setting `player_find_sound` is false |
-| `GET /standalone/<id>/frame?f=&w=`, `POST /standalone/<id>/proxy` | as the clip routes |
-| `POST /standalone/export` | body of the dailies maker (`preset`, `clip_ids`, `dest`) plus `range {mode: whole | marks, in_frame, out_frame}`, `out_dir`, `name` (empty = the source name): `{ok, job:{id}}`; progress through the normal `GET /api/queue`, Stop / Pause / Cancel through `/api/queue/<id>/...` |
-| `POST /standalone/reveal {job_id, path}` | Show in Finder |
-| `GET /standalone/folders?path=` | `{path, parent, dirs:[name], home}` for the in-page folder picker (no native dialog); `POST /standalone/mkdir {path, name}` |
-| `GET /api/luts`, `GET /api/state` (`settings`), `POST /api/settings`, `GET /api/setup/deps`, `POST /api/setup/deps/<id>/install` | existing |
+| the list (polled every 3 s while visible, and on the shell's `standalone:playlist` event) | `GET /playlist`; reorder / current `POST /playlist {order, current}`; remove `POST /playlist/remove`; "Open the last session again" `POST /playlist/restore` |
+| Add files (shell dialog), a folder | `Shell.PickFiles()` then `POST /open {paths, play:true}` |
+| a clip | `GET /{id}/play`, `/{id}/frame?f=&w=`, `/{id}/thumb?w=`, `POST /{id}/proxy`, `GET /{id}/luts` |
+| sound beside the clip | `GET /{id}/sound` (attached + candidates), `POST /{id}/sound {aid | path}`, `/sound/offset`, `/sound/detach`; the shell's `standalone:sound` event |
+| Export (single) / batch | `POST /{id}/export` / `POST /export {ids}`: `{preset: <inline preset of the dailies maker>, out_dir, name?, in_frame?, out_frame?, audio}` |
+| progress, Stop, Show in Finder | `GET /exports` (mapped to a queue job so `proxies.js` draws it), `POST /exports/{job}/stop|retry|remove|reveal` |
+| presets | `GET /presets` (builtin + custom, `last_used`, `default`), `POST /presets`, `POST /presets/last` |
+| settings | `GET|POST /settings` with the contract's keys only: `export_dir, default_preset, lut_library_dir, default_lut, zebra{hi_pct,lo_pct}, false_color{scale,clip_pct}, overlays, sibling_sound, power_saver{on,auto,floor_pct}, theme`; Finder default `GET|POST /finder-open {enabled}` |
+| decoders | `GET /decoders` (gates) and the item's / play document's `needs`; Install = `POST /api/setup/deps/{dep}/install` |
 
-`item` = `{id, name, path, dir, duration (s), fps, codec, tc, camera, res, mtime, sound_count}`.
+`solo-shim.js api()` maps the calls the shared modules make for the main app onto these routes: `/luts` -> `/standalone/{cur}/luts`, `/proxy-presets` -> `/standalone/presets`, `GET /queue` -> `/standalone/exports` (as queue jobs), `/queue/{id}/stop|pause|resume|retry|cancel` -> `/standalone/exports/{id}/stop|stop|retry|retry|remove`, `/power` -> `/standalone/settings` `power_saver`.
 
-## Settings keys (shared with DIT+ where the key already exists)
-`power_saver`, `power_saver_auto` (existing). New, plain keys the server must accept in `config.DEFAULTS` or they are silently ignored: `player_export_dir` (default `~/Movies/2T5 DIT+`), `player_export_preset`, `player_find_sound` (true), `player_default_for_raw` (false; the backend/Go side registers or releases the file types), `lut_library_dir`, `player_default_lut`.
-Browser-side, same keys as the in-app player (so both stay in sync on this Mac): `dit-pl-view` (zebra level, skin zebra, peaking), `dit-pl-ov` (overlay sets), `dit-pl-aud`, `dit-px-last` (last export preset), theme `dit-theme`.
+## The shell (Go) side the page expects
+`window.go.main.Shell`: `PickFolder(defaultDir)`, `PickFiles()`, `PickSounds()`, `PickLutFolder()`, `Reveal(path)`. Without it (a plain browser) the page falls back to a small in-page folder list (`GET /standalone/folders?path=`, **not in the backend contract**: only for browser testing) and decodes a dropped WAV itself. With the shell, drops are the shell's: it opens or attaches the paths and emits `standalone:playlist` / `standalone:sound`.
 
-## What cannot work without a project
-Flag / rating / Circle take / scene / shot / take / episode fields (hidden), the slate fields, Match pairing of recorder files (replaced by "sound found beside the clip" and a dropped WAV, lined up by its BWF timecode, else started with the picture), "Add to a project".
+## What cannot work without a project (hidden)
+Flag / rating / Circle take / scene / shot / take / episode fields, Match pairing, "Add to a project". The recorder sound is the service's finding (sibling WAV, timecode candidates, a file from the dialog or a drop).
 
 ## Keys
-All of the in-app player (Space, J, K, Shift+L, arrows, Shift+arrows, I / [ , O cycles overlays, ] or Shift+O, R, X, A, L, F, Z, P), plus Cmd+E export, Cmd+P playlist, Cmd+, settings, Cmd+Up / Cmd+Down (or Cmd+[ / Cmd+]) previous / next clip. In the playlist: Up / Down, Enter, Space (select), Delete, Alt+Up / Alt+Down (reorder), Cmd+A.
-Tests: `tests/ui_solo.py` (real server for the files, the routes above mocked).
+All of the in-app player (Space, J, K, Shift+L, arrows, Shift+arrows, I / [ , O cycles overlays, ] or Shift+O, R, X, A, L, F, Z, P) plus Cmd+E export, Cmd+P playlist, Cmd+, settings, Cmd+Up / Cmd+Down (or Cmd+[ / Cmd+]) previous / next clip. In the playlist: Up / Down, Enter, Space (select), Delete, Alt+Up / Down (reorder), Cmd+A.
+
+Tests: `tests/ui_solo.py` (84 checks, the contract's routes mocked); a smoke test against the real backend lives in the sandbox (`00-SANDBOX/dit-server/finder-open-ui/tools/ui_solo_real.py`, needs the merged tree).

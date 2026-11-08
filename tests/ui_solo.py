@@ -158,6 +158,13 @@ def audit(pg, tag):
 def last(kind): return [c for c in ST["calls"] if c[0] == kind][-1]
 
 
+def reset():
+    """the mock service back to its first state (a scenario must not leak into the next one or into a screenshot)"""
+    ST["items"] = [dict(x) for x in ITEMS]; ST["current"] = ARRI; ST["queue"] = []; ST["attached"] = {}; ST["gates"]["r3d"] = GATE; ST["last_used"] = "dailies"
+    ST["settings"].update(export_dir="~/Movies/2T5 DIT+", default_preset="dailies", sibling_sound=True, open_raw_by_default=False, theme="dark", zebra={"hi_pct": 95, "lo_pct": 5}, lut_library_dir="")
+    ST["settings"]["power_saver"] = {"on": False, "auto": True, "floor_pct": 30}; ST["finder"]["enabled"] = False
+
+
 try:
     srv.wait()
     with sync_playwright() as p:
@@ -225,14 +232,14 @@ try:
         pg.check("#st-ps"); pg.wait_for_timeout(400); ok("settings_power_saver", ST["settings"]["power_saver"]["on"] is True, str(ST["settings"]["power_saver"]))
         pg.check("[data-st-theme=light]", force=True); pg.wait_for_timeout(300); ok("settings_theme", pg.evaluate("document.documentElement.dataset.theme") == "light" and ST["settings"]["theme"] == "light")
         pg.keyboard.press("Escape"); ctx.close()
-        ST["settings"].update(sibling_sound=True, open_raw_by_default=False, theme="dark", default_preset="dailies"); ST["settings"]["power_saver"]["on"] = False; ST["finder"]["enabled"] = False
+        reset()
 
         # ---- D. playlist drawer
         ctx, pg = page(b, 1440, 900, "dark", pl=True, shell=True)
         ok("pl_open_remembered", pg.evaluate("document.querySelector('#sl-drawer').classList.contains('on')") and pg.locator(".sl-row").count() == 4)
         r = pg.locator(".sl-row").first.inner_text(); ok("pl_row_fields", all(k in r for k in ("0:04", "TC in ")) and pg.locator(".sl-row .sl-th").count() == 4 and pg.locator(".sl-row .sl-snd").count() == 4)
         pg.wait_for_timeout(800); ok("pl_sound_indicator", pg.evaluate("document.querySelectorAll('.sl-row .sl-snd:not(.none)').length") == 2, pg.evaluate("document.querySelectorAll('.sl-row .sl-snd:not(.none)').length"))
-        ok("pl_player_beside", pg.evaluate("document.querySelector('.plyr.solo').getBoundingClientRect().left") >= 318)
+        ok("pl_player_beside", pg.evaluate("document.querySelector('.plyr.solo').getBoundingClientRect().left") >= 338)
         ok("pl_decoder_row_flagged", "needs a decoder" in pg.locator(".sl-row").first.inner_text())
         audit(pg, "pl_dark")
         pg.fill("#sl-q", "RED"); pg.wait_for_timeout(200); ok("pl_search", pg.locator(".sl-row").count() == 1); pg.fill("#sl-q", ""); pg.wait_for_timeout(200)
@@ -263,7 +270,7 @@ try:
         ok("decoder_state_title", pg.title().endswith(".R3D"))
         audit(pg, "red_dark")
         pg.click("#pl-state [data-solo-install=redline]"); pg.wait_for_timeout(5500); ok("decoder_install_then_plays", any(c[0] == "install" for c in ST["calls"]) and pg.locator("#pl-state[data-state=needs_decoder]").count() == 0)
-        ctx.close(); ST["gates"]["r3d"] = GATE; ST["items"][0].update(status="needs_decoder", needs=GATE)
+        ctx.close(); reset()
         # ---- F. 390 px
         ctx, pg = page(b, 390, 844, "light", pl=False)
         ov = pg.evaluate("document.documentElement.scrollWidth-document.documentElement.clientWidth"); ok("phone_no_hscroll", ov <= 0, ov)
@@ -278,7 +285,7 @@ try:
         if shots:
             for theme in ("dark", "light"):
                 for name, cid, pl in (("arri", ARRI, True), ("braw", BRAW, False), ("red-missing-decoder", RED, False)):
-                    ctx, pg = page(b, 1440, 900, theme, url="/standalone.html?id=" + cid, pl=pl)
+                    reset(); ctx, pg = page(b, 1440, 900, theme, url="/standalone.html?id=" + cid, pl=pl)
                     if name == "arri": pg.keyboard.press("f"); pg.wait_for_timeout(500)
                     if name == "braw": pg.keyboard.press("z"); pg.keyboard.press("o"); pg.wait_for_timeout(500)
                     pg.screenshot(path=os.path.join(shots, "%s-%s-1440.png" % (name, theme))); audit(pg, name + "_" + theme)
@@ -290,8 +297,8 @@ try:
                         pg.keyboard.press("Meta+,"); pg.wait_for_selector(".px-settings", timeout=8000); pg.wait_for_timeout(600); pg.screenshot(path=os.path.join(shots, "settings-%s-1440.png" % theme)); audit(pg, "settings_" + theme)
                         pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
                     ctx.close()
-                ctx, pg = page(b, 1440, 900, theme, pl=True); pg.screenshot(path=os.path.join(shots, "playlist-open-%s-1440.png" % theme)); ctx.close()
-                ctx, pg = page(b, 1440, 900, theme, pl=False); pg.screenshot(path=os.path.join(shots, "playlist-closed-%s-1440.png" % theme)); ctx.close()
+                reset(); ctx, pg = page(b, 1440, 900, theme, pl=True); pg.screenshot(path=os.path.join(shots, "playlist-open-%s-1440.png" % theme)); ctx.close()
+                reset(); ctx, pg = page(b, 1440, 900, theme, pl=False); pg.screenshot(path=os.path.join(shots, "playlist-closed-%s-1440.png" % theme)); ctx.close()
         b.close()
     ok("no_console_errors", not errs, str(errs[:3])); ok("no_native_dialog", not dialogs, str(dialogs))
 finally:
