@@ -42,7 +42,7 @@ PROFILES = [
      "joins": [], "sidecars": {}, "camera_wav": False, "thumb": "video", "preview": "video", "fields": r"^(?P<reel>[A-Z]\d{3})_(?P<date>\d{8})_C(?P<clip>\d{3})", "model_from": "tags", "evidence": {"detect": "unverified"}, "note": "No chaptering; audio is inside the BRAW (needs the Blackmagic SDK to read)."},
     {"id": "arri", "name": "ARRI", "folders": ["ARRI"], "files": [], "tags": [r"arri"], "naming": r"^[A-Z]\d{3}C\d{3}_\d{6}_R[0-9A-Z]{3,4}",
      "joins": [], "sidecars": {}, "camera_wav": False, "thumb": "video", "preview": "video", "fields": r"^(?P<camera>[A-Z])(?P<reel>\d{3})C(?P<clip>\d{3})_(?P<date>\d{6})", "model_from": "tags", "evidence": {"detect": "unverified"}, "note": "Camera letter, reel and clip number are in the name."},
-    {"id": "iphone", "name": "iPhone", "folders": [], "files": [r"(^|/)DCIM/\d{3}APPLE/"], "tags": [r"apple|iphone"], "naming": r"^IMG_\d{4}\.(MOV|MP4)$",
+    {"id": "iphone", "name": "iPhone", "needs_marker": True, "folders": [], "files": [r"(^|/)DCIM/\d{3}APPLE/"], "tags": [r"apple|iphone"], "naming": r"^IMG_\d{4}\.(MOV|MP4)$",
      "joins": [], "sidecars": {".aae": "edit sidecar", ".heic": "photo"}, "camera_wav": False, "thumb": "video", "preview": "video", "fields": r"^IMG_(?P<clip>\d{4})", "model_from": "tags", "evidence": {"detect": "file metadata"},
      "note": "No chaptering. Apple Log / ProRes details are read from the file (transfer, profile, bit depth)."},
 ]
@@ -76,6 +76,8 @@ def detect(files, texts=None):
                 s += 2; ev.append("file metadata mentions %s" % rx.strip("\\b"))
         nm = re.compile(p["naming"], re.I)
         n = sum(1 for x in names if nm.search(x))
+        if n and p.get("needs_marker") and not s:        # IMG_0001.MOV is also how many other cameras name files: a name alone never makes a profile that needs a marker
+            n = 0
         if n:
             s += 1; ev.append("%d file name(s) follow the %s convention" % (n, p["name"]))
         if s > best_s:

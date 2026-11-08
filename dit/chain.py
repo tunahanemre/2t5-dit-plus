@@ -651,7 +651,13 @@ class Hub:
                 m = re.match(r"^[A-Z](\d+)$", r["roll"] or "")
                 if m:
                     top = max(top, int(m.group(1)))
-        n = top + 1 if camera_id else ((card or {}).get("next_roll") or 1)
+        else:                                   # no camera known: the counter is per PROJECT for this letter, so two cards of an unassigned camera are never both R001
+            for r in db.q("SELECT roll FROM job WHERE project_id=? AND roll IS NOT NULL", (project_id,)):
+                m = re.match(r"^%s(\d+)$" % re.escape(prefix), r["roll"] or "")
+                if m:
+                    top = max(top, int(m.group(1)))
+            top = max(top, int((card or {}).get("next_roll") or 1) - 1)
+        n = top + 1
         if card:
             db.run("UPDATE card SET next_roll=? WHERE id=?", (n + 1, card["id"]))
         return "%s%03d" % (prefix, n)

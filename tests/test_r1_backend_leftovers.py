@@ -56,4 +56,35 @@ def test_merge_probe_keeps_keys_the_probe_did_not_make():
     assert out == {"user": {"a": 1}, "proxy": {"s": 1}, "technical": {"fps": 25}, "name": "n"}
 
 
+# ---- item 8: reel names stay unique when the camera is not known ---------------------------------------------------------------------------
+def _job_with_roll(pid, roll, camera_id=None):
+    day = db.one("SELECT id FROM shoot_day WHERE project_id=?", (pid,))
+    day_id = day["id"] if day else db.run("INSERT INTO shoot_day(project_id,n,date) VALUES(?,?,?)", (pid, 1, "2026-11-08"))
+    return db.run("INSERT INTO job(project_id,day_id,state,created,roll,algo,camera_id) VALUES(?,?,?,?,?,?,?)", (pid, day_id, "done", db.now(), roll, "xxh64", camera_id))
+
+
+def test_two_cards_of_an_unassigned_camera_never_share_a_reel_name(w):
+    pid = new_project(w)
+    a = w.hub.next_roll(pid, None, None, None)
+    assert a == "R001"
+    _job_with_roll(pid, a)
+    b = w.hub.next_roll(pid, None, None, None)
+    assert b == "R002"
+    _job_with_roll(pid, b)
+    assert w.hub.next_roll(pid, None, None, None) == "R003"
+    other = db.run("INSERT INTO project(name,client,created) VALUES(?,?,?)", ("2026-11-OTHER", "T", db.now()))
+    assert w.hub.next_roll(other, None, None, None) == "R001"                    # per project
+
+
+# ---- item 9: an iPhone needs an Apple marker, not just an IMG_ name ------------------------------------------------------------------------
+def test_img_name_alone_is_not_an_iphone():
+    from dit import camprofile
+    def f(rel, **tech):
+        return {"rel": rel, "size": 1000, "tech": tech}
+    assert camprofile.detect([f("DCIM/101ABCDE/IMG_0001.MOV")])["id"] != "iphone"
+    assert camprofile.detect([f("DCIM/101ABCDE/IMG_0001.MOV", make="Canon")])["id"] != "iphone"
+    assert camprofile.detect([f("DCIM/101ABCDE/IMG_0001.MOV", make="Apple", model="iPhone 15 Pro")])["id"] == "iphone"      # metadata make / model
+    assert camprofile.detect([f("DCIM/100APPLE/IMG_0001.MOV")])["id"] == "iphone"                                           # the Apple folder pattern
+
+
 # ---- END ----
