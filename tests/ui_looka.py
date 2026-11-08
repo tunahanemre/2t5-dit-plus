@@ -47,7 +47,7 @@ try:
     with sync_playwright() as p:
         b = p.chromium.launch(headless=True)
         errs, dialogs = [], []
-        ctx = b.new_context(viewport={"width": 1440, "height": 1000}); pg = ctx.new_page()
+        ctx = b.new_context(viewport={"width": 1440, "height": 1000}); ctx.add_init_script("try{sessionStorage.setItem('dit-ready-seen','1')}catch(e){}"); pg = ctx.new_page()   # a fresh Mac opens "Get this Mac ready" by itself: this check is about the other screens
         pg.on("console", lambda m: m.type == "error" and errs.append(m.text)); pg.on("pageerror", lambda e: errs.append(str(getattr(e, "stack", e))[:300])); pg.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
         pg.goto("http://127.0.0.1:%d/" % PORT); pg.wait_for_selector(".tab")
 
