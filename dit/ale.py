@@ -157,7 +157,7 @@ def _cell(col, d, o):
     if col == "UUID": return "%d:%s" % (j["id"], c["rel"])
     if col == "Bin Name": return j.get("card_label") or j["source_name"]
     if col == "Checksum": return c["hash"] or ""
-    if col == "Import Plugin": return "2T5 DIT"
+    if col == "Import Plugin": return "2T5 DIT+"
     if col in ("Sound TC", "Sound File", "Sync Method", "Sync Offset", "Sync Confidence", "Sync Lane", "Sync Drift"): return _sync_cell(col, d)
     if col in ("Recorder", "Sound Tracks", "Sample Rate", "Bit Depth", "Peak dBFS", "LUFS", "Circled Sound", "Sound Flags", "Sound QC"):
         k = {"Sound Tracks": "Tracks", "Bit Depth": "Sample rate", "Sample Rate": "Sample rate", "Circled Sound": "Circled", "Sound Flags": "Flags", "Sound QC": "QC"}.get(col, col)

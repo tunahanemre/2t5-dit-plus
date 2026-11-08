@@ -1,2 +1,2 @@
-"""2T5 DIT server: on-set data offload, verification, reports."""
+"""2T5 DIT+ server: on-set data offload, verification, reports."""
 VERSION = "0.2.0"

@@ -103,7 +103,11 @@ def _slate_brief(m):
     s = m.get("slate_read")
     if not s:
         return None
-    return {"thumb": bool(s.get("thumb")), "region": s.get("region"), "t": s.get("t"), "upside_down": bool(s.get("upside_down")), "conf": s.get("conf"), "filled": s.get("filled") or [],
+    sg, ag = m.get("slate_suggest"), m.get("slate_agent")
+    return {"suggestion": {"agent": sg.get("agent"), "fields": sg.get("fields"), "note": sg.get("note"), "ts": sg.get("ts")} if sg and sg.get("status") == "open" else None,
+            "agent": {"agent": ag.get("agent"), "result": ag.get("result"), "note": ag.get("note"), "ts": ag.get("ts")} if ag else None,
+            "provenance": {f: ("typed" if not e.get("src") else "undone" if e.get("src") == "agent-undone" else e["src"]) for f, e in (m.get("user") or {}).items() if f in ("scene", "shot", "take", "roll", "camera")},
+            "thumb": bool(s.get("thumb")), "region": s.get("region"), "t": s.get("t"), "upside_down": bool(s.get("upside_down")), "conf": s.get("conf"), "filled": s.get("filled") or [],
             "unread": bool(s.get("unread")),
             "fields": {k: v.get("v") for k, v in (s.get("fields") or {}).items()}, "text": s.get("text")}
 
@@ -194,7 +198,7 @@ def library(q=None, limit=300):
                         "day": m.get("shooting_day"), "codec": t.get("codec"), "res": ("%sx%s" % (t.get("width"), t.get("height"))) if t.get("width") else None, "fps": t.get("fps"), "fps_flag": t.get("fps_flag"),
                         "duration": sum(float(d) for d in durs) if len(durs) > 1 else t.get("duration"), "tc": t.get("timecode"), "checksum": (m.get("checksum") or {}).get("value"),
                         "size": sum(metas[(jid, x)].get("size") or 0 for x in allr), "thumb": bool(r["thumb"]), "copies": copies, "rels": allr,
-                        "user": (m.get("user") or {}), "slate": _slate_brief(m), "card": r["card_label"] or r["source_name"], "project_id": r["project_id"],
+                        "user": (m.get("user") or {}), "slate": _slate_brief(m), "suggestion": __import__("dit.slateagent", fromlist=["x"]).suggestion_view(m), "card": r["card_label"] or r["source_name"], "project_id": r["project_id"],
                         "take_flags": tk.get("flags") or [], "take_members": tk["members"] if len(tk["members"]) > 1 else None, "sidecars": tk["sidecars"] or None,
                         "thumb_last": tk["members"][-1] if len(tk["members"]) > 1 else None, "detected": (_detected(jid) or {}).get("line"),
                         "kind": kind, "link": lk,"sound": _sound_view(m) if kind == "sound" else None, "slate_read": m.get("slate_read"),

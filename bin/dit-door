@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """dit-door: the agent door on the command line (loopback only). docs/AGENT-DOOR.md.
-  bin/dit-door issue AGENT full|read        owner: make a token (printed ONCE; stored as a hash in <data>/door/tokens.json). Run on the Mac itself.
+  bin/dit-door issue AGENT full|read [--save]  owner: make a token (printed ONCE; stored as a hash in <data>/door/tokens.json). Run on the Mac itself.
+                                            --save also writes it (0600) to <state>/door/AGENT.token for bin/slate-agent-run.
   bin/dit-door read VERB [key=value ...]    projects | project id=1 | days project=1 | cameras project=1 | drives | jobs | job id=3 | live | verify job=3 |
                                             reports | checks job=3 | running project=1 | alerts | audit | group | door_log
   bin/dit-door act VERB ['{"json":"args"}']  write verb, needs DIT_DOOR_AGENT + DIT_DOOR_TOKEN in the environment (post-agent's token is read only)
@@ -21,7 +22,7 @@ def call(method, path, body=None):
     except urllib.error.HTTPError as e:
         return e.code, json.loads(e.read().decode() or "{}")
     except urllib.error.URLError as e:
-        return 0, {"error": "cannot reach the DIT server at %s: %s" % (URL, e.reason)}
+        return 0, {"error": "cannot reach the 2T5 DIT+ server at %s: %s" % (URL, e.reason)}
 
 
 def main(a):
@@ -29,7 +30,15 @@ def main(a):
         sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         from dit import door, db, config
         config.ensure_dirs(); db.init()
-        print(door.issue(a[1], a[2])); return 0
+        tok = door.issue(a[1], a[2])
+        if "--save" in a[3:]:                       # the slate-agent runner (bin/slate-agent-run) reads <state>/door/<agent>.token; mode 0600, on the internal disk
+            p = os.path.join(config.STATE_DIR, "door", a[1] + ".token")
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as f:
+                f.write(tok + "\n")
+            print("token saved to " + p, file=sys.stderr)
+        print(tok); return 0
     if len(a) >= 2 and a[0] == "read":
         q = urllib.parse.urlencode(dict(x.split("=", 1) for x in a[2:]))
         code, j = call("GET", "/api/door/read/%s%s" % (a[1], ("?" + q) if q else ""))

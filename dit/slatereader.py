@@ -588,7 +588,7 @@ def apply(job_id, rel, res):
             fv = p["fields"].get(f)
             if not fv:
                 continue
-            if f in user:                                                    # typed (or cleared) by a person, or already read from a slate: hands off
+            if f in user and not str(user[f].get("src") or "").startswith("agent:"):      # typed (or cleared) by a person, or already read from a slate: hands off (an agent's value may be replaced by a reading that passed the vote)
                 continue
             if tech.get(f) not in (None, ""):                                # the camera file itself carries it
                 continue
@@ -621,7 +621,18 @@ def apply(job_id, rel, res):
             audit.log("slate_read", job=job_id, clip=rel, fields=filled)
         except Exception:
             log.exception("audit")
+    if any(f not in user_after(job_id, rel) for f in slateparse.CORE):             # a slate was found but a field is still empty: the agents may be able to fill it (debounced, dit/slateagent.py)
+        try:
+            from . import slateagent
+            slateagent.kick("found-unread")
+        except Exception:
+            log.exception("slate agent kick")
     return filled
+
+
+def user_after(job_id, rel):
+    c = db.one("SELECT meta_json FROM clip WHERE job_id=? AND rel=?", (job_id, rel))
+    return (json.loads(c["meta_json"] or "{}").get("user") or {}) if c else {}
 
 
 # ---------------------------------------------------------------------------------------------------------------- the worker
@@ -661,6 +672,11 @@ class Worker:
                 continue
             try:
                 self.do_job(job_id, root_dir, force)
+                try:
+                    from . import slateagent
+                    slateagent.kick("job-read")                              # an offload's slates are read: pending clips may be waiting for an agent
+                except Exception:
+                    log.exception("slate agent kick")
             except Exception:
                 log.exception("slate reader, job %s", job_id)
             finally:

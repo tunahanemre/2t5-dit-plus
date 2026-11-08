@@ -214,7 +214,7 @@ def render_html(doc):
             out.append("<table><tr>%s</tr>%s</table>" % ("".join("<th>%s</th>" % e(c) for c in cols), "".join(rows)))
     if doc.get("thumb") and os.path.isfile(doc["thumb"]):
         out.append("<h2>Frame</h2><img style='max-width:480px' alt='' src='data:image/jpeg;base64,%s'>" % base64.b64encode(open(doc["thumb"], "rb").read()).decode())
-    out.append("<p class=foot>Issued %s by 2T5 DIT %s. Revision %s. A correction is a new revision; this file is not edited.</p></main>" % (time.strftime("%Y-%m-%d %H:%M"), VERSION, doc.get("rev", 1)))
+    out.append("<p class=foot>Issued %s by 2T5 DIT+ %s. Revision %s. A correction is a new revision; this file is not edited.</p></main>" % (time.strftime("%Y-%m-%d %H:%M"), VERSION, doc.get("rev", 1)))
     return "".join(out).encode()
 
 
@@ -228,7 +228,7 @@ def render_pdf(doc):
     small = ParagraphStyle("s", parent=st["BodyText"], fontSize=7, leading=8.5)
     h2 = ParagraphStyle("h2", parent=st["Heading4"], textColor=colors.HexColor("#5f636c"), spaceBefore=10, fontSize=9)
     buf = io.BytesIO()
-    d = SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=12 * mm, rightMargin=12 * mm, topMargin=12 * mm, bottomMargin=12 * mm, title=doc["title"], author="2T5 DIT")
+    d = SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=12 * mm, rightMargin=12 * mm, topMargin=12 * mm, bottomMargin=12 * mm, title=doc["title"], author="2T5 DIT+")
     P = lambda t, s=small: Paragraph(html.escape(str(t if t is not None else "")), s)
     fl = [Paragraph("<font color='%s'><b>2T5 FILM · DIT</b></font>" % ACCENT, st["BodyText"]), Paragraph(html.escape(doc["title"]), st["Title"]), Paragraph(html.escape(doc["subtitle"]), st["BodyText"])]
     for f in doc.get("flags") or []:
@@ -251,7 +251,7 @@ def render_pdf(doc):
                     except Exception: im = ""
                 data.append([im, P(c["name"] + (" (%s)" % c["note"] if c.get("note") else "")), P(_fmt_b(c["size"])), P(c["duration"]), P(c["tc_in"]), P(c["tc_out"]), P(c["fps"]), P(c["codec"]), P(c["res"]), P(c["camera"]), P(c["lens"]), P(c["checksum"])] + [P(c.get("v_" + r, "")) for r in s["roles"]])
             t = Table(data, repeatRows=1, colWidths=[21 * mm, 40 * mm, 15 * mm, 15 * mm, 18 * mm, 18 * mm, 12 * mm, 14 * mm, 16 * mm, 16 * mm, 16 * mm, 30 * mm] + [14 * mm] * len(s["roles"])); t.setStyle(ts); fl.append(t)
-    fl += [Spacer(1, 8), P("Issued %s by 2T5 DIT %s. Revision %s. A correction is a new revision." % (time.strftime("%Y-%m-%d %H:%M"), VERSION, doc.get("rev", 1)))]
+    fl += [Spacer(1, 8), P("Issued %s by 2T5 DIT+ %s. Revision %s. A correction is a new revision." % (time.strftime("%Y-%m-%d %H:%M"), VERSION, doc.get("rev", 1)))]
     d.build(fl)
     return buf.getvalue()
 

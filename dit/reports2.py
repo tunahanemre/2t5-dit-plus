@@ -333,7 +333,7 @@ def render_html(doc):
             for b in s["clipblocks"]:
                 body.append("<section class=cb><h3>%s</h3><div class=fr>%s</div><dl>%s</dl></section>" % (e(b["name"]), "".join("<span><img alt='%s' src='%s'><small>%s · frame %s</small></span>" % (
                     e(f["kind"], quote=True), _img(f["path"]), e(f["kind"]), f["frame"]) for f in b["frames"]), "".join("<dt>%s</dt><dd>%s</dd>" % (e(k), e(str(v))) for k, v in b["kv"])))
-    body.append("<p class=foot>Issued %s by 2T5 DIT %s. Revision %s. A correction is a new revision; this file is not edited.</p>" % (time.strftime("%Y-%m-%d %H:%M"), VERSION, doc.get("rev", 1)))
+    body.append("<p class=foot>Issued %s by 2T5 DIT+ %s. Revision %s. A correction is a new revision; this file is not edited.</p>" % (time.strftime("%Y-%m-%d %H:%M"), VERSION, doc.get("rev", 1)))
     css = reports.CSS % reports.ACCENT + """
 .hd{display:flex;gap:16px;align-items:center;border-bottom:2px solid var(--accent);padding-bottom:10px}.logo{height:42px}.prod{font-size:18px;font-weight:650}
 .tg{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:14px}.tc{margin:0;border:1px solid var(--line);background:var(--surface);padding:8px;break-inside:avoid}
@@ -358,7 +358,7 @@ def render_pdf(doc):
     h2 = ParagraphStyle("h2", parent=st["Heading4"], textColor=colors.HexColor("#5f636c"), spaceBefore=10, fontSize=9)
     P = lambda t, s=small: Paragraph(html.escape(str(t if t is not None else "")), s)
     buf = io.BytesIO()
-    d = SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=10 * mm, rightMargin=10 * mm, topMargin=10 * mm, bottomMargin=10 * mm, title=doc["title"], author="2T5 DIT")
+    d = SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=10 * mm, rightMargin=10 * mm, topMargin=10 * mm, bottomMargin=10 * mm, title=doc["title"], author="2T5 DIT+")
     hd = doc.get("header") or {}
     fl = [Paragraph("<font color='%s'><b>%s</b></font> &nbsp; %s" % (reports.ACCENT, html.escape(hd.get("company") or ""), html.escape(hd.get("production") or "")), st["BodyText"]),
           P(" · ".join(x for x in [hd.get("client"), "%s to %s" % (hd["date_from"], hd["date_to"]) if hd.get("date_from") else None, hd.get("contact")] if x)),
@@ -423,7 +423,7 @@ def render_pdf(doc):
         for b in s.get("clipblocks") or []:
             kv = Table([[P(k), P(v)] for k, v in b["kv"]], colWidths=[40 * mm, 90 * mm]); kv.setStyle(ts)
             fl.append(KeepTogether([P(b["name"], ParagraphStyle("b", parent=small, fontSize=9, fontName="Helvetica-Bold")), frames(b["frames"], 56 * mm), kv, Spacer(1, 6)]))
-    fl.append(P("Issued %s by 2T5 DIT %s. Revision %s. A correction is a new revision." % (time.strftime("%Y-%m-%d %H:%M"), VERSION, doc.get("rev", 1))))
+    fl.append(P("Issued %s by 2T5 DIT+ %s. Revision %s. A correction is a new revision." % (time.strftime("%Y-%m-%d %H:%M"), VERSION, doc.get("rev", 1))))
     d.build(fl)
     return buf.getvalue()
 

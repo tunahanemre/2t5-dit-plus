@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""slate-agent-run: start a run of the AI the user chose for unreadable slates, now, and wait for it (docs/slate-agents.md).
+
+  bin/slate-agent-run [--max-clips 8] [--only CLIP_ID] [--dry-run]
+
+The work happens inside the 2T5 DIT+ server (dit/slateai.py): it uses the provider set on THIS Mac (setting slate_ai_provider: claude, gemini, openai or local; by command line tool or
+API key from the Keychain), with the same rules for every provider. The server also starts it by itself on events (a slate found but not read, an offload ended), debounced; this command is for
+doing it by hand. Exit 0 done, 2 the server refused or cannot be reached, 3 a run was already going.
+Environment: DIT_DOOR_URL (default http://127.0.0.1:2560). Stdlib only."""
+from __future__ import annotations
+import argparse, json, os, sys, time, urllib.error, urllib.request
+
+URL = os.environ.get("DIT_DOOR_URL", "http://127.0.0.1:2560")
+
+
+def call(method, path, body=None):
+    r = urllib.request.Request(URL + path, method=method, data=json.dumps(body).encode() if body is not None else None, headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(r, timeout=60) as x:
+            return x.status, json.loads(x.read().decode() or "{}")
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, json.loads(e.read().decode() or "{}")
+        except ValueError:
+            return e.code, {"error": "http %d" % e.code}
+    except (urllib.error.URLError, OSError) as e:
+        return 0, {"error": "cannot reach the 2T5 DIT+ server at %s: %s" % (URL, e)}
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--max-clips", type=int, default=8)
+    ap.add_argument("--only")
+    ap.add_argument("--dry-run", action="store_true", help="ask the AI, write nothing")
+    a = ap.parse_args(argv)
+    code, j = call("POST", "/api/slate-ai/run", {"max_clips": a.max_clips, "only": a.only, "dry_run": a.dry_run})
+    if code != 200:
+        print(j.get("error")); return 3 if "already" in str(j.get("error")) else 2
+    time.sleep(1)
+    while True:
+        code, st = call("GET", "/api/slate-ai/status")
+        if code == 200 and not st.get("running"):
+            break
+        time.sleep(3)
+    print(json.dumps(st.get("last_run"), indent=1))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
