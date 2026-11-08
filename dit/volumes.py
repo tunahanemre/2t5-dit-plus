@@ -35,7 +35,7 @@ def _weak_marker_fits(mount, visible, capacity=None):
     return all(n.lower() in CARD_SIBLING_DIRS for n in visible if os.path.isdir(os.path.join(mount, n)))
 
 
-CAMERA_NAME_RE =re.compile(r"(^[A-Z]\d{3}[A-Z]?\d{0,3}(_\d+)?(\.RDM|\.RDC)?$)|\.RDM$|\.RDC$|\.R3D$|\.braw$", re.I)
+CAMERA_NAME_RE = re.compile(r"(^[A-Z]\d{3}[A-Z]?\d{0,3}(_\d+)?(\.RDM|\.RDC)?$)|\.RDM$|\.RDC$|\.R3D$|\.braw$", re.I)
 
 
 def _run(cmd, timeout=15):
