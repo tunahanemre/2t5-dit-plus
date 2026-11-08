@@ -148,6 +148,28 @@ def collect(scope, opts=None):
     return days, skipped, {"label": label, "unpaired": unpaired, "groups": groups, "renamed": renamed, "drifted": drifted}
 
 
+def options_for(scope):
+    """The export options with whether each can be used for this scope and, when not, a plain reason (the dialog shows every option and greys the ones that cannot apply)."""
+    out = {k: {"id": k, "values": [v for v in a], "enabled": True, "reason": None} for k, a in OPTIONS.items()}
+    try:
+        days, _skipped, info = collect(scope, clean_options({}))
+    except Exception:
+        return list(out.values())
+    items = [i for v in days.values() for i in v]
+    angles = {i["angle"] for i in items}
+    if len(angles) < 2:
+        out["multicam"].update(enabled=False, reason="there is only one camera in this scope")
+    elif not info.get("groups"):
+        out["multicam"].update(enabled=False, reason="no multicam group has been found for these cameras yet")
+    if not info.get("drifted") and not any(lk.get("drift_flag") for i in items for lk in i["links"]):
+        out["drift"].update(enabled=False, reason="no clip drifts more than a frame")
+    if not info.get("renamed"):
+        out["names"].update(enabled=False, reason="no name has been changed")
+    out["not_placed"].update(enabled=bool(info.get("unpaired")), reason=None if info.get("unpaired") else "every clip has its sound linked")
+    out["track_attr"].update(enabled=True, reason="unverified in Premiere and Resolve: off unless you ask for it")
+    return list(out.values())
+
+
 def export_groups(days, clips, opts):
     """The multicam groups whose members (two or more) are in this export, with the angles named, the recorder files placed once on the group's timeline and their channels named.
     Group time is samples at 48000; frames are worked out at the group's own rate (a 59.94 angle beside a 23.976 one lands where it should)."""

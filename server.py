@@ -150,6 +150,9 @@ PAGE_TOKEN = None if _pt == "off" else (_pt or __import__("secrets").token_urlsa
 OWNER_SETTINGS = {"tailnet_media", "slate_ai_provider", "slate_ai_mode", "slate_ai_base_url", "slate_ai_model", "slate_agent_fill", "drive_copy_enabled", "remote_actions", "export_folder",
                   "assets_url", "group_rotate", "group_rotate_days"}
 _PAGE_PATH = re.compile(r"^/api/(project|report)/\d+/(delete|restore)$")
+# What goes into client deliverables (track names, multicam groups, hand sync): window-only on this Mac's own address, never over the tailnet even with remote actions on,
+# refused on a fenced machine (not an owner path, so the fence check below still applies).
+_LOCAL_WRITE = re.compile(r"^/api/(names|mc/(regroup|split|nudge|rename|release)|sync/(pair|unpair|nudge|release))$")
 _DECODE = threading.BoundedSemaphore(2)                    # at most two footage decodes at once for the GET routes (frames, audio previews, slate images)
 
 
@@ -157,7 +160,7 @@ _PAGE_EXACT = {"/api/settings", "/api/volume/eject"}      # eject = door verb dr
 
 
 def _page_path(path):
-    return _owner_path(path) or path in _PAGE_EXACT or bool(_PAGE_PATH.match(path))
+    return _owner_path(path) or path in _PAGE_EXACT or bool(_PAGE_PATH.match(path)) or bool(_LOCAL_WRITE.match(path))
 
 
 def _tailnet_media_refused(h):
@@ -292,7 +295,7 @@ class Handler(BaseHTTPRequestHandler):
             live = _live() or (role.role() == "fenced" and bool(re.match(r"^/api/job/\d+/pause$", path)))      # a fenced machine may still PAUSE a running copy, nothing else
             if path in TOKEN_POST or path.startswith("/api/standalone/"):       # finder-open: /api/standalone/* checks loopback + its own token inside dit/standalone.py
                 pass
-            elif _owner_path(path) and self.read_only:
+            elif (_owner_path(path) or _LOCAL_WRITE.match(path)) and self.read_only:
                 return self._send(403, {"error": "this is an owner action: do it on this machine itself (its own address), not over the tailnet"})
             elif not self.read_only and _page_path(path) and not self._page_ok():
                 return self._send(403, {"error": "this action is only taken from the 2T5 DIT+ window itself: reload the window and try again (an agent uses its door)"})
@@ -887,7 +890,13 @@ def _nle_targets(q, body, h):
         import aaf2; has_aaf = True
     except ImportError:
         has_aaf = False
-    return {"targets": nle.TARGETS, "aaf": has_aaf, "aaf_needs": None if has_aaf else firstrun.gate("aaf_export")}
+    res = {"targets": nle.TARGETS, "aaf": has_aaf, "aaf_needs": None if has_aaf else firstrun.gate("aaf_export")}
+    scope = None
+    if q.get("project_id"): scope = {"kind": "project", "id": int(q["project_id"])}
+    elif q.get("day_id"): scope = {"kind": "day", "id": int(q["day_id"])}
+    elif q.get("job_id"): scope = {"kind": "job", "id": int(q["job_id"])}
+    if scope: res["options"] = nle.options_for(scope)               # every option with enabled + a plain reason when it cannot apply to this scope
+    return res
 
 # ---------------- first-run check (docs/first-run.md) ----------------------
 @route("GET", "/api/setup/deps")
@@ -935,6 +944,114 @@ def _sync_nudge(q, body, h):
 @route("POST", "/api/sync/release")
 def _sync_release(q, body, h):
     return _sync_call(lambda: {"ok": avsync.release(int(body["vjob"]), body["vrel"])})
+
+# ---------------- sync status, track names, multicam (dit/syncstatus.py, dit/names.py, dit/multicam.py) ----------------
+def _int(q, k, req=True):
+    v = q.get(k)
+    if v in (None, ""):
+        if req: raise KeyError(k)
+        return None
+    try: return int(v)
+    except (TypeError, ValueError): raise ValueError("%s must be a number" % k)
+
+def _write_call(fn):
+    """The write routes of names / multicam: 400 for a bad value, 422 for a name that clashes, plain sentences, never a stack."""
+    from dit import names as _n
+    try:
+        return fn()
+    except _n.NameError_ as e:
+        return e.code, {"ok": False, "error": str(e)}
+    except (ValueError, KeyError) as e:
+        a = e.args[0] if e.args else ""
+        return 400, {"ok": False, "error": str(a or e)}
+
+@route("GET", "/api/sync/card")
+def _sync_card(q, body, h):
+    """The sync status of one card: ADVISORY (advisory true), info only. The cleared-to-format panel reads this exact shape; sync never holds up clearing a card."""
+    from dit import syncstatus
+    try: return syncstatus.card(_int(q, "job_id"))
+    except KeyError as e: return 404, {"error": str(e.args[0] if e.args else e)}
+    except ValueError as e: return 400, {"error": str(e)}
+
+@route("GET", "/api/sync/report")
+def _sync_report(q, body, h):
+    from dit import syncstatus
+    try:
+        rep = syncstatus.report(_int(q, "job_id", False), _int(q, "day_id", False))
+        data, ct = syncstatus.render(rep, q.get("fmt") or "json")
+    except KeyError as e: return 404, {"error": str(e.args[0] if e.args else e)}
+    except ValueError as e: return 400, {"error": str(e)}
+    if ct.startswith("application/json"): return rep
+    return 200, data, ct                                       # csv / html: the escaped text itself
+
+@route("GET", "/api/sync/health")
+def _sync_health(q, body, h):
+    from dit import syncstatus
+    try: return syncstatus.health(_int(q, "day_id", False), _int(q, "project_id", False))
+    except ValueError as e: return 400, {"error": str(e)}
+
+@route("GET", "/api/names")
+def _names_get(q, body, h):
+    from dit import names as _n
+    try:
+        r = _n.listing(_int(q, "project_id"), q.get("recorder"), _int(q, "job_id", False))
+        last = (db.get_setting("nle_names_version", {}) or {}).get(str(_int(q, "project_id")))
+        r["export_stale"] = {"count": _n.stale_count(_int(q, "project_id"), last) if last is not None else 0, "since": last}
+        return r
+    except KeyError as e: return 400, {"error": "this request is missing '%s'" % (e.args[0] if e.args else "")}
+    except ValueError as e: return 400, {"error": str(e)}
+
+@route("POST", "/api/names")
+def _names_post(q, body, h):
+    """Rename a channel / angle / group (a row, never a file edit). One row, or {rows:[...]} (at most 200). name "" resets. -> {ok, effective, previous, supersedes, overridden_by?}"""
+    from dit import names as _n
+    def one(b):
+        return _n.set_name(b["project_id"], b["scope"], b["ref"], b.get("ch", 0), b.get("name", ""), b.get("from_name"), b.get("swap_with"), b.get("on"), who="owner", via="page")
+    def go():
+        if isinstance(body.get("rows"), list):
+            if len(body["rows"]) > _n.MAX_ROWS: raise ValueError("At most %d names in one request" % _n.MAX_ROWS)
+            return {"ok": True, "results": [one(r) for r in body["rows"]]}
+        return one(body)
+    return _write_call(go)
+
+@route("GET", "/api/mc/groups")
+def _mc_groups(q, body, h):
+    from dit import multicam
+    try: return multicam.groups_payload(_int(q, "project_id"), _int(q, "day_id", False))
+    except KeyError as e: return 400, {"error": "this request is missing '%s'" % (e.args[0] if e.args else "")}
+    except ValueError as e: return 400, {"error": str(e)}
+
+@route("GET", "/api/mc/state")
+def _mc_state(q, body, h):
+    from dit import multicam
+    try: return multicam.state_of(_int(q, "job_id"), q.get("rel") or "")
+    except KeyError as e: return 400, {"error": "this request is missing '%s'" % (e.args[0] if e.args else "")}
+    except ValueError as e: return 400, {"error": str(e)}
+
+@route("POST", "/api/mc/regroup")
+def _mc_regroup(q, body, h):
+    from dit import multicam
+    return _write_call(lambda: multicam.regroup(body.get("members"), body.get("anchor"), body.get("name"), "owner", "page"))
+
+@route("POST", "/api/mc/split")
+def _mc_split(q, body, h):
+    from dit import multicam
+    return _write_call(lambda: multicam.split(body["gid"], int(body["vjob"]), body["vrel"], "owner", "page"))
+
+@route("POST", "/api/mc/nudge")
+def _mc_nudge(q, body, h):
+    from dit import multicam
+    return _write_call(lambda: multicam.nudge(body["gid"], int(body["vjob"]), body["vrel"], body.get("delta_frames"), body.get("delta_samples"), body.get("set_samples"), "owner", "page"))
+
+@route("POST", "/api/mc/rename")
+def _mc_rename(q, body, h):
+    from dit import multicam
+    return _write_call(lambda: multicam.rename(body["gid"], body.get("name", ""), "owner", "page"))
+
+@route("POST", "/api/mc/release")
+def _mc_release(q, body, h):
+    from dit import multicam
+    return _write_call(lambda: multicam.release(body["gid"], "owner", "page"))
 
 @route("GET", "/api/audio/(\\d+)/(.+)")
 def _audio(jid, rel, q, body, h):
@@ -1133,7 +1250,7 @@ def _door_agent(h):
     except door.Denied as e:
         raise repl.AuthError(str(e))
 
-@route("GET", "/api/door/read/(\\w+)")
+@route("GET", "/api/door/read/([\\w.]+)")
 def _door_read(what, q, body, h):
     ag, rights = _door_agent(h)
     if what == "whoami": return {"agent": ag, "rights": rights or "read (anonymous)"}
