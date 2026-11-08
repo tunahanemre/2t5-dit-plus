@@ -31,7 +31,7 @@
 .ov-grid{opacity:var(--go,1)}
 .ov-grid i{position:absolute;background:rgba(255,255,255,.7);box-shadow:0 0 0 1px rgba(0,0,0,.35)}.ov-grid .gv{width:1px}.ov-grid .gh{height:1px}.ov-grid .cr{background:#fff}
 .ov-grid .sf{position:absolute;outline:1px dashed rgba(255,255,255,.85);box-shadow:0 0 0 1px rgba(0,0,0,.4)}.ov-grid .sf span{position:absolute;right:4px;bottom:3px;font:700 9px var(--mono);color:#fff;text-shadow:0 0 3px #000}
-.pl-badge{position:absolute;left:8px;top:8px;display:flex;flex-direction:column;gap:3px;align-items:flex-start;pointer-events:none;max-width:calc(100% - 16px)}
+.pl-badge{position:absolute;left:8px;bottom:8px;display:flex;flex-direction:column-reverse;gap:3px;align-items:flex-start;pointer-events:none;max-width:calc(100% - 16px)}
 .pl-badge span{background:rgba(0,0,0,.66);color:#fff;font:700 11px var(--mono);padding:2px 7px;letter-spacing:.03em}
 /* the false colour legend, like the chart on a Blackmagic camera: a vertical strip, names beside it */
 .pl-legend{position:absolute;right:8px;top:8px;bottom:8px;display:flex;flex-direction:column;gap:3px;pointer-events:none;max-width:120px}
@@ -125,3 +125,6 @@
   .pl-mute{min-height:44px}.pl-sec .cl-f input.s{width:calc(50% - 6px)}
 }
 @media (prefers-reduced-motion:reduce){.pl-win,.pl-scrim{transition:none}}
+/* the sound toggle never pushes a button off a narrow screen: equal-ish columns, the file line is cut with an ellipsis (the full link info is in the Sound list) */
+.pl-sb{min-width:0;overflow:hidden}.pl-src{max-width:100%}
+@media (max-width:760px){.pl-src{grid-template-columns:minmax(0,1fr) minmax(0,1.3fr) minmax(0,.8fr)}}

@@ -59,3 +59,6 @@
   .qh .btn{min-height:44px}
 }
 @media (max-width:520px){.px-batt .pb{display:none}.px-batt{margin-left:0}.top #proj{max-width:24vw}.px-jb{padding:0 6px}.top{gap:4px;padding:0 10px}.brand{font-size:13px}}
+/* the queue is a wide section; the LUT / watermark toggles use the same pressed style as the player's L toggle */
+.sx[data-sec][data-scope]:not([data-scope=job]):has(.qpanel){grid-column:1/-1}
+[data-pxlut][aria-pressed=true],[data-pxwm][aria-pressed=true],.px-set .btn[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}

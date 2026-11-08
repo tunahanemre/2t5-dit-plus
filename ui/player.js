@@ -215,7 +215,7 @@
   function afterSeek() {
     const p = P; if (!p) return;
     if (!p.wantStills && !p.exact && 'requestVideoFrameCallback' in p.V && !p.playing) {
-      p.V.requestVideoFrameCallback((now, md) => { if (P !== p) return; const got = Math.round(md.mediaTime * p.fps - .5); if (Math.abs(got - p.frame) >= 1 && p.mode === 'video') { p.exact = true; showStill(p.frame); } else paint(); });
+      p.V.requestVideoFrameCallback((now, md) => { if (P !== p) return; const got = Math.round(md.mediaTime * p.fps - .5); if (Math.abs(got - p.frame) >= 2 && p.mode === 'video') { p.exact = true; showStill(p.frame); } else paint(); });
     }
     paint(); ui();
   }

@@ -36,7 +36,7 @@ try:
                 ST = {"scenario": "ready", "log": None}
                 ctx = b.new_context(viewport={"width": w, "height": h}); FX.install(ctx, ST, media); pg = ctx.new_page()
                 pg.on("console", lambda m: m.type == "error" and errs.append(m.text)); pg.on("pageerror", lambda e: errs.append(str(e)[:200]))
-                pg.goto("http://127.0.0.1:%d/" % PORT); pg.wait_for_selector(".tab"); pg.evaluate("t=>DITTheme.set(t)", theme); pg.wait_for_timeout(400)
+                pg.goto("http://127.0.0.1:%d/" % PORT); pg.wait_for_selector(".tab"); pg.evaluate("t=>DITTheme.set(t)", theme); pg.evaluate("DITQueue.live([])"); pg.wait_for_timeout(400)
                 tag = "%s-%d" % (theme, w)
                 sl = lambda x: pg.wait_for_timeout(int(x * 1000))
 
@@ -81,7 +81,7 @@ try:
                 pg.keyboard.press("p"); sl(.6); shot("peaking"); pg.keyboard.press("p")
                 # 4. overlays: 16:9 + 9:16 with the mask, the menu with the opacity sliders
                 pg.click('[data-pl="ov"]'); pg.wait_for_selector(".pl-menu"); pg.click('[data-ovr="16:9"]'); pg.click('[data-ovr="9:16"]'); pg.check('[data-ovx="thirds"]'); pg.select_option("[data-ovsafe]", "93/90"); sl(.4)
-                shot("overlays-menu-and-sliders"); pg.keyboard.press("Escape"); sl(.3); shot("overlays-16x9-9x16-mask")
+                pg.select_option("[data-ovact]", "9:16"); sl(.3); shot("overlays-menu-and-sliders"); pg.keyboard.press("Escape"); sl(.3); shot("overlays-16x9-9x16-mask")
                 pg.click('[data-pl="ov"]'); pg.click("[data-ovclear]"); pg.keyboard.press("Escape"); sl(.2)
                 closep()
                 # 5. RAW "building proxy" with frame stills
@@ -96,17 +96,17 @@ try:
                 # 7. Make proxies / dailies: dialog, transform preview, progress
                 pg.locator(".clr.vid [data-sel]").first.check(); pg.click("[data-bproxy]"); pg.wait_for_selector("#px-root .px-tile"); sl(1.2)
                 pg.evaluate("document.querySelector('.dlg-bg').scrollTop=0"); shot("proxies-dialog", parts=True)
-                pg.locator("#px-after").scroll_into_view_if_needed(); sl(.3); pg.evaluate("()=>{const d=document.querySelector('.dlg-bg');d.scrollTop=document.querySelector('#px-pv').offsetTop+document.querySelector('.dlg-bg .dlg').offsetTop-60}"); sl(.3)
+                pg.locator("#px-after").scroll_into_view_if_needed(); sl(.3); pg.evaluate("()=>{document.querySelector('#px-pv').scrollIntoView({block:'start'});document.querySelector('.dlg-bg').scrollTop-=110}"); sl(.3)
                 shot("proxies-transform-preview")
                 pg.locator('[data-ir="name"] [data-pxc="bgc"]').click(); pg.wait_for_selector(".px-cp"); sl(.3); shot("proxies-colour-picker"); pg.click(".px-cp [data-done]")
                 pg.evaluate("document.querySelector('.dlg-bg').scrollTop=0"); pg.click('[data-pxgo="now"]'); sl(.8)
-                ST["queue"][-1].update(done=1, total=3); pg.evaluate("DITQueue.load(true)"); sl(1.0); shot("proxies-progress"); closep()
+                pg.evaluate("DITQueue.load(true)"); sl(1.0); shot("proxies-progress"); closep()
                 # 8. the queue: running, queued, failed with reasons, waiting for battery, stopped, on hold
                 Q = ST["qjob"]
-                ST["queue"] = [Q(1, "Review dailies · A001", "running", 12, 40), Q(2, "Edit proxies · B002", "queued", 0, 8), Q(3, "Review dailies · C003", "paused_offload", 0, 5),
-                               Q(4, "Review dailies · D004", "failed", 3, 4, clips=[{"name": "D004_C001.braw", "state": "done", "frac": 1, "verify": {"name": True, "fps": True, "tc": True, "frames": True}}, {"name": "D004_C002.braw", "state": "failed", "error": "decoder_missing"}, {"name": "D004_C003.braw", "state": "failed", "error": "no_space"}]),
-                               Q(5, "Review dailies · E005", "waiting_battery", 0, 6, battery_floor=30)]
-                ST["offload"] = True; pg.click('.tab[data-v="offload"]'); pg.wait_for_selector("#queue-host .qj"); pg.evaluate("S.st.battery={pct:22,charging:false,runtime_min:95,floor:30};DITPower.read()"); pg.evaluate("DITQueue.load(true)"); sl(1.0)
+                ST["queue"] = [Q(1, "Review dailies · A001", "running", 12, 40), Q(2, "Edit proxies · B002", "queued", 0, 8), Q(3, "Review dailies · C003", "queued", 0, 5),
+                               Q(4, "Review dailies · D004", "partial", 3, 4, failed_clips=[(1, "decoder_missing"), (2, "no_space")]),
+                               Q(5, "Review dailies · E005", "queued", 0, 6, waiting="Waiting: battery 22%, floor 30%")]
+                ST["offload"] = True; pg.click('.tab[data-v="offload"]'); pg.wait_for_selector("#queue-host .qj"); ST["power"]["battery"].update(pct=22, ac=False, charging=False, minutes_remaining=95); ST["power"].update(power_saver_active=True, active_because="on battery"); pg.evaluate("DITPower.read()"); pg.evaluate("DITQueue.load(true)"); sl(1.0)
                 pg.evaluate("document.querySelector('#queue-host').scrollIntoView()"); sl(.3); shot("queue", parts=True)
                 pg.click('[data-qj="1"] [data-qa="stop"]'); sl(.8); pg.click('#queue-host [data-qall="stop"]'); sl(.8); pg.evaluate("window.scrollTo(0,0)"); sl(.3); shot("queue-stopped-and-on-hold", parts=True)
                 # 9. Settings: dailies after offload, power saver, floor
@@ -116,7 +116,7 @@ try:
                 ctx.close()
 
         # ---- CPU: one idle page, one page playing with the LUT and false colour on (main-thread busy time over 6 s, from CDP Performance.getMetrics)
-        ST = {"scenario": "ready", "log": None}; ctx = b.new_context(viewport={"width": 1440, "height": 1000}); FX.install(ctx, ST, media); pg = ctx.new_page(); pg.goto("http://127.0.0.1:%d/" % PORT); pg.wait_for_selector(".tab")
+        ST = {"scenario": "ready", "log": None}; ctx = b.new_context(viewport={"width": 1440, "height": 1000}); FX.install(ctx, ST, media); pg = ctx.new_page(); pg.goto("http://127.0.0.1:%d/" % PORT); pg.wait_for_selector(".tab"); pg.evaluate("DITQueue.live([])")
         cdp = ctx.new_cdp_session(pg); cdp.send("Performance.enable")
         m = lambda: {x["name"]: x["value"] for x in cdp.send("Performance.getMetrics")["metrics"]}
 
@@ -129,7 +129,7 @@ try:
         pg.keyboard.press("Space"); pg.wait_for_timeout(500); measure("player_playing_plain")
         pg.keyboard.press("l"); pg.keyboard.press("f"); pg.wait_for_timeout(500); measure("player_playing_lut_false_color")
         pg.keyboard.press("f"); pg.keyboard.press("z"); pg.keyboard.press("Space"); pg.wait_for_timeout(500); measure("paused_zebra_animating")
-        pg.evaluate("S.st.battery={pct:50,charging:false};DITPower.read()"); pg.wait_for_timeout(400); measure("paused_zebra_power_saver_static")
+        ST["power"]["battery"].update(pct=50, ac=False, charging=False); ST["power"].update(power_saver_active=True, active_because="on battery"); pg.evaluate("DITPower.read()"); pg.wait_for_timeout(900); measure("paused_zebra_power_saver_static")
         pg.keyboard.press("z"); pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
         pg.evaluate("()=>Object.defineProperty(document,'hidden',{value:true,configurable:true})"); pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))"); measure("hidden_tab", 4)
         ctx.close(); b.close()
