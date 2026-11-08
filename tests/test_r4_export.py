@@ -62,7 +62,7 @@ def test_ale_header_rate_comes_from_the_clips(lite):
 
 def test_ale_options(lite):
     jid = seed(lite, CLIPS)
-    slate.set_fields(jid, "CLIPS/A001_C001.mov", {"scene": "12", "take": "3", "flag": True, "rating": 5, "caption": "good"})
+    slate.set_fields(jid, "CLIPS/A001_C001.mov", {"scene": "12", "take": "3", "circled": True, "rating": 5, "caption": "good"})
     def parse(d):
         t = d.decode().split("\n"); cols = t[t.index("Column") + 1].split("\t"); return cols, [dict(zip(cols, r.split("\t"))) for r in t[t.index("Data") + 1:] if r]
     cols, rows = parse(ale.build([jid], {"groups": ["general"], "copy": "B"})[0])

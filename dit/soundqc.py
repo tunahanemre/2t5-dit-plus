@@ -3,7 +3,7 @@ a waveform picture for the clip thumbnail and a browser-playable preview (mix or
 checks say so and the rest (header facts, TC, truncation) still work."""
 from __future__ import annotations
 import hashlib, math, os, re, subprocess
-from . import meta
+from . import meta, power
 
 try:
     import numpy as np
@@ -12,6 +12,7 @@ except ImportError:                                          # the wheel is opti
 HAVE_NP = np is not None
 CLIP_DB = -0.1
 DEAD_DB = -80.0
+CLIP_MIN_SAMPLES = 4       # one stray full-scale sample is a warning; this many or more is "Clipping"
 BLOCK = 1 << 20
 
 
@@ -67,7 +68,7 @@ def decode_ffmpeg(path, rate, mono=True, start=None, dur=None, timeout=300):
         cmd += ["-t", "%.4f" % dur]
     cmd += ["-i", path, "-vn", "-map", "0:a:0?", "-ac", "1" if mono else "2", "-ar", str(int(rate)), "-f", "f32le", "-"]
     try:
-        r = subprocess.run(cmd, capture_output=True, timeout=timeout)
+        r = subprocess.run(power.bg(cmd), capture_output=True, timeout=timeout)
     except (subprocess.TimeoutExpired, OSError):
         return None
     if r.returncode != 0 or len(r.stdout) < 4:
@@ -82,7 +83,7 @@ def lufs_of_channel(path, ch, nch, timeout=240):
         return None
     pan = "pan=mono|c0=c%d" % ch if nch > 1 else "anull"
     try:
-        r = subprocess.run([ff, "-nostdin", "-v", "info", "-i", path, "-af", pan + ",ebur128", "-f", "null", "-"], capture_output=True, timeout=timeout)
+        r = subprocess.run(power.bg([ff, "-nostdin", "-v", "info", "-i", path, "-af", pan + ",ebur128", "-f", "null", "-"]), capture_output=True, timeout=timeout)
     except (subprocess.TimeoutExpired, OSError):
         return None
     m = re.findall(r"I:\s*(-?[\d.]+|-inf)\s*LUFS", r.stderr.decode("utf-8", "replace"))
@@ -141,8 +142,18 @@ def chips(info, tracks, project_rate=48000, tc_issues=()):
         out.append({"id": "truncated", "level": "bad", "text": p})
     if tracks:
         cl = [t for t in tracks if t["peak_db"] >= CLIP_DB and not t["dead"]]
-        if cl:
-            out.append({"id": "clipping", "level": "bad", "text": "Clipping on %s (peak %s dBFS)" % (", ".join(t["name"] for t in cl[:4]), max(t["peak_db"] for t in cl))})
+        if cl and (info.get("format") or {}).get("float"):
+            # 32-bit float cannot clip: a peak above 0 dBFS is only a loud file that needs its gain turned down in the mix
+            out.append({"id": "over0", "level": "warn", "text": "Over 0 dBFS on %s (peak %s dBFS, 32-bit float: not clipped)" % (", ".join(t["name"] for t in cl[:4]), max(t["peak_db"] for t in cl))})
+        elif cl:
+            hard = [t for t in cl if t.get("clipped", CLIP_MIN_SAMPLES) >= CLIP_MIN_SAMPLES]
+            soft = [t for t in cl if t not in hard]
+            if hard:
+                out.append({"id": "clipping", "level": "bad", "text": "Clipping on %s (%d samples at full scale, peak %s dBFS)" % (
+                    ", ".join(t["name"] for t in hard[:4]), sum(t.get("clipped", 0) for t in hard), max(t["peak_db"] for t in hard))})
+            if soft:
+                out.append({"id": "touches0", "level": "warn", "text": "Touches full scale on %s (%d sample%s, peak %s dBFS)" % (
+                    ", ".join(t["name"] for t in soft[:4]), sum(t.get("clipped", 0) for t in soft), "" if sum(t.get("clipped", 0) for t in soft) == 1 else "s", max(t["peak_db"] for t in soft))})
         dd = [t for t in tracks if t["dead"]]
         if dd:
             out.append({"id": "dead", "level": "warn", "text": "Silent or dead: %s" % ", ".join(t["name"] for t in dd[:6])})

@@ -27,7 +27,8 @@ except ImportError:
     np = None
 HAVE_NP = np is not None
 
-MATCH_MIN = 0.5            # a link at or above this confidence is matched; below it the clip is `candidates`
+NO_EVIDENCE_CONF = 0.2     # a hand-made pair that no waveform / timecode supports
+MATCH_MIN = 0.5           # a link at or above this confidence is matched; below it the clip is `candidates`
 CAND_MIN = 0.25            # below this a candidate is not even listed
 DRIFT_FRAMES = 1.0
 COARSE_HZ = 1000
@@ -35,7 +36,7 @@ WINDOW_S = 20.0
 SOUND_EXT = {".wav", ".bwf", ".w64", ".aif", ".aiff", ".flac", ".mp3", ".m4a", ".aac"}
 STILL_EXT = metam.STILL_EXT
 NO_AUDIO_DECODE = {".braw", ".r3d", ".arx", ".ari", ".crm"}       # ffmpeg cannot demux these: timecode / slate only (BRAW needs the Blackmagic SDK)
-SHARED_FIELDS = ("scene", "shot", "take", "episode", "flag", "label", "rating", "caption", "comment", "wild", "roomtone", "falsestart")
+SHARED_FIELDS = ("scene", "shot", "take", "episode", "flag", "circled", "label", "rating", "caption", "comment", "wild", "roomtone", "falsestart")
 _wake = threading.Event()
 _env_cache: dict = {}
 _lock = threading.RLock()
@@ -160,7 +161,11 @@ def _eligible(v, a):
     sb = (a["m"].get("sound") or {}).get("bext") or {}
     da = _local_dt("%sT%s" % (sb["date"], sb.get("time") or "00:00:00")) if sb.get("date") else None
     if dv and da:
-        return abs((dv.date() - da.date()).days) <= 1
+        if dv.date() == da.date():
+            return True
+        # another calendar date: only a take that really crosses midnight (the two clocks within 3 hours). Time-of-day timecode repeats every day, so the same clock time
+        # yesterday must never pair with today's clip.
+        return abs((dv - da).total_seconds()) <= 3 * 3600
     return v["day_id"] == a["day_id"]
 
 
@@ -462,7 +467,13 @@ def group_id(akey):
 
 def recorder_key(a):
     r = (a["m"].get("sound") or {}).get("recorder") or {}
-    return "|".join(str(x) for x in (r.get("make"), r.get("model"), r.get("serial") or r.get("unit_id"))) if (r.get("serial") or r.get("unit_id") or r.get("model")) else "job%s" % a["job_id"]
+    # Identity is make + model + SERIAL. The BWF originator_reference (`unit_id`) is a unique id of each FILE (EBU R99), not of the device, so it never names a recorder.
+    return "|".join(str(x) for x in (r.get("make"), r.get("model"), r.get("serial"))) if (r.get("serial") or r.get("model")) else "job%s" % a["job_id"]
+
+
+def _unit_known(key):
+    """True when the recorder key carries a serial, so two files with the same key really came from one unit."""
+    return not (key.endswith("|None") or key.startswith("job"))
 
 
 def _fps_of(v):
@@ -590,9 +601,16 @@ def evaluate(v, pool, audio_ok=True, camwav=None):
     links.sort(key=lambda l: -l["confidence"])
     chosen = []
     for lk in links:
-        clash = [c for c in chosen if c["recorder"] == lk["recorder"] and min(c["seg"][1], lk["seg"][1]) - max(c["seg"][0], lk["seg"][0]) > 0.5]
-        if clash:
-            continue
+        def _clash(key):
+            return [c for c in chosen if c["recorder"] == key and min(c["seg"][1], lk["seg"][1]) - max(c["seg"][0], lk["seg"][0]) > 0.5]
+        if _clash(lk["recorder"]):
+            if _unit_known(lk["recorder"]):
+                continue                                     # one serial cannot record two overlapping files: keep the stronger one
+            # no serial: two files of one model that overlap in time are two units (A/B sound, a backup recorder), not one unit overlapping itself
+            base, n = lk["recorder"], 2
+            while _clash("%s#%d" % (base, n)):
+                n += 1
+            lk["recorder"] = "%s#%d" % (base, n)
         chosen.append(lk)
     lanes = {}
     for lk in sorted(chosen, key=lambda l: (l["seg"][0], l["recorder"])):
@@ -650,9 +668,46 @@ def effective_all():
     return out
 
 
+_eff_cache: dict = {"token": None, "eff": None, "wavs": None}
+
+
+def _eff_token():
+    r = db.one("SELECT COUNT(*) n, COALESCE(MAX(id),0) m FROM av_sync")
+    try:
+        ino = os.stat(config.db_path()).st_ino
+    except OSError:
+        ino = 0
+    return (config.db_path(), ino, r["n"], r["m"])
+
+
+def effective_cached():
+    """effective_all() for READ-ONLY callers (state, library, camera profile line, link index). av_sync only ever grows, so (row count, newest id) says whether anything changed;
+    while it has not, the whole-table read and JSON parse is skipped (it cost 0.26 s at 3,000 rows and 1.7 s at 23,000, once per recent job per /api/state call).
+    Callers must not modify what they get back; anything that edits links uses effective_all()."""
+    tok = _eff_token()
+    with _lock:
+        if _eff_cache["token"] == tok and _eff_cache["eff"] is not None:
+            return _eff_cache["eff"]
+    eff = effective_all()
+    wavs: dict = {}
+    for k, e in eff.items():
+        n = sum(1 for l in e["links"] if str(l.get("method", "")).startswith("camera-wav"))
+        if n:
+            wavs[k[0]] = wavs.get(k[0], 0) + n
+    with _lock:
+        _eff_cache.update(token=tok, eff=eff, wavs=wavs)
+    return eff
+
+
+def camera_wav_count(job_id):
+    """How many camera WAVs are linked in this job (from the cached result, no table scan)."""
+    effective_cached()
+    return (_eff_cache["wavs"] or {}).get(job_id, 0)
+
+
 def link_index(eff=None):
     """Both directions of the live links for the library payload: {'video': {vkey: info}, 'sound': {akey: info}}. info = {state, locked, links: [...], cands: [...]}."""
-    eff = eff if eff is not None else effective_all()
+    eff = eff if eff is not None else effective_cached()
     sound, video = {}, {}
     names = {}
     for k, e in eff.items():
@@ -662,7 +717,7 @@ def link_index(eff=None):
             ak = (lk["ajob"], lk["arel"])
             base = {"pair": pair_id(k, ak), "group": group_id(ak), "method": lk.get("method"), "confidence": lk.get("confidence"), "offset_frames": lk.get("offset_frames"),
                     "offset_samples": lk.get("a_at_v0"), "lane": lk.get("lane", 1), "seq": lk.get("seq", 1), "gap_s": lk.get("gap_before_s"), "seg": lk.get("seg"),
-                    "drift_frames": lk.get("drift_frames"), "drift_flag": bool(lk.get("drift_flag")), "locked": e["locked"], "notes": lk.get("notes") or [], "rate": lk.get("rate"), "fps": lk.get("fps")}
+                    "drift_frames": lk.get("drift_frames"), "drift_flag": bool(lk.get("drift_flag")), "locked": e["locked"], "notes": lk.get("notes") or [], "rate": lk.get("rate"), "fps": lk.get("fps"), "no_evidence": bool(lk.get("no_evidence"))}
             vl.append({**base, "other": {"job_id": ak[0], "rel": ak[1], "name": lk.get("aname") or os.path.basename(ak[1]), "kind": "sound"}})
             sound.setdefault(ak, {"state": "matched", "locked": False, "links": [], "cands": []})
             sound[ak]["links"].append({**base, "other": {"job_id": k[0], "rel": k[1], "name": vname, "kind": "video"}})
@@ -742,7 +797,11 @@ class Worker(threading.Thread):
                 if not getattr(self.hub, "live", True):
                     continue
                 busy = bool(getattr(self.hub, "running", None))
-                sweep(audio_ok=not busy)
+                # Power saver: below the light floor on battery the waveform work waits (timecode / slate matching still runs, it costs almost nothing); the clips are marked
+                # pending and are finished when the battery is back above the floor or the Mac is plugged in.
+                from . import power
+                light_ok, _why = power.gate(light=True)
+                sweep(audio_ok=not busy and light_ok)
             except Exception:
                 log.exception("sound sync sweep")
 
@@ -797,7 +856,9 @@ def pair(vjob, vrel, ajob, arel, offset_samples=None, offset_frames=None, replac
         elif ev.get("tc_offset") is not None:
             off, method = ev["tc_offset"], "manual (timecode)"
         else:
-            off, method = 0, "manual (no offset found, set 0)"
+            # nothing proves this pair: do not present it as synced. Low confidence, a flag and a plain note travel with the link into the lists and the NLE export.
+            off, method, conf = 0, "manual (no offset found, set 0)", NO_EVIDENCE_CONF
+            extra = {"no_evidence": True, "notes": ["No offset could be found for this pair. It is set to 0. Check it by ear and nudge it."]}
     lk = _mklink(v, a, off, method, conf, ev, extra)
     cur, _e = _current_links(v["key"])
     keep = [] if replace else [l for l in cur if (l["ajob"], l["arel"]) != (ajob, arel)]
@@ -828,7 +889,9 @@ def nudge(vjob, vrel, ajob, arel, delta_frames=None, delta_samples=None, set_sam
             else:
                 new = l["a_at_v0"] + (int(delta_samples) if delta_samples is not None else int(round(float(delta_frames or 0) / l["fps"] * l["rate"])))
             l = {**l, "a_at_v0": new, "offset_frames": round(new / l["rate"] * l["fps"], 3), "method": "manual (nudged from %s)" % l.get("method"), "confidence": 1.0}
-            a = _clip(l["ajob"], l["arel"])
+            if l.pop("no_evidence", None):                      # a person has now set the offset by ear: it is no longer "unknown"
+                l["notes"] = [n for n in (l.get("notes") or []) if not n.startswith("No offset could be found")]
+            a =_clip(l["ajob"], l["arel"])
             l["seg"] = _seg(v, a, new)
             hit = True
         out.append(l)

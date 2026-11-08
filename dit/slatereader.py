@@ -11,7 +11,7 @@
 Setting `read_slates` (default ON). Frames never touch a disk: they travel through pipes, so there is nothing to clean up."""
 from __future__ import annotations
 import array, hashlib, json, logging, os, queue, struct, subprocess, threading, time
-from . import config, db, dual, meta, node, slateboard, slateparse
+from . import config, db, dual, meta, node, power, slateboard, slateparse
 
 log = logging.getLogger("dit.slate")
 TOOLS_SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools")
@@ -107,7 +107,7 @@ def _split_jpegs(data):
 
 def _run(cmd, timeout, inp=None):
     try:
-        r = subprocess.run(NICE + cmd, input=inp, capture_output=True, timeout=timeout)
+        r = subprocess.run(power.bg(NICE + cmd), input=inp, capture_output=True, timeout=timeout)
         return r.stdout if r.returncode == 0 else None
     except (subprocess.TimeoutExpired, OSError):
         return None
@@ -212,7 +212,7 @@ def _vision(images, args, key, timeout_each=8):
         raise Unavailable("OCR helper not available")
     buf = b"".join(struct.pack(">I", len(b)) + b for b in images)
     try:
-        r = subprocess.run(NICE + [exe] + args, input=buf, capture_output=True, timeout=60 + timeout_each * len(images))
+        r = subprocess.run(power.bg(NICE + [exe] + args), input=buf, capture_output=True, timeout=60 + timeout_each * len(images))
     except (subprocess.TimeoutExpired, OSError) as e:
         raise Unavailable("OCR failed: %s" % e)
     out = {}
@@ -695,7 +695,7 @@ class Worker:
                 continue
             while _busy() and not self.stop_ev.is_set():                  # an offload is running: wait, the copy comes first
                 time.sleep(BUSY_POLL)
-            if self.stop_ev.is_set():
+            if self.stop_ev.is_set() or not power.wait_light(self.stop_ev):         # Power saver: on battery below the light floor the reading waits (the offload never does)
                 return
             path = os.path.join(root_dir, rel)
             if not os.path.isfile(path):

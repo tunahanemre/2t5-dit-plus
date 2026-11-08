@@ -88,7 +88,7 @@ def _rate_text(s):
 
 def flags_from(ix, note=None):
     """wild / room tone / false start / no good / circled from the iXML flags AND the words in the note (recorders differ on which they set)."""
-    n = " ".join(x for x in ((ix or {}).get("note"), (ix or {}).get("speed_note"), note, (ix or {}).get("scene")) if x)
+    n = " ".join(x for x in ((ix or {}).get("note"), (ix or {}).get("speed_note"), note) if x)       # never the scene name: scenes called WS / FS / NG are real shot names
     return {"wild": bool((ix or {}).get("wild_track")) or bool(WILD.search(n)), "roomtone": bool(ROOM.search(n)), "falsestart": bool((ix or {}).get("false_start")) or bool(FALSE.search(n)),
             "nogood": bool((ix or {}).get("no_good")) or bool(NOGOOD.search(n)), "circled": bool((ix or {}).get("circled"))}
 
@@ -166,7 +166,9 @@ def read(path):
             if cid == b"data" and data and data.get("declared", 0) and body + data["declared"] > size:
                 break                                   # truncated: no chunk can follow
             if csz == 0xFFFFFFFF and cid == b"data":
-                break
+                if ds64.get("data") is None:
+                    break                               # unfinalized plain file: no way to find the next chunk
+                csz = ds64["data"]                      # RF64 / BW64: the real data size is in ds64, so bext / iXML written after the audio are still found
             pos = body + csz + (csz & 1)
     if fmt is None:
         out["error"] = "no fmt chunk"

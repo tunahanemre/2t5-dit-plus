@@ -158,7 +158,7 @@ def _sound_filter(key, val, m, kind, link):
         from . import avsync as _a
         return _a._norm_id(val) == _a._norm_id(slate.get(m, "take") or ix.get("take") or (m.get("technical") or {}).get("take") or "")
     if key == "shot": return val in (slate.get(m, "shot") or "").lower()
-    if key == "circled": return bool(slate.get(m, "flag", False) or fl.get("circled")) == yes
+    if key == "circled": return slate.circled(m, fl.get("circled")) == yes
     if key in ("wild", "roomtone", "falsestart"): return bool(fl.get(key)) == yes
     if key == "rate": return str(s.get("rate") or "") == val
     if key == "qc": return any(c.get("id") == val for c in s.get("chips") or [])
@@ -187,6 +187,7 @@ def library(q=None, limit=300):
         lidx = avsync.link_index()
     except Exception:
         lidx = {"video": {}, "sound": {}}
+    det_by_job = {}                                   # the "Detected: ..." line is a per-JOB fact: worked out once per job, not once per take
     for jid in sorted(per, reverse=True):
         rs = {r["rel"]: r for r in per[jid]}
         extras = [{"rel": x["rel"], "size": x["size"], "tech": {}} for x in db.q("SELECT rel,size FROM job_file WHERE job_id=?", (jid,)) if x["rel"] not in rs and not x["rel"].upper().endswith("MISC/VERSION.TXT")]   # LRV, THM, SRT ...: attached to their take, never listed as clips
@@ -215,9 +216,9 @@ def library(q=None, limit=300):
                         "size": sum(metas[(jid, x)].get("size") or 0 for x in allr), "thumb": bool(r["thumb"]), "copies": copies, "rels": allr,
                         "user": (m.get("user") or {}), "slate": _slate_brief(m), "suggestion": __import__("dit.slateagent", fromlist=["x"]).suggestion_view(m), "card": r["card_label"] or r["source_name"], "project_id": r["project_id"],
                         "take_flags": tk.get("flags") or [], "take_members": tk["members"] if len(tk["members"]) > 1 else None, "sidecars": tk["sidecars"] or None,
-                        "thumb_last": tk["members"][-1] if len(tk["members"]) > 1 else None, "detected": (_detected(jid) or {}).get("line"),
+                        "thumb_last": tk["members"][-1] if len(tk["members"]) > 1 else None, "detected": (det_by_job[jid] if jid in det_by_job else det_by_job.setdefault(jid, (_detected(jid) or {}).get("line"))),
                         "kind": kind, "link": lk,"sound": _sound_view(m) if kind == "sound" else None, "slate_read": m.get("slate_read"),
-                        "circled": bool(slate.get(m, "flag", False)), "clip_id": "%d~%s" % (jid, __import__("urllib.parse", fromlist=["x"]).quote(r["rel"], safe="")), "proxy_state": (m.get("proxy") or {}).get("state"),
+                        "circled": slate.circled(m), "recorder_circled": bool(((m.get("sound") or {}).get("flags") or {}).get("circled")), "clip_id": "%d~%s" % (jid, __import__("urllib.parse", fromlist=["x"]).quote(r["rel"], safe="")), "proxy_state": (m.get("proxy") or {}).get("state"),
                         "note": "; ".join(x for x in (t.get("note"), tk["basis"] if len(allr) > 1 else None, tk["note"] or None) if x) or None})
             if len(out) >= limit:
                 return out

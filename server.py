@@ -851,8 +851,8 @@ def _audio(jid, rel, q, body, h):
     return 200, data, "audio/mpeg", [("Accept-Ranges", "bytes")]
 
 def _with_circled(u):
-    """The player reads `circled`: the stored `flag` entry, same stamp, under both names."""
-    return {**u, "circled": u["flag"]} if "flag" in u else u
+    """`circled` and `flag` are separate stored fields since 2026-11-08; the user dict already carries both under their own names."""
+    return u
 
 @route("POST", "/api/clip/fields")
 def _clip_fields(q, body, h):

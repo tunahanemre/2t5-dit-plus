@@ -21,7 +21,7 @@ Frame numbers (`f`, `start_frame`) are 0-based from the first frame of the take,
   `audio[].method` = how av-sync matched it, as `"tc"`, `"scene-take"`, `"waveform"`, `"clap"` or `"manual"` (`method_raw` keeps the av-sync string, e.g. `timecode+waveform`; a camera WAV reads as `tc`).
   Recorder / camera-WAV `src` is a cached MP3 mix (`/api/audio/...`, Range supported); the camera audio is inside `src` (`kind: "camera"`).
 
-`POST /api/clip/fields` and `/api/clip/fields/bulk` accept `circled` (stored as the existing `flag` field; responses carry `user.circled` next to `user.flag`; `/api/library` entries carry `circled: bool`).
+`POST /api/clip/fields` and `/api/clip/fields/bulk` accept `circled`, a field of its own (since 2026-11-08 it is no longer the same as `flag`; `flag` means "attention", `circled` means "circled take" and is the only one ALE, FCPXML, EDL and the Circled column export). The value a person typed wins, even when it is false; only when nobody typed it does the recorder's own iXML CIRCLED flag count. `/api/library` entries carry `circled: bool` and `recorder_circled: bool` (read-only).
 
 `GET /api/clips/{id}/media[?kind=native|proxy]` -> the video, HTTP Range (200 / 206 / 416, `Accept-Ranges: bytes`).
 `GET /api/clips/{id}/frame?f=<frame>&w=<px>[&lut=<lut id>|auto]` -> `image/jpeg` of EXACTLY that frame (proxy when ready, else the source, RAW decoded). 416 outside the take, 501 no decoder, 404 other Mac / unknown LUT.

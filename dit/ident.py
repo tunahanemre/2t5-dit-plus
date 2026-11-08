@@ -170,7 +170,7 @@ def read_evidence(mount, max_clips=3):
             if r.get("make") or r.get("model") or r.get("serial"):
                 label = " ".join(x for x in (r.get("make"), r.get("model")) if x)
                 add("clip-meta", "recorder", label, os.path.relpath(f, mount))
-                add("clip-meta", "recorder serial", r.get("serial") or r.get("unit_id"), os.path.relpath(f, mount))
+                add("clip-meta", "recorder serial", r.get("serial"), os.path.relpath(f, mount))
                 ev["model"] = ev["model"] or label
                 ev["serial"] = ev["serial"] or r.get("serial")
                 if "recorder" not in ev["formats"]:
