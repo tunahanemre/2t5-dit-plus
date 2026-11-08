@@ -42,17 +42,19 @@ def migrate_to_internal():
         os.rename(tmp, tmp + ".stale-%d" % time.time())
     src = sqlite3.connect("file:%s?mode=ro" % old, uri=True, timeout=30)
     try:
-        src.execute("VACUUM INTO ?", (tmp,))
         tables = [r[0] for r in src.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
-        counts = {t: src.execute('SELECT COUNT(*) FROM "%s"' % t).fetchone()[0] for t in tables}
+        # a background worker (proxy queue, slate reader) may write a row between the copy and the count: the copy must hold a count between the one before and the one after
+        before = {t: src.execute('SELECT COUNT(*) FROM "%s"' % t).fetchone()[0] for t in tables}
+        src.execute("VACUUM INTO ?", (tmp,))
+        counts = {t: (min(before[t], n), max(before[t], n)) for t, n in ((t, src.execute('SELECT COUNT(*) FROM "%s"' % t).fetchone()[0]) for t in tables)}
     finally:
         src.close()
     dst = sqlite3.connect(tmp)
     try:
         if dst.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
             raise OSError("integrity check failed on the internal copy; nothing was moved")
-        for t, n in counts.items():
-            if dst.execute('SELECT COUNT(*) FROM "%s"' % t).fetchone()[0] != n:
+        for t, (lo, hi) in counts.items():
+            if not lo <= dst.execute('SELECT COUNT(*) FROM "%s"' % t).fetchone()[0] <= hi:
                 raise OSError("row count differs for %s; nothing was moved" % t)
     finally:
         dst.close()
