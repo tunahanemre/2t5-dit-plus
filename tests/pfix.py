@@ -42,11 +42,16 @@ def pj(lite, monkeypatch):
         return S.make_job(root, card, list(files))
 
     def add_links(card, files):
-        """files {rel: real file} -> job id. The big camera files (hundreds of MB of RAW) are linked, not copied; the test folder is removed link by link."""
+        """files {rel: real file} -> job id. The big camera files (hundreds of MB of RAW) are hard-linked, not copied (copied only when the sample sits on another volume).
+        Never a symlink: the copy-folder guard (avsync.media_path) refuses a file whose real path leaves the destination, so a symlinked card read as 'not on a connected drive'."""
         root = os.path.join(lite.root, card)
         for rel, src in files.items():
-            os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)
-            os.symlink(src, os.path.join(root, rel))
+            dst = os.path.join(root, rel)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            try:
+                os.link(src, dst)
+            except OSError:
+                shutil.copy(src, dst)
         return S.make_job(root, card, list(files))
 
     def worker():
