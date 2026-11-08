@@ -18,6 +18,8 @@
 	<string>__BUILD__</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>__FLOOR__</string>
+	<key>LSRequiresNativeExecution</key>
+	<true/>
 	<key>LSUIElement</key>
 	<false/>
 	<key>CFBundleIconFile</key>

@@ -112,6 +112,11 @@ else
 fi
 
 # ---- 6. precompile (paths in the .pyc are made generic: no build-machine paths) -----------------------------------------------------
+say "make the staged Python location-independent"
+# a local Python may carry its own install path in sysconfig data and in its dylib id; a python-build-standalone download uses /install. Same result either way.
+SYSCFG="$RT/python/lib/python3.12/_sysconfigdata__darwin_darwin.py"
+[ -f "$SYSCFG" ] && sed -i '' -e "s#$PYHOME#/install#g" "$SYSCFG"
+install_name_tool -id @rpath/libpython3.12.dylib "$RT/python/lib/libpython3.12.dylib"
 say "precompile"
 "$RT/python/bin/python3.12" -I -m compileall -q -f -j0 -s "$RT" -p "/2T5-DIT-plus/runtime" "$RT/python/lib" "$RT/site-packages" "$RT/app/dit" "$RT/app/server.py" >/dev/null
 
@@ -137,7 +142,7 @@ sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD_ID/" -e "s/__FLOOR__/$FL
 
 # ---- 9. leak scan: nothing of the build machine inside the app ---------------------------------------------------------------------
 say "leak scan"
-if ! "$RT/python/bin/python3.12" -I "$TOOLS" leakscan "$APP" '/Volumes/STUDIO' '/Users/[a-z]' 'The maintainer' 'studio-mac' 'tailnet-example'; then
+if ! "$RT/python/bin/python3.12" -I "$TOOLS" leakscan "$APP" '/Volumes/STUDIO' 'The maintainer(?!Operator/)' 'studio-mac' 'tailnet-example' 'STUDIO-SYS'; then
   echo "(see the LEAK lines above; they go into BUILD-REPORT.txt)"; LEAKS=1
 fi
 

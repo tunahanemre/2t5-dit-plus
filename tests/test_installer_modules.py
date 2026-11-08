@@ -80,6 +80,13 @@ def test_legacy_data_folder_is_kept_when_it_exists(tmp_path):
     assert installer.paths(str(tmp_path / "fresh"))["data"].endswith("2T5 DIT+")
 
 
+def test_intel_mac_is_refused_plainly_but_rosetta_python_on_apple_silicon_is_fine():
+    with pytest.raises(installer.UnsupportedMac) as e:
+        installer.check_supported(machine="x86_64", sysctl=lambda: "")
+    assert "Apple silicon" in str(e.value) and "Intel" in str(e.value)
+    assert installer.check_supported(machine="x86_64", sysctl=lambda: "1") and installer.check_supported(machine="arm64")
+
+
 def test_needs_repair_when_the_python_is_gone(tmp_path):
     app = _fake_bundle(str(tmp_path / "dl")); home = str(tmp_path / "h")
     installer.install(app, consent=True, home=home, load=False, label="t.l")

@@ -42,6 +42,25 @@ class Translocated(InstallError):
     pass
 
 
+class UnsupportedMac(InstallError):
+    pass
+
+
+def check_supported(machine=None, sysctl=None):
+    """2T5 DIT+ ships for Apple silicon only (M1 or later). An Intel Mac gets a plain message and nothing is installed."""
+    import platform
+    m = machine or platform.machine()
+    if m == "arm64":
+        return True
+    try:                                              # a Python running under Rosetta reports x86_64 on an Apple silicon Mac
+        v = sysctl() if sysctl else subprocess.run(["/usr/sbin/sysctl", "-n", "hw.optional.arm64"], capture_output=True, text=True, timeout=5).stdout.strip()
+    except Exception:
+        v = ""
+    if v == "1":
+        return True
+    raise UnsupportedMac("2T5 DIT+ needs a Mac with Apple silicon (M1 or later). This Mac has an Intel processor, so the app cannot run here.")
+
+
 def _home(home=None):
     return os.path.abspath(home or os.environ.get("DIT_INSTALL_HOME") or os.path.expanduser("~"))
 
@@ -213,6 +232,7 @@ def install(app_path, *, consent=False, home=None, label=DEFAULT_LABEL, port=DEF
     `runner(args) -> (returncode, text)` replaces launchctl (tests); `load=False` writes the plist and does not talk to launchd at all."""
     if not consent:
         raise ConsentRequired("the user has not agreed to install the background service")
+    check_supported()
     check_not_translocated(app_path)
     src = bundle_runtime_dir(app_path)
     p = paths(home, label)
