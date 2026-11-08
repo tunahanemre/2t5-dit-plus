@@ -328,6 +328,13 @@ def _providers():
         path = _which(exe)
         key = _keychain(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNTS[pid])
         sin = bool(path and signed())
+        if pid == "claude" and path:                         # a credentials file can be left behind after a logout: the tool itself knows (`claude auth status` prints {"loggedIn": ...}, no network)
+            r = _cmd([path, "auth", "status"], 8)
+            try:
+                if r and r[0] in (0, 1):
+                    sin = bool(json.loads(r[1]).get("loggedIn"))
+            except (ValueError, AttributeError, TypeError):
+                pass
         out.append({"id": pid, "name": name, "installed": bool(path), "signed_in": sin, "has_key": key, "usable": bool(sin or key), "found_at": path, "cli": exe,
                     "version": _version_of(path) if path else None,
                     "how": _how("link", "Open the %s install page" % name, url=url, note="Install it, then open Terminal, type %s and sign in." % exe)})

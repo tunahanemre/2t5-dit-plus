@@ -166,6 +166,19 @@ def test_slate_ai_follows_provider_and_mode(fx):
     assert "off" not in (fr.AI_PROVIDERS)
 
 
+def test_claude_signed_in_is_asked_of_the_tool_not_read_from_a_leftover_file(fx, monkeypatch):
+    orig = fr._cmd
+    def cmd(argv, timeout=5):
+        if argv and argv[0].endswith("claude") and argv[1:] == ["auth", "status"]:
+            return 1, json.dumps({"loggedIn": False, "authMethod": "none"})
+        return orig(argv, timeout)
+    monkeypatch.setattr(fr, "_cmd", cmd)                                              # the credentials file is still there (the fixture has it) but the tool says: logged out
+    db.set_setting("slate_ai_provider", "claude"); db.set_setting("slate_ai_mode", "cli")
+    d = get(doc(), "slate_ai"); assert d["status"] == "broken" and "not signed in" in d["how"]["note"]
+    monkeypatch.setattr(fr, "_cmd", lambda argv, timeout=5: (0, json.dumps({"loggedIn": True})) if argv[1:] == ["auth", "status"] else orig(argv, timeout))
+    assert get(doc(), "slate_ai")["status"] == "ok"
+
+
 def test_gates_slate_agents_and_group_sync(fx):
     g = fr.gates(); assert "slate_agents" in g and "group_sync" in g and g["slate_agents"] is None and g["group_sync"] is None
     fx.present.discard(os.path.join(fx.home, ".claude", ".credentials.json")); fx.present.discard(os.path.join(fx.home, ".gemini", "oauth_creds.json")); fx.present.discard(os.path.join(fx.home, ".codex", "auth.json"))
