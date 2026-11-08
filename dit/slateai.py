@@ -262,7 +262,7 @@ def _cli(cmd, prompt, cwd, timeout, stdin=True):
         return RUN_CLI(cmd, prompt, cwd, timeout)
     r = subprocess.run(cmd, input=prompt if stdin else None, capture_output=True, text=True, timeout=timeout, cwd=cwd)
     if r.returncode != 0:
-        raise RuntimeError("%s exit %s: %s" % (os.path.basename(cmd[0]), r.returncode, redact((r.stderr or r.stdout)[-300:].strip())))
+        raise RuntimeError("%s exit %s: %s" % (os.path.basename(cmd[0]), r.returncode, redact(((r.stderr or r.stdout) or "").strip()[:240])))
     return r.stdout
 
 
@@ -448,7 +448,10 @@ def run_once(only=None, dry=False, max_clips=8):
             r = process_clip(it, c, dry)
             _log("clip %s -> %s" % (it["clip_name"], json.dumps({k: v for k, v in r.items() if k in ("result", "clear", "unsure", "why")})))
             results.append(r)
-        out = {"ok": True, "provider": c["provider"], "mode": c["mode"], "clips": len(items), "results": results}
+            if len(results) >= 2 and all(x["result"] == "error" for x in results[-2:]):         # the provider is down / logged out / refusing: stop, do not hammer it; the clips stay pending
+                _log("run stopped: two provider errors in a row")
+                break
+        out ={"ok": True, "provider": c["provider"], "mode": c["mode"], "clips": len(items), "results": results}
         _last["result"] = {"clips": len(items), "filled": sum(1 for r in results if r["result"] == "filled"), "suggested": sum(1 for r in results if r["result"] == "suggested"),
                            "skipped": sum(1 for r in results if r["result"] == "skipped"), "errors": sum(1 for r in results if r["result"] == "error")}
         return out
