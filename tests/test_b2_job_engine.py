@@ -240,12 +240,13 @@ def test_settings_route_clears_and_sets_the_active_project(w):
     import server
     pid = new_project(w)
     assert w.hub.active_project()["id"] == pid
-    server._set({}, {"active_project_id": None}, None)
+    h = SimpleNamespace(read_only=False)                                 # the request handler (a loopback caller)
+    server._set({}, {"active_project_id": None}, h)
     assert db.get_setting("active_project_id") is None and w.hub.active_project() is None
-    server._set({}, {"active_project_id": pid}, None)
+    server._set({}, {"active_project_id": pid}, h)
     assert w.hub.active_project()["id"] == pid
     with pytest.raises(ValueError):
-        server._set({}, {"active_project_id": "x"}, None)
+        server._set({}, {"active_project_id": "x"}, h)
     ro = server.ReadOnlyHub.__new__(server.ReadOnlyHub)
     assert ro.active_project()["id"] == pid
 
@@ -258,7 +259,7 @@ def test_suffixed_system_volume_names_keep_their_rules(w):
     assert w.hub.dest_prefix({"name": "STUDIO-SYS-03 1"}) == "_DIT-OFFLOADS/"
     assert w.hub.dest_prefix({"name": "CARD"}) == ""
     m = os.path.join(w.root, "STUDIO-SYS-02 1"); os.makedirs(m)
-    with pytest.raises(ValueError, match="locked"):
+    with pytest.raises(ValueError, match="switched off"):
         w.hub.prepare_drive(m)
     assert not os.path.exists(os.path.join(m, config.DRIVE_SENTINEL))
     did = db.run("INSERT INTO drive(name,first_seen) VALUES('STUDIO-SYS-02 1',?)", (db.now(),))

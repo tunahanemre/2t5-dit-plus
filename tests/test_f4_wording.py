@@ -43,7 +43,7 @@ def test_gear_source_is_off_until_set(tmp_path):
     from dit import config, db, gear
     db.init(str(tmp_path / "g.db"))
     assert config.DEFAULTS["assets_url"] == ""
-    assert gear.refresh() == {"ok": False, "error": "no gear source set"}       # no network call without a source
+    assert gear.refresh() == {"ok": False, "n": 0, "error": "no gear source set"}     # no network call without a source
     assert gear.push_new() == 0
     # the Gear card only draws when a source is set
     js = (UI / "app.js").read_text()

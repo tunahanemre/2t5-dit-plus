@@ -129,6 +129,7 @@ def test_n8_the_not_applied_notice_clears_after_ten_minutes():
             return {"state": "synced", "peer": "X", "synced_at": time.time(), "refused_rows": 3, "refused_at": self.at, "reason": "", "applied_rows": 0}
     old = dual.SYNC
     try:
+        Fake.peers = {"X": 1}                                       # a second Mac is set up (with none, the link shows "This Mac only")
         dual.SYNC = Fake(time.time() - 5)
         assert "NOT applied" in dual.link_info()["text"]
         dual.SYNC = Fake(time.time() - 700)

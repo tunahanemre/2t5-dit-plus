@@ -941,7 +941,7 @@ def _gi(q, body, h):
 
 @route("POST", "/api/settings")
 def _set(q, body, h):
-    unknown = sorted(k for k in body if k not in config.DEFAULTS)
+    unknown = sorted(k for k in body if k not in config.DEFAULTS and k != "active_project_id")       # active_project_id is handled below, it has no default
     if unknown: raise ValueError("no such setting: %s" % ", ".join(unknown))              # never 'Saved' for a name that saves nothing
     if h.read_only and OWNER_SETTINGS & set(body):
         return 403, {"error": "these settings decide where data goes or who may act: change them on this machine itself, not over the tailnet (%s)" % ", ".join(sorted(OWNER_SETTINGS & set(body)))}
