@@ -30,14 +30,16 @@ def collect(scope):
         only = {(int(c["job_id"]), c["rel"]) for c in scope.get("clips") or []}
     eff = avsync.effective_all()
     clips = {c["key"]: c for c in avsync.load_clips()}
-    days, skipped = {}, []
+    days, skipped, unpaired = {}, [], []
     for k, c in sorted(clips.items(), key=lambda kv: (kv[0][0], kv[0][1])):
         if c["kind"] != "video" or c["job_id"] not in jobs or (only is not None and k not in only):
             continue
-        e = eff.get(k)
-        if not e or not e["links"]:
-            skipped.append(c["name"])
-            continue
+        e = eff.get(k) or {"links": []}
+        if not e["links"]:
+            if scope.get("only_paired"):
+                skipped.append(c["name"])
+                continue
+            unpaired.append(c["name"])                                  # no recorder sound: goes out with its own camera audio, switched on
         m, t = c["m"], c["m"].get("technical") or {}
         fps = float(t.get("fps") or config.DEFAULTS["fps_standard"])
         label_tc = slatem.get(m, "tc") or t.get("timecode") or "00:00:00:00"
@@ -65,7 +67,7 @@ def collect(scope):
         days.setdefault(item["day_label"], []).append(item)
     for v in days.values():
         v.sort(key=lambda i: (i["card"] or "", i["camera"], i["tc_frames"], i["name"]))
-    return days, skipped, {"label": label}
+    return days, skipped, {"label": label, "unpaired": unpaired}
 
 
 def sound_tc_label(item, lk):
@@ -461,6 +463,8 @@ def run(spec):
     warns = []
     if skipped:
         warns.append("%d video clip(s) are not in the export because no sound is linked yet: %s" % (len(skipped), ", ".join(skipped[:6])))
+    if info.get("unpaired"):
+        warns.append("%d video clip(s) have no recorder sound linked and go out with their own camera audio: %s" % (len(info["unpaired"]), ", ".join(info["unpaired"][:6])))
     rates = {i["fps"] for v in days.values() for i in v}
     if len(rates) > 1:
         warns.append("clips have different frame rates (%s): each day's sequence uses the rate of its first clip" % ", ".join(sorted(str(r) for r in rates)))

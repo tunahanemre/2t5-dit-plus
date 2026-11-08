@@ -78,3 +78,18 @@ def test_plain_dcim_cards_are_not_labelled_iphone():
     assert camprofile.detect([_f("DCIM/100_PANA/P1000001.MP4")])["id"] != "iphone"
     assert camprofile.detect([_f("DCIM/105GOPRO/GX010001.MP4")])["id"] == "gopro"
     assert camprofile.detect([_f("DCIM/100APPLE/IMG_0001.MOV", make="Apple")])["id"] == "iphone"
+
+
+def test_nle_export_keeps_clips_without_sound_unless_only_paired(monkeypatch):
+    from dit import export, avsync, db
+    clip = {"key": (1, "A/C1.MOV"), "kind": "video", "job_id": 1, "rel": "A/C1.MOV", "name": "C1.MOV", "card": "A001", "day_date": "2026-11-08",
+            "m": {"technical": {"fps": 25, "duration": 4, "timecode": "10:00:00:00"}}}
+    monkeypatch.setattr(export, "scope_jobs", lambda s: ({1}, "x"))
+    monkeypatch.setattr(avsync, "effective_all", lambda: {})
+    monkeypatch.setattr(avsync, "load_clips", lambda: [clip])
+    monkeypatch.setattr(avsync, "media_path", lambda *a: None)
+    monkeypatch.setattr(db, "one", lambda *a, **k: {"n": 1, "date": "2026-11-08"})
+    days, skipped, info = nle.collect({"kind": "day", "id": 1})
+    assert [i["name"] for v in days.values() for i in v] == ["C1"] and not skipped and info["unpaired"] == ["C1.MOV"]
+    days, skipped, info = nle.collect({"kind": "day", "id": 1, "only_paired": True})
+    assert not days and skipped == ["C1.MOV"]

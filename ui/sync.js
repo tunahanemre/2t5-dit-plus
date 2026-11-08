@@ -166,7 +166,7 @@
     const cur = S.st && S.st.project, det = cur ? await api('/project/' + cur.id).catch(() => null) : null, days = det ? det.days : [];
     const mine = lib.clips.filter((c) => !cur || c.project_id === cur.id), vids = mine.filter((c) => c.kind === 'video'), snds = mine.filter((c) => c.kind === 'sound');
     const pairs = vids.reduce((n, c) => n + (((c.link || {}).links || []).length), 0), without = vids.filter((c) => !(((c.link || {}).links || []).length)).length;
-    const X = { target: 'fcpx', scope: days.length ? 'day' : 'project' };
+    const X = { paired: false, target: 'fcpx', scope: days.length ? 'day' : 'project' };
     const dlg = KIT.dialog({ title: 'Export to editing software', wide: true, html: '<div id="nroot"></div>' }), root = $('#nroot', dlg.el);
     const nm = () => NLES.find((x) => x[0] === X.target)[3];
     function paint() {
@@ -176,10 +176,11 @@
         <fieldset><legend>Scope</legend><div class="row"><span class="seg" role="radiogroup"><label><input type="radio" name="n-s" value="day" ${X.scope === 'day' ? 'checked' : ''} ${days.length ? '' : 'disabled'}><span>Day</span></label><label><input type="radio" name="n-s" value="project" ${X.scope === 'project' ? 'checked' : ''}><span>Project</span></label></span>
           ${X.scope === 'day' ? `<select id="n-day" aria-label="Shooting day">${days.map((d) => `<option value="${d.id}">D${String(d.n).padStart(2, '0')} ${esc(d.date)}</option>`).join('')}</select>` : `<select id="n-proj" aria-label="Project">${pr.projects.map((p) => `<option value="${p.id}" ${cur && p.id === cur.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>`}</div></fieldset>
         <div class="nle-what" aria-label="What is in this project"><div><b>${vids.length}</b><span>video</span></div><div><b>${snds.length}</b><span>sound</span></div><div><b>${pairs}</b><span>pairs</span></div><div class="${without ? 'warn' : ''}"><b>${without}</b><span>without sound</span></div></div>
-        <div class="muted small">Only video clips with sound linked are exported.</div>
+        <label class="muted small"><input type="checkbox" id="n-paired" ${X.paired ? 'checked' : ''}> Only clips with sound linked</label>
+        ${without && !X.paired ? `<div class="small warn">${without} clip${without === 1 ? ' has' : 's have'} no recorder sound and will go out with the camera's own audio.</div>` : ''}
         <div class="dlg-foot"><span class="why" id="n-why"></span><button class="btn" data-dlg-x2>Close</button><button class="btn pri" id="n-go" ${S.ro ? 'disabled' : ''}>Export for ${nm()}</button></div>`;
     }
-    root.addEventListener('change', (e) => { if (e.target.name === 'n-t') { X.target = e.target.value; $('#n-go', root).textContent = 'Export for ' + nm(); } if (e.target.name === 'n-s') { X.scope = e.target.value; paint(); const r = root.querySelector('input[name="n-s"]:checked'); if (r) r.focus(); } });
+    root.addEventListener('change', (e) => { if (e.target.id === 'n-paired') { X.paired = e.target.checked; paint(); return; } if (e.target.name === 'n-t') { X.target = e.target.value; $('#n-go', root).textContent = 'Export for ' + nm(); } if (e.target.name === 'n-s') { X.scope = e.target.value; paint(); const r = root.querySelector('input[name="n-s"]:checked'); if (r) r.focus(); } });
     root.addEventListener('click', async (e) => {
       const b = e.target.closest('button'); if (!b) return;
       if (b.dataset.dlgX2 !== undefined) dlg.close();
@@ -187,7 +188,7 @@
         const msg = $('#nmsg', root); b.disabled = true; KIT.say(msg, 'Exporting...', '');
         const scope = X.scope === 'day' ? { kind: 'day', id: +$('#n-day', root).value } : { kind: 'project', id: +$('#n-proj', root).value };
         try {
-          const r = await api('/export/nle', { target: X.target, scope });
+          const r = await api('/export/nle', { target: X.target, scope: X.paired ? { ...scope, only_paired: true } : scope });
           KIT.say(msg, `${r.clips} clip${r.clips === 1 ? '' : 's'} exported: ${r.files.map((f) => f.split('/').pop()).join(', ')}. ${(r.warnings || []).join(' ')}`, 'ok');
           if (window.DITExport && window.DITExport.note) window.DITExport.note(r);
         } catch (er) { KIT.say(msg, er.message, 'bad'); }
