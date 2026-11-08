@@ -61,6 +61,7 @@
   }
 
   async function panels() {
+    if (window.DITReady) await DITReady.load();
     const s = S.st.settings || {}, ro = S.ro ? 'disabled' : '', cur = S.st.project;
     const det = cur ? await api('/project/' + cur.id).catch(() => null) : null;
     const byRole = s.reserve_gb_by_role || {}, def = s.reserve_gb;
@@ -80,8 +81,10 @@
       <h2 class="sec">Group keys</h2><div class="panel"><div id="k-msg" class="note" hidden role="status"></div><div class="rule"><label class="swt"><input type="checkbox" id="k-rot" ${s.group_rotate ? 'checked' : ''} ${ro}><span><h4>Rotate group keys</h4><p>Off (the default): nothing rotates and keys never expire; they stay valid until a machine is revoked. On: the machine that made the group makes a new key on a schedule and the others take it over by themselves.</p></span></label>
         <div class="row"><label class="f">Every (days)<input id="k-days" size="4" inputmode="numeric" value="${esc(s.group_rotate_days == null ? 30 : s.group_rotate_days)}" ${ro}></label><button class="btn" id="k-save" ${ro}>Save days</button></div></div></div>
       <h2 class="sec">Slates</h2><div class="panel"><div id="sl-msg" class="note" hidden role="status"></div><div class="rule"><label class="swt"><input type="checkbox" id="sl-on" ${s.read_slates === false ? '' : 'checked'} ${ro}><span><h4>Read slates</h4><p>On (the default): after a clip is copied and verified, the first and last 10 seconds are searched for a clapperboard, in the background, and the scene, shot and take on it fill the Clips fields that are still empty (marked "from slate"). Nothing you typed is ever changed. Off: nothing is read.</p></span></label></div>
-        ${'slate_agent_fill' in s ? `<div class="rule"><label class="swt"><input type="checkbox" id="sl-agent" ${s.slate_agent_fill === false ? '' : 'checked'} ${ro}><span><h4>Agents can fill unreadable slates</h4><p>On: when a slate cannot be read, a connected agent may fill scene, shot and take, or suggest them for you to accept. Off: you type them.</p></span></label></div>` : ''}</div>`;
+        ${window.DITSlateAI ? DITSlateAI.html(s, S.ro) : ''}
+        ${'slate_agent_fill' in s ? `<div class="rule">${window.DITReady ? DITReady.need('agents') : ''}<label class="swt"><input type="checkbox" id="sl-agent" ${s.slate_agent_fill === false ? '' : 'checked'} ${ro}><span><h4>Agents can fill unreadable slates</h4><p>On: when a slate cannot be read, a connected agent may fill scene, shot and take, or suggest them for you to accept. Off: you type them.</p></span></label></div>` : ''}</div>`;
     $('#main').appendChild(host);
+    if (window.DITSlateAI) DITSlateAI.bind($('#sl-ai'));
     const msg = $('#r-msg');
     const save = async (patch, ok, undoPatch) => { try { await api('/settings', patch); await poll(); KIT.say(msg, ok, 'ok'); if (undoPatch) KIT.undo(ok.replace(/\.$/, '') + '.', async () => { await api('/settings', undoPatch); await poll(); show('setup'); }); } catch (e) { KIT.say(msg, e.message, 'bad'); show('setup'); } };
     $('#r-wiz').addEventListener('click', () => wizard().catch((e) => KIT.say(msg, e.message, 'bad')));

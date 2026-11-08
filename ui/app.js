@@ -177,11 +177,12 @@ async function viewReports() {
   <h2 class="sec">Made reports</h2>${rows ? `<table><tr><th>Report</th><th>Revision</th><th>Open</th><th>Made</th><th></th></tr>${rows}</table>` : `<div class="panel list-empty">No reports yet. Press <b>Make report</b>, or offload a card: the first one builds a report by itself.</div>`}${await deletedList()}`;
 }
 async function viewSetup() {
-  const pr = await api('/projects'); const cur = S.st.project;
+  if (window.DITReady) await DITReady.load();
+  const pr = await api("/projects"); const cur = S.st.project;
   const det = cur ? await api('/project/' + cur.id) : null; S.proj = det; const gear = await api('/gear'); const cat = await api('/camera-catalogue');
   const cams = gear.gear.filter((g) => g.grp === 'Cameras'), lenses = gear.gear.filter((g) => g.grp === 'Lenses'), media = gear.gear.filter((g) => ['Media', 'Cards'].includes(g.grp));
   const disabled = S.ro ? 'disabled' : '';
-  $('#main').innerHTML = `<h2 class="sec">Project</h2><div class="panel"><div class="row">${pr.projects.map((p) => `<span class="row"><button class="btn ${cur && cur.id === p.id ? 'pri' : ''}" data-a="activate" data-id="${p.id}">${esc(p.name)}</button>${delBtn('project', p.id, p.name)}</span>`).join('') || '<span class="muted">No project yet.</span>'}</div>
+  $("#main").innerHTML = `${window.DITReady ? DITReady.panel() : ""}<h2 class="sec">Project</h2><div class="panel"><div class="row">${pr.projects.map((p) => `<span class="row"><button class="btn ${cur && cur.id === p.id ? 'pri' : ''}" data-a="activate" data-id="${p.id}">${esc(p.name)}</button>${delBtn('project', p.id, p.name)}</span>`).join('') || '<span class="muted">No project yet.</span>'}</div>
   <div class="row"><label class="f">New project name<input id="np" size="34" placeholder="2026-11-CLIENT-DESCRIPTION"></label><label class="f">Client<input id="npc" size="14"></label><label class="f">GB per shooting day (estimate)<input id="npg" size="6" value="200"></label><button class="btn pri" data-a="newproject" ${disabled}>Create and use</button></div></div>
   ${cur ? `<h2 class="sec">Shooting days · ${esc(cur.name)}</h2><div class="panel"><div class="row">${det.days.map((d) => `<span class="chip ${d.status === 'open' ? 'ok' : ''}">D${String(d.n).padStart(2, '0')} ${esc(d.date)} · ${d.cards} cards · ${esc(d.status)}</span>`).join('')}<button class="btn" data-a="addday" ${disabled}>Add today's shooting day</button></div><div class="muted">A first card also opens today's day by itself.</div></div>
   <h2 class="sec">Backup drives</h2><div class="panel"><div class="row">${[...det.drives].map((d) => `<span class="chip ok">Copy ${esc(d.role)}: ${esc(d.name)}</span>`).join('') || '<span class="muted">No drive assigned yet.</span>'}</div>

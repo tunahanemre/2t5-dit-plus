@@ -4,6 +4,8 @@
   try { if (location.hash === '#calc') S.view = 'calc'; } catch (e) {}
   initDrag();
   await poll();
+  /* first run, or a required item is missing: "Get this Mac ready" opens by itself (once per browser session); it is never left as the remembered page */
+  if (window.DITReady) { try { await DITReady.load(); } catch (e) {} if (DITReady.shouldOpen()) S.view = 'ready'; else if (S.view === 'ready') S.view = 'offload'; }
   await show(S.view);
   loop();
 })();
