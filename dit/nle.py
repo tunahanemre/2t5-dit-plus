@@ -109,6 +109,7 @@ def collect(scope, opts=None):
         drop = tcm.is_drop(label_tc)
         dur = float(t.get("duration") or 0)
         links = []
+        c = c if c.get("project_id") is not None else {**c, "project_id": names._project_of(c["job_id"])}
         bk = names.book(c["project_id"])
         for lk in sorted(e["links"], key=lambda l: (l.get("lane", 1), l.get("seq", 1), l.get("fam_idx", 0))):
             ac = clips.get((lk["ajob"], lk["arel"]))
@@ -174,7 +175,7 @@ def export_groups(days, clips, opts):
     """The multicam groups whose members (two or more) are in this export, with the angles named, the recorder files placed once on the group's timeline and their channels named.
     Group time is samples at 48000; frames are worked out at the group's own rate (a 59.94 angle beside a 23.976 one lands where it should)."""
     items = {i["key"]: i for v in days.values() for i in v}
-    pids = sorted({i["project_id"] for i in items.values()})
+    pids = sorted({i["project_id"] for i in items.values()} - {None})
     out = []
     for pid in pids:
         groups, _mo, _s = multicam.index(pid)

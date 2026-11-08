@@ -117,6 +117,8 @@ def camera_label(m, card=None):
 
 def book(project_id):
     """A Book of the project, re-read only when its rows changed (reports and exports ask for a name once per cell)."""
+    if project_id is None:
+        return Book(None)
     r = db.one("SELECT COUNT(*) n, COALESCE(MAX(id),0) m FROM track_name WHERE project_id=?", (project_id,))
     tok = (db.conn().execute("PRAGMA database_list").fetchone()[2], r["n"], r["m"])
     c = _cache.get(project_id)
@@ -129,7 +131,7 @@ def book(project_id):
 
 def _project_of(job_id):
     r = db.one("SELECT project_id FROM job WHERE id=?", (int(job_id),))
-    return r["project_id"] if r else None
+    return (r or {}).get("project_id")
 
 
 def sound_names(job_id, rel, m):
