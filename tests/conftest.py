@@ -1,6 +1,7 @@
 import os
 os.environ.setdefault('DIT_DRIVE_ASK', '0')      # the older suites attach cards and expect the pre-2026-11-08 automatic chain; tests/test_drive_ask_once.py switches 'drive_ask' on
 os.environ.setdefault('DIT_ALLOW_DISK_IMAGES', '1')  # the rig attaches disk images as drives; the product ignores them by default (tests/test_b1_drive_identity.py turns this off)
+os.environ.setdefault('DIT_PAGE_TOKEN', 'off')    # the page-token check on privileged POSTs has its own tests (test_b5_security); server subprocesses inherit this
 os.environ.setdefault('DIT_NO_MACOS_NOTIFY', '1') # never pop a notification on the desk during tests
 os.environ.setdefault('DIT_NO_GUI_OPEN', '1')      # never open Finder/windows on his screen during tests; server subprocesses inherit this
 os.environ.setdefault('DIT_RESERVE_GB', '0')    # tiny test drives: the 1 GB reserve default has its own tests (test_r4_guard); server subprocesses inherit this

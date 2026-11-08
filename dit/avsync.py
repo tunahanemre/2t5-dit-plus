@@ -119,9 +119,14 @@ def load_clips(project_id=None):
 
 def media_path(job_id, rel):
     """The first connected verified copy of a clip; None when no copy is attached."""
+    if not isinstance(rel, str) or not rel or os.path.isabs(rel) or "\0" in rel or ".." in rel.replace("\\", "/").split("/"):
+        return None                                                  # a clip path is always relative and stays inside the card's folder
+    if not (db.one("SELECT 1 FROM job_file WHERE job_id=? AND rel=?", (job_id, rel)) or db.one("SELECT 1 FROM clip WHERE job_id=? AND rel=?", (job_id, rel))):
+        return None                                                  # and it must be a file this job really copied
     for d in db.q("SELECT root, rel_dir FROM job_dest WHERE job_id=? AND state='complete' AND root IS NOT NULL ORDER BY role", (job_id,)):
-        p = os.path.join(d["root"], d["rel_dir"] or "", rel)
-        if os.path.isfile(p):
+        base = os.path.realpath(os.path.join(d["root"], d["rel_dir"] or ""))
+        p = os.path.realpath(os.path.join(base, rel))
+        if os.path.commonpath([base, p]) == base and os.path.isfile(p):
             return p
     return None
 

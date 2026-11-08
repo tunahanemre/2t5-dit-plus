@@ -44,6 +44,8 @@ def ensure():
     if _ensured != db._path:                      # once per database file, not on every read
         with db._wlock:                           # schema creation takes the same write lock as every other writer (audit L8)
             db.conn().executescript(SCHEMA)
+            if "wrap_key" not in [r[1] for r in db.conn().execute("PRAGMA table_info(grp_code)").fetchall()]:
+                db.conn().execute("ALTER TABLE grp_code ADD COLUMN wrap_key TEXT")        # the join code's wrapping key (derived, never the code itself)
         _ensured = db._path
         _migrate_legacy()
 
@@ -181,7 +183,7 @@ def invite(who="owner", ttl=CODE_TTL, url=None):
         raise Refused("only the machine that made the group (slot %s) can invite" % keeper_slot())
     raw = secrets.token_hex(10).upper()
     code = "-".join(raw[i:i + 4] for i in range(0, 20, 4))
-    db.run("INSERT INTO grp_code(code_hash,created,expires,made_by) VALUES(?,?,?,?)", (_h(code), time.time(), time.time() + ttl, who))
+    db.run("INSERT INTO grp_code(code_hash,created,expires,made_by,wrap_key) VALUES(?,?,?,?,?)", (_h(code), time.time(), time.time() + ttl, who, wrap_key_of(code)))
     audit.log("group_invite", by=who, ttl=ttl)
     payload = "dit-join://%s?c=%s&g=%s%s" % ((url or "").replace("http://", "").replace("https://", ""), code, _get("group_id"), "")
     return {"code": code, "expires_in": ttl, "qr_text": payload, "qr_svg": qr_svg(payload)}
@@ -194,27 +196,48 @@ def _stream(code, n):
     return out[:n]
 
 
-def wrap(secret_hex, code):
-    """The code (or a pair key) is the one-time key that carries a secret to the other machine (so a passive listener without it cannot read it)."""
+def wrap_key_of(code):
+    """The key that carries the pair keys, derived from the code. The code itself is never sent: the joiner sends only code_id (a hash) and a proof."""
+    return hashlib.sha256(("dit-join-wrap|" + code.strip().upper()).encode()).hexdigest()
+
+
+def code_id_of(code):
+    return _h(code.strip().upper())
+
+
+def join_proof(wrap_key, uuid):
+    """Proves the joiner knows the code without sending it (the keeper stored the wrapping key at invite time)."""
+    return hmac.new(bytes.fromhex(wrap_key), ("join|%s" % uuid).encode(), hashlib.sha256).hexdigest()
+
+
+def wrap(secret_hex, code, key=None):
+    """The wrapping key (derived from the one-time code, which is never sent) carries a secret to the other machine, so a passive listener cannot read it."""
     b = bytes.fromhex(secret_hex)
-    return base64.b64encode(bytes(x ^ y for x, y in zip(b, _stream(code, len(b))))).decode()
+    return base64.b64encode(bytes(x ^ y for x, y in zip(b, _stream(key or wrap_key_of(code), len(b))))).decode()
 
 
 def unwrap(blob, code):
     b = base64.b64decode(blob)
-    return bytes(x ^ y for x, y in zip(b, _stream(code, len(b)))).hex()
+    return bytes(x ^ y for x, y in zip(b, _stream(wrap_key_of(code), len(b)))).hex()
 
 
-def join_request(code, uuid, name, url=None, now=None, want_slot=None):
+def join_request(code, uuid, name, url=None, now=None, want_slot=None, code_id=None, proof=None):
     """Runs on the keeper. Accepts a valid unused unexpired code exactly once (claimed in ONE transaction: concurrent redeemers cannot both win); assigns the
     next free slot. -> what the joiner needs: its pair keys with every current member, carried under the code."""
     if not is_keeper():
         raise Refused("only the machine that made the group (slot %s) accepts joins" % keeper_slot())
     now = now or time.time()
-    code = code.strip().upper()
-    row = db.one("SELECT * FROM grp_code WHERE code_hash=?", (_h(code),))
+    code = (code or "").strip().upper()
+    if not code and not code_id:
+        raise Refused("that code is not valid")
+    row = db.one("SELECT * FROM grp_code WHERE code_hash=?", (_h(code) if code else str(code_id),))
     if not row:
         audit.log("group_join_refused", reason="unknown code", name=name); raise Refused("that code is not valid")
+    wk = row["wrap_key"] or (wrap_key_of(code) if code else None)
+    if wk is None:
+        raise Refused("that code was made by an older version: ask for a new one")
+    if not code and not hmac.compare_digest(str(proof or ""), join_proof(wk, uuid)):
+        audit.log("group_join_refused", reason="bad proof", name=name); raise Refused("that code is not valid")
     if row["used_at"] is not None:
         audit.log("group_join_refused", reason="code already used", name=name); raise Refused("that code was already used")
     if row["expires"] < now:
@@ -236,7 +259,7 @@ def join_request(code, uuid, name, url=None, now=None, want_slot=None):
     if slot is None:
         audit.log("group_join_refused", reason="code already used (race)", name=name); raise Refused("that code was already used")
     audit.log("group_join", slot=slot, name=name)
-    keys = {str(m["slot"]): wrap(_derive(_get("secret"), slot, m["slot"]), code) for m in db.q("SELECT slot FROM grp_member WHERE revoked_at IS NULL AND slot!=?", (slot,))}
+    keys = {str(m["slot"]): wrap(_derive(_get("secret"), slot, m["slot"]), code, key=wk) for m in db.q("SELECT slot FROM grp_member WHERE revoked_at IS NULL AND slot!=?", (slot,))}
     return {"slot": slot, "keeper_slot": keeper_slot(), "group_id": _get("group_id"), "epoch": epoch(), "keys": keys,
             "peers": [{"slot": m["slot"], "name": m["name"], "url": m["url"]} for m in db.q("SELECT * FROM grp_member WHERE revoked_at IS NULL AND slot!=?", (slot,))]}
 
