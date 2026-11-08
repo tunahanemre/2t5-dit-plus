@@ -1,4 +1,4 @@
-"""First-run installer for the self-contained 2T5 DIT+ app bundle.  NEW MODULE, NOT WIRED (see packaging/WIRING.md).
+"""First-run installer for the self-contained 2T5 DIT+ app bundle. The native shell (app/firstrun.go) runs it after the person presses "Set up 2T5 DIT+" on its first-run screen (python -m dit.installer install --yes).
 
 What it does, only after the user said OK (`consent=True`; the module refuses without it):
 
