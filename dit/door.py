@@ -103,6 +103,12 @@ def act(hub, agent, rights, verb, args):
     return {"ok": True, "undo": undo, **{k: v for k, v in res.items() if k != "summary"}}
 
 
+def _copying(hub):
+    """Jobs that really read the card: a job already committed 'done' that is only building thumbnails / metadata / reports does not (the card may go once it is verified)."""
+    f = getattr(hub, "copying", None)
+    return set(f()) if callable(f) else set(getattr(hub, "running", {}))
+
+
 def _eject_check(hub, drive_id):
     d = db.one("SELECT * FROM drive WHERE id=?", (int(drive_id),))
     if not d:
@@ -110,11 +116,12 @@ def _eject_check(hub, drive_id):
     v = next((x for x in hub.vols.values() if x.get("drive_id") == d["id"]), None)
     if not v:
         raise ValueError("that drive is not connected")
+    reading = _copying(hub)
     for jid in list(getattr(hub, "running", {})):
         if db.one("SELECT 1 FROM job_dest WHERE job_id=? AND drive_id=?", (jid, d["id"])):
             raise Denied("a copy or verify is running on %s: eject refused until it ends" % d["name"], 409)
         j = db.one("SELECT source_path FROM job WHERE id=?", (jid,))
-        if j and j.get("source_path") == v["mount"]:
+        if jid in reading and j and j.get("source_path") == v["mount"]:
             raise Denied("a copy is reading %s: eject refused until it ends" % d["name"], 409)
     return d, v
 
@@ -125,9 +132,10 @@ def eject_volume(hub, mount):
     v = hub.vols.get(mount)
     if not v or v.get("kind") not in ("card", "drive"):
         raise ValueError("that volume is not connected any more")
+    reading = _copying(hub)
     for jid in list(getattr(hub, "running", {})):
         j = db.one("SELECT source_path FROM job WHERE id=?", (jid,))
-        if j and j.get("source_path") == mount:
+        if jid in reading and j and j.get("source_path") == mount:
             raise Denied("a copy is reading %s: it cannot be ejected until it ends" % v["name"], 409)
         if v.get("drive_id") and db.one("SELECT 1 FROM job_dest WHERE job_id=? AND drive_id=?", (jid, v["drive_id"])):
             raise Denied("a copy is running on %s: it cannot be ejected until it ends" % v["name"], 409)

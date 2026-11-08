@@ -656,6 +656,10 @@ def _pa(q, body, h): projects.set_active(int(body["id"])); HUB.reconcile_jobs();
 @route("POST", "/api/day")
 def _day(q, body, h): return {"id": projects.add_day(int(body["project_id"]), body.get("date"), body.get("label", ""))}
 
+def open_cards_full(day_id):
+    return db.q("SELECT id,state,card_label,source_name FROM job WHERE day_id=? AND state NOT IN ('done','cancelled')", (day_id,))
+
+
 @route("POST", "/api/day/close")
 def _dayclose(q, body, h):
     did = int(body["id"]); d = db.one("SELECT * FROM shoot_day WHERE id=?", (did,))
@@ -663,8 +667,12 @@ def _dayclose(q, body, h):
     open_cards = db.q("SELECT id,state FROM job WHERE day_id=? AND state NOT IN ('done','cancelled')", (did,))
     if open_cards and not body.get("force"):                  # the handover goes to post: not while a card is still copying or not safe (send force to close anyway)
         raise NeedsForce("%d card(s) of this day are not finished and safe yet (%s). Finish or cancel them first, or close the day anyway." % (len(open_cards), ", ".join(sorted({c["state"] for c in open_cards}))))
+    finishing = db.q("SELECT id,state,card_label,source_name FROM job WHERE day_id=? AND state='done' AND id IN (%s)" % (",".join(str(int(j)) for j in list(HUB.running)) or "0"), (did,))    # still in the hub: thumbnails, clip lists and reports not finished
+    if finishing and not body.get("force"):                   # a card is safe but its clip list, thumbnails and reports are still being made: the hand-off would miss it
+        raise NeedsForce("%d card(s) of this day are safe but their clip lists and reports are still being made. Wait a minute and close the day again, or close it anyway (the hand-off will say which cards are missing)." % len(finishing))
+    left_out = ["%s (%s)" % (c.get("card_label") or c.get("source_name"), "still copying or not safe" if c["state"] != "done" else "clip lists and reports not finished") for c in list(open_cards_full(did)) + list(finishing)]
     db.run("UPDATE shoot_day SET status='closed', closed=? WHERE id=?", (db.now(), did))
-    reports.build_day_reports(did); folders = reports.handover(did)
+    reports.build_day_reports(did); folders = reports.handover(did, incomplete=left_out)
     jobs = db.q("SELECT state,total_bytes FROM job WHERE day_id=?", (did,))
     notify.alert("day_summary", "Day D%02d closed: %d card(s), %.1f GB. %s Day report and Resolve handover folder written." % (d["n"], len(jobs), sum(j["total_bytes"] for j in jobs) / 1e9,
                  "All cards safe." if all(j["state"] == "done" for j in jobs) else "Cards outstanding: %d." % sum(1 for j in jobs if j["state"] != "done")),
@@ -750,8 +758,9 @@ def _ixforget(q, body, h):
     _human_only(h)
     keys = _index_keys(body)
     def busy(mount):
+        reading = set(HUB.copying())                 # a verified card whose job is only building reports is free
         for jid in list(HUB.running):
-            if db.one("SELECT 1 FROM job j WHERE j.id=? AND j.source_path=?", (jid, mount)) or db.one("SELECT 1 FROM job_dest WHERE job_id=? AND root=?", (jid, mount)):
+            if (jid in reading and db.one("SELECT 1 FROM job j WHERE j.id=? AND j.source_path=?", (jid, mount))) or db.one("SELECT 1 FROM job_dest WHERE job_id=? AND root=?", (jid, mount)):
                 return True
         return False
     r = IDX.forget(keys, busy)

@@ -813,8 +813,8 @@ def stepdown(epoch, node, url, hub):
     r = role.get()
     if r["role"] != "primary":
         return {"ok": True, "role": r["role"]}
-    if hub is not None and getattr(hub, "running", None):
-        raise Refused("a copy is running here; wait for it to finish")
+    if hub is not None and (hub.copying() if callable(getattr(hub, "copying", None)) else getattr(hub, "running", None)):
+        raise Refused("a copy is running here; wait for it to finish")        # a job that is only finishing thumbnails and reports (already verified and safe) does not block it
     role.update(role="fenced", fenced_by={"epoch": epoch, "node": node, "url": url, "reason": "handed over", "at": role.now()}, was_epoch=r["epoch"])
     role.audit("stepdown", to=node, epoch=epoch)
     return {"ok": True, "role": "fenced"}

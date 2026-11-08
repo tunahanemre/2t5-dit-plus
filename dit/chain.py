@@ -59,6 +59,7 @@ class Hub:
         self.volumes_dir = volumes_dir or config.VOLUMES
         self.vols = {}
         self.running = {}
+        self.post_phase = set()          # job ids whose state is committed 'done' and that are only building thumbnails / metadata / reports (still in `running`)
         self.hooks = hooks or {}
         self.lock = threading.RLock()
         self.ignore = {}
@@ -428,6 +429,11 @@ class Hub:
             applied = True
         return {"ok": True, "role": role, "was": row["role"], "applied": applied, "needs_prepare": role == "target" and v is None}
 
+    def copying(self):
+        """Job ids that are really copying, verifying or sealing: `running` without the jobs that are only finishing thumbnails, metadata and reports.
+        The card is free and a take-over is allowed for those; a destination drive is still in use (reports are written to it)."""
+        return [j for j in list(self.running) if j not in self.post_phase]
+
     def copy_card(self, key, mount=None):
         """The 'Copy this card' button for a remembered card that is waiting (card_start 'ask'). Two cards that share a reader serial and a label share a key:
         `mount` picks one; without it the card still waiting for its click is taken, so a second click starts the second card (stranger-drives-player-02)."""
@@ -439,9 +445,10 @@ class Hub:
                 raise KeyError("no remembered card with key %s is plugged in" % key)
             waiting = [v for v in vs if v.get("awaiting_copy")]
             v = (waiting or vs)[0]
+            was_waiting = self.card_awaiting(v)                    # read BEFORE the flag is taken: afterwards it is always False (a click on a truly waiting card must always start it)
             v.pop("awaiting_copy", None)                           # taken now, so the next click for the same key finds the other card
         audit.log("card_copy_clicked", name=v["name"], key=key)
-        if not self.card_awaiting(v) and self.find_job_for(v):
+        if not was_waiting and self.find_job_for(v):
             return {"ok": True, "already": True}            # already copying: a second click must not start a second job
         threading.Thread(target=self._safe, args=(self._on_card, v, True, True), daemon=True).start()
         return {"ok": True}
@@ -978,6 +985,7 @@ class Hub:
             except Exception:
                 log.exception("live final")
             self.running.pop(job_id, None)
+            self.post_phase.discard(job_id)
             self.keep.release()
             if getattr(self, "dailies", None):
                 self.dailies.wake()                    # the proxy / dailies queue resumes after an offload (it never runs while a card copies)
@@ -1162,7 +1170,10 @@ class Hub:
                 notify.alert("report_failed", "Report could not be built: %s" % e, card_key=key, level="warn", dedupe="rep:%s" % job_id, telegram=False)
 
         if db.get_setting("done_before_metadata", True):    # speed-4: the job is 'Verified: safe to eject' as soon as both copies and the card check pass; thumbnails, metadata and reports follow
-            commit_state(); announce(); build_meta(); build_reports()
+            commit_state(); announce()
+            if state == "done":
+                self.post_phase.add(job_id)                  # the card is no longer read and no copy is running: eject, take-over and forget do not count this job as a copy any more
+            build_meta(); build_reports()
         else:                                                # the older order (the test suite switches to it): metadata first, the state after it
             build_meta(); commit_state(); build_reports(); announce()
         self.sync_layout(job_id)

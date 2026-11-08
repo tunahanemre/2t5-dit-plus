@@ -129,7 +129,7 @@ def day_doc(day_id):
         drives.append([a["role"], a["name"], _fmt_b(a["capacity"]), _fmt_b(free) if free is not None else "not attached"])
     errs = [x["text"] for x in db.q("SELECT text FROM alert WHERE project_id=? AND substr(created,1,10)=? AND level IN ('warn','bad') ORDER BY id", (proj["id"], day["date"]))]
     check = [("All cards verified on two copies", not outstanding), ("No unresolved identities", not any(j["identity"] == "unresolved" for j in jobs)),
-             ("No source mismatches", not any(j["source_verified"] == 0 for j in jobs)), ("Reports and MHL on both drives", all(j["state"] != "done" or True for j in jobs))]
+             ("No source mismatches", not any(j["source_verified"] == 0 for j in jobs)), ("Reports and MHL on both drives", _mhl_on_both(jobs))]
     return {"level": "day", "ref": "day%d" % day_id, "project": proj["name"], "title": "Shooting day report - D%02d" % day["n"], "subtitle": "%s · %s" % (proj["name"], day["date"]),
             "flags": (["Cards outstanding: " + "; ".join(outstanding)] if outstanding else []), "project_id": proj["id"],
             "sections": [{"h": "Totals", "kv": [("Cards", len(jobs)), ("Files", files), ("Total size", _fmt_b(tot)), ("Day status", day["status"])]},
@@ -427,7 +427,18 @@ def _handover_card_reports(day_id, files):
     return notes
 
 
-def handover(day_id):
+def _mhl_on_both(jobs):
+    """True only when every finished card has a written, checked MHL on each of its two verified copies (not a box that is always ticked)."""
+    for j in jobs:
+        if j["state"] != "done":
+            continue
+        dests = [d for d in db.q("SELECT mhl_ok, mhl_path FROM job_dest WHERE job_id=? AND state='complete' AND role!='D'", (j["id"],))]
+        if len(dests) < 2 or any(d["mhl_ok"] != 1 or not d["mhl_path"] for d in dests):
+            return False
+    return True
+
+
+def handover(day_id, incomplete=None):
     """<drive>/<project>/_HANDOVER/D01_date/ : ALE, CSV, report (PDF+HTML), media paths, MHL list. Written to every connected assigned drive."""
     day = db.one("SELECT * FROM shoot_day WHERE id=?", (day_id,))
     proj = db.one("SELECT * FROM project WHERE id=?", (day["project_id"],))
@@ -447,6 +458,9 @@ def handover(day_id):
                             files["mhl/job%s_%s_%s" % (j["id"], d["role"], os.path.basename(d["mhl_path"]))] = mf.read()
                 except OSError:
                     pass
+    if incomplete:
+        files["INCOMPLETE.txt"] = ("This hand-off is NOT complete. The day was closed while these cards were not finished, so their clips may be missing from the ALE, the lists and the reports:\n\n"
+                                   + "\n".join("  - " + x for x in incomplete) + "\n").encode()
     if ale_warn: files["ale_notes.txt"] = ("\n".join(ale_warn) + "\n").encode()
     notes = _handover_card_reports(day_id, files)
     if notes: files["report_notes.txt"] = ("\n".join(notes) + "\n").encode()
