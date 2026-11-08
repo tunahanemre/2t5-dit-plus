@@ -127,8 +127,8 @@ def build_plist(p, label=DEFAULT_LABEL, port=DEFAULT_PORT, extra_env=None):
         "DIT_ROLE": "node",
         "DIT_SLOT": "0",
         "DIT_NODE_RECOVERING": "0",
-        # drive-protection lists start EMPTY for a stranger; the user fills them in Setup. (Set explicitly because config.py still carries
-        # the maintainer's defaults when the variable is absent. An empty value is a valid, empty list.)
+        # drive-protection lists start EMPTY for a stranger (config.py's own defaults are empty too, and these lines keep them empty even if a
+        # variable is set in the user's shell). There is no screen for these lists: they are launch-file variables only.
         "DIT_EXCLUDED_UUIDS": "",
         "DIT_EXCLUDED_VOLUMES": "",
         "DIT_SYSTEM_VOLUMES": "",

@@ -15,7 +15,12 @@ GROUPS = {"Cameras": "camera", "Lenses": "lens", "Media": "media", "Cards": "med
 
 
 def assets_url():
-    return str(db.get_setting("assets_url")).rstrip("/")
+    return str(db.get_setting("assets_url") or "").strip().rstrip("/")
+
+
+def enabled():
+    """True only when an asset-list link is set. A fresh install has none: nothing is fetched, nothing is sent."""
+    return bool(assets_url())
 
 
 def _get(path, timeout=8):
@@ -48,6 +53,8 @@ def upsert_items(items):
 
 def refresh():
     """Pull the filming gear. Returns {'ok':bool,'n':int,'error':...}; never raises."""
+    if not enabled():
+        return {"ok": False, "n": 0, "error": "not set up"}
     try:
         data = _get("/api/assets?category=Filming&limit=1000")
         items = data.get("items") if isinstance(data, dict) else data
@@ -61,6 +68,8 @@ def refresh():
 def push_new():
     """Send locally-created gear to Assets (normal POST /api/assets). Returns number pushed."""
     pushed = 0
+    if not enabled():
+        return 0
     for g in db.q("SELECT * FROM gear WHERE sync_state='new'"):
         body = {"name": g["name"], "category": g["category"] or "Filming", "group": g["grp"] or "", "brand": g["brand"] or "", "model_name": g["model"] or "",
                 "note": "added on set by 2T5 DIT+" + ((" · serial " + g["serial"]) if g["serial"] else "")}

@@ -17,15 +17,24 @@ OTHER_SENTINELS = (".system-mount-sentinel", ".system-vault-id")      # STUDIO-S
 CARD_ID_FILE = ".2t5-card-id"
 # Volumes by name (the maintainer 2026-11-07): STUDIO-SYS-01 is excluded ALWAYS (card and target); the boot disk too; A001 (2 TB HFS) is OFF LIMITS ("a001 is off limits"): never a card, never a target, never probed or indexed. STUDIO-SYS-02/03/04 are never cards, only opt-in
 # copy destinations; STUDIO-SYS-02 is the live Google Drive mirror, role "D" (Drive copy), locked until the setting drive_copy_enabled is switched on.
-EXCLUDED_UUIDS = tuple(x.upper() for x in os.environ.get("DIT_EXCLUDED_UUIDS", "00000000-0000-0000-0000-000000000001").split(",") if x)      # STUDIO-SYS-01's volume UUID: excluded whatever the volume is called
-EXCLUDED_VOLUMES = tuple(x for x in os.environ.get("DIT_EXCLUDED_VOLUMES", "STUDIO-SYS-01,A001").split(",") if x)
-DRIVE_COPY_VOLUME = os.environ.get("DIT_DRIVE_COPY_VOLUME", "STUDIO-SYS-02")
-SYSTEM_VOLUMES = tuple(x for x in os.environ.get("DIT_SYSTEM_VOLUMES", "STUDIO-SYS-02,STUDIO-SYS-03,STUDIO-SYS-04,STUDIO-VAULT-A,STUDIO-ARCHIVE-A,STUDIO-ARCHIVE-B,STUDIO-VAULT-B,ARCH05,ARCH09").split(",") if x)
+EXCLUDED_UUIDS = tuple(x.upper() for x in os.environ.get("DIT_EXCLUDED_UUIDS", "").split(",") if x)      # STUDIO-SYS-01's volume UUID: excluded whatever the volume is called
+EXCLUDED_VOLUMES = tuple(x for x in os.environ.get("DIT_EXCLUDED_VOLUMES", "").split(",") if x)
+DRIVE_COPY_VOLUME = os.environ.get("DIT_DRIVE_COPY_VOLUME", "")
+SYSTEM_VOLUMES = tuple(x for x in os.environ.get("DIT_SYSTEM_VOLUMES", "").split(",") if x)
 # Hotfix 2026-11-08: his archive drives were taken for cards (STUDIO-ARCHIVE-A, ARCH05 remounted read-only under a running ingest). A volume is a CARD only on positive evidence of a camera or
 # recorder card layout at its ROOT. Never a card, whatever it holds: any 2T5-* name, the 4TE## / 4TEX## archive pattern, and any volume carrying a 2T5 marker file (.2t5-*, except our own card id).
 NEVER_CARD_NAME_RE = r"^(STUDIO-.*|4TEX?\d+.*)$"
 CARD_ROOT_MAX = 40                  # a card's root holds a handful of folders; a drive with more visible entries at the top is not read as a card
 SOUND_CARD_DEPTH = 1                # a recorder card keeps its Broadcast WAVs in the root or one folder down (SOUND/, FOLDER01/, a dated folder), never three levels deep
+def flag_fps():
+    """The frame rate every clip is checked against when no project sets one: only if the Mac's launch file sets DIT_FPS_STANDARD. None = no check (a 24 fps shoot is not 'wrong')."""
+    try:
+        v = float(os.environ.get("DIT_FPS_STANDARD", "") or 0)
+    except ValueError:
+        v = 0
+    return v or None
+
+
 # macOS writes these to a mounted card; never hashed, never copied
 SKIP_NAMES = {".Spotlight-V100", ".fseventsd", ".Trashes", ".TemporaryItems", ".DS_Store",
               ".DocumentRevisions-V100", ".apdisk", ".VolumeIcon.icns", ".metadata_never_index",
@@ -33,7 +42,7 @@ SKIP_NAMES = {".Spotlight-V100", ".fseventsd", ".Trashes", ".TemporaryItems", ".
 SKIP_PREFIX = ("._",)
 CHUNK = 4 * 1024 * 1024
 DEFAULTS = {
-    "algo": "xxh64",                 # xxh64 | xxh128
+    "algo": "xxh64",                 # xxh64 | xxh128 | md5 | sha1
     "source_verify": True,           # re-read the card at the end and compare with the copy hash
     "mhl_official_check": True,      # re-validate the ascmhl history through the official library/CLI when small enough
     "mhl_check_max_gb": 20,
@@ -55,9 +64,9 @@ DEFAULTS = {
     "thumb_cap_gb": 5,
     "remote_actions": False,         # phone / mini may act, not only read
     "auto_open_day": True,
-    "fps_standard": 25,
+    "fps_standard": 25,              # only the fallback for timeline maths when a clip has no rate. It does NOT flag clips: a clip is checked against a frame rate the project, day or camera set (Expected settings) or DIT_FPS_STANDARD
     "keep_awake": True,
-    "assets_url": "https://mini.tailnet-example.ts.net:8450",   # 2T5 Assets over the tailnet (read-through cache; offline = cached list)
+    "assets_url": os.environ.get("DIT_ASSETS_URL", "").strip(),   # empty = no asset-list link: nothing is fetched or sent. The maintainer's Macs set DIT_ASSETS_URL in their launch file
     "gear_refresh_min": 30,
     "system_volume_folder": "_DIT-OFFLOADS",   # the only folder written on STUDIO-SYS-02/03/04 (default he can change); never the volume root
     "report_header": {},                       # {"production","company","director","producer","contact","logos":[file paths]}
