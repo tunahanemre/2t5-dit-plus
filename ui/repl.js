@@ -111,6 +111,10 @@
       err.textContent = 'Not back yet; reload the page in a moment.';
     } catch (x) { busy = false; if (err) err.textContent = x.message; const g = q('#lgo'); if (g) g.disabled = false; }
   });
-  poll(); setInterval(() => { if (!document.hidden) poll(); }, 3000);           /* a hidden window does not ask (review speed-7) */
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+  /* hidden tab: no polling; Power saver: every 10 s instead of 3; coming back polls at once */
+  let pt = 0;
+  const every = () => (document.hidden ? 0 : document.documentElement.classList.contains('powersaver') ? 10000 : 3000);
+  const next = () => { clearTimeout(pt); const ms = every(); if (ms) pt = setTimeout(async () => { await poll(); next(); }, ms); };
+  document.addEventListener('visibilitychange', () => { if (document.hidden) clearTimeout(pt); else { poll(); next(); } });
+  poll(); next();
 })();
