@@ -20,7 +20,12 @@ CARD_ID_FILE = ".2t5-card-id"
 EXCLUDED_UUIDS = tuple(x.upper() for x in os.environ.get("DIT_EXCLUDED_UUIDS", "00000000-0000-0000-0000-000000000001").split(",") if x)      # STUDIO-SYS-01's volume UUID: excluded whatever the volume is called
 EXCLUDED_VOLUMES = tuple(x for x in os.environ.get("DIT_EXCLUDED_VOLUMES", "STUDIO-SYS-01,A001").split(",") if x)
 DRIVE_COPY_VOLUME = os.environ.get("DIT_DRIVE_COPY_VOLUME", "STUDIO-SYS-02")
-SYSTEM_VOLUMES = tuple(x for x in os.environ.get("DIT_SYSTEM_VOLUMES", "STUDIO-SYS-02,STUDIO-SYS-03,STUDIO-SYS-04,STUDIO-VAULT-A").split(",") if x)
+SYSTEM_VOLUMES = tuple(x for x in os.environ.get("DIT_SYSTEM_VOLUMES", "STUDIO-SYS-02,STUDIO-SYS-03,STUDIO-SYS-04,STUDIO-VAULT-A,STUDIO-ARCHIVE-A,STUDIO-ARCHIVE-B,STUDIO-VAULT-B,ARCH05,ARCH09").split(",") if x)
+# Hotfix 2026-11-08: his archive drives were taken for cards (STUDIO-ARCHIVE-A, ARCH05 remounted read-only under a running ingest). A volume is a CARD only on positive evidence of a camera or
+# recorder card layout at its ROOT. Never a card, whatever it holds: any 2T5-* name, the 4TE## / 4TEX## archive pattern, and any volume carrying a 2T5 marker file (.2t5-*, except our own card id).
+NEVER_CARD_NAME_RE = r"^(STUDIO-.*|4TEX?\d+.*)$"
+CARD_ROOT_MAX = 40                  # a card's root holds a handful of folders; a drive with more visible entries at the top is not read as a card
+SOUND_CARD_DEPTH = 1                # a recorder card keeps its Broadcast WAVs in the root or one folder down (SOUND/, FOLDER01/, a dated folder), never three levels deep
 # macOS writes these to a mounted card; never hashed, never copied
 SKIP_NAMES = {".Spotlight-V100", ".fseventsd", ".Trashes", ".TemporaryItems", ".DS_Store",
               ".DocumentRevisions-V100", ".apdisk", ".VolumeIcon.icns", ".metadata_never_index",

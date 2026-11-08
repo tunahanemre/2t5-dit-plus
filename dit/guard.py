@@ -39,6 +39,24 @@ def system_volume_name(*names):
     return any(base_name(n) in config.SYSTEM_VOLUMES or n in config.SYSTEM_VOLUMES for n in names if n)
 
 
+def never_card_reason(root, *names):
+    """Why this volume can NEVER be a camera/recorder card (a text), or None. Name patterns (2T5-*, 4TE##/4TEX##), the configured system volumes, and any 2T5 marker file
+    at the root (.system-vault-id, .2t5-assets-drive, .system-mount-sentinel, .2t5-dit-drive, .2t5-volume ...; only our own .2t5-card-id is not one). Reads the root listing only."""
+    for n in names:
+        b = base_name(n)
+        if n and (re.match(config.NEVER_CARD_NAME_RE, n, re.I) or re.match(config.NEVER_CARD_NAME_RE, b, re.I)):
+            return "named drive %s" % b
+    if system_volume_name(*names):
+        return "system volume"
+    try:
+        for n in os.listdir(root):
+            if n.lower().startswith(".2t5-") and n != config.CARD_ID_FILE:
+                return "carries the marker %s" % n
+    except OSError:
+        pass
+    return None
+
+
 def system_sentinel(root):
     """The sentinel file of a 2T5 system volume (STUDIO-SYS-01, STUDIO-SYS-04, STUDIO-VAULT-A), or None. It is NOT a reason to refuse anything by itself (STUDIO-SYS-04 and STUDIO-VAULT-A may be
     prepared as destinations; STUDIO-SYS-01 is refused by name and UUID). Only `.2t5-dit-drive` makes a drive."""

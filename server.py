@@ -400,6 +400,10 @@ def _wc_preview(q, body, h):
 @route("POST", "/api/job/(\\d+)/pause")
 def _pause(jid, q, body, h): HUB.pause(int(jid)); return {"ok": True}
 
+@route("POST", "/api/job/(\\d+)/cancel")
+def _cancel(jid, q, body, h):
+    HUB.cancel_job(int(jid), (body.get("reason") or "cancelled by you")); return {"ok": True}
+
 @route("POST", "/api/job/(\\d+)/resume")
 def _resume(jid, q, body, h):
     db.run("UPDATE job SET state='queued', reason=NULL WHERE id=? AND state='paused'", (int(jid),)); HUB.schedule(int(jid)); return {"ok": True}

@@ -102,7 +102,7 @@ function driveCard(c) {
   <div class="foot"><span class="grow"></span>${btn.join('')}</div></article>`;
 }
 function otherCard(c) {
-  return `<article class="dc" data-key="${esc(c.key)}"><h3><button class="grip" data-grip aria-label="Drag to reorder"><i></i><i></i><i></i></button>${esc(c.name)}<span class="chip">unclassified</span></h3>
+  return `<article class="dc" data-key="${esc(c.key)}"><h3><button class="grip" data-grip aria-label="Drag to reorder"><i></i><i></i><i></i></button>${esc(c.name)}<span class="chip">unknown drive</span></h3>
   <div class="where">${esc(c.why || '')}. ${fb(c.capacity)}. Nothing was done to it.</div>
   <div class="foot"><span class="grow"></span>${S.ro ? '' : `<button class="btn" data-a="markcard" data-mount="${esc(c.mount)}">This is a camera card</button><button class="btn" data-a="prepare" data-mount="${esc(c.mount)}">Use as backup drive</button>`}</div></article>`;
 }

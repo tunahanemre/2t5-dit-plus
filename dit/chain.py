@@ -62,6 +62,7 @@ class Hub:
         self.ignore = {}
         self.keep = KeepAwake()
         self.watcher = None
+        self.boot_mounts = set()
         self.last_wake = None
         self.tasks = {}                       # reverify / index tasks
         self.indexer = None
@@ -134,6 +135,8 @@ class Hub:
         if why == "wake":
             self.last_wake = time.time()
             audit.log("wake", note="reconciling cards and drives")
+        if why == "start":
+            self.boot_mounts = set(added)           # mounted before this server started: a restart must not disturb them (see _on_card)
         for m in removed:
             self._detach(m)
         for m in added:
@@ -233,7 +236,8 @@ class Hub:
     def mark_card(self, mount):
         """The user says an unclassified volume is a card."""
         v = self.vols.get(mount)
-        if v and (guard.system_volume_name(v.get("name")) or guard.excluded_name(v.get("name")) or guard.sentinel_of(mount) or guard.system_sentinel(mount)):
+        if v and (guard.system_volume_name(v.get("name")) or guard.excluded_name(v.get("name")) or guard.sentinel_of(mount) or guard.system_sentinel(mount)
+                  or guard.never_card_reason(mount, v.get("name"), v.get("volume_name"))):
             raise ValueError("%s is a system or drive volume: it can never be a card" % v.get("name"))
         if v:
             v["kind"] = "card"; v["family"] = "marked by you"
@@ -273,8 +277,8 @@ class Hub:
             audit.log("card_attached", name=v["name"], uuid=v.get("volume_uuid"), serial=v.get("hw_serial"), mount=mount)
             self._on_card(v)
         else:
-            notify.alert("unclassified", "%s was plugged in but is neither a camera card nor a prepared backup drive. Nothing was done to it. "
-                         "Mark it as a card or Prepare it as a backup drive on the page." % v["name"], card_key=v["name"], level="info", dedupe="unclass:" + (v.get("volume_uuid") or v["name"]), telegram=False)
+            notify.alert("unclassified", "%s is an unknown drive: not a camera or recorder card, not a prepared backup drive. Nothing was done to it. "
+                         "If it is a card, mark it as one; to use it as a backup drive, Prepare it on the page." % v["name"], card_key=v["name"], level="info", dedupe="unclass:" + (v.get("volume_uuid") or v["name"]), telegram=False)
 
     def _detach(self, mount):
         if self.ignore.get(mount, 0) > time.time():
@@ -369,7 +373,9 @@ class Hub:
         return None
 
     def _on_card(self, v):
-        if db.get_setting("ro_remount", True) and not v.get("readonly_mount"):
+        if v["mount"] in self.boot_mounts and not v.get("readonly_mount") and self.find_job_for(v):
+            audit.log("remount_skipped", mount=v["mount"], note="mounted before the server started and a job for it is open: left as it is")      # a restart never disturbs a mounted volume mid-job
+        elif db.get_setting("ro_remount", True) and not v.get("readonly_mount"):
             self.ignore[v["mount"]] = time.time() + 60
             ok, note = volumes.remount_readonly(v)
             audit.log("remount_readonly", mount=v["mount"], ok=ok, note=note)
@@ -1027,6 +1033,25 @@ class Hub:
         r = self.running.get(job_id)
         if r:
             r["stop"].set()
+
+    CANCELABLE = ("queued", "waiting", "blocked", "attention", "paused")
+
+    def cancel_job(self, job_id, why="cancelled by you"):
+        """Cancel a job that has copied nothing (a wrongly detected card, a phantom). Only the job's own bookkeeping changes (state 'cancelled'); no file on any drive is touched,
+        the source is not read or written, and a job with any copied or verified file is refused (it is a real offload: pause or resolve it instead)."""
+        with self.lock:
+            j = db.one("SELECT * FROM job WHERE id=?", (job_id,))
+            if not j:
+                raise KeyError("no such job")
+            if job_id in self.running or j["state"] not in self.CANCELABLE:
+                raise ValueError("job %s is %s: only a job that has not started copying can be cancelled" % (job_id, "running" if job_id in self.running else j["state"]))
+            if db.one("SELECT 1 FROM job_file_dest WHERE job_id=? AND state NOT IN ('pending','skipped') LIMIT 1", (job_id,)) or \
+               db.one("SELECT 1 FROM job_dest WHERE job_id=? AND state='complete' LIMIT 1", (job_id,)):
+                raise ValueError("job %s has copied files: it is a real offload and cannot be cancelled" % job_id)
+            db.run("UPDATE job SET state='cancelled', reason=?, finished=? WHERE id=?", (why[:200], db.now(), job_id))
+            db.run("UPDATE alert SET active=0 WHERE job_id=? AND active=1", (job_id,))
+            audit.log("job_cancelled", job=job_id, source=j.get("source_path"), note=why[:200])
+        return True
 
     def retry(self, job_id):
         j = db.one("SELECT state FROM job WHERE id=?", (job_id,))

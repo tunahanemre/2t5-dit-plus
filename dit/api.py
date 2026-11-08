@@ -23,7 +23,7 @@ def job_card(hub, j):
     alerts = db.q("SELECT id,kind,level,text FROM alert WHERE job_id=? AND active=1 ORDER BY id", (j["id"],))
     state = j["state"]
     label = {"done": "Verified: safe to eject", "one_copy": "ONE COPY ONLY: not safe to eject or reformat", "running": (prog or {}).get("phase", "working"), "waiting": "Waiting for a backup drive",
-             "paused": "Paused", "blocked": "Blocked", "attention": "Needs attention: do not clear the card", "mhl_error": "MHL error: copies verified, ASC MHL needs a retry", "failed": "Failed", "queued": "Starting"}.get(state, state)
+             "paused": "Paused", "blocked": "Blocked", "attention": "Needs attention: do not clear the card", "mhl_error": "MHL error: copies verified, ASC MHL needs a retry", "failed": "Failed", "queued": "Starting", "cancelled": "Cancelled (nothing was copied)"}.get(state, state)
     return {"job_id": j["id"], "state": state, "label": label, "reason": j.get("reason"), "camera": cam["label"] if cam else None, "camera_model": ((cam or {}).get("brand") or "") + " " + ((cam or {}).get("model") or ""),
             "camera_code": gcam and gcam.get("code"), "operator": j.get("operator"), "card_label": j.get("card_label"), "roll": j.get("roll"), "source_name": j["source_name"],
             "identity": j["identity"], "identity_reason": j.get("identity_reason"), "evidence": ((g.get("evidence") or {}).get("items") or [])[:12], "decision": g.get("decision"),

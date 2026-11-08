@@ -73,28 +73,35 @@ def probe(mount):
 
 
 def camera_family(mount):
+    """Positive evidence of a camera or recorder CARD LAYOUT at the root, else None. Hotfix 2026-11-08: never from media found deep inside a big drive (an archive drive with a
+    sound bank three levels down was read as a recorder card and remounted read-only under a running ingest). A card's root is small: more than CARD_ROOT_MAX visible
+    entries and it is a drive, not a card."""
+    try:
+        names = os.listdir(mount)
+    except OSError:
+        return None
+    visible = [n for n in names if n not in config.SKIP_NAMES and not n.startswith(".")]
+    if len(visible) > config.CARD_ROOT_MAX:
+        return None
     for rel, fam in CAMERA_MARKERS:
         if os.path.isdir(os.path.join(mount, rel)):
             return fam
-    try:
-        for n in os.listdir(mount)[:200]:
-            if n not in config.SKIP_NAMES and CAMERA_NAME_RE.search(n):
-                return "RED / ARRI roll folder"
-    except OSError:
-        pass
-    return sound_family(mount)
+    for n in visible:
+        if CAMERA_NAME_RE.search(n):
+            return "RED / ARRI roll folder"
+    return sound_family(mount, depth=config.SOUND_CARD_DEPTH)
 
 
-def sound_family(mount, depth=3, limit=300):
-    """A field recorder's card (Sound Devices, Zoom, Tascam, Zaxcom ...): no camera folders, but Broadcast WAV files (bext / iXML header) within three levels. A plain music
-    stick with ordinary WAVs is NOT a card: the header has to be a recorder's."""
+def sound_family(mount, depth=config.SOUND_CARD_DEPTH, limit=300):
+    """A field recorder's card (Sound Devices, Zoom, Tascam, Zaxcom ...): no camera folders, but Broadcast WAV files (bext / iXML header) in the root or one folder down
+    (`depth` levels below the root; default 1). A plain music stick with ordinary WAVs is NOT a card: the header has to be a recorder's."""
     from . import bwf
     seen = 0
     base = mount.rstrip("/").count("/")
     try:
         for root, dirs, files in os.walk(mount):
             dirs[:] = sorted(d for d in dirs if d not in config.SKIP_NAMES and not d.startswith("."))
-            if root.count("/") - base >= depth:
+            if root.count("/") - base >= depth:         # files at this level are read; nothing below it is entered
                 dirs[:] = []
             for n in sorted(files):
                 if n.startswith("._") or os.path.splitext(n)[1].lower() not in (".wav", ".bwf"):
@@ -127,16 +134,19 @@ def classify(v):
     if guard.system_volume_name(v.get("name"), v.get("volume_name")):       # STUDIO-SYS-02/03: never a card, and the top level is not scanned; a destination only after an explicit Prepare
         if guard.sentinel_of(m):
             return "drive", "system volume with a drive sentinel (written only under its dedicated folder)"
-        return "unclassified", "system volume: never a card; Prepare it as a destination to use it"
+        return "unclassified", "unknown drive: system volume, never a card; Prepare it as a destination to use it"
     if guard.sentinel_of(m):
         return "drive", "has a drive sentinel"
+    never = guard.never_card_reason(m, v.get("name"), v.get("volume_name"), os.path.basename(m.rstrip("/")))
+    if never:                                                              # his archive / system drives: never scanned for card layouts, nothing is done to them
+        return "unclassified", "unknown drive: %s, never a card (nothing is done to it)" % never
     fam = camera_family(m)
     if os.path.isfile(os.path.join(m, config.CARD_ID_FILE)):
         return "card", "card id file"
     if fam:
         v["family"] = fam
         return "card", fam
-    return "unclassified", "no camera folders and no drive sentinel"
+    return "unclassified", "unknown drive: no camera or recorder card layout at its root and no drive sentinel"
 
 
 def read_card_id(mount):
@@ -187,6 +197,25 @@ def _mount_cmd(mode, dev_id, mount):
     return cmd + [dev_id]
 
 
+LSOF = "/usr/sbin/lsof"
+_REMOUNT_LOCK = threading.Lock()
+
+
+def open_by(mount):
+    """Processes (other than this one) holding files open on the volume mounted at `mount`: -> (pids, problem). `problem` is set when the question could not be answered; the
+    caller then treats the volume as busy (a remount is never done blind)."""
+    if not os.path.exists(LSOF):
+        return [], "could not check whether the volume is in use (lsof missing)"
+    try:
+        r = subprocess.run([LSOF, "-t", "--", mount], capture_output=True, timeout=30)
+    except (subprocess.TimeoutExpired, OSError) as e:
+        return [], "could not check whether the volume is in use (%s)" % type(e).__name__
+    if r.returncode not in (0, 1):
+        return [], "could not check whether the volume is in use (lsof exit %d)" % r.returncode
+    me = os.getpid()
+    return sorted({int(x) for x in r.stdout.decode("utf-8", "replace").split() if x.isdigit() and int(x) != me}), None
+
+
 def remount_readonly(v):
     """Unmount then mount the SAME device read-only. Returns (ok, note). If the read-only mount fails the card is mounted
     again as it was, so a failure never leaves a card unmounted."""
@@ -195,6 +224,20 @@ def remount_readonly(v):
     dev_id = v.get("device")
     if not dev_id:
         return False, "no device id"
+    never = guard.never_card_reason(v["mount"], v.get("name"), v.get("volume_name"), os.path.basename(v["mount"].rstrip("/")))
+    if never or guard.excluded_name(v.get("name"), v.get("volume_name")) or guard.excluded_uuid(v.get("volume_uuid")):          # last line of defence, whoever called
+        return False, "refused: %s, not a card" % (never or "excluded volume")
+    with _REMOUNT_LOCK:                              # one remount at a time: two attach events for the same card must not unmount/mount against each other
+        pids, why = open_by(v["mount"])
+        if pids or why:
+            return False, "not remounted: " + ("a process has files open on it (pid %s)" % ",".join(map(str, pids[:6])) if pids else why)
+        now = diskutil_plist(dev_id)                 # the other caller may have just done it: look again before touching anything
+        if now and now.get("WritableVolume") is False:
+            return True, "already read-only"
+        return _remount_ro(v, dev_id)
+
+
+def _remount_ro(v, dev_id):
     r = subprocess.run([DISKUTIL, "unmount", v["mount"]], capture_output=True, timeout=60)
     if r.returncode != 0:
         return False, "could not unmount: " + (r.stderr or r.stdout).decode("utf-8", "replace").strip()[:120]
