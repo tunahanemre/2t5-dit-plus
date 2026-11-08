@@ -147,7 +147,7 @@ def _prove(root):
     if why:
         return why
     if config.DRIVE_COPY_VOLUME and guard.base_name(os.path.basename(root.rstrip("/"))) == config.DRIVE_COPY_VOLUME:
-        return "STUDIO-SYS-02 is the live Drive mirror: no proxies there"
+        return guard.PROTECTED_DRIVE_TEXT
     return None
 
 

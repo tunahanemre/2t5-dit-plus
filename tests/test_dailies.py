@@ -294,11 +294,11 @@ def test_destination_guard_refuses_ws01_ws02_and_the_boot_disk(monkeypatch):
     assert ORIG_DEST_GUARD("/Volumes/STUDIO-SYS-01") is not None and ORIG_DEST_GUARD("/") is not None
     assert ORIG_PROVE("/Volumes/STUDIO-SYS-01") is not None and ORIG_PROVE("/") is not None
     monkeypatch.setattr(guard, "prove", lambda root, uuid_check=True: None)
-    assert "STUDIO-SYS-02" in ORIG_PROVE("/Volumes/STUDIO-SYS-02")                                        # the live Drive mirror, even when the drive guard itself passes
+    assert guard.PROTECTED_DRIVE_TEXT == ORIG_PROVE("/Volumes/STUDIO-SYS-02") and "WS-0" not in guard.PROTECTED_DRIVE_TEXT                                      # the live Drive mirror, even when the drive guard itself passes
     monkeypatch.setattr(guard, "_mounted", lambda r: None)
     monkeypatch.setattr(guard, "excluded_uuid", lambda u: False)
     monkeypatch.setattr(guard, "volume_uuid", lambda r: "X")
-    assert "STUDIO-SYS-02" in ORIG_DEST_GUARD("/Volumes/STUDIO-SYS-02")
+    assert ORIG_DEST_GUARD("/Volumes/STUDIO-SYS-02") == guard.PROTECTED_DRIVE_TEXT
     with pytest.raises(ValueError):
         monkeypatch.undo()
         create_job(preset(), [(1, "x.mov")], dest={"mode": "custom", "path": "/Volumes/STUDIO-SYS-01/_nope"})

@@ -62,7 +62,7 @@
           <label class="f">or your own, with {report} {scope} {project} {date} {time}<input id="x-fcustom" size="34" placeholder="{project} {scope} {report}"></label></div>
           <div class="pre" id="x-ex" aria-live="polite"></div>
           <div class="row"><label class="f" style="flex:1 1 320px">Folder (remembered)<input id="x-folder" style="width:100%" value="${esc(keep['x-folder'] || o.folder)}" spellcheck="false"></label></div>
-          <div class="muted small">The folder must already exist. Nothing is overwritten: a name that is taken gets -2, -3. Never the Google Drive mirror volume.</div></fieldset>
+          <div class="muted small">The folder must already exist. Nothing is overwritten: a name that is taken gets -2, -3. Never a protected drive.</div></fieldset>
         <div class="dlg-foot"><span class="muted small grow" id="x-sum" role="status"></span><button class="btn" data-dlg-x2>Close</button><button class="btn pri" id="x-go" ${S.ro ? 'disabled' : ''}>Export</button></div><div id="xres"></div>`;
       $$('input,select', root).forEach((e) => { if (e.id && e.id in keep && e.type !== 'radio') { if (e.type === 'checkbox') e.checked = keep[e.id]; else e.value = keep[e.id]; } });
       sync(rates);

@@ -921,7 +921,7 @@ def _dest_guard(root):
         if guard.excluded_name(nm):
             return "excluded volume"
         if config.DRIVE_COPY_VOLUME and guard.base_name(nm) == config.DRIVE_COPY_VOLUME:
-            return "STUDIO-SYS-02 is the live Drive mirror"
+            return guard.PROTECTED_DRIVE_TEXT
         if guard.excluded_uuid(guard.volume_uuid(root)):
             return "excluded volume"
         if _looks_like_card(root):

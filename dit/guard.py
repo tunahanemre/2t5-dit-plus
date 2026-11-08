@@ -39,6 +39,9 @@ def system_volume_name(*names):
     return any(base_name(n) in config.SYSTEM_VOLUMES or n in config.SYSTEM_VOLUMES for n in names if n)
 
 
+PROTECTED_DRIVE_TEXT = "This drive is protected on this Mac: nothing is written to it from here"       # the one wording every refusal for the Drive-copy volume uses (no drive names)
+
+
 def is_drive_copy(name):
     """True for the Drive-copy volume (STUDIO-SYS-02), ignoring the ' N' suffix macOS adds when an old mount point lingers ('STUDIO-SYS-02 1' is still STUDIO-SYS-02)."""
     return bool(name) and base_name(name) == config.DRIVE_COPY_VOLUME

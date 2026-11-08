@@ -27,7 +27,7 @@ def folder_ok(folder):
     if real.startswith(vol_root):
         top = real[len(vol_root):].split("/")[0]
         if config.DRIVE_COPY_VOLUME and guard.base_name(top) == config.DRIVE_COPY_VOLUME and not db.get_setting("drive_copy_enabled", False):
-            return "the Drive-copy volume is a live Google Drive mirror: exports are not written there"
+            return guard.PROTECTED_DRIVE_TEXT
         if guard.excluded_name(top):
             return "%s is excluded (never written to)" % top
         if guard.excluded_uuid(guard.volume_uuid(os.path.join(vol_root, top))):

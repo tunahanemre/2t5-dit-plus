@@ -1080,7 +1080,7 @@ def dest_problem(out_dir, clip):
         if p == s or p.startswith(s + os.sep):
             return "that is the clip's own folder: an export never goes next to the source"
     if p.startswith("/Volumes/") and guard.is_drive_copy(p.split("/")[2]):
-        return "STUDIO-SYS-02 is the live Drive mirror: no exports there"
+        return guard.PROTECTED_DRIVE_TEXT
     for bad in ("/System", "/usr", "/bin", "/sbin", "/etc", "/private/var/db", "/Library", "/Applications", "/Volumes/Macintosh HD/System"):
         if p == bad or p.startswith(bad + os.sep):
             return "that is a system folder"
