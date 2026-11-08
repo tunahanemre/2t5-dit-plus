@@ -83,6 +83,7 @@
       <h2 class="sec">Slates</h2><div class="panel"><div id="sl-msg" class="note" hidden role="status"></div><div class="rule"><label class="swt"><input type="checkbox" id="sl-on" ${s.read_slates === false ? '' : 'checked'} ${ro}><span><h4>Read slates</h4><p>On (the default): after a clip is copied and verified, the first and last 10 seconds are searched for a clapperboard, in the background, and the scene, shot and take on it fill the Clips fields that are still empty (marked "from slate"). Nothing you typed is ever changed. Off: nothing is read.</p></span></label></div>
         ${window.DITSlateAI ? DITSlateAI.html(s, S.ro) : ''}
         ${'slate_agent_fill' in s ? `<div class="rule">${window.DITReady ? DITReady.need('agents') : ''}<label class="swt"><input type="checkbox" id="sl-agent" ${s.slate_agent_fill === false ? '' : 'checked'} ${ro}><span><h4>Agents can fill unreadable slates</h4><p>On: when a slate cannot be read, a connected agent may fill scene, shot and take, or suggest them for you to accept. Off: you type them.</p></span></label></div>` : ''}</div>`;
+    const old = $('#rules-host'); if (old) old.remove();          // two Setup paints can overlap (a reload plus a click): the later one replaces the earlier, never doubles it
     $('#main').appendChild(host);
     if (window.DITSlateAI) DITSlateAI.bind($('#sl-ai'));
     const msg = $('#r-msg');
