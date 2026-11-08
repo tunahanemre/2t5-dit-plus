@@ -816,6 +816,15 @@ def _set(q, body, h):
 @route("POST", "/api/alert/(\\d+)/dismiss")
 def _ad(aid, q, body, h): db.run("UPDATE alert SET active=0 WHERE id=?", (int(aid),)); return {"ok": True}
 
+@route("POST", "/api/alert/(\\d+)/restore")
+def _alr(aid, q, body, h):
+    """Undo of a Dismiss (the alerts drawer, a few minutes). Brings the same row back unless the same condition has since raised a fresh active alert."""
+    a = db.one("SELECT id,dedupe,active FROM alert WHERE id=?", (int(aid),))
+    if not a: raise ValueError("no such alert")
+    if a["active"]: return {"ok": True, "restored": False, "reason": "already active"}
+    if a["dedupe"] and db.one("SELECT id FROM alert WHERE dedupe=? AND active=1", (a["dedupe"],)): return {"ok": True, "restored": False, "reason": "the same alert is active again"}
+    db.run("UPDATE alert SET active=1 WHERE id=?", (int(aid),)); return {"ok": True, "restored": True}
+
 
 # ---------------- replication (MacBook primary -> Mac mini standby) ----------------------------------------------
 # Token-checked, read-only on the primary, isolated from the offload path (dit/repl.py). The standby asks; the primary never calls out
