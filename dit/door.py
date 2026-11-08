@@ -19,6 +19,7 @@ WRITE_VERBS = {
     "job.second_copy": 0, "job.reverify": 0, "clip.poster": 0,
     "report.delete": 1, "report.restore": 1, "project.delete": 1, "project.restore": 1, "drive.eject": 1, "studio_sys_02.unlock": 1, "studio_sys_02.lock": 1,
     "card.clearance": 1, "group.invite": 1, "group.revoke": 1, "group.rotate": 1,
+    "slate.claim": 0, "slate.fill": 0, "slate.skip": 0,        # agents fill unreadable slates (dit/slateagent.py, docs/slate-agents.md); fill never overwrites a value, "unsure" only suggests
 }
 NEVER = {"volume.format", "volume.erase", "media.delete", "file.delete", "offload.start_without_card", "card.format", "card.erase", "drive.format"}
 RIGHTS = {"full": set(WRITE_VERBS), "read": set()}
@@ -92,7 +93,12 @@ def act(hub, agent, rights, verb, args):
     if verb not in RIGHTS.get(rights, set()):
         _log(agent, verb, args, "refused: %s token is read only" % agent)
         raise Denied("the %s token is read only" % agent)
-    res, undo = _do(hub, verb, args)
+    try:
+        res, undo = _do(hub, verb, args, agent)
+    except Exception as e:                                   # a refusal of the slate-agent verbs (setting off, claimed ...) is logged too
+        if verb.startswith("slate."):
+            _log(agent, verb, args, "refused: %s" % e)
+        raise
     _log(agent, verb, args, "done " + str(res.get("summary", "")), undo)
     return {"ok": True, "undo": undo, **{k: v for k, v in res.items() if k != "summary"}}
 
@@ -113,7 +119,26 @@ def _eject_check(hub, drive_id):
     return d, v
 
 
-def _do(hub, verb, a):
+def _do(hub, verb, a, agent=None):
+    if verb.startswith("slate."):
+        from . import slateagent
+        try:
+            if verb == "slate.claim":
+                r = slateagent.claim(a["clip_id"], agent)
+                return {**r, "summary": "claimed %s" % a["clip_id"]}, None
+            if verb == "slate.skip":
+                r = slateagent.skip(a["clip_id"], agent, a.get("note", ""))
+                return {**r, "summary": "looked at %s and left it" % a["clip_id"]}, None
+            if verb == "slate.fill":
+                if a.get("agent") and a["agent"] != agent:
+                    raise ValueError("agent in the body (%s) is not the agent of the token (%s)" % (a["agent"], agent))
+                r = slateagent.fill(a["clip_id"], a.get("fields"), agent, a.get("confidence", "clear"), a.get("note", ""))
+                undo = "/api/clip/%s/slate/undo-agent" % a["clip_id"] if r["filled"] else None
+                return {**r, "summary": "slate %s %s" % (r["result"], a["clip_id"])}, undo
+        except slateagent.Refused as e:
+            if e.code == 400:
+                raise ValueError(str(e))
+            raise Denied(str(e), e.code)
     if verb == "project.create":
         pid = projects.create_project(a["name"], a.get("client", ""), a.get("descr", ""))
         return {"id": pid, "summary": "created project %s" % a["name"]}, None

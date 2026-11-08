@@ -480,17 +480,42 @@ def _merge_clip_user(c, row):
     except ValueError:
         return
     ua, ub = a.get("user") or {}, b.get("user") or {}
-    if not ua:
-        return
-    key = lambda e: (e.get("src") != "slate", e.get("ts") or "", e.get("by") or 0)
-    merged = dict(ub)
-    for k, e in ua.items():
-        o = merged.get(k)
-        if o is None or key(e) > key(o):
-            merged[k] = e
-    if merged != ub:
-        b["user"] = merged
+    changed = False
+    if ua:
+        merged = dict(ub)
+        for k, e in ua.items():
+            o = merged.get(k)
+            if o is None or entry_key(e) > entry_key(o):
+                merged[k] = e
+        if merged != ub:
+            b["user"] = merged
+            changed = True
+    for k in AGENT_KEYS:                                  # the agent's suggestion / claim / checked mark: the newer stamp wins (a dismissed suggestion stays dismissed)
+        ea, eb = a.get(k), b.get(k)
+        if ea and (not eb or (ea.get("ts") or "") > (eb.get("ts") or "")):
+            b[k] = ea
+            changed = True
+    if changed:
         row["meta_json"] = json.dumps(b)
+
+
+AGENT_KEYS = ("slate_suggest", "slate_claim", "slate_agent")
+
+
+def entry_rank(e):
+    """Who set a clip field: 3 a person (typed, or cleared) · 2 the slate reader (src "slate") · 1 an agent's value that a person took back (src "agent-undone") · 0 an agent (src "agent:<name>")."""
+    s = (e or {}).get("src")
+    if not s:
+        return 3
+    if s == "slate":
+        return 2
+    return 1 if s == "agent-undone" else 0
+
+
+def entry_key(e):
+    """Which of two entries for one field wins (the larger key): rank first, then the newer stamp. Two AGENT values: the older stays (the Macs cannot flip-flop between two fills)."""
+    r, ts, by = entry_rank(e), (e or {}).get("ts") or "", (e or {}).get("by") or 0
+    return (r, -_to_ms(ts), -by) if r == 0 else (r, _to_ms(ts), by)
 
 
 def _hist(c, t, row, cols):

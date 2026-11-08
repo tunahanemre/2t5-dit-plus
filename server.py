@@ -6,7 +6,7 @@ import hashlib, json, logging, mimetypes, os, re, socket, subprocess, sys, threa
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from dit import player, proxy, dailies, luts, power, decoders, homecopy, config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, reports3, slate, slatereader, export, joblog, wildcards, ale, csvout, clipmeta, door, group, avsync, nle, VERSION
+from dit import player, proxy, dailies, luts, power, decoders, homecopy, config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, reports3, slate, slatereader, slateagent, export, joblog, wildcards, ale, csvout, clipmeta, door, group, avsync, nle, VERSION
 
 PORT = int(os.environ.get("DIT_PORT", "2560"))
 UI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
@@ -729,11 +729,13 @@ def _set(q, body, h):
             if k == "group_rotate_days" and (isinstance(v, bool) or not isinstance(v, int) or not 1 <= v <= 365): raise ValueError("group_rotate_days is a whole number of days, 1 to 365")
             if k == "group_rotate" and not isinstance(v, bool): raise ValueError("group_rotate is on or off")
             if k == "read_slates" and not isinstance(v, bool): raise ValueError("read_slates is on or off")
+            if k == "slate_agent_fill" and not isinstance(v, bool): raise ValueError("slate_agent_fill is on or off")
             if k == "ui_order" and (not isinstance(v, dict) or len(json.dumps(v)) > 20000): raise ValueError("ui_order is a small object {page: [section ids]}")
             if k in ("reserve_gb",) and (not isinstance(v, (int, float)) or v < 0): raise ValueError("reserve_gb must be a number of GB, 0 or more")
             if k == "reserve_gb_by_role" and (not isinstance(v, dict) or any(r not in ("A", "B", "D") or not isinstance(g, (int, float)) or g < 0 for r, g in v.items())): raise ValueError("reserve_gb_by_role is {\"A\": GB, \"B\": GB}")
             if k == "report_preset" and v not in reports2.presets() and v not in (body.get("report_presets") or {}): raise ValueError("unknown preset %s" % v)
             db.set_setting(k, v); audit.log("setting", key=k, value=v)
+            if k == "slate_agent_fill" and v: slateagent.kick("setting-on")          # switched on: clips that were waiting get their turn (debounced)
     return {"ok": True}
 
 @route("POST", "/api/alert/(\\d+)/dismiss")
@@ -811,6 +813,55 @@ def _door_act(q, body, h):
     ag, rights = _door_agent(h)
     try: return door.act(HUB, ag, rights, body.get("verb", ""), body.get("args") or {})
     except door.Denied as e: return e.code, {"error": str(e)}
+
+# ---------------- agents fill unreadable slates (dit/slateagent.py, docs/slate-agents.md) ----------------
+@route("GET", "/api/door/slates/pending")
+def _slates_pending(q, body, h):
+    """Clips whose slate was found but whose scene / shot / take is empty, with frames, what OCR half-read, the neighbours' values. Reads need no token."""
+    try: lim = max(1, min(int(q.get("limit", 20)), 100))
+    except ValueError: return 400, {"error": "limit is a number"}
+    return {"enabled": slateagent.enabled(), "clips": slateagent.pending(lim, q.get("project"), q.get("include_checked") in ("1", "true"), q.get("scope", "mine"))}
+
+@route("GET", "/api/door/slates/status")
+def _slates_status(q, body, h): return slateagent.status()
+
+@route("GET", "/api/door/slates/([^/]+)/(frame|crop)")
+def _slates_image(cid, kind, q, body, h):
+    try:
+        jid, rel = proxy.parse_id(cid)
+        t = float(q.get("t", 0))
+        j = slateagent.frame_jpeg(jid, rel, t, int(q.get("w", slateagent.FRAME_W))) if kind == "frame" else slateagent.crop_jpeg(jid, rel, t)
+    except (KeyError, ValueError) as e:
+        return 404, {"error": str(e)}
+    return 200, j, "image/jpeg"
+
+def _slate_verb(verb, cid, body, h):
+    if h.read_only: return 403, {"error": "the agent door works on this machine's own address only (loopback), never over the tailnet"}
+    ag, rights = _door_agent(h)
+    try: return door.act(HUB, ag, rights, verb, {**(body or {}), "clip_id": cid})
+    except door.Denied as e: return e.code, {"error": str(e)}
+
+@route("POST", "/api/door/slates/([^/]+)/claim")
+def _slates_claim(cid, q, body, h): return _slate_verb("slate.claim", cid, body, h)
+
+@route("POST", "/api/door/slates/([^/]+)/fill")
+def _slates_fill(cid, q, body, h): return _slate_verb("slate.fill", cid, body, h)
+
+@route("POST", "/api/door/slates/([^/]+)/skip")
+def _slates_skip(cid, q, body, h): return _slate_verb("slate.skip", cid, body, h)
+
+def _slate_person(fn, *a):
+    try: return fn(*a)
+    except slateagent.Refused as e: return e.code, {"error": str(e)}
+
+@route("POST", "/api/clip/([^/]+)/slate/accept-suggestion")
+def _slate_accept(cid, q, body, h): return _slate_person(slateagent.accept_suggestion, cid, (body or {}).get("fields"))
+
+@route("POST", "/api/clip/([^/]+)/slate/dismiss-suggestion")
+def _slate_dismiss(cid, q, body, h): return _slate_person(slateagent.dismiss_suggestion, cid)
+
+@route("POST", "/api/clip/([^/]+)/slate/undo-agent")
+def _slate_undo(cid, q, body, h): return _slate_person(slateagent.undo_agent, cid)
 
 @route("GET", "/api/group")
 def _grp(q, body, h): return group.state()
@@ -1150,6 +1201,9 @@ def boot():
             else:
                 BOOT["why"] = "standby without a peer address or token: nothing will replicate"
     READY = True
+    if mode in ("primary", "node") and os.environ.get("DIT_SLATE_AGENT", "1") != "0":
+        slateagent.AUTO = True                            # event-driven runner for unreadable slates; ONE kick at start-up, then only real events
+        slateagent.kick("start")
     log.info("ready: role=%s epoch=%s data=%s", mode, r.get("epoch"), config.DATA)
 
 

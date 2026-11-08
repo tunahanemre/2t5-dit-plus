@@ -103,7 +103,11 @@ def _slate_brief(m):
     s = m.get("slate_read")
     if not s:
         return None
-    return {"thumb": bool(s.get("thumb")), "region": s.get("region"), "t": s.get("t"), "upside_down": bool(s.get("upside_down")), "conf": s.get("conf"), "filled": s.get("filled") or [],
+    sg, ag = m.get("slate_suggest"), m.get("slate_agent")
+    return {"suggestion": {"agent": sg.get("agent"), "fields": sg.get("fields"), "note": sg.get("note"), "ts": sg.get("ts")} if sg and sg.get("status") == "open" else None,
+            "agent": {"agent": ag.get("agent"), "result": ag.get("result"), "note": ag.get("note"), "ts": ag.get("ts")} if ag else None,
+            "provenance": {f: ("typed" if not e.get("src") else "undone" if e.get("src") == "agent-undone" else e["src"]) for f, e in (m.get("user") or {}).items() if f in ("scene", "shot", "take", "roll", "camera")},
+            "thumb": bool(s.get("thumb")), "region": s.get("region"), "t": s.get("t"), "upside_down": bool(s.get("upside_down")), "conf": s.get("conf"), "filled": s.get("filled") or [],
             "unread": bool(s.get("unread")),
             "fields": {k: v.get("v") for k, v in (s.get("fields") or {}).items()}, "text": s.get("text")}
 
