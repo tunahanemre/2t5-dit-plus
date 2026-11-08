@@ -159,8 +159,8 @@ class Hub:
             log.exception("handler %s", getattr(fn, "__name__", fn))
 
     # ---- helpers ---------------------------------------------------------
-    def active_project(self):
-        pid = db.get_setting("active_project_id")
+    def active_project(self, pid=None):
+        pid = pid or db.get_setting("active_project_id")
         if not pid:
             return None
         p = db.one("SELECT * FROM project WHERE id=? AND status='open'", (pid,))

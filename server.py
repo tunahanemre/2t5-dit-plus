@@ -81,7 +81,7 @@ class ReadOnlyHub(chain.Hub):
 
     def active_project(self):
         pid = (repl.REPLICATOR.active_project_id if repl.REPLICATOR else None) or db.get_setting("active_project_id")
-        return db.one("SELECT * FROM project WHERE id=? AND status='open'", (pid,)) if pid else None
+        return super().active_project(pid)         # the same rules as the live Hub: open, and never a deleted project
 
 
 def tailnet_ip():
@@ -788,6 +788,14 @@ def _gi(q, body, h):
 @route("POST", "/api/settings")
 def _set(q, body, h):
     for k, v in body.items():
+        if k == "active_project_id":                                    # null clears the active project; an id sets it (same checks as the project picker)
+            if v is None:
+                db.set_setting("active_project_id", None); audit.log("project_active", project="")
+                if repl.REPLICATOR: repl.REPLICATOR.active_project_id = None
+            else:
+                if isinstance(v, bool) or not isinstance(v, int): raise ValueError("active_project_id is a project id, or null to clear it")
+                projects.set_active(v)
+            continue
         if k in config.DEFAULTS:
             if k == "report_layouts":
                 bad = [c for n, cols in (v or {}).items() for c in cols if c not in reports2.COLS]

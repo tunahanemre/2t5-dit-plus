@@ -236,6 +236,20 @@ def test_a_deleted_project_is_not_active(w):
     assert w.hub.active_project()["id"] == pid
 
 
+def test_settings_route_clears_and_sets_the_active_project(w):
+    import server
+    pid = new_project(w)
+    assert w.hub.active_project()["id"] == pid
+    server._set({}, {"active_project_id": None}, None)
+    assert db.get_setting("active_project_id") is None and w.hub.active_project() is None
+    server._set({}, {"active_project_id": pid}, None)
+    assert w.hub.active_project()["id"] == pid
+    with pytest.raises(ValueError):
+        server._set({}, {"active_project_id": "x"}, None)
+    ro = server.ReadOnlyHub.__new__(server.ReadOnlyHub)
+    assert ro.active_project()["id"] == pid
+
+
 # ---- data-safety-01 --------------------------------------------------------------------------------------------------------------------------
 def test_suffixed_system_volume_names_keep_their_rules(w):
     new_project(w)
