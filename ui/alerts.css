@@ -1,0 +1,88 @@
+/* ALERTS DRAWER + header bell + toast (ui/alerts.js). Look A: radius 0, no left-edge accents (a small square carries the level), dark and light from the app tokens.
+   Loaded LAST so the two small RAIL FIX rules at the end win over app.css without editing it (merge-safe). */
+
+/* ---------- the bell in the header, next to the theme button ---------- */
+.top #alerts-btn,.top #theme{width:44px;height:44px;min-width:44px}
+#alerts-btn{position:relative;margin-right:6px}
+#alerts-btn svg{width:20px;height:20px}
+#alerts-btn.has{color:var(--ink)}
+.al-badge{position:absolute;top:3px;left:calc(50% + 9px);min-width:16px;height:16px;padding:0 4px;display:inline-block;background:var(--accent);color:var(--accent-ink);font:800 10px/16px var(--mono);text-align:center;letter-spacing:0;pointer-events:none}
+.al-badge[hidden]{display:none}
+.al-badge.hot{background:var(--warn);color:#14100A}
+:root[data-theme="light"] .al-badge.hot{color:#fff}
+@media (prefers-color-scheme:light){:root:not([data-theme]) .al-badge.hot{color:#fff}}
+
+/* ---------- the drawer ---------- */
+.al-drw{position:fixed;inset:0;z-index:96;pointer-events:none}.al-drw.on{pointer-events:auto}
+.al-scrim{position:absolute;inset:0;background:var(--scrim);opacity:0;transition:opacity .22s}.al-drw.on .al-scrim{opacity:1}
+.al-panel{position:absolute;top:0;right:0;bottom:0;width:min(460px,100vw);display:flex;flex-direction:column;background:var(--surface);border-left:1px solid var(--line2);box-shadow:var(--shadow);transform:translateX(104%);transition:transform .26s var(--ease)}
+.al-drw.on .al-panel{transform:none}
+.al-panel>header{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:14px 16px 12px 20px;border-bottom:1px solid var(--line)}
+.al-panel h2{margin:0;font:800 20px var(--sans)}.al-panel h2:focus{outline:none}.al-panel h2:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.al-sub{margin-top:2px;font:600 12px var(--mono);letter-spacing:.04em;color:var(--muted)}
+.al-x{display:inline-flex;align-items:center;justify-content:center;flex:none;width:44px;height:44px;border:1px solid transparent;background:none;color:var(--muted);font-size:26px;line-height:1}
+.al-x:hover{background:var(--surface2);border-color:var(--line);color:var(--ink)}
+.al-bar{display:flex;gap:8px;flex-wrap:wrap;padding:10px 20px;border-bottom:1px solid var(--line)}
+.al-b{display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px;padding:0 14px;border:1px solid var(--line2);background:var(--surface2);color:var(--ink);font:700 13px var(--sans);white-space:nowrap;cursor:pointer}
+.al-b:hover:not(:disabled){border-color:var(--faint);background:var(--surface)}
+.al-b:disabled{opacity:.45;cursor:default}
+.al-b[hidden]{display:none}
+.al-body{flex:1;overflow:auto;padding:0 20px 24px}
+.al-sec{margin-top:18px}
+.al-sec h3{display:flex;align-items:center;gap:8px;margin:0 0 6px;font:700 11.5px var(--mono);text-transform:uppercase;letter-spacing:.12em;color:var(--muted)}
+.al-n{display:inline-block;min-width:18px;padding:0 5px;background:var(--surface2);border:1px solid var(--line2);color:var(--ink);font:700 11px/16px var(--mono);text-align:center;letter-spacing:0}
+.al-list{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
+.al-row{display:flex;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
+.al-sw{flex:none;width:10px;height:10px;margin-top:5px;background:var(--info)}
+.al-row[data-lv="act"] .al-sw,.al-toast .al-sw{background:var(--bad)}.al-row[data-lv="warn"] .al-sw{background:var(--warn)}.al-row.dim .al-sw{background:var(--faint)}
+.al-main{flex:1;min-width:0}
+.al-top{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px}
+.al-src{font:800 14px var(--sans);overflow-wrap:anywhere}
+.al-row:not(.unread) .al-src{font-weight:600;color:var(--muted)}
+.al-kind{font:600 11px var(--mono);letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
+.al-new{padding:0 6px;background:var(--accent);color:var(--accent-ink);font:800 10px/16px var(--mono);letter-spacing:.08em;text-transform:uppercase}
+.al-t{margin-left:auto;font:600 11px var(--mono);color:var(--faint);white-space:nowrap}
+.al-msg{margin:4px 0 0;font-size:14px;line-height:1.45;overflow-wrap:anywhere}
+.al-act{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.al-empty{display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;padding:56px 12px;color:var(--muted)}
+.al-empty svg{width:40px;height:40px;color:var(--ok)}.al-empty b{font:800 18px var(--sans);color:var(--ink)}.al-empty span{max-width:30ch;font-size:14px}
+.al-gone{margin-top:22px;border-top:1px solid var(--line)}
+.al-gone summary{display:flex;align-items:center;min-height:44px;cursor:pointer;font:700 11.5px var(--mono);text-transform:uppercase;letter-spacing:.12em;color:var(--muted)}
+.al-gone summary:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.al-undo{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 20px;background:var(--surface2);border-bottom:1px solid var(--accent);font-size:14px}
+.al-drw :focus-visible,.al-toast :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+/* ---------- the toast: one compact message for a new alert that needs action ---------- */
+.al-toast{position:fixed;top:68px;right:16px;z-index:110;display:flex;align-items:center;gap:12px;width:min(440px,calc(100vw - 32px));padding:10px 8px 10px 14px;background:var(--surface2);border:1px solid var(--bad);box-shadow:var(--shadow);opacity:0;transform:translateY(-6px);transition:opacity .2s,transform .2s var(--ease)}
+.al-toast.on{opacity:1;transform:none}
+.al-toast .al-sw{margin-top:0}
+.al-tx{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;font-size:13px}
+.al-tx b{font:800 13px var(--sans);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.al-tx span{color:var(--muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+
+/* the old inline banners are gone; also the alert count no longer sits on the rail or in the More list (it is on the bell) */
+#banner{display:none}
+#nal,.mitem .badge{display:none!important}
+
+/* a card the drawer's Show jumped to */
+.al-flash{outline:2px solid var(--accent);outline-offset:3px}
+
+@media (max-width:520px){
+  .al-panel{width:100vw;border-left:0}
+  .al-toast{top:64px;right:8px;left:8px;width:auto}
+  .al-bar{padding:10px 16px}.al-body{padding:0 16px 24px}.al-undo{padding:6px 16px}
+}
+@media (prefers-reduced-motion:reduce){.al-panel,.al-scrim,.al-toast{transition:none}}
+
+/* ---------- RAIL FIX (the maintainer 2026-11-08, second screenshot) ----------
+   1. a count that stays on a rail item sits at the TOP-RIGHT CORNER OF THE ICON (outside it, never over it), "99+" for big numbers (the page script caps the text);
+   2. rail labels such as CALCULATOR fit inside their tile with padding: the rail is 104 px (was 92) and the label is a little tighter. */
+.tab .badge{padding:0 4px;min-width:18px;font-size:10px}
+@media (min-width:761px){
+  .app{grid-template-columns:104px minmax(0,1fr)}
+  .tab{padding:0 6px;font-size:10px;letter-spacing:.07em}
+  .tab .badge{top:8px;right:auto;left:calc(50% + 13px)}
+}
+@media (max-width:760px){
+  .tab .badge{top:5px;left:calc(50% + 12px)}
+}
