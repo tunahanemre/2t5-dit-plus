@@ -1226,7 +1226,10 @@ class Worker(threading.Thread):
         LIVE[pid] = {"clip": rel, "t0": LIVE.get(pid, {}).get("t0") or t0, **runner.progress}
         res = {"ok": False, "reason": "internal error"}
         try:
-            if j["kind"] == "player":
+            if j["kind"] == "setup":
+                from . import firstrun
+                res = firstrun.run_install(c["rel"], runner)
+            elif j["kind"] == "player":
                 res = self.work_player(j, c, runner)
             else:
                 root, out_rel, why = out_path_for(j, jid, rel)

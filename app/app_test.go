@@ -65,6 +65,8 @@ func TestServerSentEventsAreNotBuffered(t *testing.T) {
 
 func TestWhenTheServerIsDownThePageShowsTheRealError(t *testing.T) {
 	a := NewApp("1", "x", true) // port 1: nothing listens
+	full := fake(map[string]bool{venv: true, srv: true, plst: true}, "") // a Mac with everything: the plain "does not answer" page, not the missing-items page
+	a.probe = &full
 	err := a.EnsureServer(time.Second)
 	if err == nil || !strings.Contains(err.Error(), "does not answer") {
 		t.Fatalf("expected the real error, got %v", err)

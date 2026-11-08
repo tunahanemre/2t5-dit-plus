@@ -24,6 +24,8 @@ type App struct {
 	client  *http.Client
 	mu      sync.Mutex
 	lastErr string
+	probe   *Prober    // tests only: a fake Mac
+	opened  [][]string // tests only: what would have been opened
 }
 
 func NewApp(port, label string, noLaunchd bool) *App {
@@ -99,6 +101,8 @@ func (a *App) startup() {
 	go func() {
 		if err := a.EnsureServer(20 * time.Second); err != nil {
 			a.setErr(err.Error())
+		} else {
+			a.recheck()
 		}
 	}()
 }
@@ -121,8 +125,56 @@ func (a *App) Handler() http.Handler {
 			msg = e + "\n\n" + msg
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if ms := Prereqs(a.prober()); len(ms) > 0 { // something this Mac lacks: say what and how to get it, not only "the server does not answer"
+			w.WriteHeader(http.StatusServiceUnavailable)
+			fmt.Fprint(w, PrereqPage(ms, msg))
+			return
+		}
 		w.WriteHeader(http.StatusBadGateway)
 		fmt.Fprintf(w, errPage, html.EscapeString(msg))
 	}
-	return p
+	mux := http.NewServeMux()
+	mux.HandleFunc("/_native/open", a.openHandler)
+	mux.Handle("/", p)
+	return mux
+}
+
+func (a *App) prober() Prober {
+	if a.probe != nil {
+		return *a.probe
+	}
+	return RealProber()
+}
+
+// openHandler opens a download page or Terminal for the person. Only the addresses shown on the missing-items page are accepted, and only https ones.
+func (a *App) openHandler(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	switch {
+	case q.Get("app") == "Terminal":
+		a.opener("-a", "Terminal")
+	case allowedLinks(Prereqs(a.prober()))[q.Get("u")]:
+		a.opener(q.Get("u"))
+	default:
+		http.Error(w, "not allowed", http.StatusForbidden)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *App) opener(args ...string) {
+	if a.noLaunc { // sandbox / tests: never open anything
+		a.opened = append(a.opened, args)
+		return
+	}
+	_ = exec.Command("/usr/bin/open", args...).Start()
+}
+
+// recheck asks the server to look again at what this Mac has (cheap, in the background) every time the app opens, so something that went missing since last time shows at once.
+func (a *App) recheck() {
+	go func() {
+		c := &http.Client{Timeout: 10 * time.Second}
+		if resp, err := c.Get(a.base() + "/api/setup/deps?refresh=1"); err == nil {
+			resp.Body.Close()
+		}
+	}()
 }

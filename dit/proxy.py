@@ -202,7 +202,8 @@ def build_player(job_id, rel, runner):
     if fam != "ffmpeg" and not decoders.can_decode(fam):
         st = "needs_decoder" if fam in ("braw", "r3d", "arri") else "unsupported"
         set_state(job_id, first, state=st, reason=decoders.note_for(fam))
-        return {"ok": False, "reason": decoders.note_for(fam)}
+        from . import firstrun
+        return {"ok": False, "reason": decoders.note_for(fam), "needs": firstrun.gate(fam) if fam in ("braw", "r3d", "arri") else None}
     if fam == "ffmpeg" and not decoders.ffmpeg():
         set_state(job_id, first, state="failed", reason="the bundled ffmpeg is missing or failed its checksum")
         return {"ok": False, "reason": "the bundled ffmpeg is missing or failed its checksum"}
