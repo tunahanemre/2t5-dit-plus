@@ -110,4 +110,14 @@ def test_handover_has_the_thumbnail_report_and_the_clip_report(lite, monkeypatch
     assert "A001_C001.mov" in html
 
 
+# ---- item 13: FX6 and C70 have library rows ------------------------------------------------------------------------------------------------
+def test_fx6_and_c70_have_sourced_rows():
+    fx6 = calc.formats("FX6")
+    assert len(fx6) >= 5 and all(r["source"].startswith("https://") and r["mbps"] for r in fx6)
+    assert {r["fps"] for r in fx6} >= {24, 25, 29.97, 50, 59.94} and all(r["verified"] is False for r in fx6)       # nothing claimed as maker-verified
+    c70 = calc.formats("C70")
+    assert c70 and c70[0]["mbps"] == 410.0 and c70[0]["source"].startswith("https://")
+    assert calc.rate("Sony FX6", fps=25)["mbps"] > 0
+
+
 # ---- END ----
