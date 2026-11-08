@@ -3,17 +3,13 @@ fake cards and drives (disk images) are plugged. The link is cut by restarting a
 No real drive, card, Tailscale, Telegram or live server is touched."""
 import json, os, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
 import pytest
-from helpers import Imgs, SANDBOX, fill_sony_card, wait_for
+from helpers import Imgs, SANDBOX, fill_sony_card, wait_for, free_port
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOKEN = "t-" + "0123456789abcdef" * 3
 DEAD = 9                                       # a port nobody listens on: "the other Mac is not reachable"
 
-
-def free_port():
-    import socket
-    s = socket.socket(); s.bind(("127.0.0.1", 0)); p = s.getsockname()[1]; s.close(); return p
 
 
 class NodeProc:

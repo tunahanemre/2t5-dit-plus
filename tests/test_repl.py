@@ -6,17 +6,13 @@ A real offload runs on the primary; everything the standby shows is checked agai
 No real drive, card, Silverstack, Telegram or Tailscale is touched."""
 import hashlib, json, os, signal, sqlite3, subprocess, sys, tempfile, threading, time, urllib.request, urllib.error, shutil
 import pytest
-from helpers import Imgs, SANDBOX, fill_sony_card, wait_for
+from helpers import Imgs, SANDBOX, fill_sony_card, wait_for, free_port
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from dit import repl, role, config, db, VERSION
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOKEN = "t-" + "0123456789abcdef" * 3
 
-
-def free_port():
-    import socket
-    s = socket.socket(); s.bind(("127.0.0.1", 0)); p = s.getsockname()[1]; s.close(); return p
 
 
 class Node:
