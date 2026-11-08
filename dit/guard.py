@@ -39,6 +39,11 @@ def system_volume_name(*names):
     return any(base_name(n) in config.SYSTEM_VOLUMES or n in config.SYSTEM_VOLUMES for n in names if n)
 
 
+def is_drive_copy(name):
+    """True for the Drive-copy volume (STUDIO-SYS-02), ignoring the ' N' suffix macOS adds when an old mount point lingers ('STUDIO-SYS-02 1' is still STUDIO-SYS-02)."""
+    return bool(name) and base_name(name) == config.DRIVE_COPY_VOLUME
+
+
 def never_card_reason(root, *names):
     """Why this volume can NEVER be a camera/recorder card (a text), or None. Name patterns (2T5-*, 4TE##/4TEX##), the configured system volumes, and any 2T5 marker file
     at the root (.system-vault-id, .2t5-assets-drive, .system-mount-sentinel, .2t5-dit-drive, .2t5-volume ...; only our own .2t5-card-id is not one). Reads the root listing only."""

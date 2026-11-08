@@ -337,10 +337,10 @@ def issue(doc, drive_roots=()):
         for root, sub in drive_roots:                           # also on the copy drives: <drive>/<project>/_REPORTS/
             try:
                 nm = os.path.basename(root.rstrip("/"))
-                if nm == config.DRIVE_COPY_VOLUME and lvl in ("day", "project"):
+                if guard.is_drive_copy(nm) and lvl in ("day", "project"):
                     continue                                 # STUDIO-SYS-02 (Drive copy): only the job's own reports, once; no day / project revisions there
                 if guard.prove(root): continue
-                pre = ((db.get_setting("system_volume_folder", "_DIT-OFFLOADS") or "_DIT-OFFLOADS").strip("/") + "/") if nm in config.SYSTEM_VOLUMES else ""
+                pre = ((db.get_setting("system_volume_folder", "_DIT-OFFLOADS") or "_DIT-OFFLOADS").strip("/") + "/") if guard.system_volume_name(nm) else ""
                 d = guard.safe_mkdirs(root, "%s%s/_REPORTS/%s" % (pre, doc["project"], lvl))
                 tp = os.path.join(d, os.path.basename(p))
                 if not os.path.exists(tp):
@@ -422,7 +422,7 @@ def handover(day_id):
             tp = os.path.join(d, n)
             k = 1
             while os.path.exists(tp):
-                k += 1; tp = os.path.join(d, "%s.r%d" % (n, k))
+                k += 1; stem, ext = os.path.splitext(n); tp = os.path.join(d, "%s.r%d%s" % (stem, k, ext))      # the revision goes BEFORE the extension (D01.r2.ale): post software opens by extension
             with open(tp, "wb") as f: f.write(data)
             os.chmod(tp, 0o444)
         written.append(d)
