@@ -1,8 +1,8 @@
 'use strict';
-/* GPU view tools for the player (WebGL2): a .cube 3D LUT, false colour, zebra and focus peaking, all in ONE fragment shader on whatever is shown (a video frame, a proxy frame or a /frame still).
-   FALSE COLOUR copies Blackmagic's in-camera scheme (Pocket Cinema Camera manual, March 2025, "False Color": chart 95%WC / 80%WC / MG+1 / 18%MG / NBDL / BDL; colours sampled from the chart in the manual,
+/* GPU view tools for the player (WebGL2): a .cube 3D LUT, false color, zebra and focus peaking, all in ONE fragment shader on whatever is shown (a video frame, a proxy frame or a /frame still).
+   FALSE COLOR copies Blackmagic's in-camera scheme (Pocket Cinema Camera manual, March 2025, "False Color": chart 95%WC / 80%WC / MG+1 / 18%MG / NBDL / BDL; colors sampled from the chart in the manual,
    thresholds read off it and expressed in STOPS around 18% grey) and ALWAYS measures the ORIGINAL signal (never the LUT'd image): the code value is turned into scene exposure with the clip's own camera log
-   curve (stops relative to 18% grey), so a colour means the same exposure on every camera. Rec.709 clips are measured as IRE on the 709 signal; an unknown curve is measured as IRE on the raw signal.
+   curve (stops relative to 18% grey), so a color means the same exposure on every camera. Rec.709 clips are measured as IRE on the 709 signal; an unknown curve is measured as IRE on the raw signal.
    Zebra and peaking work on the picture as shown (after the LUT when it is on).
    Exposes DITGL = { parseCube, create, curveOf, stopsOf, BANDS, CURVES }. create(canvas) returns null when WebGL2 is missing. */
 const DITGL = (() => {
@@ -59,7 +59,7 @@ const DITGL = (() => {
     if (i.view_lut_baked) return { i: 0, label: 'Rec.709 decode of RAW', note: 'IRE on the Rec.709 decode of the RAW', raw709: true };
     return curveOf(i.camera_log);
   }
-  /* Blackmagic false colour, in stops around 18% grey (the same table is in the shader): colours sampled from the chart in the manual */
+  /* Blackmagic false color, in stops around 18% grey (the same table is in the shader): colors sampled from the chart in the manual */
   const BANDS = (clip) => [
     { id: 'wc95', name: '95%WC', note: 'White clipping', from: clip - .15, col: [226, 12, 2] },
     { id: 'wc80', name: '80%WC', note: 'Near white clipping', from: clip - .45, col: [252, 247, 24] },

@@ -160,7 +160,7 @@ try:
         # ---------------- false colour on the real picture, legend, label, per-curve text
         pg.keyboard.press("Home"); sl(.4); pg.keyboard.press("f"); sl(.5); ok("false-on", S()["tool"] == "false" and pg.locator(".pl-legend:not([hidden]) .pl-lgi").count() == 9)
         lg = pg.inner_text(".pl-legend"); ok("legend-bmd-names", all(k in lg for k in ("95%WC", "80%WC", "MG+1", "18%MG", "NBDL", "BDL")) and "Rec.709" in lg, lg)
-        ok("false-badge", "False colour" in pg.inner_text("#pl-badge") and "709" in pg.inner_text("#pl-badge"))
+        ok("false-badge", "False color" in pg.inner_text("#pl-badge") and "709" in pg.inner_text("#pl-badge"))
         fr = pg.locator(".pl-cv").bounding_box(); cw = pg.evaluate("document.querySelector('.pl-cv').width"); ch = pg.evaluate("document.querySelector('.pl-cv').height")
         row = int(ch * (FX.H - 30) / FX.H); got = [px(".pl-cv", int(cw * (i + .5) / 7), row) for i in range(7)]
         want = [(119, 22, 119), (30, 0, 219), (86, 200, 60), (241, 179, 188), None, (252, 247, 24), (226, 12, 2)]
