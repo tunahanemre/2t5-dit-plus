@@ -12,12 +12,19 @@ import Vision
 import CoreGraphics
 import ImageIO
 
+// Slate reader v2: `--rects` finds the rectangles (clapperboard candidates) of each image instead of reading text:
+//   {"i":0,"w":W,"h":H,"rects":[{"q":[tlx,tly,trx,try,brx,bry,blx,bly],"c":0.9}, ...]}   corners as fractions, origin top-left
+// `--minh F` sets the smallest text height (fraction of the image) Vision looks for; crops of one cell are read with a small value.
 var orient: CGImagePropertyOrientation = .up
 var langs = ["en-US", "tr-TR"]
 var level: VNRequestTextRecognitionLevel = .accurate
+var rectsMode = false
+var minH: Float = 0.012
 var it = CommandLine.arguments.dropFirst().makeIterator()
 while let a = it.next() {
     switch a {
+    case "--rects": rectsMode = true
+    case "--minh": minH = Float(it.next() ?? "0.012") ?? 0.012
     case "--orient":
         switch it.next() ?? "up" {
         case "down": orient = .down
@@ -64,11 +71,31 @@ while let head = readExact(4) {
     guard let src = CGImageSourceCreateWithData(body as CFData, nil), let cg = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
         print("{\"i\":\(idx),\"err\":\"decode\"}"); fflush(stdout); continue
     }
+    if rectsMode {
+        let rq = VNDetectRectanglesRequest()
+        rq.minimumAspectRatio = 0.25
+        rq.maximumAspectRatio = 1.0
+        rq.minimumSize = 0.12
+        rq.minimumConfidence = 0.35
+        rq.maximumObservations = 8
+        rq.quadratureTolerance = 30
+        var rs = [String]()
+        do {
+            try VNImageRequestHandler(cgImage: cg, orientation: orient, options: [:]).perform([rq])
+            for r in (rq.results ?? []) {
+                func p(_ q: CGPoint) -> String { String(format: "%.4f,%.4f", q.x, 1.0 - q.y) }
+                rs.append(String(format: "{\"q\":[%@,%@,%@,%@],\"c\":%.3f}", p(r.topLeft), p(r.topRight), p(r.bottomRight), p(r.bottomLeft), r.confidence))
+            }
+        } catch {}
+        print("{\"i\":\(idx),\"w\":\(cg.width),\"h\":\(cg.height),\"rects\":[\(rs.joined(separator: ","))]}")
+        fflush(stdout)
+        continue
+    }
     let req = VNRecognizeTextRequest()
     req.recognitionLevel = level
     req.usesLanguageCorrection = false
     req.recognitionLanguages = langs
-    req.minimumTextHeight = 0.012
+    req.minimumTextHeight = minH
     var out = [String]()
     do {
         try VNImageRequestHandler(cgImage: cg, orientation: orient, options: [:]).perform([req])

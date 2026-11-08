@@ -104,6 +104,7 @@ def _slate_brief(m):
     if not s:
         return None
     return {"thumb": bool(s.get("thumb")), "region": s.get("region"), "t": s.get("t"), "upside_down": bool(s.get("upside_down")), "conf": s.get("conf"), "filled": s.get("filled") or [],
+            "unread": bool(s.get("unread")),
             "fields": {k: v.get("v") for k, v in (s.get("fields") or {}).items()}, "text": s.get("text")}
 
 

@@ -11,7 +11,7 @@
 Setting `read_slates` (default ON). Frames never touch a disk: they travel through pipes, so there is nothing to clean up."""
 from __future__ import annotations
 import array, hashlib, json, logging, os, queue, struct, subprocess, threading, time
-from . import config, db, dual, meta, node, slateparse
+from . import config, db, dual, meta, node, slateboard, slateparse
 
 log = logging.getLogger("dit.slate")
 TOOLS_SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools")
@@ -127,9 +127,11 @@ class FfmpegSource:
                      "fps=%s,scale=%d:-2" % (rate, FRAME_W), "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "3", "pipe:1"], 120)
         return [(start + i / rate, j) for i, j in enumerate(_split_jpegs(data or b""))]
 
-    def frame_at(self, t, hi=False):
+    def frame_at(self, t, hi=False, w=None):
+        """One frame as JPEG. `w`: the widest cut wanted (the source's own width when it is smaller): the board pass reads a 4K clip at up to 3840 px."""
+        vf = "scale='min(%d,iw)':-2:flags=lanczos" % w if w else "scale=%d:-2:flags=lanczos" % (HI_W if hi else FRAME_W)
         data = _run([self.ff, "-v", "error", "-nostdin", "-ss", "%.3f" % max(0, t), "-i", self.path, "-an", "-sn", "-frames:v", "1", "-vf",
-                     "scale=%d:-2:flags=lanczos" % (HI_W if hi else FRAME_W), "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "2", "pipe:1"], 120)
+                     vf, "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "2", "pipe:1"], 120)
         j = _split_jpegs(data or b"")
         return j[0] if j else None
 
@@ -186,7 +188,7 @@ class BrawSource:
                 pos, k = pos + 4 + n, k + 1
         return out
 
-    def frame_at(self, t, hi=False):
+    def frame_at(self, t, hi=False, w=None):
         i = min(self.n - 1, max(0, int(round(t * self.fps))))
         data = _run([self.exe, self.lib, self.path, "frames", str(i)] + (["hi"] if hi else []), 180) or b""
         n = struct.unpack(">I", data[:4])[0] if len(data) >= 4 else 0
@@ -204,14 +206,13 @@ def source_for(path, tech):
 
 
 # ---------------------------------------------------------------------------------------------------------------- OCR
-def ocr(images, orient="up"):
-    """[jpeg bytes] -> [list of OCR words] (same order). Raises Unavailable when the helper is missing."""
+def _vision(images, args, key, timeout_each=8):
     exe = tool("ocr")
     if not exe:
         raise Unavailable("OCR helper not available")
     buf = b"".join(struct.pack(">I", len(b)) + b for b in images)
     try:
-        r = subprocess.run(NICE + [exe, "--orient", orient], input=buf, capture_output=True, timeout=60 + 8 * len(images))
+        r = subprocess.run(NICE + [exe] + args, input=buf, capture_output=True, timeout=60 + timeout_each * len(images))
     except (subprocess.TimeoutExpired, OSError) as e:
         raise Unavailable("OCR failed: %s" % e)
     out = {}
@@ -220,8 +221,18 @@ def ocr(images, orient="up"):
             j = json.loads(ln)
         except ValueError:
             continue
-        out[j.get("i")] = j.get("obs") or []
+        out[j.get("i")] = j.get(key) or []
     return [out.get(i, []) for i in range(len(images))]
+
+
+def ocr(images, orient="up", minh=None):
+    """[jpeg bytes] -> [list of OCR words] (same order). Raises Unavailable when the helper is missing. `minh`: the smallest text height to look for (fraction of the image)."""
+    return _vision(images, ["--orient", orient] + (["--minh", str(minh)] if minh else []), "obs")
+
+
+def rects(jpeg_bytes):
+    """One frame -> the rectangles Vision sees in it (clapperboard candidates): [{"q": [tlx,tly,trx,try,brx,bry,blx,bly], "c": conf}] as fractions of the frame."""
+    return _vision([jpeg_bytes], ["--rects"], "rects")[0]
 
 
 class _Run:
@@ -229,11 +240,16 @@ class _Run:
 
     def __init__(self):
         self.seen, self.reads, self.claps = [], [], {}
+        self.hints = []                      # frames where at least one label word was read (the slate may be small / far)
+        self.frames = {}                     # t -> (region, jpeg) of every frame scanned (the board pass re-cuts the likely ones at full size)
+        self.board = []                      # readings from the board pass: {"t", "region", "parsed", "look", "method", "rot", "jpeg"}
 
     def note(self, cand):
         p = cand["parsed"]
         if p["families"] >= 2:
             self.seen.append(cand)
+        if p["families"] >= 1:
+            self.hints.append(cand)
         if p["is_slate"]:
             self.reads.append(cand)
 
@@ -280,13 +296,15 @@ def _scan(frames, ocr_fn, region, stats, run):
     """Read frames (already in priority order); every frame is noted in `run`. Stops once two readings agree on a complete slate."""
     for lo in range(0, len(frames), BATCH):
         batch = frames[lo:lo + BATCH]
+        for t, j in batch:
+            run.frames[round(t, 2)] = (region, j)
         up = ocr_fn([j for _, j in batch], "up")
         stats["ocr_calls"] += 1
         stats["frames"] += len(batch)
         flips = []
         for (t, j), obs in zip(batch, up):
             p = slateparse.parse_frame(obs)
-            run.note({"t": round(t, 2), "region": region, "upside_down": False, "parsed": p, "jpeg": j})
+            run.note({"t": round(t, 2), "region": region, "upside_down": False, "parsed": p, "jpeg": j, "obs": obs})
             if p["try_flip"]:
                 flips.append((t, j))
         if flips:
@@ -294,20 +312,20 @@ def _scan(frames, ocr_fn, region, stats, run):
             stats["ocr_calls"] += 1
             stats["frames"] += len(flips)
             for (t, j), obs in zip(flips, down):
-                run.note({"t": round(t, 2), "region": region, "upside_down": True, "parsed": slateparse.parse_frame(obs), "jpeg": j})
+                run.note({"t": round(t, 2), "region": region, "upside_down": True, "parsed": slateparse.parse_frame(obs), "jpeg": j, "obs": obs})
         if run.agreed():
             break
 
 
 def _sharper(src, ocr_fn, stats, run):
     """A lone digit (take 4) is the first thing OCR drops at 1280 px. The frames that showed slate labels are cut again at twice the size and read once more,
-    plain and with more contrast (chalk, faded marker). At most two frames, only when no complete slate has been read twice."""
+    plain and with more contrast (chalk, faded marker). At most three frames, only when no complete slate has been read twice."""
     if run.agreed() or not run.seen:
         return
     order = {}
     for c in sorted(run.seen, key=lambda c: (-c["parsed"]["families"], -c["parsed"]["score"])):
-        order.setdefault(round(c["t"] / 2), c)                    # one frame per 2-second stretch
-    for c in list(order.values())[:2]:
+        order.setdefault(round(c["t"]), c)                        # one frame per second
+    for c in list(order.values())[:3]:
         hi = src.frame_at(c["t"], hi=True)
         if not hi:
             continue
@@ -318,7 +336,8 @@ def _sharper(src, ocr_fn, stats, run):
                 break
             stats["ocr_calls"] += 1
             stats["frames"] += 1
-            run.note({"t": c["t"], "region": c["region"], "upside_down": c["upside_down"], "parsed": slateparse.parse_frame(ocr_fn([img], orient)[0]), "jpeg": hi})
+            obs2 = ocr_fn([img], orient)[0]
+            run.note({"t": c["t"], "region": c["region"], "upside_down": c["upside_down"], "parsed": slateparse.parse_frame(obs2), "jpeg": hi, "obs": obs2, "variant": "hi" if variant else "enh"})
             if run.agreed():
                 return
 
@@ -328,12 +347,13 @@ def _enhance(jpeg):
     return _run([ff, "-v", "error", "-nostdin", "-i", "pipe:0", "-vf", "eq=contrast=1.6:saturation=0,unsharp=5:5:1.2", "-frames:v", "1", "-f", "mjpeg", "-q:v", "2", "pipe:1"], 30, inp=jpeg) if ff else None
 
 
-def read_clip(path, tech, ocr_fn=None, source=None):
+def read_clip(path, tech, ocr_fn=None, source=None, debug=None):
     """Look for a slate in one clip file. -> {"frame": {t, region, upside_down, jpeg}, "parsed": {...}, "stats": {...}} or None (no slate / nothing to read)."""
     t0 = time.time()
     src = source or source_for(path, tech)
     if src is None:
         return None
+    own_ocr = ocr_fn is None
     ocr_fn = ocr_fn or ocr
     dur = src.duration or float(tech.get("duration") or 0) or None
     stats = {"frames": 0, "ocr_calls": 0, "clap": None}
@@ -359,13 +379,171 @@ def read_clip(path, tech, ocr_fn=None, source=None):
         if run.agreed():
             break
     _sharper(src, ocr_fn, stats, run)
+    if own_ocr and not run.agreed():
+        try:
+            _board_pass(src, run, stats, t0)
+        except Unavailable:
+            raise
+        except Exception:
+            log.exception("slate reader: board pass")
     stats["ms"] = int((time.time() - t0) * 1000)
-    fields, best = consensus(run.reads)
-    if not best:
+    if debug is not None:
+        debug["run"] = run
+    return finish(run, stats, tech)
+
+
+# ---------------------------------------------------------------------------------------------------------------- the board pass and the vote
+BOARD_W = 3840                   # the widest cut of a frame given to the board pass (a 4K clip keeps its own detail)
+BOARD_FRAMES = 6                # frames given the full board treatment
+BOARD_BUDGET_S = 70.0            # seconds one clip may spend on it
+MIN_FRAMES = 1                  # distinct half-second frames that must agree (two readings are always needed; the second look at a frame gives two)
+MIN_SHARE = 0.6                  # share of the weight among the values read for the field
+CONF_MIN = 0.6                   # a value below this is never written: the clip says "slate found, could not read" instead
+METHOD_W = {"plain": 0.85, "board": 0.85, "cell": 1.0, "vcell": 1.0, "val": 1.0}
+
+
+def _board_frames(run, stats):
+    """Times to re-cut at full size: frames that showed slate labels first, then ones with any label word, else a few spread over the first seconds."""
+    out, seen = [], set()
+
+    def add(t, quarter, obs=None):
+        k = round(t * 2)
+        if k in seen:
+            return
+        seen.add(k)
+        out.append((t, quarter, obs))
+    for c in sorted(run.seen, key=lambda c: (-c["parsed"]["families"], -c["parsed"]["score"])):
+        add(c["t"], True, None if c["upside_down"] else c.get("obs"))
+    for c in sorted(run.hints, key=lambda c: -c["parsed"]["families"]):
+        add(c["t"], True, None if c["upside_down"] else c.get("obs"))
+    if len(out) < 3:
+        ts = sorted(run.frames)
+        clap = next(iter(run.claps.values()), None)
+        if clap is not None:
+            ts.sort(key=lambda t: abs(t - (clap - 0.4)))
+            blind = ts[:4]
+        else:
+            blind = [ts[int(i * (len(ts) - 1) / 3.0)] for i in range(4)] if len(ts) >= 4 else ts
+        for t in blind:
+            add(t, False)
+    return out[:BOARD_FRAMES]
+
+
+def _board_pass(src, run, stats, t0):
+    deadline = t0 + BOARD_BUDGET_S
+    box_ocr = lambda imgs, minh: ocr(imgs, "up", minh)
+    n = 0
+    for t, quarter, hint in _board_frames(run, stats):
+        if time.time() > deadline:
+            break
+        hi = src.frame_at(t, hi=True, w=BOARD_W)
+        if not hi:
+            continue
+        region =(run.frames.get(round(t, 2)) or ("head",))[0]
+        rs = slateboard.read_frame(hi, box_ocr, rects, stats, deadline, quarter, hint)
+        n += 1
+        for r in rs:
+            run.board.append(dict(r, t=round(t, 2), region=region, jpeg=hi))
+        if n >= 3 and _covered(run):
+            break
+    stats["board_frames"] = n
+
+
+
+def _covered(run):
+    f, _ = decide(run)
+    seen_core = {l for r in run.board + run.reads for l in r["parsed"]["labels"] if l in slateparse.CORE}
+    return bool(f) and seen_core <= set(f)
+
+
+def _readings(run):
+    """Every reading that counts as a slate: (key, t, region, upside_down, parsed, weight, jpeg)."""
+    out = []
+    for c in run.reads:
+        if not c["parsed"]["is_slate"]:
+            continue
+        out.append(((c["t"], "plain", c["upside_down"], c.get("variant")), c["t"], c["region"], c["upside_down"], c["parsed"], METHOD_W["plain"], c["jpeg"]))
+    for b in run.board:
+        p = b["parsed"]
+        if p["is_slate"]:
+            out.append(((b["t"], b["look"], b["method"], b["rot"], b.get("quad")), b["t"], b["region"], b["rot"] == 180, p, METHOD_W[b["method"]], b["jpeg"]))
+    return out
+
+
+def _is_prefix(a, b):
+    return len(b) > len(a) and b.startswith(a) and b[len(a)] in "/-."
+
+
+def decide(run):
+    """All readings of a clip -> ({field: {v, conf, how, votes, of}} that may be WRITTEN, {field: [maybe values]}).
+    A value needs at least two separate readings (other frame, other look, cell vs whole board), more than 60 % of the weight among the values read for that field
+    (a cut-off 73 beside 73/74 is not a rival), and a confidence of at least CONF_MIN. Anything less is not written: wrong is worse than empty."""
+    rs = _readings(run)
+    fill, maybe = {}, {}
+    for f in slateparse.CORE:
+        votes = {}
+        for key, t, region, ud, p, w, jp in rs:
+            v = p["fields"].get(f)
+            if not v:
+                continue
+            e = votes.setdefault(v["v"], {"keys": set(), "w": 0.0, "confs": [], "how": v["how"], "frames": set(), "fam": set()})
+            if key in e["keys"]:
+                continue
+            e["keys"].add(key)
+            e["frames"].add(round(t * 2))
+            e["fam"].add("cells" if len(key) > 2 and key[2] in ("cell", "vcell", "val") else "whole")
+            e["w"] += w * v["conf"]
+            e["confs"].append(v["conf"])
+        if not votes:
+            continue
+        canon = {}
+        for v in sorted(votes, key=lambda s: -len(s)):                                 # 7374 is 73/74 with the slash lost: one value, shown with its punctuation
+            k = "".join(ch for ch in v if ch.isalnum())
+            if k in canon:
+                a, b = votes[canon[k]], votes.pop(v)
+                a["keys"] |= b["keys"]; a["frames"] |= b["frames"]; a["fam"] |= b["fam"]; a["w"] += b["w"]; a["confs"] += b["confs"]
+            else:
+                canon[k] = v
+        w_of = {v: e["w"] for v, e in votes.items()}
+        for a in votes:
+            for b in votes:
+                if _is_prefix(a, b):
+                    w_of[b] += 0.5 * votes[a]["w"]                                  # a cut-off reading backs the longer value
+        rivals = [v for v in votes if not any(_is_prefix(v, o) for o in votes)]
+        tot = sum(w_of[v] for v in rivals) or 1.0
+        best = max(rivals, key=lambda v: (len(votes[v]["keys"]), w_of[v]))
+        e = votes[best]
+        share = w_of[best] / tot
+        conf = round(min(0.98, (sum(e["confs"]) / len(e["confs"])) * share * (1.0 if len(e["keys"]) >= 3 else 0.9)), 2)
+        maybe[f] = [{"v": best, "conf": conf, "votes": len(e["keys"])}] + [{"v": v, "votes": len(votes[v]["keys"])} for v in rivals if v != best][:2]
+        if len(e["keys"]) >= 2 and len(e["frames"]) >= MIN_FRAMES and share > MIN_SHARE and conf >= CONF_MIN and (len(e["fam"]) >= 2 or not run.board or len(e["frames"]) >= 5):
+            fill[f] = {"v": best, "conf": conf, "how": e["how"], "votes": len(e["keys"]), "of": sum(len(x["keys"]) for x in votes.values())}
+    return fill, maybe
+
+
+def finish(run, stats, tech):
+    """-> None (no slate seen) | {"frame", "parsed", "fill", "maybe", "unread", "stats", ...}. A slate that was seen but not read well enough has fill == {} and unread True."""
+    fill, maybe = decide(run)
+    rs = _readings(run)
+    def looks_like_a_board(p):                                      # "PLAN THE DATE" is two label words in a sentence, not a board: three families, or two of scene / shot / take
+        return p["families"] >= 3 or len(set(p["labels"]) & set(slateparse.CORE)) >= 2
+    ev = [c for c in run.seen if looks_like_a_board(c["parsed"])] + [b for b in run.board if looks_like_a_board(b["parsed"])]
+    if not rs and not ev:
         return None
-    parsed = dict(best["parsed"], fields=fields)
-    stats["reads"] = len(run.reads)
-    return {"frame": {k: best[k] for k in ("t", "region", "upside_down", "jpeg")}, "parsed": parsed, "stats": stats, "clap_s": run.claps.get(best["region"]), "fps": tech.get("fps")}
+    if fill:
+        def score(r):                                           # the reading that carries most of the written values
+            return (sum(1 for k, v in r[4]["fields"].items() if fill.get(k, {}).get("v") == v["v"]), r[4]["score"])
+        best = max(rs, key=score)
+        t, region, ud, jpeg_ = best[1], best[2], best[3], best[6]
+        base = best[4]
+    else:
+        b = max(ev + [dict(c, t=c["t"], rot=0) for c in run.reads], key=lambda c: (c["parsed"]["families"], c["parsed"]["score"]))
+        t, region, ud, jpeg_, base = b["t"], b["region"], bool(b.get("upside_down") or b.get("rot") == 180), b["jpeg"], b["parsed"]
+    extras = {k: v for k, v in (consensus(run.reads)[0] or {}).items() if k not in slateparse.CORE}      # roll / camera / date / production ... : kept in the record, never written into fields
+    parsed = dict(base, fields=dict(extras, **fill))
+    stats["reads"] = len(rs)
+    return {"frame": {"t": t, "region": region, "upside_down": ud, "jpeg": jpeg_}, "parsed": parsed, "fill": fill, "maybe": maybe, "unread": not fill, "stats": stats,
+            "clap_s": run.claps.get(region), "fps": tech.get("fps")}
 
 
 # ---------------------------------------------------------------------------------------------------------------- the clip record
@@ -422,6 +600,10 @@ def apply(job_id, rel, res):
             "fields": {k: {"v": v["v"], "conf": v["conf"], "how": v["how"], "votes": v.get("votes"), "of": v.get("of")} for k, v in p["fields"].items()}, "filled": filled,
             "conf": max([v["conf"] for v in p["fields"].values()] or [0]), "text": p["text"][:2000], "ms": res["stats"].get("ms"), "frames": res["stats"].get("frames"),
         }
+        if res.get("unread"):                                                  # a slate was seen but nothing was sure enough to write: the row says so and offers the frame to type from
+            m["slate_read"]["unread"] = True
+        if res.get("maybe"):
+            m["slate_read"]["maybe"] = res["maybe"]
         s = m["slate_read"]
         for f in slateparse.CORE:                                            # flat copies for readers that only want the values (the sound-sync hook reads scene / shot / take / clap_frame)
             if f in p["fields"]:
