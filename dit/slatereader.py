@@ -576,14 +576,11 @@ def apply(job_id, rel, res):
     """Write one result into the clip record. Returns the list of slate fields it filled (may be empty). Never overwrites anything set."""
     p, fr = res["parsed"], res["frame"]
     name = _thumb_file(job_id, rel, fr["jpeg"], fr["upside_down"])
-    with _wlock:
-        c = db.one("SELECT meta_json FROM clip WHERE job_id=? AND rel=?", (job_id, rel))
-        if not c:
-            return []
-        m = json.loads(c["meta_json"] or "{}")
+    filled = []
+
+    def fn(m):                                        # runs inside one write transaction (db.update_meta): the user's typing is read AFTER the lock, never from an earlier look
         user = dict(m.get("user") or {})
         tech = m.get("technical") or {}
-        filled = []
         for f in slateparse.CORE:
             fv = p["fields"].get(f)
             if not fv:
@@ -614,7 +611,10 @@ def apply(job_id, rel, res):
                 s["clap_frame"] = int(round(res["clap_s"] * float(res.get("fps") or 25)))
             except (TypeError, ValueError):
                 pass
-        db.run("UPDATE clip SET meta_json=? WHERE job_id=? AND rel=?", (json.dumps(m), job_id, rel))
+    try:
+        db.update_meta(job_id, rel, fn)
+    except KeyError:
+        return []
     if filled:
         try:
             from . import audit

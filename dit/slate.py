@@ -24,11 +24,12 @@ def get_own(m, field, default=""):
 
 
 def merge(a, b):
-    """Two 'user' dicts -> one: per field the entry with the newer stamp (ties: the higher author slot, so both Macs choose the same)."""
+    """Two 'user' dicts -> one: per field a person's entry beats a slate reading beats an agent's value whatever the stamps say, then the newer stamp
+    (ties: the higher author slot, so both Macs choose the same). Same rule as the Mac-to-Mac merge (dual.entry_key)."""
     out = dict(a or {})
     for k, e in (b or {}).items():
         cur = out.get(k)
-        if cur is None or (e.get("ts") or "", e.get("by") or 0) > (cur.get("ts") or "", cur.get("by") or 0):
+        if cur is None or dual.entry_key(e) > dual.entry_key(cur):
             out[k] = e
     return out
 
@@ -95,18 +96,24 @@ def set_fields(job_id, rel, fields, ts=None, _mirror=True):
     return user
 
 
+def other_mac_note(job_ids):
+    """{} normally. When a clip was offloaded on the OTHER Mac, an edit saved here stays on this Mac (only a Mac's own clips are sent to the other one): say so in plain words."""
+    try:
+        if node.slot() >= 0 and any(node.slot_of(int(j)) != node.slot() for j in job_ids):
+            return {"other_mac": True, "note": "Saved on this Mac only. This clip was offloaded on the other Mac, which will not receive the change."}
+    except Exception:
+        pass
+    return {}
+
+
 def _set(job_id, rel, fields, ts=None, mirrored=False):
-    c = db.one("SELECT meta_json FROM clip WHERE job_id=? AND rel=?", (job_id, rel))
-    if not c:
-        raise KeyError("no such clip")
-    m = json.loads(c["meta_json"] or "{}")
-    user = dict(m.get("user") or {})
-    new = {}
-    for k, v in fields.items():
-        cur = user.get(k) or {}
-        new[k] = {"v": clean(k, v), "ts": ts or dual.stamp(cur.get("ts") if cur.get("ts") else None), "by": max(node.slot(), 0)}
-        if mirrored:
-            new[k]["m"] = 1
-    m["user"] = merge(user, new)
-    db.run("UPDATE clip SET meta_json=? WHERE job_id=? AND rel=?", (json.dumps(m), job_id, rel))
-    return m["user"]
+    def fn(m):
+        user = dict(m.get("user") or {})
+        new = {}
+        for k, v in fields.items():
+            cur = user.get(k) or {}
+            new[k] = {"v": clean(k, v), "ts": ts or dual.stamp(cur.get("ts") if cur.get("ts") else None), "by": max(node.slot(), 0)}
+            if mirrored:
+                new[k]["m"] = 1
+        m["user"] = merge(user, new)
+    return db.update_meta(job_id, rel, fn)["user"]

@@ -176,6 +176,68 @@ def tx(fn):
             c.execute("ROLLBACK")
             raise
 
+def update_meta(job_id, rel, fn):
+    """The one way to change a clip's meta_json: read, change and write back inside ONE write transaction, so two writers on the same row
+    (a person's edit, the proxy state, a slate reading, an agent fill) can never drop each other's keys. `fn(m)` changes the dict in place
+    (or returns a replacement dict); its return value is handed back as (m, fn_result). Raises KeyError when the clip is not there."""
+    def go(c):
+        r = c.execute("SELECT meta_json FROM clip WHERE job_id=? AND rel=?", (job_id, rel)).fetchone()
+        if r is None:
+            raise KeyError("no such clip")
+        m = json.loads(r[0] or "{}")
+        out = fn(m)
+        if isinstance(out, dict):
+            m = out
+        c.execute("UPDATE clip SET meta_json=? WHERE job_id=? AND rel=?", (json.dumps(m), job_id, rel))
+        return m
+    with _wlock:
+        c = conn()
+        if c.in_transaction:                      # already inside a caller's transaction: join it
+            return go(c)
+        return tx(go)
+
+
+class MetaDict(dict):
+    """A clip's meta dict that remembers what it looked like when read (`base`), so save_meta() can tell which keys the caller really changed."""
+    base = None
+
+
+def read_meta(job_id, rel):
+    r = one("SELECT meta_json FROM clip WHERE job_id=? AND rel=?", (job_id, rel))
+    if r is None:
+        raise KeyError("no such clip")
+    raw = r["meta_json"] or "{}"
+    m = MetaDict(json.loads(raw))
+    m.base = json.loads(raw)
+    return m
+
+
+def _three_way(base, mine, fresh, nest=("user",), entries=False):
+    out = dict(fresh)
+    for k in set(base) | set(mine):
+        b, mv = base.get(k), mine.get(k)
+        if mv == b:
+            continue                                  # the caller did not touch it: whatever is stored now stays
+        if k not in mine:
+            out.pop(k, None)
+        elif k in nest and isinstance(mv, dict) and isinstance(b if b is not None else {}, dict) and isinstance(fresh.get(k) or {}, dict):
+            out[k] = _three_way(b or {}, mv, fresh.get(k) or {}, nest=(), entries=(k == "user"))
+        elif entries and k in fresh and fresh[k] != b:
+            from . import dual                        # both sides changed the same slate field: a person beats a machine, then the newer stamp (same rule as the Mac-to-Mac merge)
+            out[k] = fresh[k] if dual.entry_key(fresh[k]) > dual.entry_key(mv) else mv
+        else:
+            out[k] = mv
+    return out
+
+
+def save_meta(job_id, rel, m):
+    """Write back a dict from read_meta(): only the keys the caller changed since reading are written, on top of what is stored NOW."""
+    base = getattr(m, "base", None)
+    if base is None:
+        return update_meta(job_id, rel, lambda _: dict(m))
+    return update_meta(job_id, rel, lambda cur: _three_way(base, m, cur))
+
+
 def get_setting(key, default=None):
     r = one("SELECT value FROM setting WHERE key=?", (key,))
     if r is None:

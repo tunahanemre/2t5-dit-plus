@@ -996,7 +996,7 @@ class Hub:
                     from . import expect
                     flags = expect.annotate(job_id, recs)             # information only: never changes the copy's status
                     for r_ in recs:
-                        db.run("UPDATE clip SET meta_json=? WHERE job_id=? AND rel=?", (json.dumps(r_), job_id, r_["file"]))
+                        clipmeta.refresh_record(job_id, r_["file"], r_)
                     if flags:
                         notify.alert("settings_check", "Settings check (info only): %d difference(s). %s" % (len(flags), "; ".join(flags[:4])), card_key=key, level="info",
                                      dedupe="settings:%s" % job_id, telegram=False, job_id=job_id)
