@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from . import calc, config, db, meta
 
-KEYS = ("cards", "fps", "w", "h", "codec", "audio_ch", "timecode", "entry", "mbps", "transfer", "bit_depth", "make", "cfr", "setting")
+KEYS = ("cards", "card_labels", "counter", "fps", "w", "h", "codec", "audio_ch", "timecode", "entry", "mbps", "transfer", "bit_depth", "make", "cfr", "setting")
 LEVEL = {"project": "project", "day": "shoot_day", "camera": "camera"}
 CARD_SIZES = (64, 128, 256, 512, 1024, 2048)
 
@@ -27,6 +27,15 @@ def _clean(d):
                 raise ValueError("%s must be a number (you typed %r)" % (k, v))
         elif k == "cards":
             v = [str(x).strip() for x in (v if isinstance(v, list) else str(v).split(",")) if str(x).strip()]
+        elif k == "card_labels":                     # card labels expected on a shooting day: trimmed, upper case, no duplicates, at most 100 of 40 characters
+            raw = [" ".join(str(x).split()).upper() for x in (v if isinstance(v, list) else str(v).split(","))]
+            v = list(dict.fromkeys(x for x in raw if x))
+            if len(v) > 100 or any(len(x) > 40 for x in v):
+                raise ValueError("card_labels: at most 100 labels of 40 characters")
+        elif k == "counter":
+            if str(v) not in ("auto", "per_card", "continuous"):
+                raise ValueError("counter must be auto, per_card or continuous")
+            v = str(v)
         elif k in ("timecode", "cfr"):
             v = bool(v)
         else:
@@ -51,6 +60,16 @@ def set_(scope, ref_id, settings):
         raise KeyError("no such %s: %s" % (scope, ref_id))
     db.run("UPDATE %s SET expected_json=? WHERE id=?" % t, (json.dumps(clean) if clean else None, int(ref_id)))
     return clean
+
+
+def merge_(scope, ref_id, settings):
+    """Read-modify-write only the posted keys of this level (set_ replaces the whole level). An empty value clears that key. The row is shared last-write-wins across the two Macs."""
+    cur = get(scope, ref_id)
+    cur.update(_clean({k: v for k, v in (settings or {}).items() if v not in (None, "", [])}))
+    for k, v in (settings or {}).items():
+        if v in (None, "", []) and k in KEYS:
+            cur.pop(k, None)
+    return set_(scope, ref_id, cur)
 
 
 def effective(project_id, day_id=None, camera_id=None):
@@ -161,31 +180,9 @@ def annotate(job_id, recs):
     return flags                  # decode results live in rec["decode"] (clipmeta.decode_summary); gaps live in dit/gaps.py. Neither is a settings difference.
 
 
-CLIPNO = __import__("re").compile(r"^(?P<pre>[A-Za-z]+\d*[A-Za-z]+|[A-Za-z]+)(?P<n>\d{3,5})(?:[._]|$)")
-
-
 def gaps(job_id):
-    """Clip-number gaps per camera across the shooting day (a missing C0004 between C0003 and C0005) and expected cards that have not arrived.
-    Information only. Numbers come from the file names of all of the day's offloads of that camera."""
-    job = db.one("SELECT * FROM job WHERE id=?", (job_id,))
-    out = []
-    nums = {}
-    for j in db.q("SELECT id, camera_id FROM job WHERE day_id=? AND camera_id=?", (job["day_id"], job.get("camera_id"))):
-        for r in db.q("SELECT rel FROM job_file WHERE job_id=?", (j["id"],)):
-            base = r["rel"].rsplit("/", 1)[-1].rsplit(".", 1)[0]
-            if not r["rel"].upper().endswith((".MP4", ".MOV", ".MXF", ".BRAW", ".R3D")):
-                continue
-            m = CLIPNO.match(base)
-            if m and not m.group("pre")[-1:].isdigit():
-                nums.setdefault(m.group("pre"), set()).add(int(m.group("n")))
-    for pre, ns in nums.items():
-        lo, hi = min(ns), max(ns)
-        miss = [n for n in range(lo, hi + 1) if n not in ns]
-        if miss and len(miss) <= 50:
-            out.append("clip number gap: missing %s (between %s%04d and %s%04d)" % (", ".join("%s%04d" % (pre, n) for n in miss[:10]), pre, lo, pre, hi))
-    day = db.one("SELECT expected_json FROM shoot_day WHERE id=?", (job["day_id"],))
-    want = (json.loads(day["expected_json"] or "{}") if day else {}).get("cards") or []
-    have = {x["card_label"] for x in db.q("SELECT card_label FROM job WHERE day_id=?", (job["day_id"],)) if x["card_label"]}
-    if want and set(want) - have:
-        out.append("expected cards not offloaded yet today: %s" % ", ".join(sorted(set(want) - have)))
-    return out
+    """Thin shim for old readers: the plain sentences of the OPEN gaps of this job's camera and the expected cards still missing today (the engine is dit/gaps.py)."""
+    from . import gaps as G
+    return G.legacy_sentences(job_id)
+
+

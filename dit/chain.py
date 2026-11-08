@@ -1094,6 +1094,12 @@ class Hub:
         def commit_state():
             db.run("UPDATE job SET state=?, unsafe=?, reason=?, finished=? WHERE id=?", (state, unsafe, reason, db.now() if state == "done" else None, job_id))
             audit.log("job_" + state, job=job_id, copies=len(comp))
+            try:
+                from . import gaps, clearance
+                gaps.bump()                                    # a job reached a final state: the gap report changes
+                clearance.after_settle(job_id)                 # a signed job that stopped being valid raises its alert once
+            except Exception:
+                log.exception("card safety after settle")
 
         def announce():
             notify.resolve("onecopy:%s" % job_id) if state == "done" else None

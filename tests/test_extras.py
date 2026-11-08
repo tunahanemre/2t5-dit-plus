@@ -14,7 +14,7 @@ def test_gap_detection_and_expected_cards(w):
     for n in ("C0001.MP4", "C0002.MP4", "C0005.MP4", "C0001M01.XML"):
         db.run("INSERT INTO job_file(job_id,rel,size) VALUES(?,?,1)", (jid, "PRIVATE/M4ROOT/CLIP/" + n))
     g = expect.gaps(jid)
-    assert any("missing C0003, C0004 (between C0001 and C0005)" in x for x in g), g
+    assert any("No clips C0003 to C0004" in x for x in g), g
     assert any("expected cards not offloaded yet today: A02" in x for x in g)
 
 
