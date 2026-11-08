@@ -87,3 +87,4 @@ kbd.k{font:600 11px var(--mono);border:1px solid var(--line2);padding:0 5px;back
 /* "Needs X: Install" (the first-run item, inline) */
 .rdy-need{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;margin:6px 0 0}
 .rdy-need b{font-family:var(--mono)}
+.sl-sf{margin-top:10px;border-top:1px solid var(--line);padding-top:8px}.sl-sf h4{margin:0 0 6px;font:700 11px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}.sl-sf .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0}

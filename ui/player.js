@@ -590,6 +590,6 @@
   /* SOLO: a sound file the user dropped on the window (or found beside the clip) joins the Recorder tracks; {label, src, sample_rate, offset_samples, method} as in /play audio[] */
   function addAudio(a) { const p = P; if (!p) return; p.audio.push(Object.assign({ kind: 'recorder' }, a)); const keep = p.rec.filter((t) => t.buf); audioSetup(); p.rec.forEach((t) => { const k = keep.find((x) => x.src === t.src); if (k) Object.assign(t, { buf: k.buf, gain: k.gain, an: k.an, st: 'ready' }); }); if (p.A) loadRecorders(); renderSound(); }
   /* SOLO: the marks, the clip's fps and the sound the window would use, for the Export panel */
-  const solo = () => P && ({ inF: P.inF, outF: P.outF, n: P.n, fps: P.fps, tc0: P.tc0, src: effSrc(), lut: lutActive() && P.lutName, info: P.info });
+  const solo = () => P && ({ audio: P.audio, inF: P.inF, outF: P.outF, n: P.n, fps: P.fps, tc0: P.tc0, src: effSrc(), lut: lutActive() && P.lutName, info: P.info });
   window.DITPlayer = { open, close: (s) => close(s), refresh, addAudio, solo, state: () => P && ({ frame: P.frame, playing: P.playing, mode: P.mode, src: effSrc(), tool: P.tool, peak: P.peak, lut: lutActive(), cfg: P.cfg, curve: P.curve.label, n: P.n, fps: P.fps, exact: P.exact, rate: P.rate, loop: P.loop, inF: P.inF, outF: P.outF, ctx: P.A ? P.A.ctx.state : null, gl: !!P.gl, gains: P.A ? { cam: P.cam.gain ? P.cam.gain.gain.value : 0, rec: Math.max(0, ...P.rec.map((t) => (t.gain ? t.gain.gain.value : 0))) } : null }) };
 })();

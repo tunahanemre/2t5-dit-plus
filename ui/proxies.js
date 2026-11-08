@@ -427,8 +427,8 @@ const DITProxies = (() => {
     const o = D.o, T = D.T, why = $('#px-why', D.root); why.textContent = '';
     try {
       const pr = await preset(), body = { clip_ids: T.roll != null ? undefined : T.clips.map(idOf), roll: T.roll, preset: Object.assign({ base: ['edit', 'avid', 'dailies'].includes(o.id) ? o.id : undefined }, pr), dest: { mode: 'default' }, top: !queue };
-      const H = T.hook; if (H) { body.preset = Object.assign({ base: undefined }, pr); Object.assign(body, H.body(o, T)); }   /* SOLO: same preset form, sent to the clip's own export route */
-      const r = await api(H ? H.url : '/proxies', body); remember(); D.job = typeof r.job === 'object' && r.job ? r.job : { id: r.job_id || r.job || r.id }; D.skipped = r.skipped_other_mac && (r.skipped_other_mac.length != null ? r.skipped_other_mac.length : +r.skipped_other_mac) || 0; DITQueue.state.known = true; await DITQueue.load(true); paint(); toast(queue ? 'Added to the queue' : 'Started', 2200);
+      const H = T.hook, send = H ? H.body(o, T, pr) : body;   /* SOLO: the same preset form, sent to the Player export route in its own body */
+      const r = await api(H ? H.url(T) : '/proxies', send); remember(); D.job = typeof r.job === 'object' && r.job ? r.job : (r.jobs && r.jobs[0]) ? r.jobs[0] : { id: r.job_id || r.job || r.id }; D.skipped = r.skipped_other_mac && (r.skipped_other_mac.length != null ? r.skipped_other_mac.length : +r.skipped_other_mac) || 0; DITQueue.state.known = true; await DITQueue.load(true); paint(); toast(queue ? 'Added to the queue' : 'Started', 2200);
     } catch (e) { why.textContent = e.message; }
   }
   async function savePreset() {
