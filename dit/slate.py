@@ -33,7 +33,16 @@ def merge(a, b):
     return out
 
 
+ALIASES = {"circled": "flag"}                       # the player calls the circled-take flag "circled"; it is stored as `flag` (the field every report, filter and ALE column already reads)
+
+
+def canon(fields):
+    """{circled: true, scene: "1"} -> {flag: true, scene: "1"}; both spellings together: the later key in the dict wins."""
+    return {ALIASES.get(k, k): v for k, v in (fields or {}).items()}
+
+
 def clean(field, value):
+    field = ALIASES.get(field, field)
     if field not in FIELDS:
         raise ValueError("unknown clip field %s" % field)
     if field in BOOL_FIELDS:
@@ -66,6 +75,7 @@ def set_fields(job_id, rel, fields, ts=None, _mirror=True):
     """Edit one or more fields of a clip. Returns the clip's 'user' dict. `ts` is for replaying an edit made elsewhere (the newest still wins).
     A clip that is linked to sound / video clips (dit/avsync.py) passes the shared fields on to them with the same stamp, and the matching is woken (a scene/take/timecode
     edit can change a match)."""
+    fields = canon(fields)
     user = _set(job_id, rel, fields, ts)
     try:
         from . import avsync

@@ -649,10 +649,14 @@ def _audio(jid, rel, q, body, h):
         return 206, data[a:b + 1], "audio/mpeg", [("Content-Range", "bytes %d-%d/%d" % (a, b, len(data))), ("Accept-Ranges", "bytes")]
     return 200, data, "audio/mpeg", [("Accept-Ranges", "bytes")]
 
+def _with_circled(u):
+    """The player reads `circled`: the stored `flag` entry, same stamp, under both names."""
+    return {**u, "circled": u["flag"]} if "flag" in u else u
+
 @route("POST", "/api/clip/fields")
 def _clip_fields(q, body, h):
     """Edit slate / review fields of one clip: scene shot take episode flag label rating caption comment. The newest edit of a field wins."""
-    return {"ok": True, "user": slate.set_fields(int(body["job_id"]), body["rel"], body["fields"])}
+    return {"ok": True, "user": _with_circled(slate.set_fields(int(body["job_id"]), body["rel"], body["fields"]))}
 
 @route("POST", "/api/clip/fields/bulk")
 def _clip_fields_bulk(q, body, h):
@@ -663,7 +667,7 @@ def _clip_fields_bulk(q, body, h):
             return 400, {"error": "no such clip: %s" % rel}
     for k, v in body["fields"].items():
         slate.clean(k, v)                                         # refuses a bad value before anything is written
-    return {"ok": True, "n": len(clips), "users": [slate.set_fields(jid, rel, body["fields"]) for jid, rel in clips]}
+    return {"ok": True, "n": len(clips), "users": [_with_circled(slate.set_fields(jid, rel, body["fields"])) for jid, rel in clips]}
 
 @route("GET", "/api/report/furniture")
 def _rfurn(q, body, h):

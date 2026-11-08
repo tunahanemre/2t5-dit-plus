@@ -145,6 +145,7 @@ def test_recorder_audio_offset_is_passed_through(pj):
     avsync.pair(jid, "V.mov", aj, "SOUND/S001.WAV", offset_samples=96123)
     d = play(cid(jid, "V.mov"))
     rec = [a for a in d["audio"] if a["kind"] == "recorder"]
+    assert rec[0]["method"] == "manual" and rec[0]["method_raw"].startswith("manual")
     assert len(rec) == 1 and rec[0]["offset_samples"] == 96123 and rec[0]["sample_rate"] == 48000 and rec[0]["src"].startswith("/api/audio/%d/" % aj) and rec[0]["channels"]
 
 
@@ -242,3 +243,23 @@ def test_braw_helper_builds_probe_and_thumbnails(pj, monkeypatch, tmp_path):
     assert t["readable"] and t["codec"] == "braw" and (t["width"], t["height"], t["fps"]) == (4608, 2592, 24.0) and t["timecode"] == "22:23:40:20" and t["camera"] == "Blackmagic URSA Mini Pro 4.6K" and t["audio_tracks"] == 1
     th = thumbs.make(SAMPLE_BRAW, str(tmp_path / "th"), "k1", t)          # the DIT app now makes BRAW thumbnails (it made none before)
     assert [x["kind"] for x in th] == ["first", "poster", "last"] and all(os.path.getsize(x["path"]) > 5000 and x["w"] == 440 for x in th)
+
+
+def test_audio_method_is_normalised_for_the_player():
+    for raw, want in (("timecode", "tc"), ("timecode+waveform", "tc"), ("slate+waveform", "scene-take"), ("waveform", "waveform"), ("clap", "clap"), ("manual", "manual"), ("manual (waveform)", "manual"),
+                      ("camera-wav", "tc"), ("camera-wav+waveform", "tc"), (None, None), ("something-new", None)):
+        assert player.norm_method(raw) == want, raw
+
+
+def test_circled_is_accepted_by_clip_fields_single_and_bulk_and_listed(pj, http):
+    get, post = http
+    jid = pj.add("CARDK", {"A.mp4": dict(fps=25, dur=1.0), "B.mp4": dict(fps=25, dur=1.0)})
+    st, r = post("/api/clip/fields", {"job_id": jid, "rel": "A.mp4", "fields": {"circled": True, "scene": "4"}})
+    assert st == 200 and r["user"]["flag"]["v"] is True and r["user"]["circled"] == r["user"]["flag"] and r["user"]["scene"]["v"] == "4"
+    lib = {c["rel"]: c for c in api.library()}
+    assert lib["A.mp4"]["circled"] is True and lib["B.mp4"]["circled"] is False
+    st, r = post("/api/clip/fields/bulk", {"clips": [{"job_id": jid, "rel": "A.mp4"}, {"job_id": jid, "rel": "B.mp4"}], "fields": {"circled": True}})
+    assert st == 200 and all(u["circled"]["v"] is True for u in r["users"])
+    st, r = post("/api/clip/fields", {"job_id": jid, "rel": "B.mp4", "fields": {"circled": False}})
+    assert st == 200 and r["user"]["circled"]["v"] is False and {c["rel"]: c["circled"] for c in api.library()}["B.mp4"] is False
+    assert post("/api/clip/fields", {"job_id": jid, "rel": "B.mp4", "fields": {"circle": True}})[0] == 400                    # a misspelling is still refused

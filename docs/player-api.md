@@ -18,7 +18,10 @@ Frame numbers (`f`, `start_frame`) are 0-based from the first frame of the take,
 * `status: "needs_decoder"`: RAW with no decoder here; `decoder_note` names it, `signup` = {url, what, asks}.
 * `status: "unsupported"` + `on_other_mac: true`: show "on other Mac". `can_build_proxy: true` + status unsupported: no proxy yet, `POST .../proxy` makes one.
 * `view_lut`: null for RAW already put through the vendor RAW-to-Rec.709 (`view_lut_baked: true`). `offset_samples` = sample of the sound file that sits at the clip's first frame (av-sync); negative = the sound starts after the picture.
+  `audio[].method` = how av-sync matched it, as `"tc"`, `"scene-take"`, `"waveform"`, `"clap"` or `"manual"` (`method_raw` keeps the av-sync string, e.g. `timecode+waveform`; a camera WAV reads as `tc`).
   Recorder / camera-WAV `src` is a cached MP3 mix (`/api/audio/...`, Range supported); the camera audio is inside `src` (`kind: "camera"`).
+
+`POST /api/clip/fields` and `/api/clip/fields/bulk` accept `circled` (stored as the existing `flag` field; responses carry `user.circled` next to `user.flag`; `/api/library` entries carry `circled: bool`).
 
 `GET /api/clips/{id}/media[?kind=native|proxy]` -> the video, HTTP Range (200 / 206 / 416, `Accept-Ranges: bytes`).
 `GET /api/clips/{id}/frame?f=<frame>&w=<px>[&lut=<lut id>|auto]` -> `image/jpeg` of EXACTLY that frame (proxy when ready, else the source, RAW decoded). 416 outside the take, 501 no decoder, 404 other Mac / unknown LUT.

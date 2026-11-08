@@ -93,6 +93,23 @@ def play_doc(cid, request_proxy=True):
     return doc
 
 
+def norm_method(raw):
+    """How av-sync matched a sound file, as the player shows it: tc | scene-take | waveform | clap | manual (the raw av-sync string stays in `method_raw`).
+    A match carries one headline method even when two agreed ("timecode+waveform" -> tc): manual > clap > slate > timecode > waveform. A camera WAV (same recording, offset 0) reads as tc."""
+    r = str(raw or "").lower()
+    if "manual" in r:
+        return "manual"
+    if "clap" in r:
+        return "clap"
+    if "slate" in r:
+        return "scene-take"
+    if "timecode" in r or r.startswith("camera-wav"):
+        return "tc"
+    if "waveform" in r:
+        return "waveform"
+    return None
+
+
 def _audio(jid, first, metas, tech, doc, base):
     out = []
     if doc["status"] == "ready" and (tech.get("audio") or tech.get("audio_tracks")):
@@ -105,8 +122,8 @@ def _audio(jid, first, metas, tech, doc, base):
             sm = ((db.one("SELECT meta_json FROM clip WHERE job_id=? AND rel=?", (o["job_id"], o["rel"])) or {}).get("meta_json")) or "{}"
             snd = (json.loads(sm).get("sound") or {})
             out.append({"label": o.get("name") or os.path.basename(o["rel"]), "src": "/api/audio/%d/%s" % (o["job_id"], urllib.parse.quote(o["rel"], safe="/")),
-                        "kind": "camera_wav" if str(lk.get("method") or "").startswith("camera-wav") else "recorder", "offset_samples": lk.get("offset_samples"),
-                        "sample_rate": lk.get("rate") or snd.get("rate"), "channels": snd.get("channels"), "method": lk.get("method"), "confidence": lk.get("confidence"), "locked": lk.get("locked")})
+                        "kind": "camera_wav" if str(lk.get("method") or "").startswith("camera-wav") else "recorder", "offset_samples": lk.get("offset_samples"), "method_raw": lk.get("method"),
+                        "sample_rate": lk.get("rate") or snd.get("rate"), "channels": snd.get("channels"), "method": norm_method(lk.get("method")), "confidence": lk.get("confidence"), "locked": lk.get("locked")})
     except Exception:
         pass
     return out
