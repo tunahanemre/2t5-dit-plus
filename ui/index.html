@@ -12,6 +12,7 @@
 <link rel="stylesheet" href="/ready.css">
 <link rel="stylesheet" href="/drives.css">
 <link rel="stylesheet" href="/brand.css"><!-- BRAND -->
+<link rel="stylesheet" href="/alerts.css"><!-- ALERTS (last: its RAIL FIX rules win) -->
 <script src="/theme.js"></script>
 </head>
 <body>
@@ -22,6 +23,7 @@
     <span id="dayc" hidden></span>
     <span class="grow"></span>
     <button class="stat" id="stat" aria-expanded="false" aria-controls="stp" aria-label="Connection status"><i class="sdot"></i><span class="st-t" id="stat-t">Checking</span></button>
+    <!-- ALERTS:begin (bell + unread badge; ui/alerts.js / alerts.css) --><button type="button" class="ibtn" id="alerts-btn" aria-label="Alerts" aria-haspopup="dialog" aria-expanded="false" title="Alerts (A)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg><span class="al-badge" id="al-badge" hidden></span></button><!-- ALERTS:end -->
     <button class="ibtn" id="theme" aria-label="Theme" aria-haspopup="menu" aria-expanded="false" title="Theme: Dark, Light or System">
       <svg class="ti d" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
       <svg class="ti l" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
@@ -69,6 +71,7 @@
 <script src="/drives.js"></script>
 <script src="/calc.js"></script>
 <script src="/sections.js"></script>
+<script src="/alerts.js"></script><!-- ALERTS (after app.js: wraps poll, replaces banner) -->
 <script src="/brand.js"></script><!-- BRAND -->
 <script src="/boot.js"></script>
 </body>
