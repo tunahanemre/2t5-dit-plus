@@ -127,7 +127,11 @@ def test_aaf_when_pyaaf2_is_present_and_the_errors(scene):
         assert len(comps) == 1 and len(list(comps[0].slots)) >= 1 + 2
     # no synced clips -> a plain refusal that says why; a clip scope with one unsynced clip lists it
     db.run("DELETE FROM av_sync")
+    pid = db.one("SELECT id FROM project")["id"]
     with pytest.raises(ValueError, match="no synced clips"):
-        run(scene, "fcpx")
+        nle.run({"target": "fcpx", "scope": {"kind": "project", "id": pid, "only_paired": True}, "folder": scene.out})
+    for tg in ("fcpx", "premiere", "resolve", "avid"):                 # by default the clips without sound still go out, with their own camera audio
+        r = run(scene, tg)
+        assert r["clips"] >= 1 and any("own camera audio" in w for w in r["warnings"]), tg
     with pytest.raises(ValueError):
         nle.run({"target": "nope", "scope": {"kind": "project", "id": 1}, "folder": scene.out})

@@ -30,14 +30,16 @@ def collect(scope):
         only = {(int(c["job_id"]), c["rel"]) for c in scope.get("clips") or []}
     eff = avsync.effective_all()
     clips = {c["key"]: c for c in avsync.load_clips()}
-    days, skipped = {}, []
+    days, skipped, unpaired = {}, [], []
     for k, c in sorted(clips.items(), key=lambda kv: (kv[0][0], kv[0][1])):
         if c["kind"] != "video" or c["job_id"] not in jobs or (only is not None and k not in only):
             continue
-        e = eff.get(k)
-        if not e or not e["links"]:
-            skipped.append(c["name"])
-            continue
+        e = eff.get(k) or {"links": []}
+        if not e["links"]:
+            if scope.get("only_paired"):
+                skipped.append(c["name"])
+                continue
+            unpaired.append(c["name"])                                  # no recorder sound: goes out with its own camera audio, switched on
         m, t = c["m"], c["m"].get("technical") or {}
         fps = float(t.get("fps") or config.DEFAULTS["fps_standard"])
         label_tc = slatem.get(m, "tc") or t.get("timecode") or "00:00:00:00"
@@ -65,7 +67,7 @@ def collect(scope):
         days.setdefault(item["day_label"], []).append(item)
     for v in days.values():
         v.sort(key=lambda i: (i["card"] or "", i["camera"], i["tc_frames"], i["name"]))
-    return days, skipped, {"label": label}
+    return days, skipped, {"label": label, "unpaired": unpaired}
 
 
 def sound_tc_label(item, lk):
@@ -225,7 +227,8 @@ def xmeml(days, title="2T5 DIT+"):
         _rate(f, fps)
         ET.SubElement(f, "duration").text = str(kw["frames"])
         if kw.get("tc"):
-            _tcel(f, fps, kw["tc"], kw.get("drop", False), kw.get("tcf", 0))
+            tcf = tcm.label_to_frames(kw["tc"], fps, kw.get("drop", False))          # the frame number always agrees with the string
+            _tcel(f, fps, kw["tc"], kw.get("drop", False), tcf if tcf is not None else kw.get("tcf", 0))
         m = ET.SubElement(f, "media")
         if kind == "video":
             v = ET.SubElement(ET.SubElement(m, "video"), "samplecharacteristics")
@@ -260,7 +263,7 @@ def xmeml(days, title="2T5 DIT+"):
         tot = sum(i["dur_frames"] for i in items)
         ET.SubElement(sq, "duration").text = str(tot)
         _rate(sq, fps)
-        _tcel(sq, fps, "00:00:00:00", False, 0)
+        _tcel(sq, fps, "00:00:00:00", bool(items[0]["drop"]) and tcm.nominal(fps) in (30, 60), 0)
         media = ET.SubElement(sq, "media")
         vid = ET.SubElement(media, "video")
         vf = ET.SubElement(ET.SubElement(vid, "format"), "samplecharacteristics")
@@ -351,15 +354,16 @@ def _leaf(tag, text):
 
 # ------------------------------------------------------------------------------------------------------------------------------ EDL
 def edl(days, title="2T5 DIT+"):
-    out = []
+    out = ["TITLE: %s" % re.sub(r"[^\w .-]", "_", title)]          # one TITLE per file; the days follow one another on the record side with continuing event numbers
+    n, pos = 0, 0
     for dl, items in days.items():
         fps = items[0]["fps"]
         drop = items[0]["drop"]
-        out += ["TITLE: %s" % re.sub(r"[^\w .-]", "_", dl), "FCM: %s" % ("DROP FRAME" if drop else "NON-DROP FRAME"), ""]
-        n, pos = 0, 0
+        out += ["FCM: %s" % ("DROP FRAME" if drop else "NON-DROP FRAME"), "* DAY: %s" % dl, ""]
+        hour = tcm.label_to_frames("01:00:00:00", fps, drop)                                                                       # record side starts at 01:00:00:00
         for i in items:
             d = i["dur_frames"]
-            rec_in, rec_out = tcm.frames_to_label(216000 + pos, fps, drop), tcm.frames_to_label(216000 + pos + d, fps, drop)       # record side starts at 01:00:00:00
+            rec_in, rec_out = tcm.frames_to_label(hour + pos, fps, drop), tcm.frames_to_label(hour + pos + d, fps, drop)
             src_in, src_out = tcm.frames_to_label(i["tc_frames"], fps, drop), tcm.frames_to_label(i["tc_frames"] + d, fps, drop)
             reel = re.sub(r"[^A-Z0-9]", "", (i["reel"] or i["roll"] or i["name"]).upper())[:8] or "AX"
             n += 1
@@ -370,7 +374,7 @@ def edl(days, title="2T5 DIT+"):
                 a0 = (lk.get("a_start_s") or 0) + lo + lk["a_at_v0"] / lk["rate"]
                 a1 = a0 + (hi - lo)
                 s_in, s_out = tcm.seconds_to_label(a0, fps, drop), tcm.seconds_to_label(a1, fps, drop)
-                r0, r1 = tcm.frames_to_label(216000 + pos + int(round(lo * fps)), fps, drop), tcm.frames_to_label(216000 + pos + int(round(hi * fps)), fps, drop)
+                r0, r1 = tcm.frames_to_label(hour + pos + int(round(lo * fps)), fps, drop), tcm.frames_to_label(hour + pos + int(round(hi * fps)), fps, drop)
                 n += 1
                 out += ["%03d  %-8s AA    C        %s %s %s %s" % (n, (re.sub(r"[^A-Z0-9]", "", (lk.get("tape") or lk["name"]).upper())[:8] or "SND"), s_in, s_out, r0, r1),
                         "* FROM CLIP NAME: %s" % lk["name"], "* SOUND LANE %d (%s), SYNC %s, OFFSET %.2f FRAMES" % (lk.get("lane", 1), lk.get("recorder", ""), lk.get("method"), lk.get("offset_frames", 0)), ""]
@@ -459,6 +463,8 @@ def run(spec):
     warns = []
     if skipped:
         warns.append("%d video clip(s) are not in the export because no sound is linked yet: %s" % (len(skipped), ", ".join(skipped[:6])))
+    if info.get("unpaired"):
+        warns.append("%d video clip(s) have no recorder sound linked and go out with their own camera audio: %s" % (len(info["unpaired"]), ", ".join(info["unpaired"][:6])))
     rates = {i["fps"] for v in days.values() for i in v}
     if len(rates) > 1:
         warns.append("clips have different frame rates (%s): each day's sequence uses the rate of its first clip" % ", ".join(sorted(str(r) for r in rates)))
