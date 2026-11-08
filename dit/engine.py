@@ -681,6 +681,14 @@ class Offload:
                                     meter=self.progress.tele.meter("v:" + role), limit=self.dests[role].get("read_limit_mbs") or self.dests[role].get("limit_mbs"))
                 except Stopped:
                     return
+                except FileNotFoundError:
+                    if not os.path.lexists(final) and not os.path.lexists(final + ".partial"):
+                        # journal says 'written' but the file never reached the disk (power loss before the directory entry was flushed): copy it again, the destination is fine
+                        self._fd(r["rel"], role, "mismatch", None, "file missing at read-back (lost before it was flushed): copied again")
+                        continue
+                    self._fd(r["rel"], role, "failed", None, "read-back failed: No such file or directory")
+                    self._kill_role(role, "read-back failed: No such file or directory")
+                    return
                 except OSError as e:
                     self._fd(r["rel"], role, "failed", None, "read-back failed: %s" % (e.strerror or e))
                     self._kill_role(role, "read-back failed: %s" % (e.strerror or e))

@@ -12,7 +12,7 @@ SAFETY CONTRACT (engine.py relies on it; tests/test_flush_batched.py proves it b
   2. The renames are made durable (`commit_renames`: fsync of every touched directory, then one F_FULLFSYNC) before the files are journaled 'verified'
      (so before any MHL and before "safe to eject"). A crash before that leaves the file journaled 'written': on resume it is read back again.
   3. A flush that fails is an error to the caller (the destination is failed), never swallowed. A volume that cannot do F_FULLFSYNC (the call is refused)
-     is demoted to per_file for the rest of the job, and everything pending on it is flushed per file at once.
+     (ENOTSUP, ENOTTY, EINVAL, ENODEV: nothing else) is demoted to per_file for the rest of the job, and everything pending on it is flushed per file at once.
 """
 from __future__ import annotations
 import errno, fcntl, logging, os
@@ -23,6 +23,14 @@ F_FULLFSYNC = getattr(fcntl, "F_FULLFSYNC", 51)
 MODES = ("per_file", "batched")
 BATCH_BYTES = 512 * 1024 * 1024          # a full drive flush at least this often while copying (bounds the work lost, and what a late failure can leave unflushed)
 COMMIT_FILES = 256                       # renamed files are made durable and journaled in groups of this size
+
+
+# Only these answers mean "this volume cannot do F_FULLFSYNC". Anything else (EIO, ENOSPC, ENXIO, EBADF ...) means the drive failed to flush: never swallowed.
+_FULL_UNSUPPORTED = tuple(getattr(errno, n) for n in ("ENOTSUP", "EOPNOTSUPP", "ENOTTY", "EINVAL", "ENODEV") if hasattr(errno, n))
+
+
+def unsupported(e):
+    return isinstance(e, OSError) and e.errno in _FULL_UNSUPPORTED
 
 
 def full_sync(fd):
@@ -43,7 +51,9 @@ def _full_path(path):
     try:
         try:
             full_sync(fd)
-        except OSError:
+        except OSError as e:
+            if not unsupported(e):
+                raise
             os.fsync(fd)
     finally:
         os.close(fd)
@@ -70,7 +80,8 @@ class Flusher:
         fh.flush()
         if not self.batched(role):
             self._per_file(fh.fileno())
-            self.durable.setdefault(role, set()).add(path)
+            if self.mode == "batched":                  # a demoted volume: already flushed, tell barrier(); in per_file mode barrier() does not run, nothing to remember
+                self.durable.setdefault(role, set()).add(path)
             return
         self._fsync(fh.fileno())
         self.synced.setdefault(role, set()).add(path)
@@ -82,7 +93,9 @@ class Flusher:
         try:
             self._full(fd)
             self.fulls += 1
-        except OSError:
+        except OSError as e:
+            if not unsupported(e):
+                raise
             self._fsync(fd)
 
     def _flush_role(self, role, fd):
@@ -92,6 +105,8 @@ class Flusher:
             self._full(fd)
             self.fulls += 1
         except OSError as e:
+            if not unsupported(e):
+                raise                                   # the drive failed to flush: the destination is failed, nothing is called durable
             log.warning("batched flush refused on %s (%s): back to per-file", role, e)
             self.demoted.add(role)
             for p in sorted(pending):
@@ -142,9 +157,39 @@ class Flusher:
         try:
             self._full(fd)
             self.fulls += 1
-        except OSError:
+        except OSError as e:
+            if not unsupported(e):
+                raise
             self._fsync(fd)                             # a volume that cannot F_FULLFSYNC: the directories were fsynced above, that is all it offers
         finally:
             os.close(fd)
         ds.clear()
+        self.durable.pop(role, None)                    # these files are final now; barrier() only needs what was flushed since the last one (the set no longer grows with the file count)
 
+
+
+def seal_tree(root):
+    """Make a folder's current contents durable: fsync every file and directory under it, then one drive flush on the volume. Used for the MHL
+    (ascmhl folder, generation, chain file) so "safe to eject" is never shown before they are on the disk. Raises OSError when a flush fails."""
+    for base, dirs, files in os.walk(root):
+        for f in files:
+            _fsync_path(os.path.join(base, f))
+        try:
+            _fsync_path(base)
+        except OSError as e:
+            if e.errno not in _DIR_FSYNC_UNSUPPORTED:
+                raise
+    try:
+        _fsync_path(os.path.dirname(os.path.abspath(root)))     # the entry of the folder itself
+    except OSError as e:
+        if e.errno not in _DIR_FSYNC_UNSUPPORTED:
+            raise
+    fd = os.open(root, os.O_RDONLY)
+    try:
+        try:
+            full_sync(fd)
+        except OSError as e:
+            if not unsupported(e):
+                raise
+    finally:
+        os.close(fd)

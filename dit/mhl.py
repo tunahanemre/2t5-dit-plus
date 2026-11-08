@@ -39,6 +39,8 @@ def write_generation(root, known, algo="xxh64", comment=None, location=None):
         finally:
             commands.multiple_format_hash_file = real
     d = os.path.join(root, "ascmhl")
+    from . import flush
+    flush.seal_tree(d)                          # the generation, the chain file and the folder are on the disk before the copy is called sealed (a pulled card cannot leave a torn MHL)
     mhl = sorted(f for f in os.listdir(d) if f.endswith(".mhl"))
     return os.path.join(d, mhl[-1]) if mhl else None
 

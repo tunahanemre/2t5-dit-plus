@@ -205,3 +205,89 @@ def test_two_destinations(env, monkeypatch):
     eng.copy_all(); eng.verify_all()
     assert set(states("A").values()) == set(states("B").values()) == {"verified"}
     assert tree(str(env / "drive_A" / "P" / "D01")) == tree(str(env / "drive_B" / "P" / "D01")) == tree(str(env / "card"))
+
+
+def _eio_full_sync(monkeypatch):
+    """The REAL _full_path / _flush_role run; only the OS-level drive flush answers EIO."""
+    def eio(fd):
+        raise OSError(errno.EIO, "Input/output error")
+    monkeypatch.setattr(flush, "full_sync", eio)
+    return eio
+
+
+def test_s8_1_eio_from_the_drive_flush_is_not_swallowed_batched(env, monkeypatch):
+    eng = make_offload(str(env), src_of(env))
+    eio = _eio_full_sync(monkeypatch)
+    eng.flusher._full = eio
+    eng.copy_all(); eng.verify_all()
+    assert "A" in eng.dead and set(states().values()) == {"written"}
+
+
+def test_s8_1_eio_from_the_drive_flush_is_not_swallowed_per_file(env, monkeypatch):
+    eng = make_offload(str(env), src_of(env), settings={"copy_flush": "per_file"})
+    eio = _eio_full_sync(monkeypatch)
+    eng.flusher._full = eio
+    with pytest.raises(engine.Blocked):                  # the only destination failed its flush while copying
+        eng.copy_all()
+    assert "A" in eng.dead and "verified" not in set(states().values())
+
+
+def test_s8_1_eio_from_the_rename_flush_fails_the_destination(env, monkeypatch):
+    eng = make_offload(str(env), src_of(env))
+    eng.copy_all()
+    def eio(fd):
+        raise OSError(errno.EIO, "Input/output error")
+    real = eng.flusher._full
+    eng.flusher.mode = "batched"
+    eng.flusher.synced.clear()
+    eng.flusher.bytes.clear()
+    orig_barrier = eng.flusher.barrier
+    def barrier(*a, **k):                    # the data flush works; only the rename flush gets EIO
+        orig_barrier(*a, **k)
+        eng.flusher._full = eio
+    eng.flusher.barrier = barrier
+    eng.verify_all()
+    assert "verified" not in set(states().values())
+
+
+def test_s8_1_only_unsupported_errnos_demote(env):
+    for n in (errno.ENOTSUP, errno.ENOTTY, errno.EINVAL, errno.ENODEV):
+        assert flush.unsupported(OSError(n, "x"))
+    for n in (errno.EIO, errno.ENOSPC, errno.ENXIO, errno.EBADF):
+        assert not flush.unsupported(OSError(n, "x"))
+
+
+def test_s8_2_a_partial_lost_before_it_was_flushed_is_copied_again_not_a_dead_destination(env):
+    src = src_of(env)
+    eng1 = make_offload(str(env), src)
+    eng1.copy_all()
+    lost = sorted(p for dp, _, fs in os.walk(str(env / "drive_A")) for p in [os.path.join(dp, f) for f in fs] if p.endswith(".partial"))[0]
+    os.remove(lost)                                      # power loss: the journal says 'written', the directory entry never reached the disk
+    eng2 = make_offload(str(env), src)
+    eng2.verify_all()
+    assert "A" not in eng2.dead
+    sts = states()
+    assert list(sts.values()).count("mismatch") == 1 and list(sts.values()).count("verified") == len(sts) - 1
+
+
+def test_s8_3_the_mhl_folder_is_made_durable(env, monkeypatch):
+    from dit import mhl
+    seen = []
+    monkeypatch.setattr(flush, "seal_tree", lambda root: seen.append(root))
+    root = str(env / "mhlroot")
+    os.makedirs(root)
+    f = os.path.join(root, "a.bin")
+    open(f, "wb").write(b"x" * 10)
+    try:
+        import xxhash
+        h = xxhash.xxh64(b"x" * 10).hexdigest()
+    except Exception:
+        pytest.skip("xxhash missing")
+    p = mhl.write_generation(root, {f: h}, "xxh64")
+    assert p and seen == [os.path.join(root, "ascmhl")]
+
+
+def test_p3_durable_does_not_grow_with_committed_files(env):
+    eng = make_offload(str(env), src_of(env, 10, 50_000))
+    eng.copy_all(); eng.verify_all()
+    assert not eng.flusher.durable.get("A")
