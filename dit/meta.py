@@ -11,6 +11,15 @@ STILL_EXT = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".dng", ".cr3", ".arw", "
 NEEDS_TOOL = {".r3d": "RED (REDline / exiftool)", ".braw": "Blackmagic RAW SDK", ".arx": "ARRI tool", ".ari": "ARRI tool", ".crm": "Canon tool"}
 
 
+def _fps_off(fps, rate=None):
+    """True when a clip's rate differs from the rate it is checked against: `rate`, else DIT_FPS_STANDARD, else nothing is checked (expect.annotate then applies the project's own rate)."""
+    rate = rate or config.flag_fps()
+    try:
+        return bool(fps and rate and abs(float(fps) - float(rate)) > 0.01)
+    except (TypeError, ValueError):
+        return False
+
+
 def db_get(key, default):
     try:
         from . import db
@@ -209,7 +218,7 @@ def probe(path):
             m.update(_exif_extra(path, m.get("fps")))
         if m.get("fps") and m.get("duration") and m["timecode"]:
             m["tc_out"] = tc_add(m["timecode"], m["duration"], m["fps"])
-        m["fps_flag"] = bool(m.get("fps") and abs(m["fps"] - float(config.DEFAULTS["fps_standard"])) > 0.01)
+        m["fps_flag"] = _fps_off(m.get("fps"))
     ex = tool("exiftool")
     if ex and (not data or ext in NEEDS_TOOL):
         out = _run([ex, "-j", "-n", "-Make", "-Model", "-LensModel", "-SerialNumber", "-InternalSerialNumber", "-FrameRate", "-ImageWidth",
@@ -222,7 +231,7 @@ def probe(path):
                          fps=e.get("FrameRate"), duration=e.get("Duration"), codec=e.get("CompressorID") or m.get("codec"),
                          timecode=e.get("TimeCode") or m.get("timecode"), body_serial=e.get("SerialNumber") or e.get("InternalSerialNumber"))
                 if m.get("fps"):
-                    m["fps_flag"] = abs(float(m["fps"]) - float(config.DEFAULTS["fps_standard"])) > 0.01
+                    m["fps_flag"] = _fps_off(m["fps"])
             except Exception:
                 pass
     if ext == ".braw":                                       # Blackmagic RAW: ffprobe reads the container (audio, timecode); the SDK (our braw2raw helper) gives the exact frame count, rate and size
@@ -234,7 +243,7 @@ def probe(path):
         if bi and bi.get("fps"):
             m.update(readable=True, codec="braw", width=bi["width"], height=bi["height"], fps=round(float(bi["fps"]), 3), duration=bi["frames"] / float(bi["fps"]), timecode=bi.get("timecode") or m.get("timecode"),
                      camera=bi.get("camera_type") or m.get("camera"))
-            m["fps_flag"] = abs(m["fps"] - float(config.DEFAULTS["fps_standard"])) > 0.01
+            m["fps_flag"] = _fps_off(m["fps"])
             if m.get("timecode"):
                 m["tc_out"] = tc_add(m["timecode"], m["duration"], m["fps"])
         elif data:
@@ -250,7 +259,7 @@ def probe(path):
             m.update(readable=True, codec="r3d" if fam == "r3d" else "arriraw", raw_family=fam, width=ri["width"], height=ri["height"], fps=round(float(ri["fps"]), 3),
                      duration=ri["frames"] / float(ri["fps"]), timecode=ri.get("timecode") or m.get("timecode"), camera=ri.get("camera_type") or m.get("camera"), lens=ri.get("lens") or m.get("lens"),
                      reel=ri.get("reel") or m.get("reel"), date=ri.get("date") or m.get("date"), body_serial=ri.get("serial") or m.get("body_serial"))
-            m["fps_flag"] = abs(m["fps"] - float(config.DEFAULTS["fps_standard"])) > 0.01
+            m["fps_flag"] = _fps_off(m["fps"])
             if m.get("timecode"):
                 m["tc_out"] = tc_add(m["timecode"], m["duration"], m["fps"])
         elif fam == "arri" and data:

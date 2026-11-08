@@ -51,9 +51,9 @@ def test_thumbs_reports_summary_header_layouts_and_poster_override(w):
     reports.build_day_reports(db.one("SELECT day_id FROM job")["day_id"])
     assert "Shooting-day statistics" in open(db.one("SELECT path FROM report WHERE level='day' AND fmt='html' ORDER BY rev DESC")["path"], encoding="utf8").read()
     # named layout + volume report
-    doc = reports2.clips_doc(jid, "Camera")
+    doc = reports2.clips_doc(jid, "Camera", {"production_info": False})                # the header names a director, so the Production Info box is on by itself; this checks the table
     assert doc["sections"][1]["table"]["cols"] == reports2.LAYOUTS["Camera"]
-    vd = reports2.volume_doc(jid, "A")
+    vd = reports2.volume_doc(jid, "A", {"production_info": False})
     assert vd["sections"][0]["kv"][0][1] and vd["sections"][1]["table"]["rows"]
     # per-clip poster override: new frame, new sha, kept through a second probe
     before = {t["kind"]: t for t in m["thumbs"]}

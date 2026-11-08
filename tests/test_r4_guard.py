@@ -49,7 +49,7 @@ def test_duplicate_and_partial_switches(w):
     db.set_setting("allow_partial", False)
     w.hub.retry(j2["id"])
     j2 = job_in(w, 2, ("blocked",))
-    assert "were already offloaded" in j2["reason"] and "Allow partial offload" in j2["reason"]
+    assert "were already offloaded" in j2["reason"] and "Continue a partly offloaded card" in j2["reason"]
     db.set_setting("allow_partial", True)
     db.run("DELETE FROM job_file WHERE job_id=?", (j2["id"],)); db.run("DELETE FROM job_file_dest WHERE job_id=?", (j2["id"],))
     w.hub.retry(j2["id"])

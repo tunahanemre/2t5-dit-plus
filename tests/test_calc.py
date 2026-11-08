@@ -58,8 +58,8 @@ def test_unknown_or_unscalable_rows_are_refused_not_guessed(tmp_path, monkeypatc
 
 
 def test_settings_check_flags_mismatches_and_is_silent_when_everything_matches():
-    exp = calc.merge_expected({"codec": "ProRes 422 HQ", "w": 3840, "h": 2160})
-    assert exp["fps"] == 25                                                                   # 2T5 projects run at 25 by default
+    assert "fps" not in calc.merge_expected({"codec": "ProRes 422 HQ"})                       # nothing is assumed: a frame rate is expected only when a level sets one
+    exp = calc.merge_expected({"codec": "ProRes 422 HQ", "w": 3840, "h": 2160, "fps": 25})
     ok = {"fps": 25.0, "width": 3840, "height": 2160, "codec": "prores", "profile": "HQ", "audio": "pcm_s24le 2 ch", "timecode": "01:00:00:00"}
     assert calc.check_settings(ok, exp, "Cam B clip 012") == []
     bad = dict(ok, fps=23.976)

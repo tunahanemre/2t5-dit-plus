@@ -17,7 +17,7 @@ PRESETS = {
     "Thumbnails only": {"kinds": ["thumbs"], "layout": "Standard", "thumb_mode": "fpl", "formats": ["html", "pdf"]},
     "Post handover": {"kinds": ["clips", "volume"], "layout": "Post", "thumb_mode": "p105090", "formats": ["html", "pdf", "csv"]},
 }
-HEADER_DEFAULT = {"production": "", "company": "2T5 Film", "director": "", "producer": "", "contact": "", "logos": [], "roles": {}}
+HEADER_DEFAULT = {"production": "", "company": os.environ.get("DIT_REPORT_COMPANY", ""), "director": "", "producer": "", "contact": "", "logos": [], "roles": {}}
 # Production Info box: eleven roles, in two columns (crew on the left, production on the right). Key = stored name in report_header["roles"].
 ROLES = [("director", "Director"), ("cinematographer", "Cinematographer"), ("camera_assistant", "Camera Assistant"), ("second_camera_assistant", "2nd Camera Assistant"),
          ("dit", "DIT"), ("data_manager", "Data Manager"), ("producer", "Producer"), ("location", "Location"), ("sound_mixer", "Sound Mixer"),
@@ -133,7 +133,7 @@ def summary(job_id, clips, roles, opts=None):
     j = db.one("SELECT algo, source_verified FROM job WHERE id=?", (job_id,)) or {}
     kv = [("Verification method", method_text(j.get("algo") or "xxh64", j.get("source_verified"))), ("Clips", len(clips)), ("Recorded time", "%d min %02d s" % (mins, round((mins % 1) * 60))), ("Data", reports._fmt_b(size)), ("Verification", roll["state"]),
           ("Verified per copy", ", ".join("Copy %s %d/%d" % (r, n, len(clips)) for r, n in roll["per_copy"].items())),
-          ("Actual GB per recorded minute", "%.3f" % act if act else ""), ("Predicted GB per recorded minute", "%.3f" % (sum(pred) / len(pred)) if pred else "not in the library"),
+          ("Actual GB per recorded minute", "%.3f" % act if act else ""), ("Predicted GB per recorded minute", "%.3f" % (sum(pred) / len(pred)) if pred else "no prediction (%s is not in the data-rate library, or the project has no expected format; the actual figure above is measured from the clips)" % (next((c["tech"].get("camera") for c in clips if c["tech"].get("camera")), None) or "this camera")),
           ("Settings differences (information)", flags)]
     rows, _ = categories.summary_rows(_job_files(job_id, opts), hide_empty=bool((opts or {}).get("hide_empty")))
     return {"h": "Report Summary", "kv": kv, "table": {"cols": ["Files", "Clips", "Duration", "Size"], "rows": rows}}
@@ -143,11 +143,12 @@ COLS = columns.COLS            # layout column name -> function(clip info, roles
 
 
 def _base(level, ref, project_id, title, subtitle, sections, flags=(), opts=None):
-    """opts["production_info"]: a Production Info box after the summary (off by default, per report)."""
+    """opts["production_info"]: a Production Info box after the summary. Not given: it appears by itself once any role is filled in Setup; an explicit false switches it off."""
     p = db.one("SELECT name FROM project WHERE id=?", (project_id,))
     hd = header(project_id)
     sections = list(sections)
-    if (opts or {}).get("production_info"):
+    pi = (opts or {}).get("production_info")
+    if pi or (pi is None and any(v for _, v in (hd.get("roles") or []))):
         sections.insert(1 if sections and sections[0].get("h") == "Report Summary" else 0, {"h": "Production Info", "kv": hd["roles"]})
     return {"level": level, "ref": ref, "project": p["name"], "title": title, "subtitle": subtitle, "flags": list(flags), "sections": sections, "project_id": project_id,
             "header": hd}

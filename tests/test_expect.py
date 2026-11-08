@@ -5,16 +5,16 @@ from helpers import wait_for
 from dit import db, projects, expect, calc, cameras
 
 
-def test_default_is_25_fps_and_levels_override(w):
+def test_no_frame_rate_is_assumed_and_levels_override(w):
     pid = new_project(w)
     cam = w.cams["Cam A"]
     day = projects.add_day(pid, None, "")
-    assert expect.effective(pid, day, cam) == {"fps": 25}
+    assert expect.effective(pid, day, cam) == {}
     expect.set_("project", pid, {"fps": 24, "codec": "prores"})
     expect.set_("day", day, {"fps": 30})
     expect.set_("camera", cam, {"w": 1920, "h": 1080})
     eff = expect.effective(pid, day, cam)
-    assert eff == {"fps": 30, "codec": "prores", "w": 1920, "h": 1080}               # camera > day > project > default
+    assert eff == {"fps": 30, "codec": "prores", "w": 1920, "h": 1080}               # camera > day > project
     assert expect.get("project", pid) == {"fps": 24, "codec": "prores"}
     with pytest.raises(ValueError):
         expect.set_("camera", cam, {"bogus": 1})

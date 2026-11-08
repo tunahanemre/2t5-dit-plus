@@ -1,12 +1,12 @@
 """Expected camera settings and the calculator wiring.
 
-Expected settings live on three levels, project -> shoot day -> camera; a later level overrides an earlier one and the studio default is 25 fps.
+Expected settings live on three levels, project -> shoot day -> camera; a later level overrides an earlier one and nothing is assumed: a frame rate is checked only when a level sets one.
 Every offloaded clip is checked against the merged result, information only (never blocks, never changes a copy). The same clip gives the ACTUAL
 GB per recorded minute (size / duration, no extra I/O) next to the library's PREDICTED figure, with a running total per camera and per project.
 """
 from __future__ import annotations
 import json
-from . import calc, db
+from . import calc, config, db, meta
 
 KEYS = ("cards", "fps", "w", "h", "codec", "audio_ch", "timecode", "entry", "mbps", "transfer", "bit_depth", "make", "cfr", "setting")
 LEVEL = {"project": "project", "day": "shoot_day", "camera": "camera"}
@@ -152,6 +152,12 @@ def annotate(job_id, recs):
             flags.append("%s: the first frame did not decode from the verified copy (corrupt or unsupported recording; the checksum cannot see this)" % rec["name"])
         chk = check_clip(rec["technical"], rec.get("size"), exp, pred)
         rec["checks"] = chk
+        t_ = rec["technical"]                     # the library, the card report and the sound-sync chip read these: the project's own rate, not a fixed 25
+        if exp.get("fps"):
+            t_["fps_expected"] = exp["fps"]
+            t_["fps_flag"] = meta._fps_off(t_.get("fps"), exp["fps"])
+        else:
+            t_["fps_expected"] = config.flag_fps()
         for f in chk["flags"]:
             flags.append("%s: %s" % (rec["name"], f))
     flags += gaps(job_id)

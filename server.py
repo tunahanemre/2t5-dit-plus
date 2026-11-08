@@ -792,6 +792,7 @@ def _set(q, body, h):
             if k == "queue_parallel" and (isinstance(v, bool) or v not in (1, 2)): raise ValueError("queue_parallel is 1 or 2 encodes at a time")
             if k == "auto_dailies_preset" and v:
                 dailies.get_preset(v)                                  # KeyError (400) when the preset does not exist
+            if k == "algo" and v not in chain.engine.ALGOS: raise ValueError("checksum type is one of: %s" % ", ".join(chain.engine.ALGOS))
             if k == "card_start" and v not in ("auto", "ask"): raise ValueError("card_start is 'auto' (a remembered card starts copying when inserted) or 'ask' (it waits for Copy this card)")
             if k in ("make_proxies", "queue_hold", "queue_paused") and not isinstance(v, bool): raise ValueError("%s is on or off" % k)
             if k == "dest_template" and v:
