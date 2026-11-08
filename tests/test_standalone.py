@@ -340,6 +340,7 @@ def test_export_destinations_are_refused(sa, monkeypatch):
     # a volume with camera-card folders at its root
     card = sa.tmp / "CARDVOL"
     (card / "DCIM").mkdir(parents=True)
+    (card / ".2t5-card-id").write_text("2T5-TEST-CARD")           # B1: a lone DCIM folder on a roomy volume is no longer proof of a camera card; our own card id file (or PRIVATE/M4ROOT ...) is
     (card / "out").mkdir()
     from dit import guard
     monkeypatch.setattr(guard, "is_mount_root", lambda q: os.path.realpath(q) == os.path.realpath(str(card)))
