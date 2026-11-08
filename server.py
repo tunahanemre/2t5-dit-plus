@@ -423,15 +423,28 @@ def _power_set(q, body, h):
 @route("GET", "/api/reports")
 def _reports(q, body, h):
     if node.configured():
-        return {"reports": db.q("SELECT id,level,ref,rev,fmt,sha256,created,project_id,rslot FROM report WHERE %s ORDER BY created DESC, id DESC LIMIT 300" % dual.LIVE)}
-    return {"reports": db.q("SELECT id,level,ref,rev,fmt,sha256,created,project_id FROM report ORDER BY id DESC LIMIT 300")}
+        rows = db.q("SELECT id,level,ref,rev,fmt,sha256,created,project_id,rslot,path FROM report WHERE %s ORDER BY created DESC, id DESC LIMIT 300" % dual.LIVE)
+    else:
+        rows = db.q("SELECT id,level,ref,rev,fmt,sha256,created,project_id,path FROM report ORDER BY id DESC LIMIT 300")
+    for r in rows: r["name"] = os.path.basename(r.pop("path") or "") or None      # REPORT-LINKS: the file name for the button's tooltip (the full path stays on the server)
+    return {"reports": rows}
 
 @route("GET", "/api/report/(\\d+)")
 def _report(rid, q, body, h):
     r = db.one("SELECT * FROM report WHERE id=?", (int(rid),))
     if not r or not os.path.isfile(r["path"]): return 404, {"error": "no such report"}
     ct = {"html": "text/html; charset=utf-8", "pdf": "application/pdf", "csv": "text/csv", "json": "application/json"}[r["fmt"]]
-    return 200, open(r["path"], "rb").read(), ct, [("Content-Disposition", 'inline; filename="%s"' % os.path.basename(r["path"]))]
+    disp = "attachment" if q.get("download") == "1" else "inline"   # REPORT-LINKS: a browser SAVES json/csv (download=1) instead of showing them
+    return 200, open(r["path"], "rb").read(), ct, [("Content-Disposition", '%s; filename="%s"' % (disp, os.path.basename(r["path"])))]
+
+@route("GET", "/api/report/(\\d+)/where")
+def _report_where(rid, q, body, h):
+    """REPORT-LINKS: where a report file lives, for the native window's shell (it opens or saves the file). Only files under DATA/reports are named."""
+    r = db.one("SELECT id,fmt,path FROM report WHERE id=?", (int(rid),))
+    if not r or not r["path"] or not os.path.isfile(r["path"]): return 404, {"error": "no such report file on this Mac"}
+    base, real = os.path.realpath(config.path("reports")), os.path.realpath(r["path"])
+    if not real.startswith(base + os.sep): return 403, {"error": "not a report file"}
+    return {"id": r["id"], "fmt": r["fmt"], "name": os.path.basename(real), "path": real}
 
 @route("GET", "/api/gear")
 def _gear(q, body, h): return {"gear": gear.list_gear(q.get("group")), "last_refresh": db.get_setting("gear_last_refresh"), "assets_url": gear.assets_url(), "pending": db.one("SELECT COUNT(*) n FROM gear WHERE sync_state='new'")["n"]}

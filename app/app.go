@@ -26,6 +26,7 @@ type App struct {
 	lastErr string
 	probe   *Prober    // tests only: a fake Mac
 	opened  [][]string // tests only: what would have been opened
+	granted map[string]bool // REPORT-LINKS: files this window opened or saved (the only ones Reveal accepts)
 }
 
 func NewApp(port, label string, noLaunchd bool) *App {
@@ -135,6 +136,7 @@ func (a *App) Handler() http.Handler {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/_native/open", a.openHandler)
+	mux.HandleFunc("/_native/shell", a.shellHandler) // REPORT-LINKS
 	mux.Handle("/", p)
 	return mux
 }

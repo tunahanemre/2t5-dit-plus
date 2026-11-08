@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/wailsapp/wails/v2"
@@ -81,6 +82,15 @@ func (n *Shell) PickLutFolder() string {
 
 // Reveal shows a file in Finder.
 func (n *Shell) Reveal(path string) { _ = exec.Command("/usr/bin/open", "-R", path).Start() }
+
+// OpenURL (REPORT-LINKS) opens an https page in the default browser: the Player's "get the decoder" links do nothing in a webview otherwise.
+func (n *Shell) OpenURL(u string) map[string]any {
+	if !strings.HasPrefix(u, "https://") || len(u) < 12 {
+		return map[string]any{"ok": false, "error": "this address is not allowed"}
+	}
+	_ = exec.Command("/usr/bin/open", u).Start()
+	return map[string]any{"ok": true, "action": "external"}
+}
 
 // Quit quits the Player. The background service is left as it was.
 func (n *Shell) Quit() { runtime.Quit(n.ctx) }
