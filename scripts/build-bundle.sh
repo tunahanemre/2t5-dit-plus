@@ -142,8 +142,14 @@ sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD_ID/" -e "s/__FLOOR__/$FL
 
 # ---- 9. leak scan: nothing of the build machine inside the app ---------------------------------------------------------------------
 say "leak scan"
-if ! "$RT/python/bin/python3.12" -I "$TOOLS" leakscan "$APP" '/Volumes/STUDIO' 'The maintainer(?!Operator/)' 'studio-mac' 'tailnet-example' 'STUDIO-SYS'; then
-  echo "(see the LEAK lines above; they go into BUILD-REPORT.txt)"; LEAKS=1
+PATFILE="$REPO/packaging/leak-patterns.txt"      # maintainer-only file (not in the public tree): his strings that must not appear in a build
+if [ -f "$PATFILE" ]; then
+  PATS=(); while IFS= read -r l; do [ -n "$l" ] && PATS+=("$l"); done < "$PATFILE"
+  if ! "$RT/python/bin/python3.12" -I "$TOOLS" leakscan "$APP" "${PATS[@]}"; then
+    echo "(see the LEAK lines above; they go into BUILD-REPORT.txt)"; LEAKS=1
+  fi
+else
+  echo "no packaging/leak-patterns.txt: leak scan skipped"
 fi
 
 # ---- 10. sign every Mach-O ad hoc, then the app -------------------------------------------------------------------------------------
