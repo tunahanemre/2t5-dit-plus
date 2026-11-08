@@ -148,8 +148,6 @@ def annotate(job_id, recs):
     label = (cam or {}).get("label") or ""
     flags = []
     for rec in recs:
-        if rec.get("decode_ok") is False:
-            flags.append("%s: the first frame did not decode from the verified copy (corrupt or unsupported recording; the checksum cannot see this)" % rec["name"])
         chk = check_clip(rec["technical"], rec.get("size"), exp, pred)
         rec["checks"] = chk
         t_ = rec["technical"]                     # the library, the card report and the sound-sync chip read these: the project's own rate, not a fixed 25
@@ -160,8 +158,7 @@ def annotate(job_id, recs):
             t_["fps_expected"] = config.flag_fps()
         for f in chk["flags"]:
             flags.append("%s: %s" % (rec["name"], f))
-    flags += gaps(job_id)
-    return flags
+    return flags                  # decode results live in rec["decode"] (clipmeta.decode_summary); gaps live in dit/gaps.py. Neither is a settings difference.
 
 
 CLIPNO = __import__("re").compile(r"^(?P<pre>[A-Za-z]+\d*[A-Za-z]+|[A-Za-z]+)(?P<n>\d{3,5})(?:[._]|$)")

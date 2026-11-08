@@ -1129,6 +1129,12 @@ class Hub:
                                          dedupe="settings:%s" % job_id, telegram=False, job_id=job_id)
                     except Exception:
                         log.exception("settings check")
+                    try:                                               # decode check results: alerts for confirmed failures, pending clips to the idle worker
+                        clipmeta.store_counts(job_id)
+                        clipmeta.decode_alerts(job_id)
+                        clipmeta.kick_pending(job_id)
+                    except Exception:
+                        log.exception("decode check")
                     for d in comp:
                         clipmeta.write_to_drive(job_id, d["role"], recs)
                     self._camera_agreement(job_id, recs)
