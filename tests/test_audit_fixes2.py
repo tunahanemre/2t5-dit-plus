@@ -98,8 +98,10 @@ def test_n5_home_copy_fingerprint_ignores_the_gear_refresh_and_does_not_scan(w):
     assert homecopy._fp() != base
 
 
-def test_n6_an_a001_volume_gets_one_alert_instead_of_silence(w):
-    m = os.path.join(w.root, "A001"); os.makedirs(m)
+def test_n6_an_a001_volume_gets_one_alert_instead_of_silence(w, monkeypatch):
+    from dit import config
+    monkeypatch.setattr(config, "SYSTEM_VOLUMES", tuple(config.SYSTEM_VOLUMES) + ("STUDIO-SYS-01",))       # the maintainer's env names the system volume; the code carries no drive name
+    m =os.path.join(w.root, "A001"); os.makedirs(m)
     w.hub._attach(m); w.hub._attach(m)
     al = [a for a in db.q("SELECT * FROM alert") if "A001" in a["text"]]
     assert len(al) == 1 and "ignored" in al[0]["text"] and "off limits" in al[0]["text"]

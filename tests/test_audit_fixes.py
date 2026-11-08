@@ -192,7 +192,8 @@ def test_h1_a_revoked_member_cannot_forge_another_member_or_fetch_new_keys(w):
     ok = group.sign(0, "POST", "/api/group/rekey", b"", as_slot=1, key_hex=held[1][0], epoch_no=e1)
     resp = group.rekey_serve(ok, "POST", "/api/group/rekey", b"")
     assert resp["epoch"] == e1 + 1 and group.unwrap(resp["key"], held[1][0]) == group._derive(group._get("secret"), 1, 0)
-    assert group.unwrap(resp["key"], held[2][0]) != group._derive(group._get("secret"), 1, 0)              # the revoked member's keys open nothing
+    with pytest.raises(ValueError):                                                                         # the revoked member's keys open nothing (the MAC refuses them)
+        group.unwrap(resp["key"], held[2][0])
 
 
 def test_h1_old_epoch_requests_are_refused_on_every_route_but_the_rekey(w):

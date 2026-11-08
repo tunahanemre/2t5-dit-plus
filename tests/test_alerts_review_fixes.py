@@ -9,6 +9,7 @@ from test_alert_restore import req, srv, active   # noqa: F401  (fixture reuse)
 
 def test_restore_refuses_an_alert_that_resolved_by_itself(w, srv):
     pa, _ = srv
+    server._DISMISSED.clear()                       # another test's database reused this id
     aid = notify.alert("gap", "gap", level="warn", dedupe="gap:1", telegram=False)
     notify.resolve("gap:1")
     code, j = req(pa, "POST", "/api/alert/%d/restore" % aid, {})
