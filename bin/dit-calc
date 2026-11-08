@@ -55,7 +55,12 @@ def main(argv=None):
         elif a.cmd == "cameras":
             out(calc.cameras(), a.json)
         elif a.cmd == "formats":
-            out(calc.formats(a.camera), a.json)
+            rows = calc.formats(a.camera)
+            out(rows, a.json)
+            if a.camera and not rows:
+                near = calc.suggest(a.camera)
+                print("no library rows for camera %r.%s" % (a.camera, (" Did you mean: " + "; ".join(near) + "?") if near else " Run `dit-calc cameras` to list the cameras in the library."), file=sys.stderr)
+                return 2
         elif a.cmd == "rate":
             out(calc.rate(a.camera, a.codec, a.res, a.fps, a.setting, a.audio_ch), a.json)
         elif a.cmd == "plan":

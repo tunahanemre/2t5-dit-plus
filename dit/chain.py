@@ -132,7 +132,7 @@ class Hub:
             try:
                 self.low_space_check()
                 self.reconcile_jobs()
-                if time.time() - last_gear > float(db.get_setting("gear_refresh_min", 30)) * 60:
+                if gear.enabled() and time.time() - last_gear > float(db.get_setting("gear_refresh_min", 30)) * 60:
                     last_gear = time.time()
                     gear.refresh()                 # offline: the cached list stays; new gear added on set is pushed to Assets when it can be reached
                     gear.push_new()

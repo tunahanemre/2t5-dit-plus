@@ -28,6 +28,10 @@ _SONY_A = dict(rule="sony", slots="CFexpress Type A + SD (UHS-II)", fs="CFexpres
 _SONY_X = dict(rule="sony", slots="unverified for this model", fs="unverified (Sony: exFAT on SDXC/XQD/CFexpress, FAT32 on SDHC)", hfs=False, split="unverified",
                formats="XAVC-I / XAVC-L / XAVC S (MXF or MP4)", dual="unverified", ev=dict(cards=UNVERIFIED, fs=UNVERIFIED, naming=UNVERIFIED, serial=UNVERIFIED, split=UNVERIFIED),
                src="knowledge only; Sony help guide for this model not read")
+_ARRI = dict(rule="arri", slots="unverified for this model (SxS / SXR / Codex Compact Drive by model)", fs="unverified", hfs=False, split="unverified", formats="ProRes / MXF (DNxHD) / ARRIRAW by model",
+             dual="unverified", ev=dict(cards=UNVERIFIED, fs=UNVERIFIED, naming=UNVERIFIED, serial=UNVERIFIED, split=UNVERIFIED), src="knowledge only; ARRI manuals not read. Data rates come from ARRI's own tool in the rate library.")
+_RED = dict(rule="red", slots="unverified for this model (CFast 2.0 / REDMAG / CFexpress by model)", fs="unverified", hfs=False, split="unverified; R3D clips are .RDC folders with segment files", formats="R3D (REDCODE RAW)",
+            dual="unverified", ev=dict(cards=UNVERIFIED, fs=UNVERIFIED, naming=UNVERIFIED, serial=UNVERIFIED, split=UNVERIFIED), src="knowledge only; RED manuals not read")
 _CAN_SD = dict(rule="canon", slots="2 x SD", fs="SD FAT, SDHC FAT32, SDXC exFAT (camera initialises accordingly)", hfs=False,
                split="SDHC splits the stream every ~4 GB (seamless, stream number added on proxy names); relay recording makes SEPARATE clips; double-slot clips share one name on both cards",
                formats="XF-AVC (MXF), Cinema RAW Light (CRM, SDXC only), MP4 (DCIM/xxx_mmdd/MVI_nnnn.MP4), 2K proxy to card B",
@@ -65,6 +69,9 @@ CATALOGUE = [
     _m("sony-fx30", "Sony", "ILME-FX30 (FX30)", _SONY_A, match=r"\bfx30\b", ev=dict(cards=UNVERIFIED, fs=UNVERIFIED, split=UNVERIFIED), src="FX3 help guide used as sibling; FX30 guide not read"),
     _m("sony-fx6", "Sony", "ILME-FX6 (FX6)", _SONY_X, match=r"\bfx6\b", slots="CFexpress Type A + SD (unverified)"),
     _m("sony-fx9", "Sony", "PXW-FX9 (FX9)", _SONY_X, match=r"\bfx9\b", slots="XQD + SD (unverified)"),
+    _m("sony-venice", "Sony", "VENICE / VENICE 2", _SONY_X, match=r"\bvenice\b"),
+    _m("arri-alexa", "ARRI", "ALEXA / AMIRA family (Mini, Mini LF, 35, 65, AMIRA)", _ARRI, match=r"\barri\b|alexa|amira"),
+    _m("red-dsmc", "RED", "DSMC2 / DSMC3 family (Komodo, Raptor, V-Raptor, Helium, Gemini)", _RED, match=r"\bred\b|komodo|raptor|helium|gemini|dragon"),
     _m("canon-r5", "Canon", "EOS R5", dict(_CAN_CFX, rule="canon-eos"), match=r"eos r5(?! ?c)", slots="CFexpress Type B + SD",
        fs="CFexpress exFAT, SDXC exFAT, SD/SDHC FAT32 (Canon support article)", split="movie files over 4 GB cannot be recorded to SD; CFexpress/SDXC record one file",
        ev=dict(cards=OFFICIAL, fs=OFFICIAL, split=OFFICIAL), src="cam.start.canon EOS R5 manual 'Compatible Cards'; Canon KB 'Formatting cards on the EOS R5'"),

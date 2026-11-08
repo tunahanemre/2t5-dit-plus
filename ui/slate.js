@@ -113,7 +113,7 @@
   function rowHtml(c, i) {
     const k = key(c), ro = S.ro ? 'disabled' : '', rate = val(c, 'rating'), isOpen = L.open.has(k);
     const tech = c.kind === 'sound' && c.sound ? [c.sound.rate && c.sound.rate + ' Hz', c.sound.bits && c.sound.bits + ' bit', c.sound.channels && c.sound.channels + ' ch', c.tc && 'TC ' + c.tc].filter(Boolean).join(' · ')
-      : [c.codec, c.res, c.fps && c.fps + ' fps' + (c.fps_flag ? ' (not 25)' : ''), c.tc].filter(Boolean).join(' · ');
+      : [c.codec, c.res, c.fps && c.fps + ' fps' + (c.fps_flag ? ' (not ' + (c.fps_expected || 'the project rate') + ')' : ''), c.tc].filter(Boolean).join(' · ');
     const cps = Object.entries(c.copies || {}).map(([r, s]) => `<span class="chip ${s === 'verified' ? 'ok' : 'warn'}">${esc(r)} ${esc(s)}</span>`).join('');
     const snd = c.kind === 'sound', cl = camLetter(c.camera), l0 = c.link && c.link.links && c.link.links[0], D = window.DITSync;
     const who = snd ? [c.sound && c.sound.recorder && ((c.sound.recorder.make || '') + ' ' + (c.sound.recorder.model || '')).trim(), c.card].filter(Boolean) : [c.camera, c.card].filter(Boolean);

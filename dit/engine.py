@@ -11,7 +11,7 @@ HARD SAFETY (offload-safety rules; a test proves the first three by forbidding t
   * folders are created one level at a time below the proven mount root only.
 """
 from __future__ import annotations
-import concurrent.futures, errno, fcntl, json, os, threading, time, logging
+import concurrent.futures, errno, fcntl, hashlib, json, os, threading, time, logging
 import xxhash
 from . import config, db, guard, live
 
@@ -71,8 +71,19 @@ class Unreadable(Exception):
     """One source file cannot be read (bad sector, stalled device). The file is skipped ONCE and logged; the card is never hammered."""
 
 
+# The names of these two switches in Setup (ui/rules.js). A Blocked message must tell the user the words they will actually see (tests/test_public_defaults.py checks them).
+LABEL_DUPLICATES = "Copy files that were offloaded before"
+LABEL_PARTIAL = "Continue a partly offloaded card"
+ALGOS = ("xxh64", "xxh128", "md5", "sha1")      # what ASC MHL records; studios and streamers often ask for MD5 or SHA-1 in the MHL
+
+
 def new_hasher(algo):
-    return xxhash.xxh128() if algo == "xxh128" else xxhash.xxh64()
+    """A hasher for one of ALGOS. An unknown name is refused: a delivery spec that asks for MD5 must never silently get xxh64."""
+    if algo == "xxh64": return xxhash.xxh64()
+    if algo == "xxh128": return xxhash.xxh128()
+    if algo == "md5": return hashlib.md5()
+    if algo == "sha1": return hashlib.sha1()
+    raise ValueError("unknown checksum type %r (use one of: %s)" % (algo, ", ".join(ALGOS)))
 
 
 def _nocache(fd):
@@ -279,10 +290,10 @@ class Offload:
                     other = sorted({known[(r, s_, m_)] for r, s_, m_ in dup})
                     if len(dup) == len(files):
                         if not self.settings.get("allow_duplicates", config.DEFAULTS["allow_duplicates"]):
-                            raise Blocked("duplicate card: all %d files were already offloaded and verified in job %s. Switch on 'Allow ingest of duplicates' to copy them again." % (len(files), ", ".join(map(str, other))))
+                            raise Blocked("duplicate card: all %d files were already offloaded and verified in job %s. In Setup, switch on '%s' to copy them again." % (len(files), ", ".join(map(str, other)), LABEL_DUPLICATES))
                     elif not self.settings.get("allow_duplicates", config.DEFAULTS["allow_duplicates"]):
                         if not self.settings.get("allow_partial", config.DEFAULTS["allow_partial"]):
-                            raise Blocked("%d of %d files were already offloaded and verified in job %s. Switch on 'Allow partial offload' to copy only the new ones, or 'Allow ingest of duplicates' to copy everything." % (len(dup), len(files), ", ".join(map(str, other))))
+                            raise Blocked("%d of %d files were already offloaded and verified in job %s. In Setup, switch on '%s' to copy only the new ones, or '%s' to copy everything." % (len(dup), len(files), ", ".join(map(str, other)), LABEL_PARTIAL, LABEL_DUPLICATES))
                         files = [f for f in files if f not in dup]                 # partial: only what is new
                         db.event("partial_offload", "%d file(s) already offloaded in job %s were not copied again" % (len(dup), ", ".join(map(str, other))), self.job_id)
             new = [(self.job_id, rel, size, mt) for rel, size, mt in files if rel not in have]

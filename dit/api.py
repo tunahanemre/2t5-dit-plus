@@ -211,7 +211,7 @@ def library(q=None, limit=300):
             durs = [metas[(jid, x)].get("technical", {}).get("duration") for x in tk["members"] if x in rs and metas[(jid, x)].get("technical", {}).get("duration")]
             out.append({"job_id": jid, "rel": r["rel"], "name": takes.title(tk) if len(allr) > 1 else m.get("name"), "parts": len(allr), "take": tk["kind"] if len(allr) > 1 else None,
                         "camera": (m.get("camera") or {}).get("label"), "lens": m.get("lens"), "operator": m.get("operator"), "roll": m.get("roll"),
-                        "day": m.get("shooting_day"), "codec": t.get("codec"), "res": ("%sx%s" % (t.get("width"), t.get("height"))) if t.get("width") else None, "fps": t.get("fps"), "fps_flag": t.get("fps_flag"),
+                        "day": m.get("shooting_day"), "codec": t.get("codec"), "res": ("%sx%s" % (t.get("width"), t.get("height"))) if t.get("width") else None, "fps": t.get("fps"), "fps_flag": t.get("fps_flag"), "fps_expected": t.get("fps_expected"),
                         "duration": sum(float(d) for d in durs) if len(durs) > 1 else t.get("duration"), "tc": t.get("timecode"), "checksum": (m.get("checksum") or {}).get("value"),
                         "size": sum(metas[(jid, x)].get("size") or 0 for x in allr), "thumb": bool(r["thumb"]), "copies": copies, "rels": allr,
                         "user": (m.get("user") or {}), "slate": _slate_brief(m), "suggestion": __import__("dit.slateagent", fromlist=["x"]).suggestion_view(m), "card": r["card_label"] or r["source_name"], "project_id": r["project_id"],

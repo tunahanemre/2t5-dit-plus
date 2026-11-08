@@ -18,9 +18,10 @@ def test_eleven_roles_in_box_order(lite):
     info = reports2.production_info(db.get_setting("report_header"))
     assert [l for l, _ in info] == ["Director", "Cinematographer", "Camera Assistant", "2nd Camera Assistant", "DIT", "Data Manager", "Producer", "Location", "Sound Mixer", "Script Supervisor", "Copyright"]
     assert dict(info)["Director"] == "Old Dir" and dict(info)["DIT"] == "Tuna" and dict(info)["Producer"] == ""     # legacy director key still fills its role
-    off = reports2.thumb_doc(jid)
+    off = reports2.thumb_doc(jid, opts={"production_info": False})
     on = reports2.thumb_doc(jid, opts={"production_info": True})
-    assert "Production Info" not in [s["h"] for s in off["sections"]]                 # default off, per report
+    assert "Production Info" not in [s["h"] for s in off["sections"]]                 # an explicit "off" per report
+    assert "Production Info" in [s["h"] for s in reports2.thumb_doc(jid)["sections"]]     # not given: on by itself, because roles are filled
     sec = [s for s in on["sections"] if s["h"] == "Production Info"][0]
     assert len(sec["kv"]) == 11 and ("Cinematographer", "DP") in sec["kv"]
     assert on["sections"][0]["h"] == "Report Summary" and on["sections"][1]["h"] == "Production Info"

@@ -70,18 +70,19 @@ def test_role_layouts_and_columns(lite):
         assert name in reports2.layouts()
     assert len(columns.LAYOUTS["DIT"]) >= 20 and "ASA" in columns.LAYOUTS["DIT"]
     doc = reports2.clips_doc(jid, "DIT")
-    t = doc["sections"][1]["table"]; row = dict(zip(t["cols"], t["rows"][0]))
+    tbl = lambda d: [s for s in d["sections"] if s.get("table") and s["h"] not in ("Report Summary", "Production Info")][0]["table"]          # a Production Info box (filled roles) may sit before the table
+    t = tbl(doc); row = dict(zip(t["cols"], t["rows"][0]))
     assert row["ASA"] == "800" and row["F-stop"] == "2.8" and row["Shutter"] == "172.8°" and row["White balance"] == "5600 K" and row["Scene"] == "12A" and row["Take"] == "2" and row["Look"] == "Rec709 warm"
-    ui = dict(zip(*[reports2.clips_doc(jid, "UserInfo")["sections"][1]["table"][k] for k in ("cols",)], reports2.clips_doc(jid, "UserInfo")["sections"][1]["table"]["rows"][0]))
+    ui = dict(zip(tbl(reports2.clips_doc(jid, "UserInfo"))["cols"], tbl(reports2.clips_doc(jid, "UserInfo"))["rows"][0]))
     assert ui["Flag"] == "flagged" and ui["Label"] == "Red" and ui["Rating"] == "5" and ui["Caption"] == "hero" and ui["DIT"] == "Tuna"
-    au = reports2.clips_doc(jid, "Audio Info")["sections"][1]["table"]
+    au = tbl(reports2.clips_doc(jid, "Audio Info"))
     assert au["rows"][0][au["cols"].index("Audio codec")] == "1 ch, Linear PCM, 48000 Hz"
     # the key/value card of the thumbnail report
     th = reports2.thumb_doc(jid, opts={"card_layout": "Thumbnail Report"})
-    card = th["sections"][1]["thumbs"][0]["kv"]
+    card = [x for x in th["sections"] if x.get("thumbs")][0]["thumbs"][0]["kv"]
     assert [k for k, _ in card] == columns.LAYOUTS["Thumbnail Report"] and dict(card)["Scene"] == "12A"
     h = reports2.render_html(th).decode()
     assert "dl class=card" in h and reports2.render_pdf(th)[:5] == b"%PDF-"
     # ignore audio clips filter on the thumbnail report
-    names = [t["name"] for t in reports2.thumb_doc(jid, opts={"ignore_audio": True})["sections"][1]["thumbs"]]
+    names = [t["name"] for t in [x for x in reports2.thumb_doc(jid, opts={"ignore_audio": True})["sections"] if x.get("thumbs")][0]["thumbs"]]
     assert names == ["CLIPS/A.mov"]

@@ -920,7 +920,7 @@ def _dest_guard(root):
         nm = os.path.basename(root.rstrip("/"))
         if guard.excluded_name(nm):
             return "excluded volume"
-        if guard.base_name(nm) == config.DRIVE_COPY_VOLUME:
+        if config.DRIVE_COPY_VOLUME and guard.base_name(nm) == config.DRIVE_COPY_VOLUME:
             return "STUDIO-SYS-02 is the live Drive mirror"
         if guard.excluded_uuid(guard.volume_uuid(root)):
             return "excluded volume"

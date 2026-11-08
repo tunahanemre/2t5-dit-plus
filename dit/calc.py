@@ -125,7 +125,7 @@ def check_settings(tech, expected, label=""):
             out.append("%scolour transfer %s, expected %s" % (who, tech["transfer"], expected["transfer"]))
     if expected.get("bit_depth") and tech.get("bit_depth") and int(tech["bit_depth"]) != int(expected["bit_depth"]):
         out.append("%s%s-bit, expected %s-bit" % (who, tech["bit_depth"], expected["bit_depth"]))
-    if tech.get("vfr") and expected.get("cfr", True):
+    if tech.get("vfr") and expected.get("cfr", bool(expected.get("fps"))):
         out.append("%svariable frame rate (average differs from nominal): a phone in auto-fps or Cinematic mode, or a screen recording" % who)
     if expected.get("make") and tech.get("make") and _norm(expected["make"]) not in _norm(tech["make"]):
         out.append("%smade by %s, expected %s" % (who, tech["make"], expected["make"]))
@@ -135,8 +135,8 @@ def check_settings(tech, expected, label=""):
 
 
 def merge_expected(*levels):
-    """project -> day -> camera: later levels override earlier ones; fps defaults to the studio standard (25)."""
-    out = {"fps": 25}
+    """project -> day -> camera: later levels override earlier ones. Nothing is assumed: a frame rate is expected only when a level sets one."""
+    out = {}
     for l in levels:
         if l:
             out.update({k: v for k, v in l.items() if v not in (None, "")})
@@ -166,14 +166,24 @@ def cameras():
 
 
 def formats(camera=None):
-    """Library rows for a camera (matched on maker, family or one of the row's camera models, case-insensitive). No camera = everything."""
+    """Library rows for a camera. The name is matched case-insensitively and as part of a maker, family or camera model ("alexa 35" finds "ARRI ALEXA 35"). No camera = everything."""
     c = _norm(camera) if camera else None
     out = []
     for e in load()["entries"]:
-        if c and c not in {_norm(e["maker"]), _norm(e.get("family")), *(_norm(m) for m in (e.get("cameras") or []))}:
+        if c and not any(c in n for n in {_norm(e["maker"]), _norm(e.get("family")), *(_norm(m) for m in (e.get("cameras") or []))} if n):
             continue
         out.append({k: e.get(k) for k in ("id", "maker", "family", "codec", "profile", "w", "h", "fps", "bit_depth", "chroma", "mbps", "method", "rank", "evidence", "verified", "source", "cameras")})
     return out
+
+
+def suggest(camera, n=6):
+    """Close camera names for a name that matched nothing: every maker / family / model that shares a word with it. Used for the 'did you mean' line."""
+    words = [w for w in re.split(r"[^a-z0-9]+", str(camera or "").lower()) if len(w) > 1]
+    names = set()
+    for e in load()["entries"]:
+        names.update(x for x in (e["maker"], e.get("family"), *(e.get("cameras") or [])) if x)
+    scored = sorted(((sum(1 for w in words if w in _norm(x)), x) for x in names), key=lambda t: (-t[0], t[1]))
+    return [x for s, x in scored if s][:n]
 
 
 def rate(camera=None, codec=None, res=None, fps=None, setting=None, audio_ch=0):

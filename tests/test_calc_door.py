@@ -49,8 +49,8 @@ def test_plan_is_the_same_in_the_api_the_cli_and_the_library(srv):
 
 def test_check_endpoint_and_cli_flag_the_same_mismatch(srv, tmp_path):
     tech = {"fps": 23.976, "width": 3840, "height": 2160, "codec": "prores", "profile": "HQ"}
-    code, api, _ = srv.post("/api/calc/check", {"tech": tech, "expected": {"codec": "ProRes 422 HQ"}, "label": "Cam B clip 012"})
-    (tmp_path / "t.json").write_text(json.dumps(tech)); (tmp_path / "e.json").write_text(json.dumps({"codec": "ProRes 422 HQ"}))
+    code, api, _ = srv.post("/api/calc/check", {"tech": tech, "expected": {"codec": "ProRes 422 HQ", "fps": 25}, "label": "Cam B clip 012"})
+    (tmp_path / "t.json").write_text(json.dumps(tech)); (tmp_path / "e.json").write_text(json.dumps({"codec": "ProRes 422 HQ", "fps": 25}))
     rc, c, _ = cli("check", "--expect", str(tmp_path / "e.json"), "--tech", str(tmp_path / "t.json"), "--label", "Cam B clip 012")
     assert code == 200 and api["flags"] == c["flags"] == ["Cam B clip 012: 23.976 fps, expected 25"]
 

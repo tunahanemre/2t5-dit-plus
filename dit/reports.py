@@ -6,6 +6,8 @@ import base64, csv, hashlib, html, io, json, os, time
 from . import config, db, guard, ident, audit, takes, node, brand, VERSION
 
 ACCENT = "#2a56d4"
+THUMB_CAP_HTML = 150     # the card report embeds a picture for the first N clips only (file size); a note says so when more exist
+THUMB_CAP_PDF = 80
 
 
 def _fmt_b(n):
@@ -56,7 +58,7 @@ def card_doc(job_id):
     tks = takes.group([{"rel": r, "size": i[0]["size"], "tech": i[2]} for r, i in info.items()])
     def _row(c, m, t):
         return {"name": c["rel"], "size": c["size"], "duration": _dur(t.get("duration")), "tc_in": t.get("timecode") or "", "tc_out": t.get("tc_out") or "",
-                "fps": ("%s%s" % (t.get("fps"), " (NOT 25)" if t.get("fps_flag") else "")) if t.get("fps") else "", "codec": t.get("codec") or "",
+                "fps": ("%s%s" % (t.get("fps"), (" (NOT %s)" % (t.get("fps_expected") or "the project rate")) if t.get("fps_flag") else "")) if t.get("fps") else "", "codec": t.get("codec") or "",
                 "res": ("%sx%s" % (t.get("width"), t.get("height"))) if t.get("width") else "", "camera": t.get("camera") or "", "lens": m.get("lens") or "",
                 "checksum": c["src_hash"] or "", "note": t.get("note") or "", "thumb": c.get("thumb"),
                 **{"v_" + r: ver.get((c["rel"], r), "-") for r in roles}}
@@ -77,7 +79,9 @@ def card_doc(job_id):
             row["files_list"] = ["%s %s %s" % (os.path.basename(x), info[x][0]["size"], info[x][0]["src_hash"] or "") for x in allr]
         clip_rows.append(row)
     n_files = len(info)
-    if nf: flags.append("%d clip(s) are not %s fps." % (nf, config.DEFAULTS["fps_standard"]))
+    if nf:
+        rates = sorted({str(i[2].get("fps_expected")) for i in info.values() if i[2].get("fps_flag") and i[2].get("fps_expected")})
+        flags.append("%d clip(s) are not %s fps." % (nf, " / ".join(rates)) if rates else "%d clip(s) are not at the project frame rate." % nf)
     errs = [e["text"] for e in db.q("SELECT text FROM event WHERE job_id=? AND kind IN ('dest_lost','quarantined','retry') ORDER BY id", (job_id,))]
     sec = []
     sec.append({"h": "Camera and card", "kv": [
@@ -206,12 +210,15 @@ def render_html(doc):
             cols = _clip_cols(s["roles"]); rows = []
             for i, c in enumerate(s["clips"]):
                 img = ""
-                if c.get("thumb") and i < 150 and os.path.isfile(c["thumb"]):
+                if c.get("thumb") and i < THUMB_CAP_HTML and os.path.isfile(c["thumb"]):
                     img = "<img class=t alt='' src='data:image/jpeg;base64,%s'>" % base64.b64encode(open(c["thumb"], "rb").read()).decode()
                 cells = [img, c["name"], _fmt_b(c["size"]), c["duration"], c["tc_in"], c["tc_out"], c["fps"], c["codec"], c["res"], c["camera"], c["lens"], c["checksum"]] + [c.get("v_" + r, "") for r in s["roles"]]
                 if c.get("note"): cells[1] += " (%s)" % c["note"]
                 rows.append("<tr>%s</tr>" % "".join("<td%s>%s</td>" % (" class=mono" if k == 11 else "", x if k == 0 else e(str(x))) for k, x in enumerate(cells)))
             out.append("<table><tr>%s</tr>%s</table>" % ("".join("<th>%s</th>" % e(c) for c in cols), "".join(rows)))
+            nth = sum(1 for c in s["clips"] if c.get("thumb"))
+            if nth > THUMB_CAP_HTML:
+                out.append("<p class=note>Pictures are shown for the first %d of %d clips in this report. The Thumbnails report is not limited this way.</p>" % (THUMB_CAP_HTML, len(s["clips"])))
     if doc.get("thumb") and os.path.isfile(doc["thumb"]):
         out.append("<h2>Frame</h2><img style='max-width:480px' alt='' src='data:image/jpeg;base64,%s'>" % base64.b64encode(open(doc["thumb"], "rb").read()).decode())
     out.append("<p class=foot>Issued %s by 2T5 DIT+ %s. Revision %s. A correction is a new revision; this file is not edited.</p>%s</main>" % (time.strftime("%Y-%m-%d %H:%M"), VERSION, doc.get("rev", 1), brand.footer_html()))
@@ -246,10 +253,12 @@ def render_pdf(doc):
             cols = _clip_cols(s["roles"]); data = [[P(c) for c in cols]]
             for i, c in enumerate(s["clips"]):
                 im = ""
-                if c.get("thumb") and i < 80 and os.path.isfile(c["thumb"]):
+                if c.get("thumb") and i < THUMB_CAP_PDF and os.path.isfile(c["thumb"]):
                     try: im = Image(c["thumb"], width=20 * mm, height=11.5 * mm)
                     except Exception: im = ""
                 data.append([im, P(c["name"] + (" (%s)" % c["note"] if c.get("note") else "")), P(_fmt_b(c["size"])), P(c["duration"]), P(c["tc_in"]), P(c["tc_out"]), P(c["fps"]), P(c["codec"]), P(c["res"]), P(c["camera"]), P(c["lens"]), P(c["checksum"])] + [P(c.get("v_" + r, "")) for r in s["roles"]])
+            if sum(1 for c in s["clips"] if c.get("thumb")) > THUMB_CAP_PDF:
+                fl.append(P("Pictures are shown for the first %d of %d clips in this PDF. The Thumbnails report is not limited this way." % (THUMB_CAP_PDF, len(s["clips"]))))
             t = Table(data, repeatRows=1, colWidths=[21 * mm, 40 * mm, 15 * mm, 15 * mm, 18 * mm, 18 * mm, 12 * mm, 14 * mm, 16 * mm, 16 * mm, 16 * mm, 30 * mm] + [14 * mm] * len(s["roles"])); t.setStyle(ts); fl.append(t)
     fl += [Spacer(1, 8), P("Issued %s by 2T5 DIT+ %s. Revision %s. A correction is a new revision." % (time.strftime("%Y-%m-%d %H:%M"), VERSION, doc.get("rev", 1)))]
     d.build(fl, onFirstPage=brand.pdf_footer, onLaterPages=brand.pdf_footer)   # BRAND: "Made with 2T5 DIT+ · 2T5 Film" on every page

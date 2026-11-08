@@ -7,7 +7,7 @@
 * a backlog of more than 5 queued messages goes out as ONE digest.
 """
 from __future__ import annotations
-import json, logging, threading, time, urllib.request, urllib.parse
+import json, logging, os, threading, time, urllib.request, urllib.parse
 from . import config, db
 
 log = logging.getLogger("dit.notify")
@@ -48,7 +48,7 @@ def creds():
 def status():
     t, c = creds()
     q = db.one("SELECT COUNT(*) n FROM alert WHERE tg_state='pending'")["n"]
-    return {"configured": bool(t), "queued": q, "last_ok": _stats["last_ok"], "last_error": _stats["last_error"]}
+    return {"configured": bool(t), "channel": "telegram" if t else "mac", "queued": q, "last_ok": _stats["last_ok"], "last_error": _stats["last_error"]}
 
 
 def _post(token, chat, text):
@@ -73,23 +73,48 @@ def flush():
         return _flush()
 
 
+DIGEST_CHARS = 3500            # Telegram refuses a message over 4096 characters; stay well under
+
+
+def _digest_lines(rows):
+    return ["%s%s %s%s" % ("🛑 " if r["level"] == "bad" else "", r["created"][11:16], (r["card_key"] + ": ") if r["card_key"] else "", r["text"].split("\n")[0][:110]) for r in rows]
+
+
+def _digest_chunks(rows):
+    """Split queued rows into digest messages. Every row is listed in exactly one message: [(rows, body), ...]. Problems ('bad') come first."""
+    ordered = sorted(rows, key=lambda r: (r["level"] != "bad", r["id"]))
+    lines = _digest_lines(ordered)
+    chunks, cur, cur_len = [], [], 0
+    for r, ln in zip(ordered, lines):
+        if cur and cur_len + len(ln) + 1 > DIGEST_CHARS:
+            chunks.append(cur); cur, cur_len = [], 0
+        cur.append((r, ln)); cur_len += len(ln) + 1
+    if cur:
+        chunks.append(cur)
+    out = []
+    for i, ch in enumerate(chunks):
+        head = "📬 2T5 DIT+: %d message%s queued while offline%s\n" % (len(rows), "" if len(rows) == 1 else "s", (" (part %d of %d)" % (i + 1, len(chunks))) if len(chunks) > 1 else "")
+        out.append(([r for r, _ in ch], head + "\n".join(ln for _, ln in ch)))
+    return out
+
+
 def _flush():
     t, c = creds()
     _stats["configured"] = bool(t)
     if not t:
-        return 0
-    rows = db.q("SELECT * FROM alert WHERE tg_state='pending' ORDER BY id LIMIT 50")
+        return _flush_mac()
+    rows = db.q("SELECT * FROM alert WHERE tg_state='pending' ORDER BY (level='bad') DESC, id LIMIT 50")
     if not rows:
         return 0
     sent = 0
     try:
         if len(rows) > 5:
-            body = "📬 2T5 DIT+: %d messages queued while offline\n" % len(rows) + "\n".join(
-                "%s %s%s" % (r["created"][11:16], (r["card_key"] + ": ") if r["card_key"] else "", r["text"].split("\n")[0][:110]) for r in rows[:25])
-            if _post(t, c, body):
-                for r in rows:
+            for chunk_rows, body in _digest_chunks(rows):           # an alert is marked sent only when the message that LISTS it went out
+                if not _post(t, c, body):
+                    break
+                for r in chunk_rows:
                     db.run("UPDATE alert SET tg_state='sent', tg_sent=? WHERE id=?", (db.now(), r["id"]))
-                sent = len(rows)
+                sent += len(chunk_rows)
         else:
             for r in rows:
                 if _post(t, c, _fmt(r)):
@@ -102,6 +127,19 @@ def _flush():
             db.run("UPDATE alert SET tg_tries=tg_tries+1 WHERE id=? AND tg_state='pending'", (r["id"],))
         _stats["last_error"] = type(e).__name__
     return sent
+
+
+def _flush_mac():
+    """No Telegram bot set up (a fresh install): the alert goes to Notification Center instead (dit/macnotify.py). If macOS refuses it (no desktop session,
+    notifications switched off), the alert is left on the page only; it is never retried every 30 seconds."""
+    if os.environ.get("DIT_NO_MACOS_NOTIFY"):
+        return 0
+    from . import macnotify
+    n = macnotify.flush_pending(db)
+    left = db.q("SELECT id FROM alert WHERE tg_state='pending' ORDER BY id LIMIT 50")
+    for r in left:
+        db.run("UPDATE alert SET tg_state='page_only' WHERE id=?", (r["id"],))
+    return n
 
 
 _stop = threading.Event()
