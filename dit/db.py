@@ -28,6 +28,11 @@ CREATE TABLE IF NOT EXISTS card(
 CREATE TABLE IF NOT EXISTS drive(
   id INTEGER PRIMARY KEY, name TEXT, hw_serial TEXT, volume_uuid TEXT, capacity INTEGER, sentinel_id TEXT,
   first_seen TEXT NOT NULL, last_seen TEXT);
+CREATE TABLE IF NOT EXISTS drive_choice(
+  drive_key TEXT PRIMARY KEY, role TEXT NOT NULL CHECK(role IN ('card','target','ignore')), name TEXT, serial TEXT, volume_uuid TEXT, size INTEGER, fs TEXT, family TEXT,
+  source TEXT NOT NULL DEFAULT 'user', chosen_at TEXT NOT NULL, last_seen TEXT);
+CREATE INDEX IF NOT EXISTS ix_drive_choice_uuid ON drive_choice(volume_uuid);
+CREATE INDEX IF NOT EXISTS ix_drive_choice_serial ON drive_choice(serial);
 CREATE TABLE IF NOT EXISTS drive_assign(
   drive_id INTEGER NOT NULL REFERENCES drive(id), project_id INTEGER NOT NULL REFERENCES project(id),
   role TEXT NOT NULL CHECK(role IN ('A','B','D')), created TEXT NOT NULL, PRIMARY KEY(project_id,role));

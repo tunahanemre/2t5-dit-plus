@@ -6,7 +6,7 @@ import hashlib, json, logging, mimetypes, os, re, socket, subprocess, sys, threa
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from dit import firstrun, player, proxy, dailies, luts, power, decoders, homecopy, config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, reports3, slate, slatereader, slateagent, slateai, export, joblog, wildcards, ale, csvout, clipmeta, door, group, avsync, nle, VERSION
+from dit import firstrun, player, proxy, dailies, luts, power, decoders, homecopy, config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, reports3, slate, slatereader, slateagent, slateai, export, joblog, wildcards, ale, csvout, clipmeta, choice, door, group, avsync, nle, VERSION
 
 PORT = int(os.environ.get("DIT_PORT", "2560"))
 UI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
@@ -256,7 +256,7 @@ class Handler(BaseHTTPRequestHandler):
             while end is None or time.monotonic() < end:
                 t0 = time.monotonic()
                 snap = live.shared_snapshot(HUB, 0.5 / hz) if HUB is not None else {"t": time.time(), "jobs": [], "finished": [], "queue": [], "peer": live.peer_view()}
-                snap = {**snap, "dailies": dailies.live_view()}          # running proxy / dailies jobs, same channel as the offload progress
+                snap = {**snap, "dailies": dailies.live_view(), "drives_pending": len(HUB.pending_drives()) if HUB is not None else 0}          # running proxy / dailies jobs, same channel as the offload progress
                 self.wfile.write(b"data: " + json.dumps(snap, default=str).encode() + b"\n\n")
                 self.wfile.flush()
                 time.sleep(max(0.0, 1.0 / hz - (time.monotonic() - t0)))
@@ -492,6 +492,46 @@ def _dp(q, body, h): HUB.prepare_drive(body["mount"]); return {"ok": True}
 
 @route("POST", "/api/drive/assign")
 def _da(q, body, h): projects.assign_drive(int(body["drive_id"]), int(body["project_id"]), body["role"], bool(body.get("force"))); HUB.reconcile_jobs(); return {"ok": True}
+
+# ---- every new drive asks once (dit/choice.py; docs/DRIVE-ASK-ONCE.md) ----
+def _human_only(h):
+    if h.headers.get("Authorization") or h.headers.get("X-DIT-Agent"):
+        raise projects.Refused("choosing what a drive is belongs to the person at the keyboard: an agent can read what is pending but cannot answer")
+    audit.log("drive_click", path=h.path.split("?")[0])
+
+@route("GET", "/api/drives/pending")
+def _dpend(q, body, h): return HUB.pending_drives()                    # a bare list: new drives (needs_choice) and remembered cards waiting for Copy (kind "start")
+
+@route("GET", "/api/drives/known")
+def _dknown(q, body, h): return choice.remembered(HUB)                 # a bare list: Setup -> Drives
+
+@route("GET", "/api/drives/remembered")
+def _drem(q, body, h): return {"drives": choice.remembered(HUB), "card_start": db.get_setting("card_start", "ask")}
+
+@route("POST", "/api/drives/(k[0-9a-f]+)/choose")
+def _dchoose(key, q, body, h):
+    _human_only(h)
+    try: return HUB.choose_drive(key, body.get("role"), body.get("project_id"), body.get("copy"))
+    except KeyError as e: return 404, {"error": e.args[0]}
+
+@route("POST", "/api/drives/(k[0-9a-f]+)/(?:copy|start)")
+def _dcopy(key, q, body, h):
+    _human_only(h)
+    try: return HUB.copy_card(key)
+    except KeyError as e: return 404, {"error": e.args[0]}
+
+@route("POST", "/api/drives/(k[0-9a-f]+)/forget")
+def _dforget(key, q, body, h):
+    _human_only(h)
+    try: return HUB.forget_drive(key)
+    except KeyError as e: return 404, {"error": e.args[0]}
+
+@route("POST", "/api/drives/(k[0-9a-f]+)/role")
+def _drole(key, q, body, h):
+    """Setup -> Drives: change the remembered role. Never touches the volume; a drive that becomes 'target' still needs Prepare (POST /api/drive/prepare)."""
+    _human_only(h)
+    try: return HUB._rechoose(key, body.get("role"))                    # same as /choose on a remembered drive
+    except KeyError as e: return 404, {"error": e.args[0]}
 
 @route("POST", "/api/volume/mark-card")
 def _mc(q, body, h): HUB.mark_card(body["mount"]); return {"ok": True}
@@ -744,6 +784,7 @@ def _set(q, body, h):
             if k == "queue_parallel" and (isinstance(v, bool) or v not in (1, 2)): raise ValueError("queue_parallel is 1 or 2 encodes at a time")
             if k == "auto_dailies_preset" and v:
                 dailies.get_preset(v)                                  # KeyError (400) when the preset does not exist
+            if k == "card_start" and v not in ("auto", "ask"): raise ValueError("card_start is 'auto' (a remembered card starts copying when inserted) or 'ask' (it waits for Copy this card)")
             if k in ("make_proxies", "queue_hold", "queue_paused") and not isinstance(v, bool): raise ValueError("%s is on or off" % k)
             if k == "dest_template" and v:
                 bad = wildcards.validate(v)
