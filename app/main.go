@@ -31,7 +31,7 @@ func main() {
 		os.Exit(selftest(a))
 	}
 	err := wails.Run(&options.App{
-		Title:     "2T5 DIT",
+		Title:     "2T5 DIT+",
 		Width:     1280,
 		Height:    860,
 		MinWidth:  900,
@@ -42,12 +42,12 @@ func main() {
 		OnStartup: func(ctx context.Context) { a.startup() },
 		Mac: &mac.Options{
 			TitleBar:   mac.TitleBarDefault(),
-			About:      &mac.AboutInfo{Title: "2T5 DIT", Message: "On-set data offload for 2T5 Film."},
+			About:      &mac.AboutInfo{Title: "2T5 DIT+", Message: "On-set data offload for 2T5 Film."},
 			Appearance: mac.DefaultAppearance,
 		},
 	})
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "2T5 DIT:", err)
+		fmt.Fprintln(os.Stderr, "2T5 DIT+:", err)
 		os.Exit(1)
 	}
 }

@@ -71,17 +71,17 @@ func (a *App) EnsureServer(wait time.Duration) error {
 		a.setErr(err.Error())
 	}
 	if a.noLaunc {
-		return fmt.Errorf("the DIT server does not answer at %s (%s). Starting it through launchd is switched off here", a.base(), a.getErr())
+		return fmt.Errorf("the 2T5 DIT+ server does not answer at %s (%s). Starting it through launchd is switched off here", a.base(), a.getErr())
 	}
 	uid := strconv.Itoa(os.Getuid())
 	dom := "gui/" + uid
 	if _, err := a.launchctl("print", dom+"/"+a.label); err != nil {
 		plist := os.Getenv("HOME") + "/Library/LaunchAgents/" + a.label + ".plist"
 		if out, err := a.launchctl("bootstrap", dom, plist); err != nil {
-			return fmt.Errorf("the DIT server does not answer and launchd would not load %s: %s %s", a.label, err, out)
+			return fmt.Errorf("the 2T5 DIT+ server does not answer and launchd would not load %s: %s %s", a.label, err, out)
 		}
 	} else if out, err := a.launchctl("kickstart", dom+"/"+a.label); err != nil {
-		return fmt.Errorf("the DIT server does not answer and launchd would not start it: %s %s", err, out)
+		return fmt.Errorf("the 2T5 DIT+ server does not answer and launchd would not start it: %s %s", err, out)
 	}
 	deadline := time.Now().Add(wait)
 	var last error
@@ -103,11 +103,11 @@ func (a *App) startup() {
 	}()
 }
 
-const errPage = `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>2T5 DIT</title>
+const errPage = `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>2T5 DIT+</title>
 <style>:root{color-scheme:light dark}body{font:15px/1.5 system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:100vh}
 main{max-width:640px;padding:24px}h1{font-size:20px}pre{white-space:pre-wrap;background:rgba(127,127,127,.15);padding:12px;border-radius:8px}
 button{font:inherit;padding:8px 14px;border-radius:8px;border:1px solid rgba(127,127,127,.5);background:transparent;color:inherit}</style>
-<main><h1>The DIT server does not answer</h1><p>Offloads run in the server, not in this window. The real reason:</p><pre>%s</pre>
+<main><h1>The 2T5 DIT+ server does not answer</h1><p>Offloads run in the server, not in this window. The real reason:</p><pre>%s</pre>
 <p><button onclick="location.reload()">Try again</button></p></main>`
 
 // Handler proxies everything to the local server (same origin for the page, the API and the live stream). When the server is down it shows the real error.
