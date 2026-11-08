@@ -187,7 +187,9 @@ def index_sig():
     try:
         c = _ro_conn(p)
         try:
-            return "%s|%s" % (c.execute("SELECT COALESCE(MAX(id),0) FROM ix_snap").fetchone()[0], c.execute("SELECT COUNT(*) FROM ix_drive").fetchone()[0])
+            cols = {r[1] for r in c.execute("PRAGMA table_info(ix_drive)")}
+            st = c.execute("SELECT COALESCE(MAX(removed_at),''), COALESCE(MAX(restored_at),'') FROM ix_drive").fetchone() if {"removed_at", "restored_at"} <= cols else ("", "")
+            return "%s|%s|%s|%s" % (c.execute("SELECT COALESCE(MAX(id),0) FROM ix_snap").fetchone()[0], c.execute("SELECT COUNT(*) FROM ix_drive").fetchone()[0], st[0], st[1])      # a remove / restore changes it too
         finally:
             c.close()
     except sqlite3.Error:
@@ -616,10 +618,20 @@ class Replicator(threading.Thread):
             have = {r["key"]: r["sig"] for r in c.execute("SELECT key,sig FROM ix_repl_sig")}
             for d in man["drives"]:
                 if have.get(d["key"]) == d["sig"]:
+                    self._merge_stamps(c, d["key"], d.get("drive") or {})        # files unchanged, but a remove / restore made on the primary still travels
                     continue
                 self._pull_drive(c, d)
         finally:
             c.close()
+
+    @staticmethod
+    def _merge_stamps(c, key, dr):
+        """Remove / restore stamps: the larger (newer) of the two sides wins, same rule as the dual-active merge, so a removal made on either Mac is never undone by the copy."""
+        ra, rs = dr.get("removed_at"), dr.get("restored_at")
+        if not ra and not rs:
+            return
+        c.execute("UPDATE ix_drive SET removed_at = CASE WHEN ?1 IS NOT NULL AND (removed_at IS NULL OR ?1 > removed_at) THEN ?1 ELSE removed_at END, "
+                  "restored_at = CASE WHEN ?2 IS NOT NULL AND (restored_at IS NULL OR ?2 > restored_at) THEN ?2 ELSE restored_at END WHERE key=?3", (ra, rs, key))
 
     def _pull_drive(self, c, d, page=20000):
         key, sig, rows, snaps, off = d["key"], d["sig"], [], None, 0
@@ -641,6 +653,7 @@ class Replicator(threading.Thread):
             c.execute("INSERT INTO ix_drive(key,name,serial,uuid,capacity,kind,last_seen,attached,mount) VALUES(?,?,?,?,?,?,?,0,NULL) ON CONFLICT(key) DO UPDATE SET "
                       "name=excluded.name, serial=excluded.serial, uuid=excluded.uuid, capacity=excluded.capacity, kind=excluded.kind, last_seen=excluded.last_seen, attached=0, mount=NULL",
                       (key, dr["name"], dr["serial"], dr["uuid"], dr["capacity"], dr["kind"], dr["last_seen"]))
+            self._merge_stamps(c, key, dr)
             c.execute("INSERT INTO ix_fts(ix_fts, rowid, name, path) SELECT 'delete', id, name, path FROM ix_cur WHERE drive_key=?", (key,))
             c.execute("DELETE FROM ix_cur WHERE drive_key=?", (key,))
             c.executemany("INSERT INTO ix_cur(drive_key,path,name,size,mtime) VALUES(?,?,?,?,?)", [(key, r[0], r[1], r[2], r[3]) for r in rows])
