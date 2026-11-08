@@ -263,7 +263,7 @@ const DITProxies = (() => {
     const base = `left:${it.x}%;top:${it.y}%;font-size:${px.toFixed(1)}px;color:${hex2(it.color, it.op / 100)};background:${bg};padding:${pad.toFixed(1)}px ${(pad * 1.6).toFixed(1)}px;`;
     return base + (it.bg === 'bar' ? 'left:0;right:0;width:100%;box-sizing:border-box;' : '') + (it.outline ? 'text-shadow:0 0 2px #000,0 0 2px #000,1px 1px 2px #000;' : '');
   }
-  function colorBtn(k, id, val, label) { return `<button type="button" class="px-cb" data-pxc="${k}" data-pxi="${id}" aria-label="${label} colour ${esc(val)}" title="${label}: ${esc(val)}"><i style="background:${esc(val)}"></i></button>`; }
+  function colorBtn(k, id, val, label) { return `<button type="button" class="px-cb" data-pxc="${k}" data-pxi="${id}" aria-label="${label} color ${esc(val)}" title="${label}: ${esc(val)}"><i style="background:${esc(val)}"></i></button>`; }
   function itemsHtml(o) {
     return o.items.map((it) => `<div class="px-ir" data-ir="${it.id}"><label class="chk"><input type="checkbox" data-pxit="${it.id}:on" ${it.on ? 'checked' : ''}> <b>${it.label}</b></label>
       ${it.id === 'tc' ? `<label class="f">Burned-in<select data-pxo="burn"><option value="off" ${o.burn === 'off' ? 'selected' : ''}>Off</option><option value="source" ${o.burn === 'source' ? 'selected' : ''}>Source TC</option><option value="file" ${o.burn === 'file' ? 'selected' : ''}>File TC</option><option value="frames" ${o.burn === 'frames' ? 'selected' : ''}>Frame count</option></select></label>` : ''}
@@ -289,7 +289,7 @@ const DITProxies = (() => {
         <label class="f">Resolution<select data-pxo="res">${RES.map(([v, l]) => `<option value="${v}" ${o.res === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         <label class="f">Codec<select data-pxo="codec">${CODECS.map(([v, l]) => `<option value="${v}" ${o.codec === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         <div class="f"><span>Sound</span><span class="seg" role="radiogroup" aria-label="Sound">${AUDIO.map(([v, l]) => `<label><input type="radio" name="px-au" value="${v}" data-pxo="audio" ${o.audio === v ? 'checked' : ''}><span>${l}</span></label>`).join('')}</span></div></div>
-        ${T.hook ? '' : '<div class="small muted">Saved next to the clips on backup drive A, in the proxy folder, by preset and card. Never on STUDIO-SYS-01, STUDIO-SYS-02 or the Mac\'s own disk.</div>'}</fieldset>
+        ${T.hook ? '' : '<div class="small muted">Saved next to the clips on backup drive A, in the proxy folder, by preset and card. Never on the Mac\'s own disk or the Drive-sync folder.</div>'}</fieldset>
       <fieldset><legend>LUT</legend><div class="row"><button type="button" class="btn" data-pxlut aria-pressed="${lut.on}">${lut.on ? 'LUT on' : 'No LUT'}</button>
         <span class="small muted">${lut.on ? 'The picture is baked with the LUT.' : 'The picture stays as recorded (log / flat).'}</span>
         ${lut.on ? `<label class="f">LUT<select data-pxlm>${lutChoices(o)}</select></label>${lut.mode === 'upload' ? `<label class="f">.cube file<input type="file" accept=".cube" data-pxup></label><span class="small muted">${esc(lut.upname || 'none chosen')}</span>` : ''}` : ''}</div></fieldset>
@@ -402,11 +402,11 @@ const DITProxies = (() => {
     const up = () => { document.removeEventListener('pointermove', mv); document.removeEventListener('pointerup', up); remember(); if (moved) { overlay(); const row = $(`[data-ir="${it.id}"]`, D.root); if (row) ['x', 'y', 'size'].forEach((k) => { const f = $(`[data-pxit="${it.id}:${k}"]`, row); if (f) f.value = (+it[k]).toFixed(1); }); } };
     document.addEventListener('pointermove', mv); document.addEventListener('pointerup', up);
   }
-  /* in-app colour picker: swatches (black, white, the app accent), the last colours used, a hex field and three square sliders */
+  /* in-app color picker: swatches (black, white, the app accent), the last colors used, a hex field and three square sliders */
   function colorPop(btn) {
     const old = document.querySelector('.px-cp'); if (old) old.remove(); const o = D.o, it = o.items.find((x) => x.id === btn.dataset.pxi), key = btn.dataset.pxc; let cur = it[key];
     const acc = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#35D0FF', rec = ls('dit-px-recent', []), sw = ['#000000', '#FFFFFF', acc.length === 7 ? acc.toUpperCase() : '#35D0FF'].concat(rec.filter((c) => !['#000000', '#FFFFFF'].includes(c))).slice(0, 10);
-    const el = document.createElement('div'); el.className = 'px-cp'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Colour');
+    const el = document.createElement('div'); el.className = 'px-cp'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Color');
     const rgb = (h) => { const n = parseInt(h.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; }, hx = (r, g, b) => '#' + [r, g, b].map((v) => clamp(Math.round(v), 0, 255).toString(16).padStart(2, '0')).join('').toUpperCase();
     const put = (h) => { cur = h; it[key] = h; el.querySelector('.hex').value = h; const [r, g, b] = rgb(h); ['r', 'g', 'b'].forEach((c, i) => { el.querySelector('.' + c).value = [r, g, b][i]; }); btn.querySelector('i').style.background = h; overlay(); };
     el.innerHTML = `<div class="px-sw">${sw.map((c) => `<button type="button" class="px-s" data-c="${c}" aria-label="${c}" style="background:${c}"></button>`).join('')}</div><label class="f">Hex<input class="hex" value="${cur}" size="8" maxlength="7" autocomplete="off"></label>${['r', 'g', 'b'].map((c, i) => `<label class="pl-sl"><span>${c.toUpperCase()}</span><input type="range" class="${c}" min="0" max="255" value="${rgb(/^#[0-9a-f]{6}$/i.test(cur) ? cur : '#000000')[i]}"><output></output></label>`).join('')}<button type="button" class="btn pri" data-done>Done</button>`;

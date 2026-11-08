@@ -167,7 +167,7 @@ def looks(img, dark=None):
         best = None
         for name, ch in (("red", ImageChops.subtract(r, ImageChops.lighter(gg, b))), ("blue", ImageChops.subtract(b, ImageChops.lighter(r, gg)))):
             sig = sum(ch.resize((128, 128)).histogram()[40:]) / 16384.0
-            if 0.004 <= sig <= 0.07 and (best is None or sig > best[0]):                  # more than ~7 % coloured is a coloured board frame, not marker ink
+            if 0.004 <= sig <= 0.07 and (best is None or sig > best[0]):                  # more than ~7 % colored is a colored board frame, not marker ink
                 best = (sig, name, ch)
         if best:
             out.append(("ink-" + best[1], ImageOps.autocontrast(ImageOps.invert(best[2]), cutoff=1)))
@@ -433,7 +433,7 @@ def _read_board(board, kind, ocr_fn, stats, deadline, quarter, with_cells):
             out.append({"parsed": slateparse.parse_frame(merged), "look": n, "method": "board", "rot": best_rot, "kind": kind, "obs": obs})
     cells = grid_cells(lk[0][1]) if with_cells else []
     if cells and not _grid_ok(cells, gray_obs, lk[0][1].size):
-        cells = []                                                 # a found "cell" holds several labels: the lines were not the board's grid (thick / coloured rules, glare)
+        cells = []                                                 # a found "cell" holds several labels: the lines were not the board's grid (thick / colored rules, glare)
     method = "cell"
     if not cells:
         cells = virtual_cells(gray_obs, lk[0][1].size)

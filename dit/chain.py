@@ -232,7 +232,7 @@ class Hub:
         if guard.excluded_name(nm) or guard.excluded_uuid(guard.volume_uuid(mount)):
             raise ValueError("%s is excluded: it is never a card and never a target" % nm)
         if nm == config.DRIVE_COPY_VOLUME and not db.get_setting("drive_copy_enabled", False):
-            raise ValueError("Drive copy (%s) opens after Show: it is locked until the setting 'drive_copy_enabled' is switched on" % nm)
+            raise ValueError("Drive copy (%s) is switched off: turn on 'drive_copy_enabled' in the settings to use it" % nm)
         tok = "2T5-DRIVE-" + uuid.uuid4().hex[:12]
         volumes.prepare_drive(mount, tok)
         audit.log("drive_prepared", mount=mount, token=tok)
@@ -473,7 +473,7 @@ class Hub:
         u = shutil.disk_usage(config.DATA)
         pct = u.free / u.total if u.total else 1
         if u.free / 1e9 < float(db.get_setting("warn_free_gb", 15)) or pct < 0.10:
-            notify.alert("internal_low", "The MacBook's internal disk has %.0f GB free; the job journal and reports live there." % (u.free / 1e9),
+            notify.alert("internal_low", "This Mac's internal disk has %.0f GB free; the job journal and reports live there." % (u.free / 1e9),
                          card_key="internal disk", level="warn", dedupe="internal-low:%d" % int(u.free / 1e9 // 5))
         for m, v in list(self.vols.items()):
             if v.get("kind") == "drive" and v.get("drive_id"):

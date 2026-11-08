@@ -53,7 +53,7 @@
       <div class="dv-facts">${[esc(meta(d)), start && d.camera ? esc(d.camera) : '', d.mount ? '<span class="mono">' + esc(d.mount) + '</span>' : ''].filter(Boolean).join(' · ')}</div>
       <p id="dv-d" class="dv-why">${start ? '<b>You chose to copy this card before.</b> ' : '<b>Suggestion: ' + ROLES[defOf(d)] + '.</b> '}${esc(d.why || '')}</p>
       ${!cardOk(d) && !start ? `<p class="dv-block" role="note">${esc(d.card_blocked_why || BLOCK_DEFAULT)}</p>` : ''}
-      ${S.ro ? '<div class="note">This page is read-only from here. Choose on the MacBook itself.</div>' : ''}
+      ${S.ro ? '<div class="note">This page is read-only from here. Choose on the Mac the drives are plugged into.</div>' : ''}
       <div class="dv-btns">${buttons(d)}</div>
       ${n > 1 ? `<div class="dv-next"><b>Waiting after this one</b><ul>${list.slice(1).map((x) => `<li>${esc(x.name)}<span>${esc(meta(x))}</span></li>`).join('')}</ul></div>` : ''}
       <div class="dv-hint">Enter picks the suggested choice. Nothing is changed on the drive.</div></div>`;

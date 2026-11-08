@@ -1,6 +1,6 @@
 /* 2T5 DIT, look A "MONITOR": the feature components (orderable sections, Detected line, latest frames, link line, sound rows, coverage strip, chapters, Match view,
    drawers and popovers, Export to NLE tiles, Sound report preview). Same two rules as app.css: nothing here is rounded except a true circle (LED dot, play button,
-   connector end, circled-take ring), and nothing here draws a one-sided coloured edge; pair and camera colour is a small square (.sw), a tint, or a full outline. */
+   connector end, circled-take ring), and nothing here draws a one-sided colored edge; pair and camera color is a small square (.sw), a tint, or a full outline. */
 .p0{--pc:var(--p0)}.p1{--pc:var(--p1)}.p2{--pc:var(--p2)}.p3{--pc:var(--p3)}.p4{--pc:var(--p4)}.p5{--pc:var(--p5)}.p6{--pc:var(--p6)}.p7{--pc:var(--p7)}
 
 /* ---------- sections: a 12-column grid, order from the user, any width ---------- */

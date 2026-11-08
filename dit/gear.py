@@ -47,7 +47,9 @@ def upsert_items(items):
 
 
 def refresh():
-    """Pull the filming gear. Returns {'ok':bool,'n':int,'error':...}; never raises."""
+    """Pull the filming gear. Returns {'ok':bool,'n':int,'error':...}; never raises. No gear source set = nothing to pull (no network call)."""
+    if not assets_url():
+        return {"ok": False, "error": "no gear source set"}
     try:
         data = _get("/api/assets?category=Filming&limit=1000")
         items = data.get("items") if isinstance(data, dict) else data
@@ -61,6 +63,8 @@ def refresh():
 def push_new():
     """Send locally-created gear to Assets (normal POST /api/assets). Returns number pushed."""
     pushed = 0
+    if not assets_url():
+        return 0
     for g in db.q("SELECT * FROM gear WHERE sync_state='new'"):
         body = {"name": g["name"], "category": g["category"] or "Filming", "group": g["grp"] or "", "brand": g["brand"] or "", "model_name": g["model"] or "",
                 "note": "added on set by 2T5 DIT+" + ((" · serial " + g["serial"]) if g["serial"] else "")}

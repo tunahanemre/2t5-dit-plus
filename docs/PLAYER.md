@@ -1,19 +1,19 @@
 # Player, proxies and queue UI (look A, branch feature/player-ui)
 
 , then LUT / no LUT, false color, zebra, focus peaking, camera or recorded sound toggle, overlays and aspect frames with opacity sliders,
-false colour "like in blackmagic in camera", dailies / proxies from the raw files (same names, same frame rate), a progress bar, a queue, Stop, power saver mode.
+false color "like in blackmagic in camera", dailies / proxies from the raw files (same names, same frame rate), a progress bar, a queue, Stop, power saver mode.
 
 | file | what |
 |---|---|
 | `ui/player.js` + `ui/player.css` | the viewer (opens from a thumbnail, the Play button on a clip row, or Space on a row; a bottom sheet on a phone) |
-| `ui/player-gl.js` | WebGL2: .cube LUT, false colour, zebra, peaking in ONE fragment shader; the camera log curves (JS and GLSL) |
+| `ui/player-gl.js` | WebGL2: .cube LUT, false color, zebra, peaking in ONE fragment shader; the camera log curves (JS and GLSL) |
 | `ui/proxies.js` + `ui/proxies.css` | Make proxies / dailies dialog, queue panel, header job + battery indicators, Settings switches, `DITPower` |
 | `ui/slate.js` | `Play` button on a video row, `Make proxies...` in the selection bar, exports `edit`, `val`, `cname` |
 | `ui/app.js`, `ui/live.js` | `Proxies` button on a card; `state.proxy_queue` / live `proxy_queue` feed the queue |
 
 ## Keys
 Space play/pause · J reverse shuttle (more presses faster) · K pause · **Shift+L** forward shuttle · arrows 1 frame · Shift+arrows 1 s · `[` or I mark in · `]` or Shift+O mark out · R loop · X clear marks ·
-A sound source (Camera / Recorder / Both) · **L LUT on / No LUT** · F false colour · Z zebra · P peaking · **O cycles the saved overlay sets** · double-click the picture = full screen.
+A sound source (Camera / Recorder / Both) · **L LUT on / No LUT** · F false color · Z zebra · P peaking · **O cycles the saved overlay sets** · double-click the picture = full screen.
 Two collisions were settled by the maintainer's newest wording: L is the LUT (so forward shuttle moved to Shift+L) and O is overlays (so Out is `]` or Shift+O).
 
 ## What the server must send (contract the UI is built to)
@@ -30,7 +30,7 @@ Two collisions were settled by the maintainer's newest wording: L is the LUT (so
 * State: `battery` {pct, charging, runtime_min, low_power, floor, cost_pct_per_clip}. Settings keys: `dailies_after_offload` (false), `dailies_preset`, `power_saver` (false), `power_saver_auto` (true), `battery_floor` (30). Unlisted keys are kept in this browser.
 * `POST /api/clip/fields` must accept `circled` (the player's Circle take button; today the server answers 400 "unknown clip field" and the UI says so calmly).
 
-## False colour
+## False color
 Blackmagic's scheme (Pocket Cinema Camera manual, March 2025, "False Color": chart 95%WC / 80%WC / MG+1 / 18%MG / NBDL / BDL). Colours are sampled from the manual's chart; band edges are read off the chart and expressed in stops around 18% grey:
 purple (119,22,119) below -3 · blue (30,0,219) -3 to -2 · green (86,200,60) +-0.4 · pink (241,179,188) +0.5 to +1.25 · yellow (252,247,24) from clip-0.45 · red (226,12,2) from clip-0.15 · the rest greyscale.
 It always measures the ORIGINAL signal (never the LUT'd picture): the code value goes through the clip's camera log curve to scene exposure. Rec.709 clips are measured as IRE on the 709 signal; an unknown curve says "curve unknown, IRE on raw signal".

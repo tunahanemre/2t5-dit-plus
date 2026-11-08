@@ -1,7 +1,7 @@
 'use strict';
 /* Sound / video linking (look A, round 7). Built on the server's library payload: c.kind (video | sound | other), c.link {state, locked, links[], cands[]}, c.sound, c.take / take_members /
    take_flags / sidecars, c.detected. A field the server does not send renders nothing, never an error. No native dialog.
-   Pair colour: the sound file's group (shared by every clip that uses the one WAV) maps to one of eight palette colours, carried as a small square swatch (.sw) and a tinted pill, never a stripe.
+   Pair color: the sound file's group (shared by every clip that uses the one WAV) maps to one of eight palette colors, carried as a small square swatch (.sw) and a tinted pill, never a stripe.
    Exposes DITSync = { linkLine, qc, state, wave, tracks, detail, drawerBody, click, play, nle, pc }. Uses $, $$, esc, api, toast, KIT, S, camLetter. */
 (() => {
   const hash = (g) => { let h = 0; for (const ch of String(g || '')) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return h; };
@@ -32,7 +32,7 @@
   }
   const pill = (c) => { const s = state(c); return s ? `<span class="ms ${s.id}" data-ms>${s.id === 'lock' ? LOCK : s.id === 'drift' ? WARN : ''}${s.text}</span>` : ''; };
 
-  /* ---- the link line: one pill per link (colour square, name, method, offset, confidence), jumps to the other side ---- */
+  /* ---- the link line: one pill per link (color square, name, method, offset, confidence), jumps to the other side ---- */
   function pills(c) {
     const out = [], lk = c.link;
     if (lk && lk.links && lk.links.length) {

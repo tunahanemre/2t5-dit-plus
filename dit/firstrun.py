@@ -158,17 +158,33 @@ def _installer_cmd():
     return '/bin/bash "%s"' % os.path.join(APP, "bin", "install.sh")
 
 
+def _has_installer():
+    """False in the downloaded app: it carries its own Python and parts and has no install.sh, so no row may send a person to brew or an installer."""
+    return os.path.isfile(os.path.join(APP, "bin", "install.sh"))
+
+
+def _slate_reader_prebuilt():
+    p = os.environ.get("DIT_SLATE_OCR")
+    return bool(p) and os.path.isfile(p)
+
+
+_BUNDLE_FIX = "This copy of 2T5 DIT+ is incomplete. Download 2T5 DIT+ again from where you got it and replace this one."
+
+
 def _py_how(pkgs):
     if _wheelhouse():
         return _auto("Install the missing program parts", "Installs the parts that are already on this Mac, no internet needed.")
+    if not _has_installer():
+        return _how("info", "Download 2T5 DIT+ again", note=_BUNDLE_FIX)
     return _how("command", "Run the installer again", command=_installer_cmd(), note="Paste this in Terminal. It puts the missing program parts back.")
 
 
 def p_python_runtime():
     v = "%d.%d.%d" % sys.version_info[:3]
     st = "ok" if sys.version_info >= (3, 11) else "outdated"
-    return _item("python_runtime", "Python", True, ["Everything: this is what runs 2T5 DIT+"], st, v, sys.executable,
-                 _how("command", "Install Python", command="brew install python@3.12", note="Python 3.11 or newer runs the program. Install Homebrew from brew.sh first if you do not have it, then run the 2T5 DIT+ installer again."))
+    how = (_how("command", "Install Python", command="brew install python@3.12", note="Python 3.11 or newer runs the program. Install Homebrew from brew.sh first if you do not have it, then run the 2T5 DIT+ installer again.")
+           if _has_installer() else _how("info", "Download 2T5 DIT+ again", note="Python comes inside 2T5 DIT+. " + _BUNDLE_FIX))
+    return _item("python_runtime", "Python", True, ["Everything: this is what runs 2T5 DIT+"], st, v, sys.executable, how)
 
 
 def p_python_parts():
@@ -260,7 +276,7 @@ def _clt_path():
 
 def p_clt():
     p = _clt_path()
-    return _item("clt", "Apple Command Line Tools", False, ["Reading clapperboards (slates)", "Blackmagic RAW", "Making the RED decoder ready"], "ok" if p else "missing", None, p,
+    return _item("clt", "Apple Command Line Tools", False, (["Reading clapperboards (slates)"] if not _slate_reader_prebuilt() else []) + ["Blackmagic RAW", "Making the RED decoder ready"], "ok" if p else "missing", None, p,
                  _how("command", "Install the Command Line Tools", command="xcode-select --install", note="Paste this in Terminal. A window from Apple opens: click Install and wait. No password needed."))
 
 
@@ -428,7 +444,7 @@ def p_removable_volumes():
     except Exception:
         seen = False
     return _item("removable_volumes", "Permission to read cards and drives", True, ["Copying cards", "Checking copies"], "ok" if seen else "unknown", None, None,
-                 _how("settings", "Open Privacy settings", url=SETTINGS["removable"], note="The first time you plug in a card, macOS asks to let Python read removable drives: click Allow. If you clicked Don't Allow, switch Python on in this list."))
+                 _how("settings", "Open Privacy settings", url=SETTINGS["removable"], note="The first time you plug in a card, macOS asks to let Python read removable drives: click Allow. If you clicked Don't Allow, switch 2T5 DIT+ on in this list (it may be listed as Python)."))
 
 
 def p_full_disk_access():
@@ -441,7 +457,7 @@ def p_full_disk_access():
     except OSError:
         st = "unknown"
     return _item("full_disk_access", "Full Disk Access", False, ["Only if macOS still blocks a card after you allowed removable drives"], st, None, None,
-                 _how("settings", "Open Privacy settings", url=SETTINGS["fda"], note="Most people do not need this. If a card still cannot be read, switch Python on in this list."))
+                 _how("settings", "Open Privacy settings", url=SETTINGS["fda"], note="Most people do not need this. If a card still cannot be read, switch 2T5 DIT+ on in this list (it may be listed as Python)."))
 
 
 def p_local_network():
@@ -450,12 +466,12 @@ def p_local_network():
     else:
         st = "unknown"
     return _item("local_network", "Permission to find other Macs on your Wi-Fi", False, ["Sharing with your other Mac or a group on the same Wi-Fi"], st, None, None,
-                 _how("settings", "Open Privacy settings", url=SETTINGS["local_network"], note="macOS 15 and newer asks once. If sharing on the same Wi-Fi does not work, switch Python on in this list."))
+                 _how("settings", "Open Privacy settings", url=SETTINGS["local_network"], note="macOS 15 and newer asks once. If sharing on the same Wi-Fi does not work, switch 2T5 DIT+ on in this list (it may be listed as Python)."))
 
 
 def p_notifications():
     return _item("notifications", "Notifications", False, ["A message when the app cannot start"], "unknown", None, None,
-                 _how("settings", "Open Notification settings", url=SETTINGS["notifications"], note="The Dock launcher shows a notification if the server cannot start. If you never see one, allow Script Editor here."))
+                 _how("settings", "Open Notification settings", url=SETTINGS["notifications"], note="2T5 DIT+ sends these through macOS. If you never see one when something goes wrong, switch Script Editor on in this list."))
 
 
 PROBES = [p_python_runtime, p_python_parts, p_ffmpeg, p_removable_volumes, p_python_sync, p_python_aaf, p_clt, p_apple_vision, p_rosetta, p_redline, p_art_cmd, p_braw_sdk, p_slate_ai, p_tailscale, p_local_network,
@@ -872,7 +888,7 @@ DOC_HOW = {
     "redline": "The app downloads it, checks it and installs it for you only (button). No password. Needs the Command Line Tools and, on Apple Silicon, Rosetta.",
     "slate_ai": "Use whichever you already have: the Claude, Gemini or ChatGPT (Codex) command line tool from its official page, a key saved in Setup: Slates, or a local model server.",
 }
-DOC_KIND = {"auto": "The app installs it itself (button).", "link": "Download page: %s", "settings": "System Settings: %s", "command": "Paste in Terminal: `%s`"}
+DOC_KIND = {"auto": "The app installs it itself (button).", "info": "Included in the app.", "link": "Download page: %s", "settings": "System Settings: %s", "command": "Paste in Terminal: `%s`"}
 
 
 def catalog():

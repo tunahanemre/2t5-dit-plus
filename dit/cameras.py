@@ -48,7 +48,7 @@ _IPHONE = dict(rule="phone", slots="internal storage (no card); Pro models can r
                split="one MOV per clip; no splitting reported on APFS/exFAT", formats="HEVC / H.264 MOV or MP4, ProRes 422 HQ, Apple Log (Pro models), HDR (Dolby Vision HLG); stereo/spatial video on Pro",
                dual="n/a (single internal store)", ev=dict(cards=UNVERIFIED, fs=UNVERIFIED, naming=UNVERIFIED, serial=UNVERIFIED, split=UNVERIFIED),
                src="Apple support pages read for the formats; storage/naming from third-party reports. Models after the 16 Pro: names from Apple's launch pages, specs not read.",
-               checks="metadata to check on the clips: com.apple.quicktime.make / model / software, codec (hevc vs prores), colour transfer (HLG / Apple Log / SDR), bit depth, frame rate (iPhone writes 24 / 30 / 60 unless told 25; variable frame rate when Cinematic or auto low-light FPS is on), resolution")
+               checks="metadata to check on the clips: com.apple.quicktime.make / model / software, codec (hevc vs prores), color transfer (HLG / Apple Log / SDR), bit depth, frame rate (iPhone writes 24 / 30 / 60 unless told 25; variable frame rate when Cinematic or auto low-light FPS is on), resolution")
 _DJI = dict(rule="dji", slots="1 x microSD (Pocket 3 / Osmo 360 / Action)", fs="exFAT (Action 5 Pro listing); FAT32 under 64 GB (DJI forum)", hfs=False, split="FAT32 4 GB limit; exFAT none",
             formats="MP4/MOV + LRF proxy + SRT", dual="n/a", ev=dict(cards=UNVERIFIED, fs=UNVERIFIED, naming=UNVERIFIED, serial=UNVERIFIED, split=UNVERIFIED), src="retailer listings and DJI forum only")
 

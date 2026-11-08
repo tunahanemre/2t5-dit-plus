@@ -1,8 +1,8 @@
-/* 2T5 DIT, look A "MONITOR" (round 7). A camera monitor for the DIT cart: near-black glass, framing-guide corners on the live panel, LED status colour, mono numerals,
+/* 2T5 DIT, look A "MONITOR" (round 7). A camera monitor for the DIT cart: near-black glass, framing-guide corners on the live panel, LED status color, mono numerals,
    a left icon rail on a desktop and a bottom bar on a phone. Dark / Light ("Sun") / System, remembered per user (theme.js sets data-theme before first paint).
    -> every radius token is 0 and no rule below sets a radius except the true circles
-   (LED dots, the play button, label dots). "left line accents to be removed from icons and squares" -> no rule below draws a one-sided coloured edge on a row, card, icon or tab;
-   state and pair / camera colour live in a full outline, a tint, or a small square swatch (.sw).
+   (LED dots, the play button, label dots). "left line accents to be removed from icons and squares" -> no rule below draws a one-sided colored edge on a row, card, icon or tab;
+   state and pair / camera color live in a full outline, a tint, or a small square swatch (.sw).
    Tokens, grip and arrange rules follow 01-APPS/assets/code/ui/app.css (copy, not a link). Feature components (links, sound rows, Match, drawers, tiles): features.css. */
 :root,:root[data-theme="dark"]{--bg:#06070A;--surface:#0F1115;--surface2:#151820;--ink:#EEF1F6;--muted:#A3ACBA;--faint:#6E7788;--line:#222733;--line2:#323947;--accent:#35D0FF;--accent-soft:rgba(53,208,255,.11);--accent-ink:#04141B;
   --ok:#2EF08A;--warn:#FFB224;--bad:#FF5242;--info:#62AEFF;--grey:#8a8e97;--track:#1B2029;--on-bad:#fff;
@@ -108,7 +108,7 @@ dl.kv{margin:6px 0 0;display:grid;grid-template-columns:minmax(90px,34%) 1fr;fon
 .dot{display:inline-block;width:10px;height:10px;border-radius:50%;border:1px solid var(--line2);vertical-align:middle;margin-right:4px}
 .c-Red{background:#d4483b}.c-Orange{background:#e08a2e}.c-Yellow{background:#d9c22d}.c-Green{background:#3da566}.c-Blue{background:#3b78d8}.c-Purple{background:#8b5cc8}.c-Pink{background:#d868a8}.c-Grey{background:#8a8e97}
 .okline{color:var(--ok)}.badline{color:var(--bad)}.est{display:inline-block;padding:0 6px;border:1px solid var(--warn);font-size:11px;font-weight:700;color:var(--warn)}
-.sw{display:inline-block;width:10px;height:10px;background:var(--pc,var(--p7));flex:none;vertical-align:-1px}   /* the one carrier of pair and camera colour: a small square, never a left stripe */
+.sw{display:inline-block;width:10px;height:10px;background:var(--pc,var(--p7));flex:none;vertical-align:-1px}   /* the one carrier of pair and camera color: a small square, never a left stripe */
 .sw.lg{width:14px;height:14px}
 .cam-A{--pc:var(--p0)}.cam-B{--pc:var(--p1)}.cam-C{--pc:var(--p4)}.cam-D{--pc:var(--p3)}.cam-E{--pc:var(--p2)}.cam-F{--pc:var(--p5)}
 

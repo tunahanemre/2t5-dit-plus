@@ -34,7 +34,7 @@ def test_predicted_vs_actual_and_card_minutes():
 def test_phone_and_action_cam_checks():
     tech = {"fps": 30.0, "vfr": True, "transfer": "arib-std-b67", "bit_depth": 10, "make": "Apple", "width": 3840, "height": 2160}
     f = calc.check_settings(tech, {"fps": 25, "transfer": "sdr", "bit_depth": 10, "make": "Apple"})
-    assert any("30 fps, expected 25" in x for x in f) and any("variable frame rate" in x for x in f) and any("colour transfer" in x for x in f)
+    assert any("30 fps, expected 25" in x for x in f) and any("variable frame rate" in x for x in f) and any("color transfer" in x for x in f)
     assert calc.check_settings({**tech, "fps": 25.0, "vfr": False}, {"fps": 25, "transfer": "hlg", "make": "apple"}) == []
 
 

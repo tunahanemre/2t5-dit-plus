@@ -71,7 +71,7 @@
     const meta = [i.version && 'Version ' + i.version, i.found_at && 'Found at ' + i.found_at].filter(Boolean).join(' · ');
     return `<article class="rdy-row ${esc(perm ? 'unknown perm' : i.status)}" id="rdy-${esc(i.id)}" data-id="${esc(i.id)}" aria-label="${esc(name)}, ${esc(lab)}">
       <div class="rdy-h"><b>${esc(name)}</b><span class="chip ${cls}">${lab}</span>${i.required ? '<span class="chip">Required</span>' : ''}</div>
-      <p class="rdy-why">${esc(why)}</p>${perm ? '<p class="small muted rdy-meta">macOS does not let an app ask about this. If a card or the other Mac is blocked, open the pane and allow 2T5 DIT+.</p>' : ''}${meta ? `<p class="small muted rdy-meta">${esc(meta)}</p>` : ''}${actionHtml(i)}</article>`;
+      <p class="rdy-why">${esc(why)}</p>${perm ? '<p class="small muted rdy-meta">macOS does not let an app ask about this. If a card or the other Mac is blocked, open the pane and switch 2T5 DIT+ on (it may be listed as Python).</p>' : ''}${meta ? `<p class="small muted rdy-meta">${esc(meta)}</p>` : ''}${actionHtml(i)}</article>`;
   }
   const order = (a, b) => (a.status === 'ok') - (b.status === 'ok');
 

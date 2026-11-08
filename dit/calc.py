@@ -122,7 +122,7 @@ def check_settings(tech, expected, label=""):
     if expected.get("transfer") and tech.get("transfer"):
         want = {"hlg": "arib-std-b67", "pq": "smpte2084", "sdr": "bt709", "log": "unspecified"}.get(str(expected["transfer"]).lower(), str(expected["transfer"]).lower())
         if _norm(want) != _norm(tech["transfer"]) and not (str(expected["transfer"]).lower() == "sdr" and _norm(tech["transfer"]) in ("bt709", "iec6196621", "unspecified")):
-            out.append("%scolour transfer %s, expected %s" % (who, tech["transfer"], expected["transfer"]))
+            out.append("%scolor transfer %s, expected %s" % (who, tech["transfer"], expected["transfer"]))
     if expected.get("bit_depth") and tech.get("bit_depth") and int(tech["bit_depth"]) != int(expected["bit_depth"]):
         out.append("%s%s-bit, expected %s-bit" % (who, tech["bit_depth"], expected["bit_depth"]))
     if tech.get("vfr") and expected.get("cfr", True):

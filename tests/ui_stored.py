@@ -40,7 +40,7 @@ try:
         for tone, label, txt in (("ok", "SYNCED", "Synced with MacBook"), ("warn", "CATCHING UP", "Catching up with MacBook: 40 changes left"), ("bad", "NOT SYNCING", "Not syncing: the other Mac is not reachable")):
             state["v"] = {"mode": "node", "role": "node", "tone": tone, "state": "x", "text": txt, "home": {"last_at": time.time()}}
             pg.wait_for_function("l => document.querySelector('#lrole').textContent === l", arg=label, timeout=8000)
-            seen[tone] = [pg.inner_text("#lrole"), pg.get_attribute("#linkbar", "class"), "Home copy on STUDIO-SYS-01" in pg.inner_text("#ltext")]
+            seen[tone] = [pg.inner_text("#lrole"), pg.get_attribute("#linkbar", "class"), "Spare copy of the database" in pg.inner_text("#ltext")]
             pg.screenshot(path=os.path.join(root, "link-%s.png" % tone))
         out["link_states"] = seen
         pg.unroute("**/api/node/link")

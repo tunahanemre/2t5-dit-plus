@@ -32,6 +32,10 @@ SKIP_NAMES = {".Spotlight-V100", ".fseventsd", ".Trashes", ".TemporaryItems", ".
               ".metadata_never_index_unless_rootfs", ".com.apple.timemachine.donotpresent", CARD_ID_FILE}
 SKIP_PREFIX = ("._",)
 CHUNK = 4 * 1024 * 1024
+# An install made before the gear source became opt-in keeps reading from where it already did (db.init saves this once, only when the gear
+# list was already filled from it). A new install gets nothing.
+LEGACY_ASSETS_URL = "https://mini.tailnet-example.ts.net:8450"
+
 DEFAULTS = {
     "algo": "xxh64",                 # xxh64 | xxh128
     "source_verify": True,           # re-read the card at the end and compare with the copy hash
@@ -57,7 +61,7 @@ DEFAULTS = {
     "auto_open_day": True,
     "fps_standard": 25,
     "keep_awake": True,
-    "assets_url": "https://mini.tailnet-example.ts.net:8450",   # 2T5 Assets over the tailnet (read-through cache; offline = cached list)
+    "assets_url": "",                       # address of an asset/gear list to read from (read-through cache; offline = cached list). Empty = no gear source: the Gear card is hidden
     "gear_refresh_min": 30,
     "system_volume_folder": "_DIT-OFFLOADS",   # the only folder written on STUDIO-SYS-02/03/04 (default he can change); never the volume root
     "report_header": {},                       # {"production","company","director","producer","contact","logos":[file paths]}

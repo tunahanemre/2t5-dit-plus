@@ -1,12 +1,12 @@
 /* 2T5 DIT+ branding: the 2T5 Film mark in the header, rail, About / first-run card, empty and loading states.
-   Look A: radius 0, no left-edge accents, dark and light. The mark is monochrome (white / ink #0a0908, the official 2T5 colours): it is drawn as a CSS mask
+   Look A: radius 0, no left-edge accents, dark and light. The mark is monochrome (white / ink #0a0908, the official 2T5 colors): it is drawn as a CSS mask
    so it always takes the theme's ink and stays readable on both themes. Assets: /assets/brand/ (built by tools/build_assets.py from the official 2T5 files).
    Kept in its own file so the other UI branches merge without touching app.css. */
 :root{--mk:url(/assets/brand/2t5-mark-white.png);--mk-on-ink:url(/assets/brand/2t5-mark-ink.png)}
 :root[data-theme="light"]{--mk-on-ink:url(/assets/brand/2t5-mark-white.png)}
 @media (prefers-color-scheme:light){:root:not([data-theme]){--mk-on-ink:url(/assets/brand/2t5-mark-white.png)}}
 
-/* the mark itself: size with width/height (aspect 1.29:1), colour with background (default: the ink) */
+/* the mark itself: size with width/height (aspect 1.29:1), color with background (default: the ink) */
 .mk{display:inline-block;flex:none;width:2.58em;height:2em;background:var(--ink);-webkit-mask:var(--mk) center/contain no-repeat;mask:var(--mk) center/contain no-repeat}
 
 /* ---------- header: logo + DIT+ ---------- */

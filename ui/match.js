@@ -1,5 +1,5 @@
 'use strict';
-/* Match view (Clips > Match): video on the left, sound on the right, a curved connector per link in the pair colour (solid = matched, thick = set by hand, dashed = check drift),
+/* Match view (Clips > Match): video on the left, sound on the right, a curved connector per link in the pair color (solid = matched, thick = set by hand, dashed = check drift),
    labelled with method, offset and confidence. One WAV that spans two clips shows two connectors out of one card; an A and a B camera sharing one WAV show two into one card.
    Underneath, a dashed tray: video without sound (each with its best candidates as chips) and sound that belongs to no clip (wild tracks are marked as not meant to pair).
    Pair with the pointer (drag a card onto a card of the other side), with the keyboard (Enter picks a card up, arrows move to the other side, Enter pairs, Esc cancels), or by

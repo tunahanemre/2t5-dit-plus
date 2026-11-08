@@ -209,7 +209,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(403, {"error": "this is an owner action: do it on this machine itself (its own address), not over the tailnet"})
             else:
                 if self.read_only and not db.get_setting("remote_actions", False):
-                    return self._send(403, {"error": "this address is read-only; act from the MacBook itself (or switch 'remote actions' on there)"})
+                    return self._send(403, {"error": "this address is read-only; do it on the Mac the cards are plugged into (or switch 'remote actions' on there)"})
                 if not live and not _owner_path(path):
                     return self._send(409, {"error": "this machine is not the primary (role: %s): it is read-only and starts no offload" % role.role()})
         for m, rx, fn in ROUTES:

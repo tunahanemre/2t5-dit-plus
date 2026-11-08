@@ -9,7 +9,7 @@ CHOICES: resolution (full, 1/2, 1/4, N wide, custom box; aspect kept, never upsc
 hardware where it works, software as the fallback), audio (camera, synced recorder sound from av-sync, both, none), LUT (off; auto = the viewing LUT of the clip's detected
 log; a show LUT; a chosen file; applied with lut3d at full quality BEFORE scaling), timecode written into the file (`tc_track`: source / zero / custom) and burned into the
 picture (`tc_burn`: off / source / file / frames), and free per-item watermarks (clip name, scene/take, camera, date, custom text) with x/y in percent of the output frame,
-anchor, size, colours, box / bar background, outline, shadow.
+anchor, size, colors, box / bar background, outline, shadow.
 
 QUEUE: persistent (tables pjob / pjob_clip), runs in order, one encode at a time (setting queue_parallel 1..2), survives restart and reboot (an unfinished output is redone,
 finished clips are kept). Offloads always win: while a card copies, running encodes are suspended (SIGSTOP on our own PIDs) and resume after. Stop kills the encode and removes the
