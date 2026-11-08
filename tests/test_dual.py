@@ -119,6 +119,10 @@ def offload_one(n, imgs, pname="2026-11-TEST-DIT", tag="A", card="A01", serial="
     imgs.attach(cn)
     j = wait_for(lambda: next((x for x in n.state()["recent_jobs"] + [c for c in n.state()["cards"] if c.get("job_id")] if x.get("state") in ("done", "failed", "one_copy", "attention")), None), 150, what="offload on " + n.name)
     assert j["state"] == "done", (j.get("reason"), open(n.log).read()[-1500:])
+    # Production marks a job 'done' first and builds its reports a moment later (speed-4). Wait for them: a restart right after "done" (link_up) would kill the builder
+    # and this Mac would never have a report of its own. Then pull the card, as a person does: a card still mounted when the server restarts is offered again.
+    wait_for(lambda: n.rows("SELECT 1 FROM report WHERE level='day' AND fmt='json'"), 60, what="reports on " + n.name)
+    imgs.detach(cn)
     return pid
 
 
