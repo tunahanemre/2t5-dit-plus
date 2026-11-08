@@ -1,6 +1,6 @@
 """TEST FIXTURE ONLY (never shipped): stands in for the player API (GET /api/clips/<id>/play, /frame, POST /proxy, GET /api/luts, the proxy / queue routes) until the backend branch is merged.
 Media is made with ffmpeg + Pillow into a scratch folder: a procedural scene (grey patches for every false-colour band, a skin ellipse, a moving box), a VP9 webm (Playwright's bundled Chromium has no H.264;
-the real proxies are H.264 mp4), a recorder WAV and a swap-red-blue .cube LUT. install(ctx, ST) answers the routes from the dict ST (ST['scenario'] picks the state)."""
+the real proxies are H.264 mp4), a recorder WAV and a contrast-warm .cube LUT. install(ctx, ST) answers the routes from the dict ST (ST['scenario'] picks the state)."""
 import json, math, os, re, struct, subprocess, wave
 from PIL import Image, ImageDraw
 
@@ -24,7 +24,7 @@ def scene(f, w=W, h=H):
 
 def make_media(dir_):
     os.makedirs(dir_, exist_ok=True); fr = os.path.join(dir_, "frames"); os.makedirs(fr, exist_ok=True)
-    out = {"video": os.path.join(dir_, "clip.webm"), "wav": os.path.join(dir_, "rec.wav"), "cube": os.path.join(dir_, "swap.cube")}
+    out = {"video": os.path.join(dir_, "clip.webm"), "wav": os.path.join(dir_, "rec.wav"), "cube": os.path.join(dir_, "look.cube")}
     if not os.path.exists(out["video"]):
         for f in range(N):
             scene(f).save(os.path.join(fr, "f%03d.png" % f))
@@ -39,11 +39,12 @@ def make_media(dir_):
             w_.setnchannels(2); w_.setsampwidth(2); w_.setframerate(sr)
             w_.writeframes(b"".join(struct.pack("<hh", int(9000 * math.sin(2 * math.pi * 880 * i / sr)), 0) for i in range(sr * 6)))
     if not os.path.exists(out["cube"]):
-        n = 9; lines = ["TITLE swap", "LUT_3D_SIZE %d" % n]
+        n = 17; lines = ["TITLE contrast-warm", "LUT_3D_SIZE %d" % n]
+        sc = lambda x: min(1.0, max(0.0, .5 + 1.55 * (x - .42)))                                     # flat log picture -> contrast, warm balance (a clearly visible, harmless look)
         for b in range(n):
             for g in range(n):
                 for r in range(n):
-                    lines.append("%.6f %.6f %.6f" % (b / (n - 1), g / (n - 1), r / (n - 1)))      # R and B swapped: blue-tinted skin, an obvious change
+                    lines.append("%.6f %.6f %.6f" % (min(1, sc(r / (n - 1)) * 1.05), sc(g / (n - 1)), sc(b / (n - 1)) * .92))
         open(out["cube"], "w").write("\n".join(lines) + "\n")
     return out
 
@@ -63,7 +64,7 @@ def install(ctx, ST, media):
 
     def play(route):
         sc = ST.get("scenario", "ready")
-        base = {"fps": FPS, "tc_start": "10:00:12:09", "duration_frames": N, "width": W, "height": H, "codec": "XAVC-I", "camera_log": ST.get("log"), "view_lut": "swap", "kind": "proxy",
+        base = {"fps": FPS, "tc_start": "10:00:12:09", "duration_frames": N, "width": W, "height": H, "codec": "XAVC-I", "camera_log": ST.get("log"), "view_lut": "look", "kind": "proxy",
                 "audio": [{"label": "A001_C003.mov", "kind": "camera", "src": "/api/_fx/clip.webm"}] + ([] if sc == "norec" else [rec]), "chapters": ST.get("chapters", []), "decoder_note": None}
         if sc in ("ready", "norec"): base.update(status="ready", src="/api/_fx/clip.webm")
         elif sc == "building": base.update(status="building", src=None, progress=ST.get("progress", .42), codec="BRAW", kind="native")
@@ -128,5 +129,5 @@ def install(ctx, ST, media):
     ST["qjob"] = qjob
     ctx.route(re.compile(r".*/api/queue$"), queue_get); ctx.route(re.compile(r".*/api/queue/[^/]+/\w+$"), qaction); ctx.route(re.compile(r".*/api/proxies$"), proxies_post)
     ctx.route(re.compile(r".*/api/proxy-presets$"), lambda r: body(r, {"presets": [{"id": "custom-social", "name": "Social 1080p", "hint": "Saved preset", "res": "1280", "codec": "h264", "audio": "camera", "lut": {"on": True, "mode": "auto"}, "burn": "off", "wm": {"on": False}}]}))
-    ctx.route(re.compile(r".*/api/luts$"), lambda r: body(r, {"luts": [{"id": "swap", "name": "Swap R-B (test)", "url": "/api/_fxlut/swap.cube", "default_for": []}, {"id": "neutral", "name": "Neutral (test)", "url": "/api/_fxlut/swap.cube"}], "by_log": {}}))
-    ctx.route(re.compile(r".*/api/_fxlut/swap\.cube$"), lambda r: body(r, open(media["cube"]).read(), "text/plain"))
+    ctx.route(re.compile(r".*/api/luts$"), lambda r: body(r, {"luts": [{"id": "look", "name": "Contrast warm (test)", "url": "/api/_fxlut/look.cube", "default_for": []}, {"id": "neutral", "name": "Neutral (test)", "url": "/api/_fxlut/look.cube"}], "by_log": {}}))
+    ctx.route(re.compile(r".*/api/_fxlut/look\.cube$"), lambda r: body(r, open(media["cube"]).read(), "text/plain"))

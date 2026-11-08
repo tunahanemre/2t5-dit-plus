@@ -130,7 +130,8 @@ try:
 
         # ---------------- LUT on / No LUT, remembered per camera
         openp("thumb"); wait("DITPlayer.state().gl"); ok("lut-auto-on", S()["lut"] and pg.inner_text('[data-pl="lut"]') == "LUT on", pg.inner_text('[data-pl="lut"]'))
-        pg.keyboard.press("Home"); sl(.5); a = px(".pl-cv", 220, 40); pg.keyboard.press("l"); sl(.4); bl = px(".pl-cv:not([hidden])", 220, 40) if pg.locator(".pl-cv:not([hidden])").count() else None
+        pg.keyboard.press("Home"); sl(.5); a = px(".pl-cv", 220, 40); pg.keyboard.press("l"); sl(.4); bl = pg.evaluate("()=>{const v=document.querySelector('.pl-win video'),t=document.createElement('canvas');t.width=v.videoWidth;t.height=v.videoHeight;const g=t.getContext('2d');g.drawImage(v,0,0);return Array.from(g.getImageData(137,25,1,1).data)}")
+        ok("lut-changes-the-picture", bl is not None and a != bl and sum(abs(x - y) for x, y in zip(a[:3], bl[:3])) > 12, (a, bl))
         ok("no-lut-label", not S()["lut"] and pg.inner_text('[data-pl="lut"]') == "No LUT" and "No LUT" in pg.inner_text("#pl-badge"))
         pg.keyboard.press("l"); sl(.3); ok("lut-back-on", S()["lut"])
         stored = json.loads(pg.evaluate("localStorage.getItem('dit-pl-lut')")); ok("lut-remembered-per-camera", any(v.get("on") is True for v in stored.values()), stored)
@@ -145,11 +146,14 @@ try:
           G.CURVES.forEach((c,i)=>{ const grey=Math.round(255*G.CURVES[i].enc?0:0); let lo=0,hi=1; for(let k=0;k<40;k++){const m=(lo+hi)/2; (c.dec(m)<.18?lo=m:hi=m)} const code=Math.round(((lo+hi)/2)*255);
             sg.fillStyle='rgb('+code+','+code+','+code+')'; sg.fillRect(0,0,1,1); sg.fillStyle='rgb(255,255,255)'; sg.fillRect(1,0,1,1);
             R.draw(src,{mode:'false',curve:i,lut:false}); const a=read(); R.draw(src,{mode:'false',curve:i,lut:true}); const b=read(); out[c.name]={code,grey:a[0],clip:a[1],greyLut:b[0],clipLut:b[1]}; });
+          { const inv=G.parseCube('TITLE inv\\nLUT_3D_SIZE 2\\n'+[0,1].flatMap(b=>[0,1].flatMap(g=>[0,1].map(r=>[1-r,1-g,1-b].join(' ')))).join('\\n')); R.setLut(inv); sg.fillStyle='rgb(100,100,100)'; sg.fillRect(0,0,2,1);
+            R.draw(src,{mode:'none',curve:0,lut:true}); out.invLut=read()[0]; R.draw(src,{mode:'none',curve:0,lut:false}); out.noLut=read()[0]; R.setLut(lutT); }
           out.unknown=G.curveOf('Mystery Log').label; out.none=G.curveOf('').label; out.c4=G.curveOf('ARRI LogC4').label; out.c3=G.curveOf('LogC3').label; out.bmd=G.curveOf('BMD Film Gen5').label; out.sl3=G.curveOf('S-Log3').label; return out}""")
         near = lambda a, c, t=14: all(abs(x - y) <= t for x, y in zip(a, c))
         for nm in ("Rec.709", "LogC3", "LogC4", "BMD Film Gen 5", "Log3G10", "S-Log3", "Apple Log", "V-Log", "GoPro Flat"):
             r = res[nm]; ok("curve-%s-grey-green-clip-red" % nm, near(r["grey"], (86, 200, 60)) and near(r["clip"], (226, 12, 2)), r)
             ok("curve-%s-ignores-lut" % nm, r["grey"] == r["greyLut"] and r["clip"] == r["clipLut"], r)
+        ok("lut-really-applied-on-the-gpu", near(res["invLut"], (155, 155, 155), 4) and near(res["noLut"], (100, 100, 100), 4), (res["invLut"], res["noLut"]))
         ok("curve-names", res["unknown"] == "curve unknown" and res["none"] == "Rec.709" and res["c4"] == "LogC4" and res["c3"] == "LogC3" and res["bmd"] == "BMD Film Gen 5" and res["sl3"] == "S-Log3", res)
 
         # ---------------- false colour on the real picture, legend, label, per-curve text

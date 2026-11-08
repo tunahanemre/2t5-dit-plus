@@ -3,7 +3,7 @@
    "Same names, same frame rate and timecode as the source": the dialog changes only the picture size, codec, sound, LUT and what is burned in.
    Server routes (backend branch feature/player-api): GET/POST /proxy-presets · POST /proxies {clip_ids | roll, preset, queue} · GET /proxy-jobs · GET /queue · POST /queue/<id>/move|pause|resume|cancel|retry|stop|start
    · POST /queue/all/pause|resume|stop. Fields a route does not send render nothing. No native dialog; Cancel has Undo, Stop has Resume.
-   Progress comes over the existing push channel when the live stream carries `proxy_queue` (the plain `queue` there is the offload queue) (live.js calls DITQueue.push), otherwise a slow poll: 1.5 s while a job runs, 15 s idle, none while the tab is hidden, three times slower in Power saver mode.
+   Progress comes over the existing push channels when the live stream or /api/state carries `proxy_queue` (the plain `queue` there is the offload queue) (live.js calls DITQueue.push), otherwise a slow poll: 1.5 s while a job runs, 15 s idle, none while the tab is hidden, three times slower in Power saver mode.
    Uses $, $$, esc, api, fb, toast, undoMsg, KIT, S, VIEWS, DITSlate. */
 const DITPower = (() => {
   const KEY = 'dit-power', st = { charging: true, pct: null, runtime: null, low: false, floor: 30 };
@@ -47,7 +47,7 @@ function setSetting(k, v) {
 }
 
 const DITQueue = (() => {
-  const Q = { jobs: [], pausedAll: false, offload: false, at: 0, sse: 0, open: new Set(), timer: null, busy: false };
+  const Q = { known: false, jobs: [], pausedAll: false, offload: false, at: 0, sse: 0, open: new Set(), timer: null, busy: false };
   const fbytes = (n) => (n == null ? '' : fb(n));
   const clock = (s) => { if (s == null) return ''; s = Math.round(s); return s >= 3600 ? Math.floor(s / 3600) + ':' + String(Math.floor(s % 3600 / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0') : Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
   const STATE = { running: 'Running', queued: 'Queued', paused: 'Paused', stopped: 'Stopped', done: 'Done', failed: 'Needs attention', cancelled: 'Cancelled', waiting_battery: 'Waiting for battery', paused_offload: 'Paused while a card offloads' };
@@ -110,12 +110,13 @@ const DITQueue = (() => {
   }
   const delay = () => { const run = Q.jobs.some((j) => j.state === 'running'), base = run ? 1500 : 15000; return base * (DITPower.on() ? 3 : 1) * (Q.jobs.length || run ? 1 : 1); };
   async function load(force) {
+    if (!Q.known) return;      /* the server has not said it has proxy jobs (state.proxy_queue, a live frame, or a job started here): no request, so no 404 */
     if (!force && (document.hidden || Q.busy || Date.now() - Q.sse < 6000)) return; Q.busy = true;
     try { const j = await api('/queue'); apply(j); } catch (e) { /* the backend route is not there yet: the panel just stays idle */ }
     Q.busy = false;
   }
   function apply(j) { Q.jobs = (j.queue || j.jobs || []).slice(); Q.pausedAll = !!(j.paused_all || j.paused); Q.offload = !!(j.offload_active || j.offloading); Q.at = Date.now(); paint(); const d = delay(); if (d !== Q.d) { Q.d = d; loop(); } }
-  function push(q) { Q.sse = Date.now(); apply(q); }
+  function push(q) { Q.known = true; Q.sse = Date.now(); apply(q); }
   function loop() { clearTimeout(Q.timer); Q.timer = setTimeout(async () => { await load(); loop(); }, delay()); }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { load(true); loop(); } else clearTimeout(Q.timer); });
 
@@ -352,7 +353,7 @@ const DITProxies = (() => {
     const o = D.o, T = D.T, why = $('#px-why', D.root); why.textContent = '';
     try {
       const body = { clip_ids: T.roll != null ? undefined : T.clips.map((c) => `${c.job_id}~${encodeURIComponent(c.rel)}`), roll: T.roll, preset_id: o.id, preset: { name: o.name, res: o.res, codec: o.codec, audio: o.audio, lut: { on: o.lut.on, mode: o.lut.mode, show: o.lut.show, cube: o.lut.mode === 'upload' ? o.lut.up : undefined }, tc_file: o.tcfile, tc_start: o.tcfile === 'custom' ? o.tcstart : undefined, burn: o.burn, watermark: o.wm.on ? { link: o.link, items: o.items.filter((it) => it.on).map((it) => ({ id: it.id, x: it.x, y: it.y, size: it.size, opacity: it.op, color: it.color, bg: it.bg, bg_color: it.bgc, bg_opacity: it.bgop, padding: it.pad, outline: it.outline, text: it.text })) } : null, dest: o.dest }, queue };
-      const r = await api('/proxies', body); remember(); D.job = r.job || { id: r.job_id || r.id }; await DITQueue.load(true); paint(); toast(queue ? 'Added to the queue' : 'Started', 2200);
+      const r = await api('/proxies', body); remember(); D.job = r.job || { id: r.job_id || r.id }; DITQueue.state.known = true; await DITQueue.load(true); paint(); toast(queue ? 'Added to the queue' : 'Started', 2200);
     } catch (e) { why.textContent = e.message; }
   }
   async function savePreset() {
@@ -375,7 +376,7 @@ const DITProxies = (() => {
   if (typeof VIEWS === 'undefined') return; const s0 = VIEWS.system;
   VIEWS.system = async () => {
     await s0(); const m = $('#main'); let pres = [{ id: 'dailies', name: 'Review dailies' }, { id: 'edit', name: 'Edit proxies' }, { id: 'avid', name: 'Avid proxies' }];
-    try { const j = await api('/proxy-presets'); (j.presets || []).forEach((p) => { if (!pres.some((x) => x.id === p.id)) pres.push(p); }); } catch (e) {}
+    if (DITQueue.state.known) { try { const j = await api('/proxy-presets'); (j.presets || []).forEach((p) => { if (!pres.some((x) => x.id === p.id)) pres.push(p); }); } catch (e) {} }
     const sv = DITPower.sv, listed = (k) => !!(S.st && S.st.settings && k in S.st.settings), keep = (k) => (listed(k) ? '' : ' <span class="muted small">(kept in this browser until the server lists it)</span>');
     const h = document.createElement('div'); h.id = 'px-set-host'; const ro = S.ro ? 'disabled' : '';
     h.innerHTML = `<h2 class="sec">Proxies, dailies and power</h2><div class="panel px-set">
