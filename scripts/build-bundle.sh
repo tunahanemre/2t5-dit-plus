@@ -1,0 +1,169 @@
+#!/bin/bash
+# Build the shareable 2T5 DIT+ app: a self-contained arm64 "2T5 DIT+.app" and a .dmg, from a CLEAN tree (git archive of HEAD: no .bak files,
+# no __pycache__, nothing untracked). BUILD ONLY: installs nothing, starts nothing, needs no sudo, no Homebrew on the target Mac.
+#
+#   scripts/build-bundle.sh                       -> $DIT_BUNDLE_OUT/build-<stamp>/{2T5 DIT+.app, 2T5-DIT-plus-<ver>-macos-arm64.dmg, .zip, SHA256SUMS.txt, BUILD-REPORT.txt}
+#
+# Inside Contents/Resources/runtime/:  python/ (python-build-standalone 3.12, trimmed)  site-packages/ (prebuilt wheels from requirements.lock)
+#                                      app/ (server.py dit/ ui/ data/ tools/ vendor/ + prebuilt helpers in bin/)  ffmpeg in app/vendor/ffmpeg (checksum-verified)
+#                                      MANIFEST.json (every Mach-O with its minimum macOS; the floor is the maximum).
+# Everything Mach-O is signed ad hoc (arm64 kills unsigned code), then the app. No Apple Developer ID, no notarization ("free").
+#
+# Inputs (environment):
+#   DIT_VERSION          release version, default 0.1.0-dev  (CI passes the tag without the v)
+#   DIT_BUNDLE_OUT       output folder, default <repo>/app/build/bundle (git-ignored)
+#   DIT_ASSETS_FROM      another checkout that holds the git-IGNORED assets (wheelhouse/, vendor/ffmpeg/{ffmpeg,ffprobe}); default: this repo.
+#                        Missing wheels are downloaded from PyPI (binary wheels only); missing ffmpeg is downloaded from the pinned URL. Both are checked.
+#   DIT_PYTHON_HOME      a python-build-standalone 3.12 install folder. Default: the one `uv python find 3.12` reports (CI: `uv python install 3.12`).
+#   DIT_BRAW_PREBUILT_DIR  folder with prebuilt braw2raw and dit-braw-frame to include. OFF by default: they compile Blackmagic's SDK dispatch source, so
+#                        shipping them needs a licence decision first (see packaging/WIRING.md).
+#   DIT_ALLOW_DIRTY=1    build although tracked files have uncommitted changes (the build still uses HEAD, not your edits)
+#   DIT_SKIP_GO_TEST=1   skip the Go unit tests of the shell
+set -euo pipefail
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+VERSION="${DIT_VERSION:-0.1.0-dev}"
+ASSETS="${DIT_ASSETS_FROM:-$REPO}"
+OUTROOT="${DIT_BUNDLE_OUT:-$REPO/app/build/bundle}"
+STAMP="$(date +%Y%m%d-%H%M%S)"
+BUILD_ID="$(git -C "$REPO" rev-parse --short HEAD)-$STAMP"
+B="$OUTROOT/build-$STAMP"
+APPNAME="2T5 DIT+.app"
+APP="$B/dmgroot/$APPNAME"
+RT="$APP/Contents/Resources/runtime"
+SCRATCH="$B/scratch"
+say() { echo "==> $*"; }
+die() { echo "build-bundle: $*" >&2; exit 1; }
+
+# ---- 0. preflight -----------------------------------------------------------------------------------------------------------------
+[ "$(uname -s)" = "Darwin" ] && [ "$(uname -m)" = "arm64" ] || die "this build is Apple silicon only (arm64)"
+for t in git go codesign hdiutil ditto rsync vtool lipo shasum curl swiftc; do command -v "$t" >/dev/null || die "missing tool: $t"; done
+if [ -n "$(git -C "$REPO" status --porcelain --untracked-files=no)" ] && [ "${DIT_ALLOW_DIRTY:-0}" != "1" ]; then die "tracked files have uncommitted changes (commit, or set DIT_ALLOW_DIRTY=1)"; fi
+PYHOME="${DIT_PYTHON_HOME:-}"
+if [ -z "$PYHOME" ]; then
+  exe="$(uv python find 3.12 --managed-python 2>/dev/null || true)"
+  [ -n "$exe" ] || die "no standalone Python 3.12: set DIT_PYTHON_HOME, or run: uv python install 3.12"
+  PYHOME="$("$exe" -I -c 'import sys; print(sys.base_prefix)')"
+fi
+[ -x "$PYHOME/bin/python3.12" ] && [ -f "$PYHOME/lib/libpython3.12.dylib" ] || die "$PYHOME is not a python-build-standalone 3.12 install"
+case "$PYHOME" in */Cellar/*|*/Frameworks/*|*/.pyenv/*) die "$PYHOME is a Homebrew/pyenv Python, not relocatable: use a python-build-standalone build";; esac
+if otool -L "$PYHOME/bin/python3.12" | grep -E '/opt/homebrew|/usr/local|/Users/' >/dev/null; then die "the Python links to a fixed non-system path: not relocatable"; fi
+mkdir -p "$B/dmgroot" "$SCRATCH" "$RT"
+say "build $B  version $VERSION  python $PYHOME"
+
+# ---- 1. code from a clean tree ----------------------------------------------------------------------------------------------------
+say "code (git archive HEAD)"
+mkdir -p "$RT/app" "$SCRATCH/src"
+git -C "$REPO" archive HEAD server.py dit ui data tools requirements.lock vendor/ffmpeg/MANIFEST.json vendor/decoders/MANIFEST.json | tar -x -C "$RT/app"
+cp "$RT/app/requirements.lock" "$SCRATCH/requirements.lock"
+find "$RT/app" \( -name '*.bak*' -o -name '.DS_Store' -o -name '._*' \) | while read -r f; do echo "unexpected file in the archive: $f" >&2; exit 1; done
+
+# ---- 2. Python runtime (trimmed copy; nothing is deleted, unwanted parts are simply not copied) ------------------------------------
+say "python runtime"
+rsync -a \
+  --exclude 'bin/2to3*' --exclude 'bin/idle*' --exclude 'bin/pydoc*' --exclude 'bin/pip*' --exclude 'bin/python3*-config' --exclude 'bin/python-config' \
+  --exclude 'include/' --exclude 'share/' --exclude 'BUILD' \
+  --exclude 'lib/tcl*' --exclude 'lib/tk*' --exclude 'lib/itcl*' --exclude 'lib/thread*' --exclude 'lib/pkgconfig' --exclude 'lib/Tk*' --exclude 'lib/tdbc*' \
+  --exclude 'lib/python3.12/test/' --exclude 'lib/python3.12/idlelib/' --exclude 'lib/python3.12/tkinter/' --exclude 'lib/python3.12/turtledemo/' \
+  --exclude 'lib/python3.12/turtle.py' --exclude 'lib/python3.12/ensurepip/' --exclude 'lib/python3.12/config-3.12-darwin/' --exclude 'lib/python3.12/site-packages/' \
+  --exclude 'lib/python3.12/lib-dynload/_tkinter*' --exclude '__pycache__/' \
+  "$PYHOME/" "$RT/python/"
+mkdir -p "$RT/python/lib/python3.12/site-packages"
+
+# ---- 3. wheels -> site-packages ---------------------------------------------------------------------------------------------------
+say "site-packages from requirements.lock"
+WH="$ASSETS/wheelhouse"
+if ls "$WH"/*.whl >/dev/null 2>&1; then
+  "$PYHOME/bin/python3.12" -I -m pip install -q --no-index --find-links "$WH" --target "$SCRATCH/sp-raw" --no-compile --no-warn-script-location -r "$SCRATCH/requirements.lock"
+else
+  "$PYHOME/bin/python3.12" -I -m pip install -q --only-binary=:all: --target "$SCRATCH/sp-raw" --no-compile --no-warn-script-location -r "$SCRATCH/requirements.lock"
+fi
+mkdir -p "$RT/site-packages"
+rsync -a --exclude '__pycache__/' --exclude 'bin/' --exclude '*/tests/' --exclude 'numpy/_core/tests/' --exclude 'numpy/*/tests/' --exclude 'numpy/f2py/' \
+  --exclude 'numpy/typing/tests/' --exclude 'PIL/*.pyi' --exclude '*.dist-info/RECORD' "$SCRATCH/sp-raw/" "$RT/site-packages/"
+
+# ---- 4. ffmpeg, checksum-verified -------------------------------------------------------------------------------------------------
+say "ffmpeg (verified against vendor/ffmpeg/MANIFEST.json)"
+PYB="$PYHOME/bin/python3.12"
+want() { "$PYB" -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["files"][sys.argv[2]][sys.argv[3]])' "$RT/app/vendor/ffmpeg/MANIFEST.json" "$1" "$2"; }
+sum() { shasum -a 256 "$1" | cut -d' ' -f1; }
+for f in ffmpeg ffprobe; do
+  src="$ASSETS/vendor/ffmpeg/$f"
+  if [ ! -f "$src" ] || [ "$(sum "$src")" != "$(want $f sha256)" ]; then
+    echo "$f: not present or different here, downloading the pinned build"
+    curl -fsSL -m 600 -A "2T5-DIT-Plus-build" -o "$SCRATCH/$f.zip" "$(want $f url)"
+    [ "$(sum "$SCRATCH/$f.zip")" = "$(want $f zip_sha256)" ] || die "$f: zip checksum mismatch"
+    unzip -o -q "$SCRATCH/$f.zip" -d "$SCRATCH/ff-$f"
+    src="$SCRATCH/ff-$f/$f"
+  fi
+  [ "$(sum "$src")" = "$(want $f sha256)" ] || die "$f: checksum does not match the manifest"
+  cp "$src" "$RT/app/vendor/ffmpeg/$f"; chmod 755 "$RT/app/vendor/ffmpeg/$f"
+  echo "$f ok  $(sum "$RT/app/vendor/ffmpeg/$f")"
+done
+
+# ---- 5. helpers built here, shipped prebuilt (no compiler on the user's Mac) -------------------------------------------------------
+say "prebuilt helpers"
+mkdir -p "$RT/app/bin"
+swiftc -O -target arm64-apple-macos12.0 "$RT/app/tools/dit-slate-ocr.swift" -o "$RT/app/bin/dit-slate-ocr" 2>"$SCRATCH/swiftc.log" || { cat "$SCRATCH/swiftc.log" >&2; die "slate reader helper did not build"; }
+if [ -n "${DIT_BRAW_PREBUILT_DIR:-}" ]; then
+  for h in braw2raw dit-braw-frame; do [ -x "$DIT_BRAW_PREBUILT_DIR/$h" ] || die "$DIT_BRAW_PREBUILT_DIR/$h missing"; cp "$DIT_BRAW_PREBUILT_DIR/$h" "$RT/app/bin/$h"; done
+  echo "BRAW helpers included from $DIT_BRAW_PREBUILT_DIR"
+else
+  echo "BRAW helpers NOT included (compile on the user's Mac from the Blackmagic SDK, as today)"
+fi
+
+# ---- 6. precompile (paths in the .pyc are made generic: no build-machine paths) -----------------------------------------------------
+say "precompile"
+"$RT/python/bin/python3.12" -I -m compileall -q -f -j0 -s "$RT" -p "/2T5-DIT-plus/runtime" "$RT/python/lib" "$RT/site-packages" "$RT/app/dit" "$RT/app/server.py" >/dev/null
+
+# ---- 7. Wails shell ---------------------------------------------------------------------------------------------------------------
+say "shell (Go + Wails)"
+if [ "${DIT_SKIP_GO_TEST:-0}" != "1" ]; then
+  ( cd "$REPO/app" && DIT_APP_NO_LAUNCHD=1 CGO_LDFLAGS="-framework UniformTypeIdentifiers" GOFLAGS=-mod=mod GOPROXY=off go test ./... )
+fi
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+( cd "$REPO/app" && CGO_LDFLAGS="-framework UniformTypeIdentifiers -mmacosx-version-min=11.0" GOFLAGS=-mod=mod GOPROXY=off \
+  go build -tags production -trimpath -ldflags "-X main.buildStamp=$BUILD_ID" -o "$APP/Contents/MacOS/2T5DIT" . )
+git -C "$REPO" show "HEAD:launcher/2T5 DIT.app/Contents/Resources/AppIcon.icns" > "$APP/Contents/Resources/AppIcon.icns"
+printf 'APPL????' > "$APP/Contents/PkgInfo"
+
+# ---- 8. manifest, macOS floor, Info.plist -----------------------------------------------------------------------------------------
+say "manifest and macOS floor"
+TOOLS="$REPO/packaging/bundle_tools.py"
+"$RT/python/bin/python3.12" -I "$TOOLS" manifest "$RT" "$RT/MANIFEST.json" "$VERSION" "$BUILD_ID"
+FLOOR_LINE="$("$RT/python/bin/python3.12" -I "$TOOLS" floor "$RT" "$APP/Contents/MacOS/2T5DIT")"
+FLOOR="${FLOOR_LINE%% *}"
+echo "macOS floor of the whole bundle: $FLOOR  (set by ${FLOOR_LINE#* })"
+sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD_ID/" -e "s/__FLOOR__/$FLOOR/" "$REPO/packaging/Info.plist.template" > "$APP/Contents/Info.plist"
+
+# ---- 9. leak scan: nothing of the build machine inside the app ---------------------------------------------------------------------
+say "leak scan"
+if ! "$RT/python/bin/python3.12" -I "$TOOLS" leakscan "$APP" '/Volumes/STUDIO' '/Users/[a-z]' 'The maintainer' 'studio-mac' 'tailnet-example'; then
+  echo "(see the LEAK lines above; they go into BUILD-REPORT.txt)"; LEAKS=1
+fi
+
+# ---- 10. sign every Mach-O ad hoc, then the app -------------------------------------------------------------------------------------
+say "codesign (ad hoc)"
+"$RT/python/bin/python3.12" -I "$TOOLS" machos "$APP" | while read -r f; do codesign --force --timestamp=none -s - "$f" >/dev/null 2>&1 || { echo "codesign failed: $f" >&2; exit 1; }; done
+codesign --force --timestamp=none -s - "$APP" >/dev/null
+codesign --verify --deep --strict "$APP" && echo "signature ok"
+
+# ---- 11. dmg + zip + checksums -----------------------------------------------------------------------------------------------------
+say "dmg and zip"
+ln -s /Applications "$B/dmgroot/Applications"
+DMG="$B/2T5-DIT-plus-$VERSION-macos-arm64.dmg"; ZIP="$B/2T5-DIT-plus-$VERSION-macos-arm64.zip"
+hdiutil create -quiet -volname "2T5 DIT+" -srcfolder "$B/dmgroot" -fs HFS+ -format UDZO "$DMG"
+ditto -c -k --keepParent "$APP" "$ZIP"
+( cd "$B" && shasum -a 256 "$(basename "$DMG")" "$(basename "$ZIP")" > SHA256SUMS.txt )
+
+# ---- 12. report --------------------------------------------------------------------------------------------------------------------
+{
+  echo "2T5 DIT+ $VERSION build $BUILD_ID"
+  echo "app unpacked: $(du -sk "$APP" | cut -f1) KB   dmg: $(stat -f %z "$DMG") bytes   zip: $(stat -f %z "$ZIP") bytes"
+  echo "macOS floor: $FLOOR (set by ${FLOOR_LINE#* })"
+  echo "python: $("$RT/python/bin/python3.12" -I -c 'import sys; print(sys.version.split()[0])')   source: $PYHOME"
+  du -sk "$RT/python" "$RT/site-packages" "$RT/app" "$APP/Contents/MacOS" | sed 's/^/  KB /'
+  cat "$B/SHA256SUMS.txt"
+  [ "${LEAKS:-0}" = 1 ] && echo "LEAKS FOUND (see build log)" || echo "leak scan clean"
+} | tee "$B/BUILD-REPORT.txt"
+echo "$B" > "$OUTROOT/LAST"
+echo "scratch (not deleted): $SCRATCH"

@@ -1,0 +1,286 @@
+"""First-run installer for the self-contained 2T5 DIT+ app bundle.  NEW MODULE, NOT WIRED (see packaging/WIRING.md).
+
+What it does, only after the user said OK (`consent=True`; the module refuses without it):
+
+  1. copies the runtime out of the app bundle (Contents/Resources/runtime) into
+        ~/Library/Application Support/2T5 DIT+/runtime
+     The copy is written by our own process, so it carries no quarantine flag and it does not move when the user moves or
+     re-downloads the .app (a quarantined app run from Downloads is "translocated" to a random read-only path).
+  2. writes a user LaunchAgent  ~/Library/LaunchAgents/<label>.plist  that starts the bundled Python on the copied runtime, with
+     the data folder, logs and secrets all under the user's own Library. No Homebrew, no repo, no pip.
+  3. bootstraps it with launchctl (gui/<uid>) unless `load=False`.
+
+Rules this module keeps:
+  * nothing is ever deleted: an older runtime is renamed `runtime.old-<time>`, an uninstalled plist is moved to `removed/`;
+  * the data folder (database, reports, thumbnails) is never touched by install or uninstall;
+  * everything that touches the machine can be pointed elsewhere (`home`, `label`, `port`, `load`, `runner`) so tests and the
+    clean-HOME check run without the real LaunchAgents folder or the real launchd;
+  * the plist carries the single-machine defaults the server needs on a stranger's Mac: role "node" slot 0 (no pair, no group), empty
+    drive-protection lists (the maintainer's defaults are baked into config.py until the strip lands), tailnet listener off, secrets
+    and decoders inside the Application Support folder.
+
+Stdlib only.  CLI:  python -m dit.installer plan|status|install|uninstall [--home H] [--label L] [--port N] [--no-load] [--yes]
+"""
+from __future__ import annotations
+import argparse, hashlib, json, os, plistlib, shutil, subprocess, sys, time
+
+APP_NAME = "2T5 DIT+"
+LEGACY_DATA_NAME = "2T5-DIT"          # the maintainer's own Macs: an existing folder of this name is kept, nothing is moved
+DEFAULT_LABEL = "com.2t5.dit-server"  # app/app.go starts and kickstarts exactly this label
+DEFAULT_PORT = 2560
+
+
+class InstallError(Exception):
+    pass
+
+
+class ConsentRequired(InstallError):
+    pass
+
+
+class Translocated(InstallError):
+    pass
+
+
+def _home(home=None):
+    return os.path.abspath(home or os.environ.get("DIT_INSTALL_HOME") or os.path.expanduser("~"))
+
+
+def paths(home=None, label=DEFAULT_LABEL):
+    """Every location the installer uses, derived from one home folder."""
+    h = _home(home)
+    lib = os.path.join(h, "Library")
+    legacy = os.path.join(lib, "Application Support", LEGACY_DATA_NAME)
+    support = os.path.join(lib, "Application Support", APP_NAME)
+    data = legacy if os.path.isdir(legacy) and not os.path.isdir(support) else support       # the old folder wins only if the new one does not exist yet
+    return {
+        "home": h,
+        "support": support,
+        "data": data,
+        "runtime": os.path.join(support, "runtime"),
+        "secrets": os.path.join(support, "secrets"),
+        "decoders": os.path.join(support, "decoders"),
+        "removed": os.path.join(support, "removed"),
+        "state": os.path.join(support, "install.json"),
+        "logs": os.path.join(lib, "Logs", APP_NAME),
+        "plist": os.path.join(lib, "LaunchAgents", label + ".plist"),
+    }
+
+
+def bundle_runtime_dir(app_path):
+    """`<App>.app/Contents/Resources/runtime` for an app path (or for the runtime folder itself). Raises if it is not there."""
+    app_path = os.path.abspath(app_path)
+    for cand in (app_path, os.path.join(app_path, "Contents", "Resources", "runtime")):
+        if os.path.isfile(os.path.join(cand, "python", "bin", "python3.12")) and os.path.isdir(os.path.join(cand, "app")):
+            return cand
+    raise InstallError("no runtime inside %s (expected Contents/Resources/runtime with python/ and app/)" % app_path)
+
+
+def check_not_translocated(app_path):
+    if "/AppTranslocation/" in os.path.abspath(app_path):
+        raise Translocated("macOS is running this app from a temporary read-only copy. Move 2T5 DIT+ to your Applications folder, open it from there, then try again.")
+
+
+def runtime_version(runtime):
+    try:
+        with open(os.path.join(runtime, "MANIFEST.json")) as f:
+            return json.load(f).get("version")
+    except (OSError, ValueError):
+        return None
+
+
+def build_plist(p, label=DEFAULT_LABEL, port=DEFAULT_PORT, extra_env=None):
+    """The LaunchAgent as a dict (plistlib writes it). The interpreter is the COPIED bundled Python."""
+    rt = p["runtime"]
+    env = {
+        "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",          # no Homebrew on a stranger's Mac
+        "PYTHONUNBUFFERED": "1",
+        "PYTHONNOUSERSITE": "1",
+        "PYTHONPATH": os.pathsep.join([os.path.join(rt, "app"), os.path.join(rt, "site-packages")]),
+        "DIT_PORT": str(port),
+        "DIT_DATA": p["data"],
+        "DIT_STATE_DIR": os.path.join(p["support"], "state"),
+        "DIT_TELEGRAM_ENV": os.path.join(p["secrets"], "dit-telegram.env"),
+        "DIT_REPL_TOKEN_FILE": os.path.join(p["secrets"], "dit-repl.env"),
+        "DIT_DECODERS_DIR": p["decoders"],
+        "DIT_VENDOR_FFMPEG": os.path.join(rt, "app", "vendor", "ffmpeg"),
+        # single-machine first start (server.py main() seeds the role from DIT_ROLE once; the role file wins afterwards)
+        "DIT_ROLE": "node",
+        "DIT_SLOT": "0",
+        "DIT_NODE_RECOVERING": "0",
+        # drive-protection lists start EMPTY for a stranger; the user fills them in Setup. (Set explicitly because config.py still carries
+        # the maintainer's defaults when the variable is absent. An empty value is a valid, empty list.)
+        "DIT_EXCLUDED_UUIDS": "",
+        "DIT_EXCLUDED_VOLUMES": "",
+        "DIT_SYSTEM_VOLUMES": "",
+        "DIT_DRIVE_COPY_VOLUME": "",
+        "DIT_BIND_TAILNET": "0",
+    }
+    for var, rel in (("DIT_SLATE_OCR", "dit-slate-ocr"), ("DIT_BRAW2RAW", "braw2raw"), ("DIT_BRAW_FRAME", "dit-braw-frame")):     # prebuilt helpers shipped in the bundle: no compiler on the user's Mac
+        f = os.path.join(rt, "app", "bin", rel)
+        if os.path.isfile(f):
+            env[var] = f
+    env.update(extra_env or {})
+    return {
+        "Label": label,
+        "ProgramArguments": [os.path.join(rt, "python", "bin", "python3.12"), os.path.join(rt, "app", "server.py")],
+        "EnvironmentVariables": env,
+        "WorkingDirectory": p["support"],
+        "RunAtLoad": True,
+        "KeepAlive": True,
+        "ThrottleInterval": 10,
+        "ProcessType": "Interactive",
+        "StandardOutPath": os.path.join(p["logs"], "launchd.out.log"),     # launchd needs these on the internal disk
+        "StandardErrorPath": os.path.join(p["logs"], "launchd.err.log"),
+    }
+
+
+def plan(app_path=None, home=None, label=DEFAULT_LABEL, port=DEFAULT_PORT):
+    """What install() would do, in plain words, for the consent screen. Writes nothing."""
+    p = paths(home, label)
+    rt = bundle_runtime_dir(app_path) if app_path else None
+    return {
+        "will_copy": "the program files from the app (%s MB) to %s" % (_mb(rt) if rt else "?", p["runtime"]),
+        "will_write": p["plist"],
+        "will_create": [p["support"], p["logs"]],
+        "background": "A background service starts at login and watches for camera cards. macOS will say '%s added items that can run in the background'; leave it allowed." % APP_NAME,
+        "data_folder": p["data"],
+        "never": "Nothing is deleted. Your data folder is never touched by install or uninstall.",
+        "paths": p,
+        "state": status(home, label),
+    }
+
+
+def status(home=None, label=DEFAULT_LABEL):
+    p = paths(home, label)
+    out = {"installed": False, "plist": os.path.isfile(p["plist"]), "runtime": os.path.isdir(p["runtime"]), "version": runtime_version(p["runtime"]), "needs_repair": False}
+    if out["plist"]:
+        try:
+            with open(p["plist"], "rb") as f:
+                pl = plistlib.load(f)
+            py = pl["ProgramArguments"][0]
+            out["python"] = py
+            out["needs_repair"] = not os.path.isfile(py)
+        except (OSError, ValueError, KeyError, IndexError):
+            out["needs_repair"] = True
+    out["installed"] = out["plist"] and out["runtime"] and not out["needs_repair"]
+    return out
+
+
+def _mb(path):
+    total = 0
+    for root, _d, files in os.walk(path):
+        for fn in files:
+            try:
+                total += os.lstat(os.path.join(root, fn)).st_size
+            except OSError:
+                pass
+    return round(total / 1e6)
+
+
+def _stamp():
+    return time.strftime("%Y%m%d-%H%M%S")
+
+
+def _launchctl(args):
+    r = subprocess.run(["/bin/launchctl"] + list(args), capture_output=True, text=True, timeout=30)
+    return r.returncode, (r.stdout + r.stderr).strip()
+
+
+def copy_runtime(src, p):
+    """Copy the bundle runtime to <support>/runtime. An existing runtime is renamed aside, never deleted. Returns the aside path or None."""
+    os.makedirs(p["support"], exist_ok=True)
+    new = p["runtime"] + ".new-" + _stamp()
+    shutil.copytree(src, new, symlinks=True)
+    aside = None
+    if os.path.isdir(p["runtime"]):
+        aside = p["runtime"] + ".old-" + _stamp()
+        os.rename(p["runtime"], aside)
+    os.rename(new, p["runtime"])
+    return aside
+
+
+def _write_plist_atomic(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp-%d" % os.getpid()
+    with open(tmp, "wb") as f:
+        plistlib.dump(data, f)
+    os.replace(tmp, path)
+
+
+def install(app_path, *, consent=False, home=None, label=DEFAULT_LABEL, port=DEFAULT_PORT, load=True, runner=None, extra_env=None):
+    """Copy the runtime, write the LaunchAgent, bootstrap it. `consent` must be True (the user pressed the button).
+    `runner(args) -> (returncode, text)` replaces launchctl (tests); `load=False` writes the plist and does not talk to launchd at all."""
+    if not consent:
+        raise ConsentRequired("the user has not agreed to install the background service")
+    check_not_translocated(app_path)
+    src = bundle_runtime_dir(app_path)
+    p = paths(home, label)
+    for d in (p["support"], p["logs"], p["secrets"], p["decoders"], p["data"], os.path.join(p["support"], "state")):
+        os.makedirs(d, exist_ok=True)
+    os.chmod(p["secrets"], 0o700)
+    aside = copy_runtime(src, p)
+    pl = build_plist(p, label, port, extra_env)
+    if os.path.isfile(p["plist"]):                                   # an earlier plist is kept, renamed
+        os.makedirs(p["removed"], exist_ok=True)
+        os.rename(p["plist"], os.path.join(p["removed"], os.path.basename(p["plist"]) + "." + _stamp()))
+    _write_plist_atomic(p["plist"], pl)
+    res = {"plist": p["plist"], "runtime": p["runtime"], "old_runtime": aside, "loaded": False, "launchctl": None}
+    if load:
+        run = runner or _launchctl
+        dom = "gui/%d" % os.getuid()
+        run(["bootout", "%s/%s" % (dom, label)])                     # an old copy of the job first; not-loaded is fine
+        rc, txt = run(["bootstrap", dom, p["plist"]])
+        res["loaded"], res["launchctl"] = (rc == 0), txt
+        if rc != 0:
+            raise InstallError("launchd would not load the service: %s" % txt)
+    with open(p["state"], "w") as f:
+        json.dump({"installed": time.strftime("%Y-%m-%dT%H:%M:%S"), "version": runtime_version(p["runtime"]), "label": label, "port": port,
+                   "app_path": os.path.abspath(app_path), "loaded": res["loaded"]}, f, indent=1)
+    return res
+
+
+def uninstall(*, home=None, label=DEFAULT_LABEL, load=True, runner=None):
+    """Stop the job and move the plist to <support>/removed/. The runtime and the data folder stay."""
+    p = paths(home, label)
+    res = {"stopped": False, "plist_moved_to": None}
+    if load:
+        rc, _ = (runner or _launchctl)(["bootout", "gui/%d/%s" % (os.getuid(), label)])
+        res["stopped"] = (rc == 0)
+    if os.path.isfile(p["plist"]):
+        os.makedirs(p["removed"], exist_ok=True)
+        dst = os.path.join(p["removed"], os.path.basename(p["plist"]) + "." + _stamp())
+        os.rename(p["plist"], dst)
+        res["plist_moved_to"] = dst
+    return res
+
+
+def repair(app_path, **kw):
+    """The app moved or the runtime vanished: same as install (consent was given once; the caller passes it again after asking)."""
+    return install(app_path, **kw)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="python -m dit.installer")
+    ap.add_argument("cmd", choices=["plan", "status", "install", "uninstall"])
+    ap.add_argument("--app", help="path of the .app (or its runtime folder)")
+    ap.add_argument("--home"); ap.add_argument("--label", default=DEFAULT_LABEL); ap.add_argument("--port", type=int, default=DEFAULT_PORT)
+    ap.add_argument("--no-load", action="store_true", help="write files only; do not talk to launchd")
+    ap.add_argument("--yes", action="store_true", help="the user agreed")
+    a = ap.parse_args(argv)
+    try:
+        if a.cmd == "plan":
+            out = plan(a.app, a.home, a.label, a.port)
+        elif a.cmd == "status":
+            out = status(a.home, a.label)
+        elif a.cmd == "install":
+            out = install(a.app, consent=a.yes, home=a.home, label=a.label, port=a.port, load=not a.no_load)
+        else:
+            out = uninstall(home=a.home, label=a.label, load=not a.no_load)
+    except InstallError as e:
+        print(json.dumps({"ok": False, "error": str(e)})); return 2
+    print(json.dumps({"ok": True, **out} if isinstance(out, dict) else out, indent=1, default=str)); return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
