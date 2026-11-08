@@ -72,7 +72,7 @@ const DITQueue = (() => {
   function norm(j) {
     if (j.clips_total == null && j.total != null) return j;
     const cur = j.current, sus = cur && cur.suspended, W = j.waiting;
-    let state = j.state; if (state === 'queued' && W) state = 'waiting_battery'; else if (state === 'running' && sus) state = 'paused_offload';
+    let state = j.state; if (state === 'queued' && W) state = /copying|offload/i.test(W) ? 'paused_offload' : 'waiting_battery'; else if (state === 'running' && sus) state = 'paused_offload';
     const ok = (x) => x === true || x === 'done' || x === 'ok' || x === 'verified';
     return { id: j.id, name: j.name, preset: j.preset && j.preset.name, state, wait: W, total: j.clips_total, done: j.clips_done, failed: j.clips_failed, frac: j.pct, fps: cur && cur.encode_fps, speed: cur && cur.speed, eta_s: j.eta_s, elapsed_s: j.elapsed, bytes: j.bytes_out, dest_free: j.free_bytes,
       energy: j.energy, raw: j, current: cur && { name: base(cur.rel), frac: cur.pct },

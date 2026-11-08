@@ -38,6 +38,8 @@ BATCH = 400
 MAX_FILE = 64 * 1024 * 1024
 SYNC_EVERY = float(os.environ.get("DIT_SYNC_EVERY", "30"))     # seconds between apply cycles (a poll is cheaper and more frequent)
 POLL_EVERY = float(os.environ.get("DIT_POLL_EVERY", "8"))
+IDLE_AFTER = 5                                # this many ticks in a row with nothing new ...
+IDLE_POLL_EVERY = float(os.environ.get("DIT_IDLE_POLL_EVERY", "30"))   # ... and on battery: look every 30 s instead (a local write or a kick still wakes it at once)
 
 
 class AuthError(Exception):
@@ -385,19 +387,36 @@ class Replicator(threading.Thread):
         self.st = {"state": "starting", "detail": "", "primary": None, "last_ok": None, "first_fail": None, "last_apply": 0.0, "files_pending": 0,
                    "applied": int(meta_get("applied_seq", 0) or 0), "primary_seq": None, "last_error": None, "syncing": False}
         self.files_dirty = True
+        self.idle_ticks = 0
         self.last_index_sig = None
         self.active_project_id = None
 
     # ---- loop -------------------------------------------------------------------------------------------------
     def run(self):
         while not self.stop.is_set():
+            before = (self.st.get("applied"), self.st.get("files_pending"))
             try:
                 self.tick()
             except Exception as e:
                 log.exception("replicator tick")
                 self._set(state="error", detail="%s: %s" % (type(e).__name__, e), last_error=str(e))
-            self.kick.wait(POLL_EVERY)
+            idle = (self.st.get("applied"), self.st.get("files_pending")) == before and not self.st.get("files_pending") and self.st.get("state") not in ("error", "offline")
+            self.idle_ticks = self.idle_ticks + 1 if idle else 0
+            self.kick.wait(self.wait_s())
             self.kick.clear()
+
+    def wait_s(self):
+        """Seconds to the next look at the peer: POLL_EVERY normally; on battery and after IDLE_AFTER ticks with nothing new, IDLE_POLL_EVERY (a kick still wakes it at once)."""
+        if self.idle_ticks < IDLE_AFTER:
+            return POLL_EVERY
+        try:
+            from . import power
+            r = power.read()
+            if r["has_battery"] and not r["ac"] and not r["charging"]:
+                return max(POLL_EVERY, IDLE_POLL_EVERY)
+        except Exception:
+            pass
+        return POLL_EVERY
 
     def _set(self, **kw):
         with self.lock:

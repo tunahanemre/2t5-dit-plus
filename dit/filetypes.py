@@ -79,7 +79,7 @@ class LaunchServices:
     def set(self, uti, bundle_id):
         s, b = self._s(uti), self._s(bundle_id)
         try:
-            return int(self.cs.LSSetDefaultRoleHandlerForContentType(s, ROLES_ALL, b))
+            return int(self.cs.LSSetDefaultRoleHandlerForContentType(s, ROLE_VIEWER, b))   # the viewer role only: get() reads that role, so restore gives back what was taken
         finally:
             self.cf.CFRelease(s)
             self.cf.CFRelease(b)
@@ -125,8 +125,11 @@ def state():
         except Exception:
             cur = None
         rows.append({"uti": t["uti"], "label": t["label"], "handler": cur, "previous": (st.get("previous") or {}).get(t["uti"])})
-    on = bool(st.get("enabled")) and all(r["handler"] == PLAYER_ID for r in rows)
-    return {"enabled": on, "types": rows, "player_installed": bool(app), "player_bundle_id": PLAYER_ID, "player_app": app, "note": st.get("note")}
+    for r in rows:
+        r["is_player"] = r["handler"] == PLAYER_ID
+    held = sum(1 for r in rows if r["is_player"])
+    on = bool(st.get("enabled")) and held > 0                      # partly taken back by the user still counts as on, so the next click turns it OFF (not on again)
+    return {"enabled": on, "partial": on and held < len(rows), "types": rows, "player_installed": bool(app), "player_bundle_id": PLAYER_ID, "player_app": app, "note": st.get("note")}
 
 
 def set_enabled(on):
@@ -141,8 +144,10 @@ def set_enabled(on):
             prev = dict(st.get("previous") or {})
             for t in TYPES:
                 cur = be.get(t["uti"])
-                if t["uti"] not in prev:
-                    prev[t["uti"]] = None if cur in (None, PLAYER_ID) else cur
+                if cur not in (None, PLAYER_ID):
+                    prev[t["uti"]] = cur                              # whatever the user has now (even if they changed it since last time) is what OFF gives back
+                elif t["uti"] not in prev:
+                    prev[t["uti"]] = None
                 rc = be.set(t["uti"], PLAYER_ID)
                 if rc != 0:
                     raise ValueError("macOS refused to set the default for %s (error %d)" % (t["label"], rc))

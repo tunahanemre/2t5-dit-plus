@@ -162,7 +162,7 @@
   /* ---------- Export to NLE: five big tiles, a four-number summary, one button that names the target ---------- */
   const NLES = [['fcpx', 'FCP', 'fcp', 'Final Cut Pro', '.fcpxml'], ['premiere', 'Pr', 'pr', 'Premiere Pro', '.xml'], ['resolve', 'Dv', 'dv', 'DaVinci Resolve', '.xml'], ['avid', 'Av', 'avid', 'Avid', '.ale + .aaf'], ['edl', 'EDL', 'edl', 'EDL', 'CMX 3600']];
   async function nleDialog() {
-    const [tg, pr, lib] = await Promise.all([api('/export/nle/targets'), api('/projects'), api('/library?q=').catch(() => ({ clips: [] }))]);
+    const [tg, pr, lib] = await Promise.all([api('/export/nle/targets'), api('/projects'), api('/library?q=&limit=20000').catch(() => ({ clips: [] }))]);
     const cur = S.st && S.st.project, det = cur ? await api('/project/' + cur.id).catch(() => null) : null, days = det ? det.days : [];
     const mine = lib.clips.filter((c) => !cur || c.project_id === cur.id), vids = mine.filter((c) => c.kind === 'video'), snds = mine.filter((c) => c.kind === 'sound');
     const pairs = vids.reduce((n, c) => n + (((c.link || {}).links || []).length), 0), without = vids.filter((c) => !(((c.link || {}).links || []).length)).length;

@@ -7,7 +7,7 @@
   const TXT = [['scene', 'Scene', 's'], ['shot', 'Shot', 's'], ['take', 'Take', 's'], ['episode', 'Episode', 's']];
   const NAMES = { scene: 'Scene', shot: 'Shot', take: 'Take', episode: 'Episode', roll: 'Roll', camera: 'Camera', flag: 'Flag', label: 'Label', rating: 'Rating', caption: 'Caption', comment: 'Comment' };
   const SHORT = { scene: 'Sc', shot: 'Sh', take: 'Tk', roll: 'Roll', camera: 'Cam', episode: 'Ep' };
-  const L = { clips: [], view: [], sel: new Set(), open: new Set(), last: -1, who: {}, me: 0, group: false, q: '', grid: false, kind: 'all', under: new Set(), dk: null, dkh: null, wait: false, pend: null, busy: new Set() };
+  const L = { clips: [], view: [], sel: new Set(), open: new Set(), last: -1, who: {}, me: 0, group: false, q: '', grid: false, kind: 'all', under: new Set(), dk: null, dkh: null, wait: false, pend: null, busy: new Set(), limit: 300, total: 0 };
   const key = (c) => c.job_id + '|' + c.rel;
   const val = (c, f) => { const e = (c.user || {})[f]; return e && e.v != null ? e.v : (f === 'rating' ? 0 : f === 'flag' ? false : ''); };
 
@@ -272,6 +272,9 @@
     $('#bulk').innerHTML = bulkHtml();
     $$('[data-b]').forEach((x) => { if (keep[x.dataset.b] != null) x.value = keep[x.dataset.b]; });
     const total = L.kind === 'match' ? L.clips.length : L.view.length, n = L.sel.size; $('#lcount').textContent = `${total} ${L.kind === 'sound' && !waitOn() ? 'sound file' : 'clip'}${total === 1 ? '' : 's'}${n ? ' · ' + n + ' selected' : ''}`;
+    const more = L.total > L.clips.length;                  // the library is paged: say so, and offer the rest
+    if (more) $('#lcount').textContent = `${L.clips.length} of ${L.total} clips` + (n ? ' · ' + n + ' selected' : '');
+    const lm = $('#lmore'); if (lm) { lm.hidden = !more; lm.textContent = `Show ${Math.min(300, L.total - L.clips.length)} more`; }
     const wb = $('#lwait');                                  // "Waiting for an agent (N)": only with the setting on, and only when something waits (or the filter is on, so it can be turned off)
     if (wb) { const wn = agentOn() ? waitN() : 0; wb.hidden = !(agentOn() && (wn > 0 || L.wait)); wb.setAttribute('aria-pressed', String(waitOn())); wb.textContent = `Waiting for an agent (${wn})`; }
     $('#lall').textContent = n && n === L.clips.length ? 'Select none' : 'Select all';
@@ -279,8 +282,8 @@
     const g = $('#lgrid'); if (g) { g.textContent = L.grid ? 'List' : 'Grid'; g.setAttribute('aria-pressed', String(L.grid)); }
   }
   async function load() {
-    const j = await api('/library?q=' + encodeURIComponent(L.q));
-    L.clips = j.clips; L.sel = new Set([...L.sel].filter((k) => L.clips.some((c) => key(c) === k))); L.last = -1;
+    const j = await api('/library?q=' + encodeURIComponent(L.q) + '&limit=' + L.limit);
+    L.clips = j.clips; L.total = j.total == null ? j.clips.length : j.total; L.sel = new Set([...L.sel].filter((k) => L.clips.some((c) => key(c) === k))); L.last = -1;
     await pending();
     paintList();
     if (L.dkh && L.dk) { const c = find(L.dk); if (c) { const sc = L.dkh.el.querySelector('.drw-body').scrollTop; L.dkh.set(DITSync.drawerBody(c)); L.dkh.el.querySelector('.drw-body').scrollTop = sc; } }
@@ -316,7 +319,7 @@
     try { L.kind = localStorage.getItem('dit-libkind') || 'all'; if (!KINDS.some((x) => x[0] === L.kind)) L.kind = 'all'; } catch (e) { L.kind = 'all'; }
     try { L.grid = localStorage.getItem('dit-libgrid') === '1'; } catch (e) { L.grid = false; }
     try { const g = await api('/group'); L.group = g.mode === 'group'; L.me = g.this_slot || 0; L.who = Object.fromEntries((g.members || []).map((m) => [m.slot, m.name])); } catch (e) { L.group = false; }
-    $('#main').innerHTML = `<div class="lib-bar"><input id="lq" type="search" aria-label="Search clips" placeholder="Search clips: name, camera, scene, caption, codec, checksum. Filters: kind:sound qc:clipping scene:12 take:3 circled:yes wild:yes state:unmatched" autocomplete="off"><span class="muted small" id="lcount" aria-live="polite"></span>
+    $('#main').innerHTML = `<div class="lib-bar"><input id="lq" type="search" aria-label="Search clips" placeholder="Search clips: name, camera, scene, caption, codec, checksum. Filters: kind:sound qc:clipping scene:12 take:3 circled:yes wild:yes state:unmatched" autocomplete="off"><span class="muted small" id="lcount" aria-live="polite"></span><button type="button" class="btn" id="lmore" hidden>Show more</button>
       <span class="subnav" id="lkind" role="group" aria-label="Show">${KINDS.map(([v, l]) => `<button type="button" data-kind="${v}" aria-pressed="${v === L.kind}">${l}</button>`).join('')}</span>
       <button type="button" class="btn" id="lwait" aria-pressed="false" hidden>Waiting for an agent (0)</button>
       <button class="btn" id="lgrid" aria-pressed="false">Grid</button><button class="btn" id="lall">Select all</button><button class="btn pri" id="lexport">Export...</button></div>
@@ -352,6 +355,7 @@
       if (b.dataset.open !== undefined && c) { L.open.has(row.dataset.k) ? L.open.delete(row.dataset.k) : L.open.add(row.dataset.k); redraw(c); const nb = rowOf(c) && $('[data-open]', rowOf(c)); if (nb) nb.focus(); return; }
       if (b.dataset.flag !== undefined && c) return edit(c, 'flag', !val(c, 'flag'));
       if (b.dataset.rate && c) { const n = +b.dataset.rate; return edit(c, 'rating', val(c, 'rating') === n ? 0 : n); }
+      if (b.id === 'lmore') { L.limit += 300; load().catch((er) => KIT.say($('#lmsg'), er.message, 'bad')); return; }
       if (b.id === 'lall') { L.sel = L.sel.size === L.clips.length ? new Set() : new Set(L.clips.map(key)); paintList(); return; }
       if (b.id === 'lgrid') { L.grid = !L.grid; try { localStorage.setItem('dit-libgrid', L.grid ? '1' : '0'); } catch (x) {} paintList(); return; }
       if (b.dataset.lclear !== undefined) { $('#lq').value = ''; L.q = ''; load(); return; }

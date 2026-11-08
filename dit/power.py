@@ -1,5 +1,5 @@
-"""Power saver mode (2026-11-08): the laptop may run a whole shoot day on battery, so optional heavy work is battery-aware. Nothing here is a polling loop: the state is read
-on demand (a queue wake-up, an API call), cached for 30 s.
+"""Power saver mode (2026-11-08): the laptop may run a whole shoot day on battery, so optional heavy work is battery-aware. The state is read
+on demand (a queue wake-up, an API call), cached for 30 s; a Mac WITH a battery also looks once every 5 minutes so the unplug time and a connected charger are noticed.
 
 ALWAYS at full priority, never deferred: offload, copy, verify.
 OPTIONAL heavy work (proxies / dailies, RAW frame decode): always runs at macOS background QoS (taskpolicy -b); with Power saver on and the Mac on battery it also waits below the
@@ -8,7 +8,7 @@ overrides the floor for that job.
 Power saver = setting `power_saver: {on, auto, floor_pct}`. `on` is the manual switch. With `auto` it also turns itself on when macOS is in Low Power Mode or the Mac has been
 unplugged for more than 10 minutes; a person can still switch it off (on false, auto false)."""
 from __future__ import annotations
-import os, re, subprocess, time
+import os, re, subprocess, threading, time
 from . import db
 
 TTL = 30.0
@@ -17,7 +17,10 @@ LIGHT_FLOOR = 15
 DEFAULT = {"on": False, "auto": True, "floor_pct": 30}
 FAKE = None                                  # tests: a dict like read() returns (pct, ac, charging, low_power_mode, minutes_remaining, has_battery) replaces the real readings
 _cache = {"t": 0.0, "v": None}
-_state = {"unplugged_at": None, "cap": None}
+_state = {"unplugged_at": None, "cap": None, "powered": None, "sampler": None}
+SAMPLE_EVERY_S = 300
+SAMPLE_STOP = threading.Event()
+LISTENERS = []                               # callables fn(why): told when the charger is connected
 
 
 def _run(argv, timeout=8):
@@ -54,14 +57,49 @@ def read(force=False):
         lp = re.search(r"lowpowermode\s+(\d)", _run(["/usr/bin/pmset", "-g"]))
         v = {"has_battery": has, "pct": int(m.group(1)) if m else None, "ac": ac or not has, "charging": state.startswith("charging") or state.startswith("finishing"), "minutes_remaining": rem,
              "low_power_mode": bool(lp and lp.group(1) == "1")}
-    if v["ac"] or v["charging"]:
+    powered = bool(v["ac"] or v["charging"])
+    if powered:
         _state["unplugged_at"] = None
     elif _state["unplugged_at"] is None:
         _state["unplugged_at"] = now
     v["unplugged_s"] = round(now - _state["unplugged_at"]) if _state["unplugged_at"] else 0
     v["capacity_wh"] = None if FAKE is not None else _capacity_wh()
     _cache["v"], _cache["t"] = v, now
+    was = _state["powered"]
+    _state["powered"] = powered
+    if was is False and powered:                              # the charger was just connected: work that waited for the battery may go now
+        _notify("charger")
+    if v["has_battery"] and FAKE is None:
+        _ensure_sampler()
     return v
+
+
+def _notify(why):
+    for fn in list(LISTENERS):
+        try:
+            fn(why)
+        except Exception:
+            pass
+
+
+def _sample_loop():
+    while True:
+        SAMPLE_STOP.wait(SAMPLE_EVERY_S)
+        if SAMPLE_STOP.is_set():
+            return
+        try:
+            read(force=True)
+        except Exception:
+            pass
+
+
+def _ensure_sampler():
+    """A Mac with a battery looks at its power source every SAMPLE_EVERY_S, so the 'unplugged for 10 minutes' clock starts within minutes of the unplug (not when a job first
+    happens to ask) and a connected charger is noticed. Two tiny pmset calls per sample; no sampling at all on a desktop."""
+    if _state["sampler"] is None or not _state["sampler"].is_alive():
+        t = threading.Thread(target=_sample_loop, daemon=True, name="power-sampler")
+        _state["sampler"] = t
+        t.start()
 
 
 def settings():
