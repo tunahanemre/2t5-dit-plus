@@ -18,8 +18,22 @@
     new_drive: ['New drive', 'offload'], unclassified: ['Unknown drive', 'offload'], excluded_plugged: ['Drive ignored', 'offload'], drive_other_project: ['Drive of another project', 'setup'],
     ro_failed: ['Card not locked', 'offload'], card_waiting: ['Card waiting', 'offload'], not_primary: ['Not the primary Mac', 'system'], no_project: ['No project', 'setup'],
     verify_method_changed: ['Verification method changed', 'setup'], settings_check: ['Settings check', 'setup'], meta_failed: ['Metadata not written', 'offload'],
-    report_failed: ['Report not built', 'reports'], safe: ['Safe to eject', 'offload'], day_summary: ['Day closed', 'reports'], door: ['Agent action', 'agents']
+    report_failed: ['Report not built', 'reports'], safe: ['Safe to eject', 'offload'], day_summary: ['Day closed', 'reports'], door: ['Agent action', 'agents'],
+    /* card safety (spec 3.5) and sound sync (D7): titles; "Show" opens the clearance drawer for the first group */
+    decode_failed: ['Decode check failed', 'offload'], decode_warn: ['Decode check warning', 'offload'], clearance_withdrawn: ['Clearance withdrawn', 'offload'], clearance_invalid: ['Clearance no longer valid', 'offload'],
+    gaps_open: ['Missing clips', 'reports'], gaps_at_close: ['Gaps at day close', 'reports'],
+    sync_unmatched_picture: ['Picture without sound', 'library'], sync_unmatched_sound: ['Sound without picture', 'library'], sync_waiting: ['Waiting for the sound card', 'library'], sync_drift: ['Sound drifts', 'library'],
+    sync_tc_jam: ['Timecode jam lost', 'library'], sync_not_placed: ['Camera not placed', 'library'], sync_group: ['Sound sync', 'library']
   };
+  /* info alerts of these kinds never count in the bell badge (they are lists, not events); the sound-sync kinds fold into ONE row per card */
+  const NO_BADGE = new Set(['decode_warn', 'gaps_open', 'sync_unmatched_picture', 'sync_unmatched_sound', 'sync_waiting', 'sync_drift', 'sync_tc_jam', 'sync_not_placed', 'sync_group']);
+  const SAFETY_KINDS = new Set(['decode_failed', 'decode_warn', 'clearance_withdrawn', 'clearance_invalid', 'gaps_open', 'gaps_at_close']);
+  function foldSync(list) {
+    const by = new Map(), out = [];
+    list.forEach((a) => { if (!/^sync_/.test(a.kind)) return out.push(a); const k = a.card_key || '-'; if (!by.has(k)) { const g = { ...a, kind: 'sync_group', members: [], text: '' }; by.set(k, g); out.push(g); } by.get(k).members.push(a); });
+    by.forEach((g) => { g.id = Math.max(...g.members.map((m) => m.id)); g.text = g.members.length === 1 ? g.members[0].text : `Sound sync: ${g.members.length} items. ${g.members.map((m) => m.text).slice(0, 3).join(' ')}`; g.level = 'info'; g.created = g.members[0].created; });
+    return out;
+  }
   const kindTitle = (k) => (KIND[k] && KIND[k][0]) || String(k || 'Alert').replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
   /* needs action = a failure, or something unplugged mid-copy; warnings = level warn; the rest is info */
   const URGENT_KINDS = ['card_removed', 'drive_missing', 'no_drive'];
@@ -43,7 +57,7 @@
   /* ---------- the bell ---------- */
   function paintBell() {
     const b = document.getElementById('alerts-btn'), n = document.getElementById('al-badge'); if (!b || !n) return;
-    const unread = items.filter((a) => !readIds.has(a.id)), u = unread.length, hot = unread.some(urgent);
+    const unread = items.filter((a) => !readIds.has(a.id) && !(NO_BADGE.has(a.kind) && !urgent(a))), u = unread.length, hot = unread.some(urgent);
     n.textContent = u ? cap(u) : ''; n.hidden = !u; n.classList.toggle('hot', hot);
     b.setAttribute('aria-label', u ? `Alerts, ${u} unread${hot ? ', some need action' : ''}` : items.length ? `Alerts, none unread, ${items.length} open` : 'Alerts, none');
     b.title = 'Alerts (A)';
@@ -53,6 +67,7 @@
   /* ---------- where "Show" goes ---------- */
   const cardKeyOf = (c) => [c.camera, c.card_label, c.roll && 'roll ' + c.roll].filter(Boolean).join(' · ') || c.source_name || 'card';
   function locate(a) {
+    if (a.job_id != null && SAFETY_KINDS.has(a.kind) && window.DITSafety) return { clearance: a.job_id, label: 'clearance' };
     const cards = (typeof S !== 'undefined' && S.st && S.st.cards) || [];
     let c = a.job_id != null ? cards.find((x) => x.job_id == a.job_id) : null;
     if (!c && a.card_key) c = cards.find((x) => x.name === a.card_key || x.type === 'card' && cardKeyOf(x) === a.card_key);
@@ -62,6 +77,7 @@
   async function go(a) {
     const t = locate(a); if (!t) return;
     markRead([a.id]); close(true);
+    if (t.clearance) { DITSafety.open(t.clearance); return; }
     if (t.view) { await show(t.view); return; }
     if (S.view !== 'offload') await show('offload');
     let el = null;
@@ -79,6 +95,7 @@
   function markRead(ids) { ids.forEach((i) => readIds.add(i)); saveRead(); refresh(); }
   function markAllRead() { markRead(items.map((a) => a.id)); }
   async function dismissMany(list) {
+    list = list.flatMap((a) => a.members || [a]);                                   /* a folded sound-sync row dismisses every alert it holds */
     const res = await Promise.allSettled(list.map((a) => api(`/alert/${a.id}/dismiss`, {})));
     const ok = list.filter((_, i) => res[i].status === 'fulfilled');
     ok.forEach((a) => { readIds.add(a.id); gone = gone.filter((g) => g.a.id !== a.id); gone.unshift({ a, at: Date.now() }); });
@@ -220,7 +237,7 @@
   function onState() {
     const st = typeof S !== 'undefined' ? S.st : null; if (!st || !Array.isArray(st.alerts)) return;
     const hide = goneIds(); gone = gone.filter((g) => Date.now() - g.at < UNDO_MS);
-    items = st.alerts.filter((a) => !hide.has(a.id)).sort((p, q) => q.id - p.id);
+    items = foldSync(st.alerts.filter((a) => !hide.has(a.id))).sort((p, q) => q.id - p.id);
     const fresh = items.filter((a) => seen && !seen.has(a.id));
     if (!seen) seen = new Set();                                                   /* the first state after load only seeds: nothing that was already there is "new" */
     items.forEach((a) => seen.add(a.id));

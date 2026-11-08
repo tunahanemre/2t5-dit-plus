@@ -56,6 +56,7 @@
       out.push(`<span class="chip val${fs ? ' fs' : ''}"${fs ? ` title="From the slate (${Math.round((e.conf || 0) * 100)}% sure). Click Edit to correct it."` : ''}>${l} ${esc(v)}${fs ? ' <small>from slate</small>' : ''}</span>`);
     });
     const lab = val(c, 'label'); if (lab) out.push(`<span class="chip val"><i class="dot c-${esc(lab)}"></i>${esc(lab)}</span>`);
+    if (c.decode && c.decode.state && c.decode.state !== 'ok') out.push(`<span class="chip val ${c.decode.state === 'failed' ? 'bad' : 'warn'}" title="${esc(c.decode.message || c.decode.why || '')}">Decode: ${esc(String(c.decode.state).replace('_', ' '))}</span>`);   /* shown when the library payload carries the clip's decode result (card safety B.2); the per-card list is in the clearance drawer */
     const cap = val(c, 'caption'); if (cap) out.push(`<span class="chip val" title="${esc(cap)}">${esc(cap.length > 40 ? cap.slice(0, 40) + '...' : cap)}</span>`);
     if (val(c, 'comment')) out.push('<span class="chip val">Comment</span>');
     if (window.DITSync) out.push(DITSync.qc(c));                          // sound QC chips and flags (sync.js)

@@ -66,8 +66,8 @@ function evidence(c) {
   return `<details class="sec2" data-det="${esc(c.key)}"${S.det.has(c.key) ? ' open' : ''}><summary>Details</summary><dl class="kv">${rows.filter((r) => r[1]).map((r) => `<dt>${esc(r[0])}</dt><dd>${esc(r[1])}</dd>`).join('')}<dt>Card</dt><dd>${esc(c.name)} ${c.serial ? '· ' + esc(c.serial) : ''} ${c.capacity ? '· ' + fb(c.capacity) : ''}</dd><dt>Mounted</dt><dd>${c.read_only ? 'read-only' : 'read-write (could not be made read-only; it is only ever opened read-only)'}</dd></dl></details>`;
 }
 /* Eject with a short inline confirm (no native dialog): first click asks, second click ejects. The server refuses anything that is not safe. */
-function ejectBtn(key, mount, name, label) {
-  if (S.ejectAsk === key) return `<span class="ejask" role="group" aria-label="Confirm eject"><b>Eject ${esc(name)}?</b> <button class="btn pri" data-a="ejectgo" data-mount="${esc(mount)}" data-name="${esc(name)}">Eject</button><button class="btn" data-a="ejectno">Keep it in</button></span>`;
+function ejectBtn(key, mount, name, label, ask) {
+  if (S.ejectAsk === key) return `<span class="ejask" role="group" aria-label="Confirm eject"><b>${ask ? esc(ask) : 'Eject ' + esc(name) + '?'}</b><button class="btn pri" data-a="ejectgo" data-mount="${esc(mount)}" data-name="${esc(name)}">Eject</button><button class="btn" data-a="ejectno">Keep it in</button></span>`;
   return `<button class="btn" data-a="ejectask" data-key="${esc(key)}" title="Unmounts it so you can pull it out. Nothing is erased.">${label}</button>`;
 }
 function cardCard(c) {
@@ -75,14 +75,18 @@ function cardCard(c) {
   const who = [c.operator, c.camera_model && c.camera_model.trim(), c.camera_code].filter(Boolean).join(' · ');
   const st = c.safe ? 'ok' : (c.unsafe || c.state === 'failed' || c.state === 'blocked') ? 'bad' : 'warn';
   let notes = '';
-  if (c.state === 'one_copy') notes += `<div class="note bad"><b>One copy only. Not safe to eject or reformat yet.</b> ${esc(c.reason || '')} It completes by itself when the missing drive is plugged in.</div>`;
-  if (c.state === 'mhl_error') notes += '<div class="note bad"><b>Not safe to clear this card yet.</b> Both copies are verified. Only the MHL file needs redoing.</div>';
+  if (c.state === 'one_copy') notes += `<div class="note bad"><b>One copy only. Not safe to eject or format yet.</b> ${esc(c.reason || '')} It completes by itself when the missing drive is plugged in.</div>`;
+  if (c.state === 'mhl_error') notes += '<div class="note bad"><b>Do not format this card yet.</b> Both copies are verified. Only the MHL file needs redoing.</div>';
   else if (c.state === 'attention') notes += `<div class="note bad">${esc(c.reason || '')}</div>`;
   if (c.state === 'waiting') notes += `<div class="note">${esc(c.reason || 'Waiting for a backup drive')}. It starts by itself when one is plugged in.</div>`;
   if (c.state === 'paused' || c.state === 'blocked') notes += `<div class="note">${esc(c.reason || '')}</div>`;
   if (c.detected && c.detected.line) notes += detectedHtml(c.detected, c.family);
   if (c.identity === 'unresolved') notes += `<div class="note"><b>Copied, identity needs you.</b> ${esc(c.identity_reason || '')} Filed under _UNRESOLVED on both drives until you choose.</div>`;
-  (c.alerts || []).filter((a) => !['one_copy', 'unresolved_identity', 'safe'].includes(a.kind)).forEach((a) => { notes += `<div class="note ${a.level === 'bad' ? 'bad' : ''}">${esc(a.text)}</div>`; });
+  /* the card-safety and sound-sync alert kinds live in the alerts drawer and in the tile's fixed row and chips: never as a note block (the tile must not grow or shrink when one is raised) */
+  const TILE_QUIET = ['one_copy', 'unresolved_identity', 'safe', 'decode_failed', 'decode_warn', 'clearance_withdrawn', 'clearance_invalid', 'gaps_open', 'gaps_at_close', 'sync_unmatched_picture', 'sync_unmatched_sound', 'sync_waiting', 'sync_drift', 'sync_tc_jam', 'sync_not_placed'];
+  (c.alerts || []).filter((a) => !TILE_QUIET.includes(a.kind)).forEach((a) => { notes += `<div class="note ${a.level === 'bad' ? 'bad' : ''}">${esc(a.text)}</div>`; });
+  if (window.DITSafety) notes += DITSafety.replug(c);
+  const decodePending = !!(c.decode && c.decode.pending > 0);
   const btn = [];
   if (!S.ro) {
     if (c.state === 'running') btn.push(`<button class="btn" data-a="pause" data-id="${c.job_id}">Pause</button>`);
@@ -91,11 +95,11 @@ function cardCard(c) {
   }
   if (c.job_id && !S.ro) btn.push(`<button class="btn" data-a="mkproxy" data-id="${c.job_id}" title="Make proxies or dailies of this card">Proxies</button>`);
   if (c.job_id) btn.push(`<button class="btn" data-a="jobreport" data-id="${c.job_id}">Report</button><button class="btn" data-a="joblog" data-id="${c.job_id}">Log</button>`);
-  if (c.safe && c.mount && !S.ro) btn.push(ejectBtn(c.key, c.mount, c.name, 'Eject card'));      /* the last step of the shoot day: only on a verified card (review ux-shoot-day-04) */
+  if (c.safe && c.mount && !S.ro) btn.push(ejectBtn(c.key, c.mount, c.name, 'Eject card', decodePending && window.SAFE_T ? SAFE_T.decodeEjectAsk : ''));      /* the last step of the shoot day: only on a verified card (review ux-shoot-day-04) */
   const cl = camLetter(c.camera);
   return `<article class="dc ${cls(c)}" data-key="${esc(c.key)}"><h3><button class="grip" data-grip aria-label="Drag to reorder; Up and Down keys also move it"><i></i><i></i><i></i></button>${cl ? `<i class="sw lg cam-${cl}" title="Camera ${cl}"></i>` : ''}${title}<span class="chip">card</span></h3>
   <div class="where">${esc(who)}${who ? ' · ' : ''}${esc(c.name)}${c.family ? ' · ' + esc(c.family) : ''}</div>
-  <div class="state ${c.safe ? 'safe' : st}">${c.safe ? CHECK + 'Verified: safe to eject' : esc(c.label || '')}</div>${progHtml(c)}${c.copies && c.copies.length ? copiesHtml(c) : ''}${notes}${evidence(c)}
+  <div class="state ${c.safe ? 'safe' : st}">${c.safe ? CHECK + 'Verified: safe to eject' : esc(c.label || '')}</div>${progHtml(c)}${c.copies && c.copies.length ? copiesHtml(c) : ''}${window.DITSafety ? DITSafety.tile(c) : ''}${notes}${evidence(c)}
   <div class="foot"><span class="grow">${c.files != null ? c.files + ' files · ' + fb(c.bytes) : ''}</span>${btn.join('')}</div>${S.form && S.form.key === c.key ? resolveForm(c) : ''}</article>`;
 }
 function driveCard(c) {
@@ -137,7 +141,7 @@ function resolveForm(c) {
   <div class="where">Filing renames the folders on both drives. Checksums stay; nothing is copied again.</div></div>`;
 }
 const render1 = (c) => c.type === 'card' ? cardCard(c) : c.type === 'drive' ? driveCard(c) : otherCard(c);
-const sigOf = (c) => { const o = JSON.parse(JSON.stringify(c)); if (o.progress) { delete o.progress.frac; delete o.progress.speed; delete o.progress.eta; delete o.progress.files_done; delete o.progress.current; delete o.progress.bytes_copied; } return JSON.stringify(o) + (S.form ? S.form.key : '') + S.ro + (S.ejectAsk === c.key ? 'E' : '') + (c.type === 'drive' ? slotHolders() : '') + (S.form && S.form.key === c.key ? ((S.proj && S.proj.cameras) || []).length : ''); };
+const sigOf = (c) => { const o = JSON.parse(JSON.stringify(c)); delete o.clearance; delete o.decode_chip; delete o.gap_chip; o.hasSafety = !!c.clearance; if (o.decode) o.decode = { pending: o.decode.pending > 0 }; if (o.progress) { delete o.progress.frac; delete o.progress.speed; delete o.progress.eta; delete o.progress.files_done; delete o.progress.current; delete o.progress.bytes_copied; } return JSON.stringify(o) + (S.form ? S.form.key : '') + S.ro + (S.ejectAsk === c.key ? 'E' : '') + (c.type === 'drive' ? slotHolders() : '') + (S.form && S.form.key === c.key ? ((S.proj && S.proj.cameras) || []).length : ''); };
 const slotHolders = () => ((S.st && S.st.cards) || []).filter((x) => x.type === 'drive' && x.role).map((x) => x.role + x.drive_id).join(',') + ((S.st && S.st.project) ? 'p' + S.st.project.id : '');
 function orderCards(cards) {
   const known = new Set(S.order);
@@ -163,15 +167,23 @@ function patchCards(cards) {
     let n = $(`.dc[data-key="${CSS.escape(c.key)}"]`, grid); const sg = sigOf(c);
     if (!n || S.sig.get(c.key) !== sg) {
       const t = document.createElement('div'); t.innerHTML = render1(c).trim(); const nn = t.firstChild;
-      if (n) { if (!S.dragging) grid.replaceChild(nn, n); else return; } else grid.appendChild(nn);
+      if (n) {
+        if (S.dragging) return;
+        const fa = n.contains(document.activeElement) && document.activeElement.dataset ? document.activeElement : null;      /* keep keyboard focus on the same control after the tile is rebuilt */
+        const fk = fa ? (fa.dataset.a ? `[data-a="${fa.dataset.a}"]${fa.dataset.sec ? `[data-sec="${fa.dataset.sec}"]` : ''}` : fa.matches('summary') ? 'summary' : '') : '';
+        grid.replaceChild(nn, n);
+        if (fk) { const f2 = nn.querySelector(fk); if (f2) f2.focus({ preventScroll: true }); }
+      } else grid.appendChild(nn);
       n = nn; S.sig.set(c.key, sg);
     } else if (c.progress) {                                  // progress only: no re-render, no flicker
       const b = $('[data-prog]', n), tx = $('[data-ptxt]', n), p = c.progress;
       if (b) { b.style.width = Math.round(p.frac * 100) + '%'; if (b.parentNode) b.parentNode.setAttribute('aria-valuenow', Math.round(p.frac * 100)); }
       if (tx) tx.textContent = `${p.phase} · ${Math.round(p.frac * 100)}% · ${fb(p.speed)}/s${p.eta != null ? ' · about ' + eta(p.eta) : ''} · file ${p.files_done}/${p.files_total}`;
     }
+    if (window.DITSafety && c.type === 'card') DITSafety.patchTile(n, c);                      /* the clearance row and the two chips change in place */
     const at = grid.children[i]; if (at !== n && !S.dragging) grid.insertBefore(n, at || null);
   });
+  if (window.DITSafety) DITSafety.dayChip();
   if (!list.length && !$('#empty')) grid.insertAdjacentHTML('beforebegin', '<div class="panel" id="empty">Plug in a camera card or a backup drive. That is all it takes.</div>');
   if (list.length && $('#empty')) $('#empty').remove();
 }
@@ -180,7 +192,7 @@ function patchCards(cards) {
 /* ---------- views ---------- */
 async function viewOffload() {
   const m = $('#main'); if (!S.st) await poll(); const st = S.st;
-  m.innerHTML = `<div class="pgh"><h1 style="margin:0;font-size:var(--t4)">Offload</h1><span class="pulse" id="pulse" role="status"><i></i><span id="pulse-t">Live</span></span></div><div id="livemain"></div><div id="banner"></div>
+  m.innerHTML = `<div class="pgh"><h1 style="margin:0;font-size:var(--t4)">Offload</h1><span class="chip sf-day" id="sf-day" title="Cards of this shooting day that are verified and signed off as cleared to format"></span><span class="pulse" id="pulse" role="status"><i></i><span id="pulse-t">Live</span></span></div><div id="livemain"></div><div id="banner"></div>
     <h2 class="sec" id="cards-h">Cards and drives</h2><div class="grid" id="grid"></div><h2 class="sec">Earlier offloads</h2><div id="recent"></div>`;
   S.sig.clear(); patchCards(st.cards); recent(st); banner(st);
   if (window.__live) window.__live.mount();
@@ -191,7 +203,7 @@ function recent(st) {
   const skip = window.__live ? window.__live.shownIds() : [];
   const rows = st.recent_jobs.filter((c) => !skip.includes(c.job_id));
   const sg = JSON.stringify(rows) + sf + S.ro; if (r.dataset.sig === sg) return; r.dataset.sig = sg;
-  r.innerHTML = sf + (rows.length ? `<table><tr><th>Camera</th><th>Card</th><th>Roll</th><th>Files</th><th>Size</th><th>State</th><th></th></tr>${rows.map((c) => `<tr><td>${esc(c.camera || 'UNRESOLVED')}</td><td>${esc(c.card_label || c.source_name)}</td><td>${esc(c.roll || '')}</td><td>${c.files}</td><td>${fb(c.bytes)}</td><td>${esc(c.label)}${c.identity === 'unresolved' ? ' · identity needs you' : ''}</td><td>${c.can_resolve && !S.ro ? `<button class="btn" data-a="resolve" data-id="${c.job_id}">Choose camera</button>` : ''}<button class="btn" data-a="jobreport" data-id="${c.job_id}">Report</button></td></tr>`).join('')}</table>` : '<div class="muted">No other offloads yet.</div>');
+  r.innerHTML = sf + (rows.length ? `<table><tr><th>Camera</th><th>Card</th><th>Roll</th><th>Files</th><th>Size</th><th>State</th><th>Clearance</th><th></th></tr>${rows.map((c) => `<tr><td>${esc(c.camera || 'UNRESOLVED')}</td><td>${esc(c.card_label || c.source_name)}</td><td>${esc(c.roll || '')}</td><td>${c.files}</td><td>${fb(c.bytes)}</td><td>${esc(c.label)}${c.identity === 'unresolved' ? ' · identity needs you' : ''}</td><td>${esc(c.clearance ? c.clearance.text : '')}</td><td>${c.can_resolve && !S.ro ? `<button class="btn" data-a="resolve" data-id="${c.job_id}">Choose camera</button>` : ''}${c.clearance && c.clearance.state !== 'not_ready' ? `<button class="btn" data-a="clearance" data-id="${c.job_id}">Clearance</button>` : ''}<button class="btn" data-a="jobreport" data-id="${c.job_id}">Report</button></td></tr>`).join('')}</table>` : '<div class="muted">No other offloads yet.</div>');
 }
 function banner(st) {
   const b = $('#banner'); if (!b) return;
@@ -282,7 +294,7 @@ const TABOF = { offload: 'offload', live: 'offload', reports: 'reports', library
 const MORE = [['setup', 'Setup', 'Project, shooting days, drives, cameras, folder rules'], ['disks', 'Disks', 'Index and search every drive and card'], ['alerts', 'Alerts', 'What needs attention'], ['group', 'Group', 'Link your Macs together'], ['agents', 'Agents', 'What agents did through the door'], ['system', 'System', 'Health, switches, audit log']];
 function pageHead(v) {
   const h = $('#phead');
-  if (v === 'reports' || v === 'library') h.innerHTML = `<div class="pgh" style="margin:0"><div class="subnav" role="group" aria-label="Reports or clips"><button data-go="reports" ${v === 'reports' ? 'aria-current="page"' : ''}>Reports</button><button data-go="library" ${v === 'library' ? 'aria-current="page"' : ''}>Clips</button></div></div>`;
+  if (v === 'reports' || v === 'library' || v === 'lanes') h.innerHTML = `<div class="pgh" style="margin:0"><div class="subnav" role="group" aria-label="Reports, clips or sync lanes"><button data-go="reports" ${v === 'reports' ? 'aria-current="page"' : ''}>Reports</button><button data-go="library" ${v === 'library' ? 'aria-current="page"' : ''}>Clips</button><button data-go="lanes" ${v === 'lanes' ? 'aria-current="page"' : ''}>Sync lanes</button></div></div>`;
   else if (TABOF[v] === 'more' && v !== 'more') h.innerHTML = '<button class="back" data-go="more">&lsaquo; More</button>';
   else h.innerHTML = '';
 }
@@ -454,7 +466,9 @@ document.addEventListener('click', async (e) => {
     case 'buildproj': return act('/report/build', { level: 'project', id: +id }, 'Report built');
     case 'buildday': return act('/report/build', { level: 'day', id: +id }, 'Report built');
     case 'closeday': {
-      const go = async (force) => { try { await api('/day/close', force ? { id: +id, force: true } : { id: +id }); toast('Day closed'); await poll(); return true; } catch (e) { if (!e.canForce) toast(e.message, 5000); return e; } };
+      if (window.DITSafety && !(await DITSafety.beforeClose(+id))) return;                    /* the in-page list of what is still open; nothing blocks unless the setting says so */
+      const dn = S.st && S.st.day && S.st.day.id == id ? 'Day D' + String(S.st.day.n).padStart(2, '0') + ' closed.' : 'Day closed.';
+      const go = async (force) => { try { await api('/day/close', force ? { id: +id, force: true } : { id: +id }); toast(dn); await poll(); return true; } catch (e) { if (!e.canForce) toast(e.message, 5000); return e; } };
       const r = await go(false);
       if (r === true) return show('reports');
       if (r && r.canForce) {                       /* a refusal, shown in the page (in-page dialog, nothing behind it moves) with the way to overrule it */

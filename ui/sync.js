@@ -162,8 +162,14 @@
   /* ---------- Export to NLE: five big tiles, a four-number summary, one button that names the target ---------- */
   const NLES = [['fcpx', 'FCP', 'fcp', 'Final Cut Pro', '.fcpxml'], ['premiere', 'Pr', 'pr', 'Premiere Pro', '.xml'], ['resolve', 'Dv', 'rsv', 'DaVinci Resolve', '.xml'], ['avid', 'Av', 'avid', 'Avid', '.ale + .aaf'], ['edl', 'EDL', 'edl', 'EDL', 'CMX 3600']];
   async function nleDialog() {
-    const [tg, pr, lib] = await Promise.all([api('/export/nle/targets'), api('/projects'), api('/library?q=&limit=20000').catch(() => ({ clips: [] }))]);
+    const cur0 = S.st && S.st.project;
+    const [tg, pr, lib] = await Promise.all([api('/export/nle/targets' + (cur0 ? '?project_id=' + cur0.id : '')), api('/projects'), api('/library?q=&limit=20000').catch(() => ({ clips: [] }))]);
     const cur = S.st && S.st.project, det = cur ? await api('/project/' + cur.id).catch(() => null) : null, days = det ? det.days : [];
+    /* sound and multicam options (sync-sound spec 4.6): every option is always drawn, a greyed one says why in its own reserved line */
+    const OPTS = tg.options || [], OL = { multicam: ['Multicam', { auto: 'Automatic', off: 'Off', tracks: 'One track per camera', fcpx: 'Final Cut multicam clips' }], names: ['Channel names', { true: 'Use my channel names', false: 'Recorder names only' }], drift: ['Drift', { segments: 'Fix drift with cuts', off: 'Leave it as it is' }], not_placed: ['Clips that could not be placed', { end: 'Put them at the end', omit: 'Leave them out' }], track_attr: ['Track name attribute', { false: 'Off', true: 'On' }], channels_on: ['Sound channels switched on', { default: 'Mix only (all isolated if there is no mix)', all: 'All channels' }] };
+    const optVal = {}; OPTS.forEach((o) => { optVal[o.id] = String(o.values[0]); });
+    const optsHtml = () => (OPTS.length ? `<fieldset><legend>Sound and multicam</legend><div class="sn-opts">${OPTS.filter((o) => OL[o.id]).map((o) => `<label class="f">${OL[o.id][0]}<select data-opt="${o.id}" ${o.enabled && !S.ro ? '' : 'disabled'}>${o.values.map((v) => `<option value="${v}" ${String(v) === optVal[o.id] ? 'selected' : ''}>${OL[o.id][1][v] || v}</option>`).join('')}</select><span class="small muted">${o.enabled ? (o.reason || '') : (o.reason || '')}</span></label>`).join('')}</div></fieldset>` : '');
+    const optBody = () => { const b = {}; OPTS.forEach((o) => { if (o.enabled) b[o.id] = o.values.find((v) => String(v) === optVal[o.id]); }); return b; };
     const mine = lib.clips.filter((c) => !cur || c.project_id === cur.id), vids = mine.filter((c) => c.kind === 'video'), snds = mine.filter((c) => c.kind === 'sound');
     const pairs = vids.reduce((n, c) => n + (((c.link || {}).links || []).length), 0), without = vids.filter((c) => !(((c.link || {}).links || []).length)).length;
     const X = { paired: false, target: 'fcpx', scope: days.length ? 'day' : 'project' };
@@ -178,9 +184,10 @@
         <div class="nle-what" aria-label="What is in this project"><div><b>${vids.length}</b><span>video</span></div><div><b>${snds.length}</b><span>sound</span></div><div><b>${pairs}</b><span>pairs</span></div><div class="${without ? 'warn' : ''}"><b>${without}</b><span>without sound</span></div></div>
         <label class="muted small"><input type="checkbox" id="n-paired" ${X.paired ? 'checked' : ''}> Only clips with sound linked</label>
         ${without && !X.paired ? `<div class="small warn">${without} clip${without === 1 ? ' has' : 's have'} no recorder sound and will go out with the camera's own audio.</div>` : ''}
+        ${optsHtml()}
         <div class="dlg-foot"><span class="why" id="n-why"></span><button class="btn" data-dlg-x2>Close</button><button class="btn pri" id="n-go" ${S.ro ? 'disabled' : ''}>Export for ${nm()}</button></div>`;
     }
-    root.addEventListener('change', (e) => { if (e.target.id === 'n-paired') { X.paired = e.target.checked; paint(); return; } if (e.target.name === 'n-t') { X.target = e.target.value; $('#n-go', root).textContent = 'Export for ' + nm(); } if (e.target.name === 'n-s') { X.scope = e.target.value; paint(); const r = root.querySelector('input[name="n-s"]:checked'); if (r) r.focus(); } });
+    root.addEventListener('change', (e) => { if (e.target.dataset && e.target.dataset.opt) { optVal[e.target.dataset.opt] = e.target.value; return; } if (e.target.id === 'n-paired') { X.paired = e.target.checked; paint(); return; } if (e.target.name === 'n-t') { X.target = e.target.value; $('#n-go', root).textContent = 'Export for ' + nm(); } if (e.target.name === 'n-s') { X.scope = e.target.value; paint(); const r = root.querySelector('input[name="n-s"]:checked'); if (r) r.focus(); } });
     root.addEventListener('click', async (e) => {
       const b = e.target.closest('button'); if (!b) return;
       if (b.dataset.dlgX2 !== undefined) dlg.close();
@@ -188,8 +195,9 @@
         const msg = $('#nmsg', root); b.disabled = true; KIT.say(msg, 'Exporting...', '');
         const scope = X.scope === 'day' ? { kind: 'day', id: +$('#n-day', root).value } : { kind: 'project', id: +$('#n-proj', root).value };
         try {
-          const r = await api('/export/nle', { target: X.target, scope: X.paired ? { ...scope, only_paired: true } : scope });
-          KIT.say(msg, `${r.clips} clip${r.clips === 1 ? '' : 's'} exported: ${r.files.map((f) => f.split('/').pop()).join(', ')}. ${(r.warnings || []).join(' ')}`, 'ok');
+          const r = await api('/export/nle', { target: X.target, scope: X.paired ? { ...scope, only_paired: true } : scope, ...optBody() });
+          const chk = r.checks && r.checks.items ? (r.checks.ok ? ' Sound offsets re-checked: all match.' : ` ${r.checks.items.length} sound offset${r.checks.items.length === 1 ? '' : 's'} differ from the recheck.`) : '';
+          KIT.say(msg, `${r.clips} clip${r.clips === 1 ? '' : 's'} exported: ${r.files.map((f) => f.split('/').pop()).join(', ')}.${(Array.isArray(r.groups) ? r.groups.length : r.groups) ? ' ' + (Array.isArray(r.groups) ? r.groups.length : r.groups) + ' multicam group' + ((Array.isArray(r.groups) ? r.groups.length : r.groups) === 1 ? '' : 's') + '.' : ''}${chk} ${(r.warnings || []).join(' ')}`, 'ok');
           if (window.DITExport && window.DITExport.note) window.DITExport.note(r);
         } catch (er) { KIT.say(msg, er.message, 'bad'); }
         b.disabled = false;
