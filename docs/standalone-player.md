@@ -72,10 +72,11 @@ Presets:
 Role Viewer, rank Default only for the RAW types, Alternate for others:
 | Kind | Extensions | UTI (declared as IMPORTED in the Player Info.plist) | Rank |
 |---|---|---|---|
-| Blackmagic RAW | .braw |  | Default |
-| RED | .r3d (also  segment sets: the take opens) |  | Default |
-| ARRIRAW | .ari |  | Default |
-| ARRIRAW | .arx |  | Default |
-| ARRIRAW in MXF, ProRes RAW in MOV | .mxf, .mov | system types ,  (no own type exists) | Alternate (Open With) |
-| Other video | .mp4 |  | Alternate (Open With) |
-Measured on this Mac (UTType, 2026-11-08):  have NO system type and not even Blackmagic RAW Player declares one (macOS makes  types), so the imported declarations are what gives them a stable type;  = ,  = ,  = . A "Default" rank only means the Player is offered first among apps that have no stronger claim; it becomes THE default only through the setting above.
+| Blackmagic RAW | .braw | `com.blackmagic-design.braw` | Default |
+| RED | .r3d (a `_001.R3D` segment set opens as one take) | `com.red.r3d` | Default |
+| ARRIRAW | .ari | `com.arri.ari` | Default |
+| ARRIRAW | .arx | `com.arri.arx` | Default |
+| ARRIRAW in MXF, ProRes RAW in MOV | .mxf, .mov | system types `org.smpte.mxf`, `com.apple.quicktime-movie` (no own type exists) | Alternate (Open With) |
+| Other video | .mp4 | `public.mpeg-4` | Alternate (Open With) |
+
+Measured on this Mac (UTType, 2026-11-08): `.braw .r3d .ari .arx` have NO system type, and not even Blackmagic RAW Player declares one (macOS makes `dyn.*` types), so the imported declarations give them a stable type. `.mxf` is `org.smpte.mxf`, `.mov` is `com.apple.quicktime-movie`, `.mp4` is `public.mpeg-4`. A "Default" rank only means the Player is offered first among apps with no stronger claim; it becomes THE default only through the setting above.
