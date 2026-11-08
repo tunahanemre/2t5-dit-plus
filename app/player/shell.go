@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	pathpkg "path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -75,6 +76,45 @@ func (s *Svc) takeGrants(paths []string) bool {
 		delete(s.grants, p)
 	}
 	return true
+}
+
+// canonicalStandalonePath: the service strips slashes in its own dispatch, so the shell must only ever see the plain form of a /api/standalone address
+// (no trailing slash, no double slash, no dot segments, no encoded slash or dot). Anything else is refused, never "cleaned", so both sides read the same thing.
+func canonicalStandalonePath(r *http.Request) bool {
+	p := r.URL.Path
+	esc := strings.ToLower(r.URL.EscapedPath())
+	if !strings.HasPrefix(strings.Trim(pathpkg.Clean("/"+p), "/")+"/", "api/standalone/") && !strings.HasPrefix(strings.TrimLeft(p, "/")+"/", "api/standalone/") {
+		return true // not a standalone address at all
+	}
+	if strings.Contains(esc, "%2f") || strings.Contains(esc, "%2e") || strings.Contains(esc, "%5c") || strings.Contains(p, "\\") {
+		return false
+	}
+	return p == pathpkg.Clean(p) && strings.HasPrefix(p, "/api/standalone/")
+}
+
+// takeFolderGrants: every folder must have been chosen in a dialog (granted, used up) or be the one the service already has saved under that setting.
+func (s *Svc) takeFolderGrants(dirs, keys []string) bool {
+	saved := map[string]bool{}
+	if code, b, err := s.call("GET", "/api/standalone/settings", nil); err == nil && code == 200 {
+		var cur map[string]any
+		if json.Unmarshal(b, &cur) == nil {
+			for _, k := range keys {
+				if v, ok := cur[k].(string); ok && v != "" {
+					saved[v] = true
+				}
+			}
+		}
+	}
+	var need []string
+	for _, d := range dirs {
+		if !saved[d] {
+			need = append(need, d)
+		}
+	}
+	if len(need) == 0 {
+		return true
+	}
+	return s.takeGrants(need)
 }
 
 func NewShell(port, label string, noLaunchd bool, tokenFile string) *Svc {
@@ -381,6 +421,10 @@ func (s *Svc) Handler() http.Handler {
 		if r.URL.Path == "/" || r.URL.Path == "" {
 			r.URL.Path = "/standalone.html"
 		}
+		if !canonicalStandalonePath(r) {
+			http.Error(w, `{"error":"that address is not in its plain form"}`, http.StatusBadRequest)
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, "/api/standalone/") {
 			if r.URL.Path == "/api/standalone/peek" {
 				// The Player page never asks for a frame of an arbitrary path (it plays clips the service already holds), so the shell refuses it rather than let page script read any file.
@@ -408,6 +452,28 @@ func (s *Svc) Handler() http.Handler {
 						http.Error(w, `{"error":"the page cannot hand over a path the user did not just choose in the Open or sound dialog"}`, http.StatusForbidden)
 						return
 					}
+				}
+				r.Body = io.NopCloser(bytes.NewReader(b))
+				r.ContentLength = int64(len(b))
+			}
+			if r.Method == http.MethodPost && (r.URL.Path == "/api/standalone/settings" || r.URL.Path == "/api/standalone/export") {
+				// Folders (the LUT library, the export folder) come from the page ONLY when the user just chose them in a native dialog, or are the one already saved.
+				b, _ := io.ReadAll(io.LimitReader(r.Body, 256<<10))
+				var m map[string]any
+				_ = json.Unmarshal(b, &m)
+				var dirs []string
+				keys := []string{"lut_library_dir", "export_dir"}
+				if r.URL.Path == "/api/standalone/export" {
+					keys = []string{"out_dir"}
+				}
+				for _, k := range keys {
+					if v, ok := m[k].(string); ok && strings.TrimSpace(v) != "" {
+						dirs = append(dirs, v)
+					}
+				}
+				if len(dirs) > 0 && !s.takeFolderGrants(dirs, keys) {
+					http.Error(w, `{"error":"the page cannot hand over a folder the user did not just choose with the Choose button"}`, http.StatusForbidden)
+					return
 				}
 				r.Body = io.NopCloser(bytes.NewReader(b))
 				r.ContentLength = int64(len(b))

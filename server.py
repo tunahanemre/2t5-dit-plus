@@ -149,8 +149,11 @@ _PAGE_PATH = re.compile(r"^/api/(project|report)/\d+/(delete|restore)$")
 _DECODE = threading.BoundedSemaphore(2)                    # at most two footage decodes at once for the GET routes (frames, audio previews, slate images)
 
 
+_PAGE_EXACT = {"/api/settings", "/api/volume/eject"}      # eject = door verb drive.eject (privileged). The other privileged verbs: report/project delete+restore (_PAGE_PATH), group.* (OWNER_POST), drive_copy.lock/unlock (a setting, so /api/settings); card.clearance has no page route (door only)
+
+
 def _page_path(path):
-    return _owner_path(path) or path == "/api/settings" or bool(_PAGE_PATH.match(path))
+    return _owner_path(path) or path in _PAGE_EXACT or bool(_PAGE_PATH.match(path))
 
 
 def _tailnet_media_refused(h):
@@ -186,7 +189,10 @@ class Handler(BaseHTTPRequestHandler):
         name = "dit_page_%d" % self.server.server_address[1]
         for part in ck.split(";"):
             k, _, v = part.strip().partition("=")
-            if k == name and v and __import__("hmac").compare_digest(v, PAGE_TOKEN): return True
+            try:
+                if k == name and v and __import__("hmac").compare_digest(v.encode("utf-8", "replace"), PAGE_TOKEN.encode("utf-8")): return True
+            except Exception:
+                continue                                   # a malformed cookie is simply "no": never an exception
         return False
 
     def log_message(self, *a): pass

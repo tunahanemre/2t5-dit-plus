@@ -1510,7 +1510,9 @@ def dispatch(method, rest, q, body, h):
     if bad:
         return bad
     from . import filetypes
-    r = rest.strip("/")
+    r = rest
+    if not r or r != r.strip("/") or "//" in r or any(seg in (".", "..") for seg in r.split("/")) or "\\" in r:
+        return 404, {"error": "no such standalone address"}          # the Player shell matches exact strings; the service must read the same plain form, never a stripped variant
     try:
         if method == "GET":
             if r == "playlist": return playlist_doc()

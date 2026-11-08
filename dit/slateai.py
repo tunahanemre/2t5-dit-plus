@@ -98,8 +98,9 @@ def keys_set(refresh=False):
 
 
 def keychain_script(provider, key):
-    """The one line `security -i` reads from stdin (quoted; keys with a quote or backslash never come here)."""
-    return 'add-generic-password -U -s "%s" -a "%s" -l "2T5 DIT+ slate AI (%s)" -w "%s"\n' % (KEYCHAIN_SERVICE, provider, provider, key)
+    """The one line `security -i` reads from stdin. Inside double quotes its parser takes a backslash as an escape, so a quote or a backslash in the key is escaped."""
+    q = lambda s: str(s).replace("\\", "\\\\").replace('"', '\\"')
+    return 'add-generic-password -U -s "%s" -a "%s" -l "2T5 DIT+ slate AI (%s)" -w "%s"\n' % (q(KEYCHAIN_SERVICE), q(provider), q(provider), q(key))
 
 
 def _key_set(provider, key):
@@ -118,14 +119,11 @@ def _key_set(provider, key):
         return key_get(provider) is None
     if len(key) > 400 or not re.fullmatch(r"[\x21-\x7e]+", key):
         raise ValueError("that does not look like an API key")
-    # The key goes to `security -i` on its standard input, so it is never in a process list. Read back to be sure; only if that fails fall back to the argument form.
-    if '"' not in key and "\\" not in key:
-        subprocess.run(["/usr/bin/security", "-i"], input=keychain_script(provider, key), capture_output=True, text=True, timeout=10)
-        if key_get(provider) == key:
-            return True
-    r = subprocess.run(["/usr/bin/security", "add-generic-password", "-U", "-s", KEYCHAIN_SERVICE, "-a", provider, "-l", "2T5 DIT+ slate AI (%s)" % provider, "-w", key], capture_output=True, text=True, timeout=10)
-    if r.returncode != 0:
-        raise ValueError("the Keychain refused the key (exit %d)" % r.returncode)
+    # The key goes to `security -i` on its standard input, so it is never in a process list, whatever characters it has. There is NO argument-form fallback:
+    # read it back to be sure, and if the Keychain did not keep exactly this key, say so rather than put the key on a command line.
+    subprocess.run(["/usr/bin/security", "-i"], input=keychain_script(provider, key), capture_output=True, text=True, timeout=10)
+    if key_get(provider) != key:
+        raise ValueError("the Keychain did not keep that key: nothing was stored")
     return True
 
 
