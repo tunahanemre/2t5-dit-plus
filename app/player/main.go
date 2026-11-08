@@ -1,0 +1,175 @@
+// 2T5 DIT+ Player (Wails v2): one window, one playlist. See shell.go and docs/standalone-player.md.
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"time"
+
+	"github.com/wailsapp/wails/v2"
+	"github.com/wailsapp/wails/v2/pkg/menu"
+	"github.com/wailsapp/wails/v2/pkg/menu/keys"
+	"github.com/wailsapp/wails/v2/pkg/options"
+	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	"github.com/wailsapp/wails/v2/pkg/options/mac"
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+)
+
+var buildStamp = "dev"
+
+func env(k, d string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return d
+}
+
+func appSupport() string {
+	if v := os.Getenv("DIT_STANDALONE_DIR"); v != "" {
+		return v
+	}
+	return filepath.Join(os.Getenv("HOME"), "Library", "Application Support", "2T5 DIT+")
+}
+
+// Shell is the object the page may call (window.go.main.Shell). Only what a page cannot do itself: native dialogs, Finder, quit.
+// Paths the user picks in a dialog are GRANTED to the page for one use: the shell's proxy lets the page send exactly those to the service (open / sound) and nothing else.
+type Shell struct {
+	ctx context.Context
+	sh  *Svc
+}
+
+// PickFolder asks for a folder (export folder). "" = cancelled. (Not granted: it is a destination, never read as media.)
+func (n *Shell) PickFolder(defaultDir string) string {
+	if st, err := os.Stat(defaultDir); err != nil || !st.IsDir() {
+		defaultDir = ""
+	}
+	p, _ := runtime.OpenDirectoryDialog(n.ctx, runtime.OpenDialogOptions{Title: "Choose a folder", DefaultDirectory: defaultDir, CanCreateDirectories: true})
+	return p
+}
+
+// PickFiles: the Open dialog. Returns the chosen paths (the page then POSTs them to /api/standalone/open). [] = cancelled.
+func (n *Shell) PickFiles() []string {
+	ps, _ := runtime.OpenMultipleFilesDialog(n.ctx, runtime.OpenDialogOptions{Title: "Open video or RAW files"})
+	n.sh.Grant(ps...)
+	return append([]string{}, ps...)
+}
+
+// PickOpenFolder: choose a folder of clips; the path is returned and granted. "" = cancelled.
+func (n *Shell) PickOpenFolder() string {
+	p, _ := runtime.OpenDirectoryDialog(n.ctx, runtime.OpenDialogOptions{Title: "Open a folder of clips"})
+	if p != "" {
+		n.sh.Grant(p)
+	}
+	return p
+}
+
+// PickSounds: choose sound files; returns the paths (the page POSTs each to /api/standalone/{id}/sound).
+func (n *Shell) PickSounds() []string {
+	ps, _ := runtime.OpenMultipleFilesDialog(n.ctx, runtime.OpenDialogOptions{Title: "Choose sound files", Filters: []runtime.FileFilter{{DisplayName: "Audio", Pattern: "*.wav;*.bwf;*.aif;*.aiff;*.mp3;*.m4a;*.flac;*.caf"}}})
+	n.sh.Grant(ps...)
+	return append([]string{}, ps...)
+}
+
+// PickLutFolder: choose the folder of .cube files (set as `lut_library_dir` through /settings). "" = cancelled.
+func (n *Shell) PickLutFolder() string {
+	p, _ := runtime.OpenDirectoryDialog(n.ctx, runtime.OpenDialogOptions{Title: "Choose your LUT folder"})
+	return p
+}
+
+// Reveal shows a file in Finder.
+func (n *Shell) Reveal(path string) { _ = exec.Command("/usr/bin/open", "-R", path).Start() }
+
+// Quit quits the Player. The background service is left as it was.
+func (n *Shell) Quit() { runtime.Quit(n.ctx) }
+
+// menuOpen is File > Open: the shell itself queues the chosen files (no page involved).
+func (n *Shell) menuOpen(folder bool) {
+	if folder {
+		if p, _ := runtime.OpenDirectoryDialog(n.ctx, runtime.OpenDialogOptions{Title: "Open a folder of clips"}); p != "" {
+			n.sh.Queue(p)
+		}
+		return
+	}
+	if ps, _ := runtime.OpenMultipleFilesDialog(n.ctx, runtime.OpenDialogOptions{Title: "Open video or RAW files"}); len(ps) > 0 {
+		n.sh.Queue(ps...)
+	}
+}
+
+func main() {
+	port := env("DIT_APP_PORT", "2560")
+	sh := NewShell(port, env("DIT_APP_LABEL", "com.2t5.dit-server"), os.Getenv("DIT_APP_NO_LAUNCHD") == "1", filepath.Join(appSupport(), "standalone.token"))
+	if len(os.Args) > 1 && os.Args[1] == "--selftest" { // no window: attach logic only
+		err := sh.EnsureService(20 * time.Second)
+		fmt.Printf("{\"ok\":%v,\"port\":%q}\n", err == nil, port)
+		if err != nil {
+			fmt.Println(err)
+			os.Exit(1)
+		}
+		return
+	}
+	nat := &Shell{sh: sh}
+	var ctx context.Context
+	early := []string{}
+	// Finder events can arrive before the window exists: they are held and sent once it is up.
+	onOpen := func(p string) {
+		if ctx == nil {
+			early = append(early, p)
+			return
+		}
+		sh.Queue(p)
+	}
+	// command-line paths (dev, `open -a ... --args file`)
+	for _, a := range os.Args[1:] {
+		if len(a) > 0 && a[0] == '/' {
+			early = append(early, a)
+		}
+	}
+	fileMenu := menu.NewMenu()
+	fileMenu.AddText("Open…", keys.CmdOrCtrl("o"), func(_ *menu.CallbackData) { nat.menuOpen(false) })
+	fileMenu.AddText("Open Folder…", keys.Combo("o", keys.CmdOrCtrlKey, keys.ShiftKey), func(_ *menu.CallbackData) { nat.menuOpen(true) })
+	appMenu := menu.NewMenu()
+	appMenu.Append(menu.AppMenu())
+	appMenu.Append(menu.SubMenu("File", fileMenu))
+	appMenu.Append(menu.EditMenu())
+	appMenu.Append(menu.WindowMenu())
+	err := wails.Run(&options.App{
+		Title:     "2T5 DIT+ Player",
+		Width:     1280,
+		Height:    800,
+		MinWidth:  720,
+		MinHeight: 480,
+		Menu:      appMenu,
+		AssetServer: &assetserver.Options{
+			Handler: sh.Handler(),
+		},
+		DragAndDrop: &options.DragAndDrop{EnableFileDrop: true},
+		Bind:        []interface{}{nat},
+		OnStartup: func(c context.Context) {
+			ctx = c
+			nat.ctx = c
+			sh.notify = func(ev string) { runtime.EventsEmit(c, ev) }
+			runtime.OnFileDrop(c, func(x, y int, paths []string) { sh.Dropped(paths) })
+			go func() {
+				if len(early) > 0 {
+					sh.Queue(early...)
+					early = nil
+				} else {
+					_ = sh.EnsureService(20 * time.Second)
+				}
+			}()
+		},
+		Mac: &mac.Options{
+			TitleBar:   mac.TitleBarDefault(),
+			About:      &mac.AboutInfo{Title: "2T5 DIT+ Player", Message: "Plays video and RAW files from Finder. Reads only; part of 2T5 DIT+."},
+			Appearance: mac.DefaultAppearance,
+			OnFileOpen: onOpen,
+		},
+	})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "2T5 DIT+ Player:", err)
+		os.Exit(1)
+	}
+}

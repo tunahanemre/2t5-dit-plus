@@ -427,15 +427,19 @@ def build_cmd(facts, preset, out, hw, lutinfo, total_frames):
         W0, H0 = bi["width"], bi["height"]
         tw, _th = out_dims(W0, H0, preset["res"])
         scale, w, h = decoders.braw_scale(bi, tw)
-        dec = decoders.braw_pipe_cmd(path, 0, bi["frames"], scale)
+        rg = facts.get("range")                         # finder-open: (start frame, frames) of an in/out export; None = the whole clip
+        dec = decoders.braw_pipe_cmd(path, rg[0] if rg else 0, rg[1] if rg else bi["frames"], scale)
         pre_info["env"] = {"BRAW_LOOK": "film"} if film else {}
-        inputs = ["-f", "rawvideo", "-pix_fmt", "rgba", "-s", "%dx%d" % (w, h), "-framerate", rate_str(facts["fps"]), "-i", "-", "-i", path]
+        inputs = ["-f", "rawvideo", "-pix_fmt", "rgba", "-s", "%dx%d" % (w, h), "-framerate", rate_str(facts["fps"]), "-i", "-"] + \
+                 (["-ss", "%.6f" % (rg[0] / float(facts["ratio"]))] if rg else []) + ["-i", path]
         vmap = ["-map", "0:v:0"]
         cam_in = 1
     else:                                               # r3d / arri: the vendor tool wrote the whole clip as one ProRes file (facts["inter"]), Rec.709, with the camera audio when it carries any
         inputs = ["-i", facts["inter"]]
         vmap = ["-map", "0:v:0"]
         cam_in = 0 if facts.get("inter_audio") else None
+    if facts.get("range") and fam != "braw":            # finder-open: an in/out export seeks the (decoded) input to the in point
+        inputs = ["-ss", "%.6f" % (facts["range"][0] / float(facts["ratio"]))] + inputs
     W, H = out_dims(W0, H0, preset["res"])
     vf = []
     if lutinfo:
@@ -476,7 +480,7 @@ def build_cmd(facts, preset, out, hw, lutinfo, total_frames):
     a_fam = CODECS[preset["codec"]]["fam"]
     acodec = ["-c:a", "pcm_s24le"] if a_fam in ("prores", "dnxhr") else ["-c:a", "aac", "-b:a", "192k"]
     amap, aextra, ainfo = [], [], "none"
-    sl = sound_link(facts["job_id"], facts["rel"]) if a_mode in ("synced", "both") else None
+    sl = (facts.get("sound") or sound_link(facts["job_id"], facts["rel"])) if a_mode in ("synced", "both") else None   # finder-open: facts["sound"] = (wav, offset samples, rate, name) of a standalone clip
     if a_mode in ("camera", "both") or (a_mode == "synced" and not sl):
         if cam_in is not None and (n_cam or fam == "braw" and t.get("audio")):
             if a_fam == "player" and n_cam >= 2 and (mono_cam if mono_cam is not None else int(t.get("audio_channels") or 0) == n_cam):
