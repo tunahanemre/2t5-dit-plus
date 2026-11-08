@@ -1,0 +1,64 @@
+/* 2T5 DIT: Make proxies / dailies, the queue, the header indicators, power saver. Square and without left accents, like the rest of look A (tokens from app.css). */
+.px-batt{display:inline-flex;align-items:center;gap:4px;margin-left:4px}.px-batt .pb{display:inline-flex;align-items:center;gap:6px;font:700 11px var(--mono);color:var(--muted);padding:0 6px;height:28px;border:1px solid transparent}
+.px-batt.low .pb{color:var(--warn);border-color:var(--warn);background:color-mix(in srgb,var(--warn) 10%,transparent)}
+.bt{display:inline-block;width:20px;height:10px;border:1.5px solid currentColor;position:relative}.bt b{display:block;height:100%;background:currentColor}.bt.ch::after{content:"";position:absolute;right:-5px;top:2px;width:2px;height:4px;background:currentColor}
+.px-leaf[aria-pressed=true]{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 60%,var(--line));background:color-mix(in srgb,var(--ok) 10%,transparent)}
+.pb-rt{font-weight:500}
+@media (max-width:760px){.px-batt .pb-rt{display:none}}
+.px-job{display:inline-flex;align-items:center;gap:4px}.px-jb{cursor:pointer;gap:8px}.px-jb .bar.mini{width:46px;height:6px;margin:0}.px-jb .bar.mini i{background:var(--accent)}
+.px-sa{min-height:28px;padding:0 8px;font-size:11px}
+@media (max-width:520px){.px-job .px-sa{display:none}.px-jb .bar.mini{display:none}}
+.powersaver .pulse i,.powersaver .brand::after{animation:none}
+
+/* queue panel and job cards */
+.qpanel .row .grow{flex:1}
+.qj{border:1px solid var(--line2);background:var(--surface2);padding:12px 14px;margin:10px 0 0;display:flex;flex-direction:column;gap:6px;min-width:0;position:relative}
+.qj.running{border-color:var(--accent);box-shadow:0 0 24px -10px var(--glow-a)}.qj.failed{border-color:var(--bad)}.qj.done{border-color:color-mix(in srgb,var(--ok) 55%,var(--line2))}.qj.stopped,.qj.paused,.qj.waiting_battery,.qj.paused_offload{border-style:dashed}
+.qj.dlg{margin:0}
+.qh{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.qn{font:800 14px var(--mono);overflow-wrap:anywhere}.qh .btn{min-height:30px;padding:0 10px;font-size:12px}
+.qg{opacity:.55!important;display:inline-flex}.qj.is-lifted{z-index:5;box-shadow:var(--shadow);position:relative;transition:none}
+.chip.run{color:var(--accent);border-color:var(--accent)}
+.qcur{display:grid;grid-template-columns:minmax(0,260px) 1fr;gap:10px;align-items:center}.qcur .bar{height:8px}.qcur .mono{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qst{display:flex;flex-wrap:wrap;gap:6px 18px}.qst span{display:flex;flex-direction:column}.qst small{font:700 10px var(--mono);text-transform:uppercase;letter-spacing:.1em;color:var(--muted)}.qst b{font-size:13px}
+.qcl{display:flex;flex-direction:column;gap:4px;margin-top:6px}
+.qc{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;align-items:center;border:1px solid var(--line);padding:6px 10px;background:var(--surface)}.qc.bad{border-color:var(--bad)}
+.qc .bar{grid-column:1/-1;height:6px}.qc .qv{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px}.qc .qv .chip{height:20px;padding:0 6px}.qc .qw{grid-column:1/-1;color:var(--bad)}
+.qhold{margin:10px 0 0}
+.qfail div+div{margin-top:4px}
+
+/* dialog */
+.px-tiles{margin:10px 0}
+.px-tile{min-height:92px}
+.px-two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.px-two fieldset{margin:12px 0 0}
+.px-pv{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:10px 0 4px}.px-pvc{min-width:0}
+.px-fr{position:relative;aspect-ratio:16/9;background:#000;overflow:hidden;border:1px solid var(--line2);container-type:size}
+.px-fr img,.px-fr canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;display:block}
+.px-ov{position:absolute;inset:0;user-select:none}
+.px-it{position:absolute;white-space:nowrap;line-height:1.2;font-family:var(--mono);font-weight:700;cursor:move;touch-action:none;outline:1px dashed transparent}.px-it:hover{outline-color:rgba(255,255,255,.7)}
+.px-it.sel{outline:1px solid var(--accent)}.px-it:focus-visible{outline:2px solid var(--accent)}
+.px-rs{position:absolute;right:-5px;bottom:-5px;width:10px;height:10px;background:var(--accent);cursor:nwse-resize;border:1px solid #000}
+.px-snap{position:absolute;background:var(--accent);opacity:.9}.px-snap.v{top:0;bottom:0;width:1px}.px-snap.h{left:0;right:0;height:1px}
+.px-items{display:flex;flex-direction:column;gap:8px;margin-top:8px}
+.px-ir{border:1px solid var(--line);padding:8px 10px;background:var(--surface)}
+.px-num{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:flex-end;margin:6px 0}.px-num input[type=number]{width:72px}
+.px-cb{width:36px;height:var(--tap);border:1px solid var(--line2);background:var(--surface2);padding:4px}.px-cb i{display:block;width:100%;height:100%;border:1px solid rgba(128,128,128,.5)}
+.px-spots{display:inline-flex;gap:4px}.px-spots .btn{min-width:34px;padding:0}
+.sp{display:block;width:18px;height:12px;border:1px solid currentColor;position:relative}.sp::after{content:"";position:absolute;width:6px;height:4px;background:currentColor}
+.sp.tl::after{left:1px;top:1px}.sp.tc::after{left:5px;top:1px}.sp.tr::after{right:1px;top:1px}.sp.bl::after{left:1px;bottom:1px}.sp.bc::after{left:5px;bottom:1px}.sp.br::after{right:1px;bottom:1px}
+.px-cp{position:absolute;z-index:6;width:240px;background:var(--surface);border:1px solid var(--line2);box-shadow:var(--shadow);padding:10px;display:flex;flex-direction:column;gap:6px}
+.px-sw{display:flex;flex-wrap:wrap;gap:4px}.px-s{width:26px;height:26px;border:1px solid var(--line2);padding:0}
+.px-est{margin-top:12px;color:var(--muted)}
+.px-hr{border:0;border-top:1px solid var(--line);margin:14px 0}
+.px-set .row{margin:6px 0}
+@media (max-width:760px){
+  .px-two,.px-pv{grid-template-columns:1fr}
+  .px-num input[type=number]{width:64px}
+  .px-cp{position:fixed;left:8px!important;right:8px;top:auto!important;bottom:8px;width:auto;z-index:130}
+  .qcur{grid-template-columns:1fr}
+  .qh .btn{min-height:44px}
+}
+@media (max-width:520px){.px-batt .pb{display:none}.px-batt{margin-left:0}.top #proj{max-width:24vw}.px-jb{padding:0 6px}.top{gap:4px;padding:0 10px}.brand{font-size:13px}}
+/* the queue is a wide section; the LUT / watermark toggles use the same pressed style as the player's L toggle */
+.sx[data-sec][data-scope]:not([data-scope=job]):has(.qpanel){grid-column:1/-1}
+[data-pxlut][aria-pressed=true],[data-pxwm][aria-pressed=true],.px-set .btn[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}

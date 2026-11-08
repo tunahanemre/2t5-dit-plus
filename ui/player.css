@@ -1,0 +1,130 @@
+/* 2T5 DIT player (look A). Same two rules as app.css: nothing is rounded (no radius anywhere; the only circles in the app are LED dots and nothing here needs one), and no one-sided coloured edge;
+   frame lines are full outlines, band colours are filled squares. Dark and Light come from the tokens in app.css. */
+.plyr{position:fixed;inset:0;z-index:100;pointer-events:none}.plyr.on{pointer-events:auto}
+.pl-scrim{position:absolute;inset:0;background:var(--scrim);backdrop-filter:blur(3px);opacity:0;transition:opacity .2s}.plyr.on .pl-scrim{opacity:1}
+.pl-win{position:absolute;inset:20px;display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--line2);box-shadow:var(--shadow);opacity:0;transform:translateY(10px);transition:opacity .2s,transform .24s var(--ease);min-width:0}
+.plyr.on .pl-win{opacity:1;transform:none}.plyr.max .pl-win{inset:0;border:0}
+.pl-grab{display:none}
+.pl-head{display:flex;align-items:center;gap:var(--s2);padding:10px 16px;border-bottom:1px solid var(--line);flex:none}
+.pl-title{flex:1;min-width:0}.pl-title h2{margin:0 0 4px;font:800 17px var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pl-chips{display:flex;flex-wrap:wrap;gap:4px}.pl-chips .chip{height:22px;padding:0 8px}
+.pl-body{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 340px;grid-template-rows:minmax(0,1fr)}
+.pl-main{display:flex;flex-direction:column;min-width:0;min-height:0;padding:12px 16px 14px;gap:10px}
+.pl-side{border-left:1px solid var(--line);overflow:auto;padding:4px 16px 16px;min-height:0}
+.pl-sec{padding:10px 0;border-bottom:1px solid var(--line)}.pl-sec:last-of-type{border-bottom:0}
+.pl-sec h3{margin:0 0 8px;font:700 11px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+.pl-keys{margin:10px 0 0;line-height:1.5}
+
+/* stage: the picture, the canvas that carries the LUT and the exposure tools, the still, the guides */
+.pl-stage{position:relative;flex:1 1 0;min-height:120px;display:flex;background:var(--wave-bg);border:1px solid var(--line2);overflow:hidden}
+.pl-stage.big{overflow:auto}
+.pl-frame{position:relative;margin:auto;flex:none;background:#000}
+.pl-frame>video,.pl-frame>canvas,.pl-frame>img{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:fill;display:block}
+.pl-frame>video{background:#000}
+.pl-guides{position:absolute;inset:0;overflow:hidden;pointer-events:none}
+.ov-mask{position:absolute;box-shadow:0 0 0 100vmax rgba(0,0,0,var(--ma,.6))}
+.ov-lines{opacity:var(--lo,1)}
+.ov-fr{position:absolute;border:2px solid var(--pc,var(--accent));box-shadow:0 0 0 1px rgba(0,0,0,.45)}
+.ov-lab{position:absolute;left:-2px;top:-2px;transform:translateY(-100%);height:18px;padding:0 6px;border:0;background:var(--pc,var(--accent));color:var(--on-pc);font:800 10px var(--mono);letter-spacing:.04em;pointer-events:none;white-space:nowrap}
+.ov-lab.drag{pointer-events:auto;cursor:ew-resize;touch-action:none}
+.ov-fr .ov-lab{top:-2px;transform:none;margin-top:0}
+.ov-grid{opacity:var(--go,1)}
+.ov-grid i{position:absolute;background:rgba(255,255,255,.7);box-shadow:0 0 0 1px rgba(0,0,0,.35)}.ov-grid .gv{width:1px}.ov-grid .gh{height:1px}.ov-grid .cr{background:#fff}
+.ov-grid .sf{position:absolute;outline:1px dashed rgba(255,255,255,.85);box-shadow:0 0 0 1px rgba(0,0,0,.4)}.ov-grid .sf span{position:absolute;right:4px;bottom:3px;font:700 9px var(--mono);color:#fff;text-shadow:0 0 3px #000}
+.pl-badge{position:absolute;left:8px;bottom:8px;display:flex;flex-direction:column-reverse;gap:3px;align-items:flex-start;pointer-events:none;max-width:calc(100% - 16px)}
+.pl-badge span{background:rgba(0,0,0,.66);color:#fff;font:700 11px var(--mono);padding:2px 7px;letter-spacing:.03em}
+/* the false colour legend, like the chart on a Blackmagic camera: a vertical strip, names beside it */
+.pl-legend{position:absolute;right:8px;top:8px;bottom:8px;display:flex;flex-direction:column;gap:3px;pointer-events:none;max-width:120px}
+.pl-lg{flex:1;min-height:0;display:flex;flex-direction:column;background:rgba(40,40,44,.82);padding:6px;border:1px solid rgba(255,255,255,.25)}
+.pl-lgi{flex:1;display:grid;grid-template-columns:14px 1fr;column-gap:7px;align-items:center;min-height:0}
+.pl-lgi i{display:block;align-self:stretch;background:var(--c)}.pl-lgi.gap{flex:.8}
+.pl-lgi b{font:800 10px var(--mono);color:#fff;line-height:1}.pl-lgi small{grid-column:2;font:600 9px var(--mono);color:#cfd3da;line-height:1;margin-top:1px}
+.pl-lgi:not(.gap){flex:1.4}
+.pl-lgn{background:rgba(0,0,0,.7);color:#fff;font:700 10px var(--mono);padding:3px 6px;text-align:center}
+
+.pl-state{display:flex;align-items:center;gap:var(--s3);flex-wrap:wrap;flex:none;margin:0}
+.pl-state .bar{margin-top:6px}
+
+/* scrub bar */
+.pl-bar{position:relative;flex:none;height:26px;background:var(--track);border:1px solid var(--line2);cursor:pointer;touch-action:none;user-select:none}
+.pl-fill{position:absolute;left:0;top:0;bottom:0;background:color-mix(in srgb,var(--accent) 35%,transparent)}
+.pl-ph{position:absolute;top:-3px;bottom:-3px;width:3px;margin-left:-1px;background:var(--ink);box-shadow:0 0 0 1px var(--bg)}
+.pl-io{position:absolute;top:0;bottom:0;border:2px solid var(--warn);background:color-mix(in srgb,var(--warn) 18%,transparent)}
+.pl-chs b{position:absolute;top:0;bottom:0;width:2px;background:var(--p2)}
+.pl-hov{position:absolute;bottom:34px;width:124px;margin-left:-62px;background:var(--surface);border:1px solid var(--line2);box-shadow:var(--shadow);padding:3px;z-index:5;pointer-events:none}
+.pl-hov img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;background:var(--wave-bg)}.pl-hov b{display:block;font:700 10.5px var(--mono);text-align:center;padding-top:2px}
+.pl-tc{display:flex;align-items:center;gap:var(--s3);flex-wrap:wrap;flex:none}
+.pl-tcv{font:600 26px var(--mono);letter-spacing:-.02em;color:var(--accent)}
+
+/* controls */
+.pl-ctl{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:flex-start;flex:none}
+.pl-tr,.pl-tools{display:flex;gap:4px;flex-wrap:wrap}
+.pl-tr .btn,.pl-tools .btn{min-width:40px;padding:0 10px}
+.pl-pp{min-width:56px!important}
+.pl-ctl .btn[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.pl-tools .btn[disabled]{opacity:.4}
+.pl-snd{display:flex;flex-direction:column;gap:3px;min-width:0}
+.pl-src{display:inline-flex;border:1px solid var(--line2)}
+.pl-sb{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:1px;min-height:44px;max-width:230px;padding:2px 12px;border:0;border-right:1px solid var(--line2);background:var(--surface2);text-align:left}.pl-sb:last-child{border-right:0}
+.pl-sb b{font:800 12px var(--mono);letter-spacing:.06em;text-transform:uppercase}.pl-sb small{font:600 10.5px var(--mono);color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.pl-sb[aria-checked=true]{background:var(--accent);color:var(--accent-ink)}.pl-sb[aria-checked=true] small{color:var(--accent-ink);opacity:.85}
+.pl-sb[disabled]{opacity:.45;cursor:not-allowed}
+.pl-why{max-width:420px}
+
+/* side panel */
+.pl-trk{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 10px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}.pl-trk:last-child{border-bottom:0}
+.pl-mute{min-height:30px;min-width:56px;font-size:11px}.pl-mute[aria-pressed=true]{background:var(--surface2);color:var(--faint);text-decoration:line-through}
+.pl-tn{display:flex;flex-direction:column;min-width:0}.pl-tn b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
+.mtr{grid-column:1/-1;display:block;height:6px;background:var(--track);overflow:hidden}.mtr i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--ok) 0 70%,var(--warn) 70% 90%,var(--bad) 90%);transition:width .08s linear}
+.pl-vg{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin:8px 0}
+.pl-zn input{width:70px}
+.pl-view .seg span{min-height:30px;padding:0 10px}
+.pl-sec .seg span{min-height:32px;padding:0 10px;font-size:12px}
+.pl-sec .cl-f input.s{width:78px}
+
+/* square opacity sliders with a live readout */
+.pl-sl{display:grid;grid-template-columns:1fr auto;gap:2px 10px;align-items:center;margin:8px 0;font-size:12px;color:var(--muted)}
+.pl-sl span{grid-column:1}.pl-sl output{grid-column:2;font:700 12px var(--mono);color:var(--ink);min-width:42px;text-align:right}
+.pl-sl input[type=range]{grid-column:1/-1;-webkit-appearance:none;appearance:none;width:100%;height:22px;padding:0;border:0;background:transparent;border-radius:0;accent-color:auto}
+.pl-sl input[type=range]::-webkit-slider-runnable-track{height:8px;background:var(--track);border:1px solid var(--line2);border-radius:0}
+.pl-sl input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:22px;margin-top:-8px;background:var(--accent);border:1px solid var(--accent-ink);border-radius:0}
+.pl-sl input[type=range]::-moz-range-track{height:8px;background:var(--track);border:1px solid var(--line2);border-radius:0}
+.pl-sl input[type=range]::-moz-range-thumb{width:14px;height:22px;background:var(--accent);border:1px solid var(--accent-ink);border-radius:0}
+.pl-sl input[type=range]:focus-visible{outline:2px solid var(--accent);outline-offset:2px;box-shadow:none}
+
+/* overlays menu */
+.pl-menu{position:absolute;right:calc(340px + 24px);bottom:92px;z-index:30;width:min(360px,calc(100% - 32px));max-height:calc(100% - 140px);overflow:auto;background:var(--surface);border:1px solid var(--line2);box-shadow:var(--shadow);padding:6px 14px 14px}
+.pl-m h4{margin:12px 0 6px;font:700 11px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}.pl-m h4 small{text-transform:none;letter-spacing:0;font-weight:500}
+.pl-rs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+.pl-rb{display:flex;align-items:center;gap:6px;justify-content:center;min-height:34px;border:1px solid var(--line2);background:var(--surface2);font:700 12px var(--mono)}
+.pl-rb .sw{background:var(--pc,var(--accent))}.pl-rb[aria-pressed=true]{background:color-mix(in srgb,var(--pc,var(--accent)) 22%,var(--surface));border-color:var(--pc,var(--accent));outline:1px solid var(--pc,var(--accent))}
+.pl-ex{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:flex-end;margin:8px 0}
+.pl-set{display:inline-flex}.pl-set .btn[aria-pressed=true]{background:var(--accent);color:var(--accent-ink)}
+
+@media (max-width:1100px){.pl-body{grid-template-columns:minmax(0,1fr) 300px}.pl-menu{right:324px}}
+
+/* phone: a bottom sheet, large controls, one scrolling column */
+@media (max-width:760px){
+  .pl-win{inset:auto 0 0 0;height:96dvh;border-left:0;border-right:0;border-bottom:0;transform:translateY(104%)}.plyr.on .pl-win{transform:none}.plyr.max .pl-win{inset:0;height:100dvh}
+  .pl-grab{display:block;width:44px;height:4px;background:var(--line2);margin:8px auto 0;flex:none}
+  .pl-head{padding:6px 12px}.pl-title h2{font-size:14px}.pl-head .btn{min-height:44px;min-width:44px}
+  .pl-body{display:block;overflow:auto;-webkit-overflow-scrolling:touch;grid-template-rows:none}
+  .pl-main{padding:8px 12px;gap:8px}
+  .pl-stage{flex:none;height:min(56vw,40dvh);min-height:0}
+  .pl-side{border-left:0;border-top:1px solid var(--line);overflow:visible;padding:4px 12px calc(20px + env(safe-area-inset-bottom))}
+  .pl-tcv{font-size:22px}
+  .pl-bar{height:40px}.pl-ph{width:5px}
+  .pl-tr{display:grid;grid-template-columns:repeat(5,1fr);width:100%;gap:6px}.pl-tr .btn{min-height:52px;min-width:0;padding:0 4px;font-size:16px}.pl-pp{min-width:0!important}
+  .pl-tools{display:grid;grid-template-columns:repeat(3,1fr);width:100%;gap:6px}.pl-tools .btn{min-height:48px;padding:0 4px}
+  .pl-snd{width:100%}.pl-src{display:grid;grid-template-columns:repeat(3,1fr);width:100%}.pl-sb{max-width:none;min-height:56px;padding:2px 8px}
+  .pl-sl{margin:14px 0}.pl-sl input[type=range]{height:40px}
+  .pl-sl input[type=range]::-webkit-slider-thumb{width:26px;height:40px;margin-top:-16px}.pl-sl input[type=range]::-webkit-slider-runnable-track{height:8px}
+  .pl-sl input[type=range]::-moz-range-thumb{width:26px;height:40px}
+  .pl-menu{position:fixed;left:8px;right:8px;bottom:8px;top:auto;width:auto;max-height:76dvh;z-index:120}
+  .pl-legend{max-width:96px}
+  .pl-mute{min-height:44px}.pl-sec .cl-f input.s{width:calc(50% - 6px)}
+}
+@media (prefers-reduced-motion:reduce){.pl-win,.pl-scrim{transition:none}}
+/* the sound toggle never pushes a button off a narrow screen: equal-ish columns, the file line is cut with an ellipsis (the full link info is in the Sound list) */
+.pl-sb{min-width:0;overflow:hidden}.pl-src{max-width:100%}
+@media (max-width:760px){.pl-src{grid-template-columns:minmax(0,1fr) minmax(0,1.3fr) minmax(0,.8fr)}}
