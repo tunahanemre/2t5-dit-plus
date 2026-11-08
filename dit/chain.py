@@ -78,6 +78,7 @@ class Hub:
         db.init()
         config.ensure_dirs()
         choice.seed_once()                          # database rows only: touches no volume (see dit/choice.py)
+        choice.cleanup_seeded_once()                # once per Mac: drops backup-drive answers that old seeding wrongly invented for system drives
         for j in db.q("SELECT id FROM job WHERE state='running'"):
             db.run("UPDATE job SET state='paused', reason='the server restarted; resumes by itself' WHERE id=?", (j["id"],))
         notify.start()
@@ -237,6 +238,8 @@ class Hub:
         """Write the drive sentinel once, on the user's click, then classify the volume again. A volume that shows a camera card layout is refused unless the click says so twice."""
         import uuid
         nm = os.path.basename(mount.rstrip("/"))
+        if guard.system_volume_name(nm):
+            raise ValueError(guard.SYSTEM_DRIVE_TEXT % guard.base_name(nm))
         if guard.excluded_name(nm) or guard.excluded_uuid(guard.volume_uuid(mount)):
             raise ValueError("%s is excluded: it is never a card and never a target" % nm)
         fam = volumes.camera_family(mount)
@@ -418,6 +421,8 @@ class Hub:
             why = choice.card_blocked(v) if v else choice.name_blocked(row["name"])
             if why:
                 raise ValueError("%s can never be a card: %s" % (row["name"], why))
+        if role == "target" and guard.system_volume_name(row["name"], (v or {}).get("volume_name")):
+            raise ValueError(guard.SYSTEM_DRIVE_TEXT % guard.base_name(row["name"]))       # also for a drive that is not plugged in: it would only be remembered, but never as a backup drive
         if role == "target" and v is not None and v.get("kind") != "drive":
             self.prepare_drive(m, confirm_card_layout)             # raises (nothing written) for an excluded volume, a card layout or the locked Drive copy
         choice.set_role(key, role)

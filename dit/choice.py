@@ -219,6 +219,26 @@ def seed_once():
     return n
 
 
+def cleanup_seeded_once():
+    """Once per Mac (setting drive_choice_cleanup_1). Before the B1 fix, seeding copied every old `drive` row into drive_choice as a 'target' answer, so system drives
+    (STUDIO-ARCHIVE-A, STUDIO-VAULT-B, STUDIO-SYS-04 ...) were 'remembered as a backup drive'. Remove ONLY rows whose source is 'seed' AND whose name is blocked (system volume, 2T5-*/4TE## name)
+    or excluded. An answer the user gave (any other source) is never touched. Database rows only: no volume is read or written. Each removed row goes in full to the audit
+    log (action drive_choice_cleanup, field row) so it can be restored. drive_choice is local to a Mac (not in repl.TABLES / dual), so each Mac cleans its own."""
+    if db.one("SELECT value FROM setting WHERE key='drive_choice_cleanup_1'"):
+        return 0
+    n = 0
+    for r in db.q("SELECT * FROM drive_choice WHERE source='seed'"):
+        if not (name_blocked(r["name"]) or guard.excluded_name(r["name"])):
+            continue
+        row = {k: r[k] for k in r.keys()}
+        audit.log("drive_choice_cleanup", drive=r["name"], key=r["drive_key"], row=row, why="seeded as a backup drive by an old build; it is a system or excluded volume")
+        db.run("DELETE FROM drive_choice WHERE drive_key=?", (r["drive_key"],))
+        n += 1
+    db.set_setting("drive_choice_cleanup_1", db.now())
+    audit.log("drive_choice_cleanup_done", removed=n)
+    return n
+
+
 # ---- the macOS notification (an event, never polled) ---------------------------------------------------------------------------------------
 def _osascript(title, text):
     if os.environ.get("DIT_NO_MACOS_NOTIFY"):

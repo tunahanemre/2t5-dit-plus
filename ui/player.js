@@ -20,8 +20,8 @@
     next: '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M8 5v14l9-7zM17 5h2v14h-2z"/></svg>',
     max: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
   };
-  /* aspect presets: label, ratio, palette color of the frame line */
-  const RATIOS = [['16:9', 16 / 9, 'p1'], ['9:16', 9 / 16, 'p0'], ['4:3', 4 / 3, 'p4'], ['1:1', 1, 'p3'], ['4:5', .8, 'p5'], ['2.39:1', 2.39, 'p2'], ['1.85:1', 1.85, 'p6'], ['2:1', 2, 'p7']];
+  /* aspect presets: label, ratio, palette color of the frame line. 2.35:1 is ALWAYS first; 2.39:1 stays. 2.35 shares 2.39's color: they are one family. */
+  const RATIOS = [['2.35:1', 2.35, 'p2'], ['16:9', 16 / 9, 'p1'], ['9:16', 9 / 16, 'p0'], ['4:3', 4 / 3, 'p4'], ['1:1', 1, 'p3'], ['4:5', .8, 'p5'], ['2.39:1', 2.39, 'p2'], ['1.85:1', 1.85, 'p6'], ['2:1', 2, 'p7']];
   const OPS = [['mask', 'Outside the frame'], ['lines', 'Frame lines and labels'], ['grid', 'Grid, centre and safe areas'], ['fc', 'False color'], ['zebra', 'Zebra'], ['peak', 'Focus peaking']];
   const PEAK = { red: [1, .1, .1], green: [.1, 1, .25], white: [1, 1, 1] }, PSENS = [.30, .18, .10];
   const defCfg = () => ({ r: [], custom: '', active: '', off: {}, cross: false, thirds: false, safe: 'off', op: { mask: 60, lines: 100, grid: 100, fc: 100, zebra: 100, peak: 100 } });

@@ -204,6 +204,8 @@ def read_card_id(mount):
 
 def prepare_drive(mount, token):
     """Write the drive sentinel ONCE, on the user's click. Refuses the boot disk."""
+    if guard.system_volume_name(os.path.basename(mount.rstrip("/"))):
+        raise guard.GuardError(guard.SYSTEM_DRIVE_TEXT % guard.base_name(os.path.basename(mount.rstrip("/"))))
     if guard.dev(mount) == guard.dev("/"):
         raise guard.GuardError("refusing the internal disk")
     if guard.excluded_name(os.path.basename(mount.rstrip("/"))) or guard.excluded_uuid(guard.volume_uuid(mount)):

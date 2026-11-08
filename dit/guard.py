@@ -39,6 +39,8 @@ def system_volume_name(*names):
     return any(base_name(n) in config.SYSTEM_VOLUMES or n in config.SYSTEM_VOLUMES for n in names if n)
 
 
+SYSTEM_DRIVE_TEXT = "%s is one of your system drives: it is never a backup drive. Nothing was written to it."       # Prepare refuses a system volume with this (2026-11-09)
+
 PROTECTED_DRIVE_TEXT = "This drive is protected on this Mac: nothing is written to it from here"       # the one wording every refusal for the Drive-copy volume uses (no drive names)
 
 
@@ -66,8 +68,7 @@ def never_card_reason(root, *names):
 
 
 def system_sentinel(root):
-    """The sentinel file of a 2T5 system volume (STUDIO-SYS-01, STUDIO-SYS-04, STUDIO-VAULT-A), or None. It is NOT a reason to refuse anything by itself (STUDIO-SYS-04 and STUDIO-VAULT-A may be
-    prepared as destinations; STUDIO-SYS-01 is refused by name and UUID). Only `.2t5-dit-drive` makes a drive."""
+    """The sentinel file of a 2T5 system volume (STUDIO-SYS-01, STUDIO-SYS-04, STUDIO-VAULT-A), or None. It is NOT a reason to refuse anything by itself (system volumes are refused by Prepare itself, by name; STUDIO-SYS-01 is refused by name and UUID). Only `.2t5-dit-drive` makes a drive."""
     for n in config.OTHER_SENTINELS:
         if os.path.isfile(os.path.join(root, n)):
             return n
