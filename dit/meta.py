@@ -6,8 +6,9 @@ from . import config
 
 BIN = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]
 MEDIA_EXT = {".mov", ".mp4", ".mxf", ".avi", ".mts", ".m2ts", ".r3d", ".braw", ".arx", ".ari", ".crm", ".mkv", ".mp3", ".wav", ".aac", ".m4a",
-             ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".dng", ".cr3", ".arw", ".nef", ".exr", ".dpx", ".bwf"}
-STILL_EXT = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".dng", ".cr3", ".arw", ".nef", ".exr", ".dpx"}
+             ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".dng", ".cr3", ".arw", ".nef", ".exr", ".dpx", ".bwf",
+             ".insv", ".360", ".insp"}
+STILL_EXT = {".insp", ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".dng", ".cr3", ".arw", ".nef", ".exr", ".dpx"}
 NEEDS_TOOL = {".r3d": "RED (REDline / exiftool)", ".braw": "Blackmagic RAW SDK", ".arx": "ARRI tool", ".ari": "ARRI tool", ".crm": "Canon tool"}
 
 
@@ -261,12 +262,14 @@ def probe(path):
 
 
 def tc_add(tc, seconds, fps):
+    """Start label + duration -> end label, drop-frame aware (the label's own ';' decides), via the pure dit/tc.py."""
     try:
-        h, mi, s, f = [int(x) for x in re.split(r"[:;]", tc)]
-        fr = round(fps)
-        total = ((h * 60 + mi) * 60 + s) * fr + f + round(seconds * fps)
-        f2 = total % fr; t = total // fr
-        return "%02d:%02d:%02d:%02d" % ((t // 3600) % 24, (t // 60) % 60, t % 60, f2)
+        from . import tc as _tc
+        drop = _tc.is_drop(tc)
+        n = _tc.label_to_frames(tc, fps, drop)
+        if n is None:
+            return None
+        return _tc.frames_to_label(n + int(round(float(seconds) * _tc.exact(fps))), fps, drop)
     except Exception:
         return None
 

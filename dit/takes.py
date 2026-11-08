@@ -41,11 +41,9 @@ def card_key(job):
 
 
 def _frames(tc, fps):
-    m = re.match(r"^(\d+):(\d+):(\d+)[:;.](\d+)$", (tc or "").strip())
-    if not m:
-        return None
-    h, mi, s, f = (int(x) for x in m.groups())
-    return ((h * 60 + mi) * 60 + s) * int(round(fps or 25)) + f
+    from . import tc as _tc
+    t = (tc or "").strip()
+    return _tc.label_to_frames(t, fps or 25, _tc.is_drop(t))
 
 
 def _num(name):

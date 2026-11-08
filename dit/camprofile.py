@@ -16,7 +16,7 @@ from . import db
 GOPRO_CH, GOPRO_OLD, DJI_SPLIT, FAT32_SPLIT, RED_SEG, INSTA_LENS = "gopro-chapters", "gopro-gopr-gp", "dji-split", "fat32-split", "red-segments", "insta-lens"
 
 PROFILES = [
-    {"id": "gopro", "name": "GoPro", "folders": ["DCIM/100GOPRO", "DCIM/101GOPRO", "MISC"], "files": [r"(^|/)MISC/version\.txt$"], "tags": [r"gopro"], "naming": r"^G[HXLP]\d{6}\.(MP4|LRV|THM|WAV)$|^GOPR\d{4}\.|^GP\d{6}\.",
+    {"id": "gopro", "name": "GoPro", "folders": ["DCIM/100GOPRO", "DCIM/101GOPRO", "MISC"], "files": [r"(^|/)MISC/version\.txt$", r"(^|/)DCIM/\d{3}GOPRO/"], "tags": [r"gopro"], "naming": r"^G[HXLP]\d{6}\.(MP4|LRV|THM|WAV)$|^GOPR\d{4}\.|^GP\d{6}\.",
      "joins": [GOPRO_CH, GOPRO_OLD], "sidecars": {".lrv": "low-res proxy", ".thm": "thumbnail", ".wav": "camera WAV (GoPro RAW audio)"}, "camera_wav": True, "thumb": "video", "preview": "lrv",
      "fields": r"^G(?P<codec>[HX])(?P<chapter>\d{2})(?P<clip>\d{4})\.", "model_from": "version.txt", "evidence": {"chapters": "vendor doc", "sidecars": "vendor doc", "camera_wav": "vendor doc", "detect": "file metadata"},
      "note": "HERO6 Black and later: GH = AVC, GX = HEVC, chapter 01, 02 ... then the file number; GOPR0123 then GP010123 on older cameras. RAW Audio writes <same name>.WAV next to the MP4."},
@@ -42,7 +42,7 @@ PROFILES = [
      "joins": [], "sidecars": {}, "camera_wav": False, "thumb": "video", "preview": "video", "fields": r"^(?P<reel>[A-Z]\d{3})_(?P<date>\d{8})_C(?P<clip>\d{3})", "model_from": "tags", "evidence": {"detect": "unverified"}, "note": "No chaptering; audio is inside the BRAW (needs the Blackmagic SDK to read)."},
     {"id": "arri", "name": "ARRI", "folders": ["ARRI"], "files": [], "tags": [r"arri"], "naming": r"^[A-Z]\d{3}C\d{3}_\d{6}_R[0-9A-Z]{3,4}",
      "joins": [], "sidecars": {}, "camera_wav": False, "thumb": "video", "preview": "video", "fields": r"^(?P<camera>[A-Z])(?P<reel>\d{3})C(?P<clip>\d{3})_(?P<date>\d{6})", "model_from": "tags", "evidence": {"detect": "unverified"}, "note": "Camera letter, reel and clip number are in the name."},
-    {"id": "iphone", "name": "iPhone", "folders": ["DCIM"], "files": [], "tags": [r"apple|iphone"], "naming": r"^(IMG|MVI)_\d{4}\.(MOV|MP4)$",
+    {"id": "iphone", "name": "iPhone", "folders": [], "files": [r"(^|/)DCIM/\d{3}APPLE/"], "tags": [r"apple|iphone"], "naming": r"^IMG_\d{4}\.(MOV|MP4)$",
      "joins": [], "sidecars": {".aae": "edit sidecar", ".heic": "photo"}, "camera_wav": False, "thumb": "video", "preview": "video", "fields": r"^IMG_(?P<clip>\d{4})", "model_from": "tags", "evidence": {"detect": "file metadata"},
      "note": "No chaptering. Apple Log / ProRes details are read from the file (transfer, profile, bit depth)."},
 ]

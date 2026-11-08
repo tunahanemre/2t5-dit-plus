@@ -410,7 +410,14 @@ def handover(day_id):
     for j in db.q("SELECT id FROM job WHERE day_id=?", (day_id,)):
         for d in db.q("SELECT * FROM job_dest WHERE job_id=? AND state='complete'", (j["id"],)):
             w.writerow([j["id"], d["role"], os.path.join(d["root"] or "", d["rel_dir"] or "")])
-            if d["mhl_path"]: mhls.append(d["mhl_path"])
+            if d["mhl_path"]:
+                mhls.append(d["mhl_path"])
+                try:                                                    # the hash lists themselves travel with the hand-off, not only their paths
+                    if os.path.isfile(d["mhl_path"]) and os.path.getsize(d["mhl_path"]) <= 8 * 1024 * 1024:
+                        with open(d["mhl_path"], "rb") as mf:
+                            files["mhl/job%s_%s_%s" % (j["id"], d["role"], os.path.basename(d["mhl_path"]))] = mf.read()
+                except OSError:
+                    pass
     if ale_warn: files["ale_notes.txt"] = ("\n".join(ale_warn) + "\n").encode()
     files["media_paths.csv"] = paths.getvalue().encode()
     files["mhl_files.txt"] = ("\n".join(mhls) + "\n").encode()
@@ -420,6 +427,8 @@ def handover(day_id):
         d = guard.safe_mkdirs(root, "%s/_HANDOVER/D%02d_%s" % (proj["name"], day["n"], day["date"]))
         for n, data in files.items():
             tp = os.path.join(d, n)
+            if "/" in n:
+                os.makedirs(os.path.dirname(tp), exist_ok=True)
             k = 1
             while os.path.exists(tp):
                 k += 1; tp = os.path.join(d, "%s.r%d" % (n, k))

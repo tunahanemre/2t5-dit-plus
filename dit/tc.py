@@ -46,6 +46,8 @@ def label_to_frames(tc, fps, drop=None):
     if d and fr in (30, 60):
         k = 2 if fr == 30 else 4
         mins = h * 60 + m
+        if f < k and s == 0 and m % 10 != 0:
+            return None                      # frames 00..k-1 do not exist at the start of a non-tenth minute in drop-frame
         total -= k * (mins - mins // 10)
     return total
 
