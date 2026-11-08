@@ -394,11 +394,13 @@ def _vcodec_args(codec, hw, W, H, player=False):
     if f == "dnxhr":
         return ["-c:v", "dnxhd", "-profile:v", c["prof"], "-pix_fmt", c["pix"]]
     if f == "h264":
-        q = ["-c:v", "h264_videotoolbox", "-q:v", "70", "-allow_sw", "1", "-pix_fmt", "yuv420p"] if hw else ["-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", "-threads", "3"]
+        q = ["-c:v", "h264_videotoolbox", "-q:v", "70", "-pix_fmt", "yuv420p"] if hw else ["-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", "-threads", "3"]
         return q + ["-tag:v", "avc1"]
     if f == "h265":
-        q = ["-c:v", "hevc_videotoolbox", "-q:v", "65", "-allow_sw", "1", "-pix_fmt", "yuv420p"] if hw else ["-c:v", "libx265", "-preset", "medium", "-crf", "22", "-pix_fmt", "yuv420p", "-threads", "3"]
+        q = ["-c:v", "hevc_videotoolbox", "-q:v", "65", "-pix_fmt", "yuv420p"] if hw else ["-c:v", "libx265", "-preset", "medium", "-crf", "22", "-pix_fmt", "yuv420p", "-threads", "3"]
         return q + ["-tag:v", "hvc1"]
+    if hw:                                              # the player proxy on the media engine (about 4x less CPU than libx264); same keyframe spacing so scrubbing stays quick
+        return ["-c:v", "h264_videotoolbox", "-q:v", "60", "-profile:v", "high", "-pix_fmt", "yuv420p", "-g", str(PLAYER_GOP), "-force_key_frames", "expr:gte(n,n_forced*%d)" % PLAYER_GOP]
     return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-profile:v", "high", "-pix_fmt", "yuv420p", "-g", str(PLAYER_GOP), "-keyint_min", str(PLAYER_GOP), "-sc_threshold", "0", "-bf", "2",
             "-threads", "2"]
 
@@ -527,7 +529,19 @@ def _pidfile():
     return os.path.join(config.STATE_DIR, "queue-pids.json")
 
 
-PIDS = {}                                    # pid -> command name, of the children THIS process started (reaped at the next start when the server died)
+def _lstart(pid):
+    """The process start time as ps prints it (to the second); '' when unknown. Written next to the pid so a recycled pid (now somebody's own ffmpeg) is not killed."""
+    try:
+        return subprocess.run(["/bin/ps", "-p", str(pid), "-o", "lstart="], capture_output=True, text=True, timeout=5).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def _remember(pid, name):
+    PIDS[str(pid)] = {"name": name, "start": _lstart(pid)}
+
+
+PIDS = {}                                    # pid -> {"name": command name, "start": ps lstart}, of the children THIS process started (reaped at the next start when the server died)
 _pid_lock = threading.Lock()
 
 
@@ -549,9 +563,12 @@ def reap_orphans():
     except (OSError, ValueError):
         return 0
     n = 0
-    for pid, name in old.items():
+    for pid, rec in old.items():
         try:
             comm = subprocess.run(["/bin/ps", "-p", str(pid), "-o", "comm="], capture_output=True, text=True, timeout=5).stdout.strip()
+            started = rec.get("start") if isinstance(rec, dict) else None          # an older pid file has the name only
+            if started and _lstart(pid) != started:
+                continue                                                           # same pid, different process: not ours
             if comm and os.path.basename(comm) in ("ffmpeg", "braw2raw", "taskpolicy", "REDline", "art-cmd"):
                 os.kill(int(pid), signal.SIGCONT)
                 os.kill(int(pid), signal.SIGKILL)
@@ -562,6 +579,40 @@ def reap_orphans():
         scratch.drop(_pidfile())
     except OSError:
         pass
+    return n
+
+
+def sweep_leftovers(min_age=600):
+    """Half-written player proxies (`.part-<pid>.mp4`) and decode folders (`dit-px-*`) a killed server left in the proxy folder of each connected copy drive.
+    Only files untouched for `min_age` seconds (an encode that is still writing keeps its file fresh); only names scratch.py accepts. -> number removed."""
+    n, now = 0, time.time()
+    for r in db.q("SELECT DISTINCT root FROM job_dest WHERE root IS NOT NULL AND role!='D' AND state='complete'"):
+        top = os.path.join(r["root"], proxy.FOLDER)
+        pre = (db.get_setting("system_volume_folder", "_DIT-OFFLOADS") or "_DIT-OFFLOADS").strip("/")
+        for base in (top, os.path.join(r["root"], pre, proxy.FOLDER)):
+            if not os.path.isdir(base):
+                continue
+            for dp, dn, fn in os.walk(base):
+                for d in [x for x in dn if x.startswith("dit-px-")]:
+                    full = os.path.join(dp, d)
+                    try:
+                        if now - max([os.stat(full).st_mtime] + [os.stat(os.path.join(full, f)).st_mtime for f in os.listdir(full)]) < min_age:
+                            continue
+                    except (OSError, ValueError):
+                        continue
+                    _cleanup_dir(full)
+                    n += 1
+                dn[:] = [x for x in dn if not x.startswith("dit-px-")]
+                for f in fn:
+                    if re.search(r"(\.part-\d+|\.join)\.mp4$|\.list\.txt$", f):
+                        full = os.path.join(dp, f)
+                        try:
+                            if now - os.stat(full).st_mtime < min_age:
+                                continue
+                        except OSError:
+                            continue
+                        _unlink(full)
+                        n += 1
     return n
 
 
@@ -616,7 +667,7 @@ class Runner:
         except OSError as e:
             return "could not start: %s" % e
         self.procs = [p]
-        PIDS[str(p.pid)] = os.path.basename(argv[0])
+        _remember(p.pid, os.path.basename(argv[0]))
         _write_pids()
         if self.stop_ev.is_set():
             self.stop()
@@ -656,7 +707,7 @@ class Runner:
         except OSError as e:
             return "could not start: %s" % e
         for p in self.procs:
-            PIDS[str(p.pid)] = os.path.basename(p.args[0] if os.path.basename(p.args[0]) != "taskpolicy" else p.args[2])
+            _remember(p.pid, os.path.basename(p.args[0] if os.path.basename(p.args[0]) != "taskpolicy" else p.args[2]))
         _write_pids()
         if self.stop_ev.is_set():
             self.stop()
@@ -752,8 +803,27 @@ def verify_output(out, facts, preset, expect_tc, expect_frames, expect_audio):
     return {"ok": all(c["ok"] for c in chk.values()), "checks": chk, "w": v.get("width"), "h": v.get("height"), "codec": v.get("codec_name"), "profile": v.get("profile")}
 
 
-def encode_clip(facts, preset, out_final, runner, hw_first=True, verify=True):
-    """Encode one source file to out_final (via a .part file next to it). -> {ok, verify, bytes, secs, frames, reason, info}. Raises Stopped."""
+def _may_replace(path, replace_ok):
+    """An existing file is only ever replaced when it is OUR OWN earlier output: a player proxy under _DIT-PROXIES, or a path the queue itself made before (replace_ok)."""
+    return bool(replace_ok) or scratch.is_ours(path)
+
+
+def _unique(path):
+    """path, or path-2 / -3 ... when the name is taken (the same rule the standalone export uses)."""
+    if not os.path.lexists(path):
+        return path
+    base, ext = os.path.splitext(path)
+    n = 2
+    while os.path.lexists("%s-%d%s" % (base, n, ext)):
+        n += 1
+    return "%s-%d%s" % (base, n, ext)
+
+
+def encode_clip(facts, preset, out_final, runner, hw_first=True, verify=True, replace_ok=False):
+    """Encode one source file to out_final (via a .part file next to it). -> {ok, verify, bytes, secs, frames, reason, info}. Raises Stopped.
+    A file that already sits at out_final is never replaced unless it is our own earlier output (replace_ok / a player proxy): a verified original is refused, not overwritten."""
+    if os.path.lexists(out_final) and not _may_replace(out_final, replace_ok):
+        return {"ok": False, "reason": "a file named %s already exists there: it is not replaced" % os.path.basename(out_final)}
     lutinfo = None
     if preset["lut"]["on"]:
         log_name, _b = luts.detect_log(facts["tech"], facts["fam"], None)
@@ -791,17 +861,20 @@ def encode_clip(facts, preset, out_final, runner, hw_first=True, verify=True):
             facts["frames"] = n_in                       # the header's frame count wins; a decoder that returned a different number fails the verification instead of being trusted
     err = None
     try:
-        for hw in ([True, False] if hw_first and HW and CODECS[preset["codec"]]["fam"] in ("prores", "h264", "h265") else [False]):
+        for hw in ([True, False] if hw_first and HW and CODECS[preset["codec"]]["fam"] in ("prores", "h264", "h265", "player") else [False]):
             try:
                 dec, argv, info = build_cmd(facts, preset, part, hw, lutinfo, facts["frames"])
             except OSError as e:
                 return {"ok": False, "reason": str(e)}
+            info["hardware_encode"] = bool(hw)                  # what really ran, so the energy estimate does not claim hardware for a software fallback
             err = runner.run(dec, argv, facts["frames"], info.get("env"))
             if err is None:
                 break
             _unlink(part)
         if err:
             return {"ok": False, "reason": err[-300:]}
+        if os.path.lexists(out_final) and not _may_replace(out_final, replace_ok):      # appeared while we encoded
+            return {"ok": False, "reason": "a file named %s appeared there meanwhile: it is not replaced" % os.path.basename(out_final)}
         os.rename(part, out_final)
     except Stopped:
         _unlink(part)
@@ -851,8 +924,43 @@ def _dest_guard(root):
             return "STUDIO-SYS-02 is the live Drive mirror"
         if guard.excluded_uuid(guard.volume_uuid(root)):
             return "excluded volume"
+        if _looks_like_card(root):
+            return "that looks like a camera card: proxies and dailies never go onto a card"
     except OSError as e:
         return "unreadable (%s)" % e.strerror
+    return None
+
+
+def _looks_like_card(root):
+    """A camera card (or a plain volume carrying card folders): the same marks the Player export refuses (standalone.CARD_MARKS), or our own card-id marker."""
+    if not root or root == "/":
+        return False
+    from . import standalone
+    try:
+        if any(os.path.exists(os.path.join(root, m)) for m in standalone.CARD_MARKS) or os.path.exists(os.path.join(root, ".2t5-card-id")):
+            return True
+        return bool(re.search(r"\.(RDM|RDC)$", "\n".join(os.listdir(root)[:200]), re.I | re.M))
+    except OSError:
+        return False
+
+
+def _custom_problem(path, job_ids):
+    """Extra checks for a custom folder, per job: never inside the job's own offload copies (verified originals), never on the card the footage was read from."""
+    p = os.path.realpath(os.path.expanduser(path))
+    for jid in sorted(set(int(x) for x in job_ids)):
+        for d in db.q("SELECT root, rel_dir FROM job_dest WHERE job_id=? AND root IS NOT NULL", (jid,)):
+            tree = os.path.realpath(os.path.join(d["root"], d["rel_dir"] or ""))
+            if p == tree or p.startswith(tree.rstrip(os.sep) + os.sep):
+                return "that folder is inside the offloaded copy (%s): dailies never go in with the verified originals" % os.path.basename(d["root"].rstrip("/"))
+        j = db.one("SELECT source_path FROM job WHERE id=?", (jid,)) or {}
+        sp = j.get("source_path")
+        if sp and os.path.exists(sp):
+            try:
+                probe = p if os.path.exists(p) else os.path.dirname(p)
+                if os.stat(sp).st_dev == os.stat(probe).st_dev and _looks_like_card(mount_root(sp)):
+                    return "that is the card the footage was read from: nothing is ever written to a card"
+            except OSError:
+                pass
     return None
 
 
@@ -881,7 +989,7 @@ def out_path_for(pj, job_id, rel):
         return root, "/".join(x for x in (folder, "_player", d.get("rel_dir") or "", stem + ".mp4") if x), None
     if dest.get("mode") == "custom" and dest.get("path"):
         root = mount_root(dest["path"])
-        why = _dest_guard(root)
+        why = _dest_guard(root) or _custom_problem(dest["path"], [job_id])
         if why:
             return None, None, "destination refused: %s" % why
         base = os.path.relpath(os.path.abspath(dest["path"]), root)
@@ -919,7 +1027,7 @@ def create_job(preset, clip_refs, dest=None, name=None, auto=False, kind="dailie
     if dest.get("mode") == "custom":
         if not dest.get("path"):
             raise ValueError("destination path missing")
-        why = _dest_guard(mount_root(dest["path"]))
+        why = _dest_guard(mount_root(dest["path"])) or _custom_problem(dest["path"], [r[0] for r in rows])
         if why:
             raise ValueError("destination refused: %s" % why)
     pos = (db.one("SELECT COALESCE(MIN(pos),1)-1 p FROM pjob WHERE state IN ('queued','running','paused','stopped')")["p"] if top
@@ -963,8 +1071,9 @@ def expand_selection(clip_ids=None, roll=None):
 # estimates it; once frames are done the job's own measured cpu-seconds replace the estimate.
 # MEASURED 2026-11-08 on this Mac (bundled ffmpeg 9.0.2, 1080p25 source, taskpolicy -b): (cpu ms per frame, wall ms per frame) at 1920x1080. Joules come from power.joules().
 MEASURED_1080P = {("prores", True): (34.5, 15.0), ("prores", False): (420.0, 195.0), ("dnxhr", False): (48.6, 21.1), ("h264", True): (14.5, 8.0), ("h264", False): (125.2, 53.8),
-                  ("h265", True): (18.5, 9.6), ("h265", False): (260.7, 107.8), ("player", False): (61.4, 25.4)}
-J_PER_MPIX = {k: power.joules(c / 1000.0, w / 1000.0, k[1] and k[0] != "player") / 2.0736 for k, (c, w) in MEASURED_1080P.items()}
+                  ("h265", True): (18.5, 9.6), ("h265", False): (260.7, 107.8), ("player", False): (61.4, 25.4),
+                  ("player", True): (14.5, 8.0)}      # the player proxy on the media engine: estimated from the measured h264 hardware row (same encoder, same size) until it is measured on a real job
+J_PER_MPIX = {k: power.joules(c / 1000.0, w / 1000.0, k[1]) / 2.0736 for k, (c, w) in MEASURED_1080P.items()}
 
 
 def energy_view(j, frames_total, frames_done):
@@ -972,7 +1081,7 @@ def energy_view(j, frames_total, frames_done):
     try:
         preset = json.loads(j["preset_json"])
         fam = CODECS[preset["codec"]]["fam"]
-        hw = fam in ("prores", "h264", "h265")
+        hw = fam in ("prores", "h264", "h265", "player") and HW
         tgt = preset.get("res") or {}
         w, h = out_dims(1920 * 2, 1080 * 2, tgt) if tgt.get("mode") in ("half", "quarter", "full") else out_dims(3840, 2160, tgt)
         mpix = w * h / 1e6
@@ -1155,8 +1264,14 @@ class Worker(threading.Thread):
                 base = os.path.join(c["out_root"], c["out_rel"])
                 for f in glob.glob(os.path.splitext(base)[0] + ".part-*" + os.path.splitext(base)[1]):
                     _unlink(f)                  # our own half-written file, named .part-<pid>
+                for dd in glob.glob(os.path.join(os.path.dirname(base), "dit-px-*")):
+                    _cleanup_dir(dd)            # the RED / ARRI decode folder of the clip that was running
             db.run("UPDATE pjob_clip SET state='queued' WHERE pjob=? AND job_id=? AND rel=?", (c["pjob"], c["job_id"], c["rel"]))
         db.run("UPDATE pjob SET state='queued' WHERE state='running'")
+        try:
+            sweep_leftovers()
+        except Exception:
+            log.exception("sweep leftovers")
 
     def wake(self):
         with self.cv:
@@ -1217,7 +1332,7 @@ class Worker(threading.Thread):
             by.setdefault((c["job_id"], c["out_root"], rd), []).append(c)
         for (jid, root, d), _cs in by.items():
             data, _w = ale.build([jid], {"copy": "A"})
-            with open(os.path.join(root, d, roll_of(jid) + ".ale"), "wb") as f:
+            with open(_unique(os.path.join(root, d, roll_of(jid) + ".ale")), "xb") as f:          # "x": never replaces a file that is already there
                 f.write(data)
 
     # --- one clip
@@ -1243,12 +1358,13 @@ class Worker(threading.Thread):
                     facts = source_facts(jid, rel)
                     guard.safe_mkdirs(root, os.path.dirname(out_rel))
                     out = os.path.join(root, out_rel)
+                    ours = bool(db.one("SELECT 1 x FROM pjob_clip WHERE out_root=? AND out_rel=? AND state IN ('done','failed','running')", (root, out_rel)))
                     db.run("UPDATE pjob_clip SET out_root=?, out_rel=? WHERE pjob=? AND job_id=? AND rel=?", (root, out_rel, pid, jid, rel))
                     if os.path.isfile(out) and not os.path.isfile(out + ".dit-never"):
                         taken = db.one("SELECT 1 x FROM pjob_clip WHERE out_root=? AND out_rel=? AND NOT (pjob=? AND job_id=? AND rel=?) AND state='done'", (root, out_rel, pid, jid, rel))
                         if taken:
                             raise OSError("name collision: another source already made %s" % os.path.basename(out))
-                    res = encode_clip(facts, preset, out, runner)
+                    res = encode_clip(facts, preset, out, runner, replace_ok=ours)
         except Stopped:
             res = {"stopped": True}
         except (KeyError, OSError, guard.GuardError, ValueError) as e:

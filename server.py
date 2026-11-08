@@ -75,6 +75,11 @@ class ReadOnlyHub(chain.Hub):
 
     def start(self):
         db.init()
+        try:
+            from dit import dailies
+            dailies.reap_orphans()                 # a standby / fenced machine runs no queue, but a killed server's encoders (Player exports) must still be ended
+        except Exception:
+            pass
 
     def stop(self):
         pass
@@ -327,7 +332,7 @@ def _thumb(jid, rel, q, body, h):
 
 # ---------------- built-in player, proxies / dailies, LUTs, power (docs/player-api.md) ----------------
 @route("GET", "/api/clips/([^/]+)/play")
-def _play(cid, q, body, h): return player.play_doc(cid)
+def _play(cid, q, body, h): return player.play_doc(cid, request_proxy=False)       # a GET never queues work or writes: the Build button (POST /api/clips/<id>/proxy) starts a proxy
 
 @route("GET", "/api/clips/([^/]+)/media")
 def _media(cid, q, body, h): return player.media(cid, q.get("kind"))
