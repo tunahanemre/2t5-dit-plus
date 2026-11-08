@@ -31,7 +31,7 @@
   let P = null, LUTS = null;
 
   /* ------------------------------------------------------------ small helpers */
-  const base = (c) => `/clips/${c.clip_id || c.job_id + '~' + encodeURIComponent(c.rel)}`;       /* the server's clip id: <job id>~<url-encoded rel> (library rows carry it as clip_id) */
+  const base = (c) => c.base || `/clips/${c.clip_id || c.job_id + '~' + encodeURIComponent(c.rel)}`;   /* SOLO: the 2T5 DIT+ Player window gives a clip its own route base (ui/solo.js) */       /* the server's clip id: <job id>~<url-encoded rel> (library rows carry it as clip_id) */
   const nameOf = (c) => (c.name || String(c.rel || '').split('/').pop());
   const fmtOff = (smp, sr, fps) => { if (smp == null || !sr) return ''; const s = smp / sr; return `${s >= 0 ? '+' : '-'}${Math.abs(s).toFixed(3)} s (${(s * fps).toFixed(1)} fr)`; };
   function tcFrames(t, fps) {
@@ -96,7 +96,7 @@
   function open(c) {
     if (!c || c.kind === 'sound' || c.kind === 'other') return;
     if (P) close(true);
-    const root = document.createElement('div'); root.className = 'plyr'; root.innerHTML = shell(c); document.body.appendChild(root);
+    const root = document.createElement('div'); root.className = 'plyr' + (c.standalone ? ' solo' : ''); root.innerHTML = shell(c); document.body.appendChild(root);
     const V = $('video', root), cv = $('.pl-cv', root), img = $('.pl-still', root);
     const vw = ls('dit-pl-view', {}), cam = c.camera || '-';
     P = { c, root, V, cv, img, back: document.activeElement, info: null, ready: false, mode: 'still', fps: +c.fps || 25, n: Math.max(1, Math.round((+c.duration || 0) * (+c.fps || 25))), w: 1920, h: 1080,
@@ -118,7 +118,8 @@
     return P;
   }
   function close(silent) {
-    if (!P) return; const p = P; P = null;
+    if (!P) return; if (P.c.standalone && silent !== true) { if (document.fullscreenElement) try { document.exitFullscreen(); } catch (e) {} return; }   /* SOLO: the window is the player, Esc only leaves full screen */
+    const p = P; P = null;
     pauseRaw(p); clearInterval(p.meterT); clearInterval(p.pollT); clearInterval(p.revT); if (p.ro) p.ro.disconnect();
     document.removeEventListener('keydown', onKey, true);
     const i = KIT.layers.indexOf(p.me); if (i >= 0) KIT.layers.splice(i, 1);
@@ -145,7 +146,7 @@
     p.tc0 = tcFrames(i.tc_start || c.tc, p.fps) || 0; p.curve = G.curveOf(i.camera_log);
     p.audio = (i.audio || []).slice(); p.chapters = i.chapters || [];
     const kindTxt = i.kind === 'native' ? 'Original file' : i.kind === 'proxy' ? 'Proxy' : '';
-    $('#pl-chips', p.root).innerHTML = [c.camera, kindTxt, i.codec || c.codec, (i.width ? i.width + 'x' + i.height : c.res), p.fps + ' fps', i.camera_log].filter(Boolean).map((x) => `<span class="chip">${esc(x)}</span>`).join('');
+    $('#pl-chips', p.root).innerHTML = [c.camera, kindTxt, i.codec || c.codec, (i.width ? i.width + 'x' + i.height : c.res), p.fps + ' fps', i.camera_log].concat(c.standalone ? [i.tc_start && 'TC ' + i.tc_start, p.n && dur(p.n, p.fps)] : []).filter(Boolean).map((x) => `<span class="chip">${esc(x)}</span>`).join('');
     const st = i.status;
     if (st === 'ready' && i.src) {
       if (p.mode !== 'video' || p.srcUrl !== i.src) { p.mode = 'video'; p.srcUrl = i.src; p.vready = false; p.V.src = i.src; p.V.load(); }
@@ -263,7 +264,7 @@
     p.cam = { key: 'cam', group: 'camera', label: (camE && camE.label) || nameOf(c), mute: false };
     p.rec = list.filter((a) => a.kind !== 'camera').map((a, n) => {
       const L = ((c.link && c.link.links) || []).find((l) => (l.other && (a.label || '').indexOf(l.other.name) >= 0)) || ((c.link && c.link.links) || [])[n] || {};
-      return { key: 'r' + n, group: 'rec', label: a.label || (L.other && L.other.name) || 'Recorder', src: a.src, kind: a.kind, sr: +a.sample_rate || 48000, off: a.offset_samples == null ? null : +a.offset_samples / (+a.sample_rate || 48000), offS: a.offset_samples, ch: a.channels, method: a.method || L.method || '', mute: false, st: 'idle' };
+      return { key: 'r' + n, group: 'rec', label: a.label || (L.other && L.other.name) || 'Recorder', src: a.src, ab: a.ab, kind: a.kind, sr: +a.sample_rate || 48000, off: a.offset_samples == null ? null : +a.offset_samples / (+a.sample_rate || 48000), offS: a.offset_samples, ch: a.channels, method: a.method || L.method || '', mute: false, st: 'idle' };
     });
     renderSound();
   }
@@ -272,7 +273,7 @@
     p.rec.forEach(async (t) => {
       if (t.st !== 'idle' || !t.src) return; t.st = 'loading'; renderSound();
       try {
-        const r = await fetch(t.src); if (!r.ok) throw new Error(r.statusText); const ab = await r.arrayBuffer(); if (P !== p) return;
+        let ab = t.ab; if (!ab) { const r = await fetch(t.src); if (!r.ok) throw new Error(r.statusText); ab = await r.arrayBuffer(); }  if (P !== p) return;
         t.buf = await p.A.ctx.decodeAudioData(ab); t.gain = p.A.ctx.createGain(); t.an = p.A.ctx.createAnalyser(); t.an.fftSize = 1024; t.gain.connect(t.an); t.an.connect(p.A.ctx.destination); t.st = 'ready';
         audioGains(); if (p.playing) audioStart();
       } catch (e) { t.st = 'failed'; t.err = e.message; }
@@ -322,6 +323,19 @@
     const row = (t, name, line) => `<div class="pl-trk" data-trk="${t.key}"><button type="button" class="btn pl-mute" data-mute="${t.key}" aria-pressed="${t.mute}" title="${t.mute ? 'Unmute' : 'Mute'} this track" aria-label="Mute ${esc(name)}">${t.mute ? 'Muted' : 'On'}</button>
       <div class="pl-tn"><b class="mono">${esc(name)}</b><span class="small muted">${esc(line)}</span></div><span class="mtr" data-mtr="${t.key}" aria-hidden="true"><i></i></span></div>`;
     $('#pl-tracks', p.root).innerHTML = row(p.cam, p.cam.label, 'Camera sound, in the picture file') + (p.rec.length ? p.rec.map((t) => row(t, t.label, `${t.kind === 'camera_wav' ? 'Camera WAV' : 'Recorder'} · ${t.method || 'linked'} · ${t.offS != null ? 'offset ' + fmtOff(t.offS, t.sr, p.fps) : 'offset unknown'}${t.st === 'loading' ? ' · loading' : t.st === 'failed' ? ' · could not load' : ''}`)).join('') : `<div class="small muted">${esc(noRecWhy)}</div>`);
+    drawWaves(p);
+  }
+  /* a small waveform under each recorder track once its file is decoded (peaks per pixel column, drawn in the page ink) */
+  function drawWaves(p) {
+    p.rec.forEach((t) => {
+      if (!t.buf && !t.wv && (t.src || t.ab) && !t.wvTried) {      /* not decoded for playback yet (no key pressed): decode once, offline, only to draw the waveform */
+        t.wvTried = true; (async () => { try { const ab = t.ab ? t.ab.slice(0) : await (await fetch(t.src)).arrayBuffer(); t.wv = await new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, 1, 44100).decodeAudioData(ab); if (P === p) drawWaves(p); } catch (e) {} })();
+      }
+      const buf = t.buf || t.wv; if (!buf) return; const row = $(`[data-trk="${t.key}"] .pl-tn`, p.root); if (!row || $('canvas.pl-wv', row)) return;
+      const cv = document.createElement('canvas'); cv.className = 'pl-wv'; cv.width = 480; cv.height = 28; cv.setAttribute('role', 'img'); cv.setAttribute('aria-label', 'Waveform of ' + t.label); row.appendChild(cv);
+      const d = buf.getChannelData(0), step = Math.max(1, Math.floor(d.length / cv.width)), g = cv.getContext('2d'), ink = getComputedStyle(cv).color || '#888'; g.fillStyle = ink;
+      for (let x = 0; x < cv.width; x++) { let mx = 0; for (let k = 0; k < step; k += Math.max(1, step >> 5)) { const v = Math.abs(d[x * step + k] || 0); if (v > mx) mx = v; } const h = Math.max(1, mx * cv.height); g.fillRect(x, (cv.height - h) / 2, 1, h); }
+    });
   }
   function setSrc(k) { const p = P; if (k === 'recorder' || k === 'both') { if (!hasRec()) return; } p.srcSel = k; lsSet('dit-pl-aud', k); audioGains(); renderSound(); toast({ camera: 'Camera sound', recorder: 'Recorder sound', both: 'Camera and recorder together' }[k], 1200); }
   function cycleSrc() { const o = hasRec() ? ['camera', 'recorder', 'both'] : ['camera']; setSrc(o[(o.indexOf(effSrc()) + 1) % o.length]); }
@@ -426,7 +440,7 @@
         <div class="seg" role="group" aria-label="Peaking sensitivity">${['Low', 'Medium', 'High'].map((k, i) => `<label><input type="radio" name="pl-ps" data-psens="${i}" ${p.psens === i ? 'checked' : ''}><span>${k}</span></label>`).join('')}</div></div>
       ${['fc', 'zebra', 'peak'].map((k) => slider(k, OPS.find((o) => o[0] === k)[1], p.cfg.op[k])).join('')}
       <label class="chk"><input type="checkbox" data-stills ${p.wantStills ? 'checked' : ''}> Exact frame stills when paused <span class="small muted">(the server's frame, for RAW and for players that cannot step exactly)</span></label>`;
-    $('#pl-clip', p.root).innerHTML = `<div class="row"><button type="button" class="flagb" data-fld="flag" aria-pressed="${!!flag}" ${ro}>${flag ? 'Flagged' : 'Flag'}</button>
+    $('#pl-clip', p.root).innerHTML = c.standalone ? '' : `<div class="row"><button type="button" class="flagb" data-fld="flag" aria-pressed="${!!flag}" ${ro}>${flag ? 'Flagged' : 'Flag'}</button>
       <span class="stars" role="group" aria-label="Rating">${[1, 2, 3, 4, 5].map((n) => `<button type="button" data-rate="${n}" aria-pressed="${n <= rate}" aria-label="${n} star${n > 1 ? 's' : ''}" ${ro}>&#9733;</button>`).join('')}</span>
       <button type="button" class="flagb" data-fld="circled" aria-pressed="${circ}" ${ro} title="Circle this take">${circ ? 'Circled' : 'Circle take'}</button></div>
       <div class="row"><button type="button" class="btn" data-pl-proxy title="Make proxies or dailies of this clip">Proxies...</button></div>
@@ -536,7 +550,7 @@
   });
   function onKey(e) {
     const p = P; if (!p || KIT.layers[KIT.layers.length - 1] !== p.me) return;
-    const t = e.target, typing = t.matches && t.matches('input:not([type=range]):not([type=radio]):not([type=checkbox]),textarea,select');
+    const t = e.target, typing = (t.matches && t.matches('input:not([type=range]):not([type=radio]):not([type=checkbox]),textarea,select')) || (t.closest && t.closest('[data-own-keys]'));   /* SOLO: the playlist keeps its own keys */
     if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); if (p.menu) { toggleMenu(); $('[data-pl="ov"]', p.root).focus(); } else close(); return; }
     if (e.key === 'Tab') { const f = $$('button:not([disabled]),input:not([disabled]),select:not([disabled]),[tabindex="0"]', p.root).filter((x) => x.offsetParent !== null); if (!f.length) return; const a = f[0], z = f[f.length - 1]; if (e.shiftKey && (document.activeElement === a || !p.root.contains(document.activeElement))) { e.preventDefault(); z.focus(); } else if (!e.shiftKey && (document.activeElement === z || !p.root.contains(document.activeElement))) { e.preventDefault(); a.focus(); } return; }
     if (t.matches && t.matches('input[type=range]') && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {      /* square sliders: arrow = 5%, Shift+arrow = 1% */
@@ -573,5 +587,9 @@
     if (!document.querySelector('#lib')) return; const c = window.DITSlate && (DITSlate.L.dk ? DITSlate.find(DITSlate.L.dk) : (hot.k && DITSlate.find(hot.k)));
     if (c && c.kind !== 'sound') { e.preventDefault(); open(c); }
   });
-  window.DITPlayer = { open, close: () => close(), refresh, state: () => P && ({ frame: P.frame, playing: P.playing, mode: P.mode, src: effSrc(), tool: P.tool, peak: P.peak, lut: lutActive(), cfg: P.cfg, curve: P.curve.label, n: P.n, fps: P.fps, exact: P.exact, rate: P.rate, loop: P.loop, inF: P.inF, outF: P.outF, ctx: P.A ? P.A.ctx.state : null, gl: !!P.gl, gains: P.A ? { cam: P.cam.gain ? P.cam.gain.gain.value : 0, rec: Math.max(0, ...P.rec.map((t) => (t.gain ? t.gain.gain.value : 0))) } : null }) };
+  /* SOLO: a sound file the user dropped on the window (or found beside the clip) joins the Recorder tracks; {label, src, sample_rate, offset_samples, method} as in /play audio[] */
+  function addAudio(a) { const p = P; if (!p) return; p.audio.push(Object.assign({ kind: 'recorder' }, a)); const keep = p.rec.filter((t) => t.buf); audioSetup(); p.rec.forEach((t) => { const k = keep.find((x) => x.src === t.src); if (k) Object.assign(t, { buf: k.buf, gain: k.gain, an: k.an, st: 'ready' }); }); if (p.A) loadRecorders(); renderSound(); }
+  /* SOLO: the marks, the clip's fps and the sound the window would use, for the Export panel */
+  const solo = () => P && ({ audio: P.audio, inF: P.inF, outF: P.outF, n: P.n, fps: P.fps, tc0: P.tc0, src: effSrc(), lut: lutActive() && P.lutName, info: P.info });
+  window.DITPlayer = { open, close: (s) => close(s), refresh, addAudio, solo, state: () => P && ({ frame: P.frame, playing: P.playing, mode: P.mode, src: effSrc(), tool: P.tool, peak: P.peak, lut: lutActive(), cfg: P.cfg, curve: P.curve.label, n: P.n, fps: P.fps, exact: P.exact, rate: P.rate, loop: P.loop, inF: P.inF, outF: P.outF, ctx: P.A ? P.A.ctx.state : null, gl: !!P.gl, gains: P.A ? { cam: P.cam.gain ? P.cam.gain.gain.value : 0, rec: Math.max(0, ...P.rec.map((t) => (t.gain ? t.gain.gain.value : 0))) } : null }) };
 })();

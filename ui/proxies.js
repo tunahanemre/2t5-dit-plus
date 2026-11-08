@@ -285,11 +285,11 @@ const DITProxies = (() => {
     return `<p class="nle-lead"><b>Same names, same frame rate and timecode as the source.</b> Only the picture size, codec, sound, LUT and what is burned in change.</p>
       <div class="pcards px-tiles">${D.presets.map(tile).join('')}</div>
       <div class="px-tgt small muted">For <b>${esc(T.label)}</b>${T.all ? ' (nothing is ticked on the Clips page)' : ''}${T.clips.length ? '' : ' - no clips found'}</div>
-      <fieldset><legend>Options</legend><div class="row">
+      <fieldset><legend>${T.hook ? 'Format, size and sound' : 'Options'}</legend><div class="row">
         <label class="f">Resolution<select data-pxo="res">${RES.map(([v, l]) => `<option value="${v}" ${o.res === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         <label class="f">Codec<select data-pxo="codec">${CODECS.map(([v, l]) => `<option value="${v}" ${o.codec === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         <div class="f"><span>Sound</span><span class="seg" role="radiogroup" aria-label="Sound">${AUDIO.map(([v, l]) => `<label><input type="radio" name="px-au" value="${v}" data-pxo="audio" ${o.audio === v ? 'checked' : ''}><span>${l}</span></label>`).join('')}</span></div></div>
-        <div class="small muted">Saved next to the clips on backup drive A, in the proxy folder, by preset and card. Never on STUDIO-SYS-01, STUDIO-SYS-02 or the Mac's own disk.</div></fieldset>
+        ${T.hook ? '' : '<div class="small muted">Saved next to the clips on backup drive A, in the proxy folder, by preset and card. Never on STUDIO-SYS-01, STUDIO-SYS-02 or the Mac\'s own disk.</div>'}</fieldset>
       <fieldset><legend>LUT</legend><div class="row"><button type="button" class="btn" data-pxlut aria-pressed="${lut.on}">${lut.on ? 'LUT on' : 'No LUT'}</button>
         <span class="small muted">${lut.on ? 'The picture is baked with the LUT.' : 'The picture stays as recorded (log / flat).'}</span>
         ${lut.on ? `<label class="f">LUT<select data-pxlm>${lutChoices(o)}</select></label>${lut.mode === 'upload' ? `<label class="f">.cube file<input type="file" accept=".cube" data-pxup></label><span class="small muted">${esc(lut.upname || 'none chosen')}</span>` : ''}` : ''}</div></fieldset>
@@ -299,31 +299,36 @@ const DITProxies = (() => {
         <span class="small muted">Quick place:</span><span class="px-spots" role="group" aria-label="Quick place for the selected item">${SPOTS.map(([k, l]) => `<button type="button" class="btn" data-pxspot="${k}" title="${l}" aria-label="${l}"><i class="sp ${k}"></i></button>`).join('')}</span></div>
         <div class="px-pv" id="px-pv"><div class="px-pvc"><b class="small muted">Before</b><div class="px-fr" id="px-before"><img alt="First frame before"></div></div><div class="px-pvc"><b class="small muted">After</b><div class="px-fr" id="px-after"><canvas></canvas><img alt="First frame after" class="px-raw"><div class="px-ov" id="px-ov"></div></div></div></div>
         <div class="small muted" id="px-pvn"></div><div class="px-items" id="px-items">${itemsHtml(o)}</div></fieldset>
-      <div class="px-est small" id="px-est" aria-live="polite"></div>`;
+      ${T.hook ? T.hook.html(o, T) : ''}<div class="px-est small" id="px-est" aria-live="polite"></div>`;   /* SOLO: the 2T5 DIT+ Player adds Range / Output groups here (ui/solo.js) */
   }
   async function open(sel) {
-    const T = targets(sel || {}); let pres = BUILTIN.slice(), luts = [], showId = '';
-    if (DITQueue.state.known) { try { const j = await api('/proxy-presets'); if ((j.presets || []).length) pres = j.presets.filter((p) => !p.internal && p.id !== 'player'); } catch (e) {} }
+    const T = targets(sel || {}); T.hook = sel && sel.hook; let pres = BUILTIN.slice(), luts = [], showId = '';
+    if (DITQueue.state.known || T.hook) { try { const j = await api('/proxy-presets'); if ((j.presets || []).length) pres = j.presets.filter((p) => !p.internal && p.id !== 'player'); } catch (e) {} }
+    if (sel && sel.presets) sel.presets.forEach((x) => { if (!pres.some((p) => p.id === x.id)) pres.push(x); });   /* SOLO: ProRes 422 / HQ, H.265 beside the three built-ins */
     try { const j = await api('/luts'); luts = (Array.isArray(j) ? j : j.luts || []).filter((l) => l && l.name); showId = (S.st && S.st.settings && S.st.settings.show_lut_id) || ''; } catch (e) {}
-    const lastId = ls('dit-px-last', 'dailies'); const start = pres.find((p) => p.id === lastId) || pres.find((p) => p.id === 'dailies') || pres[0];
+    const lastId = ls('dit-px-last', (sel && sel.defaultPreset) || 'dailies'); const start = pres.find((p) => p.id === lastId) || pres.find((p) => p.id === 'dailies') || pres[0];
     D = { T, presets: pres, luts, showId, o: full(start), dlg: null, img: null, selItem: 'tc', gl: null };
-    const dlg = KIT.dialog({ title: 'Make proxies / dailies', wide: true, html: '<div id="px-root"></div>', onclose: () => { D = null; } }); D.dlg = dlg;
+    if (T.hook && T.hook.init) T.hook.init(D.o, D);          /* SOLO: sound and LUT start from what the player is showing */
+    const dlg = KIT.dialog({ title: (sel && sel.title) || 'Make proxies / dailies', wide: true, html: '<div id="px-root"></div>', onclose: () => { D = null; } }); D.dlg = dlg;
+    if (T.hook) dlg.el.classList.add('px-solo');            /* SOLO: a settings drawer from the right edge (ui/solo.css) */
     const root = $('#px-root', dlg.el); D.root = root; paint(); root.addEventListener('click', onClick); root.addEventListener('input', onInput); root.addEventListener('change', onInput); root.addEventListener('pointerdown', onPointer); root.addEventListener('keydown', onKey);
     first(T.clips[0]);
   }
   function foot() {
-    const j = D.job; if (j) return `<div id="px-prog" data-qdlg="${j.id}"></div><div class="dlg-foot"><span class="why"></span><button type="button" class="btn" data-dlg-x2>Close</button></div>`;
+    const j = D.job, H = D.T.hook; if (j) return `<div id="px-prog" data-qdlg="${j.id}"></div><div class="dlg-foot"><span class="why"></span>${H ? '<button type="button" class="btn" data-pxfinder>Show in Finder</button>' : ''}<button type="button" class="btn" data-dlg-x2>Close</button></div>`;
+    if (H) return `<div class="dlg-foot"><span class="why" id="px-why"></span><button type="button" class="btn" data-dlg-x2>Close</button><button type="button" class="btn ghost" data-pxsave>Save as preset</button><button type="button" class="btn pri" data-pxgo="now" ${S.ro || !D.T.clips.length ? 'disabled' : ''}>${esc(H.label || 'Export')}</button></div>`;
     return `<div class="dlg-foot"><span class="why" id="px-why"></span><button type="button" class="btn" data-dlg-x2>Close</button><button type="button" class="btn" data-pxgo="queue" ${S.ro || !D.T.clips.length ? 'disabled' : ''}>Add to queue</button><button type="button" class="btn pri" data-pxgo="now" ${S.ro || !D.T.clips.length ? 'disabled' : ''}>Start now</button><button type="button" class="btn ghost" data-pxsave>Save as preset</button></div>`;
   }
   function paint() {
     const root = D.root; if (!root) return;
-    if (D.job) { root.innerHTML = `<p class="nle-lead">Job started. It is also in the queue on the Offload page and in the header.${D.skipped ? ` ${D.skipped} clip${D.skipped > 1 ? 's are' : ' is'} on the other Mac and was skipped.` : ''}</p>${foot()}`; const e = $('#px-prog', root); const jj = DITQueue.jobs().find((x) => String(x.id) === String(D.job.id)) || D.job; e.innerHTML = DITQueue.jobHtml(jj, { dialog: true, open: true }); e.dataset.qdlg = D.job.id; return; }
+    if (D.job) { root.innerHTML = `<p class="nle-lead">${D.T.hook ? 'Exporting. You can close this panel: the export keeps running.' : 'Job started. It is also in the queue on the Offload page and in the header.'}${D.skipped ? ` ${D.skipped} clip${D.skipped > 1 ? 's are' : ' is'} on the other Mac and was skipped.` : ''}</p>${foot()}`; const e = $('#px-prog', root); const jj = DITQueue.jobs().find((x) => String(x.id) === String(D.job.id)) || D.job; e.innerHTML = DITQueue.jobHtml(jj, { dialog: true, open: true }); e.dataset.qdlg = D.job.id; return; }
     const y = D.dlg.el.scrollTop; root.innerHTML = formHtml(D.o, D.T) + foot(); D.dlg.el.scrollTop = y; draw(); estimate();
   }
   async function first(c) {
     if (!c || !D) return; D.first = c;
-    try { const j = await api(`/clips/${idOf(c)}/play`); D.view_lut = j.view_lut; D.curve = j.camera_log; } catch (e) {}
-    const src = `/api/clips/${idOf(c)}/frame?f=0&w=640`; D.img = new Image(); D.img.crossOrigin = 'anonymous';
+    const bs = c.base || `/clips/${idOf(c)}`;               /* SOLO: a Player clip carries its own route base */
+    try { const j = await api(`${bs}/play`); D.view_lut = j.view_lut; D.curve = j.camera_log; } catch (e) {}
+    const src = `/api${bs}/frame?f=0&w=640`; D.img = new Image(); D.img.crossOrigin = 'anonymous';
     D.img.onload = () => { if (D) draw(); }; D.img.onerror = () => { if (D) { D.img = null; draw(); } }; D.img.src = src; draw();
   }
   /* before / after: the first frame as it is, and with the LUT and the burn-in (the LUT on the GPU, the burn-in as overlay items in % of the frame) */
@@ -360,6 +365,7 @@ const DITProxies = (() => {
     if (b.dataset.pxc) { return colorPop(b); }
     if (b.dataset.pxgo) return go(b.dataset.pxgo === 'queue');
     if (b.dataset.pxsave !== undefined) return savePreset();
+    if (b.dataset.pxfinder !== undefined && D.T.hook) return D.T.hook.reveal(D.job);
     if (b.dataset.dlgX2 !== undefined) D.dlg.close();
   }
   function moveTo(it, x, y) { const dx = x - it.x, dy = y - it.y; it.x = clamp(x, 0, 100); it.y = clamp(y, 0, 100); if (D.o.link && ['tc', 'name'].includes(it.id)) { const m = D.o.items.find((q) => q.id === (it.id === 'tc' ? 'name' : 'tc')); if (m) { m.x = clamp(m.x + dx, 0, 100); m.y = clamp(m.y + dy, 0, 100); } } }
@@ -421,7 +427,8 @@ const DITProxies = (() => {
     const o = D.o, T = D.T, why = $('#px-why', D.root); why.textContent = '';
     try {
       const pr = await preset(), body = { clip_ids: T.roll != null ? undefined : T.clips.map(idOf), roll: T.roll, preset: Object.assign({ base: ['edit', 'avid', 'dailies'].includes(o.id) ? o.id : undefined }, pr), dest: { mode: 'default' }, top: !queue };
-      const r = await api('/proxies', body); remember(); D.job = typeof r.job === 'object' && r.job ? r.job : { id: r.job_id || r.job || r.id }; D.skipped = r.skipped_other_mac && (r.skipped_other_mac.length != null ? r.skipped_other_mac.length : +r.skipped_other_mac) || 0; DITQueue.state.known = true; await DITQueue.load(true); paint(); toast(queue ? 'Added to the queue' : 'Started', 2200);
+      const H = T.hook, send = H ? H.body(o, T, pr) : body;   /* SOLO: the same preset form, sent to the Player export route in its own body */
+      const r = await api(H ? H.url(T) : '/proxies', send); remember(); D.job = typeof r.job === 'object' && r.job ? r.job : (r.jobs && r.jobs[0]) ? r.jobs[0] : { id: r.job_id || r.job || r.id }; D.skipped = r.skipped_other_mac && (r.skipped_other_mac.length != null ? r.skipped_other_mac.length : +r.skipped_other_mac) || 0; DITQueue.state.known = true; await DITQueue.load(true); paint(); toast(queue ? 'Added to the queue' : 'Started', 2200);
     } catch (e) { why.textContent = e.message; }
   }
   async function savePreset() {
