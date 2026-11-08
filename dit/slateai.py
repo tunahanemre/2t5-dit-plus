@@ -80,6 +80,8 @@ def key_set(provider, key):
     if provider not in ("claude", "gemini", "openai", "local"):
         raise ValueError("unknown provider")
     key = (key or "").strip()
+    if key and (len(key) > 400 or not re.fullmatch(r"[\x21-\x7e]+", key)):
+        raise ValueError("that does not look like an API key")
     if KEYSTORE is not None:
         if key: KEYSTORE[provider] = key
         else: KEYSTORE.pop(provider, None)
