@@ -170,7 +170,7 @@ try:
         ok("settings-dailies-off-by-default", val('[data-pxs="dailies_on"]', "checked") is False and pg.locator('[data-pxs="dailies_preset"] option').count() >= 3)
         ok("settings-power-note", "unplugged" in pg.inner_text("#px-set-host") and "Low Power Mode" in pg.inner_text("#px-set-host") and "Field mode" not in pg.inner_text("#px-set-host"))
         ok("floor-slider-in-details", pg.locator('details:has([data-pxs="floor"])').count() == 1)
-        pg.check('[data-pxs="dailies_on"]'); sl(.3); ok("settings-switch-sticks", pg.evaluate("JSON.parse(localStorage.getItem('dit-power')).auto_dailies_preset") == "dailies")
+        pg.check('[data-pxs="dailies_on"]'); sl(.3); ok("settings-switch-sticks", pg.evaluate("(S.st.settings && 'auto_dailies_preset' in S.st.settings) ? S.st.settings.auto_dailies_preset : JSON.parse(localStorage.getItem('dit-power')).auto_dailies_preset") == "dailies")      # merged server: a real setting; older server: the page's own memory
         pg.check('[data-pxs="power_on"]'); sl(.8); ok("power-saver-switch", pg.evaluate("DITPower.on()") is True and ("power", {"on": True}) in ST["calls"]); pg.uncheck('[data-pxs="power_on"]'); sl(.5); pg.uncheck('[data-pxs="dailies_on"]')
         pg.evaluate("()=>{const f=document.querySelector('[data-pxs=floor]');f.value=40;f.dispatchEvent(new Event('change',{bubbles:true}))}"); sl(.6); ok("floor-slider-saves", any(c[0] == "power" and c[1].get("floor_pct") == 40 for c in ST["calls"]))
 

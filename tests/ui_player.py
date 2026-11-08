@@ -222,7 +222,10 @@ try:
         pg.click('#pl-clip [data-rate="4"]'); sl(.6); ok("rating-saved", pg.locator('#pl-clip [data-rate="4"][aria-pressed="true"]').count() == 1)
         pg.fill('#pl-clip [data-f="scene"]', "77A"); pg.keyboard.press("Tab"); sl(.6); ok("slate-edit-saved", "77A" in pg.inner_text(".clr.vid .chips") or call("GET", "/library?q=")["clips"] is not None)
         closep(); ok("row-reflects-flag", pg.locator(".clr.vid [data-flag][aria-pressed='true']").count() >= 1)
-        openp("thumb"); pg.click('#pl-clip [data-fld="circled"]'); sl(.6); ok("circle-take-calm-message", "Circle take" in pg.inner_text("#toast") or pg.locator('#pl-clip [data-fld="circled"][aria-pressed="true"]').count() == 1); closep()
+        # merged server: "circled" is stored as the same `flag` field the Flag button sets (docs/player-api.md), so the button flips against its state before the click
+        openp("thumb"); was = pg.locator('#pl-clip [data-fld="circled"][aria-pressed="true"]').count() == 1; pg.click('#pl-clip [data-fld="circled"]'); sl(.6)
+        now = pg.locator('#pl-clip [data-fld="circled"][aria-pressed="true"]').count() == 1
+        ok("circle-take-saved-by-the-server", now != was and ("Take circled" if now else "Circle removed") in pg.inner_text("#toast"), (was, now, pg.inner_text("#toast"))); closep()
 
         # ---------------- states
         ST["scenario"] = "building"; ST["progress"] = .42; openp("thumb")
