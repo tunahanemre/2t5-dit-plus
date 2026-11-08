@@ -84,7 +84,7 @@ def build(job_id, read_root_dir, tele=None):
         for r in recs:
             if r.get("sound") and iss.get(r["file"]):
                 r["sound"]["chips"] = (r["sound"].get("chips") or []) + [{"id": "tc", "level": "warn", "text": t} for t in iss[r["file"]]]
-                db.run("UPDATE clip SET meta_json=? WHERE job_id=? AND rel=?", (json.dumps(r), job_id, r["file"]))
+                refresh_record(job_id, r["file"], r)
         from . import avsync, camprofile
         avsync.kick()
         tech = {r["file"]: r["technical"] for r in recs}
@@ -156,6 +156,20 @@ def write_to_drive(job_id, role, recs):
     return n
 
 
+_KEEP = ("user", "proxy", "slate_read", "slate_suggest", "slate_claim", "slate_agent")      # written by people / other workers meanwhile: a refresh of the build record never drops them
+
+
+def refresh_record(job_id, rel, rec):
+    """Replace the build record of a clip with a newer version of it (flags, sound chips) without losing what others wrote to the row since."""
+    def fn(cur):
+        keep = {k: cur[k] for k in _KEEP if k in cur}
+        cur.clear(); cur.update(rec); cur.update(keep)
+    try:
+        db.update_meta(job_id, rel, fn)
+    except KeyError:
+        pass
+
+
 def set_poster(job_id, rel, frame=None, mark_in=None, mark_out=None):
     """Store a poster override / in-out marks on the clip record and cut that clip's thumbnails again from the first verified copy. Never touches the card."""
     from . import thumbs as T
@@ -174,5 +188,16 @@ def set_poster(job_id, rel, frame=None, mark_in=None, mark_out=None):
     th = T.make(os.path.join(d["root"], d["rel_dir"], rel), config.path("thumbs", str(job_id)), "%s/%s" % (job_id, rel), m.get("technical") or {},
                 db.get_setting("thumb_mode", "fpl"), m.get("mark_in"), m.get("mark_out"), m.get("poster_override"))
     m["thumbs"] = [{k: x[k] for k in ("kind", "frame", "sha256", "w")} | {"file": os.path.basename(x["path"])} for x in th]
-    db.run("UPDATE clip SET meta_json=?, thumb=COALESCE(?,thumb) WHERE job_id=? AND rel=?", (json.dumps(m), next((x["path"] for x in th if x["kind"] in ("poster", "p50")), None), job_id, rel))
+    poster = next((x["path"] for x in th if x["kind"] in ("poster", "p50")), None)
+
+    def fn(cur):                                      # the (slow) frame cutting is done; only these keys are written, on top of whatever the record holds now
+        for k in ("poster_override", "mark_in", "mark_out"):
+            if k in m:
+                cur[k] = m[k]
+            else:
+                cur.pop(k, None)
+        cur["thumbs"] = m["thumbs"]
+    db.update_meta(job_id, rel, fn)
+    if poster:
+        db.run("UPDATE clip SET thumb=? WHERE job_id=? AND rel=?", (poster, job_id, rel))
     return {"ok": True, "thumbs": m["thumbs"]}

@@ -44,14 +44,11 @@ def _ms(ts):
 
 
 def _row(job_id, rel):
-    c = db.one("SELECT meta_json FROM clip WHERE job_id=? AND rel=?", (int(job_id), rel))
-    if not c:
-        raise KeyError("no such clip")
-    return json.loads(c["meta_json"] or "{}")
+    return db.read_meta(int(job_id), rel)                  # remembers what it read, so _save writes only what this code changed
 
 
 def _save(job_id, rel, m):
-    db.run("UPDATE clip SET meta_json=? WHERE job_id=? AND rel=?", (json.dumps(m), int(job_id), rel))
+    db.save_meta(int(job_id), rel, m)                      # read-modify-write inside one transaction: a parallel edit of another key is kept
 
 
 def owned(job_id):

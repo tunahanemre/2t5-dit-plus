@@ -116,19 +116,16 @@ def get_state(job_id, rel):
 
 
 def set_state(job_id, clip_rel, **kw):
-    def fn(c):
-        r = c.execute("SELECT meta_json FROM clip WHERE job_id=? AND rel=?", (job_id, clip_rel)).fetchone()
-        if not r:
-            return {}
-        m = json.loads(r[0] or "{}")
+    def fn(m):
         p = dict(m.get("proxy") or {})
         p.update(kw)
         p["updated"] = db.now()
         p["by"] = max(node.slot(), 0)
         m["proxy"] = p
-        c.execute("UPDATE clip SET meta_json=? WHERE job_id=? AND rel=?", (json.dumps(m), job_id, clip_rel))
-        return p
-    return db.tx(fn)
+    try:
+        return db.update_meta(job_id, clip_rel, fn)["proxy"]
+    except KeyError:
+        return {}
 
 
 def proxy_file(job_id, rel):

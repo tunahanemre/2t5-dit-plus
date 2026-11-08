@@ -305,6 +305,11 @@ def _projects(q, body, h):
 @route("GET", "/api/project/(\\d+)")
 def _project(pid, q, body, h): return api.project_detail(int(pid))
 
+@route("GET", "/api/project/(\\d+)/earlier")
+def _project_earlier(pid, q, body, h):
+    """Earlier versions of a project that lost the newest-wins merge between the two Macs (nothing is lost, it is listed here)."""
+    return {"versions": dual.row_history("project", int(pid)) if node.configured() else []}
+
 @route("GET", "/api/job/(\\d+)")
 def _job(jid, q, body, h):
     j = db.one("SELECT * FROM job WHERE id=?", (int(jid),))
@@ -746,7 +751,8 @@ def _with_circled(u):
 @route("POST", "/api/clip/fields")
 def _clip_fields(q, body, h):
     """Edit slate / review fields of one clip: scene shot take episode flag label rating caption comment. The newest edit of a field wins."""
-    return {"ok": True, "user": _with_circled(slate.set_fields(int(body["job_id"]), body["rel"], body["fields"]))}
+    u = _with_circled(slate.set_fields(int(body["job_id"]), body["rel"], body["fields"]))
+    return {"ok": True, "user": u, **slate.other_mac_note([int(body["job_id"])])}
 
 @route("POST", "/api/job/(\\d+)/slates")
 def _job_slates(jid, q, body, h):
@@ -765,7 +771,7 @@ def _clip_fields_bulk(q, body, h):
             return 400, {"error": "no such clip: %s" % rel}
     for k, v in body["fields"].items():
         slate.clean(k, v)                                         # refuses a bad value before anything is written
-    return {"ok": True, "n": len(clips), "users": [_with_circled(slate.set_fields(jid, rel, body["fields"])) for jid, rel in clips]}
+    return {"ok": True, "n": len(clips), "users": [_with_circled(slate.set_fields(jid, rel, body["fields"])) for jid, rel in clips], **slate.other_mac_note([j for j, _ in clips])}
 
 @route("GET", "/api/report/furniture")
 def _rfurn(q, body, h):
