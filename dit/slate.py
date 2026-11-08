@@ -5,8 +5,8 @@ from __future__ import annotations
 import json, re
 from . import db, dual, node
 
-FIELDS = ("scene", "shot", "take", "roll", "camera", "episode", "flag", "circled", "label", "rating", "caption", "comment", "wild", "roomtone", "falsestart", "tc")
-BOOL_FIELDS = ("flag", "circled", "wild", "roomtone", "falsestart")
+FIELDS = ("scene", "shot", "take", "roll", "camera", "episode", "flag", "circled", "label", "rating", "caption", "comment", "wild", "roomtone", "falsestart", "tc", "mos")
+BOOL_FIELDS = ("flag", "circled", "wild", "roomtone", "falsestart", "mos")
 SHARED_WITH_PAIR = ("scene", "shot", "take", "episode", "flag", "circled", "label", "rating", "caption", "comment", "wild", "roomtone", "falsestart")   # an edit on a sound clip also lands on its linked video clips, and back
 LABELS = ["Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Pink", "Grey"]
 CAPTION_MAX = 2000
