@@ -4,17 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>2T5 DIT+</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%2335D0FF'/%3E%3Cpath d='M4 8l3 3 5-6' stroke='%2304141B' stroke-width='1.8' fill='none'/%3E%3C/svg%3E">
+<!-- BRAND:begin favicon (2T5 mark) --><link rel="icon" type="image/png" sizes="32x32" href="/assets/brand/favicon-32.png"><link rel="icon" type="image/png" sizes="16x16" href="/assets/brand/favicon-16.png"><link rel="apple-touch-icon" href="/assets/brand/apple-touch-icon.png"><!-- BRAND:end -->
 <link rel="stylesheet" href="/app.css">
 <link rel="stylesheet" href="/features.css">
 <link rel="stylesheet" href="/player.css">
 <link rel="stylesheet" href="/proxies.css">
+<link rel="stylesheet" href="/brand.css"><!-- BRAND -->
 <script src="/theme.js"></script>
 </head>
 <body>
 <div class="app">
   <header class="top">
-    <span class="brand">2T5 DIT+</span>
+    <!-- BRAND:begin (one element: 2T5 mark + DIT+ wordmark; opens About) --><button type="button" class="brand" id="brand" aria-label="2T5 DIT+ by 2T5 Film. About"><span class="mk" aria-hidden="true"></span><span class="b-txt">DIT+</span></button><!-- BRAND:end -->
     <button class="chip" id="proj" title="Project and shooting day. Opens Setup."></button>
     <span id="dayc" hidden></span>
     <span class="grow"></span>
@@ -41,7 +42,7 @@
   <div class="cbar linkbar" id="linkbar" role="status" aria-live="polite" hidden><span class="ctext" id="cbtext"></span><button class="btn" id="cbmore">Details</button></div>
   <div class="ro" id="rob" hidden>This page is read-only from here. Act from the MacBook itself.</div>
   <div class="phead" id="phead"></div>
-  <main id="main"></main>
+  <main id="main"><div class="boot-mark" role="status"><span class="mk" aria-hidden="true"></span>Starting 2T5 DIT+</div><!-- BRAND: loading mark, replaced by the first screen --></main>
   <div class="undo" id="undo" role="status" aria-live="polite" hidden></div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 </div>
@@ -62,6 +63,7 @@
 <script src="/rules.js"></script>
 <script src="/calc.js"></script>
 <script src="/sections.js"></script>
+<script src="/brand.js"></script><!-- BRAND -->
 <script src="/boot.js"></script>
 </body>
 </html>

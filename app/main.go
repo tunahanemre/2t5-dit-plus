@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -16,6 +17,11 @@ import (
 )
 
 var buildStamp = "dev"
+
+// icon is the 2T5 mark on the app tile (same art as launcher/.../AppIcon.icns), shown in the native About panel.
+//
+//go:embed icon.png
+var icon []byte
 
 func env(k, d string) string {
 	if v := os.Getenv(k); v != "" {
@@ -42,7 +48,7 @@ func main() {
 		OnStartup: func(ctx context.Context) { a.startup() },
 		Mac: &mac.Options{
 			TitleBar:   mac.TitleBarDefault(),
-			About:      &mac.AboutInfo{Title: "2T5 DIT+", Message: "On-set data offload for 2T5 Film."},
+			About:      &mac.AboutInfo{Title: "2T5 DIT+", Message: "by 2T5 Film\nOn-set data offload, checked copies and reports.\n2t5.co", Icon: icon},
 			Appearance: mac.DefaultAppearance,
 		},
 	})
