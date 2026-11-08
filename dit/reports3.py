@@ -40,8 +40,13 @@ def day_clips(day_id, opts=None):
     return out
 
 
-def _external_audio(video, audios):
-    """True when an audio clip's timecode range overlaps the video's (the sound recorder ran while the camera did)."""
+def _external_audio(video, audios, eff=None):
+    """True when a sound file is linked to this video. The answer is the sound-sync result (the same source the Sync column and the NLE export use), so a repeating time-of-day
+    timecode on another day cannot count. Only a video the matching has not looked at yet (no result at all) falls back to an overlap of timecode ranges within the scope."""
+    if eff is not None:
+        e = eff.get((video["job"]["id"], video["rel"]))
+        if e is not None:
+            return bool(e["links"])
     a0 = _sec(video["tech"].get("timecode") or "", video["tech"].get("fps"))
     if a0 is None:
         return False
@@ -74,9 +79,14 @@ def stats_boxes(clips, opts=None):
         boxes.append({"h": "Clips", "stats": rows})
     if "workflow" in want:
         nv = len(video)
+        try:
+            from . import avsync
+            eff = avsync.effective_cached()
+        except Exception:
+            eff = None
         boxes.append({"h": "Workflow", "stats": [
             _row("All Video", video, nv), _row("With Custom Look", [c for c in video if c["m"].get("technical", {}).get("look") or c["m"].get("look")], nv),
-            _row("With External Audio", [c for c in video if _external_audio(c, audios)], nv),
+            _row("With External Audio", [c for c in video if _external_audio(c, audios, eff)], nv),
             _row("With Transcoded Clips", [c for c in video if os.path.splitext(os.path.basename(c["rel"]))[0].lower() in trans_stems], nv)]})
     if "labels" in want:
         rows = [_row(l, [c for c in video if slate.get(c["m"], "label") == l], len(video)) for l in slate.LABELS]

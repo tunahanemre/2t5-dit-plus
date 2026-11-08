@@ -6,7 +6,7 @@ counted from the start of the file) beats the middle frame and is kept when the 
 """
 from __future__ import annotations
 import hashlib, os
-from . import meta
+from . import meta, power
 
 SIZE = 440
 MODES = {"fpl": ("first", "poster", "last"), "p105090": ("p10", "p50", "p90")}
@@ -52,7 +52,7 @@ def make(path, outdir, key, tech, mode=DEFAULT_MODE, mark_in=None, mark_out=None
     for kind, frame in plan(tech, mode, mark_in, mark_out, poster_override):
         dst = os.path.join(outdir, "%s-%s.jpg" % (hashlib.sha1(key.encode()).hexdigest()[:16], kind))
         args = [ff, "-v", "error", "-y"] + ([] if ext in meta.STILL_EXT else ["-ss", "%.3f" % (frame / fps)]) + ["-i", path, "-frames:v", "1", "-vf", "scale=%d:-2" % SIZE, "-q:v", "4", dst]
-        if meta._run(args, 60) is None or not os.path.isfile(dst):
+        if meta._run(power.bg(args), 60) is None or not os.path.isfile(dst):
             continue
         sha = hashlib.sha256(open(dst, "rb").read()).hexdigest()
         out.append({"kind": kind, "frame": frame, "path": dst, "sha256": sha, "w": SIZE})

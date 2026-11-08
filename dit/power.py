@@ -8,7 +8,7 @@ overrides the floor for that job.
 Power saver = setting `power_saver: {on, auto, floor_pct}`. `on` is the manual switch. With `auto` it also turns itself on when macOS is in Low Power Mode or the Mac has been
 unplugged for more than 10 minutes; a person can still switch it off (on false, auto false)."""
 from __future__ import annotations
-import re, subprocess, time
+import os, re, subprocess, time
 from . import db
 
 TTL = 30.0
@@ -106,6 +106,27 @@ def gate(light=False, override=False):
     if r["pct"] >= floor or override:
         return True, None
     return False, "Waiting: battery %d%%, floor %d%%" % (r["pct"], floor)
+
+
+TASKPOLICY = "/usr/sbin/taskpolicy"
+
+
+def bg(argv):
+    """argv started at macOS background QoS (taskpolicy -b): the child yields to everything else and runs on the efficiency cores. For optional work only (never offload / copy / verify)."""
+    return ([TASKPOLICY, "-b"] if os.access(TASKPOLICY, os.X_OK) else []) + list(argv)
+
+
+def wait_light(stop_ev=None, poll=15.0):
+    """Block while light optional work (sound sync, slate reading) must wait for the battery floor. Returns True when it may go, False when `stop_ev` was set first."""
+    while True:
+        ok, _why = gate(light=True)
+        if ok:
+            return True
+        if stop_ev is not None:
+            if stop_ev.wait(poll):
+                return False
+        else:
+            time.sleep(poll)
 
 
 def status():

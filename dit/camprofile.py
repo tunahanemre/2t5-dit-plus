@@ -127,11 +127,7 @@ def summary(job_id):
 
 def camera_wavs_linked(job_id):
     from . import avsync
-    n = 0
-    for k, e in avsync.effective_all().items():
-        if k[0] == job_id:
-            n += sum(1 for l in e["links"] if str(l.get("method", "")).startswith("camera-wav"))
-    return n
+    return avsync.camera_wav_count(job_id)
 
 
 def record(job_id, files, texts=None):
