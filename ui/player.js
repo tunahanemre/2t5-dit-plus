@@ -31,7 +31,7 @@
   let P = null, LUTS = null;
 
   /* ------------------------------------------------------------ small helpers */
-  const base = (c) => `/clips/${c.job_id}~${encodeURIComponent(c.rel)}`;       /* the server's clip id: <job id>~<url-encoded rel> */
+  const base = (c) => `/clips/${c.clip_id || c.job_id + '~' + encodeURIComponent(c.rel)}`;       /* the server's clip id: <job id>~<url-encoded rel> (library rows carry it as clip_id) */
   const nameOf = (c) => (c.name || String(c.rel || '').split('/').pop());
   const fmtOff = (smp, sr, fps) => { if (smp == null || !sr) return ''; const s = smp / sr; return `${s >= 0 ? '+' : '-'}${Math.abs(s).toFixed(3)} s (${(s * fps).toFixed(1)} fr)`; };
   function tcFrames(t, fps) {
@@ -155,9 +155,10 @@
       if (st === 'building') {
         const pr = i.progress != null ? i.progress : (i.build && (i.build.frac != null ? i.build.frac : i.build.progress)), pct = pr == null ? null : Math.round(clamp(+pr, 0, 1) * 100);
         stateBanner(`<b>Building a proxy.</b> ${pct == null ? 'This takes a moment.' : pct + '% done.'} You can already step through exact frames.${pct == null ? '' : `<span class="bar"><i style="width:${pct}%"></i></span>`}`, 'info', `<button type="button" class="btn" data-pl="build">Build now</button>`);
-      } else if (st === 'needs_decoder') stateBanner(`<b>Needs a decoder.</b> ${esc(i.decoder_note || 'This format needs a decoder that is not installed here. Nothing is wrong with the clip.')}`, 'info');
-      else if (st === 'unsupported') stateBanner(`<b>Cannot be played here.</b> ${esc(i.decoder_note || ('The ' + (i.codec || c.codec || 'format') + ' format is not supported by the player.'))} The clip is untouched.`, 'info');
-      else if (st === 'other_mac' || i.on_peer || c.on_peer || c.peer) stateBanner(`<b>This clip is on the other Mac.</b> The file is not on this Mac, so it cannot be played here. Open the player on ${esc(i.peer || 'the other Mac')}.`, 'info');
+      } else if (st === 'other_mac' || i.on_other_mac || i.location === 'other_mac' || i.on_peer || c.on_peer || c.peer) stateBanner(`<b>This clip is on the other Mac.</b> The file is not on this Mac, so it cannot be played here. Open the player on ${esc(i.peer || 'the other Mac')}.`, 'info');
+      else if (i.location === 'missing') stateBanner('<b>The file is not on a drive that is plugged in.</b> Plug the drive in and open the player again.', 'info');
+      else if (st === 'needs_decoder') { const sg = i.signup; stateBanner(`<b>Needs a decoder.</b> ${esc(i.decoder_note || 'This format needs a decoder that is not installed here. Nothing is wrong with the clip.')}${sg && sg.url ? ` <a href="${esc(sg.url)}" target="_blank" rel="noopener">${esc(sg.what || 'Get the decoder')}</a>${sg.asks ? ' <span class="muted">(' + esc(sg.asks) + ')</span>' : ''}` : ''}`, 'info'); }
+      else if (st === 'unsupported') stateBanner(`<b>Cannot be played here.</b> ${esc(i.decoder_note || ('The ' + (i.codec || c.codec || 'format') + ' format is not supported by the player.'))} The clip is untouched.`, 'info', i.can_build_proxy ? '<button type="button" class="btn" data-pl="build">Build proxy</button>' : '');
       else if (st === 'error') stateBanner(`<b>The player could not start.</b> ${esc(i.error || '')}`, 'warn', `<button type="button" class="btn" data-pl="retry">Try again</button>`);
       else stateBanner(`<b>No playable picture yet.</b>`, 'info', `<button type="button" class="btn" data-pl="build">Build proxy</button>`);
       showStill(p.frame);
@@ -328,7 +329,7 @@
   /* ------------------------------------------------------------ view tools: LUT, false colour, zebra, peaking */
   async function lutSetup() {
     const p = P, cams = ls('dit-pl-lut', {}), sv = cams[p.camName];
-    if (!LUTS) { try { const j = await api('/luts'); LUTS = (Array.isArray(j) ? j : j.luts || []).map((x) => (typeof x === 'string' ? { name: x } : { ...x, src: x.src || x.url })); } catch (e) { LUTS = []; } }
+    if (!LUTS) { try { const j = await api('/luts'); LUTS = (Array.isArray(j) ? j : j.luts || []).filter((x) => !(x && x.dim === 1)).map((x) => (typeof x === 'string' ? { name: x } : { ...x, src: x.src || x.url })); } catch (e) { LUTS = []; } }
     if (P !== p) return; let auto = p.info && p.info.view_lut; if (auto && typeof auto === 'object') auto = auto.name || auto.id || auto.src;
     const it = LUTS.find((l) => l.id === auto || l.name === auto); p.baked = !!(p.info && p.info.view_lut_baked);
     p.autoLut = it ? it.name : (auto || ''); p.lutName = (sv && sv.name) || p.autoLut; p.lutOn = sv ? !!sv.on : !!p.autoLut;
@@ -413,11 +414,12 @@
   /* ------------------------------------------------------------ side panel: View + Clip */
   function drawStatic() {
     const p = P; if (!p) return; const c = p.c, ro = S.ro ? 'disabled' : '', val = DITSlate.val, flag = val(c, 'flag'), rate = val(c, 'rating'), circ = !!(val(c, 'circled') || (c.sound && c.sound.flags && c.sound.flags.circled));
-    const lutOpts = (LUTS || []).map((l) => `<option ${l.name === p.lutName ? 'selected' : ''}>${esc(l.name)}</option>`).join('');
+    const grp = {}; (LUTS || []).forEach((l) => { (grp[l.group || 'LUTs'] = grp[l.group || 'LUTs'] || []).push(l); });
+    const lutOpts = Object.entries(grp).map(([g, L]) => `<optgroup label="${esc(g)}">${L.map((l) => `<option ${l.name === p.lutName ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</optgroup>`).join('');
     $('#pl-view', p.root).innerHTML = `
       <div class="pl-vg"><label class="f">View LUT<select data-lutsel ${p.gl ? '' : 'disabled'} aria-label="View LUT"><option value="">${LUTS && LUTS.length ? 'No LUT chosen' : 'no LUTs found'}</option>${lutOpts}</select></label>
         <button type="button" class="btn" data-pl="split" aria-pressed="${p.split}" ${p.gl ? '' : 'disabled'} title="Left half without the LUT, right half with it">Compare</button></div>
-      <div class="small muted">${p.gl ? (p.autoLut ? `Picked for ${esc(p.curve.label)}: ${esc(p.autoLut)}.` : 'No LUT was picked for this clip.') : 'The view tools need WebGL2, which this browser does not have. The plain picture still plays.'} The choice is remembered per camera.</div>
+      <div class="small muted">${p.baked ? 'This picture already went through the camera maker\'s own Rec.709 conversion, so it needs no LUT. ' : ''}${p.gl ? (p.autoLut ? `Picked for ${esc(p.curve.label)}: ${esc(p.autoLut)}.` : 'No LUT was picked for this clip.') : 'The view tools need WebGL2, which this browser does not have. The plain picture still plays.'} The choice is remembered per camera.</div>
       <div class="pl-vg"><span class="small muted">Zebra</span><div class="seg" role="group" aria-label="Zebra level"><label><input type="radio" name="pl-zl" data-z1="0.95" ${p.z1 === .95 ? 'checked' : ''}><span>95%</span></label><label><input type="radio" name="pl-zl" data-z1="1" ${p.z1 === 1 ? 'checked' : ''}><span>100%</span></label></div>
         <label class="f pl-zn">Level<input type="number" min="50" max="100" step="1" value="${Math.round(p.z1 * 100)}" data-zn aria-label="Zebra level in percent"></label><label class="chk"><input type="checkbox" data-z2 ${p.z2 ? 'checked' : ''}> Skin zebra (52 to 56%)</label></div>
       <div class="pl-vg"><span class="small muted">Peaking</span><div class="seg" role="group" aria-label="Peaking colour">${['red', 'green', 'white'].map((k) => `<label><input type="radio" name="pl-pc" data-pcol="${k}" ${p.pcol === k ? 'checked' : ''}><span>${k[0].toUpperCase() + k.slice(1)}</span></label>`).join('')}</div>

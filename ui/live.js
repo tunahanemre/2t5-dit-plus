@@ -118,7 +118,7 @@
     es = new EventSource('/api/live/stream?hz=5');
     es.onmessage = (e) => {
       try {
-        const d = JSON.parse(e.data); if (d.proxy_queue && typeof DITQueue !== 'undefined') DITQueue.push(d.proxy_queue); lastAt = Date.now(); down = false; frames++; tick();
+        const d = JSON.parse(e.data); if (d.dailies !== undefined && typeof DITQueue !== 'undefined') DITQueue.live(d.dailies); lastAt = Date.now(); down = false; frames++; tick();
         const s = JSON.stringify(Object.assign({}, d, { t: 0 })) + [...open].join(); if (s === sig && last) return;
         sig = s; last = d; schedule();
       } catch (_) {}

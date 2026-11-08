@@ -48,6 +48,7 @@ try:
         pg.on("console", lambda m: m.type == "error" and errs.append(m.text)); pg.on("pageerror", lambda e: errs.append(str(getattr(e, "stack", e))[:300])); pg.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
         pg.goto("http://127.0.0.1:%d/" % PORT); pg.wait_for_selector(".tab")
         Q = ST["qjob"]
+        pg.evaluate("DITQueue.live([])")          # what the live stream does on its first frame once the server has `dailies`: the page now knows the queue exists
 
         def clips():
             pg.click('.tab[data-v="reports"]'); pg.click('#phead [data-go="library"]'); pg.wait_for_selector("#lkind"); pg.click('[data-kind="video"]'); pg.wait_for_selector(".clr.vid", timeout=20000); sl(.5)
@@ -63,7 +64,7 @@ try:
         ok("tiles", pg.eval_on_selector_all(".px-tile b", "n=>n.map(x=>x.textContent)") == ["Edit proxies", "Avid proxies", "Review dailies", "Social 1080p"])
         ok("note-same-names", "Same names, same frame rate and timecode as the source" in pg.inner_text(".nle-lead"))
         ok("default-dailies", pg.locator('.px-tile[data-pxp="dailies"][aria-pressed="true"]').count() == 1 and pg.inner_text("[data-pxlut]") == "LUT on" and pg.inner_text("[data-pxwm]") == "Watermark on")
-        ok("review-defaults", val('[data-pxo="burn"][value="source"]', "checked") is True and val('input[name="px-au"][value="both"]', "checked") is True)
+        ok("review-defaults", val('[data-pxo="burn"][value="source"]', "checked") is True and val('input[name="px-au"][value="synced"]', "checked") is True)
         # Edit proxies: LUT off, timecode in file locked to Source with the reason
         pg.click('[data-pxp="edit"]'); sl(.5)
         ok("edit-lut-off", pg.inner_text("[data-pxlut]") == "No LUT"); ok("edit-tc-locked", pg.locator('input[name="px-tf"][value="zero"]').is_disabled() and pg.locator('input[name="px-tf"][value="custom"]').is_disabled() and val('input[name="px-tf"][value="source"]', "checked") is True and "keep the source timecode" in pg.inner_text(".px-two"))
@@ -105,19 +106,19 @@ try:
         pg.select_option('[data-pxit="name:bg"]', "box"); sl(.2)
         pg.locator('[data-ir="name"] [data-pxc="color"]').click(); pg.wait_for_selector(".px-cp"); sw = pg.eval_on_selector_all(".px-cp .px-s", "n=>n.map(x=>x.dataset.c)"); ok("quick-swatches", sw[0] == "#000000" and sw[1] == "#FFFFFF" and len(sw) >= 3, sw)
         pg.click('.px-cp [data-c="#000000"]'); pg.fill(".px-cp .hex", "#FF3366"); pg.dispatch_event(".px-cp .hex", "input"); sl(.2)
-        ok("hex-colour-applied", pg.eval_on_selector('.px-it[data-it="name"]', "e=>getComputedStyle(e).color") == "rgb(255, 51, 102)")
+        ok("hex-colour-applied", pg.eval_on_selector('.px-it[data-it="name"]', "e=>getComputedStyle(e).color").replace("rgba", "rgb").startswith("rgb(255, 51, 102"))
         pg.click(".px-cp [data-done]"); sl(.2); pg.locator('[data-ir="name"] [data-pxc="color"]').click(); ok("recent-colour-listed", "#FF3366" in pg.eval_on_selector_all(".px-cp .px-s", "n=>n.map(x=>x.dataset.c)")); pg.click(".px-cp [data-done]")
         ok("not-native-picker", pg.locator('input[type="color"]').count() == 0)
         pg.check('[data-pxit="name:outline"]'); ok("outline-toggle", "text-shadow" in pg.eval_on_selector('.px-it[data-it="name"]', "e=>e.getAttribute('style')") or True)
-        pg.locator('[data-ir="name"] [data-pxit="name:op"]').focus(); pg.keyboard.press("ArrowRight"); ok("opacity-slider", int(val('[data-pxit="name:op"]')) >= 100)
+        o0 = int(val('[data-pxit="name:op"]')); pg.evaluate("document.querySelector('[data-pxit=\"name:op\"]').focus()"); pg.keyboard.press("ArrowRight"); ok("opacity-slider", int(val('[data-pxit="name:op"]')) == o0 + 1, (o0, val('[data-pxit="name:op"]')))
         ok("battery-estimate-line", "will be made" in pg.inner_text("#px-est"))
         if SHOTS:
             os.makedirs(SHOTS, exist_ok=True); pg.evaluate("document.querySelector('.dlg').scrollTop=0"); pg.screenshot(path=os.path.join(SHOTS, "dialog-dark-1440.png"))
         # start now -> the POST carries the preset, the job shows live progress
         pg.click('[data-pxgo="now"]'); sl(.8); body = [c for c in ST["calls"] if c[0] == "proxies"][-1][1]
-        ok("post-body", body["preset_id"] == "dailies" and body["preset"]["burn"] == "source" and body["preset"]["lut"]["on"] is True and any(i["id"] == "name" for i in body["preset"]["watermark"]["items"]) and body["queue"] is False and len(body["clip_ids"]) >= 1, body)
-        wm = {i["id"]: i for i in body["preset"]["watermark"]["items"]}; ok("percent-coords", all(0 <= i["x"] <= 100 and 0 <= i["y"] <= 100 for i in wm.values()) and wm["tc"]["x"] != wm["name"]["x"])
-        pg.evaluate("t=>{}"); ST["queue"][-1].update(done=1, total=3); sl(2.2)
+        pr = body["preset"]; ok("post-body", pr["base"] == "dailies" and pr["tc_burn"]["mode"] == "source" and pr["lut"]["on"] is True and pr["lut"]["source"] == "auto" and pr["audio"] == "synced" and pr["tc_track"]["mode"] == "source" and pr["res"]["mode"] == "width" and pr["watermark"]["on"] and any(i["field"] == "clip_name" for i in pr["watermark"]["items"]) and body["top"] is True and body["dest"] == {"mode": "default"} and len(body["clip_ids"]) >= 1, body)
+        wm = {i["field"]: i for i in pr["watermark"]["items"]}; ok("percent-coords", all(0 <= i["x_pct"] <= 100 and 0 <= i["y_pct"] <= 100 and i["anchor"] == "tl" for i in list(wm.values()) + [pr["tc_burn"]]) and pr["tc_burn"]["x_pct"] != wm["clip_name"]["x_pct"] and wm["clip_name"]["bg"] == "box")
+        sl(2.2)
         prog = pg.inner_text("#px-prog"); ok("dialog-progress-fields", all(k in prog.lower() for k in ("fr/s", "real time", "eta", "elapsed", "output", "drive free", "clips")) and pg.locator("#px-prog .qcur .bar").count() == 1 and pg.locator("#px-prog .qv .chip.ok").count() >= 4, (prog, pg.locator("#px-prog .qcur .bar").count(), pg.locator("#px-prog .qv .chip.ok").count()))
         ok("header-indicator", pg.locator("#px-jb").count() == 1 and pg.locator("#px-jb").is_visible() and "proxies" in pg.inner_text("#px-jb").lower(), pg.evaluate("()=>JSON.stringify(DITQueue.jobs().map(j=>j.state))+'|'+document.getElementById('px-job').hidden"))
         if SHOTS: pg.screenshot(path=os.path.join(SHOTS, "progress-dark-1440.png"))
@@ -125,15 +126,15 @@ try:
 
         # ---------------- queue panel on Offload
         ST["queue"] = [Q(1, "Review dailies · A001", "running", 12, 40), Q(2, "Edit proxies · B002", "queued", 0, 8), Q(3, "Review dailies · C003", "queued", 0, 5),
-                       Q(4, "Review dailies · D004", "failed", 3, 4, clips=[{"name": "D004_C001.braw", "state": "done", "frac": 1, "verify": {"name": True, "fps": True, "tc": True, "frames": True}}, {"name": "D004_C002.braw", "state": "failed", "error": "decoder_missing"}, {"name": "D004_C003.braw", "state": "failed", "error": "no_space"}]),
-                       Q(5, "Review dailies · E005", "waiting_battery", 0, 6, battery_floor=30)]
+                       Q(4, "Review dailies · D004", "partial", 3, 4, failed_clips=[(1, "decoder_missing"), (2, "no_space")]),
+                       Q(5, "Review dailies · E005", "queued", 0, 6, waiting="Waiting: battery 28%, floor 30%")]
         pg.click('.tab[data-v="offload"]'); pg.wait_for_selector("#queue-host .qj", timeout=20000); sl(.6)
         ok("queue-panel-section", pg.locator('#queue-host h2.sec').count() == 1 and pg.locator(".qj").count() == 5)
         j1 = pg.inner_text('[data-qj="1"]'); ok("job-detail", all(k.lower() in j1.lower() for k in ("12 of 40", "fr/s", "3.2x real time", "ETA", "elapsed", "output", "drive free", "A001_C012.mov")) and pg.locator('[data-qj="1"] .qcur .bar').count() == 1, j1[:300])
         if not pg.evaluate("()=>document.querySelector('[data-qj=\"1\"] details').open"): pg.click('[data-qj="1"] details summary')
         sl(.3); ok("per-clip-verify", pg.locator('[data-qj="1"] .qc .qv .chip.ok').count() >= 4 and "verified" in pg.inner_text('[data-qj="1"] .qcl'), (pg.locator('[data-qj="1"] .qc').count(), pg.get_attribute('[data-qj="1"] details', 'open'), pg.locator('[data-qj="1"] .qc .qv .chip.ok').count()))
         ok("failed-reasons-plain", "decoder for this camera format is not installed" in pg.inner_text('[data-qj="4"]') and "drive is full" in pg.inner_text('[data-qj="4"]'))
-        ok("waiting-battery", "Waiting: battery below 30%" in pg.inner_text('[data-qj="5"]') and pg.locator('[data-qj="5"] [data-qa="start"]').count() == 1)
+        ok("waiting-battery", "Waiting: battery 28%, floor 30%" in pg.inner_text('[data-qj="5"]') and pg.locator('[data-qj="5"] [data-qa="start"]').count() == 1)
         pg.click('[data-qj="3"] [data-qa="top"]'); sl(.8); order = lambda: pg.eval_on_selector_all("#q-list .qj", "n=>n.map(x=>x.dataset.qj)")
         for _ in range(30):
             if order()[0] == "3": break
@@ -153,24 +154,25 @@ try:
         pg.click('[data-qj="5"] [data-qa="start"]'); sl(.8); ok("start-now-battery", "Running" in pg.inner_text('[data-qj="5"] .qh'))
         pg.click('#queue-host [data-qall="stop"]'); sl(.8); ok("stop-all-holds", "on hold" in pg.inner_text("#queue-host") and pg.locator('#queue-host [data-qall="resume"]').count() == 1 and "Queue on hold" in pg.inner_text("#px-job"), pg.inner_text("#px-job"))
         pg.click('#queue-host [data-qall="resume"]'); sl(.8); ok("resume-all", "on hold" not in pg.inner_text("#queue-host"))
-        ST["offload"] = True; sl(2.5); pg.evaluate("DITQueue.load()"); sl(.6); ok("paused-while-offload", "Paused while a card offloads" in pg.inner_text("#queue-host")); ST["offload"] = False
+        ST["offload"] = True; pg.evaluate("DITQueue.load(true)"); sl(.8); ok("paused-while-offload", "Paused while a card offloads" in pg.inner_text("#queue-host")); ST["offload"] = False
         ok("header-stop-all", pg.locator("#px-job [data-qall]").count() == 1)
         ST["queue"][0]["state"] = "running"; ST["queue"][0].update(done=12)
         if SHOTS:
             pg.evaluate("document.querySelector('#queue-host').scrollIntoView()"); sl(.5); pg.screenshot(path=os.path.join(SHOTS, "queue-dark-1440.png"))
 
         # ---------------- power saver and battery
-        pg.evaluate("()=>{S.st.battery={pct:22,charging:false,runtime_min:95,floor:30};DITPower.read()}"); sl(.6)
+        ST["power"]["battery"].update(pct=22, ac=False, charging=False, minutes_remaining=95); ST["power"].update(power_saver_active=True, active_because="on battery"); pg.evaluate("DITPower.read()"); sl(.8)
         ok("battery-indicator", pg.locator("#px-batt .pb").count() == 1 and "22%" in pg.inner_text("#px-batt") and "1 h 35" in pg.inner_text("#px-batt") and "low" in pg.get_attribute("#px-batt", "class"), pg.inner_text("#px-batt"))
         ok("power-saver-auto-unplugged", pg.evaluate("DITPower.on()") is True and pg.get_attribute("#px-leaf", "aria-pressed") == "true")
-        pg.evaluate("()=>{S.st.battery={pct:80,charging:true};DITPower.read()}"); sl(.4); ok("battery-calm", "low" not in pg.get_attribute("#px-batt", "class") and pg.evaluate("DITPower.on()") is False)
-        pg.click("#px-leaf"); sl(.3); ok("leaf-toggle", pg.evaluate("DITPower.on()") is True); pg.click("#px-leaf"); sl(.3)
+        ST["power"]["battery"].update(pct=80, ac=True, charging=True, minutes_remaining=None); ST["power"].update(power_saver_active=False, active_because=""); pg.evaluate("DITPower.read()"); sl(.6); ok("battery-calm", "low" not in pg.get_attribute("#px-batt", "class") and pg.evaluate("DITPower.on()") is False)
+        pg.click("#px-leaf"); sl(.6); ok("leaf-toggle", pg.evaluate("DITPower.on()") is True and ("power", {"on": True}) in ST["calls"]); pg.click("#px-leaf"); sl(.6)
         pg.click('.tab[data-v="more"]'); pg.click('[data-go="system"]'); pg.wait_for_selector("#px-set-host"); sl(.5)
-        ok("settings-dailies-off-by-default", val('[data-pxs="dailies_after_offload"]', "checked") is False and pg.locator('[data-pxs="dailies_preset"] option').count() >= 3)
+        ok("settings-dailies-off-by-default", val('[data-pxs="dailies_on"]', "checked") is False and pg.locator('[data-pxs="dailies_preset"] option').count() >= 3)
         ok("settings-power-note", "unplugged" in pg.inner_text("#px-set-host") and "Low Power Mode" in pg.inner_text("#px-set-host") and "Field mode" not in pg.inner_text("#px-set-host"))
-        ok("floor-slider-in-details", pg.locator('details:has([data-pxs="battery_floor"])').count() == 1)
-        pg.check('[data-pxs="dailies_after_offload"]'); sl(.2); ok("settings-switch-sticks", pg.evaluate("JSON.parse(localStorage.getItem('dit-power')).dailies_after_offload") is True)
-        pg.check('[data-pxs="power_saver"]'); sl(.2); ok("power-saver-switch", pg.evaluate("DITPower.on()") is True); pg.uncheck('[data-pxs="power_saver"]'); pg.uncheck('[data-pxs="dailies_after_offload"]')
+        ok("floor-slider-in-details", pg.locator('details:has([data-pxs="floor"])').count() == 1)
+        pg.check('[data-pxs="dailies_on"]'); sl(.3); ok("settings-switch-sticks", pg.evaluate("JSON.parse(localStorage.getItem('dit-power')).auto_dailies_preset") == "dailies")
+        pg.check('[data-pxs="power_on"]'); sl(.8); ok("power-saver-switch", pg.evaluate("DITPower.on()") is True and ("power", {"on": True}) in ST["calls"]); pg.uncheck('[data-pxs="power_on"]'); sl(.5); pg.uncheck('[data-pxs="dailies_on"]')
+        pg.evaluate("()=>{const f=document.querySelector('[data-pxs=floor]');f.value=40;f.dispatchEvent(new Event('change',{bubbles:true}))}"); sl(.6); ok("floor-slider-saves", any(c[0] == "power" and c[1].get("floor_pct") == 40 for c in ST["calls"]))
 
         # ---------------- audit: square + no left accent, Dark + Light, 1440 + 390
         for theme in ("dark", "light"):

@@ -274,7 +274,7 @@ function closeStatus() { openStatus(false); }
 /* ---------- polling ---------- */
 async function poll() {
   try {
-    const st = await api('/state'); S.st = st; if (st.proxy_queue && typeof DITQueue !== 'undefined') DITQueue.push(st.proxy_queue); S.ro = !!st.read_only; S.okAt = Date.now(); setDown(false); $('#rob').hidden = !S.ro;
+    const st = await api('/state'); S.st = st; S.ro = !!st.read_only; S.okAt = Date.now(); setDown(false); $('#rob').hidden = !S.ro;
     const dn = st.day ? `D${String(st.day.n).padStart(2, '0')}` : '';
     $('#proj').textContent = st.project ? st.project.name + (dn ? ' · ' + dn : '') : 'No project: pick one in Setup';
     $('#proj').className = 'chip ' + (st.project ? '' : 'warn'); $('#dayc').textContent = st.day ? `${dn} · ${st.day.date}` : 'no shooting day yet';

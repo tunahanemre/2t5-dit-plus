@@ -64,13 +64,13 @@ def install(ctx, ST, media):
 
     def play(route):
         sc = ST.get("scenario", "ready")
-        base = {"fps": FPS, "tc_start": "10:00:12:09", "duration_frames": N, "width": W, "height": H, "codec": "XAVC-I", "camera_log": ST.get("log"), "view_lut": "look", "kind": "proxy",
+        base = {"fps": FPS, "tc_start": "10:00:12:09", "duration_frames": N, "width": W, "height": H, "codec": "XAVC-I", "camera_log": ST.get("log"), "view_lut": {"id": "look", "name": "Contrast warm (test)", "url": "/api/_fxlut/look.cube", "dim": 3}, "clip_id": "9~x", "location": "here", "on_other_mac": False, "can_build_proxy": False, "view_lut_baked": False, "kind": "proxy",
                 "audio": [{"label": "A001_C003.mov", "kind": "camera", "src": "/api/_fx/clip.webm"}] + ([] if sc == "norec" else [rec]), "chapters": ST.get("chapters", []), "decoder_note": None}
         if sc in ("ready", "norec"): base.update(status="ready", src="/api/_fx/clip.webm")
         elif sc == "building": base.update(status="building", src=None, progress=ST.get("progress", .42), codec="BRAW", kind="native")
-        elif sc == "needs_decoder": base.update(status="needs_decoder", src=None, codec="REDCODE RAW", decoder_note="REDCODE RAW needs the RED decoder (REDline), which is not installed on this Mac. The frames below come from the camera's own thumbnail track.")
-        elif sc == "unsupported": base.update(status="unsupported", src=None, decoder_note="This file format cannot be read by the player.")
-        elif sc == "other_mac": base.update(status="other_mac", src=None, peer="the MacBook")
+        elif sc == "needs_decoder": base.update(status="needs_decoder", src=None, codec="REDCODE RAW", decoder_note="REDCODE RAW needs the RED decoder (REDline), which is not installed on this Mac. The frames below come from the camera's own thumbnail track.", signup={"url": "https://www.red.com/downloads", "what": "RED SDK download", "asks": "a free account"})
+        elif sc == "unsupported": base.update(status="unsupported", src=None, decoder_note="This file format cannot be read by the player.", can_build_proxy=True)
+        elif sc == "other_mac": base.update(status="unsupported", src=None, on_other_mac=True, location="other_mac")
         calls.append(("play", sc)); body(route, base)
 
     def frame(route):
@@ -91,43 +91,61 @@ def install(ctx, ST, media):
     ctx.route(re.compile(r".*/api/clips/[^/]+/frame\?.*"), frame)
     ctx.route(re.compile(r".*/api/clips/[^/]+/proxy$"), proxy)
     ctx.route(re.compile(r".*/api/_fx/.*"), fx)
-    ST.setdefault("queue", []); ST.setdefault("paused_all", False); ST.setdefault("offload", False)
+    ST.setdefault("queue", []); ST.setdefault("hold", False); ST.setdefault("offload", False); ST.setdefault("power", {"battery": {"has_battery": True, "pct": 80, "ac": True, "charging": True, "minutes_remaining": None}, "low_power_mode": False, "power_saver": {"on": False, "auto": True, "floor_pct": 30}, "power_saver_active": False, "active_because": ""})
+    WHYS = {"decoder_missing": "The decoder for this camera format is not installed on this Mac.", "no_space": "The drive is full."}
 
     def qjob(i, name, state, done, total, **kw):
-        clips = [{"name": "A001_C%03d.mov" % n, "rel": "x/%d" % n, "state": "done" if n < done else "running" if n == done and state == "running" else "waiting", "frac": 1 if n < done else .4 if n == done else 0,
-                  "verify": {"name": True, "fps": True, "tc": True, "frames": True} if n < done else None} for n in range(total)]
-        j = {"id": i, "name": name, "preset": "Review dailies", "state": state, "done": done, "total": total, "frac": (done + .4) / total if state == "running" else done / total, "clips": clips}
-        if state == "running": j.update(current={"name": "A001_C%03d.mov" % done, "frac": .4}, fps=48.3, speed=3.2, eta_s=95, elapsed_s=61, bytes=734003200, dest_free=412_000_000_000)
+        """A job in the shape of docs/player-api.md (GET /api/queue)."""
+        clips = [{"clip_id": "9~x%%2F%d" % n, "rel": "x/A001_C%03d.mov" % n, "state": "done" if n < done else "running" if n == done and state == "running" else "queued",
+                  "verify": {"ok": True, "checks": {k: {"ok": True} for k in ("name", "fps", "tc", "reel", "frames", "audio")}} if n < done else None} for n in range(total)]
+        j = {"id": i, "name": name, "kind": "dailies", "state": state, "pos": i, "preset": {"name": "Review dailies", "codec": "h264"}, "dest": {"mode": "default"}, "clips_total": total, "clips_done": done, "clips_ok": done, "clips_failed": 0,
+             "bytes_out": 0, "elapsed": 0, "eta_s": None, "frames_done": done * 100, "frames_total": total * 100, "pct": round(done / total, 4), "free_bytes": None, "waiting": None, "energy": None, "current": None, "clips": clips}
+        if state == "running": j.update(pct=round((done + .4) / total, 4), bytes_out=734003200, elapsed=61, eta_s=95, free_bytes=412_000_000_000, current={"rel": "x/A001_C%03d.mov" % done, "frames_done": 40, "frames_total": 100, "encode_fps": 48.3, "speed": 3.2, "pct": .4, "suspended": False})
+        for c in kw.pop("failed_clips", []):
+            clips[c[0]].update(state="failed", reason=WHYS.get(c[1], c[1]), verify=None); j["clips_failed"] += 1
         j.update(kw); return j
 
-    def queue_get(route): body(route, {"queue": ST["queue"], "paused_all": ST["paused_all"], "offload_active": ST["offload"]})
+    def queue_get(route): body(route, {"jobs": ST["queue"], "hold": ST["hold"], "paused": False, "parallel": 1, "offload_running": ST["offload"], "worker": True, "power": {}})
 
     def proxies_post(route):
         d = json.loads(route.request.post_data or "{}"); calls.append(("proxies", d)); n = 1 + max([j["id"] for j in ST["queue"]] or [0])
-        j = qjob(n, "Review dailies · 3 clips", "queued" if d.get("queue") else "running", 0 if d.get("queue") else 1, 3); ST["queue"].append(j); body(route, {"ok": True, "job": {"id": n}})
+        j = qjob(n, "Review dailies · 3 clips", "running" if d.get("top") else "queued", 1 if d.get("top") else 0, 3); ST["queue"].append(j); body(route, {"ok": True, "job": {"id": n}, "skipped_other_mac": []})
 
     def qaction(route):
-        m = re.search(r"/api/queue/([^/]+)/(\w+)$", route.request.url); jid, act = m.group(1), m.group(2); d = json.loads(route.request.post_data or "{}"); calls.append(("queue", jid, act, d)); Q = ST["queue"]
+        m = re.search(r"/api/queue/([^/]+?)(?:/(\w[\w-]*))?$", route.request.url); jid, act = m.group(1), m.group(2); d = json.loads(route.request.post_data or "{}"); Q = ST["queue"]
+        if act is None: jid, act = "all", jid
+        calls.append(("queue", jid, act, d))
         if jid == "all":
-            ST["paused_all"] = act in ("stop", "pause") if act != "resume" else False
-            if act == "stop":
+            ST["hold"] = act in ("stop-all", "pause-all")
+            if act == "stop-all":
                 for j in Q:
-                    if j["state"] == "running": j["state"] = "stopped"
+                    if j["state"] == "running": j["state"] = "stopped"; j["current"] = None
             return body(route, {"ok": True})
         j = next((x for x in Q if str(x["id"]) == jid), None)
         if act == "move":
             Q.remove(j); Q.insert(0 if d.get("to") == "top" else int(d["to"]), j)
-        elif act in ("pause",): j["state"] = "paused"
-        elif act in ("resume", "start"): j["state"] = "running"
-        elif act == "stop": j["state"] = "stopped"
+        elif act == "pause": j["state"] = "paused"
+        elif act in ("resume", "start-now"): j["state"] = "running"; j["waiting"] = None
+        elif act == "stop": j["state"] = "stopped"; j["current"] = None
         elif act == "cancel": j["state"] = "cancelled"
         elif act == "retry":
             j["state"] = "queued"
             for c in j["clips"]:
-                if c["state"] == "failed": c["state"] = "waiting"
+                if c["state"] == "failed": c["state"] = "queued"
         body(route, {"ok": True})
     ST["qjob"] = qjob
-    ctx.route(re.compile(r".*/api/queue$"), queue_get); ctx.route(re.compile(r".*/api/queue/[^/]+/\w+$"), qaction); ctx.route(re.compile(r".*/api/proxies$"), proxies_post)
-    ctx.route(re.compile(r".*/api/proxy-presets$"), lambda r: body(r, {"presets": [{"id": "custom-social", "name": "Social 1080p", "hint": "Saved preset", "res": "1280", "codec": "h264", "audio": "camera", "lut": {"on": True, "mode": "auto"}, "burn": "off", "wm": {"on": False}}]}))
-    ctx.route(re.compile(r".*/api/luts$"), lambda r: body(r, {"luts": [{"id": "look", "name": "Contrast warm (test)", "url": "/api/_fxlut/look.cube", "default_for": []}, {"id": "neutral", "name": "Neutral (test)", "url": "/api/_fxlut/look.cube"}], "by_log": {}}))
+
+    def power(route):
+        if route.request.method == "POST":
+            d = json.loads(route.request.post_data or "{}"); ps = d.get("power_saver", d); P = ST["power"]; calls.append(("power", ps))
+            P["power_saver"].update({k: v for k, v in ps.items() if k in ("on", "auto", "floor_pct")}); P["power_saver_active"] = bool(P["power_saver"]["on"] or (P["power_saver"]["auto"] and not P["battery"]["ac"])); P["active_because"] = "on battery" if (not P["battery"]["ac"] and not P["power_saver"]["on"]) else ("switched on" if P["power_saver"]["on"] else "")
+        body(route, ST["power"])
+    ctx.route(re.compile(r".*/api/queue$"), queue_get); ctx.route(re.compile(r".*/api/queue/[^/?]+(/[\w-]+)?$"), qaction); ctx.route(re.compile(r".*/api/proxies$"), proxies_post); ctx.route(re.compile(r".*/api/power$"), power)
+    PRE = lambda id_, name, **kw: dict({"id": id_, "name": name, "codec": "h264", "res": {"mode": "width", "value": 1920}, "audio": "camera", "lut": {"on": False}, "tc_track": {"mode": "source"}, "tc_burn": {"mode": "off"}, "watermark": {"on": False, "items": []}}, **kw)
+    ctx.route(re.compile(r".*/api/proxy-presets$"), lambda r: (calls.append(("preset-save", json.loads(r.request.post_data or "{}"))), body(r, {"ok": True, "preset": PRE("custom-x", json.loads(r.request.post_data or "{}").get("name", "x"))}))[1] if r.request.method == "POST" else body(r, {"presets": [
+        PRE("edit", "Edit proxies", codec="prores_proxy", res={"mode": "half"}, avid=False), PRE("avid", "Avid proxies", codec="dnxhr_lb", res={"mode": "half"}, avid=True, ale=True),
+        PRE("dailies", "Review dailies", audio="synced", lut={"on": True, "source": "auto"}, tc_burn={"mode": "source", "x_pct": 50, "y_pct": 97, "anchor": "bc", "scale_pct": 4, "text_opacity": 80, "bg": "box", "bg_opacity": 60},
+            watermark={"on": True, "items": [{"field": "clip_name", "x_pct": 50, "y_pct": 91, "anchor": "bc", "scale_pct": 4, "text_opacity": 80, "bg": "box", "bg_opacity": 60}]}),
+        PRE("custom-social", "Social 1080p", res={"mode": "width", "value": 1280}, lut={"on": True, "source": "auto"})]}))
+    ctx.route(re.compile(r".*/api/luts$"), lambda r: body(r, {"luts": [{"id": "look", "name": "Contrast warm (test)", "group": "Test", "dim": 3, "size": 17, "url": "/api/_fxlut/look.cube", "default_for": []}, {"id": "neutral", "name": "Neutral (test)", "group": "Test", "dim": 3, "size": 17, "url": "/api/_fxlut/look.cube"}], "by_log": {}, "gaps": {}}))
     ctx.route(re.compile(r".*/api/_fxlut/look\.cube$"), lambda r: body(r, open(media["cube"]).read(), "text/plain"))
