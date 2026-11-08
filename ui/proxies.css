@@ -8,7 +8,8 @@
 .px-job{display:inline-flex;align-items:center;gap:4px}.px-jb{cursor:pointer;gap:8px}.px-jb .bar.mini{width:46px;height:6px;margin:0}.px-jb .bar.mini i{background:var(--accent)}
 .px-sa{min-height:28px;padding:0 8px;font-size:11px}
 @media (max-width:520px){.px-job .px-sa{display:none}.px-jb .bar.mini{display:none}}
-.powersaver .pulse i,.powersaver .brand::after{animation:none}
+html.powersaver *,html.powersaver *::before,html.powersaver *::after,html.tab-hidden *,html.tab-hidden *::before,html.tab-hidden *::after{animation-play-state:paused!important}
+html.powersaver .pulse i,html.powersaver .live i,html.powersaver .ph.cur::before,html.powersaver .skel,html.powersaver .boot-mark .mk{animation:none}
 
 /* queue panel and job cards */
 .qpanel .row .grow{flex:1}
@@ -31,7 +32,7 @@
 .px-tile{min-height:92px}
 .px-two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .px-two fieldset{margin:12px 0 0}
-.px-pv{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:10px 0 4px}.px-pvc{min-width:0}
+.px-pv[hidden]{display:none}.px-pv{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:10px 0 4px}.px-pvc{min-width:0}
 .px-fr{position:relative;aspect-ratio:16/9;background:#000;overflow:hidden;border:1px solid var(--line2);container-type:size}
 .px-fr img,.px-fr canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;display:block}
 .px-ov{position:absolute;inset:0;user-select:none}

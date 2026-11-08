@@ -242,7 +242,7 @@ class Hub:
         if (fam or volumes.read_card_id(mount)) and not confirm_card_layout:
             raise ValueError("%s looks like a camera card (%s). Nothing was written to it. Use it as a backup drive only if you are sure: ask again with confirm_card_layout" % (nm, fam or "it carries a card id file"))
         if guard.is_drive_copy(nm) and not db.get_setting("drive_copy_enabled", False):
-            raise ValueError("Drive copy (%s) opens after Show: it is locked until the setting 'drive_copy_enabled' is switched on" % nm)
+            raise ValueError("Drive copy (%s) is switched off: turn on 'drive_copy_enabled' in the settings to use it" % nm)
         tok = "2T5-DRIVE-" + uuid.uuid4().hex[:12]
         volumes.prepare_drive(mount, tok)
         audit.log("drive_prepared", mount=mount, token=tok)
@@ -343,7 +343,7 @@ class Hub:
         with self.lock:
             out = [choice.pending_item(v) for v in self.vols.values() if v.get("kind") == "needs_choice"]
             for v in self.vols.values():
-                if v.get("kind") == "card" and v.get("awaiting_copy") and v.get("drive_key"):
+                if v.get("kind") == "card" and self.card_awaiting(v) and v.get("drive_key"):
                     it = choice.pending_item(v)
                     cam = db.one("SELECT cam.label FROM card c JOIN camera cam ON cam.id=c.camera_id WHERE c.volume_uuid=? ORDER BY c.id DESC LIMIT 1", (v.get("volume_uuid"),)) if v.get("volume_uuid") else None
                     it.update(kind="start", suggestion="card", why="A remembered camera card. Nothing is copied until you click.", camera=cam["label"] if cam else None)
@@ -439,6 +439,8 @@ class Hub:
             v = (waiting or vs)[0]
             v.pop("awaiting_copy", None)                           # taken now, so the next click for the same key finds the other card
         audit.log("card_copy_clicked", name=v["name"], key=key)
+        if not self.card_awaiting(v) and self.find_job_for(v):
+            return {"ok": True, "already": True}            # already copying: a second click must not start a second job
         threading.Thread(target=self._safe, args=(self._on_card, v, True, True), daemon=True).start()
         return {"ok": True}
 
@@ -487,7 +489,7 @@ class Hub:
         u = shutil.disk_usage(config.DATA)
         pct = u.free / u.total if u.total else 1
         if u.free / 1e9 < float(db.get_setting("warn_free_gb", 15)) or pct < 0.10:
-            notify.alert("internal_low", "The MacBook's internal disk has %.0f GB free; the job journal and reports live there." % (u.free / 1e9),
+            notify.alert("internal_low", "This Mac's internal disk has %.0f GB free; the job journal and reports live there." % (u.free / 1e9),
                          card_key="internal disk", level="warn", dedupe="internal-low:%d" % int(u.free / 1e9 // 5))
         for m, v in list(self.vols.items()):
             if v.get("kind") == "drive" and v.get("drive_id"):
@@ -532,6 +534,19 @@ class Hub:
         except OSError:
             return []
 
+    def card_awaiting(self, v):
+        """True while a remembered card truly waits for its Copy click. A card whose copy has already started (or finished) after it was held is no longer waiting,
+        so a restart never leaves a stale 'Nothing has been copied yet' prompt over a verified card (review ux-shoot-day-01)."""
+        if not v.get("awaiting_copy"):
+            return False
+        u = v.get("volume_uuid")
+        if u:
+            m = db.one("SELECT MAX(id) m FROM job WHERE source_uuid=?", (u,))["m"] or 0
+            if m > (v.get("awaiting_after_job") or 0):
+                v.pop("awaiting_copy", None)
+                return False
+        return True
+
     def find_job_for(self, v, any_state=False):
         states = "SELECT * FROM job WHERE state IN ('running','paused','waiting','blocked','one_copy','attention','mhl_error','queued') ORDER BY id DESC"      # 'running' too: a job whose card was just pulled is still "running" for a moment, and the card coming back must not start a second job for it
         if any_state:                                               # every job this card ever had, finished ones included (a restart must not offload an already-copied card again)
@@ -568,8 +583,11 @@ class Hub:
             if not ok:
                 notify.alert("ro_failed", "Could not make %s read-only (%s). The copy still opens it read-only; macOS may add hidden index files to the card." % (v["name"], note),
                              card_key=v["name"], level="info", dedupe="rofail:%s" % v["name"], telegram=False)
+        if not start and v["mount"] in self.boot_mounts and self.find_job_for(v):
+            start = True                                    # still mounted from before a restart and its copy is already open: the Copy click was given; never hold it again (review ux-shoot-day-01)
         if not start:
             v["awaiting_copy"] = True
+            v["awaiting_after_job"] = (db.one("SELECT MAX(id) m FROM job WHERE source_uuid=?", (v["volume_uuid"],))["m"] or 0) if v.get("volume_uuid") else 0
             self.vols[v["mount"]] = v
             audit.log("card_waiting", name=v["name"], mount=v["mount"], note="remembered card, card_start is ask: nothing copied until 'Copy this card'")
             notify.alert("card_waiting", "%s is a remembered card. Nothing is copied until you press Copy this card (Setup lets you switch to starting by itself)." % v["name"],
@@ -1188,6 +1206,7 @@ class Hub:
                (cam["id"], operator, card["id"], label, "resolved by you: %s" % cam["label"], roll, job_id))
         audit.log("resolve", job=job_id, camera=cam["label"], operator=operator, card=label)
         notify.resolve("unres:%s" % job_id)
+        db.run("UPDATE alert SET level='ok', text=substr(text,1,instr(text,' Identity needs you')-1) WHERE job_id=? AND kind='safe' AND active=1 AND instr(text,' Identity needs you')>0", (job_id,))    # the banner no longer says the identity is open (review ux-shoot-day-07)
         self.sync_layout(job_id)
         j = db.one("SELECT * FROM job WHERE id=?", (job_id,))
         if j["state"] in ("done", "one_copy", "attention", "mhl_error"):

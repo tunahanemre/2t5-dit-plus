@@ -19,6 +19,7 @@
     if (!L) return ['', 'Checking', '', ''];
     const peer = L.peer || 'The other Mac';
     if (L.role === 'node') {
+      if (L.state === 'single') return ['', 'This Mac only', '', ''];          /* no other Mac set up: neutral, never a warning */
       if (L.tone === 'ok') return ['ok', 'Both Macs linked', '', 'ok'];
       if (L.state === 'catching_up') return ['warn', 'Syncing', L.text, 'calm'];
       if (/not running on this Mac/i.test(L.text || '')) return ['bad', 'Not syncing', L.text, 'bad'];
@@ -41,9 +42,9 @@
   window.__banner = chrome;
   /* dual-active node: the bar has THREE states (synced / catching up / not syncing) and a home-copy note; no promote button, nobody is "the primary" */
   function paintNode() {
-    role.textContent = L.tone === 'ok' ? 'SYNCED' : L.tone === 'warn' ? 'CATCHING UP' : 'NOT SYNCING';
-    role.className = 'chip ' + (L.tone || 'bad');
-    const home = L.home ? ' · Home copy on STUDIO-SYS-01: ' + (L.home.last_at ? new Date(L.home.last_at * 1000).toTimeString().slice(0, 5) : 'not yet') + (L.home.error ? ' (' + L.home.error + ')' : '') : '';
+    role.textContent = L.state === 'single' ? 'THIS MAC ONLY' : L.tone === 'ok' ? 'SYNCED' : L.tone === 'warn' ? 'CATCHING UP' : 'NOT SYNCING';
+    role.className = 'chip ' + (L.state === 'single' ? '' : (L.tone || 'bad'));
+    const home = L.home ? ' · Spare copy of the database: ' + (L.home.last_at ? new Date(L.home.last_at * 1000).toTimeString().slice(0, 5) : 'not yet') + (L.home.error ? ' (' + L.home.error + ')' : '') : '';
     text.textContent = (L.text || '') + home;
     btn.hidden = true; if (!open) sheet.hidden = true;
   }
@@ -54,7 +55,7 @@
     role.textContent = NAMES[r] || r; role.className = 'chip ' + (r === 'primary' ? 'ok' : r === 'standby' ? '' : 'bad');
     text.textContent = L.text || '';
     const ro = q('#rob');
-    if (r === 'standby' && ro) ro.textContent = 'This is the standby. It is read-only while the MacBook is the primary; browse projects, library, reports and disks any time.';
+    if (r === 'standby' && ro) ro.textContent = 'This is the standby. It is read-only while the other Mac is the main one; browse projects, library, reports and disks any time.';
     const standbyOffline = r === 'standby';
     btn.hidden = !(standbyOffline || r === 'fenced') || busy;
     btn.textContent = r === 'fenced' ? 'Re-join as standby...' : 'Promote to primary...';
@@ -78,10 +79,10 @@
       <div class="row"><button class="btn dng" id="lgo">Re-join as standby</button><button class="btn ghost" id="lcancel">Cancel</button></div><div class="muted" id="lerr"></div>`;
     } else if (plan) {
       sheet.innerHTML = `<div><b>${esc(plan.button || 'Promote')}</b></div><div>${esc(plan.text || plan.why || '')}</div>
-      <div class="muted">Replicated up to change ${esc(plan.applied_seq)}${plan.behind ? ' (' + esc(plan.behind) + ' newer changes were not received)' : ''}. Only one machine may be primary at a time: after this, the MacBook is told to stay out of offloads whenever it is reachable.</div>
-      ${plan.needs_attest ? '<label><input type="checkbox" id="lattest"> The MacBook is switched off or lost. I understand that if it is still running unseen, both would offload until they can talk to each other.</label>' : ''}
+      <div class="muted">Replicated up to change ${esc(plan.applied_seq)}${plan.behind ? ' (' + esc(plan.behind) + ' newer changes were not received)' : ''}. Only one machine may be primary at a time: after this, the other Mac is told to stay out of offloads whenever it is reachable.</div>
+      ${plan.needs_attest ? '<label><input type="checkbox" id="lattest"> The other Mac is switched off or lost. I understand that if it is still running unseen, both would offload until they can talk to each other.</label>' : ''}
       <div class="row"><button class="btn dng" id="lgo" ${plan.allowed ? '' : 'disabled'}>${esc(plan.button || 'Promote')}</button><button class="btn ghost" id="lcancel">Cancel</button></div><div class="muted" id="lerr"></div>`;
-    } else sheet.innerHTML = '<div class="muted">Checking the MacBook...</div>';
+    } else sheet.innerHTML = '<div class="muted">Checking the other Mac...</div>';
   }
   stat.addEventListener('click', () => { chrome(); });
   btn.addEventListener('click', async () => {
@@ -98,7 +99,7 @@
       if (L.role === 'fenced') await call('/rejoin', { confirm: 'REJOIN' });
       else {
         const at = q('#lattest');
-        if (plan.needs_attest && !(at && at.checked)) throw new Error('Tick the box to confirm the MacBook is lost.');
+        if (plan.needs_attest && !(at && at.checked)) throw new Error('Tick the box to confirm the other Mac is lost.');
         await call('/promote', { confirm: 'PROMOTE', attest_lost: !!(at && at.checked), take_over: plan.mode === 'take_over' });
       }
       sheet.innerHTML = '<div><b>Restarting in the new role...</b></div>'; text.textContent = 'Restarting...';
@@ -110,5 +111,10 @@
       err.textContent = 'Not back yet; reload the page in a moment.';
     } catch (x) { busy = false; if (err) err.textContent = x.message; const g = q('#lgo'); if (g) g.disabled = false; }
   });
-  poll(); setInterval(poll, 3000);
+  /* hidden tab: no polling; Power saver: every 10 s instead of 3; coming back polls at once */
+  let pt = 0;
+  const every = () => (document.hidden ? 0 : document.documentElement.classList.contains('powersaver') ? 10000 : 3000);
+  const next = () => { clearTimeout(pt); const ms = every(); if (ms) pt = setTimeout(async () => { await poll(); next(); }, ms); };
+  document.addEventListener('visibilitychange', () => { if (document.hidden) clearTimeout(pt); else { poll(); next(); } });
+  poll(); next();
 })();

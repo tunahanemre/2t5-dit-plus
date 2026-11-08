@@ -41,6 +41,10 @@ SKIP_NAMES = {".Spotlight-V100", ".fseventsd", ".Trashes", ".TemporaryItems", ".
               ".metadata_never_index_unless_rootfs", ".com.apple.timemachine.donotpresent", CARD_ID_FILE}
 SKIP_PREFIX = ("._",)
 CHUNK = 4 * 1024 * 1024
+# An install made before the gear source became opt-in keeps reading from where it already did (db.init saves this once, only when the gear
+# list was already filled from it). A new install gets nothing.
+LEGACY_ASSETS_URL = "https://mini.tailnet-example.ts.net:8450"
+
 DEFAULTS = {
     "algo": "xxh64",                 # xxh64 | xxh128 | md5 | sha1
     "source_verify": True,           # re-read the card at the end and compare with the copy hash
@@ -68,7 +72,7 @@ DEFAULTS = {
     "auto_open_day": True,
     "fps_standard": 25,              # only the fallback for timeline maths when a clip has no rate. It does NOT flag clips: a clip is checked against a frame rate the project, day or camera set (Expected settings) or DIT_FPS_STANDARD
     "keep_awake": True,
-    "assets_url": os.environ.get("DIT_ASSETS_URL", "").strip(),   # empty = no asset-list link: nothing is fetched or sent. The maintainer's Macs set DIT_ASSETS_URL in their launch file
+    "assets_url": os.environ.get("DIT_ASSETS_URL", "").strip(),   # empty = no gear source: nothing is fetched or sent and the Gear card is hidden. The maintainer's Macs set DIT_ASSETS_URL in their launch file
     "gear_refresh_min": 30,
     "system_volume_folder": "_DIT-OFFLOADS",   # the only folder written on STUDIO-SYS-02/03/04 (default he can change); never the volume root
     "report_header": {},                       # {"production","company","director","producer","contact","logos":[file paths]}

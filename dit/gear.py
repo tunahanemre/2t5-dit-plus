@@ -52,9 +52,9 @@ def upsert_items(items):
 
 
 def refresh():
-    """Pull the filming gear. Returns {'ok':bool,'n':int,'error':...}; never raises."""
+    """Pull the filming gear. Returns {'ok':bool,'n':int,'error':...}; never raises. No gear source set = nothing to pull (no network call)."""
     if not enabled():
-        return {"ok": False, "n": 0, "error": "not set up"}
+        return {"ok": False, "n": 0, "error": "no gear source set"}
     try:
         data = _get("/api/assets?category=Filming&limit=1000")
         items = data.get("items") if isinstance(data, dict) else data

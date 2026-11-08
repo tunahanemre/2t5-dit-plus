@@ -57,7 +57,7 @@ def test_drive_copy_role_d_is_locked_until_switched_on_and_only_for_ws02(w):
     studio_sys_01 = db.run("INSERT INTO drive(name,first_seen) VALUES('STUDIO-SYS-01',?)", (db.now(),))
     other = db.run("INSERT INTO drive(name,first_seen) VALUES('SSD1',?)", (db.now(),))
     assert db.get_setting("drive_copy_enabled") is False                                     # shipped locked
-    with pytest.raises(projects.Refused, match="opens after Show"):
+    with pytest.raises(projects.Refused, match="is switched off"):
         projects.assign_drive(studio_sys_02, pid, "D")                                                # locked: STUDIO-SYS-02 cannot be picked as a target
     with pytest.raises(projects.Refused, match="excluded"):
         projects.assign_drive(studio_sys_01, pid, "A")                                                # STUDIO-SYS-01 never

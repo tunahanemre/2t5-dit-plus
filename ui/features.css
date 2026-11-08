@@ -1,6 +1,6 @@
 /* 2T5 DIT, look A "MONITOR": the feature components (orderable sections, Detected line, latest frames, link line, sound rows, coverage strip, chapters, Match view,
    drawers and popovers, Export to NLE tiles, Sound report preview). Same two rules as app.css: nothing here is rounded except a true circle (LED dot, play button,
-   connector end, circled-take ring), and nothing here draws a one-sided coloured edge; pair and camera colour is a small square (.sw), a tint, or a full outline. */
+   connector end, circled-take ring), and nothing here draws a one-sided colored edge; pair and camera color is a small square (.sw), a tint, or a full outline. */
 .p0{--pc:var(--p0)}.p1{--pc:var(--p1)}.p2{--pc:var(--p2)}.p3{--pc:var(--p3)}.p4{--pc:var(--p4)}.p5{--pc:var(--p5)}.p6{--pc:var(--p6)}.p7{--pc:var(--p7)}
 
 /* ---------- sections: a 12-column grid, order from the user, any width ---------- */
@@ -110,7 +110,7 @@ body.sorting{user-select:none;cursor:grabbing}
 /* ---------- Match view ---------- */
 .match{margin-top:12px}
 .mhead{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;margin-bottom:14px}
-.live{display:inline-flex;gap:7px;align-items:center;font:800 12px var(--mono);color:var(--ok);text-transform:uppercase;letter-spacing:.07em;text-shadow:0 0 12px var(--glow-ok)}.live i{width:9px;height:9px;border-radius:50%;background:var(--ok);animation:pl 1.6s ease-in-out infinite}
+.live{display:inline-flex;gap:7px;align-items:center;font:800 12px var(--mono);color:var(--ok);text-transform:uppercase;letter-spacing:.07em;text-shadow:0 0 12px var(--glow-ok)}.live i{width:9px;height:9px;border-radius:50%;background:var(--ok);animation:pl 1.6s ease-in-out 8}
 .mgrid{position:relative;display:grid;grid-template-columns:minmax(0,1fr) clamp(56px,14vw,220px) minmax(0,1fr)}
 .mgrid .mcv{grid-column:1}.mgrid .mcs{grid-column:3}.mlines{position:absolute;left:0;top:0;width:100%;pointer-events:none;overflow:visible}
 .mcol{display:flex;flex-direction:column;gap:12px}.mcol h3,.tray h3{margin:0 0 2px;font:700 12px var(--mono);text-transform:uppercase;letter-spacing:.1em;color:var(--muted)}
@@ -160,7 +160,7 @@ body.pairing{user-select:none;cursor:grabbing}
 .nle-in{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:12px;height:100%;border:1.5px solid var(--line2);background:var(--surface2);transition:border-color .15s,box-shadow .15s,transform .15s}
 .nle:hover .nle-in{transform:translateY(-2px)}.nle input:checked+.nle-in{border-color:var(--accent);background:var(--accent-soft);box-shadow:0 0 30px -6px var(--glow-a),0 0 0 2px var(--accent)}.nle input:focus-visible+.nle-in{outline:2px solid var(--accent);outline-offset:2px}
 .nle .mark{width:46px;height:46px;display:grid;place-items:center;font:800 17px var(--mono);color:var(--on-pc);margin-bottom:6px;background:var(--accent)}
-.nle.fcp .mark{background:var(--p4)}.nle.pr .mark{background:var(--p2)}.nle.dv .mark{background:var(--p1)}.nle.avid .mark{background:var(--p0)}.nle.edl .mark{background:var(--p7);font-size:14px}
+.nle.fcp .mark{background:var(--p4)}.nle.pr .mark{background:var(--p2)}.nle.rsv .mark{background:var(--p1)}.nle.avid .mark{background:var(--p0)}.nle.edl .mark{background:var(--p7);font-size:14px}
 .nle b{font-size:14px;line-height:1.2}.nle small{color:var(--muted);font:11.5px var(--mono)}
 .nle-what{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:16px 0 8px}.nle-what div{border:1px solid var(--line);padding:8px 12px;background:var(--surface2)}.nle-what b{display:block;font:800 26px var(--mono);line-height:1.1}.nle-what span{color:var(--muted);font-size:12px}.nle-what .warn b{color:var(--warn)}
 @media (max-width:760px){.nle-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.nle.edl{grid-column:1/-1}.nle-what{grid-template-columns:repeat(2,minmax(0,1fr))}}

@@ -10,7 +10,7 @@
   const mbs = (v) => (v == null ? '-' : (+v >= 100 ? Math.round(v) : (+v).toFixed(1)) + ' MB/s');
   const dur = (s) => (s == null ? '-' : s < 90 ? Math.round(s) + ' s' : s < 5400 ? Math.floor(s / 60) + ' min ' + Math.round(s % 60) + ' s' : (s / 3600).toFixed(1) + ' h');
   const pct = (f) => Math.round((f || 0) * 100);
-  const bar = (f, cls) => `<span class="bar ${cls || ''}"><i style="width:${pct(f)}%"></i></span>`;
+  const bar = (f, cls, label) => `<span class="bar ${cls || ''}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct(f)}" aria-label="${esc(label || 'Progress')}"><i style="width:${pct(f)}%"></i></span>`;
   function spark(series, peak) {
     const w = 180, h = 36, max = Math.max(peak || 0, ...series, 1);
     const pts = series.map((v, i) => `${(i / (series.length - 1) * w).toFixed(1)},${(h - 2 - v / max * (h - 4)).toFixed(1)}`).join(' ');
@@ -49,16 +49,16 @@
   }
   function jobHtml(j) {
     const fin = j.verdict, f = j.file || {}, dt = j.data || {};
-    const phases = (j.phases || []).map((p) => `<div class="ph ${p.state} ${p.key === j.phase ? 'cur' : ''}"><span class="pn">${PH[p.key]}</span>${bar(p.frac, p.state === 'skipped' ? 'idle' : '')}<span class="small muted pv">${p.state === 'skipped' ? 'skipped' : p.mbs != null && p.state === 'active' ? mbs(p.mbs) + (p.eta != null ? ' · ' + dur(p.eta) : '') : p.state === 'done' ? dur(p.elapsed) : ''}</span></div>`).join('');
+    const phases = (j.phases || []).map((p) => `<div class="ph ${p.state} ${p.key === j.phase ? 'cur' : ''}"><span class="pn">${PH[p.key]}</span>${bar(p.frac, p.state === 'skipped' ? 'idle' : '', PH[p.key] + ' progress')}<span class="small muted pv">${p.state === 'skipped' ? 'skipped' : p.mbs != null && p.state === 'active' ? mbs(p.mbs) + (p.eta != null ? ' · ' + dur(p.eta) : '') : p.state === 'done' ? dur(p.elapsed) : ''}</span></div>`).join('');
     const mute = [['Average', mbs(j.mbs_avg)], ['Data rate', dt.gb_per_min != null ? dt.gb_per_min + ' GB/min' : null], ['Files', j.files.done + ' of ' + j.files.total], ['Clip bitrate', dt.clip_bitrate_mbps ? dt.clip_bitrate_mbps + ' Mbit/s' : null]].filter((x) => x[1] != null).map(([l, v]) => `<span>${l} <b>${v}</b></span>`).join('');
     const card = ((S.st && S.st.cards) || []).find((c) => c.job_id === j.job_id), cl = camLetter(j.card);
     return `<section class="panel lv ${fin ? (fin.kind === 'safe' ? 'fin-ok' : 'fin-bad') : ''}" data-job="${j.job_id}"${cl ? ` data-cam="${cl}"` : ''}>${verdictHtml(j)}
       <div class="lvh"><h3>${cl ? `<i class="sw lg cam-${cl}" title="Camera ${cl}"></i>` : ''}${esc(j.card || 'Job ' + j.job_id)} <span class="chip">${esc(PH[j.phase] || j.phase || '')}</span>${j.paused ? '<span class="chip warn">paused</span>' : ''}</h3></div>
       ${card && card.detected ? detectedHtml(card.detected) : ''}${framesHtml(j)}
-      <div class="numbers"><div class="tiles">${tile('Progress', pct(j.overall) + '<small>%</small>', '', bar(j.overall) + `<span class="fs">${gb(j.bytes.done)} of ${gb(j.bytes.total)}</span>`, 'hero')}${tile('Speed now', big(j.mbs_now), 'MB/s')}${tile('ETA', j.eta == null ? '-' : dur(j.eta), '', '', 'hero')}${tile('Elapsed', dur(j.elapsed))}</div>
+      <div class="numbers"><div class="tiles">${tile('Progress', pct(j.overall) + '<small>%</small>', '', bar(j.overall, '', 'Offload progress') + `<span class="fs">${gb(j.bytes.done)} of ${gb(j.bytes.total)}</span>`, 'hero')}${tile('Speed now', big(j.mbs_now), 'MB/s')}${tile('ETA', j.eta == null ? '-' : dur(j.eta), '', '', 'hero')}${tile('Elapsed', dur(j.elapsed))}</div>
       <div class="muteline">${mute}</div>
       ${bottleneck(j.bottleneck)}
-      ${f.name ? `<div class="small cf">file ${f.idx} of ${f.of} <span class="mono">${esc(f.name)}</span> ${bar(f.size ? f.done / f.size : 0)}</div>` : ''}</div>
+      ${f.name ? `<div class="small cf">file ${f.idx} of ${f.of} <span class="mono">${esc(f.name)}</span> ${bar(f.size ? f.done / f.size : 0, '', 'Current file')}</div>` : ''}</div>
       <div class="phases">${phases}</div>
       <div class="dks">${(j.disks || []).map((d) => diskHtml(d, j.dests)).join('')}</div></section>`;
   }
@@ -89,7 +89,7 @@
     if (!p) return '';
     const live = p.live || [], old = down || p.age_s > 15;
     return `<h2 class="sec">The other Mac (read only)</h2><section class="panel">${old ? `<div class="note">Link down. Last seen ${dur(p.age_s)} ago.</div>` : ''}
-      ${live.length ? live.map((x) => `<div><b>${esc(x.card || 'job ' + x.job_id)}</b> <span class="chip">${esc(x.phase || '')}</span> ${bar(x.overall)} <span class="small">${pct(x.overall)}% · ${mbs(x.mbs_now)} · ETA ${x.eta == null ? '-' : dur(x.eta)}</span>
+      ${live.length ? live.map((x) => `<div><b>${esc(x.card || 'job ' + x.job_id)}</b> <span class="chip">${esc(x.phase || '')}</span> ${bar(x.overall, '', 'Offload on the other Mac')}<span class="small">${pct(x.overall)}% · ${mbs(x.mbs_now)} · ETA ${x.eta == null ? '-' : dur(x.eta)}</span>
         ${x.bottleneck ? `<div class="small muted">${esc(x.bottleneck)}</div>` : ''}</div>`).join('') : '<div class="muted">Nothing running on the other Mac' + (old ? ' (as last seen)' : '') + '.</div>'}</section>`;
   }
   function paint() {
@@ -112,10 +112,21 @@
     t.textContent = down ? 'Reconnecting' : !lastAt ? 'Connecting' : s < 3 ? 'Updated just now' : 'Updated ' + s + ' s ago';
   }
   setInterval(tick, 1000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { sig = ''; schedule(); } });
+  /* a hidden tab closes the stream (the server stops building 5 snapshots a second for nobody) and animations pause; showing it again reconnects */
+  const hz = () => (document.documentElement.classList.contains('powersaver') ? 1 : 5);
+  let hzUsed = 5, wasOn = false;
+  document.addEventListener('visibilitychange', () => {
+    document.documentElement.classList.toggle('tab-hidden', document.hidden);
+    if (document.hidden) { if (es) { es.close(); es = null; } return; }
+    if (wasOn) connect();
+    sig = ''; schedule();
+  });
+  /* Power saver turning on or off changes the rate: reconnect once */
+  new MutationObserver(() => { if (es && !document.hidden && hz() !== hzUsed) connect(); }).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
   function connect() {
     if (es) es.close();
-    es = new EventSource('/api/live/stream?hz=5');
+    wasOn = true; if (document.hidden) { es = null; return; }
+    hzUsed = hz(); es = new EventSource('/api/live/stream?hz=' + hzUsed);
     es.onmessage = (e) => {
       try {
         const d = JSON.parse(e.data); if (d.dailies !== undefined && typeof DITQueue !== 'undefined') DITQueue.live(d.dailies); lastAt = Date.now(); down = false; frames++; tick();

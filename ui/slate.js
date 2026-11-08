@@ -117,7 +117,7 @@
     const cps = Object.entries(c.copies || {}).map(([r, s]) => `<span class="chip ${s === 'verified' ? 'ok' : 'warn'}">${esc(r)} ${esc(s)}</span>`).join('');
     const snd = c.kind === 'sound', cl = camLetter(c.camera), l0 = c.link && c.link.links && c.link.links[0], D = window.DITSync;
     const who = snd ? [c.sound && c.sound.recorder && ((c.sound.recorder.make || '') + ' ' + (c.sound.recorder.model || '')).trim(), c.card].filter(Boolean) : [c.camera, c.card].filter(Boolean);
-    const swatch = snd ? (l0 && D ? `<i class="sw ${D.pc(l0.group)}" title="Pair colour"></i>` : '') : (cl ? `<i class="sw cam-${cl}" title="Camera ${cl}"></i>` : '');
+    const swatch = snd ? (l0 && D ? `<i class="sw ${D.pc(l0.group)}" title="Pair color"></i>` : '') : (cl ? `<i class="sw cam-${cl}" title="Camera ${cl}"></i>` : '');
     const thumb = snd && D ? D.wave(c) : c.thumb ? `<img class="th" alt="" loading="lazy" src="/api/thumb/${c.job_id}/${encodeURIComponent(c.rel)}">` : '<span class="th"></span>';
     return `<article class="clr ${snd ? 'snd' : 'vid'}${cl ? ' cam-' + cl : ''}${L.sel.has(k) ? ' sel' : ''}${isOpen ? ' open' : ''}${snd && L.under.has(k) ? ' under' : ''}${snd && c.link && c.link.links && c.link.links.some((x) => /^camera-wav/.test(x.method || '')) ? ' camwav' : ''}" data-k="${esc(k)}" data-i="${i}" data-kind="${esc(c.kind || 'video')}">
       <div class="sel0"><input type="checkbox" data-sel aria-label="Select ${esc(cname(c))}" ${L.sel.has(k) ? 'checked' : ''}></div>
@@ -163,7 +163,7 @@
     const fl = $('[data-flag]', row); fl.setAttribute('aria-pressed', !!val(c, 'flag')); fl.textContent = val(c, 'flag') ? 'Flagged' : 'Flag';
     $$('[data-rate]', row).forEach((b) => b.setAttribute('aria-pressed', +b.dataset.rate <= val(c, 'rating')));
   }
-  /* "Label set to Green on A001_C042" */
+  /* "Label set to Green on A007_C042" */
   function say(c, field, v) {
     const n = cname(c), s = String(v == null ? '' : v);
     if (field === 'flag') return (v ? 'Flagged ' : 'Unflagged ') + n;
@@ -303,7 +303,7 @@
       DITSync.click(e, cc, load, d.el);
     });
   }
-  /* a link pill / coverage segment / candidate: scroll to the other clip and flash it in the pair colour */
+  /* a link pill / coverage segment / candidate: scroll to the other clip and flash it in the pair color */
   function jump(k, pcl) {
     if (L.kind !== 'all' || L.wait) { L.kind = 'all'; L.wait = false; paintList(); }
     const c = find(k); if (!c) return; let r = rowOf(c);

@@ -79,7 +79,7 @@ def assign_drive(drive_id, pid, role, force=False):
     if (role == "D") != guard.is_drive_copy(d["name"]):
         raise Refused("role D (Drive copy) is for %s only, and %s can only be the Drive copy" % (config.DRIVE_COPY_VOLUME, config.DRIVE_COPY_VOLUME))
     if guard.is_drive_copy(d["name"]) and not db.get_setting("drive_copy_enabled", False):
-        raise Refused("Drive copy (STUDIO-SYS-02) opens after Show")
+        raise Refused("Drive copy is switched off: turn on 'drive_copy_enabled' in the settings to use it")
     other = db.one("SELECT p.name FROM drive_assign a JOIN project p ON p.id=a.project_id WHERE a.drive_id=? AND a.project_id!=?", (drive_id, pid))
     if other and not force:
         raise Refused("%s belongs to %s. Assign it here anyway only if that project is finished (the reason is logged)." % (d["name"], other["name"]))

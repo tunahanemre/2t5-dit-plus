@@ -116,6 +116,8 @@ def init(path=None):
     for t in ("project", "shoot_day", "camera"):            # expected recording settings per level (calculator wiring, 2026-11-07)
         if "expected_json" not in {r[1] for r in c.execute("PRAGMA table_info(%s)" % t)}:
             c.execute("ALTER TABLE %s ADD COLUMN expected_json TEXT" % t)
+    if c.execute("SELECT 1 FROM setting WHERE key='assets_url'").fetchone() is None and c.execute("SELECT 1 FROM gear WHERE origin='assets' LIMIT 1").fetchone():
+        c.execute("INSERT INTO setting(key,value) VALUES('assets_url',?)", (json.dumps(config.LEGACY_ASSETS_URL),))      # an existing install keeps its gear source
     c.commit()
 
 def conn():

@@ -1308,6 +1308,9 @@ def link_info(hub=None):
     if SYNC is None:
         return {**base, "state": "not_syncing", "tone": "bad", "text": "Not syncing: sync is not running on this Mac.", "home": _home_info()}
     i = SYNC.info()
+    if not getattr(SYNC, "peers", None) and not group.enabled():
+        # one Mac, no other Mac set up: nothing is "away" (a first-run DoP has no second Mac). Neutral, no warning bar.
+        return {**base, **i, "state": "single", "tone": "idle", "text": "This Mac only", "files_pending": None, "home": _home_info()}
     peer = i.get("peer") or "the other Mac"
     if i["state"] == "synced":
         ago = int(time.time() - (i.get("synced_at") or time.time()))

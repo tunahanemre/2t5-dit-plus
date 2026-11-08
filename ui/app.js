@@ -27,7 +27,7 @@ function undoMsg(text, fn, done, ms = 10000) {
 }
 /* delete that is soft on the server: Undo calls its restore route */
 const undoBar = (text, undoPath) => undoMsg(text, async () => { await api(undoPath, {}); await poll(); show(S.view); }, 'Restored');
-const delBtn = (kind, id, label) => (S.st && S.st.dual && !S.ro) ? `<button class="btn" data-a="del${kind}" data-id="${id}" data-label="${esc(label)}">Delete</button>` : '';
+const delBtn = (kind, id, label) => (S.st && S.st.dual && !S.ro) ? `<button class="btn ghost" data-a="del${kind}" data-id="${id}" data-label="${esc(label)}">Delete</button>` : '';
 async function deletedList() {
   if (!(S.st && S.st.dual)) return '';
   const d = await api('/trash').catch(() => ({ projects: [], reports: [] }));
@@ -35,13 +35,14 @@ async function deletedList() {
   return `<h2 class="sec">Deleted (can be restored)</h2><div class="panel">${d.projects.map((p) => `<div class="row"><span>Project ${esc(p.name)} · deleted ${esc(p.deleted_at)}</span>${S.ro ? '' : `<button class="btn" data-a="undoproject" data-id="${p.id}">Restore</button>`}</div>`).join('')}${d.reports.map((r) => `<div class="row"><span>Report ${esc(r.level)} ${esc(r.ref)} r${r.rev} (${esc(r.fmts)}) · deleted ${esc(r.deleted_at)}</span>${S.ro ? '' : `<button class="btn" data-a="undoreport" data-id="${r.id}">Restore</button>`}</div>`).join('')}</div>`;
 }
 
-/* camera colour: "Cam A" -> A. Carried as a small square swatch (.sw.cam-A), never as a one-sided stripe. */
+/* camera color: "Cam A" -> A. Carried as a small square swatch (.sw.cam-A), never as a one-sided stripe. */
 const camLetter = (s) => { const m = /cam(?:era)?\s*([A-Z])\b/i.exec(s || ''); return m ? m[1].toUpperCase() : ''; };
 /* the one calm "Detected" line (camera profile): blue information when the pattern is unknown, never an alarm. A field the server does not send renders nothing. */
-function detectedHtml(d) {
+function detectedHtml(d, family) {
   if (!d || !d.line) return '';
   const txt = String(d.line).replace(/^Detected:?\s*/i, '');
-  return `<div class="detected ${d.unknown ? 'info' : ''}" title="${esc((d.evidence || []).join('; '))}"><span class="dt">${d.unknown ? 'Unknown camera pattern' : 'Detected'}</span><span>${esc(d.unknown ? 'The folders do not match any camera we know. Copied exactly as they are; nothing is wrong.' : txt)}</span></div>`;
+  const snd = /sound|recorder|audio/i.test((family || '') + ' ' + txt);        /* a sound recorder card is not an "unknown camera" (review ux-shoot-day-06) */
+  return `<div class="detected ${d.unknown ? 'info' : ''}" title="${esc((d.evidence || []).join('; '))}"><span class="dt">${d.unknown ? (snd ? 'Sound recorder card' : 'Unknown camera pattern') : 'Detected'}</span><span>${esc(d.unknown ? (snd ? 'This looks like a sound recorder card. Copied exactly as it is; nothing is wrong.' : 'The folders do not match any camera we know. Copied exactly as they are; nothing is wrong.') : txt)}</span></div>`;
 }
 
 /* ---------- action cards ---------- */
@@ -52,15 +53,22 @@ function copiesHtml(c) {
     return `<div class="cp ${ok ? 'ok' : bad ? 'warn' : ''}"><b>Copy ${esc(d.role)} ${ok ? 'verified' : esc(d.state)}</b>${esc(d.drive || 'no drive')}<br><span class="muted">${esc(d.reason || (ok ? (d.verified_files + ' files · MHL ' + (d.mhl_ok === 1 ? 'checked' : d.mhl_ok === 0 ? 'FAILED' : 'written')) : ''))}</span></div>`;
   }).join('') + '</div>';
 }
+/* a progress bar that a screen reader can read: role, value and a name (review a11y-phone-6). Only the milestones are announced (announce()), never every tick. */
+const barA = (pct, label) => `role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}" aria-label="${esc(label)}"`;
 function progHtml(c) {
   const p = c.progress;
-  if (!p) return c.state === 'done' ? '<span class="bar ok"><i style="width:100%"></i></span>' : '';
-  return `<div><span class="bar"><i data-prog style="width:${Math.round(p.frac * 100)}%"></i></span><div class="where" data-ptxt>${esc(p.phase)} · ${Math.round(p.frac * 100)}% · ${fb(p.speed)}/s${p.eta != null ? ' · about ' + eta(p.eta) : ''} · file ${p.files_done}/${p.files_total}</div></div>`;
+  if (!p) return c.state === 'done' ? `<span class="bar ok" ${barA(100, 'Copy complete')}><i style="width:100%"></i></span>` : '';
+  return `<div><span class="bar" ${barA(p.frac * 100, (p.phase || 'Copy') + ' progress')}><i data-prog style="width:${Math.round(p.frac * 100)}%"></i></span><div class="where" data-ptxt>${esc(p.phase)} · ${Math.round(p.frac * 100)}% · ${fb(p.speed)}/s${p.eta != null ? ' · about ' + eta(p.eta) : ''} · file ${p.files_done}/${p.files_total}</div></div>`;
 }
 function evidence(c) {
   const ev = (c.evidence || []);
   const rows = [['Identity', c.identity === 'unresolved' ? 'copied, identity needs you' : 'resolved'], ['Why', c.identity_reason], ['Decision', c.decision && c.decision.reason]].concat(ev.map((e) => [e.kind + ' / ' + e.field, e.value + ' (' + e.source + ')']));
   return `<details class="sec2" data-det="${esc(c.key)}"${S.det.has(c.key) ? ' open' : ''}><summary>Details</summary><dl class="kv">${rows.filter((r) => r[1]).map((r) => `<dt>${esc(r[0])}</dt><dd>${esc(r[1])}</dd>`).join('')}<dt>Card</dt><dd>${esc(c.name)} ${c.serial ? '· ' + esc(c.serial) : ''} ${c.capacity ? '· ' + fb(c.capacity) : ''}</dd><dt>Mounted</dt><dd>${c.read_only ? 'read-only' : 'read-write (could not be made read-only; it is only ever opened read-only)'}</dd></dl></details>`;
+}
+/* Eject with a short inline confirm (no native dialog): first click asks, second click ejects. The server refuses anything that is not safe. */
+function ejectBtn(key, mount, name, label) {
+  if (S.ejectAsk === key) return `<span class="ejask" role="group" aria-label="Confirm eject"><b>Eject ${esc(name)}?</b> <button class="btn pri" data-a="ejectgo" data-mount="${esc(mount)}" data-name="${esc(name)}">Eject</button><button class="btn" data-a="ejectno">Keep it in</button></span>`;
+  return `<button class="btn" data-a="ejectask" data-key="${esc(key)}" title="Unmounts it so you can pull it out. Nothing is erased.">${label}</button>`;
 }
 function cardCard(c) {
   const title = c.camera ? `${esc(c.camera)}${c.card_label ? ' · ' + esc(c.card_label) : ''}${c.roll ? ' · roll ' + esc(c.roll) : ''}` : esc(c.name);
@@ -72,7 +80,7 @@ function cardCard(c) {
   else if (c.state === 'attention') notes += `<div class="note bad">${esc(c.reason || '')}</div>`;
   if (c.state === 'waiting') notes += `<div class="note">${esc(c.reason || 'Waiting for a backup drive')}. It starts by itself when one is plugged in.</div>`;
   if (c.state === 'paused' || c.state === 'blocked') notes += `<div class="note">${esc(c.reason || '')}</div>`;
-  if (c.detected && c.detected.line) notes += detectedHtml(c.detected);
+  if (c.detected && c.detected.line) notes += detectedHtml(c.detected, c.family);
   if (c.identity === 'unresolved') notes += `<div class="note"><b>Copied, identity needs you.</b> ${esc(c.identity_reason || '')} Filed under _UNRESOLVED on both drives until you choose.</div>`;
   (c.alerts || []).filter((a) => !['one_copy', 'unresolved_identity', 'safe'].includes(a.kind)).forEach((a) => { notes += `<div class="note ${a.level === 'bad' ? 'bad' : ''}">${esc(a.text)}</div>`; });
   const btn = [];
@@ -83,6 +91,7 @@ function cardCard(c) {
   }
   if (c.job_id && !S.ro) btn.push(`<button class="btn" data-a="mkproxy" data-id="${c.job_id}" title="Make proxies or dailies of this card">Proxies</button>`);
   if (c.job_id) btn.push(`<button class="btn" data-a="jobreport" data-id="${c.job_id}">Report</button><button class="btn" data-a="joblog" data-id="${c.job_id}">Log</button>`);
+  if (c.safe && c.mount && !S.ro) btn.push(ejectBtn(c.key, c.mount, c.name, 'Eject card'));      /* the last step of the shoot day: only on a verified card (review ux-shoot-day-04) */
   const cl = camLetter(c.camera);
   return `<article class="dc ${cls(c)}" data-key="${esc(c.key)}"><h3><button class="grip" data-grip aria-label="Drag to reorder; Up and Down keys also move it"><i></i><i></i><i></i></button>${cl ? `<i class="sw lg cam-${cl}" title="Camera ${cl}"></i>` : ''}${title}<span class="chip">card</span></h3>
   <div class="where">${esc(who)}${who ? ' · ' : ''}${esc(c.name)}${c.family ? ' · ' + esc(c.family) : ''}</div>
@@ -94,10 +103,15 @@ function driveCard(c) {
   const tone = c.state === 'Assigned' ? 'ok' : (c.state === 'Not attached' || c.state === 'Full' || c.state.startsWith('Belongs')) ? 'warn' : '';
   const btn = [];
   if (!S.ro && c.attached && c.state.startsWith('Not proven')) btn.push(`<button class="btn" data-a="prepare" data-mount="${esc(c.mount)}">Prepare drive</button>`);
+  /* the next step after "Use as a backup drive": say which copy it is, right here (review ux-shoot-day-05) */
+  const assignable = !S.ro && c.attached && c.state === 'Unassigned' && S.st && S.st.project;
+  if (assignable) ['A', 'B'].forEach((r) => { const h = ((S.st.cards || []).find((x) => x.type === 'drive' && x.role === r && x.drive_id !== c.drive_id)); btn.push(`<button class="btn${h ? '' : ' pri'}" data-a="assigntile" data-id="${c.drive_id}" data-role="${r}" title="${h ? 'Replaces ' + esc(h.name) + ' as Copy ' + r : 'Offloads are copied onto this drive'}">Use as Copy ${r}${h ? ' (replaces ' + esc(h.name) + ')' : ''}</button>`); });
+  if (!S.ro && c.attached && c.mount && c.state !== 'Not attached') btn.push(ejectBtn(c.key, c.mount, c.name, 'Eject drive'));
   return `<article class="dc" data-key="${esc(c.key)}"><h3><button class="grip" data-grip aria-label="Drag to reorder"><i></i><i></i><i></i></button>${esc(c.name)}${c.role ? `<span class="chip ok">Copy ${esc(c.role)}</span>` : ''}<span class="chip">drive</span></h3>
   <div class="state ${tone}">${esc(c.state)}</div>
-  ${pct != null ? `<span class="bar ${pct > 90 ? 'warn' : ''}"><i style="width:${pct}%"></i></span><div class="where">${fb(free)} free of ${fb(c.capacity)}${c.days_left != null ? ` · about ${c.days_left} shooting day${c.days_left === 1 ? '' : 's'} left${c.days_estimate ? ' (estimate)' : ''}` : ''}</div>` : ''}
-  ${c.state === 'Not attached' ? '<div class="note">Plug this drive in: it is assigned to the active project. Work that needs it waits or runs on the other copy.</div>' : ''}
+  ${pct != null ? `<span class="bar ${pct > 90 ? 'warn' : ''}" ${barA(pct, 'Space used on ' + c.name)}><i style="width:${pct}%"></i></span><div class="where">${fb(free)} free of ${fb(c.capacity)}${c.days_left != null ? ` · about ${c.days_left} shooting day${c.days_left === 1 ? '' : 's'} left${c.days_estimate ? ' (estimate)' : ''}` : ''}</div>` : ''}
+  ${assignable ? '<div class="note info">This drive is not used yet. Choose Copy A or Copy B and every offload is copied onto it.</div>' : (c.state === 'Unassigned' && !S.ro && c.attached ? '<div class="note info">Pick or create a project in Setup, then choose Copy A or Copy B for this drive.</div>' : '')}
+  ${c.state === 'Not attached' ?'<div class="note">Plug this drive in: it is assigned to the active project. Work that needs it waits or runs on the other copy.</div>' : ''}
   ${(c.other_projects || []).length ? `<div class="note">Belongs to ${esc(c.other_projects.join(', '))}. It is not used for this project.</div>` : ''}
   <details class="sec2" data-det="${esc(c.key)}"${S.det.has(c.key) ? ' open' : ''}><summary>Details</summary><dl class="kv"><dt>Serial</dt><dd>${esc(c.serial || 'not readable')}</dd><dt>Volume UUID</dt><dd>${esc(c.uuid || '')}</dd>${(c.used_by || []).map((u) => `<dt>${esc(u.project)}</dt><dd>Copy ${esc(u.role)} · ${fb(u.bytes)} used</dd>`).join('')}</dl></details>
   <div class="foot"><span class="grow"></span>${btn.join('')}</div></article>`;
@@ -109,6 +123,8 @@ function otherCard(c) {
 }
 function resolveForm(c) {
   const cams = (S.proj && S.proj.cameras) || [];
+  if (!cams.length) return `<div class="panel" data-form><b>Which camera is this card from?</b><div class="note info">This project has no camera yet. Add one here, then file the card under it.</div>
+  <div class="row"><label class="f">Camera name<input id="rf-new" placeholder="Cam A" size="10"></label><label class="f">Model (optional)<input id="rf-newm" placeholder="FX6" size="10"></label><button class="btn pri" data-a="rfaddcam">Add camera</button><button class="btn" data-a="cancelform">Cancel</button></div></div>`;
   return `<div class="panel" data-form><b>Which camera is this card from?</b><div class="row"><label class="f">Camera<select id="rf-cam">${cams.map((x) => `<option value="${x.id}">${esc(x.label)} ${esc(x.model || '')}</option>`).join('')}</select></label>
   <label class="f">Card label<input id="rf-card" placeholder="B02" size="8"></label><label class="f">Operator<input id="rf-op" placeholder="optional" size="12"></label></div>
   <label class="chk"><input type="checkbox" id="rf-id"> also write a small ID file to this card (the only write that can ever reach a card)</label>
@@ -116,15 +132,26 @@ function resolveForm(c) {
   <div class="where">Filing renames the folders on both drives. Checksums stay; nothing is copied again.</div></div>`;
 }
 const render1 = (c) => c.type === 'card' ? cardCard(c) : c.type === 'drive' ? driveCard(c) : otherCard(c);
-const sigOf = (c) => { const o = JSON.parse(JSON.stringify(c)); if (o.progress) { delete o.progress.frac; delete o.progress.speed; delete o.progress.eta; delete o.progress.files_done; delete o.progress.current; delete o.progress.bytes_copied; } return JSON.stringify(o) + (S.form ? S.form.key : '') + S.ro; };
+const sigOf = (c) => { const o = JSON.parse(JSON.stringify(c)); if (o.progress) { delete o.progress.frac; delete o.progress.speed; delete o.progress.eta; delete o.progress.files_done; delete o.progress.current; delete o.progress.bytes_copied; } return JSON.stringify(o) + (S.form ? S.form.key : '') + S.ro + (S.ejectAsk === c.key ? 'E' : '') + (c.type === 'drive' ? slotHolders() : '') + (S.form && S.form.key === c.key ? ((S.proj && S.proj.cameras) || []).length : ''); };
+const slotHolders = () => ((S.st && S.st.cards) || []).filter((x) => x.type === 'drive' && x.role).map((x) => x.role + x.drive_id).join(',') + ((S.st && S.st.project) ? 'p' + S.st.project.id : '');
 function orderCards(cards) {
   const known = new Set(S.order);
   cards.forEach((c) => { if (!known.has(c.key)) S.order.push(c.key); });
   const idx = new Map(S.order.map((k, i) => [k, i]));
   return cards.slice().sort((a, b) => idx.get(a.key) - idx.get(b.key));
 }
+/* a screen-reader-only status line for the milestones of a card (done, needs attention), never for every progress tick (review a11y-phone-6) */
+function announce(t) { let r = $('#announce'); if (!r) { r = document.createElement('div'); r.id = 'announce'; r.className = 'vh'; r.setAttribute('role', 'status'); r.setAttribute('aria-live', 'polite'); document.body.appendChild(r); } r.textContent = ''; setTimeout(() => { r.textContent = t; }, 50); }
+const cstate = new Map();
+function milestone(c) {
+  const was = cstate.get(c.key); cstate.set(c.key, c.state); if (was === undefined || was === c.state) return;
+  const nm = c.camera ? c.camera + (c.card_label ? ' ' + c.card_label : '') : c.name;
+  if (c.state === 'done') announce(nm + ': verified on both drives, safe to eject.');
+  else if (['failed', 'one_copy', 'attention', 'mhl_error', 'blocked'].includes(c.state)) announce(nm + ': needs attention. ' + (c.label || ''));
+}
 function patchCards(cards) {
   let grid = $('#grid'); if (!grid) return;
+  cards.forEach(milestone);
   const list = orderCards(cards), keep = new Set(list.map((c) => c.key)); grid.classList.toggle('many', list.length >= 4);
   $$('.dc', grid).forEach((n) => { if (!keep.has(n.dataset.key)) n.remove(); });
   list.forEach((c, i) => {
@@ -135,7 +162,7 @@ function patchCards(cards) {
       n = nn; S.sig.set(c.key, sg);
     } else if (c.progress) {                                  // progress only: no re-render, no flicker
       const b = $('[data-prog]', n), tx = $('[data-ptxt]', n), p = c.progress;
-      if (b) b.style.width = Math.round(p.frac * 100) + '%';
+      if (b) { b.style.width = Math.round(p.frac * 100) + '%'; if (b.parentNode) b.parentNode.setAttribute('aria-valuenow', Math.round(p.frac * 100)); }
       if (tx) tx.textContent = `${p.phase} · ${Math.round(p.frac * 100)}% · ${fb(p.speed)}/s${p.eta != null ? ' · about ' + eta(p.eta) : ''} · file ${p.files_done}/${p.files_total}`;
     }
     const at = grid.children[i]; if (at !== n && !S.dragging) grid.insertBefore(n, at || null);
@@ -148,7 +175,7 @@ function patchCards(cards) {
 /* ---------- views ---------- */
 async function viewOffload() {
   const m = $('#main'); if (!S.st) await poll(); const st = S.st;
-  m.innerHTML = `<div class="pgh"><h1 style="margin:0;font-size:var(--t4)">Offload</h1><span class="pulse" id="pulse" role="status"><i></i><span id="pulse-t">Live</span></span></div><div id="banner"></div><div id="livemain"></div>
+  m.innerHTML = `<div class="pgh"><h1 style="margin:0;font-size:var(--t4)">Offload</h1><span class="pulse" id="pulse" role="status"><i></i><span id="pulse-t">Live</span></span></div><div id="livemain"></div><div id="banner"></div>
     <h2 class="sec" id="cards-h">Cards and drives</h2><div class="grid" id="grid"></div><h2 class="sec">Earlier offloads</h2><div id="recent"></div>`;
   S.sig.clear(); patchCards(st.cards); recent(st); banner(st);
   if (window.__live) window.__live.mount();
@@ -163,15 +190,20 @@ function recent(st) {
 }
 function banner(st) {
   const b = $('#banner'); if (!b) return;
-  const w = st.alerts.filter((a) => a.level === 'bad' || a.level === 'warn').slice(0, 4);
-  const sig = JSON.stringify(w.map((a) => a.id)); if (b.dataset.sig === sig) return; b.dataset.sig = sig;
-  b.innerHTML = w.map((a) => `<div class="note ${a.level === 'bad' ? 'bad' : ''}" style="margin-bottom:8px"><b>${esc(a.card_key || a.kind)}</b> ${esc(a.text)} ${S.ro ? '' : `<button class="btn ghost" data-a="dismiss" data-id="${a.id}">Dismiss</button>`}</div>`).join('');
+  /* the same warning twice is one row with a count (review ux-shoot-day-07) */
+  const g = new Map();
+  st.alerts.filter((a) => a.level === 'bad' || a.level === 'warn').forEach((a) => { const k = (a.card_key || a.kind) + '|' + a.text; if (g.has(k)) { const e = g.get(k); e.ids.push(a.id); } else g.set(k, { a, ids: [a.id] }); });
+  const w = [...g.values()].slice(0, 3);
+  const sig = JSON.stringify(w.map((e) => e.ids)) + S.ro; if (b.dataset.sig === sig) return; b.dataset.sig = sig;
+  b.innerHTML = w.map(({ a, ids }) => `<div class="note ${a.level === 'bad' ? 'bad' : ''}" style="margin-bottom:8px"><b>${esc(a.card_key || a.kind)}</b> ${esc(a.text)}${ids.length > 1 ? ` <span class="chip">x${ids.length}</span>` : ''} ${S.ro ? '' : `<button class="btn ghost" data-a="dismiss" data-id="${ids.join(',')}">Dismiss</button>`}</div>`).join('') + (g.size > w.length ? `<div class="muted small" style="margin-bottom:8px">and ${g.size - w.length} more in More, Alerts</div>` : '');
 }
+/* "2026-11-08T18:19:14" -> "8 Nov, 18:19" (local time; the raw text stays in the tooltip) */
+function madeAt(iso) { const t = Date.parse(iso); return t ? new Date(t).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false }) : String(iso || ''); }
 async function viewReports() {
   const j = await api('/reports'); const by = {};
   j.reports.forEach((r) => { const k = r.level + ' · ' + r.ref; (by[k] = by[k] || []).push(r); });
   const proj = S.st.project, day = S.st.day;
-  const rows = Object.entries(by).map(([k, rs]) => { const rev = Math.max(...rs.map((r) => r.rev)); const lr = rs.find((r) => r.rev === rev); return `<tr><td>${esc(k)}</td><td>r${rev}${rev > 1 ? ' (earlier kept)' : ''}</td><td>${rs.filter((r) => r.rev === rev).map((r) => `<a href="/api/report/${r.id}" target="_blank" rel="noopener">${esc(r.fmt.toUpperCase())}</a>`).join(' · ')}</td><td>${esc(rs[0].created)}</td><td>${delBtn('report', lr.id, k + ' r' + rev)}</td></tr>`; }).join('');
+  const rows = Object.entries(by).map(([k, rs]) => { const rev = Math.max(...rs.map((r) => r.rev)); const lr = rs.find((r) => r.rev === rev); const nm = lr.title || k; return `<tr><td><b>${esc(nm)}</b></td><td>${rev > 1 ? 'Revision ' + rev + ' (earlier ones kept)' : 'First version'}</td><td><span class="row" style="margin:0;gap:6px">${rs.filter((r) => r.rev === rev).map((r) => `<a class="btn" href="/api/report/${r.id}" target="_blank" rel="noopener" aria-label="Open ${esc(nm)} as ${esc(r.fmt.toUpperCase())}">${esc(r.fmt.toUpperCase())}</a>`).join('')}</span></td><td title="${esc(rs[0].created)}">${esc(madeAt(rs[0].created))}</td><td>${delBtn('report', lr.id, nm + ' r' + rev)}</td></tr>`; }).join('');
   $('#main').innerHTML = `<div class="row" style="margin-top:0">${S.ro ? '' : '<button class="btn pri big" id="mk-open" data-a="makereport">Make report</button><button class="btn big" id="nle-open" data-a="nle" title="Video + synced sound to Final Cut, Premiere, Resolve, Avid or an EDL">Export to NLE</button>'}${S.ro ? '' : `${day ? `<button class="btn" data-a="closeday" data-id="${day.id}" title="Report, handover folder and summary for the day">Close day</button><button class="btn" data-a="reverifyday" data-id="${day.id}" title="Read every verified file again and compare it with the MHL">Re-check day</button>` : ''}`}</div>
   <div id="mkres" class="mklist"></div><div class="muted" id="rvres" role="status"></div>
   <h2 class="sec">Made reports</h2>${rows ? `<table><tr><th>Report</th><th>Revision</th><th>Open</th><th>Made</th><th></th></tr>${rows}</table>` : `<div class="panel list-empty">No reports yet. Press <b>Make report</b>, or offload a card: the first one builds a report by itself.</div>`}${await deletedList()}`;
@@ -185,18 +217,18 @@ async function viewSetup() {
   <div class="row"><label class="f">New project name<input id="np" size="34" placeholder="2026-11-CLIENT-DESCRIPTION"></label><label class="f">Client<input id="npc" size="14"></label><label class="f">GB per shooting day (estimate)<input id="npg" size="6" value="200"></label><button class="btn pri" data-a="newproject" ${disabled}>Create and use</button></div></div>
   ${cur ? `<h2 class="sec">Shooting days · ${esc(cur.name)}</h2><div class="panel"><div class="row">${det.days.map((d) => `<span class="chip ${d.status === 'open' ? 'ok' : ''}">D${String(d.n).padStart(2, '0')} ${esc(d.date)} · ${d.cards} cards · ${esc(d.status)}</span>`).join('')}<button class="btn" data-a="addday" ${disabled}>Add today's shooting day</button></div><div class="muted">A first card also opens today's day by itself.</div></div>
   <h2 class="sec">Backup drives</h2><div class="panel"><div class="row">${[...det.drives].map((d) => `<span class="chip ok">Copy ${esc(d.role)}: ${esc(d.name)}</span>`).join('') || '<span class="muted">No drive assigned yet.</span>'}</div>
-  <div class="row"><label class="f">Drive<select id="as-d">${S.st.cards.filter((c) => c.type === 'drive').map((c) => `<option value="${c.drive_id}">${esc(c.name)} ${c.attached ? '' : '(not attached)'}</option>`).join('')}</select></label><label class="f">Role<select id="as-r"><option>A</option><option>B</option></select></label><button class="btn" data-a="assign" ${disabled}>Assign to this project</button></div><div class="muted">Plug a new drive in, press Prepare drive on its card (writes one small sentinel file, on your click), then assign it.</div></div>
-  <h2 class="sec">Cameras (gear from 2T5 Assets, cached here)</h2><div class="panel"><table><tr><th>Camera</th><th>Asset</th><th>Brand / model</th><th>Body serial</th><th>Operator</th><th>Formats / colour</th><th>Lenses</th></tr>${det.cameras.map((c) => `<tr><td>${esc(c.label)}</td><td>${esc(c.gear ? c.gear.code || c.gear.uid : '')}</td><td>${esc(c.brand || '')} ${esc(c.model || '')}</td><td>${esc(c.body_serial || '')}</td><td>${esc(c.operator || '')}</td><td>${esc(c.formats || '')} ${esc(c.colour || '')}</td><td>${c.lenses.map((l) => esc(l.name)).join(', ')}</td></tr>`).join('')}</table>
-  <div class="row"><label class="f">Name<input id="cm-l" placeholder="Cam A" size="8"></label><label class="f">Camera model<select id="cm-mod"><option value="">not in the list</option>${cat.models.map((m) => `<option value="${esc(m.id)}">${esc(m.brand)} ${esc(m.model)}</option>`).join('')}</select></label><label class="f">Assets unit (fills the serial)<select id="cm-g"><option value="">none</option>${cams.map((g) => `<option value="${esc(g.uid)}" data-serial="${esc(g.serial || '')}">${esc(g.code || g.uid)} ${esc(g.name)}${g.serial ? ' · ' + esc(g.serial) : ''}</option>`).join('')}</select></label><label class="f">Brand<input id="cm-b" size="9"></label><label class="f">Model<input id="cm-m" size="12"></label><label class="f">Body serial (optional)<input id="cm-s" size="12" placeholder="read from the clips"></label><label class="f">Operator<input id="cm-o" size="10"></label><label class="f">Native formats / log<input id="cm-f" size="16" placeholder="XAVC-I, S-Log3"></label><label class="f">Lens<select id="cm-lens"><option value="">none</option>${lenses.map((g) => `<option value="${esc(g.uid)}">${esc(g.code || g.uid)} ${esc(g.name)}</option>`).join('')}</select></label><button class="btn pri" data-a="addcam" ${disabled}>Add camera</button></div></div>
-  <h2 class="sec">Camera models (built in)</h2><details class="panel sec2"><summary>Show the ${cat.models.length} models we know</summary><table><tr><th>Model</th><th>Assets units (serial)</th><th>Card slots</th><th>File systems</th><th>HFS+</th><th>Split / spanned clips</th><th>Rule</th><th>Evidence</th></tr>${cat.models.map((m) => `<tr><td>${esc(m.brand)} ${esc(m.model)}</td><td>${m.units.length ? m.units.map((o) => esc(o.code || o.uid) + ' · ' + (o.serial ? esc(o.serial) : '<span class="muted">no serial in Assets</span>')).join('<br>') : ''}</td><td>${esc(m.slots)}</td><td>${esc(m.fs)}</td><td>${m.hfs ? 'yes' : 'no'}</td><td>${esc(m.split)}</td><td>${esc(m.rule)}</td><td>${Object.entries(m.ev).map(([k, x]) => esc(k) + ': ' + esc(x)).join('<br>')}</td></tr>`).join('')}</table><div class="muted small">Evidence words: official doc, sample file, unverified. No real camera sample has been opened yet.</div></details>
+  <div class="row"><label class="f">Drive<select id="as-d">${S.st.cards.filter((c) => c.type === 'drive').map((c) => `<option value="${c.drive_id}">${esc(c.name)} ${c.attached ? '' : '(not attached)'}</option>`).join('')}</select></label><label class="f">Role<select id="as-r"><option>A</option><option>B</option></select></label><button class="btn" data-a="assign" ${disabled}>Assign to this project</button></div><div class="muted">Plug a new drive in and choose "Use as a backup drive" when it asks. Then pick Copy A or Copy B here, or press the same button on its card on the Offload page. A drive that says "Not proven" first needs Prepare drive on its card (it writes one small marker file, on your click).</div></div>
+  <h2 class="sec">Cameras (gear list, kept on this Mac)</h2><div class="panel">${det.cameras.length ? `<table><tr><th>Camera</th><th>Asset</th><th>Brand / model</th><th>Body serial</th><th>Operator</th><th>Formats / color</th><th>Lenses</th></tr>${det.cameras.map((c) => `<tr><td>${esc(c.label)}</td><td>${esc(c.gear ? c.gear.code || c.gear.uid : '')}</td><td>${esc(c.brand || '')} ${esc(c.model || '')}</td><td>${esc(c.body_serial || '')}</td><td>${esc(c.operator || '')}</td><td>${esc(c.formats || '')} ${esc(c.colour || '')}</td><td>${c.lenses.map((l) => esc(l.name)).join(', ')}</td></tr>`).join('')}</table>` : '<div class="muted">No cameras yet. Add one below.</div>'}
+  <div class="row"><label class="f">Name<input id="cm-l" placeholder="Cam A" size="8"></label><label class="f">Camera model<select id="cm-mod"><option value="">not in the list</option>${cat.models.map((m) => `<option value="${esc(m.id)}">${esc(m.brand)} ${esc(m.model)}</option>`).join('')}</select></label><label class="f">Gear item (fills the serial)<select id="cm-g"><option value="">none</option>${cams.map((g) => `<option value="${esc(g.uid)}" data-serial="${esc(g.serial || '')}">${esc(g.code || g.uid)} ${esc(g.name)}${g.serial ? ' · ' + esc(g.serial) : ''}</option>`).join('')}</select></label><label class="f">Brand<input id="cm-b" size="9"></label><label class="f">Model<input id="cm-m" size="12"></label><label class="f">Body serial (optional)<input id="cm-s" size="12" placeholder="read from the clips"></label><label class="f">Operator<input id="cm-o" size="10"></label><label class="f">Native formats / log<input id="cm-f" size="16" placeholder="XAVC-I, S-Log3"></label><label class="f">Lens<select id="cm-lens"><option value="">none</option>${lenses.map((g) => `<option value="${esc(g.uid)}">${esc(g.code || g.uid)} ${esc(g.name)}</option>`).join('')}</select></label><button class="btn pri" data-a="addcam" ${disabled}>Add camera</button></div></div>
+  <h2 class="sec">Camera models (built in)</h2><details class="panel sec2"><summary>Show the ${cat.models.length} models we know</summary><table><tr><th>Model</th><th>Gear items (serial)</th><th>Card slots</th><th>File systems</th><th>HFS+</th><th>Split / spanned clips</th><th>Rule</th><th>Evidence</th></tr>${cat.models.map((m) => `<tr><td>${esc(m.brand)} ${esc(m.model)}</td><td>${m.units.length ? m.units.map((o) => esc(o.code || o.uid) + ' · ' + (o.serial ? esc(o.serial) : '<span class="muted">no serial in the gear list</span>')).join('<br>') : ''}</td><td>${esc(m.slots)}</td><td>${esc(m.fs)}</td><td>${m.hfs ? 'yes' : 'no'}</td><td>${esc(m.split)}</td><td>${esc(m.rule)}</td><td>${Object.entries(m.ev).map(([k, x]) => esc(k) + ': ' + esc(x)).join('<br>')}</td></tr>`).join('')}</table><div class="muted small">Evidence words: official doc, sample file, unverified. No real camera sample has been opened yet.</div></details>
   <h2 class="sec">Card roster</h2><div class="panel"><table><tr><th>Card</th><th>Camera</th><th>Operator</th><th>Identity evidence stored</th></tr>${det.cards.map((c) => `<tr><td>${esc(c.card_label)}</td><td>${esc(c.camera || '')}</td><td>${esc(c.operator || '')}</td><td>${[c.volume_uuid && 'volume UUID', c.serial && 'serial', c.id_token && 'ID file', c.volume_name && 'name ' + c.volume_name].filter(Boolean).join(', ')}</td></tr>`).join('')}</table><div class="muted">Cards also register themselves when their files clearly name one of the cameras above, or from the action card (Choose camera).</div></div>` : ''}
-  <h2 class="sec">Gear</h2><div class="panel"><div class="row">${gear.assets_url ? `<button class="btn" data-a="gearrefresh" ${disabled}>Refresh from 2T5 Assets</button><span class="muted">${gear.gear.length} items cached · last refresh ${esc(gear.last_refresh || 'never')} · ${gear.pending} added on set waiting to be sent to Assets · source ${esc(gear.assets_url)}</span>` : `<span class="muted">${gear.gear.length} items. No asset list is linked, so nothing is fetched or sent. Gear you add here stays on this Mac.</span>`}</div></div>${await deletedList()}`;
+  ${gear.assets_url ? `<h2 class="sec">Gear</h2><div class="panel"><div class="row"><button class="btn" data-a="gearrefresh" ${disabled}>Refresh gear list</button><span class="muted">${gear.gear.length} items saved · last refresh ${esc(gear.last_refresh || 'never')} · ${gear.pending} added on set, waiting to be sent to the gear list</span></div></div>` : ''}${await deletedList()}`;
 }
 async function viewDisks() {
   const j = await api('/index/drives');
   const px = S.st.dual ? await api('/index/peer-drives').catch(() => ({ drives: [] })) : { drives: [] };
   const peerHtml = px.drives.length ? `<h2 class="sec">On the other Mac (index pulled over the link; names, sizes and dates only)</h2><table><tr><th>Mac</th><th>Drive</th><th>Kind</th><th>Files</th><th>Indexed</th><th>Plugged in there</th></tr>${px.drives.map((d) => `<tr><td>${esc(d.peer || 'slot ' + d.slot)}</td><td>${esc(d.name)}</td><td>${esc(d.kind || '')}</td><td>${(d.files || 0).toLocaleString('en-GB')}</td><td>${esc(d.snap_finished || 'never')}</td><td>${d.attached ? 'yes' : 'no (last seen ' + esc(d.last_seen || '?') + ')'}</td></tr>`).join('')}</table>` : '';
-  $('#main').innerHTML = `<div class="row"><input id="iq" placeholder="Search every indexed drive and card" size="46"></div><div id="isr"></div><div class="grid">${j.drives.map((d) => `<article class="dc"><h3>${esc(d.name)}<span class="chip">${esc(d.kind || '')}</span>${d.attached ? '' : '<span class="chip">not attached</span>'}</h3><div class="where">${d.files.toLocaleString('en-GB')} files indexed${d.last ? ' · last complete index ' + esc(d.last.finished) + ' (+' + d.last.added + ' / -' + d.last.removed + ' / ~' + d.last.changed + ')' : ' · not indexed yet'}</div>${d.running ? '<span class="bar"><i style="width:100%;opacity:.4"></i></span>' : ''}<div class="foot"><span class="grow"></span><button class="btn" data-a="browse" data-key="${esc(d.key)}">Browse</button><button class="btn" data-a="snaps" data-key="${esc(d.key)}">History</button><button class="btn pri" data-a="reindex" data-key="${esc(d.key)}" ${d.attached && !S.ro ? '' : 'disabled'}>${d.last ? 'Re-index' : 'Index'}</button></div></article>`).join('') || '<div class="muted">Drives and cards appear here when plugged in.</div>'}</div><div id="ibrowse"></div>${peerHtml}`;
+  $('#main').innerHTML = `<div class="row"><input id="iq" aria-label="Search every indexed drive and card" placeholder="Search every indexed drive and card" size="46"></div><div id="isr"></div><div class="grid">${j.drives.map((d) => `<article class="dc"><h3>${esc(d.name)}<span class="chip">${esc(d.kind || '')}</span>${d.attached ? '' : '<span class="chip">not attached</span>'}</h3><div class="where">${d.files.toLocaleString('en-GB')} files indexed${d.last ? ' · last complete index ' + esc(d.last.finished) + ' (+' + d.last.added + ' / -' + d.last.removed + ' / ~' + d.last.changed + ')' : ' · not indexed yet'}</div>${d.running ? '<span class="bar"><i style="width:100%;opacity:.4"></i></span>' : ''}<div class="foot"><span class="grow"></span><button class="btn" data-a="browse" data-key="${esc(d.key)}">Browse</button><button class="btn" data-a="snaps" data-key="${esc(d.key)}">History</button><button class="btn pri" data-a="reindex" data-key="${esc(d.key)}" ${d.attached && !S.ro ? '' : 'disabled'}>${d.last ? 'Re-index' : 'Index'}</button></div></article>`).join('') || '<div class="muted">Drives and cards appear here when plugged in.</div>'}</div><div id="ibrowse"></div>${peerHtml}`;
   $('#iq').addEventListener('input', debounce(async () => { const q = $('#iq').value; if (!q) { $('#isr').innerHTML = ''; return; } const [r, pr] = await Promise.all([api('/index/search?q=' + encodeURIComponent(q)), S.st.dual ? api('/index/peer-search?q=' + encodeURIComponent(q)).catch(() => ({ results: [] })) : { results: [] }]); $('#isr').innerHTML = `<table><tr><th>Drive</th><th>Path</th><th>Size</th></tr>${r.results.map((x) => `<tr><td>${esc(x.drive)}</td><td>${esc(x.path)}</td><td>${fb(x.size)}</td></tr>`).join('')}${pr.results.map((x) => `<tr><td>${esc(x.drive)} <span class="chip">${esc(x.peer || 'other Mac')}${x.attached ? '' : ' · not plugged in'}</span></td><td>${esc(x.path)}</td><td>${fb(x.size)}</td></tr>`).join('')}</table>`; }, 250));
 }
 
@@ -217,7 +249,7 @@ async function viewSystem() {
   const tg = S.st.telegram, fr = S.st.internal.free;
   $('#main').innerHTML = `<div class="panel"><div class="row" style="margin-top:0"><span class="chip ok" id="ver">v${esc(h.version)}</span><span class="chip ${h.watcher ? 'ok' : 'bad'}">watcher ${h.watcher ? 'on' : 'OFF'}</span><span class="chip ${h.ascmhl ? 'ok' : 'bad'}">ascmhl ${h.ascmhl ? 'available' : 'missing'}</span><span class="chip">${h.volumes} volumes seen</span><span class="chip">${S.st.keep_awake ? 'holding the Mac awake' : 'idle'}</span>
     <span class="chip ${fr < 15e9 ? 'warn' : ''}" id="free">internal ${fb(fr)} free</span><span class="chip ${!tg.configured || !tg.queued ? 'ok' : 'warn'}" id="tg">${tg.configured ? 'Telegram on' + (tg.queued ? ' · ' + tg.queued + ' queued' : '') : 'Alerts on this Mac'}</span></div>
-  <div class="row" style="flex-direction:column;align-items:flex-start;gap:10px">${tog('source_verify', 'Re-read the card at the end and compare (source verification)')}${tog('mhl_official_check', 'Check each ASC MHL history with the official ascmhl tool')}${tog('ro_remount', 'Remount cards read-only when detected')}${tog('auto_open_day', "Open today's shooting day by itself with the first card")}${tog('keep_awake', 'Keep the Mac awake while a job runs')}${tog('sync_sound', 'Sync sound: match sound files to video clips by themselves (timecode, slate, waveform)')}${tog('remote_actions', 'Allow actions from the phone and other Macs on the tailnet (off = read only)')}</div>
+  <div class="row" style="flex-direction:column;align-items:flex-start;gap:10px">${tog('source_verify', 'Re-read the card at the end and compare (source verification)')}${tog('mhl_official_check', 'Check each ASC MHL history with the official ascmhl tool')}${tog('ro_remount', 'Remount cards read-only when detected')}${tog('auto_open_day', "Open today's shooting day by itself with the first card")}${tog('keep_awake', 'Keep the Mac awake while a job runs')}${tog('sync_sound', 'Sync sound: match sound files to video clips by themselves (timecode, slate, waveform)')}${tog('remote_actions', 'Allow actions from the phone and other Macs on your Tailscale network (off = read only)')}</div>
   <div class="muted small">Closed lid or sleep: nothing is lost. On wake the server looks at what is plugged in; interrupted jobs resume by themselves, files already written are checked, unfinished ones redone.</div></div>
   <details class="panel sec2"><summary>Audit log: ${au.chain.ok ? 'chain intact · ' + au.chain.lines + ' lines' : '<b>chain BROKEN at line ' + au.chain.broken_at + '</b>'}</summary><table><tr><th>When</th><th>Action</th><th>Detail</th></tr>${au.tail.slice().reverse().map((x) => `<tr><td>${esc(x.t)}</td><td>${esc(x.a)}</td><td class="mono">${esc(JSON.stringify(Object.fromEntries(Object.entries(x).filter(([k]) => !['t', 'a', 'prev', 'h'].includes(k)))))}</td></tr>`).join('')}</table></details>
   <details class="panel sec2"><summary>How a card is matched to a camera (per format)</summary><table><tr><th>Format</th><th>What it looks for</th><th>Yields</th><th>File systems (HFS+?)</th><th>Evidence per claim</th></tr>${r.rules.map((x) => `<tr><td>${esc(x.name)}</td><td>${esc(x.records)}</td><td>${esc(x.yields)}</td><td>${esc(x.fs)}</td><td>${esc(x.verified)}</td></tr>`).join('')}</table></details>`;
@@ -272,11 +304,25 @@ function closeStatus() { openStatus(false); }
 /* theme: Dark / Light / System is theme.js (the header menu, loaded in <head> so the theme is set before first paint) */
 
 /* ---------- polling ---------- */
+let stateTag = '';
+async function fetchState() {
+  /* an unchanged screen answers 304 with no body: nothing is downloaded, parsed or painted (review speed-7) */
+  const r = await fetch('/api/state', stateTag && S.st ? { headers: { 'If-None-Match': stateTag } } : {});
+  if (r.status === 304 && S.st) return null;
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  stateTag = r.headers.get('ETag') || '';
+  return j;
+}
 async function poll() {
   try {
-    const st = await api('/state'); S.st = st; S.ro = !!st.read_only; S.okAt = Date.now(); setDown(false); $('#rob').hidden = !S.ro;
+    const st = await fetchState();
+    if (st === null) { S.okAt = Date.now(); setDown(false); return; }
+    S.st = st; S.ro = !!st.read_only; S.okAt = Date.now(); setDown(false); $('#rob').hidden = !S.ro;
     const dn = st.day ? `D${String(st.day.n).padStart(2, '0')}` : '';
-    $('#proj').textContent = st.project ? st.project.name + (dn ? ' · ' + dn : '') : 'No project: pick one in Setup';
+    { const p = $('#proj'), nm = st.project ? st.project.name : '', m = /^(\d{4}-\d{2}-)(.+)$/.exec(nm);   /* a phone hides the year-month prefix (every name starts with it) and keeps the client part */
+      if (!st.project) p.textContent = 'No project: pick one in Setup'; else p.innerHTML = (m ? '<span class="pj-d">' + esc(m[1]) + '</span>' + esc(m[2]) : esc(nm)) + (dn ? ' · ' + esc(dn) : '');
+      p.title = st.project ? nm + (dn ? ' · ' + dn : '') + '. Opens Setup.' : 'Project and shooting day. Opens Setup.'; }
     $('#proj').className = 'chip ' + (st.project ? '' : 'warn'); $('#dayc').textContent = st.day ? `${dn} · ${st.day.date}` : 'no shooting day yet';
     const set = (id, t, c) => { const e = $(id); if (e) { e.textContent = t; if (c != null) e.className = 'chip ' + c; } };
     set('#ver', 'v' + st.version); set('#tg', st.telegram.configured ? `Telegram on${st.telegram.queued ? ' · ' + st.telegram.queued + ' queued' : ''}` : 'Alerts on this Mac', !st.telegram.configured || !st.telegram.queued ? 'ok' : 'warn');
@@ -285,7 +331,8 @@ async function poll() {
     if (S.view === 'offload') { if (!$('#grid')) await viewOffload(); else { patchCards(st.cards); recent(st); banner(st); } }
   } catch (e) { setDown(true); }
 }
-let timer; const loop = () => { poll(); timer = setTimeout(loop, document.hidden ? 5000 : 1500); };
+let timer; const loop = () => { poll(); timer = setTimeout(loop, document.hidden ? 30000 : 1500); };   /* a hidden tab barely polls; coming back polls at once */
+document.addEventListener('visibilitychange', () => { if (!document.hidden && timer) { clearTimeout(timer); loop(); } });
 
 /* ---------- drag to reorder (grip, 4 px threshold; Up/Down keys) ---------- */
 function initDrag() {
@@ -338,9 +385,20 @@ document.addEventListener('click', async (e) => {
     case 'resolve': { const j = S.st.cards.find((c) => c.job_id == id); S.form = j ? { key: j.key } : { key: 'job' + id, standalone: true, job: +id }; if (!S.proj) { const p = S.st.project; if (p) S.proj = await api('/project/' + p.id); } if (S.view !== 'offload') await show('offload'); S.sig.clear(); patchCards(S.st.cards); return; }
     case 'cancelform': S.form = null; S.sig.clear(); return patchCards(S.st.cards);
     case 'doresolve': { const r = await act(`/job/${id}/resolve`, { camera_id: +v('#rf-cam'), card_label: v('#rf-card'), operator: v('#rf-op'), write_id_file: $('#rf-id').checked }, 'Filed'); if (r) { S.form = null; S.sig.clear(); } return; }
+    case 'rfaddcam': {
+      const nm = (v('#rf-new') || '').trim(); if (!nm) { toast('Type a camera name first, for example Cam A', 3500); return; }
+      const p = S.st.project; if (!p) { toast('Pick a project in Setup first', 3500); return; }
+      const r = await act('/camera', { project_id: p.id, label: nm, gear_uid: null, brand: '', model: (v('#rf-newm') || '').trim(), body_serial: '', operator: '', formats: '', model_id: null, lenses: [] }, 'Camera added');
+      if (r) { S.proj = await api('/project/' + p.id); S.sig.clear(); patchCards(S.st.cards); const f = $('#rf-cam'); if (f) f.focus(); }
+      return;
+    }
+    case 'assigntile': { const r = await act('/drive/assign', { drive_id: +id, project_id: S.st.project.id, role: b.dataset.role }, 'Assigned as Copy ' + b.dataset.role); if (r) { S.sig.clear(); patchCards(S.st.cards); } return; }
+    case 'ejectask': S.ejectAsk = b.dataset.key; S.sig.clear(); patchCards(S.st.cards); { const g = $('[data-a="ejectgo"]'); if (g) g.focus(); } return;
+    case 'ejectno': S.ejectAsk = null; S.sig.clear(); return patchCards(S.st.cards);
+    case 'ejectgo': { S.ejectAsk = null; const r = await act('/volume/eject', { mount: b.dataset.mount }, b.dataset.name + ' ejected. You can pull it out.'); S.sig.clear(); if (S.st) patchCards(S.st.cards); return r; }
     case 'prepare': return act('/drive/prepare', { mount: b.dataset.mount }, 'Drive prepared');
     case 'markcard': return act('/volume/mark-card', { mount: b.dataset.mount }, 'Treating it as a card');
-    case 'dismiss': return act(`/alert/${id}/dismiss`);
+    case 'dismiss': { for (const one of String(id).split(',')) { try { await api(`/alert/${one}/dismiss`, {}); } catch (e) { toast(e.message, 5000); } } return poll(); }
     case 'dismissa': { await act(`/alert/${id}/dismiss`, {}, 'Dismissed'); return show('alerts'); }
     case 'retryview': return show(S.view);
     case 'makereport': return window.DITExport && window.DITExport.make().catch((e) => toast(e.message, 5000));
@@ -351,7 +409,7 @@ document.addEventListener('click', async (e) => {
     case 'addday': { await act('/day', { project_id: S.st.project.id }, 'Day added'); return show('setup'); }
     case 'assign': { await act('/drive/assign', { drive_id: +v('#as-d'), project_id: S.st.project.id, role: v('#as-r') }, 'Assigned'); return show('setup'); }
     case 'addcam': { const g = v('#cm-g'); await act('/camera', { project_id: S.st.project.id, label: v('#cm-l'), gear_uid: g || null, brand: v('#cm-b'), model: v('#cm-m'), body_serial: v('#cm-s'), operator: v('#cm-o'), formats: v('#cm-f'), model_id: v('#cm-mod') || null, lenses: v('#cm-lens') ? [v('#cm-lens')] : [] }, 'Camera added'); return show('setup'); }
-    case 'gearrefresh': { const r = await act('/gear/refresh', {}); toast(r && r.ok ? r.n + ' items from Assets' : 'Assets not reachable: using the cached list'); return show('setup'); }
+    case 'gearrefresh': { const r = await act('/gear/refresh', {}); toast(r && r.ok ? r.n + ' gear items loaded' : 'The gear list could not be reached: using the saved one'); return show('setup'); }
     case 'buildproj': return act('/report/build', { level: 'project', id: +id }, 'Report built');
     case 'buildday': return act('/report/build', { level: 'day', id: +id }, 'Report built');
     case 'closeday': { const r = await act('/day/close', { id: +id }, 'Day closed'); return show('reports'); }

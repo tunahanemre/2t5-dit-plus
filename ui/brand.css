@@ -1,12 +1,12 @@
 /* 2T5 DIT+ branding: the 2T5 Film mark in the header, rail, About / first-run card, empty and loading states.
-   Look A: radius 0, no left-edge accents, dark and light. The mark is monochrome (white / ink #0a0908, the official 2T5 colours): it is drawn as a CSS mask
+   Look A: radius 0, no left-edge accents, dark and light. The mark is monochrome (white / ink #0a0908, the official 2T5 colors): it is drawn as a CSS mask
    so it always takes the theme's ink and stays readable on both themes. Assets: /assets/brand/ (built by tools/build_assets.py from the official 2T5 files).
    Kept in its own file so the other UI branches merge without touching app.css. */
 :root{--mk:url(/assets/brand/2t5-mark-white.png);--mk-on-ink:url(/assets/brand/2t5-mark-ink.png)}
 :root[data-theme="light"]{--mk-on-ink:url(/assets/brand/2t5-mark-white.png)}
 @media (prefers-color-scheme:light){:root:not([data-theme]){--mk-on-ink:url(/assets/brand/2t5-mark-white.png)}}
 
-/* the mark itself: size with width/height (aspect 1.29:1), colour with background (default: the ink) */
+/* the mark itself: size with width/height (aspect 1.29:1), color with background (default: the ink) */
 .mk{display:inline-block;flex:none;width:2.58em;height:2em;background:var(--ink);-webkit-mask:var(--mk) center/contain no-repeat;mask:var(--mk) center/contain no-repeat}
 
 /* ---------- header: logo + DIT+ ---------- */
@@ -15,10 +15,8 @@
 .top .brand .mk{width:52px;height:40px}
 .top .brand .b-txt{display:inline-flex;align-items:center;gap:8px;font-size:17px}
 .top .brand:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.top .brand::after{content:"";width:9px;height:9px;border-radius:50%;background:var(--bad);box-shadow:0 0 10px var(--glow-bad);animation:pl 1.6s ease-in-out infinite}
-@media (max-width:520px){.top{padding:0 12px;gap:var(--s2)}.top .brand{padding-right:2px;gap:8px}.top .brand .mk{width:40px;height:31px}.top .brand .b-txt{font-size:14px;letter-spacing:.1em}.top .brand::after{display:none}}
+@media (max-width:520px){.top{padding:0 12px;gap:var(--s2)}.top .brand{padding-right:2px;gap:8px}.top .brand .mk{width:40px;height:31px}.top .brand .b-txt{font-size:14px;letter-spacing:.1em}}
 @media (max-width:520px){.top:has(#px-jb) .brand .b-txt{display:none}}   /* a busy phone header (proxy job indicator): the mark alone; the button keeps its "2T5 DIT+ by 2T5 Film" label */
-@media (prefers-reduced-motion:reduce){.top .brand::after{animation:none}}
 
 /* desktop rail: the mark on an ink tile (inverts with the theme: light tile in Dark, dark tile in Light) */
 @media (min-width:761px){

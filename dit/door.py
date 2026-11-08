@@ -119,6 +119,34 @@ def _eject_check(hub, drive_id):
     return d, v
 
 
+def eject_volume(hub, mount):
+    """The person's Eject button (review ux-shoot-day-04). Same guard as the door's drive.eject. A camera card is only ejected when its last copy is verified and safe;
+    a backup drive only when nothing is copying to it or from it. Never erases: `diskutil eject` only."""
+    v = hub.vols.get(mount)
+    if not v or v.get("kind") not in ("card", "drive"):
+        raise ValueError("that volume is not connected any more")
+    for jid in list(getattr(hub, "running", {})):
+        j = db.one("SELECT source_path FROM job WHERE id=?", (jid,))
+        if j and j.get("source_path") == mount:
+            raise Denied("a copy is reading %s: it cannot be ejected until it ends" % v["name"], 409)
+        if v.get("drive_id") and db.one("SELECT 1 FROM job_dest WHERE job_id=? AND drive_id=?", (jid, v["drive_id"])):
+            raise Denied("a copy is running on %s: it cannot be ejected until it ends" % v["name"], 409)
+    if v.get("kind") == "card":
+        if hub.card_awaiting(v):
+            raise Denied("%s has not been copied yet: it is not safe to eject" % v["name"], 409)
+        if v.get("volume_uuid"):
+            j = db.one("SELECT state FROM job WHERE source_uuid=? ORDER BY id DESC LIMIT 1", (v["volume_uuid"],))
+        else:
+            j = db.one("SELECT state FROM job WHERE source_uuid IS NULL AND source_name=? ORDER BY id DESC LIMIT 1", (v["name"],))
+        if not j or j["state"] != "done":
+            raise Denied("%s is not verified on both drives yet: it is not safe to eject" % v["name"], 409)
+    ok, why = volumes.eject(mount)
+    audit.log("eject", name=v["name"], mount=mount, ok=ok, note=why)
+    if not ok:
+        raise ValueError(why)
+    return {"ok": True, "ejected": v["name"]}
+
+
 def _do(hub, verb, a, agent=None):
     if verb.startswith("slate."):
         from . import slateagent

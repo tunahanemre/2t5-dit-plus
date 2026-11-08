@@ -51,6 +51,33 @@ def drive_card(hub, v=None, row=None):
             "role": mine["role"] if mine else None, "state": state, "used_by": used_by, "days_left": left, "days_estimate": est, "mount": mount, "other_projects": [r["project"] for r in roles if not mine]}
 
 
+def report_title(level, ref):
+    """A name a person can read for a made report: 'Card report, Cam A A001 (CAMA_A001)' instead of 'card · job3' (review ux-shoot-day-09)."""
+    ref = str(ref or "")
+    kind = {"card": "Card report", "thumbs": "Thumbnail sheet", "clips": "Clip list", "day": "Day report", "project": "Project report", "clip": "Clip report", "volume": "Drive report", "contact": "Contact sheet"}.get(level, str(level).capitalize())
+    import re
+    m = re.match(r"^job(\d+)(?:-(.+))?$", ref)
+    if m:
+        j = db.one("SELECT j.card_label, j.source_name, j.roll, cam.label cam FROM job j LEFT JOIN camera cam ON cam.id=j.camera_id WHERE j.id=?", (int(m.group(1)),))
+        if j:
+            who = " ".join(x for x in (j.get("cam"), j.get("card_label")) if x) or j["source_name"]
+            extra = ", roll " + j["roll"] if j.get("roll") else ""
+            lay = " (%s layout)" % m.group(2) if level == "clips" and m.group(2) else ""
+            return "%s, %s%s%s" % (kind, who, extra, lay)
+        return "%s, card %s" % (kind, m.group(1))
+    m = re.match(r"^day(\d+)$", ref)
+    if m:
+        d = db.one("SELECT n, date FROM shoot_day WHERE id=?", (int(m.group(1)),))
+        if d:
+            return "%s, D%02d %s" % (kind, d["n"], d["date"])
+    m = re.match(r"^project(\d+)$", ref)
+    if m:
+        p = db.one("SELECT name FROM project WHERE id=?", (int(m.group(1)),))
+        if p:
+            return "%s, %s" % (kind, p["name"])
+    return "%s, %s" % (kind, ref)
+
+
 def state(hub):
     proj = hub.active_project()
     day = hub.active_day(proj, create=False) if proj else None
@@ -69,10 +96,10 @@ def state(hub):
                 j = db.one("SELECT * FROM job WHERE source_uuid IS NULL AND (source_name=? OR source_name=?) ORDER BY id DESC LIMIT 1", (v["name"], chain.base_name(v["name"])))
             c = {"key": "c:%s" % (v.get("volume_uuid") or v["name"]), "type": "card", "name": v["name"], "serial": v.get("hw_serial"), "capacity": v.get("capacity"), "uuid": v.get("volume_uuid"),
                  "family": v.get("family"), "read_only": bool(v.get("readonly_mount")), "ro_note": v.get("ro_note"),
-                 "drive_key": v.get("drive_key"), "awaiting_copy": bool(v.get("awaiting_copy"))}
+                 "drive_key": v.get("drive_key"), "awaiting_copy": bool(hub.card_awaiting(v)), "mount": m}
             if j:
                 seen_jobs.add(j["id"]); c.update(job_card(hub, j))
-            if v.get("awaiting_copy"):
+            if c["awaiting_copy"]:
                 c.update({"state": "waiting_copy", "label": "Remembered card: press Copy this card to start"})
             elif j:
                 pass

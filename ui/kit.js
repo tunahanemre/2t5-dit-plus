@@ -13,6 +13,7 @@ const KIT = (() => {
   /* Undo for something done in the page: the one shared message area (app.js undoMsg), 6 s, replaces any message before it */
   const undo = (text, fn) => undoMsg(text, fn);
   const FOCUSABLE = 'button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),a[href],summary,audio[controls],[tabindex]:not([tabindex="-1"])';
+  let uid = 0;                  /* a fresh title id per layer, so a dialog over a drawer is named by its own title */
   const layers = [];            /* the open dialogs and drawers, top last: only the top one answers Esc and Tab */
   const reduced = () => matchMedia('(prefers-reduced-motion:reduce)').matches;
   function trap(el, e) {
@@ -23,9 +24,9 @@ const KIT = (() => {
   }
   /* dialog({title, html, wide, onclose}) -> {el, body, close}. Esc and the backdrop close it; Tab stays inside; focus returns to what opened it. */
   function dialog(o) {
-    const back = document.activeElement;
+    const back = document.activeElement, tid = 'dlg-t' + (++uid);
     const bg = document.createElement('div'); bg.className = 'dlg-bg';
-    bg.innerHTML = `<div class="dlg ${o.wide ? 'wide' : ''}" role="dialog" aria-modal="true" aria-labelledby="dlg-t"><header><h2 id="dlg-t">${esc(o.title)}</h2><button type="button" class="btn ghost" data-dlg-x aria-label="Close">&times;</button></header><div class="dlg-body">${o.html || ''}</div></div>`;
+    bg.innerHTML = `<div class="dlg ${o.wide ? 'wide' : ''}" role="dialog" aria-modal="true" aria-labelledby="${tid}"><header><h2 id="${tid}">${esc(o.title)}</h2><button type="button" class="btn ghost" data-dlg-x aria-label="Close">&times;</button></header><div class="dlg-body">${o.html || ''}</div></div>`;
     document.body.appendChild(bg);
     const el = bg.firstElementChild, me = { el };
     const close = () => { const i = layers.indexOf(me); if (i < 0) return; layers.splice(i, 1); document.removeEventListener('keydown', key, true); bg.remove(); if (o.onclose) o.onclose(); if (back && back.focus && document.contains(back)) back.focus(); };
@@ -44,10 +45,10 @@ const KIT = (() => {
      The scrim fades, the panel slides 260 ms. Esc or a click on the scrim closes it. Opening a second drawer replaces the first. */
   function drawer(o) {
     layers.filter((l) => l.drawer).forEach((l) => l.close(true));
-    const back = document.activeElement;
+    const back = document.activeElement, tid = 'drw-t' + (++uid);
     const root = document.createElement('div'); root.className = 'drw';
-    root.innerHTML = `<div class="drw-scrim" data-drw-x></div><aside class="drw-panel" role="dialog" aria-modal="true" aria-labelledby="drw-t"><span class="drw-grab" data-drw-x aria-hidden="true"></span>
-      <header><div class="drw-head"><h2 id="drw-t">${esc(o.title || '')}</h2><div class="small muted" data-drw-sub>${o.sub || ''}</div></div><button type="button" class="btn ghost" data-drw-x aria-label="Close">&times;</button></header>
+    root.innerHTML = `<div class="drw-scrim" data-drw-x></div><aside class="drw-panel" role="dialog" aria-modal="true" aria-labelledby="${tid}"><span class="drw-grab" data-drw-x aria-hidden="true"></span>
+      <header><div class="drw-head"><h2 id="${tid}">${esc(o.title || '')}</h2><div class="small muted" data-drw-sub>${o.sub || ''}</div></div><button type="button" class="btn ghost" data-drw-x aria-label="Close">&times;</button></header>
       <div class="drw-body">${o.html || ''}</div>${o.foot ? `<footer>${o.foot}</footer>` : ''}</aside>`;
     document.body.appendChild(root);
     const el = $('.drw-panel', root), me = { el, drawer: true };

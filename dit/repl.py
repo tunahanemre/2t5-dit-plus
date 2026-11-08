@@ -764,15 +764,15 @@ def promote_plan():
         ps = peer_status(r.get("peer") or config.PEER, timeout=3.0)
     except PeerDown as e:
         return {"allowed": True, "mode": "lost", "needs_attest": True, "peer": "unreachable", "applied_seq": applied, "behind": None,
-                "text": "The MacBook cannot be reached. Promote only if it is switched off or lost: while they cannot talk, nothing can stop it also offloading.",
-                "button": "Promote to primary (MacBook is lost)"}
+                "text": "The other Mac cannot be reached. Promote only if it is switched off or lost: while they cannot talk, nothing can stop it also offloading.",
+                "button": "Promote to primary (other Mac is lost)"}
     behind = max(0, (ps.get("seq_max") or 0) - applied)
     if ps.get("role") == "primary":
         return {"allowed": True, "mode": "take_over", "needs_attest": False, "peer": "primary", "peer_epoch": ps.get("epoch"), "applied_seq": applied, "behind": behind, "running": ps.get("running"),
-                "text": "The MacBook is up and is the primary. It will be asked to step down first (it refuses while a copy is running); only then is this machine promoted.",
-                "button": "Take over from the MacBook"}
+                "text": "The other Mac is up and is the primary. It will be asked to step down first (it refuses while a copy is running); only then is this machine promoted.",
+                "button": "Take over from the other Mac"}
     return {"allowed": True, "mode": "handed_over", "needs_attest": False, "peer": ps.get("role"), "peer_epoch": ps.get("epoch"), "applied_seq": applied, "behind": behind,
-            "text": "The MacBook is %s and cannot offload. This machine can be promoted." % ps.get("role"), "button": "Promote to primary"}
+            "text": "The other Mac is %s and cannot offload. This machine can be promoted." % ps.get("role"), "button": "Promote to primary"}
 
 
 def promote(attest_lost=False, take_over=False, restart=None):
@@ -784,16 +784,16 @@ def promote(attest_lost=False, take_over=False, restart=None):
     peer = r.get("peer") or config.PEER
     peer_epoch = plan.get("peer_epoch") or 0
     if plan["mode"] == "lost" and not attest_lost:
-        raise Refused("the MacBook cannot be reached: confirm that it is switched off or lost")
+        raise Refused("the other Mac cannot be reached: confirm that it is switched off or lost")
     if plan["mode"] == "take_over":
         if not take_over:
-            raise Refused("the MacBook is up and primary: use 'Take over' so it steps down first")
+            raise Refused("the other Mac is up and primary: use 'Take over' so it steps down first")
         try:
             code, j, _ = peer_call(peer, "POST", "/api/repl/stepdown", {"epoch": max(r.get("epoch", 0), peer_epoch) + 1, "node": role.node_id(), "url": self_url()}, timeout=8)
         except PeerDown as e:
-            raise Refused("the MacBook stopped answering while stepping down: %s. Nothing changed." % e)
+            raise Refused("the other Mac stopped answering while stepping down: %s. Nothing changed." % e)
         if code != 200:
-            raise Refused("the MacBook did not step down: %s" % (j.get("error") if isinstance(j, dict) else code))
+            raise Refused("the other Mac did not step down: %s" % (j.get("error") if isinstance(j, dict) else code))
     new_epoch = max(r.get("epoch", 0), r.get("known_epoch") or 0, peer_epoch) + 1
     applied = int(meta_get("applied_seq", 0) or 0)
     ap = REPLICATOR.active_project_id if REPLICATOR else None
