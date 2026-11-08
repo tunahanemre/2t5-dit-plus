@@ -61,7 +61,6 @@
   }
 
   async function panels() {
-    if (window.DITReady) await DITReady.load();
     const s = S.st.settings || {}, ro = S.ro ? 'disabled' : '', cur = S.st.project;
     const det = cur ? await api('/project/' + cur.id).catch(() => null) : null;
     const byRole = s.reserve_gb_by_role || {}, def = s.reserve_gb;
@@ -86,6 +85,7 @@
     const old = $('#rules-host'); if (old) old.remove();          // two Setup paints can overlap (a reload plus a click): the later one replaces the earlier, never doubles it
     $('#main').appendChild(host);
     if (window.DITSlateAI) DITSlateAI.bind($('#sl-ai'));
+    if (window.DITReady) DITReady.load().then(() => { if (S.view !== 'setup') return; const n = $('#sl-ai'); if (n && window.DITSlateAI && !n.contains(document.activeElement)) { n.outerHTML = DITSlateAI.html(S.st.settings, S.ro); DITSlateAI.bind($('#sl-ai')); } const pn = $('.rdy-panel'); if (pn) pn.innerHTML = DITReady.panelBody(); });   // the picture of this Mac is refreshed behind the page, never waited for
     const msg = $('#r-msg');
     const save = async (patch, ok, undoPatch) => { try { await api('/settings', patch); await poll(); KIT.say(msg, ok, 'ok'); if (undoPatch) KIT.undo(ok.replace(/\.$/, '') + '.', async () => { await api('/settings', undoPatch); await poll(); show('setup'); }); } catch (e) { KIT.say(msg, e.message, 'bad'); show('setup'); } };
     $('#r-wiz').addEventListener('click', () => wizard().catch((e) => KIT.say(msg, e.message, 'bad')));

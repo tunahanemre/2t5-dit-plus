@@ -163,12 +163,12 @@
     return a.map((i) => gate({ dep: i.id, name: i.name, can_install: i.can_install })).join(' ');
   }
   /* Setup, This Mac */
-  function panel() {
-    if (!R.d) return '';
+  function panelBody() {
     const miss = reqLack().length, opt = items().filter((i) => !i.required && lacking(i)).length;
-    return `<h2 class="sec">This Mac</h2><div class="panel rdy-panel"><span class="chip ${miss ? 'bad' : 'ok'}">${miss ? miss + ' required item' + (miss > 1 ? 's' : '') + ' to fix' : opt ? 'Required items ready, ' + opt + ' optional missing' : 'Ready'}</span>
-      <span class="muted grow">What 2T5 DIT+ needs on this Mac, and how to install it.</span><button type="button" class="btn" data-go="ready">Get this Mac ready</button></div>`;
+    return `<span class="chip ${miss ? 'bad' : 'ok'}">${miss ? miss + ' required item' + (miss > 1 ? 's' : '') + ' to fix' : opt ? 'Required items ready, ' + opt + ' optional missing' : 'Ready'}</span>
+      <span class="muted grow">What 2T5 DIT+ needs on this Mac, and how to install it.</span><button type="button" class="btn" data-go="ready">Get this Mac ready</button>`;
   }
+  const panel = () => (R.d ? `<h2 class="sec">This Mac</h2><div class="panel rdy-panel">${panelBody()}</div>` : '');
   document.addEventListener('click', async (e) => {
     const b = e.target.closest && e.target.closest('[data-ready-item]'); if (!b) return;
     e.preventDefault(); const id = b.dataset.readyItem; R.focus = id;
@@ -178,7 +178,7 @@
   });
   window.addEventListener('online', async () => { await startWaiting(); if (S.view === 'ready') { await load(); paint(); } });
   window.addEventListener('offline', () => { if (S.view === 'ready') paint(); });
-  window.DITReady = { load, need, gate, panel, item: (id) => items().find((i) => i.id === id) || null, shouldOpen: () => !!(S.st && S.st.setup_needed) && !dismissed(), cache: () => R.d };
+  window.DITReady = { load, need, gate, panel, panelBody, item: (id) => items().find((i) => i.id === id) || null, shouldOpen: () => !!(S.st && S.st.setup_needed) && !dismissed(), cache: () => R.d };
   if (typeof VIEWS !== 'undefined') VIEWS.ready = viewReady;
   if (typeof TABOF !== 'undefined') TABOF.ready = 'more';
 })();

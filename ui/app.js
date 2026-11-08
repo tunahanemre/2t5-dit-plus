@@ -177,7 +177,6 @@ async function viewReports() {
   <h2 class="sec">Made reports</h2>${rows ? `<table><tr><th>Report</th><th>Revision</th><th>Open</th><th>Made</th><th></th></tr>${rows}</table>` : `<div class="panel list-empty">No reports yet. Press <b>Make report</b>, or offload a card: the first one builds a report by itself.</div>`}${await deletedList()}`;
 }
 async function viewSetup() {
-  if (window.DITReady) await DITReady.load();
   const pr = await api("/projects"); const cur = S.st.project;
   const det = cur ? await api('/project/' + cur.id) : null; S.proj = det; const gear = await api('/gear'); const cat = await api('/camera-catalogue');
   const cams = gear.gear.filter((g) => g.grp === 'Cameras'), lenses = gear.gear.filter((g) => g.grp === 'Lenses'), media = gear.gear.filter((g) => ['Media', 'Cards'].includes(g.grp));
