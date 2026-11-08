@@ -113,6 +113,7 @@ def kind_label(row, role=None):
     """What the index card says the volume IS NOW: card / backup drive / ignored / unknown. `role` is the remembered ask-once answer (card, target, ignore) when there is one;
     it wins over what the volume was when it was indexed. A 2T5-* / 4TE## name (or a system volume) can NEVER show 'card', whatever was stored then or chosen since."""
     blocked = choice.name_blocked(row.get("name"))
+    role = role or remembered_role(row)                  # a remembered answer is used even where the caller did not look it up (peer rows, exports)
     if role == "ignore":
         return "ignored"
     if role == "target":

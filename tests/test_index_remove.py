@@ -164,6 +164,14 @@ def test_a_2t5_or_4te_name_never_shows_card(ix, tmp_path, name):
         assert c.execute("SELECT kind FROM ix_drive WHERE key=?", (key,)).fetchone()[0] == "card"
 
 
+def test_a_remembered_backup_drive_reads_backup_drive_not_unknown(ix, tmp_path):
+    row = {"name": "SPARE-DISK", "uuid": "U-SPARE", "serial": None, "capacity": 10 ** 9, "kind": "unclassified"}
+    assert diskindex.kind_label(row) == "unknown"                                          # nothing remembered yet
+    choice.remember({"name": "SPARE-DISK", "volume_uuid": "U-SPARE", "capacity": 10 ** 9}, "target")
+    assert diskindex.kind_label(row) == "backup drive"                                     # no role passed in (a peer row): the remembered answer is still used
+    assert diskindex.kind_label(row, "ignore") == "ignored"                                # an explicit role still wins
+
+
 def test_the_label_is_the_current_role_not_the_role_at_index_time(ix, tmp_path):
     see(ix, tmp_path, "EAGLE", "card", index=False)
     assert ix.drives()[0]["kind_label"] == "card" and ix.drives()[0]["never_card"] is False
