@@ -30,6 +30,7 @@ def call(method, path, body=None):
 
 
 AUDIT = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui_looka.py")).read().split('AUDIT = """')[1].split('"""')[0]
+sl = lambda x: pg.wait_for_timeout(int(x * 1000))      # NOT time.sleep: the sync API only answers the fixture routes while it is inside a Playwright call
 out = {"ok": False, "browser_instances": 1}
 T = {}
 errs, dialogs = [], []
@@ -54,11 +55,11 @@ try:
             t0 = time.time()
             while time.time() - t0 < t / 1000:
                 if pg.evaluate("()=>!!(" + js + ")"): return
-                time.sleep(.05)
+                sl(.05)
             raise AssertionError("timeout waiting for " + js)
 
         def clips():
-            pg.click('.tab[data-v="reports"]'); pg.click('#phead [data-go="library"]'); pg.wait_for_selector("#lkind"); pg.click('[data-kind="video"]'); pg.wait_for_selector(".clr.vid", timeout=20000); time.sleep(.6)
+            pg.click('.tab[data-v="reports"]'); pg.click('#phead [data-go="library"]'); pg.wait_for_selector("#lkind"); pg.click('[data-kind="video"]'); pg.wait_for_selector(".clr.vid", timeout=20000); sl(.6)
 
         def openp(how="thumb"):
             if how == "thumb": pg.locator(".clr.vid .th").first.click()
@@ -66,10 +67,10 @@ try:
             else: pg.locator(".clr.vid").first.hover(); pg.keyboard.press("Space")
             pg.wait_for_selector(".plyr.on"); wait("DITPlayer.state() && DITPlayer.state().mode")
             wait("document.querySelector('#pl-state')&&true")
-            time.sleep(.5)
+            sl(.5)
 
         def closep():
-            pg.keyboard.press("Escape"); time.sleep(.4); assert pg.locator(".plyr").count() == 0
+            pg.keyboard.press("Escape"); sl(.4); assert pg.locator(".plyr").count() == 0
 
         def px(js_sel, x, y):
             return pg.evaluate("([s,x,y])=>{const c=document.querySelector(s),t=document.createElement('canvas');t.width=c.width;t.height=c.height;const g=t.getContext('2d');g.drawImage(c,0,0);return Array.from(g.getImageData(x,y,1,1).data)}", [js_sel, x, y])
@@ -84,44 +85,44 @@ try:
 
         # ---------------- play, pause, exact steps
         pg.click('[data-pl="play"]'); wait("DITPlayer.state().frame>=8"); ok("play", S()["playing"])
-        pg.keyboard.press("Space"); time.sleep(.2); s0 = S(); ok("pause", not s0["playing"])
-        pg.keyboard.press("ArrowRight"); time.sleep(.4); s1 = S(); ok("step-1", s1["frame"] == s0["frame"] + 1, (s0["frame"], s1["frame"]))
-        pg.keyboard.press("ArrowLeft"); time.sleep(.3); ok("step-back", S()["frame"] == s0["frame"])
-        pg.keyboard.press("Shift+ArrowRight"); time.sleep(.5); ok("step-second", S()["frame"] == s0["frame"] + 25, S()["frame"])
+        pg.keyboard.press("Space"); sl(.2); s0 = S(); ok("pause", not s0["playing"])
+        pg.keyboard.press("ArrowRight"); sl(.4); s1 = S(); ok("step-1", s1["frame"] == s0["frame"] + 1, (s0["frame"], s1["frame"]))
+        pg.keyboard.press("ArrowLeft"); sl(.3); ok("step-back", S()["frame"] == s0["frame"])
+        pg.keyboard.press("Shift+ArrowRight"); sl(.5); ok("step-second", S()["frame"] == s0["frame"] + 25, S()["frame"])
         ok("tc-follows", pg.inner_text("#pl-tcv") == FX.__dict__ and False or pg.inner_text("#pl-tcv").startswith("10:00:"))
         # exact stills: the option fetches the server frame and shows it
-        pg.check("[data-stills]"); n0 = len([c for c in ST["calls"] if c[0] == "frame"]); pg.keyboard.press("ArrowRight"); time.sleep(.6)
+        pg.check("[data-stills]"); n0 = len([c for c in ST["calls"] if c[0] == "frame"]); pg.keyboard.press("ArrowRight"); sl(.6)
         ok("exact-still-used", len([c for c in ST["calls"] if c[0] == "frame"]) > n0 and pg.locator(".pl-still:not([hidden])").count() == 1)
         pg.uncheck("[data-stills]")
         # scrub bar: click in the middle, hover preview
-        bb = pg.locator("#pl-bar").bounding_box(); pg.mouse.click(bb["x"] + bb["width"] * .5, bb["y"] + 10); time.sleep(.4); ok("scrub", 45 <= S()["frame"] <= 54, S()["frame"])
-        pg.mouse.move(bb["x"] + bb["width"] * .25, bb["y"] + 10); time.sleep(.4); ok("scrub-preview", pg.locator(".pl-hov:not([hidden])").count() == 1)
+        bb = pg.locator("#pl-bar").bounding_box(); pg.mouse.click(bb["x"] + bb["width"] * .5, bb["y"] + 10); sl(.4); ok("scrub", 45 <= S()["frame"] <= 54, S()["frame"])
+        pg.mouse.move(bb["x"] + bb["width"] * .25, bb["y"] + 10); sl(.4); ok("scrub-preview", pg.locator(".pl-hov:not([hidden])").count() == 1)
         # in / out loop
-        pg.keyboard.press("Home"); time.sleep(.3)
+        pg.keyboard.press("Home"); sl(.3)
         for _ in range(10): pg.keyboard.press("ArrowRight")
-        time.sleep(.5); pg.keyboard.press("i")
+        sl(.5); pg.keyboard.press("i")
         for _ in range(10): pg.keyboard.press("ArrowRight")
-        time.sleep(.5); pg.keyboard.press("Shift+o"); pg.keyboard.press("r"); s = S(); ok("marks", s["inF"] == 10 and s["outF"] == 20 and s["loop"], s)
+        sl(.5); pg.keyboard.press("Shift+o"); pg.keyboard.press("r"); s = S(); ok("marks", s["inF"] == 10 and s["outF"] == 20 and s["loop"], s)
         pg.keyboard.press("Home"); pg.keyboard.press("ArrowRight"); pg.keyboard.press("Space"); seen = set()
         for _ in range(14):
-            time.sleep(.1); seen.add(S()["frame"])
+            sl(.1); seen.add(S()["frame"])
         ok("loop-stays-in-range", all(0 <= f <= 22 for f in seen) and max(seen) >= 10, sorted(seen)); pg.keyboard.press("Space"); pg.keyboard.press("x")
         # shuttle: J goes back in steps, Shift+L forward faster
-        pg.keyboard.press("End"); time.sleep(.3); f0 = S()["frame"]; pg.keyboard.press("j"); time.sleep(.7); ok("shuttle-back", S()["frame"] < f0 and S()["rate"] == 1, S()); pg.keyboard.press("k")
-        pg.keyboard.press("Home"); time.sleep(.3); pg.keyboard.press("Shift+l"); time.sleep(.6); ok("shuttle-fwd", S()["playing"]); pg.keyboard.press("k")
+        pg.keyboard.press("End"); sl(.3); f0 = S()["frame"]; pg.keyboard.press("j"); sl(.7); ok("shuttle-back", S()["frame"] < f0 and S()["rate"] == 1, S()); pg.keyboard.press("k")
+        pg.keyboard.press("Home"); sl(.3); pg.keyboard.press("Shift+l"); sl(.6); ok("shuttle-fwd", S()["playing"]); pg.keyboard.press("k")
 
         # ---------------- sound: Camera | Recorder | Both
         names = pg.eval_on_selector_all("#pl-snd .pl-sb b", "n=>n.map(x=>x.textContent)"); ok("src-labels", names == ["Camera", "Recorder", "Both"], names)
         sub = pg.inner_text('[data-src="recorder"] small'); ok("src-file-offset-method", "SND_0001.wav" in sub and "+0.500 s" in sub and "timecode+waveform" in sub, sub)
         ok("src-camera-name", "A001_C003.mov" in pg.inner_text('[data-src="camera"] small'))
         ok("track-link-info", "SND_0001.wav" in pg.inner_text("#pl-tracks") and "offset" in pg.inner_text("#pl-tracks"))
-        pg.keyboard.press("Home"); pg.keyboard.press("Space"); time.sleep(.8); g = lambda: pg.evaluate("DITPlayer.state().gains")
+        pg.keyboard.press("Home"); pg.keyboard.press("Space"); sl(.8); g = lambda: pg.evaluate("DITPlayer.state().gains")
         ok("audio-running", S()["ctx"] == "running", S()["ctx"]); gs = g(); ok("camera-default", gs["cam"] > .9 and gs["rec"] < .1, gs)
-        t0 = pg.evaluate("document.querySelector('video').currentTime"); pg.keyboard.press("a"); t1 = pg.evaluate("document.querySelector('video').currentTime"); time.sleep(.3); gs = g()
+        t0 = pg.evaluate("document.querySelector('video').currentTime"); pg.keyboard.press("a"); t1 = pg.evaluate("document.querySelector('video').currentTime"); sl(.3); gs = g()
         ok("switch-recorder", S()["src"] == "recorder" and gs["rec"] > .9 and gs["cam"] < .1 and 0 <= t1 - t0 < .3 and S()["playing"], (gs, t0, t1))
-        pg.keyboard.press("a"); time.sleep(.3); gs = g(); ok("switch-both", S()["src"] == "both" and gs["rec"] > .9 and gs["cam"] > .9, gs)
+        pg.keyboard.press("a"); sl(.3); gs = g(); ok("switch-both", S()["src"] == "both" and gs["rec"] > .9 and gs["cam"] > .9, gs)
         ok("remembered-choice", pg.evaluate("localStorage.getItem('dit-pl-aud')") == '"both"')
-        pg.click('[data-mute="r0"]'); time.sleep(.3); ok("mute-track", pg.evaluate("DITPlayer.state().gains.rec") < .1, (S()["gains"], pg.inner_text("#pl-tracks")[:200]))
+        pg.click('[data-mute="r0"]'); sl(.3); ok("mute-track", pg.evaluate("DITPlayer.state().gains.rec") < .1, (S()["gains"], pg.inner_text("#pl-tracks")[:200]))
         pg.click('[data-mute="r0"]'); closep()
         openp("thumb"); ok("choice-kept-across-clips", S()["src"] == "both"); closep()
         ST["scenario"] = "norec"; openp("thumb")
@@ -129,11 +130,11 @@ try:
 
         # ---------------- LUT on / No LUT, remembered per camera
         openp("thumb"); wait("DITPlayer.state().gl"); ok("lut-auto-on", S()["lut"] and pg.inner_text('[data-pl="lut"]') == "LUT on", pg.inner_text('[data-pl="lut"]'))
-        pg.keyboard.press("Home"); time.sleep(.5); a = px(".pl-cv", 220, 40); pg.keyboard.press("l"); time.sleep(.4); bl = px(".pl-cv:not([hidden])", 220, 40) if pg.locator(".pl-cv:not([hidden])").count() else None
+        pg.keyboard.press("Home"); sl(.5); a = px(".pl-cv", 220, 40); pg.keyboard.press("l"); sl(.4); bl = px(".pl-cv:not([hidden])", 220, 40) if pg.locator(".pl-cv:not([hidden])").count() else None
         ok("no-lut-label", not S()["lut"] and pg.inner_text('[data-pl="lut"]') == "No LUT" and "No LUT" in pg.inner_text("#pl-badge"))
-        pg.keyboard.press("l"); time.sleep(.3); ok("lut-back-on", S()["lut"])
+        pg.keyboard.press("l"); sl(.3); ok("lut-back-on", S()["lut"])
         stored = json.loads(pg.evaluate("localStorage.getItem('dit-pl-lut')")); ok("lut-remembered-per-camera", any(v.get("on") is True for v in stored.values()), stored)
-        pg.keyboard.press("l"); closep(); openp("thumb"); wait("DITPlayer.state().gl"); time.sleep(.5); ok("lut-off-remembered", not S()["lut"]); pg.keyboard.press("l")
+        pg.keyboard.press("l"); closep(); openp("thumb"); wait("DITPlayer.state().gl"); sl(.5); ok("lut-off-remembered", not S()["lut"]); pg.keyboard.press("l")
 
         # ---------------- the GPU in-page tests: curve grey / clip, false colour never measures the LUT
         res = pg.evaluate("""()=>{
@@ -152,81 +153,81 @@ try:
         ok("curve-names", res["unknown"] == "curve unknown" and res["none"] == "Rec.709" and res["c4"] == "LogC4" and res["c3"] == "LogC3" and res["bmd"] == "BMD Film Gen 5" and res["sl3"] == "S-Log3", res)
 
         # ---------------- false colour on the real picture, legend, label, per-curve text
-        pg.keyboard.press("Home"); time.sleep(.4); pg.keyboard.press("f"); time.sleep(.5); ok("false-on", S()["tool"] == "false" and pg.locator(".pl-legend:not([hidden]) .pl-lgi").count() == 9)
+        pg.keyboard.press("Home"); sl(.4); pg.keyboard.press("f"); sl(.5); ok("false-on", S()["tool"] == "false" and pg.locator(".pl-legend:not([hidden]) .pl-lgi").count() == 9)
         lg = pg.inner_text(".pl-legend"); ok("legend-bmd-names", all(k in lg for k in ("95%WC", "80%WC", "MG+1", "18%MG", "NBDL", "BDL")) and "Rec.709" in lg, lg)
         ok("false-badge", "False colour" in pg.inner_text("#pl-badge") and "709" in pg.inner_text("#pl-badge"))
         fr = pg.locator(".pl-cv").bounding_box(); cw = pg.evaluate("document.querySelector('.pl-cv').width"); ch = pg.evaluate("document.querySelector('.pl-cv').height")
         row = int(ch * (FX.H - 30) / FX.H); got = [px(".pl-cv", int(cw * (i + .5) / 7), row) for i in range(7)]
         want = [(119, 22, 119), (30, 0, 219), (86, 200, 60), (241, 179, 188), None, (252, 247, 24), (226, 12, 2)]
         ok("false-patches-are-bmd-colours", all(w is None or near(g[:3], w, 22) for g, w in zip(got, want)), got)
-        pg.keyboard.press("f"); ST["log"] = "S-Log3"; closep(); openp("thumb"); pg.keyboard.press("f"); time.sleep(.4); ok("curve-text-slog3", "S-Log3" in pg.inner_text(".pl-legend") and "stops" in pg.inner_text(".pl-legend")); pg.keyboard.press("f")
-        ST["log"] = "Mystery Log"; closep(); openp("thumb"); pg.keyboard.press("f"); time.sleep(.4); ok("curve-text-unknown", "curve unknown" in pg.inner_text(".pl-legend") and "raw signal" in pg.inner_text("#pl-badge")); pg.keyboard.press("f"); ST["log"] = None
+        pg.keyboard.press("f"); ST["log"] = "S-Log3"; closep(); openp("thumb"); pg.keyboard.press("f"); sl(.4); ok("curve-text-slog3", "S-Log3" in pg.inner_text(".pl-legend") and "stops" in pg.inner_text(".pl-legend")); pg.keyboard.press("f")
+        ST["log"] = "Mystery Log"; closep(); openp("thumb"); pg.keyboard.press("f"); sl(.4); ok("curve-text-unknown", "curve unknown" in pg.inner_text(".pl-legend") and "raw signal" in pg.inner_text("#pl-badge")); pg.keyboard.press("f"); ST["log"] = None
         # exclusive: false colour and zebra never together, peaking combines
         pg.keyboard.press("f"); pg.keyboard.press("z"); ok("false-xor-zebra", S()["tool"] == "zebra"); pg.keyboard.press("p"); ok("peak-combines", S()["tool"] == "zebra" and S()["peak"])
         pg.keyboard.press("p"); pg.keyboard.press("z"); ok("tool-off", S()["tool"] == "none")
         # ---------------- zebra: level, animation, reduced motion
-        pg.keyboard.press("l"); pg.keyboard.press("Home"); pg.keyboard.press("z"); time.sleep(.4)
+        pg.keyboard.press("l"); pg.keyboard.press("Home"); pg.keyboard.press("z"); sl(.4)
         top = lambda: px(".pl-cv", int(cw * 50 / 640), int(ch * 50 / 360))
         samples = []
         for _ in range(6):
-            samples.append(tuple(top()[:3])); time.sleep(.09)
+            samples.append(tuple(top()[:3])); sl(.09)
         ok("zebra-animates", len(set(samples)) > 1, samples)
-        pg.fill("[data-zn]", "50"); pg.dispatch_event("[data-zn]", "change"); time.sleep(.3); ok("zebra-level-adjusts", S()["tool"] == "zebra" and abs(pg.evaluate("DITPlayer.state()") and 1) == 1)
+        pg.fill("[data-zn]", "50"); pg.dispatch_event("[data-zn]", "change"); sl(.3); ok("zebra-level-adjusts", S()["tool"] == "zebra" and abs(pg.evaluate("DITPlayer.state()") and 1) == 1)
         pg.click('[data-z1="1"]', force=True) if pg.locator('[data-z1="1"]').count() else None
-        pg.emulate_media(reduced_motion="reduce"); time.sleep(.3); pg.keyboard.press("ArrowRight"); time.sleep(.3)
+        pg.emulate_media(reduced_motion="reduce"); sl(.3); pg.keyboard.press("ArrowRight"); sl(.3)
         s2 = []
-        for _ in range(4): s2.append(tuple(top()[:3])); time.sleep(.09)
+        for _ in range(4): s2.append(tuple(top()[:3])); sl(.09)
         ok("zebra-still-under-reduced-motion", len(set(s2)) == 1, s2); pg.emulate_media(reduced_motion="no-preference"); pg.keyboard.press("z")
         # ---------------- peaking
-        pg.keyboard.press("p"); time.sleep(.4); ok("peak-on", S()["peak"] and "Peaking" in pg.inner_text("#pl-badge"))
+        pg.keyboard.press("p"); sl(.4); ok("peak-on", S()["peak"] and "Peaking" in pg.inner_text("#pl-badge"))
         cvs = pg.evaluate("""()=>{const c=document.querySelector('.pl-cv'),t=document.createElement('canvas');t.width=c.width;t.height=c.height;const g=t.getContext('2d');g.drawImage(c,0,0);const d=g.getImageData(0,0,t.width,t.height).data;let r=0,gr=0,w=0;for(let i=0;i<d.length;i+=4){if(d[i]>230&&d[i+1]<60&&d[i+2]<60)r++;if(d[i+1]>230&&d[i]<60&&d[i+2]<90)gr++;if(d[i]>250&&d[i+1]>250&&d[i+2]>250)w++}return {r,gr,w}}""")
-        ok("peak-red-pixels", cvs["r"] > 50, cvs); pg.check('[data-pcol="green"]', force=True); time.sleep(.3)
+        ok("peak-red-pixels", cvs["r"] > 50, cvs); pg.check('[data-pcol="green"]', force=True); sl(.3)
         cv2_ = pg.evaluate("""()=>{const c=document.querySelector('.pl-cv'),t=document.createElement('canvas');t.width=c.width;t.height=c.height;const g=t.getContext('2d');g.drawImage(c,0,0);const d=g.getImageData(0,0,t.width,t.height).data;let gr=0;for(let i=0;i<d.length;i+=4){if(d[i+1]>230&&d[i]<60&&d[i+2]<90)gr++}return gr}""")
         ok("peak-colour-green", cv2_ > 50, cv2_)
         sens = {}
         for k in (0, 2):
-            pg.check('[data-psens="%d"]' % k, force=True); time.sleep(.3)
+            pg.check('[data-psens="%d"]' % k, force=True); sl(.3)
             sens[k] = pg.evaluate("""()=>{const c=document.querySelector('.pl-cv'),t=document.createElement('canvas');t.width=c.width;t.height=c.height;const g=t.getContext('2d');g.drawImage(c,0,0);const d=g.getImageData(0,0,t.width,t.height).data;let n=0;for(let i=0;i<d.length;i+=4){if(d[i+1]>230&&d[i]<60&&d[i+2]<90)n++}return n}""")
         ok("peak-sensitivity-steps", sens[2] > sens[0], sens); pg.keyboard.press("p")
         # LUT split (side by side)
-        pg.keyboard.press("l") if not S()["lut"] else None; pg.click('[data-pl="split"]'); time.sleep(.4); ok("split-compare", "Left: No LUT" in pg.inner_text("#pl-badge"))
+        pg.keyboard.press("l") if not S()["lut"] else None; pg.click('[data-pl="split"]'); sl(.4); ok("split-compare", "Left: No LUT" in pg.inner_text("#pl-badge"))
         pg.click('[data-pl="split"]'); closep()
 
         # ---------------- overlays: several frames at once, mask, grid, safe, drag, sets, O, sliders
         openp("thumb"); out["dbg"] = pg.evaluate("()=>['ov','play'].map(k=>{const e=document.querySelector('[data-pl='+k+']');return e.getBoundingClientRect().toJSON()}).concat([document.querySelector('.pl-win').getBoundingClientRect().toJSON(),document.querySelector('.pl-stage').getBoundingClientRect().toJSON(),[innerWidth,innerHeight]])"); print(out["dbg"]); pg.click('[data-pl="ov"]'); pg.wait_for_selector(".pl-menu")
-        pg.click('[data-ovr="16:9"]'); pg.click('[data-ovr="9:16"]'); time.sleep(.3); ok("two-frames", pg.locator(".ov-fr").count() == 2)
+        pg.click('[data-ovr="16:9"]'); pg.click('[data-ovr="9:16"]'); sl(.3); ok("two-frames", pg.locator(".ov-fr").count() == 2)
         ok("distinct-colours", len(set(pg.eval_on_selector_all(".ov-fr", "n=>n.map(x=>getComputedStyle(x).borderTopColor)"))) == 2 and pg.locator(".ov-lab").count() == 2)
         ok("mask", pg.locator(".ov-mask").count() == 1); ok("labels", "9:16" in pg.inner_text("#pl-guides"))
         r1 = pg.eval_on_selector(".ov-fr:nth-child(2)", "e=>e.getBoundingClientRect().toJSON()"); fr_ = pg.eval_on_selector("#pl-frame", "e=>e.getBoundingClientRect().toJSON()")
         ok("vertical-inside-landscape-centred", abs((r1["x"] + r1["width"] / 2) - (fr_["x"] + fr_["width"] / 2)) < 3 and r1["height"] <= fr_["height"] + 1 and r1["width"] < fr_["width"] * .4, (r1, fr_))
-        lab = pg.locator('[data-ovdrag="9:16"]'); lb = lab.bounding_box(); pg.mouse.move(lb["x"] + 5, lb["y"] + 5); pg.mouse.down(); pg.mouse.move(lb["x"] + 80, lb["y"] + 5, steps=4); pg.mouse.up(); time.sleep(.2)
+        lab = pg.locator('[data-ovdrag="9:16"]'); lb = lab.bounding_box(); pg.mouse.move(lb["x"] + 5, lb["y"] + 5); pg.mouse.down(); pg.mouse.move(lb["x"] + 80, lb["y"] + 5, steps=4); pg.mouse.up(); sl(.2)
         r2 = pg.eval_on_selector(".ov-fr:nth-child(2)", "e=>e.getBoundingClientRect().toJSON()"); ok("vertical-draggable", r2["x"] > r1["x"] + 40, (r1["x"], r2["x"]))
-        pg.check('[data-ovx="cross"]'); pg.check('[data-ovx="thirds"]'); pg.select_option("[data-ovsafe]", "93/90"); time.sleep(.2)
+        pg.check('[data-ovx="cross"]'); pg.check('[data-ovx="thirds"]'); pg.select_option("[data-ovsafe]", "93/90"); sl(.2)
         ok("extras", pg.locator(".ov-grid .cr").count() == 2 and pg.locator(".ov-grid .gv:not(.cr)").count() == 2 and pg.locator(".ov-grid .sf").count() == 2)
-        sl = pg.locator('.pl-menu [data-op="mask"]'); sl.focus(); v0 = int(sl.input_value()); pg.keyboard.press("ArrowRight"); v1 = int(sl.input_value()); pg.keyboard.press("Shift+ArrowRight"); v2 = int(sl.input_value()); pg.keyboard.press("ArrowLeft"); v3 = int(sl.input_value())
+        slm = pg.locator('.pl-menu [data-op="mask"]'); slm.focus(); v0 = int(slm.input_value()); pg.keyboard.press("ArrowRight"); v1 = int(slm.input_value()); pg.keyboard.press("Shift+ArrowRight"); v2 = int(slm.input_value()); pg.keyboard.press("ArrowLeft"); v3 = int(slm.input_value())
         ok("slider-arrow-5-shift-1", (v1 - v0, v2 - v1, v3 - v2) == (5, 1, -5), (v0, v1, v2, v3)); ok("slider-readout", pg.inner_text('.pl-menu [data-op="mask"] ~ output') == "%d%%" % v3)
         ok("mask-alpha-follows", abs(float(pg.eval_on_selector(".ov-mask", "e=>e.style.getPropertyValue('--ma')")) - v3 / 100) < .001)
         ok("six-sliders", len(set(pg.eval_on_selector_all("[data-op]", "n=>n.map(x=>x.dataset.op)"))) == 6)
         sq = pg.eval_on_selector('[data-op="mask"]', "e=>[getComputedStyle(e).borderRadius,getComputedStyle(e,'::-webkit-slider-thumb').borderRadius]"); ok("slider-square", all(float(x.replace('px', '') or 0) == 0 for x in sq), sq)
-        pg.fill("#ov-nm", "Social 16:9 + 9:16"); pg.click("[data-ovsave]"); time.sleep(.2); pg.keyboard.press("Escape"); ok("menu-esc-closes-menu-only", pg.locator(".pl-menu").count() == 0 and pg.locator(".plyr.on").count() == 1)
-        pg.keyboard.press("o"); time.sleep(.3); ok("O-cycles-to-off", pg.locator(".ov-fr").count() == 0); pg.keyboard.press("o"); time.sleep(.3); ok("O-cycles-to-set", pg.locator(".ov-fr").count() == 2)
+        pg.fill("#ov-nm", "Social 16:9 + 9:16"); pg.click("[data-ovsave]"); sl(.2); pg.keyboard.press("Escape"); ok("menu-esc-closes-menu-only", pg.locator(".pl-menu").count() == 0 and pg.locator(".plyr.on").count() == 1)
+        pg.keyboard.press("o"); sl(.3); ok("O-cycles-to-off", pg.locator(".ov-fr").count() == 0); pg.keyboard.press("o"); sl(.3); ok("O-cycles-to-set", pg.locator(".ov-fr").count() == 2)
         closep(); pg.reload(); pg.wait_for_selector(".tab"); clips(); openp("thumb"); ok("overlays-remembered-per-project", pg.locator(".ov-fr").count() == 2 and S()["cfg"]["op"]["mask"] == v3, S()["cfg"]); closep()
 
         # ---------------- clip actions in the player
-        openp("thumb"); pg.click('#pl-clip [data-fld="flag"]'); time.sleep(.6); ok("flag-saved", pg.locator('#pl-clip [data-fld="flag"][aria-pressed="true"]').count() == 1)
-        pg.click('#pl-clip [data-rate="4"]'); time.sleep(.6); ok("rating-saved", pg.locator('#pl-clip [data-rate="4"][aria-pressed="true"]').count() == 1)
-        pg.fill('#pl-clip [data-f="scene"]', "77A"); pg.keyboard.press("Tab"); time.sleep(.6); ok("slate-edit-saved", "77A" in pg.inner_text(".clr.vid .chips") or call("GET", "/library?q=")["clips"] is not None)
+        openp("thumb"); pg.click('#pl-clip [data-fld="flag"]'); sl(.6); ok("flag-saved", pg.locator('#pl-clip [data-fld="flag"][aria-pressed="true"]').count() == 1)
+        pg.click('#pl-clip [data-rate="4"]'); sl(.6); ok("rating-saved", pg.locator('#pl-clip [data-rate="4"][aria-pressed="true"]').count() == 1)
+        pg.fill('#pl-clip [data-f="scene"]', "77A"); pg.keyboard.press("Tab"); sl(.6); ok("slate-edit-saved", "77A" in pg.inner_text(".clr.vid .chips") or call("GET", "/library?q=")["clips"] is not None)
         closep(); ok("row-reflects-flag", pg.locator(".clr.vid [data-flag][aria-pressed='true']").count() >= 1)
-        openp("thumb"); pg.click('#pl-clip [data-fld="circled"]'); time.sleep(.6); ok("circle-take-calm-message", "Circle take" in pg.inner_text("#toast") or pg.locator('#pl-clip [data-fld="circled"][aria-pressed="true"]').count() == 1); closep()
+        openp("thumb"); pg.click('#pl-clip [data-fld="circled"]'); sl(.6); ok("circle-take-calm-message", "Circle take" in pg.inner_text("#toast") or pg.locator('#pl-clip [data-fld="circled"][aria-pressed="true"]').count() == 1); closep()
 
         # ---------------- states
         ST["scenario"] = "building"; ST["progress"] = .42; openp("thumb")
         ok("state-building", "Building a proxy" in pg.inner_text("#pl-state") and "42%" in pg.inner_text("#pl-state") and pg.locator('#pl-state [data-pl="build"]').count() == 1 and pg.locator("#pl-state .bar i").count() == 1)
         ok("play-disabled-while-building", pg.locator('[data-pl="play"]').is_disabled()); ok("still-frames-shown", pg.locator(".pl-still:not([hidden])").count() == 1 and "exact frame still" in pg.inner_text("#pl-badge"), pg.inner_text("#pl-badge"))
-        f0 = S()["frame"]; pg.keyboard.press("ArrowRight"); time.sleep(.5); pg.keyboard.press("ArrowRight"); time.sleep(.5); fr_calls = [c[1] for c in ST["calls"] if c[0] == "frame"]
+        f0 = S()["frame"]; pg.keyboard.press("ArrowRight"); sl(.5); pg.keyboard.press("ArrowRight"); sl(.5); fr_calls = [c[1] for c in ST["calls"] if c[0] == "frame"]
         ok("raw-steps-through-stills", S()["frame"] == f0 + 2 and (f0 + 2) in fr_calls, (S()["frame"], fr_calls[-4:]))
-        pg.keyboard.press("f"); time.sleep(.4); ok("tools-work-on-stills", pg.locator(".pl-cv:not([hidden])").count() == 1 and pg.locator(".pl-legend:not([hidden])").count() == 1); pg.keyboard.press("f")
-        pg.click('#pl-state [data-pl="build"]'); time.sleep(.6); ok("build-now-posts", ("proxy", "POST") in ST["calls"]); closep()
+        pg.keyboard.press("f"); sl(.4); ok("tools-work-on-stills", pg.locator(".pl-cv:not([hidden])").count() == 1 and pg.locator(".pl-legend:not([hidden])").count() == 1); pg.keyboard.press("f")
+        pg.click('#pl-state [data-pl="build"]'); sl(.6); ok("build-now-posts", ("proxy", "POST") in ST["calls"]); closep()
         for sc, txt in (("needs_decoder", "REDline"), ("unsupported", "cannot be read"), ("other_mac", "other Mac")):
             ST["scenario"] = sc; openp("thumb"); ok("state-" + sc, txt in pg.inner_text("#pl-state") and "note" in pg.get_attribute("#pl-state", "class") and "bad" not in pg.get_attribute("#pl-state", "class"), pg.inner_text("#pl-state")); closep()
         ST["scenario"] = "ready"
@@ -236,8 +237,8 @@ try:
         for theme in ("dark", "light"):
             pg.evaluate("t=>DITTheme.set(t)", theme)
             for w, h in ((1440, 1000), (390, 844)):
-                pg.set_viewport_size({"width": w, "height": h}); time.sleep(.3); openp("thumb")
-                pg.keyboard.press("f"); pg.keyboard.press("p"); pg.click('[data-pl="ov"]'); pg.wait_for_selector(".pl-menu"); time.sleep(.3)
+                pg.set_viewport_size({"width": w, "height": h}); sl(.3); openp("thumb")
+                pg.keyboard.press("f"); pg.keyboard.press("p"); pg.click('[data-pl="ov"]'); pg.wait_for_selector(".pl-menu"); sl(.3)
                 r = pg.evaluate(AUDIT); audits["%s:%d:menu" % (theme, w)] = r; ok("audit-%s-%d-menu" % (theme, w), not r["bad"] and not r["left"], r)
                 pg.keyboard.press("Escape"); r = pg.evaluate(AUDIT); ok("audit-%s-%d" % (theme, w), not r["bad"] and not r["left"], r)
                 if w == 390:

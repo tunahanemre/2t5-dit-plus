@@ -90,5 +90,43 @@ def install(ctx, ST, media):
     ctx.route(re.compile(r".*/api/clips/[^/]+/frame\?.*"), frame)
     ctx.route(re.compile(r".*/api/clips/[^/]+/proxy$"), proxy)
     ctx.route(re.compile(r".*/api/_fx/.*"), fx)
+    ST.setdefault("queue", []); ST.setdefault("paused_all", False); ST.setdefault("offload", False)
+
+    def qjob(i, name, state, done, total, **kw):
+        clips = [{"name": "A001_C%03d.mov" % n, "rel": "x/%d" % n, "state": "done" if n < done else "running" if n == done and state == "running" else "waiting", "frac": 1 if n < done else .4 if n == done else 0,
+                  "verify": {"name": True, "fps": True, "tc": True, "frames": True} if n < done else None} for n in range(total)]
+        j = {"id": i, "name": name, "preset": "Review dailies", "state": state, "done": done, "total": total, "frac": (done + .4) / total if state == "running" else done / total, "clips": clips}
+        if state == "running": j.update(current={"name": "A001_C%03d.mov" % done, "frac": .4}, fps=48.3, speed=3.2, eta_s=95, elapsed_s=61, bytes=734003200, dest_free=412_000_000_000)
+        j.update(kw); return j
+
+    def queue_get(route): body(route, {"queue": ST["queue"], "paused_all": ST["paused_all"], "offload_active": ST["offload"]})
+
+    def proxies_post(route):
+        d = json.loads(route.request.post_data or "{}"); calls.append(("proxies", d)); n = 1 + max([j["id"] for j in ST["queue"]] or [0])
+        j = qjob(n, "Review dailies · 3 clips", "queued" if d.get("queue") else "running", 0 if d.get("queue") else 1, 3); ST["queue"].append(j); body(route, {"ok": True, "job": {"id": n}})
+
+    def qaction(route):
+        m = re.search(r"/api/queue/([^/]+)/(\w+)$", route.request.url); jid, act = m.group(1), m.group(2); d = json.loads(route.request.post_data or "{}"); calls.append(("queue", jid, act, d)); Q = ST["queue"]
+        if jid == "all":
+            ST["paused_all"] = act in ("stop", "pause") if act != "resume" else False
+            if act == "stop":
+                for j in Q:
+                    if j["state"] == "running": j["state"] = "stopped"
+            return body(route, {"ok": True})
+        j = next((x for x in Q if str(x["id"]) == jid), None)
+        if act == "move":
+            Q.remove(j); Q.insert(0 if d.get("to") == "top" else int(d["to"]), j)
+        elif act in ("pause",): j["state"] = "paused"
+        elif act in ("resume", "start"): j["state"] = "running"
+        elif act == "stop": j["state"] = "stopped"
+        elif act == "cancel": j["state"] = "cancelled"
+        elif act == "retry":
+            j["state"] = "queued"
+            for c in j["clips"]:
+                if c["state"] == "failed": c["state"] = "waiting"
+        body(route, {"ok": True})
+    ST["qjob"] = qjob
+    ctx.route(re.compile(r".*/api/queue$"), queue_get); ctx.route(re.compile(r".*/api/queue/[^/]+/\w+$"), qaction); ctx.route(re.compile(r".*/api/proxies$"), proxies_post)
+    ctx.route(re.compile(r".*/api/proxy-presets$"), lambda r: body(r, {"presets": [{"id": "custom-social", "name": "Social 1080p", "hint": "Saved preset", "res": "1280", "codec": "h264", "audio": "camera", "lut": {"on": True, "mode": "auto"}, "burn": "off", "wm": {"on": False}}]}))
     ctx.route(re.compile(r".*/api/luts$"), lambda r: body(r, {"luts": [{"id": "swap", "name": "Swap R-B (test)", "url": "/api/_fxlut/swap.cube", "default_for": []}, {"id": "neutral", "name": "Neutral (test)", "url": "/api/_fxlut/swap.cube"}], "by_log": {}}))
     ctx.route(re.compile(r".*/api/_fxlut/swap\.cube$"), lambda r: body(r, open(media["cube"]).read(), "text/plain"))

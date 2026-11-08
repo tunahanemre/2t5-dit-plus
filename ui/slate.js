@@ -133,7 +133,7 @@
         <label class="f">Rating<select data-b="rating"><option value="">Keep</option>${[0, 1, 2, 3, 4, 5].map((x) => `<option value="${x}">${x ? x + ' star' + (x > 1 ? 's' : '') : 'No rating'}</option>`).join('')}</select></label></div>
       <div class="row"><label class="f">Caption<input class="w" data-b="caption" maxlength="2000"></label><label class="f">Comment<input class="w" data-b="comment" maxlength="2000"></label></div>
       <details><summary class="small muted">Empty fields instead</summary><div class="row">${['scene', 'shot', 'take', 'episode', 'caption', 'comment'].map((f) => `<label class="chk"><input type="checkbox" data-bclear="${f}"> ${NAMES[f]}</label>`).join('')}</div></details>
-      <div class="row"><button class="btn pri" data-bapply>Apply to ${n} clip${n > 1 ? 's' : ''}</button><button class="btn" data-bexport>Export these...</button><button class="btn ghost" data-bnone>Clear selection</button><span id="bmsg" class="note" hidden></span></div></section>`;
+      <div class="row"><button class="btn pri" data-bapply>Apply to ${n} clip${n > 1 ? 's' : ''}</button><button class="btn" data-bproxy>Make proxies...</button><button class="btn" data-bexport>Export these...</button><button class="btn ghost" data-bnone>Clear selection</button><span id="bmsg" class="note" hidden></span></div></section>`;
   }
   async function bulkApply() {
     const f = {};
