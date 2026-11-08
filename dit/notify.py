@@ -135,10 +135,11 @@ def _flush_mac():
     if os.environ.get("DIT_NO_MACOS_NOTIFY"):
         return 0
     from . import macnotify
-    n = macnotify.flush_pending(db)
-    left = db.q("SELECT id FROM alert WHERE tg_state='pending' ORDER BY id LIMIT 50")
-    for r in left:
-        db.run("UPDATE alert SET tg_state='page_only' WHERE id=?", (r["id"],))
+    limit = 20                                                       # flush_pending shows at most this many per pass; the rest stay queued for the next pass
+    tried = [r["id"] for r in db.q("SELECT id FROM alert WHERE tg_state IN ('pending','mac_pending') ORDER BY id LIMIT ?", (limit,))]
+    n = macnotify.flush_pending(db, limit=limit)
+    for i in tried:                                                  # only an alert macOS was actually asked to show and refused goes to the page
+        db.run("UPDATE alert SET tg_state='page_only' WHERE id=? AND tg_state='pending'", (i,))
     return n
 
 

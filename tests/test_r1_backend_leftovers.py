@@ -1,0 +1,59 @@
+"""R1 repair batch: backend leftovers found by the re-audit (alert queue, clip meta re-probe, reel names, camera profile, hand-off, calculator)."""
+import json, os
+
+import pytest
+from conftest import new_project
+from dit import calc, config, db, notify
+
+
+# ---- item 6: the Notification Center path -----------------------------------------------------------------------------------------------
+def test_only_alerts_macos_was_asked_to_show_are_marked_page_only(w, monkeypatch):
+    new_project(w)
+    os.remove(config.SECRETS)
+    monkeypatch.delenv("DIT_NO_MACOS_NOTIFY", raising=False)
+    from dit import macnotify
+    shown = []
+    monkeypatch.setattr(macnotify, "notify", lambda *a, **k: shown.append(a) or False)       # macOS refuses everything it is asked to show
+    for i in range(30):                                                         # straight into the table: notify.alert() would wake the background flush loop
+        db.run("INSERT INTO alert(dedupe,kind,level,text,created,tg_state) VALUES(?,?,?,?,?,?)", ("m%d" % i, "copy_error", "warn", "alert %02d" % i, db.now(), "pending"))
+    notify._flush_mac()
+    states = [r["tg_state"] for r in db.q("SELECT tg_state FROM alert ORDER BY id")]
+    assert states[:20] == ["page_only"] * 20                                  # these were handed to macOS and refused
+    assert states[20:] == ["pending"] * 10                                     # never shown, never given up: the next pass shows them
+    shown.clear()
+    monkeypatch.setattr(macnotify, "notify", lambda *a, **k: shown.append(a) or True)
+    notify._flush_mac()
+    assert [r["tg_state"] for r in db.q("SELECT tg_state FROM alert ORDER BY id")][20:] == ["mac_sent"] * 10      # one digest covers the ten left
+
+
+# ---- item 7: a re-probe never drops what was saved while it ran ----------------------------------------------------------------------------
+def test_reprobe_keeps_edits_saved_while_the_probe_ran(w, monkeypatch, tmp_path):
+    from dit import clipmeta, meta, thumbs
+    new_project(w)
+    day = db.one("SELECT id FROM shoot_day WHERE project_id=?", (w.pid,))
+    day_id = day["id"] if day else db.run("INSERT INTO shoot_day(project_id,n,date) VALUES(?,?,?)", (w.pid, 1, "2026-11-08"))
+    jid = db.run("INSERT INTO job(project_id,day_id,state,created,source_name,card_label,roll,algo,total_files,total_bytes,source_verified,source_path) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                 (w.pid, day_id, "done", db.now(), "CARDR", "CARDR", "A001", "xxh64", 1, 0, 1, "/x"))
+    root = tmp_path / "copy"; (root / "A").mkdir(parents=True)
+    (root / "A" / "C001.mov").write_bytes(b"x" * 64)
+    db.run("INSERT INTO job_file(job_id,rel,size,src_hash,state,mtime_ns) VALUES(?,?,?,?,?,?)", (jid, "A/C001.mov", 64, "abc", "done", 1))
+    db.run("INSERT INTO clip(job_id,rel,meta_json) VALUES(?,?,?)", (jid, "A/C001.mov", json.dumps({"user": {"scene": "OLD"}, "mark_in": 3})))
+    def slow_probe(path):
+        db.update_meta(jid, "A/C001.mov", lambda m: m.update({"user": {"scene": "TYPED-DURING-PROBE"}, "proxy": {"state": "done"}, "slate_read": {"scene": "12"}}))      # saved while the probe runs
+        return {"duration": 2.0, "readable": True}
+    monkeypatch.setattr(meta, "probe", slow_probe)
+    monkeypatch.setattr(meta, "is_media", lambda rel: True)
+    monkeypatch.setattr(thumbs, "make", lambda *a, **k: [])
+    clipmeta.build(jid, str(root))
+    m = json.loads(db.one("SELECT meta_json FROM clip WHERE job_id=? AND rel=?", (jid, "A/C001.mov"))["meta_json"])
+    assert m["user"] == {"scene": "TYPED-DURING-PROBE"} and m["proxy"] == {"state": "done"} and m["slate_read"] == {"scene": "12"}
+    assert m["technical"]["duration"] == 2.0 and m["mark_in"] == 3                  # the probe's own facts are in, the earlier typed mark survives
+
+
+def test_merge_probe_keeps_keys_the_probe_did_not_make():
+    from dit import clipmeta
+    out = clipmeta.merge_probe({"user": {"a": 1}, "proxy": {"s": 1}, "technical": {"fps": 24}}, {"technical": {"fps": 25}, "name": "n"})
+    assert out == {"user": {"a": 1}, "proxy": {"s": 1}, "technical": {"fps": 25}, "name": "n"}
+
+
+# ---- END ----

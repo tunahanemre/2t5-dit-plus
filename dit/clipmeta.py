@@ -77,8 +77,11 @@ def build(job_id, read_root_dir, tele=None):
             if m.get("_sound") is not None:
                 rec["sound"] = m["_sound"]
             recs.append(rec)
-            db.run("INSERT INTO clip(job_id,rel,meta_json,thumb) VALUES(?,?,?,?) ON CONFLICT(job_id,rel) DO UPDATE SET meta_json=excluded.meta_json, thumb=COALESCE(excluded.thumb,thumb)",
+            # The probe is slow: a typed edit, the proxy state or a slate reading may have been saved since `prev` was read. The row is created here if new, its thumbnail updated,
+            # and the record is merged into whatever is saved NOW inside db.update_meta's one transaction (never a blind overwrite of meta_json).
+            db.run("INSERT INTO clip(job_id,rel,meta_json,thumb) VALUES(?,?,?,?) ON CONFLICT(job_id,rel) DO UPDATE SET thumb=COALESCE(excluded.thumb,thumb)",
                    (job_id, f["rel"], json.dumps(rec), next((x["path"] for x in th if x["kind"] in ("poster", "p50")), None)))
+            db.update_meta(job_id, f["rel"], lambda cur, rec=rec: merge_probe(cur, rec))
     try:                                                  # card-level sound checks (timecode overlaps between takes), then wake the sound/video matching
         iss = soundclip.tc_issues(job_id)
         for r in recs:
@@ -100,6 +103,19 @@ def build(job_id, read_root_dir, tele=None):
     except Exception:
         pass
     return recs
+
+
+PROBE_KEEPS = ("mark_in", "mark_out", "poster_override", "user", "slate_read")       # typed fields and the slate reading: what is saved now wins over what the probe read earlier
+
+
+def merge_probe(cur, rec):
+    """A fresh probe record laid over the clip's CURRENT saved record: every key the probe made is replaced, every key it did not make (proxy state, agent fills ...) is kept,
+    and the typed fields in PROBE_KEEPS keep their current value when there is one."""
+    out = {**(cur or {}), **rec}
+    for k in PROBE_KEEPS:
+        if (cur or {}).get(k) is not None:
+            out[k] = cur[k]
+    return out
 
 
 def _rate(size, duration):
