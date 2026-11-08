@@ -49,8 +49,15 @@ const DITGL = (() => {
     if (/s-?log\s*-?3/i.test(t)) return { i: 5, label: 'S-Log3', note: 'stops from the log signal' };
     if (/apple/i.test(t)) return { i: 6, label: 'Apple Log', note: 'stops from the log signal' };
     if (/v-?log/i.test(t)) return { i: 7, label: 'V-Log', note: 'stops from the log signal' };
-    if (/gopro|flat/i.test(t)) return { i: 8, label: 'GoPro Flat', note: 'stops from the log signal' };
+    if (/^(gopro\s*)?flat\b|gopro\s*flat/i.test(t)) return { i: 8, label: 'GoPro Flat', note: 'stops from the log signal' };      /* "GoPro GP-Log" is a different profile: it is NOT read with the Flat curve */
     return { i: 0, label: 'curve unknown', note: 'IRE on raw signal', unknown: true };
+  }
+  /* The curve to measure a clip with, from its /play doc. A RAW clip (RED, BRAW, ARRIRAW) is shown through the maker's own Rec.709 conversion (view_lut_baked), so the picture is NOT log: its
+     camera_log names the camera's log, but the pixels are Rec.709, and reading them with the log curve puts every band 0.2 to 2 stops off. Those are measured as IRE on the Rec.709 decode. */
+  function curveFor(info) {
+    const i = info || {};
+    if (i.view_lut_baked) return { i: 0, label: 'Rec.709 decode of RAW', note: 'IRE on the Rec.709 decode of the RAW', raw709: true };
+    return curveOf(i.camera_log);
   }
   /* Blackmagic false colour, in stops around 18% grey (the same table is in the shader): colours sampled from the chart in the manual */
   const BANDS = (clip) => [
@@ -173,5 +180,5 @@ void main(){
       },
     };
   }
-  return { parseCube, create, curveOf, stopsOf, BANDS, CURVES, CLIP };
+  return { parseCube, create, curveOf, curveFor, stopsOf, BANDS, CURVES, CLIP };
 })();

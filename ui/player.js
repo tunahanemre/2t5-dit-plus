@@ -143,7 +143,9 @@
     const p = P, c = p.c, i = p.info || {}, first = !p.applied; p.applied = true;
     p.fps = +i.fps || +c.fps || p.fps; if (i.width) { p.w = +i.width; p.h = +i.height || p.h; }
     p.n = Math.max(1, +i.duration_frames || Math.round((+c.duration || 0) * p.fps) || p.n);
-    p.tc0 = tcFrames(i.tc_start || c.tc, p.fps) || 0; p.curve = G.curveOf(i.camera_log);
+    p.tc0 = tcFrames(i.tc_start || c.tc, p.fps) || 0; p.curve = G.curveFor(i);
+    /* a clip that is on the other Mac or on an unplugged drive has no frames here: never ask /frame for it, show the synced poster */
+    p.noStill = !!(i.on_other_mac || (i.location && i.location !== 'here') || i.status === 'other_mac' || c.on_peer || c.peer);
     p.audio = (i.audio || []).slice(); p.chapters = i.chapters || [];
     const kindTxt = i.kind === 'native' ? 'Original file' : i.kind === 'proxy' ? 'Proxy' : '';
     $('#pl-chips', p.root).innerHTML = [c.camera, kindTxt, i.codec || c.codec, (i.width ? i.width + 'x' + i.height : c.res), p.fps + ' fps', i.camera_log].concat(c.standalone ? [i.tc_start && 'TC ' + i.tc_start, p.n && dur(p.n, p.fps)] : []).filter(Boolean).map((x) => `<span class="chip">${esc(x)}</span>`).join('');
@@ -191,7 +193,7 @@
     const showImg = p.mode === 'still' || p.showStill;
     p.img.hidden = !showImg; p.V.style.opacity = (showImg || gl) ? 0 : 1; if (gl) p.img.style.opacity = 0; else p.img.style.opacity = 1;
     if (gl && s) {
-      const o = { lut: lutActive(), split: p.split && lutActive(), mode: p.tool, curve: p.curve.i, z1: p.z1, skin2: p.z2, peak: p.peak, pcol: PEAK[p.pcol], pt: PSENS[p.psens], t: saver() ? 0 : performance.now() / 1000, fcA: p.cfg.op.fc / 100, zbA: p.cfg.op.zebra / 100, pkA: p.cfg.op.peak / 100 };
+      const o = { lut: lutActive(), split: p.split && lutActive(), mode: (p.tool === 'false' && p.curve.unknown) ? 'none' : p.tool, curve: p.curve.i, z1: p.z1, skin2: p.z2, peak: p.peak, pcol: PEAK[p.pcol], pt: PSENS[p.psens], t: saver() ? 0 : performance.now() / 1000, fcA: p.cfg.op.fc / 100, zbA: p.cfg.op.zebra / 100, pkA: p.cfg.op.peak / 100 };
       p.drawn = p.gl.draw(s, o);
     }
     legend(); badge();
@@ -201,6 +203,7 @@
     const p = P; if (!p) return; const my = ++p.tok; p.showStill = true;
     const im = p.img; im.onload = () => { if (P === p && my === p.tok) { if (!p.w || p.mode === 'still') { p.w = im.naturalWidth; p.h = im.naturalHeight; layout(); } paint(); } };
     im.onerror = () => { if (P === p && my === p.tok) { im.removeAttribute('src'); const c = p.c; if (c.thumb) im.src = `/api/thumb/${c.job_id}/${encodeURIComponent(c.rel)}`; p.stillMissing = true; ui(); } };
+    if (p.noStill) { p.stillMissing = true; const c = p.c; if (c.thumb) { const u = `/api/thumb/${c.job_id}/${encodeURIComponent(c.rel)}`; if (im.getAttribute('src') !== u) im.src = u; } else im.removeAttribute('src'); return; }
     p.stillMissing = false; im.src = `/api${base(p.c)}/frame?f=${f}&w=${frameW()}`;
   }
 
@@ -360,7 +363,7 @@
   /* the zebra stripes move at ~10 frames a second, only while the tab is visible, nothing is playing (a playing picture repaints anyway) and Power saver / reduced motion are off */
   function animCheck() { const p = P; if (!p) return; clearTimeout(p.animR); if (p.tool === 'zebra' && !saver() && !p.playing && !document.hidden) { const f = () => { if (!P || P !== p || p.tool !== 'zebra' || saver() || document.hidden) return; if (!p.playing) paint(); p.animR = setTimeout(f, 100); }; p.animR = setTimeout(f, 100); } }
   function legend() {
-    const p = P, e = $('#pl-legend', p.root), on = p.tool === 'false'; e.hidden = !on; if (!on) { e.innerHTML = ''; return; }
+    const p = P, e = $('#pl-legend', p.root), on = p.tool === 'false' && !p.curve.unknown; e.hidden = !on; if (!on) { e.innerHTML = ''; return; }
     const clip = G.CLIP[p.curve.i], B = G.BANDS(clip), f = (x) => (x >= 0 ? '+' : '&minus;') + Math.abs(x).toFixed(1);
     const lab = { wc95: f(clip - .15), wc80: f(clip - .45), mg1: '+1', mg: '0', nbdl: f(-2.5), bdl: '&lt; &minus;3' }, by = Object.fromEntries(B.map((b) => [b.id, b]));
     const row = (id) => `<span class="pl-lgi" style="--c:rgb(${by[id].col.join(',')})" title="${esc(by[id].note)}"><i></i><b>${by[id].name}</b><small>${lab[id]} st</small></span>`, gap = (c) => `<span class="pl-lgi gap" style="--c:${c}"><i></i></span>`;
@@ -368,7 +371,7 @@
   }
   function badge() {
     const p = P, e = $('#pl-badge', p.root), t = [];
-    if (p.tool === 'false') t.push(`False colour · ${p.curve.label} · ${p.curve.note}`);
+    if (p.tool === 'false') t.push(p.curve.unknown ? 'False colour is off: this camera\'s log curve is not known yet' : `False colour · ${p.curve.label} · ${p.curve.note}`);
     else if (p.tool === 'zebra') t.push(`Zebra ${Math.round(p.z1 * 100)}%${p.z2 ? ' + skin' : ''} · ${lutActive() ? 'on the LUT picture' : 'on the log signal as recorded'}`);
     if (p.peak) t.push(`Peaking · ${p.pcol} · ${['low', 'medium', 'high'][p.psens]}`);
     if (p.split && lutActive()) t.push('Left: No LUT · Right: LUT');
@@ -544,7 +547,7 @@
   document.addEventListener('visibilitychange', () => { if (!P) return; if (document.hidden) clearTimeout(P.animR); else { paint(); animCheck(); } });
   document.addEventListener('pointermove', (e) => {
     const p = P; if (!p) return; const bar = e.target.closest && e.target.closest('.pl-bar'); const hov = p.root.querySelector('.pl-hov'); if (!hov) return;
-    if (!bar) { hov.hidden = true; return; }
+    if (!bar || p.noStill) { hov.hidden = true; return; }      /* no frames to preview for a clip that is not on this Mac */
     const r = bar.getBoundingClientRect(), f = clamp(Math.round((e.clientX - r.left) / r.width * (p.n - 1)), 0, p.n - 1); hov.hidden = false; hov.style.left = clamp(e.clientX - r.left, 62, r.width - 62) + 'px'; $('b', hov).textContent = tcText(p.tc0 + f, p.fps);
     clearTimeout(p.hovT); p.hovT = setTimeout(() => { $('img', hov).src = `/api${base(p.c)}/frame?f=${f}&w=240`; }, 70);
   });
