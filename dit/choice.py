@@ -1,0 +1,208 @@
+"""Every drive seen for the first time on THIS Mac asks the user once.
+
+First sight of a volume (not STUDIO-SYS-01, not the boot disk): state `needs_choice`. Nothing is remounted, no job is made, nothing is written; only the
+root listing is read (the same shallow, read-only look classify() already took) to offer a suggestion. The user answers with one click:
+card / target / ignore. The answer is remembered by the most stable identity the reader exposes:
+
+  * the volume UUID, or
+  * the USB bridge / media serial (diskutil does not print it; it comes from the I/O Registry, see drive_detect) TOGETHER WITH the volume name.
+
+Match rule (find): the UUID alone, or the serial plus the same name. So a card reformatted in the camera (new UUID, same reader, camera gives it the
+same label) is still the remembered card; a drive reformatted under another label asks again. That is deliberate: asking again is cheap, taking
+the wrong volume for a card is not.
+
+This table is per Mac and is NOT in repl.TABLES: nothing here syncs (drives are plugged into one Mac at a time; the other Mac asks for itself).
+"""
+from __future__ import annotations
+import hashlib, logging, os, re, subprocess, time
+from . import audit, config, db, guard
+
+log = logging.getLogger("dit.choice")
+ROLES = ("card", "target", "ignore")
+SMALL_CARD_MAX = 512 * 10**9          # an empty volume up to this size is offered as a card; a bigger one as a backup drive
+
+
+# ---- identity -----------------------------------------------------------------------------------------------------------------------------
+def _norm(name):
+    return guard.base_name(name or "").strip().lower()
+
+
+def make_key(v):
+    """A stable id for the API and the table. serial+name when the reader exposes a serial, else the volume UUID, else name+capacity (weakest)."""
+    if v.get("volume_uuid"):
+        raw = "uuid|" + v["volume_uuid"]
+    elif v.get("hw_serial"):
+        raw = "hw|%s|%s" % (v["hw_serial"], _norm(v.get("name")))
+    else:
+        raw = "name|%s|%s" % (_norm(v.get("name")), v.get("capacity") or 0)
+    return "k" + hashlib.sha1(raw.encode()).hexdigest()[:14]
+
+
+def find(v):
+    """The remembered row for this volume, or None. UUID first, then serial + same name, then (no UUID, no serial) name + capacity."""
+    if v.get("volume_uuid"):
+        r = db.one("SELECT * FROM drive_choice WHERE volume_uuid=?", (v["volume_uuid"],))
+        if r:
+            return r
+    if v.get("hw_serial"):
+        r = db.one("SELECT * FROM drive_choice WHERE serial=? AND lower(name)=?", (v["hw_serial"], _norm(v.get("name"))))
+        if r:
+            return r
+    if not v.get("volume_uuid") and not v.get("hw_serial"):
+        return db.one("SELECT * FROM drive_choice WHERE serial IS NULL AND volume_uuid IS NULL AND lower(name)=? AND size=?", (_norm(v.get("name")), v.get("capacity") or 0))
+    return None
+
+
+# ---- rules ---------------------------------------------------------------------------------------------------------------------------------
+def card_blocked(v):
+    """Why this volume can never be chosen as a card (plain words), or None. The hotfix rules: 2T5-*, 4TE##, the system volumes, any .2t5- marker, a DIT drive sentinel."""
+    m = v.get("mount")
+    if guard.system_volume_name(v.get("name"), v.get("volume_name")):
+        return "it is one of your system volumes"
+    never = guard.never_card_reason(m, v.get("name"), v.get("volume_name"), os.path.basename((m or "").rstrip("/")))
+    if never:
+        return never
+    if m and (guard.sentinel_of(m) or guard.system_sentinel(m)):
+        return "it carries a 2T5 drive marker"
+    return None
+
+
+def _root_names(m):
+    try:
+        return [n for n in os.listdir(m) if not n.startswith(".") and n not in ("System Volume Information", "$RECYCLE.BIN", "lost+found")]
+    except OSError:
+        return None
+
+
+def suggest(v, kind, why):
+    """-> (suggestion, plain-words why). Shallow: root listing only."""
+    blocked = card_blocked(v)
+    if blocked:
+        return "ignore", "This looks like one of your own storage drives (%s), not a camera card." % blocked
+    if kind == "card":
+        return "card", "It has a camera card layout%s." % ((" (" + v["family"] + ")") if v.get("family") else "")
+    if kind == "drive":
+        return "target", "It has a DIT backup-drive marker, so it was prepared as a backup drive before."
+    names = _root_names(v.get("mount"))
+    cap = v.get("capacity") or 0
+    if names == [] and 0 < cap <= SMALL_CARD_MAX:
+        return "card", "It is empty and small, like a new camera card."
+    if cap >= 10**12:
+        return "target", "It is a large drive with no camera files: a backup drive?"
+    return "ignore", "No camera card files found at the top of this drive. Choose Card only if it is a camera or recorder card."
+
+
+def pending_item(v):
+    blocked = card_blocked(v)
+    return {"drive_key": v["drive_key"], "name": v.get("name"), "mount": v.get("mount"), "size": v.get("capacity"), "fs": v.get("fs"),
+            "suggestion": v.get("suggestion"), "why": v.get("sug_why"), "card_family": v.get("family"), "seen_at": v.get("seen"),
+            "card_allowed": blocked is None, "card_blocked_why": blocked}
+
+
+# ---- remembered ----------------------------------------------------------------------------------------------------------------------------
+def remember(v, role, source="user"):
+    assert role in ROLES
+    key = make_key(v)
+    row = find(v)
+    if row:
+        key = row["drive_key"]
+        db.run("UPDATE drive_choice SET role=?, name=?, serial=COALESCE(?,serial), volume_uuid=COALESCE(?,volume_uuid), size=?, fs=?, family=?, source=?, chosen_at=?, last_seen=? WHERE drive_key=?",
+               (role, v.get("name"), v.get("hw_serial"), v.get("volume_uuid"), v.get("capacity"), v.get("fs"), v.get("family"), source, db.now(), db.now(), key))
+    else:
+        db.run("INSERT INTO drive_choice(drive_key,role,name,serial,volume_uuid,size,fs,family,source,chosen_at,last_seen) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+               (key, role, v.get("name"), v.get("hw_serial"), v.get("volume_uuid"), v.get("capacity"), v.get("fs"), v.get("family"), source, db.now(), db.now()))
+    audit.log("drive_choice", drive=v.get("name"), key=key, role=role, source=source)
+    return key
+
+
+def touch(row, v):
+    """Re-attach of a remembered drive: refresh what may have changed (a reformat gives a new UUID; a rename a new label). The role stays."""
+    db.run("UPDATE drive_choice SET name=?, volume_uuid=COALESCE(?,volume_uuid), serial=COALESCE(?,serial), size=?, fs=?, last_seen=? WHERE drive_key=?",
+           (v.get("name"), v.get("volume_uuid"), v.get("hw_serial"), v.get("capacity"), v.get("fs"), db.now(), row["drive_key"]))
+
+
+def set_role(key, role):
+    if role not in ROLES:
+        raise ValueError("role is card, target or ignore")
+    r = db.one("SELECT * FROM drive_choice WHERE drive_key=?", (key,))
+    if not r:
+        raise KeyError("no remembered drive %s" % key)
+    db.run("UPDATE drive_choice SET role=?, source='user', chosen_at=? WHERE drive_key=?", (role, db.now(), key))
+    audit.log("drive_choice", drive=r["name"], key=key, role=role, source="user", was=r["role"])
+    return r
+
+
+def forget(key):
+    r = db.one("SELECT * FROM drive_choice WHERE drive_key=?", (key,))
+    if not r:
+        raise KeyError("no remembered drive %s" % key)
+    db.run("DELETE FROM drive_choice WHERE drive_key=?", (key,))        # a remembered answer, not media; the drive row and its project assignments stay as they were
+    audit.log("drive_forgotten", drive=r["name"], key=key, was=r["role"])
+    return r
+
+
+def remembered(hub=None):
+    out = []
+    for r in db.q("SELECT * FROM drive_choice ORDER BY name, drive_key"):
+        att = None
+        if hub is not None:
+            for m, v in hub.vols.items():
+                if v.get("drive_key") == r["drive_key"]:
+                    att = m
+        out.append({"drive_key": r["drive_key"], "name": r["name"], "role": r["role"], "size": r["size"], "fs": r["fs"], "serial": r["serial"], "volume_uuid": r["volume_uuid"],
+                    "source": r["source"], "chosen_at": r["chosen_at"], "last_seen": r["last_seen"], "attached": att is not None, "mount": att,
+                    "card_allowed": name_blocked(r["name"]) is None, "card_blocked_why": name_blocked(r["name"])})
+    return out
+
+
+def name_blocked(name):
+    """The name-only form of card_blocked (for a drive that is not plugged in)."""
+    if guard.system_volume_name(name):
+        return "it is one of your system volumes"
+    if re.match(config.NEVER_CARD_NAME_RE, guard.base_name(name or ""), re.I):
+        return "named drive %s" % guard.base_name(name)
+    return None
+
+
+# ---- deploy seeding ------------------------------------------------------------------------------------------------------------------------
+def seed_once():
+    """Once per Mac, on the first start of a build that has this feature. Touches no volume (database rows only).
+    Drives already registered here as backup targets count as remembered targets. card_start becomes 'auto' on a Mac that already has history
+    (that is how it works today), 'ask' on a fresh one. Everything else asks once."""
+    if db.one("SELECT value FROM setting WHERE key='drive_choice_seeded'"):
+        return 0
+    n = 0
+    for d in db.q("SELECT * FROM drive"):
+        if db.one("SELECT 1 FROM drive_choice WHERE (volume_uuid IS NOT NULL AND volume_uuid=?) OR (serial IS NOT NULL AND serial=? AND lower(name)=lower(?))", (d["volume_uuid"], d["hw_serial"], d["name"])):
+            continue
+        db.run("INSERT INTO drive_choice(drive_key,role,name,serial,volume_uuid,size,fs,family,source,chosen_at,last_seen) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+               (make_key({"volume_uuid": d["volume_uuid"], "hw_serial": d["hw_serial"], "name": d["name"], "capacity": d["capacity"]}), "target", d["name"], d["hw_serial"], d["volume_uuid"],
+                d["capacity"], None, None, "seed", db.now(), d["last_seen"]))
+        n += 1
+    history = any(db.one("SELECT 1 FROM %s LIMIT 1" % t) for t in ("drive", "job", "project"))
+    if db.one("SELECT value FROM setting WHERE key='card_start'") is None:
+        db.set_setting("card_start", "auto" if history else "ask")
+    db.set_setting("drive_choice_seeded", db.now())
+    audit.log("drive_choice_seeded", targets=n, card_start=db.get_setting("card_start"))
+    return n
+
+
+# ---- the macOS notification (an event, never polled) ---------------------------------------------------------------------------------------
+def _osascript(title, text):
+    if os.environ.get("DIT_NO_MACOS_NOTIFY"):
+        return
+    t = re.sub(r'[\\"\n\r]', " ", text)[:120]
+    try:
+        subprocess.run(["/usr/bin/osascript", "-e", 'display notification "%s" with title "%s"' % (t, re.sub(r'[\\"\n\r]', " ", title)[:60])], capture_output=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+NOTIFIER = _osascript
+
+
+def macos_notify(name):
+    try:
+        NOTIFIER("New drive: choose what it is", name or "")
+    except Exception:
+        log.exception("macOS notification")

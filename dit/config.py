@@ -38,6 +38,8 @@ DEFAULTS = {
     "mhl_official_check": True,      # re-validate the ascmhl history through the official library/CLI when small enough
     "mhl_check_max_gb": 20,
     "ro_remount": True,              # remount cards read-only on detection
+    "drive_ask": os.environ.get("DIT_DRIVE_ASK", "1") != "0",              # every drive seen for the first time on this Mac asks once (dit/choice.py); False = the pre-2026-11-08 behaviour (tests only)
+    "card_start": "ask",             # a remembered card: "auto" starts copying at insert, "ask" waits for "Copy this card". Per Mac; 'auto' is seeded on a Mac that already has history
     "write_streams_per_drive": 2,
     "free_margin": 0.05,
     "reserve_gb": float(os.environ.get("DIT_RESERVE_GB", "1.0")),               # a copy must leave at least this much free on each destination ("Free After Copy"); reserve_gb_by_role overrides per copy

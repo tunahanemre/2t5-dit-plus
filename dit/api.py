@@ -58,7 +58,7 @@ def state(hub):
     seen_jobs = set()
     for m, v in sorted(hub.vols.items()):
         k = v.get("kind")
-        if k == "system":
+        if k in ("system", "needs_choice", "ignored"):       # a drive waiting for its first answer is listed in pending_drives, not as a card
             continue
         if k == "drive":
             cards.append({"key": "d:%s" % v["drive_id"], "type": "drive", **drive_card(hub, v)})
@@ -68,9 +68,14 @@ def state(hub):
             else:
                 j = db.one("SELECT * FROM job WHERE source_uuid IS NULL AND (source_name=? OR source_name=?) ORDER BY id DESC LIMIT 1", (v["name"], chain.base_name(v["name"])))
             c = {"key": "c:%s" % (v.get("volume_uuid") or v["name"]), "type": "card", "name": v["name"], "serial": v.get("hw_serial"), "capacity": v.get("capacity"), "uuid": v.get("volume_uuid"),
-                 "family": v.get("family"), "read_only": bool(v.get("readonly_mount")), "ro_note": v.get("ro_note")}
+                 "family": v.get("family"), "read_only": bool(v.get("readonly_mount")), "ro_note": v.get("ro_note"),
+                 "drive_key": v.get("drive_key"), "awaiting_copy": bool(v.get("awaiting_copy"))}
             if j:
                 seen_jobs.add(j["id"]); c.update(job_card(hub, j))
+            if v.get("awaiting_copy"):
+                c.update({"state": "waiting_copy", "label": "Remembered card: press Copy this card to start"})
+            elif j:
+                pass
             elif v.get("pending_project") or not proj:
                 c.update({"state": "waiting", "label": "No active project: pick one and it starts by itself" if not proj else "Identifying"})
             else:
@@ -85,7 +90,7 @@ def state(hub):
                 cards.append({"key": "d:%s" % row["id"], "type": "drive", **drive_card(hub, None, row)})
     recent = [job_card(hub, j) for j in db.q("SELECT * FROM job ORDER BY id DESC LIMIT 30") if j["id"] not in seen_jobs]
     alerts = db.q("SELECT id,kind,level,text,card_key,created,tg_state FROM alert WHERE active=1 ORDER BY id DESC LIMIT 40")
-    return {"version": VERSION, "now": db.now(), "project": proj, "day": day, "cards": cards, "recent_jobs": recent, "alerts": alerts, "internal": fmt_free(), "telegram": notify.status(),
+    return {"version": VERSION, "now": db.now(), "project": proj, "day": day, "cards": cards, "pending_drives": hub.pending_drives(), "drives_pending": len(hub.pending_drives()), "recent_jobs": recent, "alerts": alerts, "internal": fmt_free(), "telegram": notify.status(),
             "keep_awake": hub.keep.active, "last_wake": hub.last_wake, "link": (dual.link_info(hub) if node.configured() else repl.link_info(hub)), "live": getattr(hub, "live", True), "settings": {k: db.get_setting(k) for k in config.DEFAULTS}}
 
 

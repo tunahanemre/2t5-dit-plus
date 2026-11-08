@@ -10,7 +10,7 @@ Only an inactive project or no connected assigned drive holds a job back; it the
 """
 from __future__ import annotations
 import json, logging, os, re, subprocess, threading, time
-from . import config, db, guard, volumes, engine, ident, notify, audit, mhl, clipmeta, meta, gear, live, wildcards, slatereader, role as rolemod
+from . import config, db, guard, volumes, engine, ident, notify, audit, mhl, clipmeta, meta, gear, live, wildcards, slatereader, choice, role as rolemod
 
 log = logging.getLogger("dit.chain")
 TERMINAL = ("done",)
@@ -74,6 +74,7 @@ class Hub:
             raise RuntimeError("this machine's role is %r, not primary: it never starts the copier (see dit/role.py)" % rolemod.role())
         db.init()
         config.ensure_dirs()
+        choice.seed_once()                          # database rows only: touches no volume (see dit/choice.py)
         for j in db.q("SELECT id FROM job WHERE state='running'"):
             db.run("UPDATE job SET state='paused', reason='the server restarted; resumes by itself' WHERE id=?", (j["id"],))
         notify.start()
@@ -236,6 +237,10 @@ class Hub:
         volumes.prepare_drive(mount, tok)
         audit.log("drive_prepared", mount=mount, token=tok)
         self.ignore.pop(mount, None)
+        pv = self.vols.get(mount) or volumes.probe(mount)
+        if pv:
+            choice.remember(pv, "target", "prepared")           # Prepare is the user's own click: that is the answer
+        self.ignore.pop(mount, None)
         self._attach(mount)
 
     def mark_card(self, mount):
@@ -268,11 +273,16 @@ class Hub:
         if not v:
             return
         kind, why = volumes.classify(v)
-        v.update(kind=kind, why=why, seen=db.now())
+        prev = self.vols.get(mount) or {}
+        v.update(kind=kind, why=why, seen=(prev.get("seen") if prev.get("kind") == "needs_choice" and prev.get("seen") else db.now()))
         with self.lock:
             self.vols[mount] = v
         if kind == "system":
             return
+        if db.get_setting("drive_ask", True):
+            kind = self._gate(v, mount, kind, why)
+            if kind is None:
+                return
         if kind == "drive":
             row = self.register_drive(v)
             v["drive_id"] = row["id"]
@@ -280,10 +290,147 @@ class Hub:
             self._drive_ready(v, row)
         elif kind == "card":
             audit.log("card_attached", name=v["name"], uuid=v.get("volume_uuid"), serial=v.get("hw_serial"), mount=mount)
-            self._on_card(v)
+            self._on_card(v, start=not v.get("card_hold"))
         else:
             notify.alert("unclassified", "%s is an unknown drive: not a camera or recorder card, not a prepared backup drive. Nothing was done to it. "
                          "If it is a card, mark it as one; to use it as a backup drive, Prepare it on the page." % v["name"], card_key=v["name"], level="info", dedupe="unclass:" + (v.get("volume_uuid") or v["name"]), telegram=False)
+
+    # ---- ask once (dit/choice.py) -----------------------------------------------------------------------------------------------------
+    def _gate(self, v, mount, kind, why):
+        """First sight of a volume on this Mac asks the user; a remembered one follows its answer. Returns the kind to carry on with, or None when it is handled here.
+        Nothing is remounted, no job is made and nothing is written to the volume on this path."""
+        row = choice.find(v)
+        v["drive_key"] = row["drive_key"] if row else choice.make_key(v)
+        if row is None:
+            sug, sw = choice.suggest(v, kind, why)
+            v.update(kind="needs_choice", suggestion=sug, sug_why=sw, was_kind=kind)
+            audit.log("drive_needs_choice", name=v["name"], key=v["drive_key"], suggestion=sug, mount=mount)
+            aid = notify.alert("new_drive", "New drive: %s. Choose what it is: camera card, backup drive, or ignore. Nothing has been done to it." % v["name"],
+                               card_key=v["name"], level="info", dedupe="newdrive:" + v["drive_key"], telegram=False)
+            if aid:
+                choice.macos_notify(v["name"])
+            return None
+        choice.touch(row, v)
+        notify.resolve("newdrive:" + v["drive_key"])
+        if row["role"] == "ignore":
+            v.update(kind="ignored", why="you chose to ignore this drive")
+            return None
+        if kind == "drive":
+            return "drive"                                         # a prepared backup drive keeps its sentinel's meaning
+        if row["role"] == "target":
+            v.update(kind="unclassified", why="remembered as a backup drive, but it is not prepared: Prepare it to use it")
+            return None
+        blocked = choice.card_blocked(v)
+        if blocked:
+            v.update(kind="unclassified", why="remembered as a card, but %s: it can never be a card" % blocked)
+            return None
+        v.update(kind="card", family=v.get("family") or row.get("family") or "chosen by you")
+        v["card_hold"] = db.get_setting("card_start", "ask") != "auto"
+        return "card"
+
+    def pending_drives(self):
+        """What waits for a click: drives never seen here (needs_choice) and remembered cards waiting for Copy (kind 'start', card_start = ask)."""
+        with self.lock:
+            out = [choice.pending_item(v) for v in self.vols.values() if v.get("kind") == "needs_choice"]
+            for v in self.vols.values():
+                if v.get("kind") == "card" and v.get("awaiting_copy") and v.get("drive_key"):
+                    it = choice.pending_item(v)
+                    cam = db.one("SELECT cam.label FROM card c JOIN camera cam ON cam.id=c.camera_id WHERE c.volume_uuid=? ORDER BY c.id DESC LIMIT 1", (v.get("volume_uuid"),)) if v.get("volume_uuid") else None
+                    it.update(kind="start", suggestion="card", why="A remembered camera card. Nothing is copied until you click.", camera=cam["label"] if cam else None)
+                    out.append(it)
+            return sorted(out, key=lambda x: x.get("seen_at") or "")
+
+    def _pending_by_key(self, key):
+        with self.lock:
+            for m, v in self.vols.items():
+                if v.get("drive_key") == key and v.get("kind") == "needs_choice":
+                    return v
+        raise KeyError("no drive waiting for a choice with key %s (unplugged, or already answered)" % key)
+
+    def choose_drive(self, key, role, project_id=None, copy=None):
+        """The user's one click on a drive that has never been seen on this Mac. card = copy it now; target = Prepare it (writes the drive marker) and,
+        with project_id + copy 'A'/'B', assign it; ignore = never touched again."""
+        if role not in choice.ROLES:
+            raise ValueError("role is card, target or ignore")
+        try:
+            v = self._pending_by_key(key)
+        except KeyError:
+            return self._rechoose(key, role)                       # not waiting: the same call changes the role of a remembered drive
+        mount = v["mount"]
+        if role == "card":
+            why = choice.card_blocked(v)
+            if why:
+                raise ValueError("%s can never be a card: %s" % (v["name"], why))
+            choice.remember(v, "card")
+            notify.resolve("newdrive:" + key)
+            v.update(kind="card", family=v.get("family") or "chosen by you", card_hold=False)
+            audit.log("drive_chosen", name=v["name"], key=key, role="card", mount=mount)
+            threading.Thread(target=self._safe, args=(self._on_card, v, True), daemon=True).start()       # "Copy this card" always means copy now
+            return {"ok": True, "role": "card", "copying": True}
+        if role == "ignore":
+            choice.remember(v, "ignore")
+            notify.resolve("newdrive:" + key)
+            v.update(kind="ignored", why="you chose to ignore this drive")
+            audit.log("drive_chosen", name=v["name"], key=key, role="ignore", mount=mount)
+            return {"ok": True, "role": "ignore"}
+        if copy and copy not in ("A", "B"):
+            raise ValueError("copy is A or B")
+        if project_id and not copy:
+            raise ValueError("which copy: A or B?")
+        existed = choice.find(v)
+        self.prepare_drive(mount)                                  # raises (and writes nothing) for an excluded volume or the locked Drive copy; remembers 'target'
+        notify.resolve("newdrive:" + key)
+        nv = self.vols.get(mount) or {}
+        audit.log("drive_chosen", name=v["name"], key=key, role="target", mount=mount, was_remembered=bool(existed))
+        out = {"ok": True, "role": "target", "drive_id": nv.get("drive_id"), "next": "assign"}
+        if project_id and copy and nv.get("drive_id"):
+            from . import projects                                 # projects imports this module
+            projects.assign_drive(nv["drive_id"], int(project_id), copy)
+            self.reconcile_jobs()
+            out["next"] = None; out["assigned"] = copy
+        return out
+
+    def _rechoose(self, key, role):
+        """Setup -> Drives: change a remembered answer. Plugged in: it applies at once (target = Prepare, on this click; card/ignore = the drive is looked at again, a card is protected
+        and then waits for Copy or starts, per card_start). Not plugged in: it applies at the next plug-in."""
+        if role not in choice.ROLES:
+            raise ValueError("role is card, target or ignore")
+        row = db.one("SELECT * FROM drive_choice WHERE drive_key=?", (key,))
+        if not row:
+            raise KeyError("no drive with key %s is waiting or remembered" % key)
+        with self.lock:
+            vm = [(m, v) for m, v in self.vols.items() if v.get("drive_key") == key]
+        m, v = vm[0] if vm else (None, None)
+        if role == "card":
+            why = choice.card_blocked(v) if v else choice.name_blocked(row["name"])
+            if why:
+                raise ValueError("%s can never be a card: %s" % (row["name"], why))
+        if role == "target" and v is not None and v.get("kind") != "drive":
+            self.prepare_drive(m)                                  # raises (nothing written) for an excluded volume or the locked Drive copy
+        choice.set_role(key, role)
+        applied = False
+        if v is not None and role != "target":
+            self.ignore.pop(m, None)
+            threading.Thread(target=self._safe, args=(self._attach, m), daemon=True).start(); applied = True
+        elif v is not None:
+            applied = True
+        return {"ok": True, "role": role, "was": row["role"], "applied": applied, "needs_prepare": role == "target" and v is None}
+
+    def copy_card(self, key):
+        """The 'Copy this card' button for a remembered card that is waiting (card_start 'ask')."""
+        with self.lock:
+            vs = [v for v in self.vols.values() if v.get("drive_key") == key and v.get("kind") == "card"]
+        if not vs:
+            raise KeyError("no remembered card with key %s is plugged in" % key)
+        v = vs[0]
+        audit.log("card_copy_clicked", name=v["name"], key=key)
+        threading.Thread(target=self._safe, args=(self._on_card, v, True), daemon=True).start()
+        return {"ok": True}
+
+    def forget_drive(self, key):
+        r = choice.forget(key)
+        notify.resolve("newdrive:" + key)
+        return {"ok": True, "forgot": r["name"], "asks_again": "next time it is plugged in"}
 
     def _detach(self, mount):
         if self.ignore.get(mount, 0) > time.time():
@@ -291,6 +438,8 @@ class Hub:
         v = self.vols.pop(mount, None)
         if not v:
             return
+        if v.get("drive_key"):
+            notify.resolve("newdrive:" + v["drive_key"]); notify.resolve("cardwait:" + v["drive_key"])
         audit.log("detached", name=v["name"], kind=v.get("kind"), mount=mount)
         for jid, r in list(self.running.items()):
             j = db.one("SELECT * FROM job WHERE id=?", (jid,))
@@ -377,9 +526,13 @@ class Hub:
                 return j
         return None
 
-    def _on_card(self, v):
+    def _on_card(self, v, start=True):
+        """A card the user has said is a card. start=False (card_start 'ask'): protect it (read-only remount, at INSERT, so macOS adds nothing to it) and wait for 'Copy this card';
+        no job, no copy. A card already mounted when the server started is not touched at all until the user clicks Copy."""
         if v["mount"] in self.boot_mounts and not v.get("readonly_mount") and self.find_job_for(v):
             audit.log("remount_skipped", mount=v["mount"], note="mounted before the server started and a job for it is open: left as it is")      # a restart never disturbs a mounted volume mid-job
+        elif not start and v["mount"] in self.boot_mounts:
+            audit.log("remount_skipped", mount=v["mount"], note="mounted before the server started and waiting for Copy: left as it is")
         elif db.get_setting("ro_remount", True) and not v.get("readonly_mount"):
             self.ignore[v["mount"]] = time.time() + 60
             ok, note = volumes.remount_readonly(v)
@@ -387,12 +540,22 @@ class Hub:
             time.sleep(0.5)
             self.ignore[v["mount"]] = time.time() + 4         # swallow the unmount/mount churn we just caused, nothing longer
             nv = volumes.probe(v["mount"]) or v
-            nv.update(kind="card", why=v.get("why"), seen=db.now(), family=v.get("family"), ro_note=note, ro_ok=ok)
+            nv.update(kind="card", why=v.get("why"), seen=db.now(), family=v.get("family"), ro_note=note, ro_ok=ok, drive_key=v.get("drive_key"), card_hold=v.get("card_hold"))
             v = nv
             self.vols[v["mount"]] = v
             if not ok:
                 notify.alert("ro_failed", "Could not make %s read-only (%s). The copy still opens it read-only; macOS may add hidden index files to the card." % (v["name"], note),
                              card_key=v["name"], level="info", dedupe="rofail:%s" % v["name"], telegram=False)
+        if not start:
+            v["awaiting_copy"] = True
+            self.vols[v["mount"]] = v
+            audit.log("card_waiting", name=v["name"], mount=v["mount"], note="remembered card, card_start is ask: nothing copied until 'Copy this card'")
+            notify.alert("card_waiting", "%s is a remembered card. Nothing is copied until you press Copy this card (Setup lets you switch to starting by itself)." % v["name"],
+                         card_key=v["name"], level="info", dedupe="cardwait:%s" % v.get("drive_key"), telegram=False)
+            return
+        v.pop("awaiting_copy", None); v.pop("card_hold", None)
+        if v.get("drive_key"):
+            notify.resolve("cardwait:%s" % v["drive_key"])
         if not rolemod.may_offload():                  # fenced / not primary: the card is protected (read-only) but no copy starts here
             notify.alert("not_primary", "%s was plugged in, but this machine is not the primary (role: %s). Nothing was copied. Plug it into the primary." % (v["name"], rolemod.role()),
                          card_key=v["name"], level="bad", dedupe="notprimary:%s" % (v.get("volume_uuid") or v["name"]))

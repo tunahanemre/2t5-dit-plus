@@ -12,7 +12,7 @@ from __future__ import annotations
 import hashlib, hmac, json, os, secrets, time
 from . import audit, config, db, dual, node, expect, guard, projects, reports, reports2, clipmeta, notify, live, volumes
 
-READ_VERBS = {"whoami", "projects", "project", "days", "cameras", "drives", "jobs", "job", "live", "verify", "reports", "checks", "running", "alerts", "audit", "group", "door_log"}
+READ_VERBS = {"whoami", "projects", "project", "days", "cameras", "drives", "jobs", "job", "live", "verify", "reports", "checks", "running", "alerts", "audit", "group", "door_log", "drives_pending"}
 # verb -> (rights needed, privileged). privileged = needs the dit token even though post-agent is also "read": same rule, listed for the page and the tests
 WRITE_VERBS = {
     "project.create": 0, "project.rename": 0, "day.create": 0, "day.rename": 0, "camera.expect": 0, "expect.set": 0, "drive.assign": 0, "report.build": 0,
@@ -202,6 +202,7 @@ def read(hub, what, q):
     if what == "project": return api.project_detail(int(q["id"]))
     if what == "days": return {"days": db.q("SELECT * FROM shoot_day WHERE project_id=? ORDER BY n", (int(q["project"]),))}
     if what == "cameras": return {"cameras": db.q("SELECT id,label,brand,model,operator,expected_json FROM camera WHERE project_id=?", (int(q["project"]),))}
+    if what == "drives_pending": return {"pending": hub.pending_drives()}      # read only: an agent cannot answer (no write verb exists)
     if what == "drives": return {"cards": [c for c in api.state(hub)["cards"] if c["type"] == "drive"]}
     if what == "jobs": return {"jobs": [api.job_card(hub, j) for j in db.q("SELECT * FROM job ORDER BY id DESC LIMIT %d" % min(int(q.get("n", 30)), 200))]}
     if what == "job": return api.job_card(hub, db.one("SELECT * FROM job WHERE id=?", (int(q["id"]),)))
