@@ -177,7 +177,7 @@ func (a *App) openHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) opener(args ...string) {
-	if a.noLaunc { // sandbox / tests: never open anything
+	if a.noLaunc || os.Getenv("DIT_NO_GUI_OPEN") != "" { // sandbox / tests: never open anything (DIT_NO_GUI_OPEN added 2026-11-08)
 		a.opened = append(a.opened, args)
 		return
 	}
