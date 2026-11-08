@@ -1,0 +1,39 @@
+/* 2T5 DIT+: "Get this Mac ready" (first run), the inline "Needs X: Install" notes, and Setup's "Slate reading AI" picker.
+   Look A: radius 0, even borders on all sides (no left stripe), dark and light through the tokens, 390 px first. */
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+#main h1[tabindex="-1"]:focus{outline:0}
+.rdy-lead{max-width:70ch;color:var(--muted);margin:0 0 var(--s3)}
+.rdy-sum{margin:0 0 var(--s3)}.rdy-sum .chip{height:auto;min-height:30px;padding-top:4px;padding-bottom:4px;font-size:12px}
+.rdy-sum .chip,.rdy-panel .chip,.rdy-h .chip{white-space:normal;overflow-wrap:anywhere;max-width:100%}.rdy-panel .chip{height:auto;min-height:26px;padding-top:3px;padding-bottom:3px}
+.rdy-warn{margin:0 0 var(--s3);max-width:90ch}.rdy-off{margin:0 0 var(--s3)}
+.rdy-bar{display:flex;flex-wrap:wrap;gap:var(--s2);margin:var(--s3) 0}
+.rdy-g{margin:var(--s4) 0 var(--s2);font:700 12px var(--mono);text-transform:uppercase;letter-spacing:.1em;color:var(--muted)}
+.rdy-list{display:flex;flex-direction:column;gap:var(--s2)}
+.rdy-row{border:1px solid var(--line);background:var(--surface);padding:var(--s3) var(--s4)}
+.rdy-row.missing,.rdy-row.broken{border-color:color-mix(in srgb,var(--bad) 55%,var(--line))}
+.rdy-row.outdated,.rdy-row.unknown{border-color:color-mix(in srgb,var(--warn) 50%,var(--line))}
+.rdy-row.ok{background:var(--surface2)}
+.rdy-row.flash{animation:fl 1.6s ease-out}
+.rdy-h{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2)}.rdy-h b{font:800 16px var(--sans);margin-right:var(--s1);overflow-wrap:anywhere}
+.rdy-why{margin:var(--s1) 0 0;max-width:80ch}.rdy-meta{margin:2px 0 0;overflow-wrap:anywhere}
+.rdy-do{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center;margin-top:var(--s2)}
+.rdy-note{margin:var(--s1) 0 0;overflow-wrap:anywhere}.rdy-fail{margin:var(--s2) 0 0;color:var(--bad)}
+.rdy-cmd{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:stretch;margin-top:var(--s2)}
+.rdy-cmd code{flex:1 1 280px;min-width:0;padding:var(--s2) var(--s3);border:1px solid var(--line2);background:var(--bg);font:600 13px var(--mono);overflow-wrap:anywhere;user-select:all}
+.rdy-prog{display:flex;flex-wrap:wrap;gap:var(--s2) var(--s3);align-items:center;margin-top:var(--s2)}.rdy-prog .bar{flex:1 1 200px;min-width:120px}
+.rdy-pt{font-size:var(--t2)}
+.rdy-need{display:inline-flex;flex-wrap:wrap;align-items:center;gap:var(--s2);padding:var(--s1) var(--s2);border:1px solid var(--warn);background:color-mix(in srgb,var(--warn) 9%,var(--surface));font-size:var(--t2)}
+.rdy-need .btn{min-height:30px}
+.rdy-inline{margin:0 0 var(--s3)}
+.rdy-panel{display:flex;flex-wrap:wrap;gap:var(--s3);align-items:center}.rdy-panel .grow{flex:1 1 220px}
+.rdy-row a.btn,.rdy-do a.btn{text-decoration:none}
+.rdy-row .btn:focus-visible,.rdy-need .btn:focus-visible,.rdy-cmd code:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* Slate reading AI picker */
+.ai h4{margin:0 0 var(--s1)}.ai fieldset{border:0;margin:var(--s3) 0 0;padding:0;min-width:0}.ai legend{padding:0;margin-bottom:var(--s1)}
+.ai-row{display:flex;flex-wrap:wrap;gap:var(--s2)}
+.ai-opt{display:inline-flex;align-items:center;gap:var(--s2);min-height:var(--tap);padding:0 var(--s3);border:1px solid var(--line2);background:var(--surface2);cursor:pointer}
+.ai-opt:has(input:checked){border-color:var(--accent);background:var(--accent-soft)}.ai-opt:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
+.ai-box{margin-top:var(--s3);display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center}.ai-box p{flex:1 1 100%;margin:var(--s1) 0 0}.ai-box .f{flex:1 1 260px}.ai-box input{width:100%}
+.ai-res{flex:1 1 240px;overflow-wrap:anywhere}.ai-res.okc{color:var(--ok)}.ai-res.badc{color:var(--bad)}
+.ai-svc{margin:var(--s3) 0 0;padding:var(--s2) var(--s3);border:1px solid var(--line2);background:var(--surface2);max-width:80ch}
+@media (max-width:760px){.rdy-row{padding:var(--s3)}.rdy-bar .btn,.rdy-do .btn{flex:1 1 140px}.rdy-cmd .btn{flex:1 1 100%}.ai-opt{flex:1 1 130px}}

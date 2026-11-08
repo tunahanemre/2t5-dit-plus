@@ -71,6 +71,7 @@ def install(ctx, ST, media):
         elif sc == "needs_decoder": base.update(status="needs_decoder", src=None, codec="REDCODE RAW", decoder_note="REDCODE RAW needs the RED decoder (REDline), which is not installed on this Mac. The frames below come from the camera's own thumbnail track.", signup={"url": "https://www.red.com/downloads", "what": "RED SDK download", "asks": "a free account"})
         elif sc == "unsupported": base.update(status="unsupported", src=None, decoder_note="This file format cannot be read by the player.", can_build_proxy=True)
         elif sc == "other_mac": base.update(status="unsupported", src=None, on_other_mac=True, location="other_mac")
+        base.update(ST.get("extra") or {})                              # e.g. {"needs": {...}} from the first-run check
         calls.append(("play", sc)); body(route, base)
 
     def frame(route):

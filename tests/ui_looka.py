@@ -47,7 +47,7 @@ try:
     with sync_playwright() as p:
         b = p.chromium.launch(headless=True)
         errs, dialogs = [], []
-        ctx = b.new_context(viewport={"width": 1440, "height": 1000}); pg = ctx.new_page()
+        ctx = b.new_context(viewport={"width": 1440, "height": 1000}); ctx.add_init_script("try{sessionStorage.setItem('dit-ready-seen','1')}catch(e){}"); pg = ctx.new_page()   # a fresh Mac opens "Get this Mac ready" by itself: this check is about the other screens
         pg.on("console", lambda m: m.type == "error" and errs.append(m.text)); pg.on("pageerror", lambda e: errs.append(str(getattr(e, "stack", e))[:300])); pg.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
         pg.goto("http://127.0.0.1:%d/" % PORT); pg.wait_for_selector(".tab")
 
@@ -98,7 +98,7 @@ try:
         vis = lambda: pg.evaluate("[...document.querySelectorAll('#main [data-sec]')].sort((a,b)=>(+a.style.order||0)-(+b.style.order||0)).map(x=>x.dataset.sec)")
         ids1 = vis(); assert ids1 != ids0 and ids1[1] == ids0[0], (ids0, ids1)
         go_view("offload"); go_view("setup"); assert vis() == ids1, "order must survive a repaint"
-        pg.reload(); pg.wait_for_selector(".tab"); go_view("setup"); assert vis() == ids1, "order must survive a reload"
+        pg.reload(); pg.wait_for_selector(".tab"); go_view("setup"); assert vis() == ids1, ("order must survive a reload", ids1, vis(), pg.evaluate("[S.view, JSON.stringify(S.st.settings.ui_order), localStorage.getItem('dit-sec-order')]"))
         pg.click("[data-sreset]"); time.sleep(0.4); assert vis() == ids0
         out["sections_reorder"] = True
 

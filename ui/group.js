@@ -3,7 +3,7 @@
 (() => {
   async function viewGroup() {
     const g = await api('/group'), single = g.mode === 'single';
-    $('#main').innerHTML = `<h2 class="sec">${single ? 'Single machine' : 'Group ' + esc(g.group_id) + ' · key epoch ' + g.epoch}</h2><div id="gmsg" class="note" hidden></div>
+    $('#main').innerHTML = `${window.DITReady && DITReady.need('group') ? `<div class="note rdy-inline">${DITReady.need('group')} <span class="muted">Group sync cannot work without it.</span></div>` : ''}<h2 class="sec">${single ? 'Single machine' : 'Group ' + esc(g.group_id) + ' · key epoch ' + g.epoch}</h2><div id="gmsg" class="note" hidden></div>
       <div class="panel">${single ? 'This machine works on its own: nothing is shared. Make it a group to add more machines (no cloud: they reach each other over Tailscale, the LAN or a hotspot).<div class="row"><input id="gname" placeholder="name of this machine"><input id="gurl" placeholder="its address, e.g. 100.64.0.1:2560"><button class="btn pri" id="gmake">Make a group</button></div>'
         : `<div class="row"><button class="btn pri" id="ginv">Invite a machine</button><button class="btn" id="grot">Rotate the group secret</button></div><div id="gcode"></div>`}</div>
       ${single ? '<div class="panel"><b>Join a group</b><div class="row"><input id="jk" placeholder="address of the machine that made the group, e.g. 100.64.0.1:2560"><input id="jc" placeholder="join code"><input id="jn" placeholder="name of this machine"><input id="ju" placeholder="address of this machine, e.g. 100.64.0.2:2560"><button class="btn" id="jgo">Join</button></div></div>' : ''}
