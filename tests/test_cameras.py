@@ -24,6 +24,13 @@ def test_every_camera_in_scope_is_listed_with_a_known_rule_and_honest_evidence()
         assert r["evidence"] and set(r["evidence"].values()) <= WORDS and "sample file" not in r["evidence"].values() and r["verified"] and "fs" in r
 
 
+def test_arri_red_and_venice_are_in_the_roster_and_honestly_unverified():
+    for mid, word in (("arri-alexa", "ALEXA"), ("red-dsmc", "Komodo"), ("sony-venice", "VENICE")):
+        c = cameras.by_id(mid)
+        assert c and word in c["model"] and set(c["ev"].values()) == {"unverified"}
+    assert not cameras.by_id("arri-alexa")["hfs"]
+
+
 def test_only_blackmagic_lists_hfs_plus():
     assert [c["id"] for c in cameras.CATALOGUE if c["hfs"]] == ["bmd-pocket-6k-pro"]
     assert cameras.by_id("bmd-pocket-6k-pro")["ev"]["fs"] == "official doc"
