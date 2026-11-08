@@ -157,3 +157,32 @@ def test_sync2_edit_on_the_other_macs_clip_says_so(macs):
     assert slate.other_mac_note([jid]).get("other_mac") is True and "other Mac" in slate.other_mac_note([jid])["note"]
     macs.a.use()
     assert slate.other_mac_note([jid]) == {}
+
+
+def test_sync6_a_project_merged_by_name_comes_back_when_the_names_stop_matching(macs):
+    macs.a.use()
+    pa = proj("SHOOT")
+    items_a = serve_all()
+    macs.b.use()
+    pb = proj("shoot")
+    dual.apply_items(items_a, 0, dual.now_utc())
+    assert db.one("SELECT canon_id FROM alias WHERE tbl='project' AND alias_id=?", (pb,)) == {"canon_id": pa}
+    macs.a.use()
+    db.run("UPDATE project SET name='SHOOT-DAY2' WHERE id=?", (pa,))
+    renamed = [i for i in serve_all() if i["tbl"] == "project"]
+    macs.b.use()
+    dual.apply_items(renamed, 0, dual.now_utc())
+    assert db.one("SELECT COUNT(*) n FROM alias WHERE tbl='project'")["n"] == 0, "the hidden project is visible again"
+
+
+def test_sync5_the_losing_version_of_a_project_edit_is_listed(macs):
+    macs.a.use()
+    pid = proj("P-HIST", client="first")
+    items = [i for i in serve_all() if i["tbl"] == "project"]
+    macs.b.use()
+    dual.apply_items(items, 0, dual.now_utc())
+    db.run("UPDATE project SET client='mini edit' WHERE id=?", (pid,))
+    older = dict(items[0]["row"]); older["client"] = "older from the other Mac"
+    dual.apply_items([{"tbl": "project", "row": older}], 0, dual.now_utc())
+    clients = [v["row"].get("client") for v in dual.row_history("project", pid)]
+    assert "older from the other Mac" in clients or "first" in clients

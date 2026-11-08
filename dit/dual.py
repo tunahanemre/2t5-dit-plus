@@ -674,7 +674,32 @@ def release_quarantine(peer_now):
 
 
 # ---- same-name project / same-date day: one canonical row, derived from LIVE rows, rewritten one way ----------------------------
+def _unmerge_renamed(c):
+    """A project that was merged by name comes back when its name no longer matches the canonical one (a rename on either Mac).
+    Its jobs stay where they are: nothing is moved or deleted, the project simply shows up again and can be used."""
+    for aid, cid in c.execute("SELECT alias_id,canon_id FROM alias WHERE tbl='project'").fetchall():
+        a = c.execute("SELECT name FROM project WHERE id=?", (aid,)).fetchone()
+        k = c.execute("SELECT name FROM project WHERE id=?", (cid,)).fetchone()
+        if a is None or k is None:
+            continue
+        if (a[0] or "").strip().upper() != (k[0] or "").strip().upper():
+            c.execute("DELETE FROM alias WHERE tbl='project' AND alias_id=?", (aid,))
+
+
+def row_history(tbl, pk):
+    """Earlier versions of a row that lost a last-write-wins merge (newest first). Read only."""
+    out = []
+    for r in db.q("SELECT updated_at,wslot,row,at FROM row_hist WHERE tbl=? AND pk=? ORDER BY id DESC LIMIT 50", (tbl, str(pk))):
+        try:
+            data = json.loads(r["row"])
+        except Exception:
+            data = {}
+        out.append({"updated_at": r["updated_at"], "wslot": r["wslot"], "kept_at": r["at"], "row": data})
+    return out
+
+
 def _merge_same(c):
+    _unmerge_renamed(c)
     # projects with the same name
     live = c.execute("SELECT id,name FROM project WHERE %s AND id NOT IN (SELECT alias_id FROM alias WHERE tbl='project') ORDER BY id" % LIVE).fetchall()
     seen = {}

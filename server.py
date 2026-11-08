@@ -300,6 +300,11 @@ def _projects(q, body, h):
 @route("GET", "/api/project/(\\d+)")
 def _project(pid, q, body, h): return api.project_detail(int(pid))
 
+@route("GET", "/api/project/(\\d+)/earlier")
+def _project_earlier(pid, q, body, h):
+    """Earlier versions of a project that lost the newest-wins merge between the two Macs (nothing is lost, it is listed here)."""
+    return {"versions": dual.row_history("project", int(pid)) if node.configured() else []}
+
 @route("GET", "/api/job/(\\d+)")
 def _job(jid, q, body, h):
     j = db.one("SELECT * FROM job WHERE id=?", (int(jid),))
