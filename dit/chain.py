@@ -132,6 +132,11 @@ class Hub:
             try:
                 self.low_space_check()
                 self.reconcile_jobs()
+                try:
+                    from . import gaps
+                    gaps.raise_alerts()                    # an unexplained gap that stayed open long enough: one info alert, resolved by itself
+                except Exception:
+                    log.exception("gap alerts")
                 if gear.enabled() and time.time() - last_gear > float(db.get_setting("gear_refresh_min", 30)) * 60:
                     last_gear = time.time()
                     gear.refresh()                 # offline: the cached list stays; new gear added on set is pushed to Assets when it can be reached

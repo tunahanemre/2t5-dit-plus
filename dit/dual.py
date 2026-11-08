@@ -489,8 +489,9 @@ def _insert_ignore(c, t, row, cols):
     if cur is not None:
         if any(cur[i] != row[k] for i, k in enumerate(cl)):
             log.warning("dual_conflict: %s %s already exists with other content; local row kept", t, [row[k] for k in pk])
-        return
+        return False
     c.execute("INSERT OR IGNORE INTO %s(%s) VALUES(%s)" % (t, ",".join(cl), ",".join("?" * len(cl))), [row[k] for k in cl])
+    return True
 
 
 def _merge_clip_user(c, row):
@@ -571,6 +572,8 @@ def apply_items(items, peer_slot, peer_now, recovering_rows=False):
     me = node.slot()
     horizon = _fmt_ms(_to_ms(peer_now) + SKEW_LIMIT_S * 1000) if peer_now else None
 
+    peer_ao = {}                                              # append-only rows (clearances, gap notes) newly applied from the other Mac: one compact audit line per batch (id + digest)
+
     def f(c):
         colc = {}
         def cols(t):
@@ -615,7 +618,8 @@ def apply_items(items, peer_slot, peer_now, recovering_rows=False):
                         _apply_stamps(c, "report", row, cur)
                     touched = True
                 elif t in APPEND_ONLY:
-                    _insert_ignore(c, t, row, lc)
+                    if _insert_ignore(c, t, row, lc):
+                        peer_ao.setdefault(t, []).append((row["id"], hashlib.sha256(json.dumps({k: row.get(k) for k in sorted(lc)}, sort_keys=True, default=str).encode()).hexdigest()[:12]))
                 else:
                     if t == "clip":
                         _merge_clip_user(c, row)
@@ -638,7 +642,19 @@ def apply_items(items, peer_slot, peer_now, recovering_rows=False):
 
     with db._wlock:
         with applying():
-            return cnt, db.tx(f)
+            res = cnt, db.tx(f)
+    for tbl, items_ in peer_ao.items():
+        try:
+            audit.log("applied_from_peer", tbl=tbl, peer_slot=peer_slot, n=len(items_), rows=[[i, d] for i, d in items_[:200]])
+        except Exception:
+            log.exception("audit line for rows applied from the peer")
+    if any(i["tbl"] in ("job", "job_file", "gap_note") for i in items):
+        try:
+            from . import gaps
+            gaps.bump()                                      # the gap report is built from both Macs' jobs and notes
+        except Exception:
+            log.exception("gap cache")
+    return res
 
 
 def _apply_stamps(c, t, row, cur):

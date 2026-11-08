@@ -265,6 +265,10 @@ def _decode_one(f, p, m, tdir, key, mode, prev, cap_ok, seq_mid, clock):
     over = (time.time() - clock["start"]) > clock["budget"]
     gate_ok = power.gate(light=False)[0]
     args = (p, m, tdir, key, mode, prev.get("mark_in"), prev.get("mark_out"), prev.get("poster_override"))
+    pd = prev.get("decode") or {}
+    if pd.get("key") == ck and pd.get("state") in ("ok", "warn", "failed") and not over:       # the same bytes were decoded by the same decoder before (a second copy arrived, a drive came back): keep the result
+        th = thumbs_mod.check(*args, save=cap_ok, inline_raw=gate_ok, verify=False)[0] if cap_ok else []
+        return {"_thumbs": th, "rec": dict(pd, reused=True)}
     if over:                                                # past the per-job budget: thumbnails only now, the idle worker decodes the rest
         th = thumbs_mod.check(*args, save=cap_ok, verify=False)[0] if cap_ok else []
         rep = {"v": thumbs_mod.DECODE_V, "state": "pending", "why": "queued: the decode check continues when the Mac is idle", "family": None, "first": None, "last": None, "at": db.now()}

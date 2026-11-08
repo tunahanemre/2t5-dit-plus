@@ -479,6 +479,40 @@ def legacy_sentences(job_id):
     return out
 
 
+def raise_alerts():
+    """Housekeeping (every 20 s): an unexplained gap that has stayed open for `gap_alert_after_min` minutes after the card that made it finished raises ONE info alert (no Telegram).
+    The alert resolves by itself when the clips arrive or the gap is explained. An out-of-order offload is normal, hence the wait. Cheap while the cached report is warm."""
+    import time as _t
+    from . import notify
+    after = float(db.get_setting("gap_alert_after_min", 20)) * 60
+    now = _t.time()
+    for p in db.q("SELECT DISTINCT project_id FROM job WHERE state IN ('done','one_copy','attention') AND finished IS NOT NULL AND finished > ?", (_t.strftime("%Y-%m-%dT%H:%M:%S", _t.localtime(now - 3 * 86400)),)):
+        pid = p["project_id"]
+        res = compute(pid)
+        live = set()
+        for c in res["cameras"]:
+            for g in c["clip_gaps"] + c["reel_gaps"]:
+                if not g["open_keys"]:
+                    continue
+                fin = []
+                for ck in g.get("touches_keys", ()):
+                    r = db.one("SELECT MAX(finished) f FROM job WHERE project_id=? AND (source_uuid=? OR card_label=?)", (pid, ck, ck))
+                    if r and r["f"]:
+                        fin.append(r["f"])
+                try:
+                    t_fin = _t.mktime(_t.strptime(max(fin)[:19], "%Y-%m-%dT%H:%M:%S")) if fin else now
+                except ValueError:
+                    t_fin = now
+                if now - t_fin < after:
+                    continue
+                dd = "gaps:%s:%s" % (pid, g["id"])
+                live.add(dd)
+                notify.alert("gaps_open", g["text"], card_key=c["label"], level="info", dedupe=dd, project_id=pid, telegram=False)
+        for a in db.q("SELECT dedupe FROM alert WHERE kind='gaps_open' AND active=1 AND dedupe LIKE ?", ("gaps:%s:%%" % pid,)):
+            if a["dedupe"] not in live:
+                notify.resolve(a["dedupe"])
+
+
 def _gap_keys(project_id, label_norm):
     """Every key currently reported (or already explained) for this camera unit: the only keys an explanation may name."""
     res = compute(project_id)
