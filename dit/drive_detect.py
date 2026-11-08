@@ -38,13 +38,18 @@ SYSTEM_VOLUME_NAMES = {
     'Update', 'com.apple',
 }
 
-# Optional non-/Volumes folders the owner decided are scannable. The GDrive
-# ModelLibrary folder is read-only, metadata-only (see indexer.py).
-DEFAULT_EXTRA_PATHS = [
-    ('ModelLibrary (GDrive)',
-     os.path.expanduser('~/Library/CloudStorage/'
-                        'user@example.com/My Drive/ModelLibrary')),
-]
+# Optional non-/Volumes folders the owner decided are scannable (read-only, metadata-only). None unless DIT_EXTRA_PATHS names them.
+def _extra_paths_from_env():
+    """DIT_EXTRA_PATHS = "Label|/path;Label2|~/path": folders outside /Volumes the owner chose to list. Empty on any install that does not set it."""
+    out = []
+    for part in os.environ.get('DIT_EXTRA_PATHS', '').split(';'):
+        label, sep, path = part.partition('|')
+        if sep and label.strip() and path.strip():
+            out.append((label.strip(), os.path.expanduser(path.strip())))
+    return out
+
+
+DEFAULT_EXTRA_PATHS = _extra_paths_from_env()
 
 _ZERO_UUID = re.compile(r'^[0\-]+$')
 _BYTES_RE = re.compile(r'\((\d+)\s+Bytes\)')
@@ -315,7 +320,7 @@ def detect_volumes(volumes_dir='/Volumes', extra_paths=None):
 
     * every directory under /Volumes that is not a system volume and does not
       resolve to '/' (the 'Macintosh HD' symlink to the boot volume)
-    * every existing extra path (e.g. the GDrive ModelLibrary folder) as a
+    * every existing extra path (e.g. a cloud folder named in DIT_EXTRA_PATHS) as a
       'folder' entry, identified by its path (no diskutil: a folder inside a
       cloud mount has no hardware of its own).
 

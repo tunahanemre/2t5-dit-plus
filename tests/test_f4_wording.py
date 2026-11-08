@@ -53,6 +53,7 @@ def test_gear_source_is_off_until_set(tmp_path):
 def test_existing_install_keeps_its_gear_source(tmp_path, monkeypatch):
     from dit import config, db
     monkeypatch.setenv("DIT_NO_GUI_OPEN", "1")
+    monkeypatch.setattr(config, "LEGACY_ASSETS_URL", "https://gear.example.test:8450")      # the Mac's launch file sets DIT_ASSETS_URL; the code names no host
     db.init(str(tmp_path / "a.db"))
     assert db.get_setting("assets_url") == ""                       # new install: no source
     db.run("INSERT INTO gear(uid,name,origin,sync_state,fetched) VALUES('u1','Cam','assets','synced','x')")

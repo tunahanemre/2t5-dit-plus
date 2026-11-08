@@ -43,7 +43,7 @@ SKIP_PREFIX = ("._",)
 CHUNK = 4 * 1024 * 1024
 # An install made before the gear source became opt-in keeps reading from where it already did (db.init saves this once, only when the gear
 # list was already filled from it). A new install gets nothing.
-LEGACY_ASSETS_URL = "https://mini.tailnet-example.ts.net:8450"
+LEGACY_ASSETS_URL = os.environ.get("DIT_ASSETS_URL", "").strip()      # the Mac's launch file names it (empty on any other install: nothing to keep)
 
 DEFAULTS = {
     "algo": "xxh64",                 # xxh64 | xxh128 | md5 | sha1
