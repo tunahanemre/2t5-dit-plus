@@ -63,7 +63,7 @@ def push_new():
     pushed = 0
     for g in db.q("SELECT * FROM gear WHERE sync_state='new'"):
         body = {"name": g["name"], "category": g["category"] or "Filming", "group": g["grp"] or "", "brand": g["brand"] or "", "model_name": g["model"] or "",
-                "note": "added on set by 2T5 DIT" + ((" · serial " + g["serial"]) if g["serial"] else "")}
+                "note": "added on set by 2T5 DIT+" + ((" · serial " + g["serial"]) if g["serial"] else "")}
         try:
             req = urllib.request.Request(assets_url() + "/api/assets", data=json.dumps(body).encode(), method="POST",
                                          headers={"Content-Type": "application/json", "Origin": assets_url()})

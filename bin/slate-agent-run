@@ -64,7 +64,7 @@ def call(method, path, body=None, token=None, raw=False, timeout=60):
         except ValueError:
             return e.code, {"error": "http %d" % e.code}
     except (urllib.error.URLError, OSError) as e:
-        return 0, {"error": "cannot reach the DIT server at %s: %s" % (URL, e)}
+        return 0, {"error": "cannot reach the 2T5 DIT+ server at %s: %s" % (URL, e)}
 
 
 def token():

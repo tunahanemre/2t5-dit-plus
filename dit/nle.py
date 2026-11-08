@@ -99,7 +99,7 @@ def _md(parent, key, value):
         ET.SubElement(parent, "md", key=key, value=str(value))
 
 
-def fcpxml(days, title="2T5 DIT"):
+def fcpxml(days, title="2T5 DIT+"):
     root = ET.Element("fcpxml", version="1.10")
     res = ET.SubElement(root, "resources")
     fmt_ids, assets, n = {}, {}, [0]
@@ -206,7 +206,7 @@ def _tcel(parent, fps, label, drop, frames):
     ET.SubElement(t, "displayformat").text = "DF" if drop else "NDF"
 
 
-def xmeml(days, title="2T5 DIT"):
+def xmeml(days, title="2T5 DIT+"):
     root = ET.Element("xmeml", version="5")
     prj = ET.SubElement(root, "project")
     ET.SubElement(prj, "name").text = title
@@ -350,7 +350,7 @@ def _leaf(tag, text):
 
 
 # ------------------------------------------------------------------------------------------------------------------------------ EDL
-def edl(days, title="2T5 DIT"):
+def edl(days, title="2T5 DIT+"):
     out = []
     for dl, items in days.items():
         fps = items[0]["fps"]

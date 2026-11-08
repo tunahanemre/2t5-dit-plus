@@ -63,7 +63,7 @@ ICON = {"info": "ℹ️", "ok": "✅", "warn": "⚠️", "bad": "🛑"}
 
 
 def _fmt(a):
-    head = "%s 2T5 DIT%s" % (ICON.get(a["level"], ""), (" · " + a["card_key"]) if a["card_key"] else "")
+    head = "%s 2T5 DIT+%s" % (ICON.get(a["level"], ""), (" · " + a["card_key"]) if a["card_key"] else "")
     return head + "\n" + a["text"]
 
 
@@ -84,7 +84,7 @@ def _flush():
     sent = 0
     try:
         if len(rows) > 5:
-            body = "📬 2T5 DIT: %d messages queued while offline\n" % len(rows) + "\n".join(
+            body = "📬 2T5 DIT+: %d messages queued while offline\n" % len(rows) + "\n".join(
                 "%s %s%s" % (r["created"][11:16], (r["card_key"] + ": ") if r["card_key"] else "", r["text"].split("\n")[0][:110]) for r in rows[:25])
             if _post(t, c, body):
                 for r in rows:

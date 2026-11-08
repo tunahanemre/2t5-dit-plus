@@ -22,7 +22,7 @@ def call(method, path, body=None):
     except urllib.error.HTTPError as e:
         return e.code, json.loads(e.read().decode() or "{}")
     except urllib.error.URLError as e:
-        return 0, {"error": "cannot reach the DIT server at %s: %s" % (URL, e.reason)}
+        return 0, {"error": "cannot reach the 2T5 DIT+ server at %s: %s" % (URL, e.reason)}
 
 
 def main(a):

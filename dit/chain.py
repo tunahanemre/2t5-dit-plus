@@ -788,7 +788,7 @@ class Hub:
         try:
             if not known:
                 raise RuntimeError("the hash list for this copy is empty: no verified file to put in an MHL")
-            mhl_path = mhl.write_generation(root, known, job["algo"], comment="2T5 DIT job %d card %s" % (job_id, job.get("card_label") or job["source_name"]))
+            mhl_path = mhl.write_generation(root, known, job["algo"], comment="2T5 DIT+ job %d card %s" % (job_id, job.get("card_label") or job["source_name"]))
             listed = mhl.entries(mhl_path) if mhl_path else set()
             lost = sorted(os.path.relpath(p, root) for p in known if os.path.relpath(p, root) not in listed)
             if not listed or lost:
