@@ -78,11 +78,12 @@
     paint();
   }
   function tick() {
-    if (!ok()) return;
+    if (!ok() || document.hidden) return;                  /* a hidden tab does not poll; visibilitychange below catches up at once */
     const n = S.st.drives_pending | 0;
     if (n !== lastCount || (n > 0 && Date.now() - lastFetch > 8000)) { lastCount = n; fetchPending(); }
   }
   setInterval(tick, 1200);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
 
   async function choose(role) {
     const d = list[0]; if (!d || busy || S.ro) return;

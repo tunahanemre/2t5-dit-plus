@@ -99,6 +99,9 @@ func (n *Shell) OpenURL(u string) map[string]any {
 	if !strings.HasPrefix(u, "https://") || len(u) < 12 {
 		return map[string]any{"ok": false, "error": "this address is not allowed"}
 	}
+	if os.Getenv("DIT_NO_GUI_OPEN") != "" { // tests/sandboxes: never open a browser on his screen (2026-11-08)
+		return map[string]any{"ok": true, "skipped": "DIT_NO_GUI_OPEN"}
+	}
 	_ = exec.Command("/usr/bin/open", u).Start()
 	return map[string]any{"ok": true, "action": "external"}
 }

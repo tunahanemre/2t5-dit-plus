@@ -22,7 +22,7 @@
   };
   const kindTitle = (k) => (KIND[k] && KIND[k][0]) || String(k || 'Alert').replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
   /* needs action = a failure, or something unplugged mid-copy; warnings = level warn; the rest is info */
-  const URGENT_KINDS = ['card_removed', 'drive_missing', 'no_drive'];
+  const URGENT_KINDS = ['card_removed', 'drive_missing', 'no_drive', 'card_waiting'];
   const urgent = (a) => a.level === 'bad' || URGENT_KINDS.includes(a.kind);
   const group = (a) => urgent(a) ? 'act' : a.level === 'warn' ? 'warn' : 'info';
   const GROUPS = [['act', 'Needs action'], ['warn', 'Warnings'], ['info', 'Info']];
@@ -236,7 +236,7 @@
     if (document.querySelector('.plyr, .dlg-bg, .drw.on')) return;                /* the player and other layers own the keyboard */
     e.preventDefault(); open(document.getElementById('alerts-btn'));
   });
-  setInterval(() => { if (drawer) refresh(); }, 30000);          /* "5 min ago" moves on while the drawer stays open */
+  setInterval(() => { if (drawer && !document.hidden) refresh(); }, 30000);          /* "5 min ago" moves on while the drawer stays open */
   /* poll(): every state refresh feeds the drawer. banner(): the old inline banners are gone; this removes the host element the Offload page still creates. */
   if (typeof poll === 'function') { const p0 = window.poll; window.poll = async function () { const r = await p0.apply(this, arguments); try { onState(); } catch (e) { console.error(e); } return r; }; }
   window.banner = function () { const b = document.getElementById('banner'); if (b) b.remove(); };

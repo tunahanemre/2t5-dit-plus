@@ -600,7 +600,7 @@ class Hub:
             self.vols[v["mount"]] = v
             audit.log("card_waiting", name=v["name"], mount=v["mount"], note="remembered card, card_start is ask: nothing copied until 'Copy this card'")
             notify.alert("card_waiting", "%s is a remembered card. Nothing is copied until you press Copy this card (Setup lets you switch to starting by itself)." % v["name"],
-                         card_key=v["name"], level="info", dedupe="cardwait:%s" % v.get("drive_key"), telegram=False)
+                         card_key=v["name"], level="warn", dedupe="cardwait:%s" % v.get("drive_key"), telegram=False)      # a full card sitting uncopied is a warning, not routine info
             return
         if booted_done and not self.find_job_for(v):
             v["awaiting_copy"] = True                              # already offloaded before the restart and still plugged in: no new job by itself, only an explicit 'Copy this card'

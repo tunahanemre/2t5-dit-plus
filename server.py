@@ -1074,7 +1074,17 @@ def _set(q, body, h):
     return {"ok": True}
 
 @route("POST", "/api/alert/(\\d+)/dismiss")
-def _ad(aid, q, body, h): db.run("UPDATE alert SET active=0 WHERE id=?", (int(aid),)); return {"ok": True}
+def _ad(aid, q, body, h):
+    a = db.one("SELECT active FROM alert WHERE id=?", (int(aid),))
+    db.run("UPDATE alert SET active=0 WHERE id=?", (int(aid),))
+    if a and a["active"]:                                                    # only a person's Dismiss can be undone: remember it (no schema change, the table is replicated)
+        now = time.monotonic()
+        for k in [k for k, t in _DISMISSED.items() if now - t > _UNDO_SECS]: _DISMISSED.pop(k, None)
+        _DISMISSED[int(aid)] = now
+    return {"ok": True}
+
+_DISMISSED = {}                                                             # alert id -> time of the Dismiss
+_UNDO_SECS = 600
 
 @route("POST", "/api/alert/(\\d+)/restore")
 def _alr(aid, q, body, h):
@@ -1082,6 +1092,9 @@ def _alr(aid, q, body, h):
     a = db.one("SELECT id,dedupe,active FROM alert WHERE id=?", (int(aid),))
     if not a: raise ValueError("no such alert")
     if a["active"]: return {"ok": True, "restored": False, "reason": "already active"}
+    t = _DISMISSED.get(int(aid))
+    if t is None or time.monotonic() - t > _UNDO_SECS:                       # resolved by itself (the condition cleared) or dismissed long ago: not brought back
+        return {"ok": True, "restored": False, "reason": "this alert ended by itself or was dismissed a while ago"}
     if a["dedupe"] and db.one("SELECT id FROM alert WHERE dedupe=? AND active=1", (a["dedupe"],)): return {"ok": True, "restored": False, "reason": "the same alert is active again"}
     db.run("UPDATE alert SET active=1 WHERE id=?", (int(aid),)); return {"ok": True, "restored": True}
 
