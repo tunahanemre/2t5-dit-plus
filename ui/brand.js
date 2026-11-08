@@ -6,7 +6,7 @@
   const LINKS = [['2t5.co', 'https://2t5.co', 'Website'], ['Instagram', 'https://instagram.com/tunahanemre', 'Instagram'], ['Sponsor', 'https://github.com/sponsors/tunahanemre', 'Sponsor']];
   const mark = () => '<span class="mk" role="img" aria-label="2T5 Film logo"></span>';
   function links() {
-    return `<nav class="a-links" aria-label="2T5 Film links">${LINKS.map(([t, u, k]) => `<a href="${u}" target="_blank" rel="noopener noreferrer"${k === 'Sponsor' ? ' class="sp"' : ''} data-brand-link>${t}</a>`).join('')}</nav>`;
+    return `<nav class="a-links" aria-label="2T5 Film links">${LINKS.map(([t, u, k]) => `<a href="${u}" target="_blank" rel="noopener noreferrer"${k === 'Sponsor' ? ' class="spons"' : ''} data-brand-link>${t}</a>`).join('')}</nav>`;
   }
   function card(mode) {
     const ready = mode === 'ready';

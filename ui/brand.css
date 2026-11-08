@@ -37,8 +37,8 @@
 .about .a-links{display:flex;flex-wrap:wrap;gap:var(--s2);justify-content:center}
 .about .a-links a{flex:none;display:inline-flex;align-items:center;justify-content:center;min-height:var(--tap);padding:0 var(--s4);border:1px solid var(--line2);background:var(--surface);color:var(--ink);font:700 12px var(--mono);letter-spacing:.06em;text-transform:uppercase;text-decoration:none}
 .about .a-links a:hover{border-color:var(--accent);color:var(--accent)}
-.about .a-links a.sp{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
-.about .a-links a.sp:hover{color:var(--accent-ink);filter:brightness(1.08)}
+.about .a-links a.spons{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.about .a-links a.spons:hover{color:var(--accent-ink);filter:brightness(1.08)}
 .about .a-ver{margin:0;text-align:center;font:600 11px var(--mono);color:var(--faint);letter-spacing:.06em}
 @media (pointer:coarse){.about .a-links a{min-height:44px}}
 /* the same card, compact, on top of "Get this Mac ready" */
