@@ -1,0 +1,45 @@
+/* "Every drive asks once" prompt and Setup -> Drives. Look A: radius 0, no one-sided stripe (the suggested choice is a full accent outline + tint + a "Suggested" square tag). */
+.dv-scrim{position:fixed;inset:0;z-index:110;display:flex;align-items:center;justify-content:center;padding:var(--s4);background:var(--scrim)}
+.dv{width:min(760px,100%);max-height:calc(100dvh - 32px);overflow:auto;background:var(--surface);border:1px solid var(--accent);box-shadow:var(--shadow);padding:var(--s5);display:flex;flex-direction:column;gap:var(--s3)}
+.dv-top{display:flex;align-items:center;gap:var(--s3)}
+.dv-count{flex:1;font:700 12px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--accent)}
+.dv-later{border:0;background:none;color:var(--muted);font-weight:600;min-height:36px;padding:0 var(--s2);text-decoration:underline}
+.dv-later:hover{color:var(--ink)}
+.dv-name{margin:0;font-size:var(--t5);line-height:1.15;overflow-wrap:anywhere}
+.dv-facts{font:600 var(--t2) var(--mono);color:var(--muted);overflow-wrap:anywhere}
+.dv-why{margin:0;font-size:var(--t3);line-height:1.45}
+.dv-block{margin:0;padding:var(--s2) var(--s3);border:1px solid color-mix(in srgb,var(--warn) 55%,var(--line));background:color-mix(in srgb,var(--warn) 11%,var(--surface));font-size:var(--t2)}
+.dv-btns{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:var(--s3);margin-top:var(--s2)}
+.dv-b{display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:6px;min-height:104px;padding:var(--s3) var(--s4);text-align:left;border:1px solid var(--line2);background:var(--surface2);color:var(--ink)}
+.dv-b b{font-size:var(--t3)}
+.dv-b span{font-size:var(--t1);line-height:1.4;color:var(--muted);font-weight:500}
+.dv-b:hover{border-color:var(--faint);background:var(--surface)}
+.dv-b.dv-def{border:2px solid var(--accent);background:var(--accent-soft);padding:calc(var(--s3) - 1px) calc(var(--s4) - 1px)}
+.dv-b.dv-def b{color:var(--accent)}
+.dv-b[disabled]{opacity:.55;cursor:not-allowed}
+.dv-sug{display:inline-block;font:700 10px var(--mono);letter-spacing:.1em;text-transform:uppercase;font-style:normal;background:var(--accent);color:var(--accent-ink);padding:2px 6px}
+.dv-b:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+.dv-next{border-top:1px solid var(--line);padding-top:var(--s3);font-size:var(--t2)}
+.dv-next ul{list-style:none;margin:var(--s2) 0 0;padding:0;display:flex;flex-direction:column;gap:4px}
+.dv-next li{display:flex;justify-content:space-between;gap:var(--s3);padding:6px var(--s3);border:1px solid var(--line);background:var(--surface2)}
+.dv-next li span{color:var(--muted);font-family:var(--mono);font-size:var(--t1)}
+.dv-hint{font-size:var(--t1);color:var(--muted)}
+body.dv-open{overflow:hidden}
+.dvbar .btn{flex:none}
+/* Setup -> Drives */
+.dv-fs{border:1px solid var(--line);padding:var(--s3) var(--s4);margin:0 0 var(--s3);display:flex;flex-direction:column;gap:var(--s2)}
+.dv-fs legend{padding:0 var(--s2);font-weight:700;font-size:var(--t2)}
+.dv-h3{margin:var(--s3) 0 var(--s2);font-size:var(--t3)}
+.dv-list{display:flex;flex-direction:column;gap:var(--s2)}
+.dv-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:var(--s3);align-items:center;padding:var(--s3);border:1px solid var(--line);background:var(--surface2)}
+.dv-rn{display:flex;flex-direction:column;min-width:0}.dv-rn b{overflow-wrap:anywhere}
+.dv-role{display:flex;gap:var(--s1);flex-wrap:wrap}
+@media (max-width:760px){
+  .dv-scrim{align-items:flex-end;padding:0}
+  .dv{width:100%;max-height:100dvh;padding:var(--s4);border-width:1px 0 0}
+  .dv-name{font-size:var(--t4)}
+  .dv-btns{grid-template-columns:1fr}
+  .dv-b{min-height:72px}
+  .dv-row{grid-template-columns:1fr}
+  .dv-role .btn{flex:1 1 30%;padding:0 var(--s2);white-space:normal}
+}
