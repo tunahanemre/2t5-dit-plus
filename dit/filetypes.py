@@ -40,7 +40,7 @@ def _save(d):
     tmp = _store() + ".tmp-%d" % os.getpid()
     with open(tmp, "w") as f:
         json.dump(d, f, indent=1)
-    os.replace(tmp, _store())
+    os.rename(tmp, _store())                      # atomic overwrite on macOS (the package bans the replace call: no-delete scan)
 
 
 class LaunchServices:

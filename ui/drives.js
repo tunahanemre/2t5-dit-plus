@@ -63,7 +63,7 @@
 
   async function fetchPending() {
     lastFetch = Date.now();
-    try { const r = await fetch('/api/drives/pending'); if (!r.ok) throw 0; const j = await r.json(); list = (Array.isArray(j) ? j : j.drives || []).slice().sort((a, b) => (a.seen_at || '').localeCompare(b.seen_at || '')); }
+    try { const r = await fetch('/api/drives/pending'); if (!r.ok) throw 0; const j = await r.json(); list = (Array.isArray(j) ? j : j.drives || j.pending || []).slice().sort((a, b) => (a.seen_at || '').localeCompare(b.seen_at || '')); }
     catch (e) { return; }
     paint();
   }
@@ -122,7 +122,7 @@
   }
   async function refreshKnown() {
     const p = $('#dv-panel'); if (!p) return;
-    try { const r = await fetch('/api/drives/known'); if (!r.ok) throw new Error(r.statusText); const j = await r.json(); known = Array.isArray(j) ? j : j.drives || []; }
+    try { const r = await fetch('/api/drives/known'); if (!r.ok) throw new Error(r.statusText); const j = await r.json(); known = Array.isArray(j) ? j : j.drives || j.pending || []; }
     catch (e) { p.innerHTML = `<div class="note bad">The remembered list did not load. <span class="muted">${esc(e.message)}</span></div>`; return; }
     p.innerHTML = knownHtml();
   }

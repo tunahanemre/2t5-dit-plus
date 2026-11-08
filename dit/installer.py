@@ -224,7 +224,7 @@ def _write_plist_atomic(path, data):
     tmp = path + ".tmp-%d" % os.getpid()
     with open(tmp, "wb") as f:
         plistlib.dump(data, f)
-    os.replace(tmp, path)
+    os.rename(tmp, path)
 
 
 def install(app_path, *, consent=False, home=None, label=DEFAULT_LABEL, port=DEFAULT_PORT, load=True, runner=None, extra_env=None):

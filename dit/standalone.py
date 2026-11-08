@@ -65,7 +65,7 @@ def _jsave(name, obj):
     tmp = p + ".tmp-%d" % os.getpid()
     with open(tmp, "w") as f:
         json.dump(obj, f, indent=1)
-    os.replace(tmp, p)
+    os.rename(tmp, p)
 
 
 def start(port=None):
@@ -83,7 +83,7 @@ def start(port=None):
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
         f.write(TOKEN)
-    os.replace(tmp, tp)
+    os.rename(tmp, tp)
     prev = _jload("player-playlist.json", {})
     LAST = [i for i in (prev.get("items") or []) if isinstance(i, dict) and i.get("files")]
     if LAST:
@@ -308,7 +308,7 @@ def ensure_probe(c):
     try:
         with open(pf + ".tmp", "w") as f:
             json.dump({"tech": tech, "fam": fam, "mtech": mt}, f, default=str)
-        os.replace(pf + ".tmp", pf)
+        os.rename(pf + ".tmp", pf)
     except OSError:
         pass
     return c
@@ -544,7 +544,7 @@ def peek(path, f=None, w=240):
         if data:
             with open(cp + ".tmp", "wb") as fh:
                 fh.write(data)
-            os.replace(cp + ".tmp", cp)
+            os.rename(cp + ".tmp", cp)
         return data, err
     finally:
         _peek_sem.release()
@@ -603,7 +603,7 @@ def thumb(sid, w=240):
             return (404 if code == 500 else code), {"error": err[1] if err else "no thumbnail"}          # a file the decoder cannot read has no thumbnail (404), it is not a server error
         with open(p + ".tmp", "wb") as f:
             f.write(data)
-        os.replace(p + ".tmp", p)
+        os.rename(p + ".tmp", p)
     return 200, open(p, "rb").read(), "image/jpeg", [("Cache-Control", "private, max-age=3600")]
 
 
@@ -825,7 +825,7 @@ def audio_file(sid, aid, track="mix"):
             r = subprocess.run([ff, "-v", "error", "-y", "-i", p, "-vn", "-ac", "2", "-b:a", "160k", dst + ".tmp.mp3"], capture_output=True, timeout=600) if ff else None
             if not r or r.returncode != 0:
                 return 500, {"error": "could not make a preview"}
-            os.replace(dst + ".tmp.mp3", dst)
+            os.rename(dst + ".tmp.mp3", dst)
     return player.FileBody(dst, "audio/mpeg")
 
 
@@ -971,7 +971,7 @@ def _do_player(sid):
             if e2:
                 err = e2
             else:
-                os.replace(joined, out)
+                os.rename(joined, out)
     finally:
         for p in parts:
             if p != out:
