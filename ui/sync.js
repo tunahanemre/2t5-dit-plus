@@ -110,7 +110,7 @@
   /* ---- the clip drawer: poster, slate frame, linked sound with the nudge control, checks, details ---- */
   function drawerBody(c) {
     const s = state(c), sl = c.slate || null, cams = [c.camera, c.operator, c.roll && 'roll ' + c.roll].filter(Boolean).join(' · ');
-    const slate = sl && sl.thumb ? `<section class="drw-sec"><h3>Slate</h3><div class="drw-slate"><img alt="Slate frame" loading="lazy" src="/api/thumb/${c.job_id}/${encodeURIComponent(c.rel)}?kind=slate"><div><div class="sv2">${esc(['scene', 'shot', 'take'].map((f) => { const e = (c.user || {})[f]; return e && e.v ? f[0].toUpperCase() + f.slice(1) + ' ' + e.v : ''; }).filter(Boolean).join(' · ') || 'Read from the clapperboard')}</div><span class="chip val fs">from slate${sl.conf != null ? ' · ' + Math.round(sl.conf * 100) + '% sure' : ''}</span>
+    const slate = sl && sl.thumb ? `<section class="drw-sec"><h3>Slate</h3><div class="drw-slate"><img alt="Slate frame" loading="lazy" src="/api/thumb/${c.job_id}/${encodeURIComponent(c.rel)}?kind=slate"><div><div class="sv2">${esc(['scene', 'shot', 'take'].map((f) => { const e = (c.user || {})[f]; return e && e.v ? f[0].toUpperCase() + f.slice(1) + ' ' + e.v : ''; }).filter(Boolean).join(' · ') || (sl.unread ? "Slate found, couldn't read" : 'Read from the clapperboard'))}</div>${window.DITSlate && DITSlate.provChip ? DITSlate.provChip(c) : `<span class="chip val fs">from slate${sl.conf != null ? ' · ' + Math.round(sl.conf * 100) + '% sure' : ''}</span>`}
         <div class="small muted" style="margin-top:6px">${sl.t == null ? '' : 'Read at ' + clock(sl.t) + (sl.region === 'tail' ? ' (end of clip' + (sl.upside_down ? ', upside down' : '') + ')' : ' (start of clip)') + '.'}</div></div></div></section>` : '';
     const checks = [];
     Object.entries(c.copies || {}).forEach(([r, st]) => checks.push(`<span class="chip ${st === 'verified' ? 'ok' : 'warn'}">${esc(r)} ${esc(st)}</span>`));
@@ -119,7 +119,7 @@
     const kv = [['Card', c.card], ['Camera', cams], ['Codec', c.codec], ['Resolution', c.res], ['Frame rate', c.fps && c.fps + ' fps'], ['Timecode', c.tc], ['Duration', c.duration && clock(c.duration)], ['Size', c.size && fb(c.size)], ['Checksum', c.checksum], ['Files', c.parts > 1 ? c.parts + ' in this take' : '']].filter((r) => r[1]);
     return `${c.kind === 'sound' ? `<div class="drw-wavebox">${wave(c)}</div>` : c.thumb ? `<img class="drw-hero" alt="" src="/api/thumb/${c.job_id}/${encodeURIComponent(c.rel)}">` : ''}
       <div class="row"><b class="mono">${esc(c.name || base(c.rel))}</b>${s ? pill(c) : ''}${c.parts > 1 ? `<span class="chip">${c.parts} ${c.take === 'chapters' ? 'chapters' : 'parts'}</span>` : ''}</div>
-      <div class="cl-play"></div>${slate}
+      <div class="cl-play"></div>${slate}${c.kind !== 'sound' && window.DITSlate && DITSlate.agentBlock ? DITSlate.agentBlock(c) : ''}
       ${c.kind === 'video' || c.kind === 'sound' ? `<section class="drw-sec"><h3>${c.kind === 'sound' ? 'Linked video' : 'Linked sound'}</h3>${linkDetail(c).replace(/<h4>.*?<\/h4>/, '')}${coverage(c)}</section>` : ''}
       ${c.kind === 'sound' ? `<section class="drw-sec">${soundDetail(c).replace(/<div class="cl-play"><\/div>/, '')}</section>` : ''}
       ${chapters(c) ? `<section class="drw-sec"><h3>Chapters</h3>${chapters(c)}</section>` : ''}
