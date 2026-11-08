@@ -19,6 +19,8 @@
 #                        shipping them needs a licence decision first (see packaging/WIRING.md).
 #   DIT_ALLOW_DIRTY=1    build although tracked files have uncommitted changes (the build still uses HEAD, not your edits)
 #   DIT_SKIP_GO_TEST=1   skip the Go unit tests of the shell
+#   DIT_ALLOW_LEAKS=1    package although the leak scan found names of the build machine (private test builds only; never publish the result)
+# Go modules come from the module cache or the Go proxy (needs the network on a clean machine; go.sum pins every module by hash).
 set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VERSION="${DIT_VERSION:-0.1.0-dev}"
@@ -123,10 +125,10 @@ say "precompile"
 # ---- 7. Wails shell ---------------------------------------------------------------------------------------------------------------
 say "shell (Go + Wails)"
 if [ "${DIT_SKIP_GO_TEST:-0}" != "1" ]; then
-  ( cd "$REPO/app" && DIT_APP_NO_LAUNCHD=1 CGO_LDFLAGS="-framework UniformTypeIdentifiers" GOFLAGS=-mod=mod GOPROXY=off go test ./... )
+  ( cd "$REPO/app" && DIT_APP_NO_LAUNCHD=1 CGO_LDFLAGS="-framework UniformTypeIdentifiers" GOFLAGS=-mod=readonly go test ./... )
 fi
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-( cd "$REPO/app" && CGO_LDFLAGS="-framework UniformTypeIdentifiers -mmacosx-version-min=11.0" GOFLAGS=-mod=mod GOPROXY=off \
+( cd "$REPO/app" && CGO_LDFLAGS="-framework UniformTypeIdentifiers -mmacosx-version-min=11.0" GOFLAGS=-mod=readonly \
   go build -tags production -trimpath -ldflags "-X main.buildStamp=$BUILD_ID" -o "$APP/Contents/MacOS/2T5DIT" . )
 git -C "$REPO" show "HEAD:launcher/2T5 DIT.app/Contents/Resources/AppIcon.icns" > "$APP/Contents/Resources/AppIcon.icns"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
@@ -143,13 +145,21 @@ sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD_ID/" -e "s/__FLOOR__/$FL
 # ---- 9. leak scan: nothing of the build machine inside the app ---------------------------------------------------------------------
 say "leak scan"
 PATFILE="$REPO/packaging/leak-patterns.txt"      # maintainer-only file (not in the public tree): his strings that must not appear in a build
+PATS=()
 if [ -f "$PATFILE" ]; then
-  PATS=(); while IFS= read -r l; do [ -n "$l" ] && PATS+=("$l"); done < "$PATFILE"
-  if ! "$RT/python/bin/python3.12" -I "$TOOLS" leakscan "$APP" "${PATS[@]}"; then
-    echo "(see the LEAK lines above; they go into BUILD-REPORT.txt)"; LEAKS=1
-  fi
+  while IFS= read -r l; do [ -n "$l" ] && PATS+=("$l"); done < "$PATFILE"
 else
-  echo "no packaging/leak-patterns.txt: leak scan skipped"
+  # the public tree has no maintainer file: a neutral built-in set still runs, so a CI build can never skip the check
+  PATS=('/Volumes/STUDIO' 'GoogleDriveACCOUNT]+@' '\.ts\.net' 'private-config' 'system-mount-sentinel' 'system-vault-id')
+  echo "no packaging/leak-patterns.txt: using the built-in neutral patterns"
+fi
+# A hit STOPS the build: no dmg, zip or checksums are made from a bundle that carries the build machine's names.
+# DIT_ALLOW_LEAKS=1 builds anyway for a private test (the report then says LEAKS FOUND and the release must not be published).
+LEAKS=0
+if ! "$RT/python/bin/python3.12" -I "$TOOLS" leakscan "$APP" "${PATS[@]}"; then
+  LEAKS=1
+  if [ "${DIT_ALLOW_LEAKS:-0}" != "1" ]; then die "the leak scan found the build machine's names inside the app (LEAK lines above). Nothing was packaged. Finish the config strip, or set DIT_ALLOW_LEAKS=1 for a private test build"; fi
+  echo "DIT_ALLOW_LEAKS=1: building anyway. DO NOT PUBLISH THIS BUILD."
 fi
 
 # ---- 10. sign every Mach-O ad hoc, then the app -------------------------------------------------------------------------------------

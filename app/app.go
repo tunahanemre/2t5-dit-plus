@@ -18,18 +18,21 @@ import (
 // App is the native window around the DIT server. The server is a launchd job (com.2t5.dit-server) and stays the server: offloads keep running with
 // the window closed. This app only attaches to it (or asks launchd to start it) and shows its page; it never copies anything itself.
 type App struct {
-	port    string
-	label   string
-	noLaunc bool // sandbox / tests: never touch launchd
-	client  *http.Client
-	mu      sync.Mutex
-	lastErr string
-	probe   *Prober    // tests only: a fake Mac
-	opened  [][]string // tests only: what would have been opened
+	port      string
+	label     string
+	noLaunc   bool // sandbox / tests: never touch launchd
+	client    *http.Client
+	mu        sync.Mutex
+	lastErr   string
+	probe     *Prober                // tests only: a fake Mac
+	bundle    string                 // the .app this program runs from, when it holds the runtime (an installed or downloaded build); "" when run from a source checkout
+	home      string                 // tests only: a fake home for the service entry
+	installFn func() ([]byte, error) // tests only: replaces the bundled installer
+	opened    [][]string             // tests only: what would have been opened
 }
 
 func NewApp(port, label string, noLaunchd bool) *App {
-	return &App{port: port, label: label, noLaunc: noLaunchd, client: &http.Client{Timeout: 2 * time.Second}}
+	return &App{port: port, label: label, noLaunc: noLaunchd, bundle: detectBundle(), client: &http.Client{Timeout: 2 * time.Second}}
 }
 
 func (a *App) base() string { return "http://127.0.0.1:" + a.port }
@@ -78,7 +81,10 @@ func (a *App) EnsureServer(wait time.Duration) error {
 	uid := strconv.Itoa(os.Getuid())
 	dom := "gui/" + uid
 	if _, err := a.launchctl("print", dom+"/"+a.label); err != nil {
-		plist := os.Getenv("HOME") + "/Library/LaunchAgents/" + a.label + ".plist"
+		plist := a.plistPath()
+		if _, serr := os.Stat(plist); serr != nil && a.bundle != "" {
+			return fmt.Errorf("2T5 DIT+ has not been set up on this Mac yet (there is no start-up entry %s). The window asks before it sets up", a.label)
+		}
 		if out, err := a.launchctl("bootstrap", dom, plist); err != nil {
 			return fmt.Errorf("the 2T5 DIT+ server does not answer and launchd would not load %s: %s %s", a.label, err, out)
 		}
@@ -99,6 +105,9 @@ func (a *App) EnsureServer(wait time.Duration) error {
 
 func (a *App) startup() {
 	go func() {
+		if need, _ := a.SetupNeeded(); need {
+			return // the window shows the set-up screen; nothing is started before the person agrees
+		}
 		if err := a.EnsureServer(20 * time.Second); err != nil {
 			a.setErr(err.Error())
 		} else {
@@ -109,8 +118,8 @@ func (a *App) startup() {
 
 const errPage = `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>2T5 DIT+</title>
 <style>:root{color-scheme:light dark}body{font:15px/1.5 system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:100vh}
-main{max-width:640px;padding:24px}h1{font-size:20px}pre{white-space:pre-wrap;background:rgba(127,127,127,.15);padding:12px;border-radius:8px}
-button{font:inherit;padding:8px 14px;border-radius:8px;border:1px solid rgba(127,127,127,.5);background:transparent;color:inherit}</style>
+main{max-width:640px;padding:24px}h1{font-size:20px}pre{white-space:pre-wrap;background:rgba(127,127,127,.15);padding:12px;border-radius:0}
+button{font:inherit;padding:8px 14px;border-radius:0;border:1px solid rgba(127,127,127,.5);background:transparent;color:inherit}</style>
 <main><h1>The 2T5 DIT+ server does not answer</h1><p>Offloads run in the server, not in this window. The real reason:</p><pre>%s</pre>
 <p><button onclick="location.reload()">Try again</button></p></main>`
 
@@ -125,7 +134,12 @@ func (a *App) Handler() http.Handler {
 			msg = e + "\n\n" + msg
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		if ms := Prereqs(a.prober()); len(ms) > 0 { // something this Mac lacks: say what and how to get it, not only "the server does not answer"
+		if need, repair := a.SetupNeeded(); need { // a built app has everything inside: the only thing missing is the service entry, which it offers to set up
+			w.WriteHeader(http.StatusServiceUnavailable)
+			fmt.Fprint(w, FirstRunPage(repair))
+			return
+		}
+		if ms := a.prereqs(); len(ms) > 0 { // something this Mac lacks: say what and how to get it, not only "the server does not answer"
 			w.WriteHeader(http.StatusServiceUnavailable)
 			fmt.Fprint(w, PrereqPage(ms, msg))
 			return
@@ -135,6 +149,7 @@ func (a *App) Handler() http.Handler {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/_native/open", a.openHandler)
+	mux.HandleFunc("/_native/install", a.installHandler)
 	mux.Handle("/", p)
 	return mux
 }
@@ -152,7 +167,7 @@ func (a *App) openHandler(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case q.Get("app") == "Terminal":
 		a.opener("-a", "Terminal")
-	case allowedLinks(Prereqs(a.prober()))[q.Get("u")]:
+	case allowedLinks(a.prereqs())[q.Get("u")]:
 		a.opener(q.Get("u"))
 	default:
 		http.Error(w, "not allowed", http.StatusForbidden)

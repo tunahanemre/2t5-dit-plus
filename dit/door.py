@@ -17,7 +17,7 @@ READ_VERBS = {"whoami", "projects", "project", "days", "cameras", "drives", "job
 WRITE_VERBS = {
     "project.create": 0, "project.rename": 0, "day.create": 0, "day.rename": 0, "camera.expect": 0, "expect.set": 0, "drive.assign": 0, "report.build": 0,
     "job.second_copy": 0, "job.reverify": 0, "clip.poster": 0,
-    "report.delete": 1, "report.restore": 1, "project.delete": 1, "project.restore": 1, "drive.eject": 1, "studio_sys_02.unlock": 1, "studio_sys_02.lock": 1,
+    "report.delete": 1, "report.restore": 1, "project.delete": 1, "project.restore": 1, "drive.eject": 1, "drive_copy.unlock": 1, "drive_copy.lock": 1, "studio_sys_02.unlock": 1, "studio_sys_02.lock": 1,   # studio_sys_02.* = the old names of drive_copy.* (kept so existing agents keep working; the public docs list only drive_copy.*)
     "card.clearance": 1, "group.invite": 1, "group.revoke": 1, "group.rotate": 1,
     "slate.claim": 0, "slate.fill": 0, "slate.skip": 0,        # agents fill unreadable slates (dit/slateagent.py, docs/slate-agents.md); fill never overwrites a value, "unsure" only suggests
 }
@@ -209,9 +209,9 @@ def _do(hub, verb, a, agent=None):
         for who in a["signed_by"]:
             db.run("INSERT INTO format_clear(ts,job_id,card_label,who,note) VALUES(?,?,?,?,?)", (db.now(), j["id"], j.get("card_label"), str(who), a.get("note")))
         return {"summary": "recorded: card %s cleared to format by %s (a record only; nothing is formatted)" % (j.get("card_label"), ", ".join(a["signed_by"]))}, None
-    if verb in ("studio_sys_02.unlock", "studio_sys_02.lock"):
-        db.set_setting("drive_copy_enabled", verb == "studio_sys_02.unlock")
-        return {"summary": "Drive copy (STUDIO-SYS-02) %s" % ("unlocked" if verb == "studio_sys_02.unlock" else "locked")}, ("/api/settings" if verb == "studio_sys_02.unlock" else None)
+    if verb in ("drive_copy.unlock", "drive_copy.lock", "studio_sys_02.unlock", "studio_sys_02.lock"):
+        db.set_setting("drive_copy_enabled", verb.endswith(".unlock"))
+        return {"summary": "Drive copy %s" % ("unlocked" if verb.endswith(".unlock") else "locked")}, ("/api/settings" if verb.endswith(".unlock") else None)
     if verb.startswith("group."):
         from . import group
         return group.door_action(verb, a)

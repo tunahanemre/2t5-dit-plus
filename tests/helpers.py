@@ -6,6 +6,22 @@ SANDBOX = os.environ.get("DIT_TEST_ROOT", __import__("tempfile").gettempdir() + 
 FFMPEG = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
 
 
+_PORTS_GIVEN = set()
+_PORTS_LOCK = threading.Lock()
+
+
+def free_port():
+    """A port nothing listens on. One shared helper for every test file; a port handed out once is never handed out again in this run,
+    so two nodes started a moment apart cannot be given the same number (the 'Address already in use' flake)."""
+    import socket
+    while True:
+        s = socket.socket(); s.bind(("127.0.0.1", 0)); p = s.getsockname()[1]; s.close()
+        with _PORTS_LOCK:
+            if p not in _PORTS_GIVEN:
+                _PORTS_GIVEN.add(p)
+                return p
+
+
 def sh(*a, check=True):
     r = subprocess.run(a, capture_output=True, text=True)
     if check and r.returncode:

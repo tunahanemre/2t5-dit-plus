@@ -22,6 +22,35 @@ try:
 except ImportError:      # without it every job ends in `attention` (no MHL) and the whole suite fails in confusing ways
     pytest.exit("ascmhl is not installed in this Python (%s). Run the suite with the project venv: bin/test.sh" % sys.executable, returncode=2)
 
+import signal
+
+
+def pytest_collection_modifyitems(items):
+    """Every test that uses the `w` fixture attaches real disk images: mark it, so the fast suite is `-m "not needs_images"`."""
+    for it in items:
+        if "w" in getattr(it, "fixturenames", ()):
+            it.add_marker(pytest.mark.needs_images)
+
+
+@pytest.fixture(autouse=True)
+def _per_test_timeout(request):
+    """One hung test must not stall a 20-minute run: fail it after DIT_TEST_TIMEOUT seconds (default 900; 0 = off). Main thread only."""
+    limit = int(os.environ.get("DIT_TEST_TIMEOUT", "900"))
+    if limit <= 0 or threading.current_thread() is not threading.main_thread():
+        yield
+        return
+
+    def _boom(_sig, _frm):
+        pytest.fail("test timed out after %d s (DIT_TEST_TIMEOUT)" % limit, pytrace=False)
+    old = signal.signal(signal.SIGALRM, _boom)
+    signal.alarm(limit)
+    try:
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, old)
+
+
 import resource
 try:
     resource.setrlimit(resource.RLIMIT_NOFILE, (8192, resource.getrlimit(resource.RLIMIT_NOFILE)[1]))

@@ -13,7 +13,7 @@ Read this file fully before you touch anything.
 5. **Never touch the person's drives, the data folder or the launchd plist directly.** Go through the door, so the checks apply.
 6. **Never print or store your token.** Keep it in the environment (`DIT_DOOR_TOKEN`), never in a file you write.
 7. **Read before you write.** Look at the project, day and camera first, change the minimum, then read it back.
-8. **The slate reader is off by default.** If the person switches it on, video frames of clapperboards go to their own AI account. Do not switch it on for them.
+8. **Two different things are called slates.** The built-in slate reader is ON by default and runs on this Mac only (nothing leaves it). The slate reading AI is OFF by default: if the person switches it on in Setup, video frames of clapperboards go to their own AI account. Do not switch the AI on for them.
 
 ## Get access (the person does this)
 
@@ -27,7 +27,7 @@ The token is printed once and stored only as a hash. Give it to the agent as `DI
 
 `bin/dit-door read VERB [key=value ...]`, or `GET /api/door/read/<verb>`:
 
-`whoami projects project days cameras drives jobs job live verify reports checks running alerts audit group door_log`
+`whoami projects project days cameras drives drives_pending jobs job live verify reports checks running alerts audit group door_log`
 
 Exit code 0 is ok, 2 is refused or failed.
 
@@ -35,7 +35,9 @@ Exit code 0 is ok, 2 is refused or failed.
 
 `bin/dit-door act VERB '{"json":"args"}'`, or `POST /api/door/act`:
 
-`project.create project.rename day.create day.rename camera.expect expect.set drive.assign report.build job.second_copy job.reverify clip.poster`
+`project.create project.rename day.create day.rename camera.expect expect.set drive.assign report.build job.second_copy job.reverify clip.poster slate.claim slate.fill slate.skip`
+
+These are privileged. They need a token with `full` rights; use them only when the person asks: `report.delete report.restore project.delete project.restore drive.eject drive_copy.unlock drive_copy.lock card.clearance group.invite group.revoke group.rotate`. A deleted report or project is hidden and its files are kept in a `_deleted` folder, and the answer carries an undo; `drive.eject` is refused while a copy or check uses that drive.
 
 A token with `read` rights is refused on every write verb.
 

@@ -9,7 +9,7 @@ Made by 2T5 Film for working DoPs and DITs. MIT licence. English only.
 ## What it does
 
 - Copies a camera card to two drives at once and verifies every file by reading it back (xxHash), then writes ASC MHL.
-- Never deletes anything, and reads the card read-only.
+- Never deletes or changes your media, and reads the card read-only. A report or project you delete in the app is only hidden: its files are kept in a `_deleted` folder, with an Undo.
 - Writes only to drives you have prepared yourself with one click.
 - Makes offload reports (PDF, CSV, ALE), dailies and proxies with ffmpeg, and plays clips in the app.
 - Reads clapperboards (slates) and matches sound files to clips.
@@ -47,11 +47,11 @@ The wording of the macOS buttons can differ a little between versions.
 
 The app asks before it installs its background service (the part that watches for cards). macOS then says "2T5 DIT+ added items that can run in the background": leave it allowed (System Settings, General, Login Items & Extensions). Nothing is unmounted, remounted or copied until you confirm a drive.
 
-Everything the app stores (database, reports, thumbnails, logs) lives in `~/Library/Application Support/2T5 DIT+`. Uninstalling the service from the app's menu leaves that folder alone.
+Everything the app stores (database, reports, thumbnails, logs) lives in `~/Library/Application Support/2T5 DIT+`. To remove the background service, run `launchctl bootout gui/$(id -u)/com.2t5.dit-server` in Terminal, then move `~/Library/LaunchAgents/com.2t5.dit-server.plist` to the Bin. That folder is left alone.
 
 ## Safety in five lines
 
-1. Nothing is ever deleted by the app.
+1. Your media is never deleted or changed by the app. Reports and projects you delete are hidden and kept in a `_deleted` folder.
 2. The card is read, never written.
 3. Every file is verified by reading it back.
 4. Copies are written only to drives you prepared.
@@ -73,12 +73,16 @@ builds `2T5 DIT+.app` and the `.dmg` in `app/build/bundle`.
 
 ## Updates
 
-The app asks GitHub once a day whether a newer version exists. Nothing about you or your Mac is sent. Switch it off in Setup. It never downloads or installs anything by itself.
+The app does not look for updates by itself and sends nothing about you or your Mac. New versions are on the [Releases](../../releases) page: download the new disk image and drag it over the old app. Your data folder is kept.
+
+## Which cameras have been tested
+
+Card rules (folder layout, file names, sidecar files, serial numbers) are written from each maker's published documentation. They have **not** yet been checked against real cards from every camera, and the app marks each rule "unverified" in Setup until that is done. The RAW decoders were tried on one RED KOMODO clip and one ARRI ALEXA 35 clip. Split files from Sony and Canon cards, and long takes from GoPro and Insta360, are joined by the same documented rules and are also unverified. Your first offload copies and verifies every file byte for byte whatever the camera, but if the app groups or names a card wrongly, please [open an issue](../../issues) with the folder layout.
 
 ## Support
 
 - Problems and ideas: [Issues](../../issues)
 - Security: [SECURITY.md](SECURITY.md)
-- Like it? [Sponsor on GitHub](https://github.com/sponsors/tunahanemre) or follow [instagram.com/tunahanemre](https://instagram.com/tunahanemre)
+- Like it? Follow [instagram.com/tunahanemre](https://instagram.com/tunahanemre). A Donate link will appear here and in the app when GitHub Sponsors is open.
 
 MIT licence, Copyright (c) 2026 2T5 Film. The app includes ffmpeg (GPL v3), which it runs as a separate program.

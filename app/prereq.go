@@ -101,9 +101,9 @@ func allowedLinks(ms []Missing) map[string]bool {
 }
 
 const prereqCSS = `:root{color-scheme:light dark}body{font:15px/1.5 system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:100vh}
-main{max-width:680px;padding:24px}h1{font-size:20px;margin:0 0 4px}h2{font-size:16px;margin:0}section{border:1px solid rgba(127,127,127,.4);border-radius:10px;padding:12px 14px;margin:12px 0}
-code{display:block;white-space:pre-wrap;word-break:break-all;background:rgba(127,127,127,.15);padding:8px 10px;border-radius:8px;margin:8px 0}
-button,a.btn{font:inherit;padding:7px 12px;border-radius:8px;border:1px solid rgba(127,127,127,.5);background:transparent;color:inherit;text-decoration:none;cursor:pointer;display:inline-block}p{margin:6px 0}.muted{opacity:.7}`
+main{max-width:680px;padding:24px}h1{font-size:20px;margin:0 0 4px}h2{font-size:16px;margin:0}section{border:1px solid rgba(127,127,127,.4);border-radius:0;padding:12px 14px;margin:12px 0}
+code{display:block;white-space:pre-wrap;word-break:break-all;background:rgba(127,127,127,.15);padding:8px 10px;border-radius:0;margin:8px 0}
+button,a.btn{font:inherit;padding:7px 12px;border-radius:0;border:1px solid rgba(127,127,127,.5);background:transparent;color:inherit;text-decoration:none;cursor:pointer;display:inline-block}p{margin:6px 0}.muted{opacity:.7}`
 
 // PrereqPage is the plain page for a Mac that is missing something. detail is the real reason the server did not answer (shown small, at the bottom).
 func PrereqPage(ms []Missing, detail string) string {
@@ -135,4 +135,12 @@ func PrereqPage(ms []Missing, detail string) string {
 
 func urlQuery(u string) string {
 	return strings.NewReplacer("&", "%26", "#", "%23", "+", "%2B", " ", "%20").Replace(u)
+}
+
+// prereqs: a built app carries its own Python, ffmpeg and program parts, so there is nothing to install with brew or install.sh. Only a source checkout checks the Mac.
+func (a *App) prereqs() []Missing {
+	if a.bundle != "" {
+		return nil
+	}
+	return Prereqs(a.prober())
 }

@@ -46,6 +46,7 @@ DEFAULTS = {
     "source_verify": True,           # re-read the card at the end and compare with the copy hash
     "mhl_official_check": True,      # re-validate the ascmhl history through the official library/CLI when small enough
     "mhl_check_max_gb": 20,
+    "sponsors_live": False,          # the Donate link (About panel) shows only when this is true: set it once GitHub Sponsors is approved (the website has the same switch, SPONSORS_LIVE)
     "ro_remount": True,              # remount cards read-only on detection
     "drive_ask": os.environ.get("DIT_DRIVE_ASK", "1") != "0",              # every drive seen for the first time on this Mac asks once (dit/choice.py); False = the pre-2026-11-08 behaviour (tests only)
     "card_start": "ask",             # a remembered card: "auto" starts copying at insert, "ask" waits for "Copy this card". Per Mac; 'auto' is seeded on a Mac that already has history

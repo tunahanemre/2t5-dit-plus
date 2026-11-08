@@ -3,12 +3,15 @@
    DITBrand.card('about' | 'ready') returns the card markup, so any screen can show it; the first-run screen (feature/first-run-ui) gets it without an edit here or there:
    when a page whose title is "Get this Mac ready" appears, the compact card is put above it. Classic script: uses KIT (kit.js) when present. */
 (() => {
-  const LINKS = [['Instagram', 'https://instagram.com/tunahanemre', 'Instagram'], ['Donate', 'https://github.com/sponsors/tunahanemre', 'Donate']];   // the link stays GitHub Sponsors; the label is Donate
+  const LINKS = [['Instagram', 'https://instagram.com/tunahanemre', 'Instagram'], ['Donate', 'https://github.com/sponsors/tunahanemre', 'Donate']];   // the Donate link stays hidden until the setting sponsors_live is true (GitHub Sponsors approved); the label is Donate
+  let sponsorsLive = false;     // the setting sponsors_live (default false). Read from the server once; the Donate link is hidden until it is true
+  function showDonate(on) { sponsorsLive = !!on; document.querySelectorAll('.a-links a.spons').forEach((a) => { a.hidden = !sponsorsLive; }); }
+  fetch('/api/state', { cache: 'no-store' }).then((r) => r.json()).then((s) => showDonate(s && s.settings && s.settings.sponsors_live === true)).catch(() => {});
   const mark = () => '<span class="mk" role="img" aria-label="2T5 Film logo"></span>';
   /* the 2T5 lockup, the same as 2T5 DECK+: the mark, FILM as live text (wide tracking), a smaller muted 2t5.co that is the link to the website */
   const lockup = () => `<span class="lk">${mark()}<span class="lk-film">FILM</span><a class="lk-url" href="https://2t5.co" target="_blank" rel="noopener noreferrer" data-brand-link>2t5.co</a></span>`;
   function links() {
-    return `<nav class="a-links" aria-label="2T5 Film links">${LINKS.map(([t, u, k]) => `<a href="${u}" target="_blank" rel="noopener noreferrer"${k === 'Donate' ? ' class="spons" title="Donate to 2T5 DIT+" aria-label="Donate to 2T5 DIT+"' : ''} data-brand-link>${t}</a>`).join('')}</nav>`;
+    return `<nav class="a-links" aria-label="2T5 Film links">${LINKS.map(([t, u, k]) => `<a href="${u}" target="_blank" rel="noopener noreferrer"${k === 'Donate' ? ' class="spons" title="Donate to 2T5 DIT+" aria-label="Donate to 2T5 DIT+"' + (sponsorsLive ? '' : ' hidden') : ''} data-brand-link>${t}</a>`).join('')}</nav>`;
   }
   function card(mode) {
     const ready = mode === 'ready';

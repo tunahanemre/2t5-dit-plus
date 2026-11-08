@@ -7,6 +7,7 @@ just to write the manifest. Anything not in the lookup (a stray file) is hashed 
 from __future__ import annotations
 import os, subprocess, sys, threading, shutil
 _lock = threading.Lock()
+CLI_ENTRY = "import sys; from ascmhl.cli.ascmhl import mhltool_cli; sys.argv[0] = 'ascmhl'; sys.exit(mhltool_cli())"
 
 
 def available():
@@ -55,8 +56,9 @@ def entries(mhl_path):
 def official_check(root):
     """Independent completeness check with the official CLI (`ascmhl diff`: nothing added or missing against the
     history). Returns (ok, text). Never writes to `root`. Hash re-verification is `ascmhl create` (tests only)."""
-    exe = shutil.which("ascmhl") or os.path.join(os.path.dirname(sys.executable), "ascmhl")
-    if not os.path.exists(exe):
-        return None, "ascmhl CLI not found"
-    r = subprocess.run([exe, "diff", root], capture_output=True, text=True, timeout=3600)
+    # Run the library's own command-line entry through THIS interpreter. A console script (bin/ascmhl) is not there in the app bundle
+    # (scripts are not copied with the site-packages), so looking for one made every check say "not run".
+    if not available():
+        return None, "ascmhl library not found"
+    r = subprocess.run([sys.executable, "-s", "-c", CLI_ENTRY, "diff", root], capture_output=True, text=True, timeout=3600)
     return r.returncode == 0, (r.stdout + r.stderr).strip()[-1500:]
