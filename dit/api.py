@@ -78,6 +78,25 @@ def report_title(level, ref):
     return "%s, %s" % (kind, ref)
 
 
+_NC = {}                     # (mount, name, uuid) -> (checked at, reason or None)
+_NC_TTL = 300
+
+
+def _never_card(v):
+    """choice.card_blocked reads the root of the volume; /api/state is the page's poll and an unknown (maybe failing) drive can stall that read, so the answer is
+    kept per mount for a few minutes instead of listing the drive on every poll."""
+    k = (v.get("mount"), v.get("name"), v.get("volume_uuid"))
+    t = time.monotonic()
+    hit = _NC.get(k)
+    if hit and t - hit[0] < _NC_TTL:
+        return hit[1]
+    if len(_NC) > 64:
+        _NC.clear()
+    r = choice.card_blocked(v)
+    _NC[k] = (t, r)
+    return r
+
+
 def state(hub):
     proj = hub.active_project()
     day = hub.active_day(proj, create=False) if proj else None
@@ -109,7 +128,7 @@ def state(hub):
                 c.update({"state": "queued", "label": "Identifying"})
             cards.append(c)
         else:
-            nc = choice.card_blocked({**v, "mount": m})            # the same rule mark_card enforces: the page hides "Treat as a card" when it is set (2T5-*, 4TE##, system volume, any .2t5- marker)
+            nc = _never_card({**v, "mount": m})                    # the same rule mark_card enforces: the page hides "Treat as a card" when it is set (2T5-*, 4TE##, system volume, any .2t5- marker)
             cards.append({"key": "u:%s" % (v.get("volume_uuid") or v["name"]), "type": "unclassified", "name": v["name"], "serial": v.get("hw_serial"), "capacity": v.get("capacity"), "free": v.get("free"), "mount": m, "why": v.get("why"),
                           "never_card": nc is not None, "never_card_why": nc})
     attached_ids = {v.get("drive_id") for v in hub.vols.values() if v.get("kind") == "drive"}

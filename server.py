@@ -1029,14 +1029,11 @@ def _set(q, body, h):
     if h.read_only and OWNER_SETTINGS & set(body):
         return 403, {"error": "these settings decide where data goes or who may act: change them on this machine itself, not over the tailnet (%s)" % ", ".join(sorted(OWNER_SETTINGS & set(body)))}
     todo = []
+    active_change = None
     for k, v in body.items():
         if k == "active_project_id":                                    # null clears the active project; an id sets it (same checks as the project picker)
-            if v is None:
-                db.set_setting("active_project_id", None); audit.log("project_active", project="")
-                if repl.REPLICATOR: repl.REPLICATOR.active_project_id = None
-            else:
-                if isinstance(v, bool) or not isinstance(v, int): raise ValueError("active_project_id is a project id, or null to clear it")
-                projects.set_active(v)
+            if v is not None and (isinstance(v, bool) or not isinstance(v, int)): raise ValueError("active_project_id is a project id, or null to clear it")
+            active_change = (v,)                                          # applied after the whole body is valid: a refused save changes nothing
             continue
         if k in config.DEFAULTS:
             if k == "report_layouts":
@@ -1068,6 +1065,12 @@ def _set(q, body, h):
             if k == "reserve_gb_by_role" and (not isinstance(v, dict) or any(r not in ("A", "B", "D") or not isinstance(g, (int, float)) or g < 0 for r, g in v.items())): raise ValueError("reserve_gb_by_role is {\"A\": GB, \"B\": GB}")
             if k == "report_preset" and v not in reports2.presets() and v not in (body.get("report_presets") or {}): raise ValueError("unknown preset %s" % v)
             todo.append((k, v))
+    if active_change is not None:                                                            # the whole body was valid: now the active project (its own checks may still refuse), then the rest
+        if active_change[0] is None:
+            db.set_setting("active_project_id", None); audit.log("project_active", project="")
+            if repl.REPLICATOR: repl.REPLICATOR.active_project_id = None
+        else:
+            projects.set_active(active_change[0])
     for k, v in todo:                                                                        # the whole body was valid: now write it
         db.set_setting(k, v); audit.log("setting", key=k, value=v)
         if k == "slate_agent_fill" and v or k == "slate_ai_provider" and v != "none": slateagent.kick("setting-on")          # switched on / an AI chosen: clips that were waiting get their turn (debounced)

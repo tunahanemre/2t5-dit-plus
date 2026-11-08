@@ -655,16 +655,13 @@ class Hub:
         The counter is the highest number any of this camera's jobs already carries, plus one."""
         prefix = letter or "R"
         top = 0
-        if camera_id:
-            for r in db.q("SELECT roll FROM job WHERE project_id=? AND camera_id=? AND roll IS NOT NULL", (project_id, camera_id)):
-                m = re.match(r"^[A-Z](\d+)$", r["roll"] or "")
-                if m:
-                    top = max(top, int(m.group(1)))
-        else:                                   # no camera known: the counter is per PROJECT for this letter, so two cards of an unassigned camera are never both R001
-            for r in db.q("SELECT roll FROM job WHERE project_id=? AND roll IS NOT NULL", (project_id,)):
-                m = re.match(r"^%s(\d+)$" % re.escape(prefix), r["roll"] or "")
-                if m:
-                    top = max(top, int(m.group(1)))
+        # The counter is per PROJECT and prefix, never per camera: two cameras whose labels give the same letter (or none: FX6 and C70 both 'R') must not both
+        # start at 001, because the reel is the Tape name in the ALE and post would get two different cards with one name.
+        for r in db.q("SELECT roll FROM job WHERE project_id=? AND roll IS NOT NULL", (project_id,)):
+            m = re.match(r"^%s(\d+)$" % re.escape(prefix), r["roll"] or "")
+            if m:
+                top = max(top, int(m.group(1)))
+        if not camera_id:
             top = max(top, int((card or {}).get("next_roll") or 1) - 1)
         n = top + 1
         if card:
