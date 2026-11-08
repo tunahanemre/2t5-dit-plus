@@ -47,6 +47,9 @@ func (n *Shell) PickFolder(defaultDir string) string {
 		defaultDir = ""
 	}
 	p, _ := runtime.OpenDirectoryDialog(n.ctx, runtime.OpenDialogOptions{Title: "Choose a folder", DefaultDirectory: defaultDir, CanCreateDirectories: true})
+	if p != "" {
+		n.sh.Grant(p) // the page may hand exactly this folder to the service once (export folder / out_dir)
+	}
 	return p
 }
 
@@ -76,6 +79,9 @@ func (n *Shell) PickSounds() []string {
 // PickLutFolder: choose the folder of .cube files (set as `lut_library_dir` through /settings). "" = cancelled.
 func (n *Shell) PickLutFolder() string {
 	p, _ := runtime.OpenDirectoryDialog(n.ctx, runtime.OpenDialogOptions{Title: "Choose your LUT folder"})
+	if p != "" {
+		n.sh.Grant(p)
+	}
 	return p
 }
 

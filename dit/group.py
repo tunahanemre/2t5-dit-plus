@@ -213,11 +213,20 @@ def join_proof(wrap_key, uuid):
 def wrap(secret_hex, code, key=None):
     """The wrapping key (derived from the one-time code, which is never sent) carries a secret to the other machine, so a passive listener cannot read it."""
     b = bytes.fromhex(secret_hex)
-    return base64.b64encode(bytes(x ^ y for x, y in zip(b, _stream(key or wrap_key_of(code), len(b))))).decode()
+    nonce = secrets.token_bytes(16)                       # a fresh nonce per wrapped key: no two blobs share a keystream (v1 reused one, so XORing two blobs gave the XOR of two keys)
+    ks = _stream("%s|%s" % (key or wrap_key_of(code), nonce.hex()), len(b))
+    return WRAP_V2 + base64.b64encode(nonce + bytes(x ^ y for x, y in zip(b, ks))).decode()
+
+
+WRAP_V2 = "v2."
 
 
 def unwrap(blob, code):
-    b = base64.b64decode(blob)
+    if isinstance(blob, str) and blob.startswith(WRAP_V2):
+        raw = base64.b64decode(blob[len(WRAP_V2):])
+        nonce, b = raw[:16], raw[16:]
+        return bytes(x ^ y for x, y in zip(b, _stream("%s|%s" % (wrap_key_of(code), nonce.hex()), len(b)))).hex()
+    b = base64.b64decode(blob)                           # v1 (an older Mac that has not updated yet)
     return bytes(x ^ y for x, y in zip(b, _stream(wrap_key_of(code), len(b)))).hex()
 
 

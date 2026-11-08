@@ -294,3 +294,63 @@ func TestThePageCannotAskForAFrameOfAPath(t *testing.T) {
 		t.Fatalf("peek: %d", w.Code)
 	}
 }
+
+// R3: a trailing slash, a double slash, dot segments or an encoded slash must not slip past the exact-string checks (the service strips slashes itself).
+func TestPathVariantsAreRefusedNotCleaned(t *testing.T) {
+	f := newFake(t, "t")
+	s, _ := newShell(t, f, "t")
+	h := s.Handler()
+	for _, p := range []string{
+		"/api/standalone/peek/?path=/etc/passwd", "/api/standalone//peek?path=/etc/passwd", "/api/standalone/x/../peek?path=/etc/passwd",
+		"/api/standalone/./peek", "/api/standalone%2Fpeek?path=/etc/passwd", "/api/standalone/%2e%2e/peek", "/api/standalone/peek//",
+	} {
+		if w := get(h, "GET", p, "", nil); w.Code != 400 && w.Code != 403 {
+			t.Fatalf("%s: %d", p, w.Code)
+		}
+	}
+	for _, p := range []string{"/api/standalone/open/", "/api/standalone//open", "/api/standalone/./open", "/api/standalone/abcd/sound/", "/api/standalone/abcd//sound"} {
+		if w := get(h, "POST", p, `{"paths":["/etc/passwd"],"path":"/etc/passwd"}`, nil); w.Code != 400 && w.Code != 403 {
+			t.Fatalf("%s: %d", p, w.Code)
+		}
+	}
+	if len(f.opens) != 0 || len(f.sounds) != 0 {
+		t.Fatalf("the service saw a variant: %v %v", f.opens, f.sounds)
+	}
+	for _, l := range f.seen {
+		if strings.Contains(l, "/etc/passwd") || strings.Contains(l, "peek") {
+			t.Fatalf("a variant reached the service: %q", l)
+		}
+	}
+	if w := get(h, "GET", "/api/standalone/playlist", "", nil); w.Code != 200 { // the plain form still works
+		t.Fatalf("playlist: %d", w.Code)
+	}
+}
+
+// R3: folders from the page (LUT library, export folder, out_dir) need a dialog grant, like file paths.
+func TestThePageCannotHandOverAFolderItDidNotChoose(t *testing.T) {
+	f := newFake(t, "t")
+	s, _ := newShell(t, f, "t")
+	h := s.Handler()
+	for _, c := range [][2]string{
+		{"/api/standalone/settings", `{"lut_library_dir":"/Users/x/Documents"}`},
+		{"/api/standalone/settings", `{"export_dir":"/Users/x/Library"}`},
+		{"/api/standalone/export", `{"out_dir":"/Users/x/Library"}`},
+	} {
+		if w := get(h, "POST", c[0], c[1], nil); w.Code != 403 {
+			t.Fatalf("%s %s: %d", c[0], c[1], w.Code)
+		}
+	}
+	s.Grant("/Volumes/LUTS")
+	if w := get(h, "POST", "/api/standalone/settings", `{"lut_library_dir":"/Volumes/LUTS","theme":"dark"}`, nil); w.Code != 200 {
+		t.Fatalf("granted folder: %d", w.Code)
+	}
+	if w := get(h, "POST", "/api/standalone/settings", `{"lut_library_dir":"/Volumes/LUTS"}`, nil); w.Code != 403 {
+		t.Fatalf("a folder grant is used up: %d", w.Code)
+	}
+	if w := get(h, "POST", "/api/standalone/settings", `{"lut_library_dir":""}`, nil); w.Code != 200 {
+		t.Fatalf("clearing the folder: %d", w.Code)
+	}
+	if w := get(h, "POST", "/api/standalone/settings", `{"zebra":{"hi_pct":95,"lo_pct":5}}`, nil); w.Code != 200 {
+		t.Fatalf("an ordinary setting: %d", w.Code)
+	}
+}
