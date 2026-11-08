@@ -137,7 +137,9 @@ def test_join_exchange_does_not_carry_the_code(w):
     assert r["slot"] == 1
     k = group.unwrap(r["keys"]["0"], code)
     assert k == group._derive(group._get("secret"), 1, 0)
-    assert group.unwrap(r["keys"]["0"], group.code_id_of(code)) != k                                   # what travelled (the hash) does not open the keys
+    with pytest.raises(ValueError):
+        group.unwrap(r["keys"]["0"], group.code_id_of(code))
+    assert True                                  # what travelled (the hash) does not open the keys
     inv2 = group.invite("owner", 600, None)
     with pytest.raises(group.Refused):
         group.join_request(None, "u-2", "M2", code_id=group.code_id_of(inv2["code"]), proof=group.join_proof(group.wrap_key_of(inv2["code"]), "someone-else"))        # a proof is bound to the uuid

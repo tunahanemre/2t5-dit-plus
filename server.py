@@ -153,7 +153,7 @@ _PAGE_PATH = re.compile(r"^/api/(project|report)/\d+/(delete|restore)$")
 _DECODE = threading.BoundedSemaphore(2)                    # at most two footage decodes at once for the GET routes (frames, audio previews, slate images)
 
 
-_PAGE_EXACT = {"/api/settings", "/api/volume/eject"}      # eject = door verb drive.eject (privileged). The other privileged verbs: report/project delete+restore (_PAGE_PATH), group.* (OWNER_POST), drive_copy.lock/unlock (a setting, so /api/settings); card.clearance has no page route (door only)
+_PAGE_EXACT = {"/api/settings", "/api/volume/eject", "/api/index/forget", "/api/index/restore", "/api/report/logo", "/api/report/logo/drop"}      # index forget/restore and the logo store are the person's clicks, not an agent's: they need the page cookie too (sec-2). eject = door verb drive.eject (privileged). The other privileged verbs: report/project delete+restore (_PAGE_PATH), group.* (OWNER_POST), drive_copy.lock/unlock (a setting, so /api/settings); card.clearance has no page route (door only)
 
 
 def _page_path(path):

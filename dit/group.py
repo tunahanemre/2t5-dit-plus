@@ -215,13 +215,29 @@ def wrap(secret_hex, code, key=None):
     b = bytes.fromhex(secret_hex)
     nonce = secrets.token_bytes(16)                       # a fresh nonce per wrapped key: no two blobs share a keystream (v1 reused one, so XORing two blobs gave the XOR of two keys)
     ks = _stream("%s|%s" % (key or wrap_key_of(code), nonce.hex()), len(b))
-    return WRAP_V2 + base64.b64encode(nonce + bytes(x ^ y for x, y in zip(b, ks))).decode()
+    ct = bytes(x ^ y for x, y in zip(b, ks))
+    return WRAP_V3 + base64.b64encode(nonce + ct + _wrap_tag(key or wrap_key_of(code), nonce, ct)).decode()
 
 
 WRAP_V2 = "v2."
+WRAP_V3 = "v3."                                        # v2 + a MAC: flipped bits in transit are refused, not stored as a wrong key (XOR alone is malleable)
+
+
+def _wrap_tag(wk, nonce, ct):
+    mk = hashlib.sha256(("dit-wrap-mac|%s" % wk).encode()).digest()
+    return hmac.new(mk, nonce + ct, hashlib.sha256).digest()
 
 
 def unwrap(blob, code):
+    if isinstance(blob, str) and blob.startswith(WRAP_V3):
+        raw = base64.b64decode(blob[len(WRAP_V3):])
+        if len(raw) < 16 + 32:
+            raise ValueError("the wrapped key is damaged")
+        nonce, ct, tag = raw[:16], raw[16:-32], raw[-32:]
+        wk = wrap_key_of(code)
+        if not hmac.compare_digest(tag, _wrap_tag(wk, nonce, ct)):
+            raise ValueError("the wrapped key does not check out (damaged in transit, or the wrong code)")
+        return bytes(x ^ y for x, y in zip(ct, _stream("%s|%s" % (wk, nonce.hex()), len(ct)))).hex()
     if isinstance(blob, str) and blob.startswith(WRAP_V2):
         raw = base64.b64decode(blob[len(WRAP_V2):])
         nonce, b = raw[:16], raw[16:]

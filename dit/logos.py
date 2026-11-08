@@ -9,6 +9,7 @@ from . import config, db
 
 MAX_BYTES = 1_999_999                                        # reports2.header() reads files under 2 000 000 bytes
 MAX_LOGOS = 8
+MAX_FILES = 32                                               # pictures kept on disk, listed or not (drop never erases)
 
 
 def _dir():
@@ -22,9 +23,21 @@ def _kind(raw: bytes):
     if raw.startswith(b"\xff\xd8\xff"):
         return "jpg"
     head = raw[:2048].lstrip(b"\xef\xbb\xbf \t\r\n").lower()
-    if (head.startswith(b"<svg") or (head.startswith(b"<?xml") and b"<svg" in raw[:4096].lower())) and not re.search(rb"<script|onload\s*=|<foreignobject", raw.lower()):
+    if (head.startswith(b"<svg") or (head.startswith(b"<?xml") and b"<svg" in raw[:4096].lower())) and _svg_clean(raw.lower()):
         return "svg"
     return None
+
+
+_SVG_BAD = re.compile(rb"<\s*(script|foreignobject|iframe|embed|object|audio|video|animate|set|handler|listener)\b|\bon[a-z]+\s*=|javascript\s*:|vbscript\s*:|@import|<!entity|url\(\s*[\"']?\s*(https?:|//)")
+_SVG_HREF = re.compile(rb"(?:xlink:)?href\s*=\s*[\"']?\s*([^\"'\s>]*)")
+
+
+def _svg_clean(low: bytes) -> bool:
+    """An SVG logo may draw, never act: no script or event handler, no embedded page, no link out, no external load. Only an in-file '#id' or an embedded
+    data:image/ picture may be referenced. (Reports show a logo through <img>, where none of this runs; this is the second wall.)"""
+    if _SVG_BAD.search(low):
+        return False
+    return all(h.startswith(b"#") or h.startswith(b"data:image/") for h in _SVG_HREF.findall(low))
 
 
 def _header():
@@ -68,6 +81,8 @@ def add(name, b64):
         raise ValueError("a report header holds up to %d logos: take one off first" % MAX_LOGOS)
     os.makedirs(_dir(), exist_ok=True)
     if not os.path.isfile(p):
+        if len([f for f in os.listdir(_dir()) if not f.endswith(".tmp")]) >= MAX_FILES:      # files stay when a logo is taken off the list, so the folder is capped on its own
+            raise ValueError("the logo folder is full (%d pictures kept): ask the maintainer to clear old logos" % MAX_FILES)
         with open(p + ".tmp", "wb") as f:
             f.write(raw)
         os.rename(p + ".tmp", p)                           # the target does not exist (checked above): nothing is overwritten

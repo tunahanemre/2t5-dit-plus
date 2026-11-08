@@ -73,13 +73,17 @@ def test_key_set_fails_plainly_when_the_keychain_did_not_keep_it(monkeypatch):
 def test_wrap_uses_a_fresh_nonce_per_key():
     k1, k2 = "11" * 32, "22" * 32
     b1, b2 = group.wrap(k1, "CODE-1"), group.wrap(k2, "CODE-1")
-    assert b1.startswith("v2.") and group.unwrap(b1, "CODE-1") == k1 and group.unwrap(b2, "CODE-1") == k2
+    assert b1.startswith("v3.") and group.unwrap(b1, "CODE-1") == k1 and group.unwrap(b2, "CODE-1") == k2
     assert group.wrap(k1, "CODE-1") != b1                                # same key twice: different blob
     import base64
     r1, r2 = base64.b64decode(b1[3:]), base64.b64decode(b2[3:])
     x = bytes(a ^ b for a, b in zip(r1[16:], r2[16:]))
     assert x != bytes(a ^ b for a, b in zip(bytes.fromhex(k1), bytes.fromhex(k2)))     # the two-time pad is gone
-    assert group.unwrap(b1, "OTHER") != k1
+    with pytest.raises(ValueError):                                       # the wrong code is refused, not turned into a wrong key
+        group.unwrap(b1, "OTHER")
+    raw = bytearray(base64.b64decode(b1[3:])); raw[16] ^= 1               # one bit flipped in the ciphertext
+    with pytest.raises(ValueError):                                       # refused, not stored as a wrong key (sec-6)
+        group.unwrap("v3." + base64.b64encode(bytes(raw)).decode(), "CODE-1")
 
 
 def test_old_v1_blobs_still_open():
