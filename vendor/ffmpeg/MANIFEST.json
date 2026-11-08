@@ -1,0 +1,19 @@
+{
+  "name": "ffmpeg + ffprobe, static arm64 macOS build",
+  "version": "9.0.2",
+  "source": "https://ffmpeg.martin-riedl.de (static builds listed for macOS)",
+  "license": "GPL v3 (built with --enable-gpl --enable-version3: libx264, libx265); the app uses it as a separate program, never linked",
+  "build": "Apple clang 14.0.0; VideoToolbox (H.264 / HEVC / ProRes), prores_ks, prores_aw, dnxhd, libx264, libx265, AAC, MXF + MOV + MP4 muxers, timecode",
+  "files": {
+    "ffmpeg": {
+      "url": "https://ffmpeg.martin-riedl.de/download/macos/arm64/1789931890_9.0.2/ffmpeg.zip",
+      "zip_sha256": "c8ed4c4e6978a03c485edbfe4e0a5dc2380f8a30bba5150531b31b094492d924",
+      "sha256": "2e11c6f90993cdb79fff84d3f90044d28316b310e75b3e030cfc9a54f2c9d384"
+    },
+    "ffprobe": {
+      "url": "https://ffmpeg.martin-riedl.de/download/macos/arm64/1789931890_9.0.2/ffprobe.zip",
+      "zip_sha256": "fcbe839537485eaee7a7a8bc5cbc0f90d53617e80943e8a5b2e31cb851197ea6",
+      "sha256": "2738aa46a7f9acbc8ab09a6715554c90f7de603171ac403726765685df6a0059"
+    }
+  }
+}

@@ -186,6 +186,8 @@ def test_static_no_delete_or_format_code_in_the_package():
     root = os.path.join(os.path.dirname(__file__), "..", "dit")
     bad = re.compile(r"os\.remove|os\.unlink|rmtree|os\.rmdir|removedirs|os\.replace|shutil\.move|eraseDisk|eraseVolume|\bnewfs|reformat\(|secureErase|zeroDisk|\.truncate\(")
     for fn in sorted(os.listdir(root)):
+        if fn == "scratch.py":          # the ONE exemption (2026-11-08): removes only our own half-written proxy / dailies scratch files and refuses any other path; pinned by test_scratch_removes_only_our_own_files
+            continue
         if fn.endswith(".py"):
             src = open(os.path.join(root, fn)).read()
             src = re.sub(r'""".*?"""', "", src, flags=re.S)

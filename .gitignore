@@ -5,4 +5,8 @@ tests/_sample_clip.mp4
 wheelhouse/*.whl
 wheelhouse-dev/*.whl
 app/build/
+vendor/decoders/*
+!vendor/decoders/MANIFEST.json
+vendor/ffmpeg/ffmpeg
+vendor/ffmpeg/ffprobe
 app/*.test

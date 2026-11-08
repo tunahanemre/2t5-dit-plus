@@ -85,12 +85,17 @@ class Hub:
         self.avsync = avsync.Worker(self)
         self.avsync.start()
         avsync.kick()
+        from . import dailies                       # proxies / dailies queue + the player proxy: background, battery-aware, never while a card copies
+        self.dailies = dailies.Worker(self)
+        self.dailies.start()
 
     def stop(self):
         """Used by tests and clean shutdown: stop the background threads (jobs in flight are paused, not abandoned)."""
         self._stop.set()
         if getattr(self, "avsync", None):
             self.avsync.stop()
+        if getattr(self, "dailies", None):
+            self.dailies.stop()
         for r in list(self.running.values()):
             r["stop"].set()
         if self.watcher:
@@ -745,6 +750,8 @@ class Hub:
                 log.exception("live final")
             self.running.pop(job_id, None)
             self.keep.release()
+            if getattr(self, "dailies", None):
+                self.dailies.wake()                    # the proxy / dailies queue resumes after an offload (it never runs while a card copies)
             threading.Thread(target=self._safe, args=(self.reconcile_jobs,), daemon=True).start()
 
     # ---- finishing -------------------------------------------------------

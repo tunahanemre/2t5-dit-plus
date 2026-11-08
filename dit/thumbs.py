@@ -41,6 +41,9 @@ def make(path, outdir, key, tech, mode=DEFAULT_MODE, mark_in=None, mark_out=None
     import subprocess
     ff = meta.tool("ffmpeg")
     ext = os.path.splitext(path)[1].lower()
+    from . import decoders
+    if ff and (ext in meta.NEEDS_TOOL or decoders.family(path, tech) in ("braw", "r3d", "arri")):          # ARRIRAW lives in .mxf: the family says so, the extension does not
+        return _raw_thumbs(path, outdir, key, tech, mode, mark_in, mark_out, poster_override)          # RAW: the vendor decoder (Blackmagic RAW SDK now; REDline / art-cmd when installed)
     if not ff or ext in meta.NEEDS_TOOL or ext in (".mp3", ".wav", ".aac", ".m4a", ".bwf", ".dng", ".cr3", ".arw", ".nef"):
         return []
     os.makedirs(outdir, exist_ok=True)
@@ -53,4 +56,23 @@ def make(path, outdir, key, tech, mode=DEFAULT_MODE, mark_in=None, mark_out=None
             continue
         sha = hashlib.sha256(open(dst, "rb").read()).hexdigest()
         out.append({"kind": kind, "frame": frame, "path": dst, "sha256": sha, "w": SIZE})
+    return out
+
+
+def _raw_thumbs(path, outdir, key, tech, mode, mark_in, mark_out, poster_override):
+    """Thumbnails of a RAW clip through the vendor decoder (Rec.709 by the vendor). Nothing is made when no decoder is installed; never an error."""
+    from . import decoders
+    fam = decoders.family(path, tech)
+    if not decoders.can_decode(fam):
+        return []
+    os.makedirs(outdir, exist_ok=True)
+    out = []
+    for kind, frame in plan(tech, mode, mark_in, mark_out, poster_override):
+        data, _err = decoders.frame_jpeg(path, tech, frame, SIZE, fam, timeout=90)
+        if not data:
+            continue
+        dst = os.path.join(outdir, "%s-%s.jpg" % (hashlib.sha1(key.encode()).hexdigest()[:16], kind))
+        with open(dst, "wb") as f:
+            f.write(data)
+        out.append({"kind": kind, "frame": frame, "path": dst, "sha256": hashlib.sha256(data).hexdigest(), "w": SIZE})
     return out

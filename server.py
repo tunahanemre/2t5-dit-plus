@@ -6,7 +6,7 @@ import hashlib, json, logging, mimetypes, os, re, socket, subprocess, sys, threa
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from dit import homecopy, config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, reports3, slate, slatereader, export, joblog, wildcards, ale, csvout, clipmeta, door, group, avsync, nle, VERSION
+from dit import player, proxy, dailies, luts, power, decoders, homecopy, config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, reports3, slate, slatereader, export, joblog, wildcards, ale, csvout, clipmeta, door, group, avsync, nle, VERSION
 
 PORT = int(os.environ.get("DIT_PORT", "2560"))
 UI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
@@ -133,10 +133,46 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _file(self, fb):
+        """Stream a file from disk with HTTP Range support (video scrubbing): 200 with Accept-Ranges, 206 for a byte range, 416 for an impossible one."""
+        try:
+            size = os.path.getsize(fb.path)
+        except OSError:
+            return self._send(404, {"error": "file gone"})
+        a, b, code = 0, size - 1, 200
+        rng = self.headers.get("Range")
+        if rng:
+            m = re.match(r"^bytes=(\d*)-(\d*)$", rng.strip())
+            if not m or (not m.group(1) and not m.group(2)):
+                return self._send(416, {"error": "bad range"}, extra=[("Content-Range", "bytes */%d" % size)])
+            if m.group(1):
+                a = int(m.group(1)); b = min(int(m.group(2)), size - 1) if m.group(2) else size - 1
+            else:
+                a = max(0, size - int(m.group(2))); b = size - 1
+            if a > b or a >= size:
+                return self._send(416, {"error": "range not satisfiable"}, extra=[("Content-Range", "bytes */%d" % size)])
+            code = 206
+        self.send_response(code)
+        for k, v in (("Content-Type", fb.ctype), ("Content-Length", str(b - a + 1)), ("Accept-Ranges", "bytes"), ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff")):
+            self.send_header(k, v)
+        if code == 206:
+            self.send_header("Content-Range", "bytes %d-%d/%d" % (a, b, size))
+        self.end_headers()
+        try:
+            with open(fb.path, "rb") as f:
+                f.seek(a)
+                left = b - a + 1
+                while left > 0:
+                    chunk = f.read(min(1 << 20, left))
+                    if not chunk: break
+                    self.wfile.write(chunk); left -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            self.close_connection = True
+
     def _body(self):
         n = int(self.headers.get("Content-Length") or 0)
         if n < 0: raise ValueError("bad Content-Length")
-        if n > 2_000_000: raise ValueError("body too large")
+        if n > (20_000_000 if urllib.parse.urlparse(self.path).path == "/api/luts" else 2_000_000): raise ValueError("body too large")
         raw = self.rfile.read(n) if n else b"{}"
         self._raw = raw if n else b""                     # exactly the bytes the sender signed (an empty body is signed as empty)
         j = json.loads(raw.decode() or "{}")
@@ -178,6 +214,7 @@ class Handler(BaseHTTPRequestHandler):
                     try:
                         body = self._body() if method == "POST" else {}
                         res = fn(*mt.groups(), q=qs, body=body, h=self)
+                        if isinstance(res, player.FileBody): return self._file(res)
                         if isinstance(res, tuple): return self._send(*res)
                         return self._send(200, res)
                     except repl.AuthError as e:
@@ -214,6 +251,7 @@ class Handler(BaseHTTPRequestHandler):
             while end is None or time.monotonic() < end:
                 t0 = time.monotonic()
                 snap = live.shared_snapshot(HUB, 0.5 / hz) if HUB is not None else {"t": time.time(), "jobs": [], "finished": [], "queue": [], "peer": live.peer_view()}
+                snap = {**snap, "dailies": dailies.live_view()}          # running proxy / dailies jobs, same channel as the offload progress
                 self.wfile.write(b"data: " + json.dumps(snap, default=str).encode() + b"\n\n")
                 self.wfile.flush()
                 time.sleep(max(0.0, 1.0 / hz - (time.monotonic() - t0)))
@@ -281,6 +319,89 @@ def _thumb(jid, rel, q, body, h):
         path = os.path.join(os.path.dirname(c["thumb"] or ""), t["file"]) if t and c["thumb"] else None
     if not path or not os.path.isfile(path): return 404, {"error": "no thumbnail"}
     return 200, open(path, "rb").read(), "image/png" if path.lower().endswith(".png") else "image/jpeg"
+
+# ---------------- built-in player, proxies / dailies, LUTs, power (docs/player-api.md) ----------------
+@route("GET", "/api/clips/([^/]+)/play")
+def _play(cid, q, body, h): return player.play_doc(cid)
+
+@route("GET", "/api/clips/([^/]+)/media")
+def _media(cid, q, body, h): return player.media(cid, q.get("kind"))
+
+@route("GET", "/api/clips/([^/]+)/frame")
+def _frame(cid, q, body, h):
+    try: f = int(q["f"]); w = int(q.get("w") or 640)
+    except (KeyError, ValueError): return 400, {"error": "f (frame number) and w (pixels) are whole numbers"}
+    data, err = player.frame(cid, f, w, q.get("lut"))
+    if err: return err[0], {"error": err[1]}
+    return 200, data, "image/jpeg"
+
+@route("POST", "/api/clips/([^/]+)/proxy")
+def _clip_proxy(cid, q, body, h):
+    jid, rel = proxy.parse_id(cid)
+    return {"ok": True, "proxy": proxy.request(jid, rel, now=True)}
+
+@route("GET", "/api/luts")
+def _luts(q, body, h): return luts.listing()
+
+@route("GET", "/api/luts/([A-Za-z0-9_.-]+)\\.cube")
+def _lut_file(lid, q, body, h):
+    p = luts.file_for(lid)
+    if not p: return 404, {"error": "no such LUT"}
+    return 200, open(p, "rb").read(), "text/plain; charset=utf-8"
+
+@route("POST", "/api/luts")
+def _lut_upload(q, body, h):
+    """Upload a project show LUT: {name, cube: "<.cube text>"}. Validated (size line, row count, ranges); stored in the app data folder."""
+    e = luts.add_show(body.get("name"), body.get("cube") or "")
+    if body.get("make_default"): db.set_setting("show_lut_id", e["id"])
+    return {"ok": True, "lut": e}
+
+@route("GET", "/api/decoders")
+def _decoders(q, body, h): return {"decoders": decoders.status(), "ffmpeg": meta_vendor()}
+
+def meta_vendor():
+    from dit import meta as _m
+    return {k: {"path": v["path"], "ok": v["ok"], "sha256": v["sha256"]} for k, v in _m.vendor_status().items()}
+
+@route("GET", "/api/proxy-presets")
+def _presets(q, body, h): return {"presets": dailies.presets()}
+
+@route("POST", "/api/proxy-presets")
+def _preset_save(q, body, h): return {"ok": True, "preset": dailies.save_preset(body)}
+
+@route("POST", "/api/proxies")
+def _proxies(q, body, h):
+    """Queue a proxies / dailies job: {clip_ids:[...] and / or roll: <job id | card label>, preset: <id> or an inline preset, dest: {mode:"default"|"custom", path}, name, top}."""
+    p = body.get("preset")
+    preset = dailies.get_preset(p) if isinstance(p, str) else dailies.normalize({**(p or {}), "base": (p or {}).get("base")})
+    files = dailies.expand_selection(body.get("clip_ids"), body.get("roll"))
+    local = [(j, r) for j, r in files if proxy.source_path(j, r)]
+    if files and not local:
+        return 409, {"error": "the media of these clips is on the other Mac: make the proxies there"}
+    jid = dailies.create_job(preset, local, body.get("dest"), body.get("name"), top=bool(body.get("top")))
+    return {"ok": True, "job": dailies.job_view(jid), "skipped_other_mac": len(files) - len(local)}
+
+@route("GET", "/api/proxy-jobs")
+def _pjobs(q, body, h): return dailies.queue_view()
+
+@route("GET", "/api/queue")
+def _queue(q, body, h): return {**dailies.queue_view(with_clips=q.get("clips") != "0", kinds=("dailies", "player") if q.get("all") else ("dailies",)), "power": power.status()}
+
+@route("POST", "/api/queue/(stop-all|pause-all|resume-all)")
+def _queue_all(what, q, body, h):
+    if what == "stop-all": return dailies.stop_all()
+    return dailies.set_all(what == "pause-all")
+
+@route("POST", "/api/queue/(\\d+)/(move|pause|resume|cancel|retry|stop|start-now)")
+def _queue_op(pid, action, q, body, h): return dailies.op(int(pid), action, body.get("to"))
+
+@route("GET", "/api/power")
+def _power(q, body, h): return power.status()
+
+@route("POST", "/api/power")
+def _power_set(q, body, h):
+    ps = body.get("power_saver") or body
+    return power.set_settings(ps.get("on"), ps.get("auto"), ps.get("floor_pct"))
 
 @route("GET", "/api/reports")
 def _reports(q, body, h):
@@ -536,10 +657,14 @@ def _audio(jid, rel, q, body, h):
         return 206, data[a:b + 1], "audio/mpeg", [("Content-Range", "bytes %d-%d/%d" % (a, b, len(data))), ("Accept-Ranges", "bytes")]
     return 200, data, "audio/mpeg", [("Accept-Ranges", "bytes")]
 
+def _with_circled(u):
+    """The player reads `circled`: the stored `flag` entry, same stamp, under both names."""
+    return {**u, "circled": u["flag"]} if "flag" in u else u
+
 @route("POST", "/api/clip/fields")
 def _clip_fields(q, body, h):
     """Edit slate / review fields of one clip: scene shot take episode flag label rating caption comment. The newest edit of a field wins."""
-    return {"ok": True, "user": slate.set_fields(int(body["job_id"]), body["rel"], body["fields"])}
+    return {"ok": True, "user": _with_circled(slate.set_fields(int(body["job_id"]), body["rel"], body["fields"]))}
 
 @route("POST", "/api/job/(\\d+)/slates")
 def _job_slates(jid, q, body, h):
@@ -558,7 +683,7 @@ def _clip_fields_bulk(q, body, h):
             return 400, {"error": "no such clip: %s" % rel}
     for k, v in body["fields"].items():
         slate.clean(k, v)                                         # refuses a bad value before anything is written
-    return {"ok": True, "n": len(clips), "users": [slate.set_fields(jid, rel, body["fields"]) for jid, rel in clips]}
+    return {"ok": True, "n": len(clips), "users": [_with_circled(slate.set_fields(jid, rel, body["fields"])) for jid, rel in clips]}
 
 @route("GET", "/api/report/furniture")
 def _rfurn(q, body, h):
@@ -594,6 +719,10 @@ def _set(q, body, h):
                 for n, p in (v or {}).items():
                     if p.get("layout") not in reports2.layouts() and p.get("layout") not in (v or {}) : raise ValueError("preset %s: unknown layout %s" % (n, p.get("layout")))
                     if set(p.get("kinds") or []) - {"card", "thumbs", "clips", "volume", "contact"}: raise ValueError("preset %s: unknown report kind" % n)
+            if k == "queue_parallel" and (isinstance(v, bool) or v not in (1, 2)): raise ValueError("queue_parallel is 1 or 2 encodes at a time")
+            if k == "auto_dailies_preset" and v:
+                dailies.get_preset(v)                                  # KeyError (400) when the preset does not exist
+            if k in ("make_proxies", "queue_hold", "queue_paused") and not isinstance(v, bool): raise ValueError("%s is on or off" % k)
             if k == "dest_template" and v:
                 bad = wildcards.validate(v)
                 if bad: raise ValueError("destination template: " + "; ".join(bad))
