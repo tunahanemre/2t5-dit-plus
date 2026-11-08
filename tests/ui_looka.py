@@ -98,7 +98,7 @@ try:
         vis = lambda: pg.evaluate("[...document.querySelectorAll('#main [data-sec]')].sort((a,b)=>(+a.style.order||0)-(+b.style.order||0)).map(x=>x.dataset.sec)")
         ids1 = vis(); assert ids1 != ids0 and ids1[1] == ids0[0], (ids0, ids1)
         go_view("offload"); go_view("setup"); assert vis() == ids1, "order must survive a repaint"
-        pg.reload(); pg.wait_for_selector(".tab"); go_view("setup"); assert vis() == ids1, "order must survive a reload"
+        pg.reload(); pg.wait_for_selector(".tab"); go_view("setup"); assert vis() == ids1, ("order must survive a reload", ids1, vis(), pg.evaluate("[S.view, JSON.stringify(S.st.settings.ui_order), localStorage.getItem('dit-sec-order')]"))
         pg.click("[data-sreset]"); time.sleep(0.4); assert vis() == ids0
         out["sections_reorder"] = True
 
