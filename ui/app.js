@@ -203,7 +203,7 @@ async function viewReports() {
   const j = await api('/reports'); const by = {};
   j.reports.forEach((r) => { const k = r.level + ' · ' + r.ref; (by[k] = by[k] || []).push(r); });
   const proj = S.st.project, day = S.st.day;
-  const rows = Object.entries(by).map(([k, rs]) => { const rev = Math.max(...rs.map((r) => r.rev)); const lr = rs.find((r) => r.rev === rev); const nm = lr.title || k; return `<tr><td><b>${esc(nm)}</b></td><td>${rev > 1 ? 'Revision ' + rev + ' (earlier ones kept)' : 'First version'}</td><td><span class="row" style="margin:0;gap:6px">${rs.filter((r) => r.rev === rev).map((r) => `<a class="btn" href="/api/report/${r.id}" target="_blank" rel="noopener" aria-label="Open ${esc(nm)} as ${esc(r.fmt.toUpperCase())}">${esc(r.fmt.toUpperCase())}</a>`).join('')}</span></td><td title="${esc(rs[0].created)}">${esc(madeAt(rs[0].created))}</td><td>${delBtn('report', lr.id, nm + ' r' + rev)}</td></tr>`; }).join('');
+  const rows = Object.entries(by).map(([k, rs]) => { const rev = Math.max(...rs.map((r) => r.rev)); const lr = rs.find((r) => r.rev === rev); const nm = lr.title || k; return `<tr><td><b>${esc(nm)}</b></td><td>${rev > 1 ? 'Revision ' + rev + ' (earlier ones kept)' : 'First version'}</td><td>${DITLinks.buttons(rs.filter((r) => r.rev === rev), nm + ' r' + rev) /* REPORT-LINKS */}</td><td title="${esc(rs[0].created)}">${esc(madeAt(rs[0].created))}</td><td>${delBtn('report', lr.id, nm + ' r' + rev)}</td></tr>`; }).join('');
   $('#main').innerHTML = `<div class="row" style="margin-top:0">${S.ro ? '' : '<button class="btn pri big" id="mk-open" data-a="makereport">Make report</button><button class="btn big" id="nle-open" data-a="nle" title="Video + synced sound to Final Cut, Premiere, Resolve, Avid or an EDL">Export to NLE</button>'}${S.ro ? '' : `${day ? `<button class="btn" data-a="closeday" data-id="${day.id}" title="Report, handover folder and summary for the day">Close day</button><button class="btn" data-a="reverifyday" data-id="${day.id}" title="Read every verified file again and compare it with the MHL">Re-check day</button>` : ''}`}</div>
   <div id="mkres" class="mklist"></div><div class="muted" id="rvres" role="status"></div>
   <h2 class="sec">Made reports</h2>${rows ? `<table><tr><th>Report</th><th>Revision</th><th>Open</th><th>Made</th><th></th></tr>${rows}</table>` : `<div class="panel list-empty">No reports yet. Press <b>Make report</b>, or offload a card: the first one builds a report by itself.</div>`}${await deletedList()}`;
@@ -415,8 +415,8 @@ document.addEventListener('click', async (e) => {
     case 'dismissa': { await act(`/alert/${id}/dismiss`, {}, 'Dismissed'); return show('alerts'); }
     case 'retryview': return show(S.view);
     case 'makereport': return window.DITExport && window.DITExport.make().catch((e) => toast(e.message, 5000));
-    case 'joblog': window.open('/api/job/' + id + '/log', '_blank', 'noopener'); return;
-    case 'jobreport': { const j = await api('/reports'); const r = j.reports.filter((x) => x.ref === 'job' + id && x.fmt === 'html').sort((p, q) => q.rev - p.rev)[0]; if (r) window.open('/api/report/' + r.id, '_blank', 'noopener'); else toast('No report yet'); return; }
+    case 'joblog': DITLinks.openPage('/api/job/' + id + '/log'); return;   /* REPORT-LINKS */
+    case 'jobreport': { const j = await api('/reports'); const r = j.reports.filter((x) => x.ref === 'job' + id && x.fmt === 'html').sort((p, q) => q.rev - p.rev)[0]; if (r) DITLinks.openReport(r.id, 'html', r.name); else toast('No report yet');   /* REPORT-LINKS */ return; }
     case 'activate': await act('/project/active', { id: +id }, 'Active'); return show('setup');
     case 'newproject': { const r = await act('/project', { name: v('#np'), client: v('#npc'), daily_gb: +v('#npg') }, 'Project created'); if (r) show('setup'); return; }
     case 'addday': { await act('/day', { project_id: S.st.project.id }, 'Day added'); return show('setup'); }

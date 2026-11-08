@@ -29,6 +29,7 @@ type App struct {
 	home      string                 // tests only: a fake home for the service entry
 	installFn func() ([]byte, error) // tests only: replaces the bundled installer
 	opened    [][]string             // tests only: what would have been opened
+	granted   map[string]bool        // REPORT-LINKS: files this window opened or saved (the only ones Reveal accepts)
 }
 
 func NewApp(port, label string, noLaunchd bool) *App {
@@ -150,6 +151,7 @@ func (a *App) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/_native/open", a.openHandler)
 	mux.HandleFunc("/_native/install", a.installHandler)
+	mux.HandleFunc("/_native/shell", a.shellHandler) // REPORT-LINKS
 	mux.Handle("/", p)
 	return mux
 }
