@@ -1,0 +1,55 @@
+# AGENTS.md: operating 2T5 DIT+ from an AI agent
+
+You are reading the manual for AI agents (Claude Code, Codex, Gemini CLI, Cursor and anything else that can run a shell or call HTTP). **2T5 DIT+** is a Mac app that offloads camera cards safely. A person owns it and owns the footage. The plain-language guide is [README.md](README.md).
+
+Read this file fully before you touch anything.
+
+## The ground rules
+
+1. **The person decides the rights.** Reading needs no token. Every write needs a token the person issues themselves on their own Mac. You cannot issue one.
+2. **The door is local.** It listens on this Mac only (`http://127.0.0.1:2560`). If the app is closed, calls fail with a clear message.
+3. **There is no verb that formats, erases or deletes media.** `volume.format`, `volume.erase`, `media.delete`, `file.delete`, `card.format`, `card.erase`, `drive.format` and `offload.start_without_card` do not exist. Asking for one is refused and logged. Never tell the person you can do it.
+4. **Every call is logged.** Done or refused, each call is written to the append-only door log and the audit chain with your agent name, and shown on the Agents tab with Undo where an action can be undone. Say what you changed.
+5. **Never touch the person's drives, the data folder or the launchd plist directly.** Go through the door, so the checks apply.
+6. **Never print or store your token.** Keep it in the environment (`DIT_DOOR_TOKEN`), never in a file you write.
+7. **Read before you write.** Look at the project, day and camera first, change the minimum, then read it back.
+8. **The slate reader is off by default.** If the person switches it on, video frames of clapperboards go to their own AI account. Do not switch it on for them.
+
+## Get access (the person does this)
+
+```
+bin/dit-door issue <your-agent-name> read      # or: full
+```
+
+The token is printed once and stored only as a hash. Give it to the agent as `DIT_DOOR_TOKEN`, with `DIT_DOOR_AGENT=<your-agent-name>`.
+
+## Reading
+
+`bin/dit-door read VERB [key=value ...]`, or `GET /api/door/read/<verb>`:
+
+`whoami projects project days cameras drives jobs job live verify reports checks running alerts audit group door_log`
+
+Exit code 0 is ok, 2 is refused or failed.
+
+## Writing (token with `full` rights)
+
+`bin/dit-door act VERB '{"json":"args"}'`, or `POST /api/door/act`:
+
+`project.create project.rename day.create day.rename camera.expect expect.set drive.assign report.build job.second_copy job.reverify clip.poster`
+
+A token with `read` rights is refused on every write verb.
+
+## The calculator (no server, no token)
+
+```
+bin/dit-calc library | cameras | formats | rate | plan | check
+```
+
+Add `--json` for machine output. It reads the bundled codec data directly and works offline. A rate marked "estimated" is scaled from a published row and is never presented as verified.
+
+## If something is wrong
+
+- Server does not answer: `GET /api/health`. If it is not ready, say what it reports.
+- A clip says "needs decoder": the person adds the RED or ARRI decoder from Setup. You cannot install it for them.
+- A drive banner asks whether a new drive is a card: only the person answers.
+- Never retry a refused call blindly. Read the reason.

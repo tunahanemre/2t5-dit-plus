@@ -115,7 +115,7 @@ fi
 say "make the staged Python location-independent"
 # a local Python may carry its own install path in sysconfig data and in its dylib id; a python-build-standalone download uses /install. Same result either way.
 SYSCFG="$RT/python/lib/python3.12/_sysconfigdata__darwin_darwin.py"
-[ -f "$SYSCFG" ] && sed -i '' -e "s#$PYHOME#/install#g" "$SYSCFG"
+[ -f "$SYSCFG" ] && sed -i '' -E -e "s#/[^\"' ]*/cpython-3\.12[^/\"' ]*#/install#g" "$SYSCFG"
 install_name_tool -id @rpath/libpython3.12.dylib "$RT/python/lib/libpython3.12.dylib"
 say "precompile"
 "$RT/python/bin/python3.12" -I -m compileall -q -f -j0 -s "$RT" -p "/2T5-DIT-plus/runtime" "$RT/python/lib" "$RT/site-packages" "$RT/app/dit" "$RT/app/server.py" >/dev/null

@@ -1,0 +1,31 @@
+name: ci
+on:
+  push:
+  pull_request:
+
+# Apple silicon runner, pinned to one image label. Check the runner-images list when you change it.
+# TODO before the first release: pin each `uses:` to a commit SHA.
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: app/go.mod
+      - name: Hygiene gate (no secrets, databases or key files in the tree)
+        run: |
+          if git ls-files | grep -E '\.(db|sqlite|env|pem|p12)$'; then echo "forbidden file type"; exit 1; fi
+          if git grep -nE 'BEGIN [A-Z ]*PRIVATE KEY|[0-9]{8,10}:[A-Za-z0-9_-]{35}'; then echo "secret-shaped text"; exit 1; fi
+      - name: Python tests
+        run: |
+          python -m pip install -r requirements.lock pytest
+          python -m pytest -q tests
+      - name: Go tests
+        run: |
+          cd app
+          DIT_APP_NO_LAUNCHD=1 go test ./...
