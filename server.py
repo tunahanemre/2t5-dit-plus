@@ -299,7 +299,8 @@ def _state(q, body, h):
     st = {**api.state(HUB), "read_only": bool((h.read_only and not db.get_setting("remote_actions", False)) or not _live()), "role": role.role(), "dual": node.configured()}
     # An unchanged screen answers 304 with no body (review speed-7: ~48 KB/s per idle window). The tag ignores the clock and the 'N s ago' link text, which change every second.
     lk = st.get("link") or {}
-    key = {**st, "now": 0, "link": {k: v for k, v in lk.items() if k not in ("text", "synced_at", "checked_at", "last_ok", "at")}}
+    # Free space on the internal disk moves by a few bytes all the time; only the rounded percent counts.
+    key = {**st, "now": 0, "internal": {"pct": (st.get("internal") or {}).get("pct")}, "link": {k: v for k, v in lk.items() if k not in ("text", "synced_at", "checked_at", "last_ok", "at")}}
     body_bytes = json.dumps(st, default=str).encode()
     tag = '"%s"' % hashlib.md5(json.dumps(key, default=str, sort_keys=True).encode()).hexdigest()[:16]
     if h.headers.get("If-None-Match") == tag:

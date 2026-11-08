@@ -1,6 +1,6 @@
 """Review batch F2 (offload, drives and clips screens): stale card prompt, Eject, single-Mac link bar, readable report names, node name, state ETag.
 No disk image is attached: volumes are plain directories and `volumes.eject` is replaced by a recorder."""
-import json, urllib.request, urllib.error
+import json, os, urllib.request, urllib.error
 import pytest
 from conftest import new_project
 from helpers import wait_for
@@ -112,9 +112,18 @@ def test_state_answers_304_when_nothing_changed(w):
         url = "http://127.0.0.1:%d/api/state" % a.server_address[1]
         with urllib.request.urlopen(url, timeout=20) as r:
             tag = r.headers["ETag"]; assert r.status == 200 and tag
+        with urllib.request.urlopen(url, timeout=20) as r:
+            second = json.loads(r.read())
         req = urllib.request.Request(url, headers={"If-None-Match": tag})
-        with pytest.raises(urllib.error.HTTPError) as e:
-            urllib.request.urlopen(req, timeout=20)
-        assert e.value.code == 304
+        try:
+            urllib.request.urlopen(req, timeout=20).close(); pytest.fail('expected 304')
+        except urllib.error.HTTPError as e:
+            assert e.code == 304
     finally:
         a.shutdown()
+
+
+# ---- ux-shoot-day-12: the Resolve tile must not carry the class of the new-drive dialog (.dv draws a box) ----
+def test_nle_resolve_tile_does_not_use_the_drive_dialog_class():
+    src = open(os.path.join(os.path.dirname(__file__), "..", "ui", "sync.js")).read()
+    assert "['resolve', 'Dv', 'dv'," not in src and "'rsv'" in src

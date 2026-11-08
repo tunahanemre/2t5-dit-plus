@@ -160,7 +160,7 @@ body.pairing{user-select:none;cursor:grabbing}
 .nle-in{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:12px;height:100%;border:1.5px solid var(--line2);background:var(--surface2);transition:border-color .15s,box-shadow .15s,transform .15s}
 .nle:hover .nle-in{transform:translateY(-2px)}.nle input:checked+.nle-in{border-color:var(--accent);background:var(--accent-soft);box-shadow:0 0 30px -6px var(--glow-a),0 0 0 2px var(--accent)}.nle input:focus-visible+.nle-in{outline:2px solid var(--accent);outline-offset:2px}
 .nle .mark{width:46px;height:46px;display:grid;place-items:center;font:800 17px var(--mono);color:var(--on-pc);margin-bottom:6px;background:var(--accent)}
-.nle.fcp .mark{background:var(--p4)}.nle.pr .mark{background:var(--p2)}.nle.dv .mark{background:var(--p1)}.nle.avid .mark{background:var(--p0)}.nle.edl .mark{background:var(--p7);font-size:14px}
+.nle.fcp .mark{background:var(--p4)}.nle.pr .mark{background:var(--p2)}.nle.rsv .mark{background:var(--p1)}.nle.avid .mark{background:var(--p0)}.nle.edl .mark{background:var(--p7);font-size:14px}
 .nle b{font-size:14px;line-height:1.2}.nle small{color:var(--muted);font:11.5px var(--mono)}
 .nle-what{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:16px 0 8px}.nle-what div{border:1px solid var(--line);padding:8px 12px;background:var(--surface2)}.nle-what b{display:block;font:800 26px var(--mono);line-height:1.1}.nle-what span{color:var(--muted);font-size:12px}.nle-what .warn b{color:var(--warn)}
 @media (max-width:760px){.nle-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.nle.edl{grid-column:1/-1}.nle-what{grid-template-columns:repeat(2,minmax(0,1fr))}}
