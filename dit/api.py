@@ -1,7 +1,7 @@
 """Everything the page and agents see, as plain functions returning JSON-able data."""
 from __future__ import annotations
 import json, os, shutil, time
-from . import config, db, guard, notify, audit, ident, gear as gearmod, projects, reports, chain, takes, repl, node, dual, slate, VERSION
+from . import firstrun, config, db, guard, notify, audit, ident, gear as gearmod, projects, reports, chain, takes, repl, node, dual, slate, VERSION
 
 
 def fmt_free():
@@ -86,7 +86,7 @@ def state(hub):
     recent = [job_card(hub, j) for j in db.q("SELECT * FROM job ORDER BY id DESC LIMIT 30") if j["id"] not in seen_jobs]
     alerts = db.q("SELECT id,kind,level,text,card_key,created,tg_state FROM alert WHERE active=1 ORDER BY id DESC LIMIT 40")
     return {"version": VERSION, "now": db.now(), "project": proj, "day": day, "cards": cards, "recent_jobs": recent, "alerts": alerts, "internal": fmt_free(), "telegram": notify.status(),
-            "keep_awake": hub.keep.active, "last_wake": hub.last_wake, "link": (dual.link_info(hub) if node.configured() else repl.link_info(hub)), "live": getattr(hub, "live", True), "settings": {k: db.get_setting(k) for k in config.DEFAULTS}}
+            "setup_needed": firstrun.needed(), "keep_awake": hub.keep.active, "last_wake": hub.last_wake, "link": (dual.link_info(hub) if node.configured() else repl.link_info(hub)), "live": getattr(hub, "live", True), "settings": {k: db.get_setting(k) for k in config.DEFAULTS}}
 
 
 def project_detail(pid):

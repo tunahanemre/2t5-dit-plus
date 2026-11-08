@@ -6,7 +6,7 @@ import hashlib, json, logging, mimetypes, os, re, socket, subprocess, sys, threa
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from dit import player, proxy, dailies, luts, power, decoders, homecopy, config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, reports3, slate, slatereader, export, joblog, wildcards, ale, csvout, clipmeta, door, group, avsync, nle, VERSION
+from dit import firstrun, player, proxy, dailies, luts, power, decoders, homecopy, config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, reports3, slate, slatereader, export, joblog, wildcards, ale, csvout, clipmeta, door, group, avsync, nle, VERSION
 
 PORT = int(os.environ.get("DIT_PORT", "2560"))
 UI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
@@ -17,6 +17,11 @@ BOOT = {"why": ""}
 log = logging.getLogger("dit.http")
 TOKEN_POST = {"/api/group/rekey", "/api/group/pairkey", "/api/group/join-request", "/api/calc/plan", "/api/calc/check", "/api/repl/fence", "/api/repl/stepdown", "/api/node/accept"}                       # machine-to-machine, bearer token, allowed on the tailnet listener
 OWNER_POST = {"/api/export/open", "/api/group/make", "/api/group/invite", "/api/group/revoke", "/api/group/rotate", "/api/group/accept", "/api/repl/promote", "/api/repl/rejoin", "/api/repl/reseed", "/api/node/choose"}   # the owner, on THIS machine's loopback listener only
+
+
+def _owner_path(path):
+    """Owner-only POSTs: the fixed list, plus the first-run check (install an item, mark this Mac done): they change THIS Mac, so never over the tailnet, and a standby Mac may use them too."""
+    return path in OWNER_POST or path == "/api/setup/done" or bool(re.match(r"^/api/setup/deps/[a-z0-9_]+/install$", path))
 
 
 def _live():
@@ -200,12 +205,12 @@ class Handler(BaseHTTPRequestHandler):
             live = _live() or (role.role() == "fenced" and bool(re.match(r"^/api/job/\d+/pause$", path)))      # a fenced machine may still PAUSE a running copy, nothing else
             if path in TOKEN_POST:
                 pass
-            elif path in OWNER_POST and self.read_only:
+            elif _owner_path(path) and self.read_only:
                 return self._send(403, {"error": "this is an owner action: do it on this machine itself (its own address), not over the tailnet"})
             else:
                 if self.read_only and not db.get_setting("remote_actions", False):
                     return self._send(403, {"error": "this address is read-only; act from the MacBook itself (or switch 'remote actions' on there)"})
-                if not live and path not in OWNER_POST:
+                if not live and not _owner_path(path):
                     return self._send(409, {"error": "this machine is not the primary (role: %s): it is read-only and starts no offload" % role.role()})
         for m, rx, fn in ROUTES:
             if m == method:
@@ -357,7 +362,11 @@ def _lut_upload(q, body, h):
     return {"ok": True, "lut": e}
 
 @route("GET", "/api/decoders")
-def _decoders(q, body, h): return {"decoders": decoders.status(), "ffmpeg": meta_vendor()}
+def _decoders(q, body, h):
+    st = decoders.status()
+    for fam in ("braw", "r3d", "arri"):
+        if fam in st: st[fam]["needs"] = firstrun.gate(fam)          # null when it can run, else {error:"needs_decoder", dep, how...}
+    return {"decoders": st, "ffmpeg": meta_vendor()}
 
 def meta_vendor():
     from dit import meta as _m
@@ -385,7 +394,7 @@ def _proxies(q, body, h):
 def _pjobs(q, body, h): return dailies.queue_view()
 
 @route("GET", "/api/queue")
-def _queue(q, body, h): return {**dailies.queue_view(with_clips=q.get("clips") != "0", kinds=("dailies", "player") if q.get("all") else ("dailies",)), "power": power.status()}
+def _queue(q, body, h): return {**dailies.queue_view(with_clips=q.get("clips") != "0", kinds=("dailies", "player", "setup") if q.get("all") else ("dailies",)), "power": power.status()}
 
 @route("POST", "/api/queue/(stop-all|pause-all|resume-all)")
 def _queue_all(what, q, body, h):
@@ -604,7 +613,20 @@ def _nle_targets(q, body, h):
         import aaf2; has_aaf = True
     except ImportError:
         has_aaf = False
-    return {"targets": nle.TARGETS, "aaf": has_aaf}
+    return {"targets": nle.TARGETS, "aaf": has_aaf, "aaf_needs": None if has_aaf else firstrun.gate("aaf_export")}
+
+# ---------------- first-run check (docs/first-run.md) ----------------------
+@route("GET", "/api/setup/deps")
+def _setup_deps(q, body, h): return firstrun.deps_doc(refresh=q.get("refresh") in ("1", "true"))
+
+@route("GET", "/api/setup/gates")
+def _setup_gates(q, body, h): return {"gates": firstrun.gates()}
+
+@route("POST", "/api/setup/deps/([a-z0-9_]+)/install")
+def _setup_install(dep, q, body, h): return firstrun.queue_install(dep)
+
+@route("POST", "/api/setup/done")
+def _setup_done(q, body, h): return firstrun.mark_done()
 
 def _sync_call(fn):
     try:
@@ -1150,6 +1172,8 @@ def boot():
             else:
                 BOOT["why"] = "standby without a peer address or token: nothing will replicate"
     READY = True
+    firstrun.invalidate()
+    threading.Thread(target=lambda: firstrun.items(refresh=True), daemon=True, name="firstrun-launch-check").start()      # re-check at every launch (once, in the background): a tool that went missing since last time shows at once
     log.info("ready: role=%s epoch=%s data=%s", mode, r.get("epoch"), config.DATA)
 
 

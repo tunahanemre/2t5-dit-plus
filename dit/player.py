@@ -68,7 +68,8 @@ def play_doc(cid, request_proxy=True):
             doc["chapters"] = st["chapters"]
             doc["duration_frames"] = st.get("frames") or doc["duration_frames"]
     elif fam in ("braw", "r3d", "arri") and not decoders.can_decode(fam):
-        doc.update(status="needs_decoder", decoder_note=decoders.note_for(fam), signup=decoders.SIGNUPS.get(fam))
+        from . import firstrun
+        doc.update(status="needs_decoder", decoder_note=decoders.note_for(fam), signup=decoders.SIGNUPS.get(fam), needs=firstrun.gate(fam))        # needs = {error, dep, name, how, can_install}: "Needs REDline: Install"
     elif fam in ("canon_raw", "still_raw"):
         doc.update(status="unsupported", decoder_note=decoders.note_for(fam))
     elif st.get("state") in ("queued", "building"):
