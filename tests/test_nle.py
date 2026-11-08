@@ -23,7 +23,7 @@ def scene(lite, monkeypatch):
     cams = [cam_card(lite, n, mic(sl(x, 0, 90), s), "10:00:00:00", creation="2026-11-07T10:00:00Z") for n, s in (("CAMA", 40), ("CAMB", 41))]
     avsync.sweep()
     for vj, vr in cams:
-        slate.set_fields(vj, vr, {"scene": "5", "shot": "2B", "take": "3", "flag": True, "caption": "hero walk & talk"})
+        slate.set_fields(vj, vr, {"scene": "5", "shot": "2B", "take": "3", "circled": True, "caption": "hero walk & talk"})
     lite.out = os.path.join(lite.root, "out"); os.makedirs(lite.out)
     lite.cams, lite.sound = cams, [(b1, br1), (b2, br2), (lv, lr)]
     return lite

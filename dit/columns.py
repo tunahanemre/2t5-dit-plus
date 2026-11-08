@@ -58,7 +58,8 @@ def _peak(c, r):
 
 
 def _lufs(c, r):
-    return ", ".join(("%.1f" % x["lufs"]) if x.get("lufs") is not None else "?" for x in S(c).get("tracks") or [] if not x.get("dead")) if S(c).get("tracks") else ""
+    # one entry per track, named, in the same order as the Tracks column; a dead or unmeasured track shows "-" so the values never slide onto the wrong track
+    return ", ".join("%s %s" % (x.get("name") or "Tr%s" % x.get("ch"), ("%.1f" % x["lufs"]) if x.get("lufs") is not None and not x.get("dead") else "-") for x in S(c).get("tracks") or [])
 
 
 def _flags(c, r):
@@ -70,7 +71,7 @@ def _flags(c, r):
 
 
 def _circled(c, r):
-    return "circled" if slate.get(c["meta"], "flag", False) or (S(c).get("flags") or {}).get("circled") else ""
+    return "circled" if slate.circled(c["meta"], (S(c).get("flags") or {}).get("circled")) else ""
 
 
 def _rec(c, r):

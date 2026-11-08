@@ -57,7 +57,7 @@ def collect(scope):
                 "dur_frames": int(round(dur * fps)), "tc": label_tc, "drop": drop, "tc_frames": tcm.label_to_frames(label_tc, fps, drop) or 0, "has_audio": bool(t.get("audio")),
                 "audio_ch": int(t.get("audio_channels") or 1), "audio_rate": int(t.get("audio_rate") or 48000),
                 "scene": slatem.get(m, "scene") or ix.get("scene") or "", "shot": slatem.get(m, "shot") or "", "take": slatem.get(m, "take") or ix.get("take") or "",
-                "notes": "; ".join(x for x in (slatem.get(m, "caption"), slatem.get(m, "comment"), ix.get("note")) if x), "circled": bool(slatem.get(m, "flag", False) or ix.get("circled")),
+                "notes": "; ".join(x for x in (slatem.get(m, "caption"), slatem.get(m, "comment"), ix.get("note")) if x), "circled": slatem.circled(m, ix.get("circled")),
                 "camera": (m.get("camera") or {}).get("label") or "", "roll": m.get("roll") or "", "reel": t.get("reel") or "", "tape": ix.get("tape") or "", "links": links,
                 "card": c["card"], "day": c["day_date"]}
         d = db.one("SELECT sd.n, sd.date FROM job j JOIN shoot_day sd ON sd.id=j.day_id WHERE j.id=?", (c["job_id"],))
@@ -462,7 +462,10 @@ def run(spec):
     rates = {i["fps"] for v in days.values() for i in v}
     if len(rates) > 1:
         warns.append("clips have different frame rates (%s): each day's sequence uses the rate of its first clip" % ", ".join(sorted(str(r) for r in rates)))
-    low = [i["name"] for v in days.values() for i in v for lk in i["links"] if lk.get("confidence", 1) < 0.7]
+    unproven = [i["name"] for v in days.values() for i in v for lk in i["links"] if lk.get("no_evidence")]
+    if unproven:
+        warns.append("%d clip(s) were paired by hand with no proof of the offset (set to 0, check by ear): %s" % (len(unproven), ", ".join(unproven[:5])))
+    low = [i["name"] for v in days.values() for i in v for lk in i["links"] if lk.get("confidence", 1) < 0.7 and not lk.get("no_evidence")]
     if low:
         warns.append("%d clip(s) have a sound link with confidence below 0.7: %s" % (len(low), ", ".join(low[:5])))
     drift = [i["name"] for v in days.values() for i in v for lk in i["links"] if lk.get("drift_flag")]

@@ -255,7 +255,7 @@ def test_circled_is_accepted_by_clip_fields_single_and_bulk_and_listed(pj, http)
     get, post = http
     jid = pj.add("CARDK", {"A.mp4": dict(fps=25, dur=1.0), "B.mp4": dict(fps=25, dur=1.0)})
     st, r = post("/api/clip/fields", {"job_id": jid, "rel": "A.mp4", "fields": {"circled": True, "scene": "4"}})
-    assert st == 200 and r["user"]["flag"]["v"] is True and r["user"]["circled"] == r["user"]["flag"] and r["user"]["scene"]["v"] == "4"
+    assert st == 200 and r["user"]["circled"]["v"] is True and "flag" not in r["user"] and r["user"]["scene"]["v"] == "4"      # circled is its own field, not the Flag
     lib = {c["rel"]: c for c in api.library()}
     assert lib["A.mp4"]["circled"] is True and lib["B.mp4"]["circled"] is False
     st, r = post("/api/clip/fields/bulk", {"clips": [{"job_id": jid, "rel": "A.mp4"}, {"job_id": jid, "rel": "B.mp4"}], "fields": {"circled": True}})

@@ -132,7 +132,7 @@ def _cell(col, d, o):
     if col == "Filetype": return os.path.splitext(fname)[1].lstrip(".").upper()
     if col == "Description": return slate.get(m, "caption")
     if col == "Comments": return slate.get(m, "comment")
-    if col == "Circled Take": return "1" if slate.get(m, "flag", False) else ""
+    if col == "Circled Take": return "1" if slate.circled(m) else ""
     if col == "Rating": return str(slate.get(m, "rating", 0) or 0)
     if col == "Color Label": return slate.get(m, "label") or ""
     if col in ("Custom 1", "Custom 2", "Custom 3"): return ""

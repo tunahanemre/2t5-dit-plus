@@ -5,9 +5,9 @@ from __future__ import annotations
 import json, re
 from . import db, dual, node
 
-FIELDS = ("scene", "shot", "take", "roll", "camera", "episode", "flag", "label", "rating", "caption", "comment", "wild", "roomtone", "falsestart", "tc")
-BOOL_FIELDS = ("flag", "wild", "roomtone", "falsestart")
-SHARED_WITH_PAIR = ("scene", "shot", "take", "episode", "flag", "label", "rating", "caption", "comment", "wild", "roomtone", "falsestart")   # an edit on a sound clip also lands on its linked video clips, and back
+FIELDS = ("scene", "shot", "take", "roll", "camera", "episode", "flag", "circled", "label", "rating", "caption", "comment", "wild", "roomtone", "falsestart", "tc")
+BOOL_FIELDS = ("flag", "circled", "wild", "roomtone", "falsestart")
+SHARED_WITH_PAIR = ("scene", "shot", "take", "episode", "flag", "circled", "label", "rating", "caption", "comment", "wild", "roomtone", "falsestart")   # an edit on a sound clip also lands on its linked video clips, and back
 LABELS = ["Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Pink", "Grey"]
 CAPTION_MAX = 2000
 
@@ -33,12 +33,23 @@ def merge(a, b):
     return out
 
 
-ALIASES = {"circled": "flag"}                       # the player calls the circled-take flag "circled"; it is stored as `flag` (the field every report, filter and ALE column already reads)
+ALIASES = {}                                        # `circled` (the circled take, what editors receive) and `flag` (attention) are two separate fields since 2026-11-08
 
 
 def canon(fields):
-    """{circled: true, scene: "1"} -> {flag: true, scene: "1"}; both spellings together: the later key in the dict wins."""
+    """Field names as stored (no aliases any more); kept so callers need not change."""
     return {ALIASES.get(k, k): v for k, v in (fields or {}).items()}
+
+
+def circled(m, recorder=None):
+    """Is this clip a circled take? The typed `circled` field is the one editable answer and wins when a person has set it (true or false); only when nobody has typed it does the
+    recorder's own iXML CIRCLED flag count (read-only, `recorder` or the clip's sound flags). The attention `flag` is never a circled take."""
+    e = ((m or {}).get("user") or {}).get("circled")
+    if e is not None and e.get("v") is not None:
+        return bool(e["v"])
+    if recorder is None:
+        recorder = (((m or {}).get("sound") or {}).get("flags") or {}).get("circled")
+    return bool(recorder)
 
 
 def clean(field, value):
