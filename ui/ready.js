@@ -113,7 +113,7 @@
     if (R.focus) { const r = $('#rdy-' + CSS.escape(R.focus)); R.focus = ''; if (r) { r.scrollIntoView({ block: 'center' }); r.classList.add('flash'); setTimeout(() => r.classList.remove('flash'), 1700); const b = $('a.btn,button.btn:not([disabled])', r); if (b) b.focus({ preventScroll: true }); } }
     else { const h = $('#main h1'); if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); } }
   }
-  function say(t) { R.msg = t || ''; const n = $('#rdy-msg'); if (n) { n.hidden = !t; n.textContent = t || ''; } }
+  function say(t, kind) { R.msg = t || ''; const n = $('#rdy-msg'); if (n) { n.hidden = !t; n.className = 'note ' + (kind || ''); n.textContent = t || ''; } }
   async function done() {
     try { await api('/setup/done', {}); } catch (e) { say('Could not save that: ' + e.message); return; }
     markSeen(); try { await poll(); } catch (e) {}
@@ -131,7 +131,7 @@
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.rdyGo !== undefined) return done();
     if (b.dataset.rdyApp) return goApp(b.dataset.rdyApp);
-    if (b.dataset.rdyCheck !== undefined) { b.disabled = true; b.textContent = 'Checking...'; try { await fetch('/api/setup/deps?refresh=1'); } catch (x) {} await load(); try { await poll(); } catch (x) {} paint(); say(reqLack().length ? '' : 'Checked: everything required is ready.'); return; }
+    if (b.dataset.rdyCheck !== undefined) { b.disabled = true; b.textContent = 'Checking...'; try { await fetch('/api/setup/deps?refresh=1'); } catch (x) {} await load(); try { await poll(); } catch (x) {} paint(); say(reqLack().length ? '' : 'Checked: everything required is ready.', 'ok'); return; }
     if (b.dataset.rdyInstall) { await startInstall(b.dataset.rdyInstall); paint(); return; }
     if (b.dataset.rdyUnwait) { R.wait.delete(b.dataset.rdyUnwait); paint(); return; }
     if (b.dataset.rdyStop) return q(b.dataset.rdyStop, 'stop', 'Stopped');
