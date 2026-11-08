@@ -43,9 +43,9 @@ try:
         res["assign_buttons"] = pg.locator('.dc[data-key="d:5"] [data-a="assigntile"]').all_inner_texts()
         print("DEBUG cards", pg.evaluate("[...document.querySelectorAll('.dc')].map(n=>n.dataset.key+' '+n.innerText.slice(0,80).replace(/\\n/g,' '))"), errs)
         res["progressbar_role"] = pg.locator('.dc[data-key="c:U2"] [role="progressbar"]').first.get_attribute("aria-valuenow", timeout=3000)
-        res["banner_rows"] = pg.locator("#banner .note").count()
-        res["banner_count_chip"] = pg.locator("#banner .chip").all_inner_texts()
-        res["progress_above_alerts"] = pg.evaluate("document.querySelector('#livemain').compareDocumentPosition(document.querySelector('#banner')) & 4") == 4
+        # the alerts drawer (feature/alerts-drawer) replaced the stacked banners of the Offload page: no #banner, the bell is in the header, progress has the page to itself
+        res["banner_replaced_by_alerts_bell"] = pg.locator("#banner").count() == 0 and pg.locator("#alerts-btn").count() == 1
+        assert res["banner_replaced_by_alerts_bell"], res
         pg.click('.dc[data-key="c:U1"] [data-a="mkproxy"]'); pg.wait_for_selector(".px-tgt", timeout=8000); time.sleep(0.5)
         res["proxy_target_text"] = pg.inner_text(".px-tgt")
         res["proxy_start_enabled"] = pg.locator('[data-pxgo="now"]').is_enabled()

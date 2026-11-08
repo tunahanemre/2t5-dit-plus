@@ -49,3 +49,10 @@ def test_where_names_only_files_under_the_reports_folder(srv):
     assert code == 200 and d["fmt"] == "html" and d["path"].endswith("job1_r1.html") and os.path.isfile(d["path"])
     assert get(port, "/api/report/%d/where" % ids["bad"])[0] == 403
     assert get(port, "/api/report/9999/where")[0] == 404
+
+
+def test_the_native_shell_probe_is_an_empty_no_not_a_404(srv):
+    """ui/links.js asks GET /_native/shell once per page load. Only the Mac app answers yes (X-DIT-Shell: 1); a plain browser must get a quiet 'no', not a 404 in its console."""
+    port, _ids = srv
+    code, body, headers = get(port, "/_native/shell")
+    assert code == 204 and body == b"" and "X-DIT-Shell" not in headers

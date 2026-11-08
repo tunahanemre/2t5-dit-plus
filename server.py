@@ -279,6 +279,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, {"error": "this address is not one of this machine's own names"})
         if not READY and path != "/api/health":
             return self._send(503, {"error": "starting: %s" % (BOOT["why"] or "please wait")}) if path.startswith("/api/") else self._static(path)
+        if method == "GET" and path == "/_native/shell":     # the page asks once whether the Mac app's shell is in front (ui/links.js). Only the app answers 'yes' (X-DIT-Shell: 1); a browser gets an empty 'no' instead of a 404 in its console
+            return self._send(204, b"")
         if method == "GET" and not path.startswith("/api/"):
             return self._static(path)
         if method == "GET" and path == "/api/live/stream":

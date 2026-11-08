@@ -166,7 +166,7 @@ try:
         want = [(119, 22, 119), (30, 0, 219), (86, 200, 60), (241, 179, 188), None, (252, 247, 24), (226, 12, 2)]
         ok("false-patches-are-bmd-colours", all(w is None or near(g[:3], w, 22) for g, w in zip(got, want)), got)
         pg.keyboard.press("f"); ST["log"] = "S-Log3"; closep(); openp("thumb"); pg.keyboard.press("f"); sl(.4); ok("curve-text-slog3", "S-Log3" in pg.inner_text(".pl-legend") and "stops" in pg.inner_text(".pl-legend")); pg.keyboard.press("f")
-        ST["log"] = "Mystery Log"; closep(); openp("thumb"); pg.keyboard.press("f"); sl(.4); ok("curve-text-unknown", "curve unknown" in pg.inner_text(".pl-legend") and "raw signal" in pg.inner_text("#pl-badge")); pg.keyboard.press("f"); ST["log"] = None
+        ST["log"] = "Mystery Log"; closep(); openp("thumb"); pg.keyboard.press("f"); sl(.4); ok("curve-text-unknown", pg.locator(".pl-legend:not([hidden]) .pl-lgi").count() == 0 and "False color is off" in pg.inner_text("#pl-badge") and "not known" in pg.inner_text("#pl-badge"))     # review: no invented colors for a log curve nobody knows; pg.keyboard.press("f"); ST["log"] = None
         # exclusive: false colour and zebra never together, peaking combines
         pg.keyboard.press("f"); pg.keyboard.press("z"); ok("false-xor-zebra", S()["tool"] == "zebra"); pg.keyboard.press("p"); ok("peak-combines", S()["tool"] == "zebra" and S()["peak"])
         pg.keyboard.press("p"); pg.keyboard.press("z"); ok("tool-off", S()["tool"] == "none")
@@ -229,12 +229,12 @@ try:
         ok("circle-take-saved-by-the-server", now != was and ("Take circled" if now else "Circle removed") in pg.inner_text("#toast"), (was, now, pg.inner_text("#toast"))); closep()
 
         # ---------------- states
-        ST["scenario"] = "building"; ST["progress"] = .42; openp("thumb")
+        ST["scenario"] = "building"; ST["progress"] = .42; ST["log"] = "S-Log3"; openp("thumb")       # a known curve: false color is off (no legend) on a log curve nobody knows
         ok("state-building", "Building a proxy" in pg.inner_text("#pl-state") and "42%" in pg.inner_text("#pl-state") and pg.locator('#pl-state [data-pl="build"]').count() == 1 and pg.locator("#pl-state .bar i").count() == 1)
         ok("play-disabled-while-building", pg.locator('[data-pl="play"]').is_disabled()); ok("still-frames-shown", pg.locator(".pl-still:not([hidden])").count() == 1 and "exact frame still" in pg.inner_text("#pl-badge"), pg.inner_text("#pl-badge"))
         f0 = S()["frame"]; pg.keyboard.press("ArrowRight"); sl(.5); pg.keyboard.press("ArrowRight"); sl(.5); fr_calls = [c[1] for c in ST["calls"] if c[0] == "frame"]
         ok("raw-steps-through-stills", S()["frame"] == f0 + 2 and (f0 + 2) in fr_calls, (S()["frame"], fr_calls[-4:]))
-        pg.keyboard.press("f"); sl(.4); ok("tools-work-on-stills", pg.locator(".pl-cv:not([hidden])").count() == 1 and pg.locator(".pl-legend:not([hidden])").count() == 1); pg.keyboard.press("f")
+        pg.keyboard.press("f"); sl(.4); ok("tools-work-on-stills", pg.locator(".pl-cv:not([hidden])").count() == 1 and pg.locator(".pl-legend:not([hidden])").count() == 1); pg.keyboard.press("f"); ST["log"] = None
         pg.click('#pl-state [data-pl="build"]'); sl(.6); ok("build-now-posts", ("proxy", "POST") in ST["calls"]); closep()
         for sc, txt in (("needs_decoder", "REDline"), ("unsupported", "cannot be read"), ("other_mac", "other Mac")):
             ST["scenario"] = sc; openp("thumb"); ok("state-" + sc, txt in pg.inner_text("#pl-state") and "note" in pg.get_attribute("#pl-state", "class") and "bad" not in pg.get_attribute("#pl-state", "class"), pg.inner_text("#pl-state")); closep()

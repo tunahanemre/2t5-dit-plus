@@ -152,13 +152,16 @@ try:
         for s in ("SONY_A001_CARD", "256", "exFAT", "Looks like a Sony card: PRIVATE/M4ROOT at the top.", "Copy this card", "Use as a backup drive", "Ignore this drive", "Suggested"):
             assert s.lower() in txt.lower(), (s, txt)
         assert pg.locator(".dv-b").count() == 3
-        assert pg.evaluate("document.activeElement.dataset.dvRole") == "card", "the suggested button must have focus"
+        # B1 (stranger-drives-player-04): when the suggestion is "Camera card" the dialog itself takes focus, never the Copy button, so a stray Enter cannot copy a whole drive
+        assert pg.evaluate("document.activeElement.classList.contains('dv') && document.activeElement.closest('#dv-scrim') !== null"), "the dialog must have focus, not the Copy button"
+        assert pg.evaluate("document.querySelector('#dv-scrim [data-def]').dataset.dvRole") == "card", "the suggested button must be the Camera card one"
         assert pg.evaluate("document.querySelector('#dv-scrim [role=alertdialog]') !== null")
         out["card_text"] = txt[:120]
         shot("card-suggestion"); audit("prompt-card")
         for _ in range(12):                                             # Tab never leaves the prompt
             pg.keyboard.press("Tab"); assert pg.evaluate("!!document.activeElement.closest('#dv-scrim')"), "focus escaped"
         pg.evaluate("document.querySelector('#dv-scrim [data-def]').focus()")
+        pg.wait_for_timeout(900)                                        # an Enter in the first 800 ms after the prompt opens is ignored on purpose (a keystroke already in flight)
         pg.keyboard.press("Enter"); pg.wait_for_selector("#undo:not([hidden])", timeout=5000)
         c = calls("choose"); assert c and json.loads(c[0][2]) == {"role": "card"}, M["calls"]
         assert "will be copied as a camera card" in pg.inner_text("#undo") and pg.locator("#dv-scrim:not([hidden])").count() == 0
@@ -186,6 +189,7 @@ try:
         arrive(D_CARD, D_TARGET)
         assert "1 of 2" in pg.inner_text(".dv-count").lower() and "EAGLE-SSD-2TB" in pg.inner_text(".dv-next")
         shot("two-queued"); audit("prompt-queue")
+        pg.wait_for_timeout(900)                                        # Enter is ignored in the first 800 ms after a prompt opens
         pg.keyboard.press("Enter"); pg.locator(".dv-name", has_text="EAGLE-SSD-2TB").wait_for(timeout=5000)
         assert "1 of" not in pg.inner_text(".dv-count").lower() and pg.evaluate("document.activeElement.dataset.dvRole") == "target"
         # ---- Decide later / Esc -> bar -> Choose

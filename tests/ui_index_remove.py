@@ -5,7 +5,7 @@ watcher watches nothing; no disk image, no real volume, no role of the live mach
 usage: DIT_VENV_PY=<server python> python3 tests/ui_index_remove.py SHOT_DIR      (the python that runs this needs Playwright)"""
 import json, os, subprocess, sys, tempfile, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from helpers import SANDBOX, wait_for
+from helpers import SANDBOX, wait_for, quiet_first_run
 PORT = 2612
 shots = sys.argv[1] if len(sys.argv) > 1 else None
 if shots:
@@ -17,6 +17,7 @@ scratch = os.path.join(root, "fake-mounts")
 py = os.environ.get("DIT_VENV_PY", sys.executable)
 env = dict(os.environ, HOME=root, DIT_RESERVE_GB="0", DIT_STATE_DIR=os.path.join(root, "state"), DIT_DATA=os.path.join(root, "data"), DIT_VOLUMES=vols, DIT_PORT=str(PORT), DIT_BIND_TAILNET="0",
            DIT_TELEGRAM_ENV=os.path.join(root, "none.env"), DIT_ROLE="node", DIT_SLOT="0", DIT_NODE_RECOVERING="0", DIT_PEER="http://127.0.0.1:9", DIT_REPL_TOKEN="t" * 40, DIT_NO_GUI_OPEN="1")
+quiet_first_run(env["DIT_STATE_DIR"])        # the 'Get this Mac ready' screen must not open over the Disks page
 here = os.path.dirname(os.path.abspath(__file__))
 subprocess.run([py, os.path.join(here, "ui_index_seed.py"), scratch], env=env, check=True)
 srv = subprocess.Popen([py, os.path.join(here, "..", "server.py")], env=env, stdout=open(os.path.join(root, "srv.log"), "w"), stderr=subprocess.STDOUT)
@@ -83,7 +84,8 @@ try:
         pg.click('[data-a="ixforgetsel"]'); pg.wait_for_selector("#undo:not([hidden])"); pg.wait_for_timeout(600)
         assert "4 drives and cards removed" in pg.inner_text("#undo") and cards() == 0, pg.inner_text("#undo")
         shot("removed-four-undo")
-        pg.select_option("#ix-kind", ""); pg.fill("#ix-away", ""); pg.press("#ix-away", "Tab"); pg.wait_for_timeout(600)
+        pg.select_option("#ix-kind", ""); pg.locator(".grid .dc").first.wait_for(timeout=8000)      # the list redraws (and rebuilds the days field) before the next field is touched
+        pg.fill("#ix-away", ""); pg.press("#ix-away", "Tab"); pg.wait_for_timeout(600)
         assert cards() == 4, cards()                                                           # active list: STUDIO-ARCHIVE-A, ARCH05, SONY, EAGLE
         pg.select_option("#ix-show", "removed"); pg.wait_for_timeout(700)
         assert cards() == 4 and pg.locator('.grid .dc [data-a="ixrestore"]').count() == 4 and pg.locator('.grid .dc [data-a="browse"]').count() == 0

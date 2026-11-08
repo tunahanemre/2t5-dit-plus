@@ -1,6 +1,8 @@
 """Test fixtures: fake camera cards and backup drives are real disk images mounted under a private mount root,
 so the watcher, diskutil probing, device checks and read-only remount are exercised for real (no hardware touched)."""
 import json, os, plistlib, shutil, subprocess, sys, tempfile, time, random, hashlib, threading, http.server
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import testenv  # noqa: F401  the shared test environment: a page script that only imports helpers gets the same rig as pytest
 
 SANDBOX = os.environ.get("DIT_TEST_ROOT", __import__("tempfile").gettempdir() + "/dit-sandbox/_tmp/dit-server")
 FFMPEG = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
