@@ -112,6 +112,17 @@ def camera_family(mount, capacity=None):
     return sound_family(mount, depth=config.SOUND_CARD_DEPTH)
 
 
+def is_card_root(root):
+    """The one 'is this root a camera or recorder card' test every destination guard uses (offload side, Player export, dailies/proxy folders): our own card marker, or positive
+    evidence of a camera layout at the root. A big drive that merely has a folder called Misc or Clip is a normal drive."""
+    try:
+        if os.path.exists(os.path.join(root, config.CARD_ID_FILE)):
+            return True
+        return camera_family(root) is not None
+    except OSError:
+        return False
+
+
 def sound_family(mount, depth=config.SOUND_CARD_DEPTH, limit=300):
     """A field recorder's card (Sound Devices, Zoom, Tascam, Zaxcom ...): no camera folders, but Broadcast WAV files (bext / iXML header) in the root or one folder down
     (`depth` levels below the root; default 1). A plain music stick with ordinary WAVs is NOT a card: the header has to be a recorder's."""

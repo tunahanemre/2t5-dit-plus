@@ -25,6 +25,27 @@ def test_an_existing_file_at_the_output_name_is_never_replaced(pj, tmp_path):
     assert not [f for f in os.listdir(target) if ".part-" in f]                   # and no half-written file left
 
 
+def test_a_retry_after_a_refusal_still_never_replaces_the_file(pj, tmp_path):
+    rel = "A/C001.mov"
+    jid = pj.add("CARDX", {rel: dict(fps=25, dur=0.5)})
+    dest = str(tmp_path / "out")
+    target = os.path.join(dest, "CARDX", "A")
+    os.makedirs(target)
+    orig = os.path.join(target, "C001.mov")
+    open(orig, "wb").write(b"VERIFIED-ORIGINAL")
+    os.chmod(orig, 0o444)
+    pid = create_job_custom(preset(), jid, rel, dest)
+    wk = pj.worker()
+    drain(wk)
+    assert outs(pid)[0]["state"] == "failed"
+    db.run("UPDATE pjob_clip SET state='queued' WHERE pjob=?", (pid,))           # the Retry button
+    db.run("UPDATE pjob SET state='queued' WHERE id=?", (pid,))
+    drain(wk)
+    c = outs(pid)[0]
+    assert c["state"] == "failed" and "already exists" in (c["reason"] or "")
+    assert open(orig, "rb").read() == b"VERIFIED-ORIGINAL"
+
+
 def create_job_custom(pr, jid, rel, dest):
     return dailies.create_job(pr, [(jid, rel)], dest={"mode": "custom", "path": dest})
 

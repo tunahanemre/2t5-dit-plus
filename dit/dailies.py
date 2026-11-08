@@ -932,16 +932,11 @@ def _dest_guard(root):
 
 
 def _looks_like_card(root):
-    """A camera card (or a plain volume carrying card folders): the same marks the Player export refuses (standalone.CARD_MARKS), or our own card-id marker."""
+    """A camera card: the same test the Player export and the offload side use (volumes.is_card_root), which also covers our own card-id marker and RED/ARRI roll folders."""
     if not root or root == "/":
         return False
-    from . import standalone
-    try:
-        if any(os.path.exists(os.path.join(root, m)) for m in standalone.CARD_MARKS) or os.path.exists(os.path.join(root, ".2t5-card-id")):
-            return True
-        return bool(re.search(r"\.(RDM|RDC)$", "\n".join(os.listdir(root)[:200]), re.I | re.M))
-    except OSError:
-        return False
+    from . import volumes
+    return volumes.is_card_root(root)
 
 
 def _custom_problem(path, job_ids):
@@ -1358,8 +1353,11 @@ class Worker(threading.Thread):
                     facts = source_facts(jid, rel)
                     guard.safe_mkdirs(root, os.path.dirname(out_rel))
                     out = os.path.join(root, out_rel)
-                    ours = bool(db.one("SELECT 1 x FROM pjob_clip WHERE out_root=? AND out_rel=? AND state IN ('done','failed','running')", (root, out_rel)))
-                    db.run("UPDATE pjob_clip SET out_root=?, out_rel=? WHERE pjob=? AND job_id=? AND rel=?", (root, out_rel, pid, jid, rel))
+                    # A file is ours only when this queue wrote it: a row that finished it ('done', or bytes recorded) carries this path. out_root/out_rel are written on a row only
+                    # when the name is free or already ours (below), so a refused run of a name that already existed leaves no claim and a retry cannot replace that file.
+                    ours = bool(db.one("SELECT 1 x FROM pjob_clip WHERE out_root=? AND out_rel=? AND (state='done' OR COALESCE(bytes,0)>0)", (root, out_rel)))
+                    if ours or not os.path.lexists(out):
+                        db.run("UPDATE pjob_clip SET out_root=?, out_rel=? WHERE pjob=? AND job_id=? AND rel=?", (root, out_rel, pid, jid, rel))
                     if os.path.isfile(out) and not os.path.isfile(out + ".dit-never"):
                         taken = db.one("SELECT 1 x FROM pjob_clip WHERE out_root=? AND out_rel=? AND NOT (pjob=? AND job_id=? AND rel=?) AND state='done'", (root, out_rel, pid, jid, rel))
                         if taken:

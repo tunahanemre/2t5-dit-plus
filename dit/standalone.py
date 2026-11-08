@@ -1122,10 +1122,7 @@ def _is_card_root(root):
     """Same positive test as the offload side (volumes.camera_family): a small root with a real camera layout (PRIVATE/M4ROOT, DCIM, BPAV ...) or RED/ARRI roll folders.
     A big drive that merely has a folder called Misc, Clip or Private is a normal drive."""
     from . import volumes
-    try:
-        return volumes.camera_family(root) is not None
-    except OSError:
-        return False
+    return volumes.is_card_root(root)
 
 
 def _mount_root(path):
