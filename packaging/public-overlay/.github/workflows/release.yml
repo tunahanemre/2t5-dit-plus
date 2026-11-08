@@ -1,0 +1,42 @@
+name: release
+on:
+  push:
+    tags: ["v*"]
+
+# Apple silicon only. Ad-hoc signed (no Developer ID, no notarization). Uses only the built-in GITHUB_TOKEN.
+# TODO before the first release: pin each `uses:` to a commit SHA.
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: app/go.mod
+      - name: Standalone Python 3.12
+        run: |
+          python3 -m pip install uv || brew install uv
+          uv python install 3.12
+      - name: Build the bundle
+        env:
+          DIT_VERSION_TAG: ${{ github.ref_name }}
+        run: |
+          export DIT_VERSION="${DIT_VERSION_TAG#v}"
+          export DIT_BUNDLE_OUT="$RUNNER_TEMP/bundle"
+          scripts/build-bundle.sh
+          echo "BUILD_DIR=$(cat "$RUNNER_TEMP/bundle/LAST")" >> "$GITHUB_ENV"
+      - uses: actions/attest-build-provenance@v1
+        with:
+          subject-path: ${{ env.BUILD_DIR }}/*.dmg
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --generate-notes \
+            "$BUILD_DIR"/*.dmg "$BUILD_DIR"/*.zip "$BUILD_DIR"/SHA256SUMS.txt

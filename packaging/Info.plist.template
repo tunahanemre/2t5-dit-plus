@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key>
+	<string>2T5 DIT+</string>
+	<key>CFBundleDisplayName</key>
+	<string>2T5 DIT+</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.2t5.dit-plus</string>
+	<key>CFBundleExecutable</key>
+	<string>2T5DIT</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>__VERSION__</string>
+	<key>CFBundleVersion</key>
+	<string>__BUILD__</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>__FLOOR__</string>
+	<key>LSRequiresNativeExecution</key>
+	<true/>
+	<key>LSUIElement</key>
+	<false/>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>2T5 DIT+ reads your camera cards and copies them to your backup drives.</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>Copyright (c) 2026 2T5 Film. MIT licence. Includes ffmpeg (GPL v3), run as a separate program.</string>
+</dict>
+</plist>
