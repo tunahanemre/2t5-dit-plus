@@ -43,7 +43,7 @@ PROTECTED_DRIVE_TEXT = "This drive is protected on this Mac: nothing is written 
 
 
 def is_drive_copy(name):
-    """True for the Drive-copy volume (STUDIO-SYS-02), ignoring the ' N' suffix macOS adds when an old mount point lingers ('STUDIO-SYS-02 1' is still STUDIO-SYS-02)."""
+    """True for the Drive-copy volume (STUDIO-SYS-02), ignoring the ' N' suffix macOS adds when an old mount point lingers (the same name with ' 1' is still that volume)."""
     return bool(name) and base_name(name) == config.DRIVE_COPY_VOLUME
 
 
@@ -106,7 +106,7 @@ def _mounted(root):
 
 
 def prove(root, uuid_check=True):
-    """Return None when `root` is a proven COPY TARGET (a DIT-prepared drive: `.2t5-dit-drive`), else the reason. STUDIO-SYS-01 (by name or UUID), the boot disk and A001 never are."""
+    """Return None when `root` is a proven COPY TARGET (a DIT-prepared drive: `.2t5-dit-drive`), else the reason. a system or protected volume (by name or UUID) and the boot disk never are."""
     try:
         why = _mounted(root)
         if why:

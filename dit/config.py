@@ -6,7 +6,7 @@ HOME = os.path.expanduser("~")
 DATA = os.environ.get("DIT_DATA") or os.path.join(HOME, "Library", "Application Support", "2T5-DIT")
 VOLUMES = os.environ.get("DIT_VOLUMES", "/Volumes")
 STATE_DIR = os.environ.get("DIT_STATE_DIR") or os.path.join(HOME, "Library", "Application Support", "2T5-DIT-state")   # role.json: INTERNAL disk on every machine
-DATA_GUARD = os.environ.get("DIT_DATA_GUARD") or None      # mount root that must be proven (device != / AND sentinel) before DATA is touched (the mini: /Volumes/STUDIO-SYS-01)
+DATA_GUARD = os.environ.get("DIT_DATA_GUARD") or None      # mount root that must be proven (device != / AND sentinel) before DATA is touched (the mini: the data volume)
 PEER = os.environ.get("DIT_PEER") or None                  # the other machine's base URL (replication / fencing)
 REPL_TOKEN_FILE = os.environ.get("DIT_REPL_TOKEN_FILE") or os.path.join(HOME, ".private-config", "dit-repl.env")
 SECRETS = os.environ.get("DIT_TELEGRAM_ENV") or os.path.join(HOME, ".private-config", "dit-telegram.env")
@@ -15,7 +15,7 @@ DB_INTERNAL = False                                        # set at boot for the
 DRIVE_SENTINEL = ".2t5-dit-drive"
 OTHER_SENTINELS = (".system-mount-sentinel", ".system-vault-id")      # STUDIO-SYS-01/STUDIO-SYS-04, STUDIO-VAULT-A
 CARD_ID_FILE = ".2t5-card-id"
-# Volumes by name (the maintainer 2026-11-07): STUDIO-SYS-01 is excluded ALWAYS (card and target); the boot disk too; A001 (2 TB HFS) is OFF LIMITS ("a001 is off limits"): never a card, never a target, never probed or indexed. STUDIO-SYS-02/03/04 are never cards, only opt-in
+# Volumes by name (the maintainer 2026-11-07): the system volume is excluded ALWAYS (card and target); the boot disk too; one more of his drives is OFF LIMITS: never a card, never a target, never probed or indexed. STUDIO-SYS-02/03/04 are never cards, only opt-in
 # copy destinations; STUDIO-SYS-02 is the live Google Drive mirror, role "D" (Drive copy), locked until the setting drive_copy_enabled is switched on.
 EXCLUDED_UUIDS = tuple(x.upper() for x in os.environ.get("DIT_EXCLUDED_UUIDS", "").split(",") if x)      # STUDIO-SYS-01's volume UUID: excluded whatever the volume is called
 EXCLUDED_VOLUMES = tuple(x for x in os.environ.get("DIT_EXCLUDED_VOLUMES", "").split(",") if x)

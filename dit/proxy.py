@@ -142,7 +142,7 @@ def proxy_file(job_id, rel):
 
 # ---------------------------------------------------------------------------------------------------------------- where it goes
 def _prove(root):
-    """None when `root` may hold proxies: a proven DIT drive (mounted, not the boot disk, sentinel), never STUDIO-SYS-01 / A001, never STUDIO-SYS-02 (the live Drive mirror)."""
+    """None when `root` may hold proxies: a proven DIT drive (mounted, not the boot disk, sentinel), never a system or protected volume, never STUDIO-SYS-02 (the live Drive mirror)."""
     why = guard.prove(root)
     if why:
         return why

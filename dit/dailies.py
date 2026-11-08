@@ -912,7 +912,7 @@ def _unlink(p):
 
 # ---------------------------------------------------------------------------------------------------------------- destinations
 def _dest_guard(root):
-    """A chosen destination: mounted, not the boot disk, never STUDIO-SYS-01 / A001 (name or UUID), never STUDIO-SYS-02 (the live Drive mirror)."""
+    """A chosen destination: mounted, not the boot disk, never a system or protected volume (name or UUID), never STUDIO-SYS-02 (the live Drive mirror)."""
     try:
         why = guard._mounted(root)
         if why:

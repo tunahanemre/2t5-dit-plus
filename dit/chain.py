@@ -276,7 +276,7 @@ class Hub:
             return
         if guard.excluded_name(os.path.basename(mount.rstrip("/"))):
             nm0 = os.path.basename(mount.rstrip("/"))
-            if guard.base_name(nm0) != "STUDIO-SYS-01":                # STUDIO-SYS-01 is always there; any other excluded name (A001 ...) gets ONE alert so a card with that label is not ignored in silence (audit N6)
+            if not guard.system_volume_name(nm0):                  # a system volume is always there; any other excluded name gets ONE alert so a card with that label is not ignored in silence (audit N6)
                 notify.alert("excluded_plugged", "%s was plugged in and is ignored (excluded volume, off limits). If this is a camera card, rename its volume." % guard.base_name(nm0),
                              card_key=nm0, level="warn", dedupe="excluded:%s" % guard.base_name(nm0), telegram=False)
             with self.lock:                                   # STUDIO-SYS-01 is excluded ALWAYS: not probed, not classified, never read or written
@@ -651,7 +651,7 @@ class Hub:
         self.schedule(jid)
 
     def next_roll(self, project_id, camera_id, letter, card):
-        """The next reel name for a CAMERA, shared by every card of that camera in the project (A001, A002 ... never A001 twice, so post never gets two reels with one name).
+        """The next reel name for a CAMERA, shared by every card of that camera in the project (A007, A008 ... never A007 twice, so post never gets two reels with one name).
         The counter is the highest number any of this camera's jobs already carries, plus one."""
         prefix = letter or "R"
         top = 0

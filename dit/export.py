@@ -44,7 +44,7 @@ def remembered_folder():
 
 def scope_jobs(scope):
     k = scope.get("kind")
-    if k == "clip":                                              # chosen clips: {"kind": "clip", "clips": [{"job_id": 3, "rel": "A001/C0001.MP4"}, ...]}
+    if k == "clip":                                              # chosen clips: {"kind": "clip", "clips": [{"job_id": 3, "rel": "A007/C0001.MP4"}, ...]}
         jobs = sorted({int(c["job_id"]) for c in scope.get("clips") or []})
         n = len(scope.get("clips") or [])
         if not jobs:

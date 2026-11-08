@@ -188,10 +188,16 @@ def suggest(camera, n=6):
 
 def rate(camera=None, codec=None, res=None, fps=None, setting=None, audio_ch=0):
     """One setup -> Mbps, MB/s, GB per recorded minute and hour, source, rank. Prefers the maker's own published row; scales only where the row allows it."""
-    rows = [e for e in load()["entries"] if (not camera or _norm(camera) in {_norm(e["maker"]), _norm(e.get("family")), *(_norm(m) for m in (e.get("cameras") or []))})
-            and (not codec or _norm(codec) in _norm(e["codec"])) and (not setting or _norm(setting) in _norm(e.get("profile") or e["codec"]))]
+    def pool(partial):
+        c = _norm(camera) if camera else None
+        def hit(e):
+            names = {_norm(e["maker"]), _norm(e.get("family")), *(_norm(m) for m in (e.get("cameras") or []))}
+            return not c or (any(c in n for n in names if n) if partial else c in names)
+        return [e for e in load()["entries"] if hit(e) and (not codec or _norm(codec) in _norm(e["codec"])) and (not setting or _norm(setting) in _norm(e.get("profile") or e["codec"]))]
+    rows = pool(False) or pool(True)               # the full name first; then the same partial match `formats` accepts ("fx6" finds "Sony FX6")
     if not rows:
-        raise ValueError("no library row for camera=%r codec=%r setting=%r" % (camera, codec, setting))
+        near = suggest(camera) if camera else []
+        raise ValueError("no library row for camera=%r codec=%r setting=%r%s" % (camera, codec, setting, ("; did you mean: " + ", ".join(near)) if near else ""))
     wh = _res(res)
     want_fps = float(fps) if fps else None
 

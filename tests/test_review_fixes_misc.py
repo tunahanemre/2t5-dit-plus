@@ -67,6 +67,14 @@ def test_the_state_poll_does_not_list_an_unknown_volume_every_time(w, monkeypatc
     assert calls == ["/Volumes/X"]
 
 
+def test_dp06_rate_finds_a_camera_by_the_short_name_formats_accepts():
+    from dit import calc
+    assert calc.rate(camera="fx6")["id"] == calc.rate(camera="Sony FX6")["id"]
+    assert calc.rate(camera="c70")["maker"] == "Canon"
+    with pytest.raises(ValueError, match="no library row"):
+        calc.rate(camera="zzfx")
+
+
 def test_the_day_hand_off_says_which_cards_were_left_out(w):
     pid = new_project(w)
     _job_with_roll(pid, "R001")

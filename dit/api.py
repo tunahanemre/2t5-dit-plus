@@ -52,7 +52,7 @@ def drive_card(hub, v=None, row=None):
 
 
 def report_title(level, ref):
-    """A name a person can read for a made report: 'Card report, Cam A A001 (CAMA_A001)' instead of 'card · job3' (review ux-shoot-day-09)."""
+    """A name a person can read for a made report: 'Card report, Cam A A007 (CAMA_A007)' instead of 'card · job3' (review ux-shoot-day-09)."""
     ref = str(ref or "")
     kind = {"card": "Card report", "thumbs": "Thumbnail sheet", "clips": "Clip list", "day": "Day report", "project": "Project report", "clip": "Clip report", "volume": "Drive report", "contact": "Contact sheet"}.get(level, str(level).capitalize())
     import re

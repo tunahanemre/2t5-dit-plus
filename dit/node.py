@@ -75,7 +75,7 @@ _GENERIC = {"", "mac", "macbook", "localhost", "macbook-pro", "macbook-air", "im
 
 
 def default_name(host=None, model=None):
-    """A name a person can tell apart on the link bar ('Synced with MacBook Pro'). The host name is used when it is specific (studio-mac); a generic one
+    """A name a person can tell apart on the link bar ('Synced with MacBook Pro'). The host name is used when it is specific (a named host); a generic one
     ('Mac', 'localhost', 'MacBook-Pro') is replaced by the model family when the Mac says it (review sync-9)."""
     h = (host if host is not None else socket.gethostname()).split(".")[0]
     if h.strip().lower() not in _GENERIC:
