@@ -151,7 +151,7 @@ th .u{text-transform:none}
 .fin1.ok{border-color:color-mix(in srgb,var(--ok) 60%,var(--line));background:linear-gradient(90deg,color-mix(in srgb,var(--ok) 10%,var(--surface)),var(--surface) 60%)}.fin1.bad{border-color:var(--bad);background:linear-gradient(90deg,color-mix(in srgb,var(--bad) 14%,var(--surface)),var(--surface) 60%)}
 .fin1 b{font:800 16px var(--sans)}.fin1 .v{font-weight:650}.fin1.ok .v{color:var(--ok)}.fin1.bad .v{color:var(--bad)}
 .fin1+.det{margin:-4px 0 var(--s2)}
-.pulse{display:inline-flex;align-items:center;gap:6px;font:700 11px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}.pulse i{width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 10px var(--glow-ok);animation:pl 1.6s ease-in-out 8}@keyframes pl{50%{opacity:.25}}
+.pulse{display:inline-flex;align-items:center;gap:6px;font:700 11px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}.pulse i{width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 10px var(--glow-ok);animation:pl 1.6s ease-in-out infinite}@keyframes pl{50%{opacity:.25}}
 .pulse.off i{background:var(--bad);animation:none}
 
 /* ---------- live job: a monitor with framing corners ---------- */

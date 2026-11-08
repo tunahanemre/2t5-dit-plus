@@ -129,7 +129,7 @@ const DITQueue = (() => {
     if (!act.length && !Q.pausedAll) { if (w) w.hidden = true; return; }
     if (!w) { w = document.createElement('span'); w.id = 'px-job'; w.className = 'px-job'; top.insertBefore(w, document.getElementById('px-batt') || document.getElementById('stat')); }
     w.hidden = false; const tot = act.reduce((n, j) => n + (j.total || 0), 0), dn = act.reduce((n, j) => n + (j.done || 0), 0), f = tot ? dn / tot : 0, cur = run[0] && run[0].frac != null ? run[0].frac : f;
-    w.innerHTML = `<button type="button" class="chip px-jb" id="px-jb" title="Proxy jobs. Opens the queue on the Offload page.">${Q.pausedAll ? 'Queue on hold' : run.length ? `Proxies ${dn}/${tot} · ${pct(cur)}%` : 'Proxies queued'}<span class="bar mini"><i style="width:${pct(f)}%"></i></span></button><button type="button" class="btn ghost px-sa" data-qall="${Q.pausedAll ? 'resume' : 'stop'}" ${S.ro ? 'disabled' : ''}>${Q.pausedAll ? 'Resume all' : 'Stop all'}</button>`;
+    w.innerHTML = `<button type="button" class="chip px-jb" id="px-jb" title="Proxy jobs. Opens the queue on the Offload page.">${Q.pausedAll ? 'Queue on hold' : run.length ? `Proxies ${dn}/${tot} · ${pct(cur)}%` : 'Proxies queued'}<span class="bar mini" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct(f)}" aria-label="All proxy jobs progress"><i style="width:${pct(f)}%"></i></span></button><button type="button" class="btn ghost px-sa" data-qall="${Q.pausedAll ? 'resume' : 'stop'}" ${S.ro ? 'disabled' : ''}>${Q.pausedAll ? 'Resume all' : 'Stop all'}</button>`;
   }
   const delay = () => { const run = Q.jobs.some((j) => j.state === 'running'); return (run ? 3000 : 30000) * (DITPower.on() ? 3 : 1); };
   async function load(force) {

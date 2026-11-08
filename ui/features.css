@@ -110,7 +110,7 @@ body.sorting{user-select:none;cursor:grabbing}
 /* ---------- Match view ---------- */
 .match{margin-top:12px}
 .mhead{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;margin-bottom:14px}
-.live{display:inline-flex;gap:7px;align-items:center;font:800 12px var(--mono);color:var(--ok);text-transform:uppercase;letter-spacing:.07em;text-shadow:0 0 12px var(--glow-ok)}.live i{width:9px;height:9px;border-radius:50%;background:var(--ok);animation:pl 1.6s ease-in-out 8}
+.live{display:inline-flex;gap:7px;align-items:center;font:800 12px var(--mono);color:var(--ok);text-transform:uppercase;letter-spacing:.07em;text-shadow:0 0 12px var(--glow-ok)}.live i{width:9px;height:9px;border-radius:50%;background:var(--ok);animation:pl 1.6s ease-in-out infinite}
 .mgrid{position:relative;display:grid;grid-template-columns:minmax(0,1fr) clamp(56px,14vw,220px) minmax(0,1fr)}
 .mgrid .mcv{grid-column:1}.mgrid .mcs{grid-column:3}.mlines{position:absolute;left:0;top:0;width:100%;pointer-events:none;overflow:visible}
 .mcol{display:flex;flex-direction:column;gap:12px}.mcol h3,.tray h3{margin:0 0 2px;font:700 12px var(--mono);text-transform:uppercase;letter-spacing:.1em;color:var(--muted)}
@@ -188,3 +188,9 @@ label.f.fa{color:var(--ink)}label.f.fa small.ag{margin-left:4px;vertical-align:m
 #lwait[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
 .sug .btn:focus-visible,.agz .btn:focus-visible,#lwait:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 @media (max-width:760px){.sug{max-width:none}.sug-b .btn{flex:1 1 120px}.agz .ua{flex:1 1 100%}}
+/* report logos: a drop zone and a list. Dragging over only changes color; the zone, the message slot and the rows keep their size (no jumps) */
+.lg-box{margin:var(--s3) 0}.lg-drop{display:flex;align-items:center;justify-content:space-between;gap:var(--s3);flex-wrap:wrap;min-height:64px;margin-top:6px;padding:10px var(--s3);border:1px dashed var(--line2);background:var(--surface2);color:var(--muted)}
+.lg-drop.over{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,var(--surface2));color:var(--ink)}
+.lg-msg{min-height:44px;margin-top:6px}.lg-list{list-style:none;margin:0;padding:0}.lg-list li{display:flex;align-items:center;justify-content:space-between;gap:var(--s3);min-height:44px;border-bottom:1px solid var(--line)}
+.lg-list .mono{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#pj-earlier{margin-top:var(--s3)}#pj-earlier-body{padding-top:var(--s2)}

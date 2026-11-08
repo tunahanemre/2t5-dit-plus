@@ -10,7 +10,7 @@ const CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke
 async function api(path, body) {
   const r = await fetch('/api' + path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) { if (r.status === 403) { S.ro = true; $('#rob').hidden = false; } throw new Error(j.error || r.statusText); }
+  if (!r.ok) { if (r.status === 403) { S.ro = true; $('#rob').hidden = false; } const er = new Error(j.error || r.statusText); er.canForce = !!j.can_force; throw er; }
   return j;
 }
 const act = async (path, body, msg) => { try { const r = await api(path, body || {}); if (msg) toast(msg); await poll(); return r; } catch (e) { toast(e.message, 5000); } };
@@ -214,6 +214,7 @@ async function viewSetup() {
   const cams = gear.gear.filter((g) => g.grp === 'Cameras'), lenses = gear.gear.filter((g) => g.grp === 'Lenses'), media = gear.gear.filter((g) => ['Media', 'Cards'].includes(g.grp));
   const disabled = S.ro ? 'disabled' : '';
   $("#main").innerHTML = `${window.DITReady ? DITReady.panel() : ""}<h2 class="sec">Project</h2><div class="panel"><div class="row">${pr.projects.map((p) => `<span class="row"><button class="btn ${cur && cur.id === p.id ? 'pri' : ''}" data-a="activate" data-id="${p.id}">${esc(p.name)}</button>${delBtn('project', p.id, p.name)}</span>`).join('') || '<span class="muted">No project yet.</span>'}</div>
+  ${cur && S.st.dual ? `<details class="sec2" id="pj-earlier" data-pid="${cur.id}"><summary>Earlier versions of this project</summary><div class="small muted" id="pj-earlier-body">Loading...</div></details>` : ''}
   <div class="row"><label class="f">New project name<input id="np" size="34" placeholder="2026-11-CLIENT-DESCRIPTION"></label><label class="f">Client<input id="npc" size="14"></label><label class="f">GB per shooting day (estimate)<input id="npg" size="6" value="200"></label><button class="btn pri" data-a="newproject" ${disabled}>Create and use</button></div></div>
   ${cur ? `<h2 class="sec">Shooting days · ${esc(cur.name)}</h2><div class="panel"><div class="row">${det.days.map((d) => `<span class="chip ${d.status === 'open' ? 'ok' : ''}">D${String(d.n).padStart(2, '0')} ${esc(d.date)} · ${d.cards} cards · ${esc(d.status)}</span>`).join('')}<button class="btn" data-a="addday" ${disabled}>Add today's shooting day</button></div><div class="muted">A first card also opens today's day by itself.</div></div>
   <h2 class="sec">Backup drives</h2><div class="panel"><div class="row">${[...det.drives].map((d) => `<span class="chip ok">Copy ${esc(d.role)}: ${esc(d.name)}</span>`).join('') || '<span class="muted">No drive assigned yet.</span>'}</div>
@@ -228,7 +229,7 @@ async function viewDisks() {
   const j = await api('/index/drives');
   const px = S.st.dual ? await api('/index/peer-drives').catch(() => ({ drives: [] })) : { drives: [] };
   const peerHtml = px.drives.length ? `<h2 class="sec">On the other Mac (index pulled over the link; names, sizes and dates only)</h2><table><tr><th>Mac</th><th>Drive</th><th>Kind</th><th>Files</th><th>Indexed</th><th>Plugged in there</th></tr>${px.drives.map((d) => `<tr><td>${esc(d.peer || 'slot ' + d.slot)}</td><td>${esc(d.name)}</td><td>${esc(d.kind || '')}</td><td>${(d.files || 0).toLocaleString('en-GB')}</td><td>${esc(d.snap_finished || 'never')}</td><td>${d.attached ? 'yes' : 'no (last seen ' + esc(d.last_seen || '?') + ')'}</td></tr>`).join('')}</table>` : '';
-  $('#main').innerHTML = `<div class="row"><input id="iq" aria-label="Search every indexed drive and card" placeholder="Search every indexed drive and card" size="46"></div><div id="isr"></div><div class="grid">${j.drives.map((d) => `<article class="dc"><h3>${esc(d.name)}<span class="chip">${esc(d.kind || '')}</span>${d.attached ? '' : '<span class="chip">not attached</span>'}</h3><div class="where">${d.files.toLocaleString('en-GB')} files indexed${d.last ? ' · last complete index ' + esc(d.last.finished) + ' (+' + d.last.added + ' / -' + d.last.removed + ' / ~' + d.last.changed + ')' : ' · not indexed yet'}</div>${d.running ? '<span class="bar"><i style="width:100%;opacity:.4"></i></span>' : ''}<div class="foot"><span class="grow"></span><button class="btn" data-a="browse" data-key="${esc(d.key)}">Browse</button><button class="btn" data-a="snaps" data-key="${esc(d.key)}">History</button><button class="btn pri" data-a="reindex" data-key="${esc(d.key)}" ${d.attached && !S.ro ? '' : 'disabled'}>${d.last ? 'Re-index' : 'Index'}</button></div></article>`).join('') || '<div class="muted">Drives and cards appear here when plugged in.</div>'}</div><div id="ibrowse"></div>${peerHtml}`;
+  $('#main').innerHTML = `<div class="row"><input id="iq" aria-label="Search every indexed drive and card" placeholder="Search every indexed drive and card" size="46"></div><div id="isr"></div><div class="grid">${j.drives.map((d) => `<article class="dc"><h3>${esc(d.name)}<span class="chip">${esc(d.kind || '')}</span>${d.attached ? '' : '<span class="chip">not attached</span>'}</h3><div class="where">${d.files.toLocaleString('en-GB')} files indexed${d.last ? ' · last complete index ' + esc(d.last.finished) + ' (+' + d.last.added + ' / -' + d.last.removed + ' / ~' + d.last.changed + ')' : ' · not indexed yet'}</div>${d.running ? `<span class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="Indexing ${esc(d.name)}"><i style="width:100%;opacity:.4"></i></span>` : ''}<div class="foot"><span class="grow"></span><button class="btn" data-a="browse" data-key="${esc(d.key)}">Browse</button><button class="btn" data-a="snaps" data-key="${esc(d.key)}">History</button><button class="btn pri" data-a="reindex" data-key="${esc(d.key)}" ${d.attached && !S.ro ? '' : 'disabled'}>${d.last ? 'Re-index' : 'Index'}</button></div></article>`).join('') || '<div class="muted">Drives and cards appear here when plugged in.</div>'}</div><div id="ibrowse"></div>${peerHtml}`;
   $('#iq').addEventListener('input', debounce(async () => { const q = $('#iq').value; if (!q) { $('#isr').innerHTML = ''; return; } const [r, pr] = await Promise.all([api('/index/search?q=' + encodeURIComponent(q)), S.st.dual ? api('/index/peer-search?q=' + encodeURIComponent(q)).catch(() => ({ results: [] })) : { results: [] }]); $('#isr').innerHTML = `<table><tr><th>Drive</th><th>Path</th><th>Size</th></tr>${r.results.map((x) => `<tr><td>${esc(x.drive)}</td><td>${esc(x.path)}</td><td>${fb(x.size)}</td></tr>`).join('')}${pr.results.map((x) => `<tr><td>${esc(x.drive)} <span class="chip">${esc(x.peer || 'other Mac')}${x.attached ? '' : ' · not plugged in'}</span></td><td>${esc(x.path)}</td><td>${fb(x.size)}</td></tr>`).join('')}</table>`; }, 250));
 }
 
@@ -321,7 +322,7 @@ async function poll() {
     S.st = st; S.ro = !!st.read_only; S.okAt = Date.now(); setDown(false); $('#rob').hidden = !S.ro;
     const dn = st.day ? `D${String(st.day.n).padStart(2, '0')}` : '';
     { const p = $('#proj'), nm = st.project ? st.project.name : '', m = /^(\d{4}-\d{2}-)(.+)$/.exec(nm);   /* a phone hides the year-month prefix (every name starts with it) and keeps the client part */
-      if (!st.project) p.textContent = 'No project: pick one in Setup'; else p.innerHTML = (m ? '<span class="pj-d">' + esc(m[1]) + '</span>' + esc(m[2]) : esc(nm)) + (dn ? ' · ' + esc(dn) : '');
+      if (!st.project) p.textContent = 'No project'; else p.innerHTML = (m ? '<span class="pj-d">' + esc(m[1]) + '</span>' + esc(m[2]) : esc(nm)) + (dn ? ' · ' + esc(dn) : '');
       p.title = st.project ? nm + (dn ? ' · ' + dn : '') + '. Opens Setup.' : 'Project and shooting day. Opens Setup.'; }
     $('#proj').className = 'chip ' + (st.project ? '' : 'warn'); $('#dayc').textContent = st.day ? `${dn} · ${st.day.date}` : 'no shooting day yet';
     const set = (id, t, c) => { const e = $(id); if (e) { e.textContent = t; if (c != null) e.className = 'chip ' + c; } };
@@ -363,6 +364,18 @@ function initDrag() {
 
 
 /* ---------- actions ---------- */
+/* Earlier versions of the project: what the other Mac overwrote (read only: there is no put-back on the server, so the text says to copy values back by hand) */
+document.addEventListener('toggle', async (e) => {
+  const t = e.target; if (!t.matches || !t.matches('#pj-earlier') || !t.open) return;
+  const host = $('#pj-earlier-body');
+  try {
+    const j = await api('/project/' + t.dataset.pid + '/earlier');
+    const when = (s) => s ? madeAt(s) : '';
+    host.innerHTML = j.versions.length
+      ? `<p>These are versions that the other Mac replaced with a newer save. Nothing is lost. This list is read only: to bring a value back, type it into the project again.</p><table><tr><th>Replaced</th><th>Saved on the Mac</th><th>Name</th><th>Client</th><th>GB per day</th><th>Notes</th></tr>${j.versions.map((v) => `<tr><td>${esc(when(v.kept_at))}</td><td>${esc(v.wslot == null ? '' : 'Mac ' + v.wslot)}</td><td>${esc(v.row.name || '')}</td><td>${esc(v.row.client || '')}</td><td>${esc(v.row.daily_gb == null ? '' : v.row.daily_gb)}</td><td>${esc(v.row.descr || v.row.notes || '')}</td></tr>`).join('')}</table>`
+      : 'No earlier versions: nothing of this project was replaced by the other Mac.';
+  } catch (err) { host.textContent = 'Could not load earlier versions: ' + err.message; }
+}, true);
 document.addEventListener('toggle', (e) => { const t = e.target; if (t.matches && t.matches('details[data-det]')) { t.open ? S.det.add(t.dataset.det) : S.det.delete(t.dataset.det); save(); } }, true);
 document.addEventListener('change', (e) => { if (e.target.id === 'cm-g') { const o = e.target.selectedOptions[0], s = $('#cm-s'); if (o && s && o.dataset.serial) s.value = o.dataset.serial; } });
 document.addEventListener('change', async (e) => { const k = e.target.dataset && e.target.dataset.set; if (k) { await act('/settings', { [k]: e.target.checked }, 'Saved'); } });
@@ -412,7 +425,16 @@ document.addEventListener('click', async (e) => {
     case 'gearrefresh': { const r = await act('/gear/refresh', {}); toast(r && r.ok ? r.n + ' gear items loaded' : 'The gear list could not be reached: using the saved one'); return show('setup'); }
     case 'buildproj': return act('/report/build', { level: 'project', id: +id }, 'Report built');
     case 'buildday': return act('/report/build', { level: 'day', id: +id }, 'Report built');
-    case 'closeday': { const r = await act('/day/close', { id: +id }, 'Day closed'); return show('reports'); }
+    case 'closeday': {
+      const go = async (force) => { try { await api('/day/close', force ? { id: +id, force: true } : { id: +id }); toast('Day closed'); await poll(); return true; } catch (e) { if (!e.canForce) toast(e.message, 5000); return e; } };
+      const r = await go(false);
+      if (r === true) return show('reports');
+      if (r && r.canForce) {                       /* a refusal, shown in the page (in-page dialog, nothing behind it moves) with the way to overrule it */
+        const d = KIT.dialog({ title: 'This day is not ready to close', html: `<p id="cd-why" role="alert">${esc(r.message)}</p><div class="dlg-foot"><button type="button" class="btn" data-cd="no">Not now</button><button type="button" class="btn pri" data-cd="force">Close the day anyway</button></div>` });
+        d.el.addEventListener('click', async (ev) => { const b = ev.target.closest('[data-cd]'); if (!b) return; if (b.dataset.cd === 'no') return d.close(); b.disabled = true; const r2 = await go(true); d.close(); if (r2 === true) show('reports'); });
+      }
+      return;
+    }
     case 'reverifyday': { $('#rvres').textContent = 'Reading every verified file again on every connected copy...'; const r = await act('/reverify', { day_id: +id }); $('#rvres').textContent = r ? `Checked ${r.checked} files: ${r.bad.length ? r.bad.length + ' problem(s): ' + r.bad.slice(0, 3).join('; ') : 'all match the recorded checksums'}${r.missing.length ? ' · ' + r.missing.join('; ') : ''}` : ''; return; }
     case 'reindex': await act('/index/reindex', { drive: b.dataset.key }, 'Re-indexing'); return setTimeout(() => show('disks'), 1500);
     case 'browse': { const j = await api('/index/browse?drive=' + encodeURIComponent(b.dataset.key) + '&path=' + encodeURIComponent(b.dataset.path || '')); $('#ibrowse').innerHTML = `<h2 class="sec">${esc(j.path || '/')}</h2><table>${j.folders.map((f) => `<tr><td><button class="btn ghost" data-a="browse" data-key="${esc(b.dataset.key)}" data-path="${esc((j.path ? j.path + '/' : '') + f.name)}">${esc(f.name)}/</button></td><td>${f.files} files</td><td>${fb(f.bytes)}</td></tr>`).join('')}${j.files.map((f) => `<tr><td>${esc(f.name)}</td><td></td><td>${fb(f.size)}</td></tr>`).join('')}</table>`; return; }

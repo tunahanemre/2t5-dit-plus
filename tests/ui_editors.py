@@ -5,6 +5,8 @@ import json, os, signal, subprocess, sys, tempfile, time, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import quiet_first_run, SANDBOX, wait_for
 PORT = 2572
+import base64
+PNG1 = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
 
 
 def reopen(pg):
@@ -59,7 +61,9 @@ try:
         pg.screenshot(path=os.path.join(root, "expected.png"))
         # report setup
         pg.click('.tab[data-v="reports"]'); pg.wait_for_selector(".rsetup summary", timeout=10000); pg.click(".rsetup summary"); pg.wait_for_selector("#rh-save", timeout=10000)      # report setup sits under the Reports tab
-        pg.fill("#rh-production", "UI Editors Film"); pg.fill("#rh-director", "Ayse"); pg.fill("#rh-logos", "/nonexistent/logo.png")
+        pg.fill("#rh-production", "UI Editors Film"); pg.fill("#rh-director", "Ayse"); pg.set_input_files("#lg-file", files=[{"name": "logo.png", "mimeType": "image/png", "buffer": PNG1}])      # the hidden input, never the OS chooser
+        pg.wait_for_selector("#lg-list li .mono", timeout=8000)
+        out["logo_listed"] = pg.inner_text("#lg-list").startswith("logo-") and len(call("GET", "/report/logos")["logos"]) == 1
         pg.click("#rh-save"); time.sleep(1.2)
         out["header_saved"] = call("GET", "/report/furniture")["custom"]["header"].get("production") == "UI Editors Film"
         reopen(pg); pg.wait_for_selector("#ly-save"); pg.fill("#ly-name", "Mini")
