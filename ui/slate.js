@@ -39,7 +39,8 @@
   function slateChip(c) {
     const s = c.slate; if (!s || !s.thumb) return '';
     const v = ['scene', 'shot', 'take'].map((f) => { const e = (c.user || {})[f]; return e && e.v ? f[0].toUpperCase() + f.slice(1) + ' ' + e.v : ''; }).filter(Boolean).join(' ');
-    return `<button type="button" class="slate" data-slate title="Read from the clapperboard. Click to correct it."><img alt="" loading="lazy" src="/api/thumb/${c.job_id}/${encodeURIComponent(c.rel)}?kind=slate"><span><span class="sv">${esc(v || 'Slate')}</span> <span class="sf">from slate</span></span></button>`;
+    const unread = !v && s.unread;           // a slate was seen, nothing was sure enough to write: say so, never a guess
+    return `<button type="button" class="slate${unread ? ' unread' : ''}" data-slate title="${unread ? "A clapperboard was found but could not be read with enough certainty. Click to type scene / shot / take from the frame." : 'Read from the clapperboard. Click to correct it.'}"><img alt="" loading="lazy" src="/api/thumb/${c.job_id}/${encodeURIComponent(c.rel)}?kind=slate"><span>${unread ? `<span class="sv">Slate found, couldn't read</span>` : `<span class="sv">${esc(v || 'Slate')}</span> <span class="sf">from slate</span>`}</span></button>`;
   }
   function editorHtml(c) {
     const ro = S.ro ? 'disabled' : '', lab = val(c, 'label');
@@ -55,7 +56,7 @@
     const more = Object.entries(s.fields || {}).filter(([f]) => !['scene', 'shot', 'take'].includes(f)).map(([f, v]) => `${esc(f)} ${esc(v)}`).join(' · ');
     const at = s.t == null ? '' : ` at ${Math.floor(s.t / 60)}:${String(Math.floor(s.t % 60)).padStart(2, '0')} (${s.region === 'tail' ? 'end of clip' + (s.upside_down ? ', upside down' : '') : 'start of clip'})`;
     return `<div class="cl-slate">${s.thumb ? `<img alt="Slate frame" loading="lazy" src="/api/thumb/${c.job_id}/${encodeURIComponent(c.rel)}?kind=slate">` : ''}
-      <div class="small muted">Slate read${at}${s.conf != null ? `, ${Math.round(s.conf * 100)}% sure` : ''}.${more ? `<br>Also on the slate: ${more}` : ''}</div></div>`;
+      <div class="small muted">${s.unread && !Object.keys(s.fields || {}).length ? `Slate found${at}, but not read with enough certainty, so nothing was filled in. Type scene / shot / take from this frame.` : `Slate read${at}${s.conf != null ? `, ${Math.round(s.conf * 100)}% sure` : ''}.`}${more ? `<br>Also on the slate: ${more}` : ''}</div></div>`;
   }
   function rowHtml(c, i) {
     const k = key(c), ro = S.ro ? 'disabled' : '', rate = val(c, 'rating'), isOpen = L.open.has(k);
