@@ -25,7 +25,7 @@ def describe(path, probe, tdir=None, key="", qc=True):
         return {"ok": False, "error": info.get("error"), "chips": soundqc.chips(info, None, db.get_setting("project_sample_rate", 48000))}, []
     fm, ix, bx = info["format"], info.get("ixml") or {}, info.get("bext") or {}
     fps = tc_fps_of(info)
-    drop = "DF" in str(ix.get("tc_flag") or "").upper()
+    drop = str(ix.get("tc_flag") or "").strip().upper() in ("DF", "DROP", "DROPFRAME", "DROP FRAME")        # exact: "NDF" contains "DF" but is non-drop
     label = tcm.seconds_to_label(info["start_seconds"], fps, drop) if info.get("start_seconds") is not None else None
     tracks = None
     if qc:
