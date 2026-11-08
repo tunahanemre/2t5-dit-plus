@@ -19,7 +19,7 @@ WHERE: `_DIT-PROXIES/<preset>/<roll>/<folders of the source>/` on Copy A (then B
 from __future__ import annotations
 import copy, glob, json, logging, os, re, resource, shutil, signal, subprocess, tempfile, threading, time
 from fractions import Fraction
-from . import config, db, guard, node, slate as slatem, tc as tcm, decoders, meta, luts, proxy, power
+from . import config, db, guard, node, slate as slatem, tc as tcm, decoders, meta, luts, proxy, power, scratch
 
 log = logging.getLogger("dit.dailies")
 TASKPOLICY = "/usr/sbin/taskpolicy"
@@ -523,7 +523,7 @@ def _write_pids():
             os.makedirs(config.STATE_DIR, exist_ok=True)
             with open(_pidfile() + ".tmp", "w") as f:
                 json.dump(PIDS, f)
-            os.replace(_pidfile() + ".tmp", _pidfile())
+            os.rename(_pidfile() + ".tmp", _pidfile())
         except OSError:
             pass
 
@@ -545,7 +545,7 @@ def reap_orphans():
         except (OSError, subprocess.SubprocessError, ValueError):
             pass
     try:
-        os.unlink(_pidfile())
+        scratch.drop(_pidfile())
     except OSError:
         pass
     return n
@@ -742,7 +742,7 @@ def encode_clip(facts, preset, out_final, runner, hw_first=True, verify=True):
             _unlink(part)
         if err:
             return {"ok": False, "reason": err[-300:]}
-        os.replace(part, out_final)
+        os.rename(part, out_final)
     except Stopped:
         _unlink(part)
         raise
@@ -752,7 +752,7 @@ def encode_clip(facts, preset, out_final, runner, hw_first=True, verify=True):
             for f in glob.glob(os.path.join(tmpd, "*")):
                 _unlink(f)
             try:
-                os.rmdir(tmpd)
+                scratch.drop_empty_dir(tmpd)
             except OSError:
                 pass
     if not verify:
@@ -767,8 +767,8 @@ def encode_clip(facts, preset, out_final, runner, hw_first=True, verify=True):
 
 def _unlink(p):
     try:
-        os.unlink(p)
-    except OSError:
+        scratch.drop(p)                                  # our own scratch / half-written files only (dit/scratch.py refuses anything else)
+    except (OSError, ValueError):
         pass
 
 

@@ -11,7 +11,7 @@
 Resolve itself is never used as a decoder (a project is open in it). Nothing here signs up for anything: a missing decoder is reported with the page to get it from."""
 from __future__ import annotations
 import glob, hashlib, os, shutil, subprocess, tempfile, threading
-from . import config, meta
+from . import config, meta, scratch
 
 SDK_ROOTS = ["/Applications/Blackmagic RAW/Blackmagic RAW SDK/Mac"]
 LIB_CANDIDATES = [r + "/Libraries" for r in SDK_ROOTS] + ["/Applications/Blackmagic RAW/Blackmagic RAW Player.app/Contents/Frameworks",
@@ -91,7 +91,7 @@ def braw_bin(build=True):
                                capture_output=True, timeout=240)
             if r.returncode != 0 or not os.path.isfile(tmp):
                 return None
-            os.replace(tmp, out)
+            os.rename(tmp, out)
             return out
         except (OSError, subprocess.SubprocessError):
             return None
@@ -277,11 +277,11 @@ def frame_jpeg(path, tech, frame, width, fam=None, timeout=60, pre=None):
         finally:
             for f in glob.glob(os.path.join(d, "*")):
                 try:
-                    os.unlink(f)
+                    scratch.drop(f)
                 except OSError:
                     pass
             try:
-                os.rmdir(d)
+                scratch.drop_empty_dir(d)
             except OSError:
                 pass
     return None, note_for(fam)

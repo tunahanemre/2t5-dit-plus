@@ -495,3 +495,31 @@ def test_power_saver_battery_floor_and_start_now(pj, monkeypatch):
     assert drain(wk) == 1
     monkeypatch.setattr(power, "FAKE", {"pct": 28, "ac": True, "charging": False, "has_battery": True}); power._cache["v"] = None
     assert power.gate() == (True, None)
+
+
+def test_scratch_removes_only_our_own_files(tmp_path):
+    """dit/scratch.py is the only code in the package that removes anything, and it refuses every path that is not our own scratch (test_scenarios exempts it on that basis)."""
+    from dit import scratch
+    d = tmp_path / "CARD" / "_DIT-PROXIES" / "_player" / "A"
+    d.mkdir(parents=True)
+    ours = [d / "C001.mp4", d / "C001.c0.mp4", d / "C001.list.txt", tmp_path / "CARD" / "X.part-123.mov", tmp_path / "CARD" / "X.part-9.mxf"]
+    keep = [tmp_path / "CARD" / "A001_C001.mov", tmp_path / "CARD" / "A001_C001.braw", tmp_path / "CARD" / "A001_C001.MXF", tmp_path / "CARD" / "notes.txt", tmp_path / "CARD" / "Proxy.mp4",
+            tmp_path / "CARD" / "A001.mov.part", tmp_path / "ascmhl.xml", tmp_path / "CARD" / "_DIT-PROXIES" / "x.mov"]
+    for p in ours + keep:
+        p.write_bytes(b"x")
+    for p in keep:
+        with pytest.raises(ValueError):
+            scratch.drop(str(p))
+        assert p.exists()
+    with pytest.raises(ValueError):
+        scratch.drop(str(tmp_path / "CARD" / ".." / "CARD" / "A001_C001.mov"))
+    for p in ours:
+        scratch.drop(str(p))
+        assert not p.exists()
+    scratch.drop(str(ours[0]))                                  # already gone: fine
+    (tmp_path / "dit-px-abc").mkdir()
+    (tmp_path / "dit-px-abc" / "f.tif").write_bytes(b"x")
+    scratch.drop_empty_dir(str(tmp_path / "dit-px-abc")); assert (tmp_path / "dit-px-abc").exists()          # not empty: left alone
+    scratch.drop(str(tmp_path / "dit-px-abc" / "f.tif")); scratch.drop_empty_dir(str(tmp_path / "dit-px-abc")); assert not (tmp_path / "dit-px-abc").exists()
+    with pytest.raises(ValueError):
+        scratch.drop_empty_dir(str(tmp_path / "CARD"))

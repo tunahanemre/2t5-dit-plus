@@ -90,7 +90,7 @@ def _write_cube(path, title, fn, n=33):
                 for ri in range(n):
                     o = fn(ri / (n - 1), gi / (n - 1), bi / (n - 1))
                     f.write("%.6f %.6f %.6f\n" % tuple(min(max(v, 0.0), 1.0) for v in o))
-    os.replace(tmp, path)
+    os.rename(tmp, path)
 
 
 def _gen_logc3(r, g, b):
@@ -185,12 +185,12 @@ def add_show(name, text):
     if not os.path.isfile(p):
         with open(p + ".tmp", "w") as f:
             f.write(text)
-        os.replace(p + ".tmp", p)
+        os.rename(p + ".tmp", p)
     idx = _show_index()
     idx[i] = {"name": name, "dim": dim, "size": size, "added": __import__("time").strftime("%Y-%m-%dT%H:%M:%S")}
     with open(os.path.join(_show_dir(), "index.json.tmp"), "w") as f:
         json.dump(idx, f)
-    os.replace(os.path.join(_show_dir(), "index.json.tmp"), os.path.join(_show_dir(), "index.json"))
+    os.rename(os.path.join(_show_dir(), "index.json.tmp"), os.path.join(_show_dir(), "index.json"))
     return next(x for x in catalog() if x["id"] == i)
 
 

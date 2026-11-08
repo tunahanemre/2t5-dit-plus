@@ -233,11 +233,11 @@ def build_player(job_id, rel, runner):
             for x in (lst,):
                 dailies._unlink(x)
             if not err:
-                os.replace(joined, out)
+                os.rename(joined, out)
             else:
                 dailies._unlink(joined)
         elif not err and parts and parts[0] != out:
-            os.replace(parts[0], out)
+            os.rename(parts[0], out)
     except dailies.Stopped:
         err = "stopped"
         raise
