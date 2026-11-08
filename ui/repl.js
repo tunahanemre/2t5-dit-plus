@@ -19,6 +19,7 @@
     if (!L) return ['', 'Checking', '', ''];
     const peer = L.peer || 'The other Mac';
     if (L.role === 'node') {
+      if (L.state === 'single') return ['', 'This Mac only', '', ''];          /* no other Mac set up: neutral, never a warning */
       if (L.tone === 'ok') return ['ok', 'Both Macs linked', '', 'ok'];
       if (L.state === 'catching_up') return ['warn', 'Syncing', L.text, 'calm'];
       if (/not running on this Mac/i.test(L.text || '')) return ['bad', 'Not syncing', L.text, 'bad'];
@@ -41,8 +42,8 @@
   window.__banner = chrome;
   /* dual-active node: the bar has THREE states (synced / catching up / not syncing) and a home-copy note; no promote button, nobody is "the primary" */
   function paintNode() {
-    role.textContent = L.tone === 'ok' ? 'SYNCED' : L.tone === 'warn' ? 'CATCHING UP' : 'NOT SYNCING';
-    role.className = 'chip ' + (L.tone || 'bad');
+    role.textContent = L.state === 'single' ? 'THIS MAC ONLY' : L.tone === 'ok' ? 'SYNCED' : L.tone === 'warn' ? 'CATCHING UP' : 'NOT SYNCING';
+    role.className = 'chip ' + (L.state === 'single' ? '' : (L.tone || 'bad'));
     const home = L.home ? ' · Home copy on STUDIO-SYS-01: ' + (L.home.last_at ? new Date(L.home.last_at * 1000).toTimeString().slice(0, 5) : 'not yet') + (L.home.error ? ' (' + L.home.error + ')' : '') : '';
     text.textContent = (L.text || '') + home;
     btn.hidden = true; if (!open) sheet.hidden = true;
@@ -110,5 +111,6 @@
       err.textContent = 'Not back yet; reload the page in a moment.';
     } catch (x) { busy = false; if (err) err.textContent = x.message; const g = q('#lgo'); if (g) g.disabled = false; }
   });
-  poll(); setInterval(poll, 3000);
+  poll(); setInterval(() => { if (!document.hidden) poll(); }, 3000);           /* a hidden window does not ask (review speed-7) */
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
 })();

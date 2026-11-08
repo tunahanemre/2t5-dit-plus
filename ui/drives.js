@@ -19,7 +19,8 @@
   const DONE = { card: 'will be copied as a camera card', target: 'will be used as a backup drive', ignore: 'is ignored. The app will not touch it' };
   const WORD = { card: 'Camera card', target: 'Backup drive', ignore: 'Ignored' };
   const BLOCK_DEFAULT = 'This is an archive drive, so it can never be a camera card.';
-  let list = [], later = false, lastCount = null, lastFetch = 0, busy = false, sigShown = '', opener = null, known = null, deferredSig = '';
+  let list = [], later = false, lastCount = null, lastFetch = 0, busy = false, sigShown = '', opener = null, known = null, deferredSig = '', shownAt = 0;
+  const isTyping = (el) => !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
   const ok = () => !!(S.st && 'drives_pending' in S.st);
   const cardOk = (d) => d.card_allowed !== false;
   const defOf = (d) => d.kind === 'start' ? 'card' : (d.suggestion === 'card' && !cardOk(d)) ? 'ignore' : (d.suggestion || 'ignore');
@@ -57,7 +58,16 @@
       ${n > 1 ? `<div class="dv-next"><b>Waiting after this one</b><ul>${list.slice(1).map((x) => `<li>${esc(x.name)}<span>${esc(meta(x))}</span></li>`).join('')}</ul></div>` : ''}
       <div class="dv-hint">Enter picks the suggested choice. Nothing is changed on the drive.</div></div>`;
     const first = r.hidden || sigShown !== sig;
-    if (first) { if (r.hidden) opener = document.activeElement; r.innerHTML = html; sigShown = sig; r.hidden = false; document.body.classList.add('dv-open'); const f = $('[data-def]', r) || $('button', r); if (f) f.focus({ preventScroll: true }); }
+    if (first) {
+      const typing = isTyping(document.activeElement);
+      if (r.hidden) opener = document.activeElement;
+      r.innerHTML = html; sigShown = sig; shownAt = Date.now(); r.hidden = false; document.body.classList.add('dv-open');
+      /* A drive that mounts while someone types a slate must not take the keyboard, and Enter must never copy a whole drive by accident (review stranger-drives-player-04):
+         no focus move while typing; the dialog itself (not the Copy button) takes focus when the suggestion is "Camera card"; Enter is ignored for the first moment. */
+      const dlg = $('.dv', r), f = $('[data-def]', r) || $('button', r);
+      if (dlg) dlg.setAttribute('tabindex', '-1');
+      if (!typing) { const safe = f && f.dataset.dvRole !== 'card' ? f : dlg; if (safe) safe.focus({ preventScroll: true }); }
+    }
     $$('.dv-b', r).forEach((x) => { x.disabled = S.ro || busy; });
   }
 
@@ -100,7 +110,12 @@
     const r = $('#dv-scrim'); if (!r || r.hidden) return;
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); later = true; paint(); const bb = bar(); if (bb) $('button', bb).focus(); return; }
     if (e.key === 'Tab') { const f = $$('button:not([disabled])', r); if (!f.length) return; const i = f.indexOf(document.activeElement); if (e.shiftKey && (i <= 0)) { e.preventDefault(); f[f.length - 1].focus(); } else if (!e.shiftKey && (i === f.length - 1 || i < 0)) { e.preventDefault(); f[0].focus(); } return; }
-    if (e.key === 'Enter' && !(document.activeElement && document.activeElement.tagName === 'BUTTON')) { const d = $('[data-def]', r); if (d && !d.disabled) { e.preventDefault(); d.click(); } }
+    if (e.key === 'Enter') {
+      if (Date.now() - shownAt < 800) { e.preventDefault(); e.stopPropagation(); return; }              /* a keystroke already in flight when the prompt opened */
+      const ae = document.activeElement;
+      if (isTyping(ae)) return;                                                                          /* Enter in a text field belongs to the field */
+      if (!(ae && ae.tagName === 'BUTTON')) { const d = $('[data-def]', r); if (d && !d.disabled) { e.preventDefault(); d.click(); } }
+    }
   }, true);
 
   /* ---------- Setup -> Drives ---------- */

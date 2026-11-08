@@ -64,7 +64,7 @@ const DITQueue = (() => {
   const WHY = { no_space: 'The drive is full.', decoder_missing: 'The decoder for this camera format is not installed on this Mac.', source_missing: 'The source file is not on a drive that is plugged in.', verify_failed: 'The new file does not match the source, so it was not kept.', cancelled: 'Cancelled.' };
   const reason = (c) => esc(c.error_text || WHY[c.error] || c.error || 'It did not finish.');
   const pct = (f) => Math.round(Math.max(0, Math.min(1, +f || 0)) * 100);
-  const bar = (f, cls) => `<span class="bar ${cls || ''}"><i style="width:${pct(f)}%"></i></span>`;
+  const bar = (f, cls, label) => `<span class="bar ${cls || ''}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct(f)}" aria-label="${esc(label || 'Progress')}"><i style="width:${pct(f)}%"></i></span>`;
   const vchip = (ok, t) => `<span class="chip ${ok === true ? 'ok' : ok === false ? 'bad' : ''}">${ok === true ? '&#10003; ' : ok === false ? '&times; ' : ''}${t}</span>`;
   const base = (p) => String(p || '').split('/').pop();
 
@@ -205,7 +205,7 @@ const DITProxies = (() => {
     { id: 'avid', name: 'Avid proxies', codec: 'dnxhr_lb', res: { mode: 'half' }, audio: 'camera', lut: { on: false }, tc_track: { mode: 'source' }, tc_burn: { mode: 'off' }, watermark: { on: false, items: [] }, avid: true, ale: true },
     { id: 'dailies', name: 'Review dailies', codec: 'h264', res: { mode: 'width', value: 1920 }, audio: 'synced', lut: { on: true, source: 'auto' }, tc_track: { mode: 'source' }, tc_burn: { mode: 'source', x_pct: 2, y_pct: 91, anchor: 'tl', scale_pct: 4, text_opacity: 80, bg: 'box', bg_opacity: 60 }, watermark: { on: true, items: [{ field: 'clip_name', x_pct: 2, y_pct: 4, anchor: 'tl', scale_pct: 3.4, text_opacity: 80, bg: 'box', bg_opacity: 60 }] }, avid: false },
   ];
-  const HINT = { edit: 'ProRes Proxy at half size, camera sound, no LUT, no burn-in. Relinks in your editor.', avid: 'DNxHR LB at half size in MXF with an ALE per roll, no LUT, no burn-in. Relinks in Avid.', dailies: 'H.264, 1920 wide, camera and recorder sound, LUT on, timecode and clip name burned in.' };
+  const HINT = { edit: 'ProRes Proxy at half size, camera sound, no LUT, no burn-in. Relinks in your editor.', avid: 'DNxHR LB at half size in MXF with an ALE per roll, no LUT, no burn-in. Relinks in Avid.', dailies: 'H.264, 1920 wide, recorder sound (camera sound where none is synced), LUT on, timecode and clip name burned in.' };
   const CODECS = [['h264', 'H.264 (small, plays anywhere)'], ['h265', 'H.265'], ['prores_proxy', 'ProRes Proxy'], ['prores_lt', 'ProRes LT'], ['prores_422', 'ProRes 422'], ['prores_hq', 'ProRes HQ'], ['dnxhr_lb', 'DNxHR LB'], ['dnxhr_sq', 'DNxHR SQ'], ['dnxhr_hq', 'DNxHR HQ']];
   const RES = [['full', 'Same as the source'], ['half', 'Half size'], ['quarter', 'Quarter size'], ['w3840', '3840 wide'], ['w1920', '1920 wide'], ['w1280', '1280 wide'], ['w960', '960 wide']];
   const AUDIO = [['camera', 'Camera'], ['synced', 'Recorder'], ['both', 'Both'], ['none', 'None']];
@@ -284,7 +284,7 @@ const DITProxies = (() => {
     const lut = o.lut, lk = o.lockTc;
     return `<p class="nle-lead"><b>Same names, same frame rate and timecode as the source.</b> Only the picture size, codec, sound, LUT and what is burned in change.</p>
       <div class="pcards px-tiles">${D.presets.map(tile).join('')}</div>
-      <div class="px-tgt small muted">For <b>${esc(T.label)}</b>${T.all ? ' (nothing is ticked on the Clips page)' : ''}${T.clips.length ? '' : ' - no clips found'}</div>
+      <div class="px-tgt small muted">For <b>${esc(T.label)}</b>${T.all ? ' (nothing is ticked on the Clips page)' : ''}${T.clips.length ? '' : '. No video clips were found yet. Offload a card first, or open Reports, then Clips, and tick the clips you want.'}</div>
       <fieldset><legend>${T.hook ? 'Format, size and sound' : 'Options'}</legend><div class="row">
         <label class="f">Resolution<select data-pxo="res">${RES.map(([v, l]) => `<option value="${v}" ${o.res === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         <label class="f">Codec<select data-pxo="codec">${CODECS.map(([v, l]) => `<option value="${v}" ${o.codec === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
@@ -297,11 +297,13 @@ const DITProxies = (() => {
       <fieldset><legend>Burned-in timecode</legend><div class="seg" role="radiogroup" aria-label="Burned-in timecode">${[['off', 'Off'], ['source', 'Source TC'], ['file', 'File TC'], ['frames', 'Frame count']].map(([v, l]) => `<label><input type="radio" name="px-bn" value="${v}" data-pxo="burn" ${o.burn === v ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div><div class="small muted">visible on the picture. Position, size and opacity are the Timecode item below.</div></fieldset></div>
       <fieldset><legend>Watermark and burn-in</legend><div class="row"><button type="button" class="btn" data-pxwm aria-pressed="${o.wm.on}">${o.wm.on ? 'Watermark on' : 'Watermark off'}</button><label class="chk"><input type="checkbox" data-pxlink ${o.link ? 'checked' : ''}> Link timecode and clip name (they move together)</label>
         <span class="small muted">Quick place:</span><span class="px-spots" role="group" aria-label="Quick place for the selected item">${SPOTS.map(([k, l]) => `<button type="button" class="btn" data-pxspot="${k}" title="${l}" aria-label="${l}"><i class="sp ${k}"></i></button>`).join('')}</span></div>
-        <div class="px-pv" id="px-pv"><div class="px-pvc"><b class="small muted">Before</b><div class="px-fr" id="px-before"><img alt="First frame before"></div></div><div class="px-pvc"><b class="small muted">After</b><div class="px-fr" id="px-after"><canvas></canvas><img alt="First frame after" class="px-raw"><div class="px-ov" id="px-ov"></div></div></div></div>
+        <div class="px-pv" id="px-pv"${T.clips.length ? '' : ' hidden'}><div class="px-pvc"><b class="small muted">Before</b><div class="px-fr" id="px-before"><img alt="First frame before"></div></div><div class="px-pvc"><b class="small muted">After</b><div class="px-fr" id="px-after"><canvas></canvas><img alt="First frame after" class="px-raw"><div class="px-ov" id="px-ov"></div></div></div></div>
         <div class="small muted" id="px-pvn"></div><div class="px-items" id="px-items">${itemsHtml(o)}</div></fieldset>
       ${T.hook ? T.hook.html(o, T) : ''}<div class="px-est small" id="px-est" aria-live="polite"></div>`;   /* SOLO: the 2T5 DIT+ Player adds Range / Output groups here (ui/solo.js) */
   }
   async function open(sel) {
+    /* The clip list is filled only when the Clips page has been opened. From a card or from the Offload button it is read here, on demand (review ux-shoot-day-03). */
+    if (window.DITSlate && !(sel && sel.clips && sel.clips.length) && !(sel && sel.hook) && !DITSlate.L.clips.length) { try { const j = await api('/library'); DITSlate.L.clips = j.clips || []; } catch (e) { /* the dialog then says which step is missing */ } }
     const T = targets(sel || {}); T.hook = sel && sel.hook; let pres = BUILTIN.slice(), luts = [], showId = '';
     if (DITQueue.state.known || T.hook) { try { const j = await api('/proxy-presets'); if ((j.presets || []).length) pres = j.presets.filter((p) => !p.internal && p.id !== 'player'); } catch (e) {} }
     if (sel && sel.presets) sel.presets.forEach((x) => { if (!pres.some((p) => p.id === x.id)) pres.push(x); });   /* SOLO: ProRes 422 / HQ, H.265 beside the three built-ins */
