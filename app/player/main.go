@@ -80,7 +80,12 @@ func (n *Shell) PickLutFolder() string {
 }
 
 // Reveal shows a file in Finder.
-func (n *Shell) Reveal(path string) { _ = exec.Command("/usr/bin/open", "-R", path).Start() }
+func (n *Shell) Reveal(path string) {
+	if os.Getenv("DIT_NO_GUI_OPEN") != "" { // tests/sandboxes: never pop Finder on his screen (2026-11-08)
+		return
+	}
+	_ = exec.Command("/usr/bin/open", "-R", path).Start()
+}
 
 // Quit quits the Player. The background service is left as it was.
 func (n *Shell) Quit() { runtime.Quit(n.ctx) }
