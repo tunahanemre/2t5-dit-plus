@@ -1026,7 +1026,7 @@ class Worker(threading.Thread):
                 sweep(audio_ok=gate[0], clips=clips)
                 from . import multicam                      # camera to camera work is optional heavy work: it never runs at the light floor (paused below 30 % in Power saver)
                 multicam.sweep(audio_ok=gate[1], clips=clips)
-                last = (changetoken.db_epoch(), gate, time.time())
+                last = (tok, gate, time.time())                      # the token read BEFORE the pass: a batch committed during it makes the next pass run
             except Exception:
                 log.exception("sound sync sweep")
 

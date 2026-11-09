@@ -487,6 +487,20 @@ def dec_name(v):
     return v[:200]
 
 
+_CTRL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+
+
+def clean_name(v, cap=200):
+    """A name a peer sent in a status body: only a str is kept (else None), a "pct:" value is decoded the way the header form is, control characters
+    are removed, the ends trimmed, and it is capped at `cap` characters. Empty after cleaning -> None."""
+    if not isinstance(v, str):
+        return None
+    if v.startswith(NAME_PFX):
+        v = dec_name(v) or ""
+    v = _CTRL.sub("", v).strip()[:cap].strip()
+    return v or None
+
+
 def note_peer(slot, uuid_, name):
     """Trust on first use of (slot -> uuid). Returns the verdict for the asker: accepted | slot_reuse | self."""
     name = dec_name(name)
@@ -676,6 +690,7 @@ def apply_items(items, peer_slot, peer_now, recovering_rows=False):
                         cnt["applied"] += 1
                     else:
                         cnt["refused"] += 1
+                        cnt.setdefault("retry", []).append(it)     # the parent row may simply not be here yet: the caller parks the stamp and tries again (never lost)
                     continue
                 if owner != (me if recovering_rows else peer_slot):
                     cnt["refused"] += 1
@@ -803,6 +818,43 @@ def _lww(c, t, row, lc, cnt):
         if t == "card" and int(row.get("next_roll") or 1) > int(cur.get("next_roll") or 1):
             c.execute("UPDATE card SET next_roll=? WHERE id=?", (int(row["next_roll"]), row["id"]))
         cnt["older"] += 1
+
+
+PARK_MAX = 200
+PARK_DAYS = 14
+
+
+def _park(peer_uuid, items):
+    """Rows the peer sent that were refused for a reason that can pass later (a delete stamp whose parent row is not here yet). Kept in node_meta, newest per (table, id)."""
+    if not items:
+        return
+    key = "park:%s" % peer_uuid
+    try: lst = json.loads(meta_get(key) or "[]")
+    except ValueError: lst = []
+    byid = {(p["it"]["tbl"], p["it"]["row"].get("id")): p for p in lst if isinstance(p, dict) and "it" in p}
+    for it in items:
+        byid[(it["tbl"], it["row"].get("id"))] = {"it": {"tbl": it["tbl"], "row": it["row"]}, "at": time.time()}
+    lst = sorted(byid.values(), key=lambda p: p["at"])[-PARK_MAX:]
+    meta_set(key, json.dumps(lst, default=str))
+
+
+def retry_parked(peer_uuid, peer_slot, peer_now):
+    """Apply the parked rows again; the ones whose parent is still missing stay parked (dropped after PARK_DAYS). Returns how many were applied."""
+    key = "park:%s" % peer_uuid
+    raw = meta_get(key)
+    if not raw:
+        return 0
+    try: lst = json.loads(raw)
+    except ValueError: lst = []
+    lst = [p for p in lst if isinstance(p, dict) and "it" in p and time.time() - p.get("at", 0) < PARK_DAYS * 86400]
+    if not lst:
+        meta_set(key, None)
+        return 0
+    cnt, touched = apply_items([p["it"] for p in lst], peer_slot, peer_now)
+    left = {(i["tbl"], i["row"].get("id")) for i in cnt.get("retry", [])}
+    keep = [p for p in lst if (p["it"]["tbl"], p["it"]["row"].get("id")) in left]
+    meta_set(key, json.dumps(keep, default=str) if keep else None)
+    return cnt["applied"]
 
 
 def release_quarantine(peer_now):
@@ -1174,9 +1226,12 @@ class NodeSync(threading.Thread):
         was = (e.get("up"), e.get("display_name"), e.get("state"))
         if self._reached:
             ps = self._reached[1]
-            e.update(up=True, rtt_ms=getattr(self, "_rtt_ms", None), last_seen=time.time(), uuid=ps.get("uuid"), slot=ps.get("slot"), name=ps.get("name"), computer_name=ps.get("computer_name"), display_name=ps.get("display_name"),
+            e.update(up=True, rtt_ms=getattr(self, "_rtt_ms", None), last_seen=time.time(), uuid=ps.get("uuid"), slot=ps.get("slot"), name=clean_name(ps.get("name")), computer_name=clean_name(ps.get("computer_name")), display_name=clean_name(ps.get("display_name")),
                      name_at=ps.get("name_at"), version=ps.get("version"), protocol=ps.get("protocol"))
-            e.pop("down_since", None)
+            if st.get("code") == "away":                    # status answers but the sync calls keep failing: the clock of "away" keeps running (the first failed tick started it)
+                e.setdefault("down_since", time.time())
+            else:
+                e.pop("down_since", None)
         else:
             e["up"] = False; e["rtt_ms"] = None
             e.setdefault("down_since", time.time())        # the page raises the "Mac is away" alert only after this has lasted a minute (a one-poll blip is not an alert)
@@ -1258,6 +1313,11 @@ class NodeSync(threading.Thread):
         for k in range(3):
             left += max(0, (ps["seq"].get(str(k)) or 0) - int(meta_get("cur:%s:%d" % (peer_uuid, k), 0) or 0))
         released = release_quarantine(ps.get("now"))
+        try:
+            if retry_parked(peer_uuid, peer_slot, ps.get("now")):
+                self.files_dirty = True
+        except Exception:
+            log.exception("parked rows retry")
         held = db.one("SELECT COUNT(*) n FROM quarantine")["n"]
         self._set(left=left, held=held)
         due = (time.time() - self.st["last_apply"]) >= SYNC_EVERY or self.st["last_apply"] == 0
@@ -1304,6 +1364,7 @@ class NodeSync(threading.Thread):
                 if code != 200:
                     raise PeerDown("changes: %s %s" % (code, j.get("error") if isinstance(j, dict) else ""))
                 cnt, touched = apply_items(j["items"], peer_slot, ps.get("now"))
+                _park(peer_uuid, cnt.get("retry"))                 # stored BEFORE the cursor moves past them
                 cur = j["upto"]
                 meta_set("cur:%s:%d" % (peer_uuid, k), cur)
                 self._set(applied_rows=self.st["applied_rows"] + cnt["applied"])
