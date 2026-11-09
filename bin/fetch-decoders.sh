@@ -3,11 +3,11 @@
 # No admin rights, no installer: the RED pkg is expanded with `pkgutil --expand-full` and its REDline + Qt frameworks copied (tools/relocate_redline.py rewrites the absolute Qt paths);
 # ARRI's dmg is a plain folder. Present and matching: nothing is downloaded (works offline). Missing or different: downloaded from the pinned URL, download checked, result checked.
 # Usage: fetch-decoders.sh [red|arri|all]   Exit 0 = every requested tool verified, 1 = something could not be verified (the app then reports "needs decoder", it never uses an unverified copy).
-# Where: $DIT_DECODERS_DIR, else ~/.2t5-dit/vendor/decoders.   Offline copy for a second Mac: rsync -a that folder (the checksum is checked again on arrival by this script).
+# Where: $DIT_DECODERS_DIR, else ~/Library/Application Support/2T5-DIT/decoders.   Offline copy for a second Mac: rsync -a that folder (the checksum is checked again on arrival by this script).
 set -uo pipefail
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
 M="$SRC/vendor/decoders/MANIFEST.json"
-D="${DIT_DECODERS_DIR:-$HOME/.2t5-dit/vendor/decoders}"
+D="${DIT_DECODERS_DIR:-$HOME/Library/Application Support/2T5-DIT/decoders}"
 WHAT="${1:-all}"
 [ -f "$M" ] || { echo "no manifest at $M"; exit 1; }
 j() { /usr/bin/python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1]));

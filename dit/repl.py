@@ -1,4 +1,4 @@
-"""Replication: the MacBook (primary) -> the Mac mini (standby). Media is never replicated: database rows, report files, thumbnails,
+"""Replication: the primary Mac (primary) -> the standby Mac (standby). Media is never replicated: database rows, report files, thumbnails,
 the disk index and the audit log only.
 
 PRIMARY side (cheap, read-only, isolated from the offload path)
@@ -8,7 +8,7 @@ PRIMARY side (cheap, read-only, isolated from the offload path)
     semaphore. Nothing here waits on the standby, calls it, or holds a lock the copier needs. Every endpoint needs the shared token.
 STANDBY side (`Replicator`, a daemon thread; the process has no Hub, no watcher, no copier, no Telegram)
   * polls the primary's status every few seconds (a GET, writes nothing), applies changes in one transaction at most every ~30 s and only
-    when something changed (STUDIO-SYS-01 is mirrored to another machine: batches, never per tick), then fetches new report / thumbnail files
+    when something changed (the data volume may be mirrored to another device: batches, never per tick), then fetches new report / thumbnail files
     (.partial + sha256 check + rename), re-pulls a drive's index when its snapshot changed, appends the primary's audit log.
   * It NEVER deletes: a row the primary deleted is only flagged in `repl_flag`. (The one exception is the disk index, which mirrors the
     primary's own stage-and-swap re-index: a drive's index is replaced as a whole, only after the complete new copy has arrived.)

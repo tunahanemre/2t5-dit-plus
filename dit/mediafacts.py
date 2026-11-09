@@ -360,7 +360,7 @@ def summary(m):
 def probe(path, timeout=30):
     """ffprobe ONE file that is on a plugged-in drive: read-only, low priority. -> summary dict or {"error": ...}. Never a cloud (Google Drive) path, never a symlink."""
     low = "/" + str(path).replace("\\", "/").strip("/").lower() + "/"
-    if "/library/cloudstorage/" in low or "/modellibrary" in low:
+    if "/library/cloudstorage/" in low or any("/" + f in low for f in config.CLOUD_FOLDER_NAMES):
         return {"error": "a Google Drive path is never opened (it would download the file)"}
     if os.path.islink(path) or not os.path.isfile(path):
         return {"error": "the file is not there"}

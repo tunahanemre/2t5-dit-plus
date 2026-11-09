@@ -4,7 +4,7 @@
                                             --save also writes it (0600) to <state>/door/AGENT.token for bin/slate-agent-run.
   bin/dit-door read VERB [key=value ...]    projects | project id=1 | days project=1 | cameras project=1 | drives | jobs | job id=3 | live | verify job=3 |
                                             reports | checks job=3 | running project=1 | alerts | audit | group | door_log
-  bin/dit-door act VERB ['{"json":"args"}']  write verb, needs DIT_DOOR_AGENT + DIT_DOOR_TOKEN in the environment (post-agent's token is read only)
+  bin/dit-door act VERB ['{"json":"args"}']  write verb, needs DIT_DOOR_AGENT + DIT_DOOR_TOKEN in the environment (the read-only agent's token is read only)
 Environment: DIT_DOOR_URL (default http://127.0.0.1:2560). Exit 0 ok, 2 refused/failed. --json is the default output."""
 import json, os, sys, urllib.error, urllib.parse, urllib.request
 

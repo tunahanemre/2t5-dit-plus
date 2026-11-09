@@ -33,8 +33,8 @@ func post(h http.Handler, body string) (int, string) {
 func TestChooseAnswersWithTheDialogPathOrCancelled(t *testing.T) {
 	a, h, hits := chooseRig(t)
 	var got string
-	a.chooseFn = func(start string) (string, error) { got = start; return "/Users/x/Exports", nil }
-	if code, body := post(h, `{"start":"/Users/x"}`); code != 200 || !strings.Contains(body, `"path":"/Users/x/Exports"`) || got != "/Users/x" {
+	a.chooseFn = func(start string) (string, error) { got = start; return "/home/x/Exports", nil }
+	if code, body := post(h, `{"start":"/home/x"}`); code != 200 || !strings.Contains(body, `"path":"/home/x/Exports"`) || got != "/home/x" {
 		t.Fatalf("choose: %d %s start=%q", code, body, got)
 	}
 	a.chooseFn = func(string) (string, error) { return "", nil }

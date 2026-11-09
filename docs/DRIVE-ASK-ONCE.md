@@ -1,11 +1,11 @@
 # Every new drive asks once
 
-
+Requirement: every drive asks once; the user stays in control and nothing offloads automatically.
 Code: `dit/choice.py`, `Hub._gate / choose_drive / copy_card / forget_drive` in `dit/chain.py`. Tests: `tests/test_drive_ask_once.py`.
 
 ## What happens when a volume is plugged in
 
-Not STUDIO-SYS-01, not the boot disk (those are never asked about). Anything else, on this Mac, that has no remembered answer:
+Not the data volume, not the boot disk (those are never asked about). Anything else, on this Mac, that has no remembered answer:
 
 * state `needs_choice`. No remount, no job, no write. Only the top-level listing is read (the same read-only look as before) to offer a suggestion.
 * a macOS notification "New drive: choose what it is" (one per volume, sent when the question is created, not polled), an info alert on the page, a line in the audit log.
@@ -50,11 +50,11 @@ A drive is the same drive when either holds: the **volume UUID** is the same, or
 
 ## Safety nets (unchanged, and they hide the Card option)
 
-Names `2T5-*`, `4TE##`/`4TEX##`, the configured system volumes (STUDIO-SYS-02/03/04, BLACK/STUDIO-ARCHIVE-A/B, ARCH05/09), any `.2t5-*` marker file and a DIT drive sentinel are never cards: `card_allowed:false`, `choose card` is refused, `role card` is refused, and a remembered card whose volume later carries such a marker is shown as unclassified, not copied. The suggestion for them is ignore.
+Names `2T5-*`, `4TE##`/`4TEX##`, the configured system volumes (the system volumes, BLACK/STUDIO-ARCHIVE-A/B, ARCH05/09), any `.2t5-*` marker file and a DIT drive sentinel are never cards: `card_allowed:false`, `choose card` is refused, `role card` is refused, and a remembered card whose volume later carries such a marker is shown as unclassified, not copied. The suggestion for them is ignore.
 
 ## Deploy seeding (one time per Mac, database rows only)
 
-On the first start of this build: every drive already registered on that Mac (`drive` table) becomes a remembered **target** (`source: seed`); `card_start` becomes `auto` if the Mac has any project, job or drive, else `ask`. Nothing is remounted, probed or written during the upgrade. Everything else asks once, STUDIO-ARCHIVE-A and ARCH05 on the mini included (he picks Ignore or target). A volume already mounted at upgrade time gets the question, nothing else.
+On the first start of this build: every drive already registered on that Mac (`drive` table) becomes a remembered **target** (`source: seed`); `card_start` becomes `auto` if the Mac has any project, job or drive, else `ask`. Nothing is remounted, probed or written during the upgrade. Everything else asks once, STUDIO-ARCHIVE-A and ARCH05 on the standby Mac included (he picks Ignore or target). A volume already mounted at upgrade time gets the question, nothing else.
 
 ## Sync
 

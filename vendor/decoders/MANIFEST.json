@@ -1,6 +1,6 @@
 {
   "name": "RAW decoders for the DIT player: REDline (RED R3D) and art-cmd (ARRIRAW)",
-  "installed_to": "$DIT_DECODERS_DIR, else ~/.2t5-dit/vendor/decoders (outside the app folder: a redeploy keeps it). Binaries are never in git; bin/fetch-decoders.sh makes them from the pinned downloads.",
+  "installed_to": "$DIT_DECODERS_DIR, else the decoders folder in Application Support (outside the app folder: a redeploy keeps it). Binaries are never in git; bin/fetch-decoders.sh makes them from the pinned downloads.",
   "versions": {"r3d": "REDCINE-X PRO 65.2.1 (REDline)", "arri": "1.1.1"},
   "files": {
     "redline/REDline": {"sha256": "e6d7643d101be872033555dbd8a8b9148859f05e53649c02f32e5a199543d9ed", "note": "RED's REDline from the pkg, load commands relocated (tools/relocate_redline.py) and re-signed ad hoc; x86_64, runs under Rosetta"},

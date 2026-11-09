@@ -32,7 +32,7 @@ def base_name(n):
 
 def _norm(n):
     """Comparison form of a volume name (2026-11-09, review sec-3/cd-3, sec-7): Unicode NFKC, case-folded, trimmed, and every trailing macOS duplicate-mount suffix' 1'..' 99'
-    removed ('STUDIO-SYS-04 1 2' is still STUDIO-SYS-04). Used ONLY to compare against the configured lists; base_name stays the display form."""
+    removed ('Drive 1 2' is still 'Drive'). Used ONLY to compare against the configured lists; base_name stays the display form."""
     s = unicodedata.normalize("NFKC", n or "").casefold().strip()
     while True:
         t = re.sub(r" ([1-9]\d?)$", "", s)
@@ -90,7 +90,7 @@ def silent_system(*names, uuid=None):
 
 def system_refusal(root, *names):
     """The refusal text when this volume is one of the system drives (by any of its names, or by a 2T5 system sentinel at its root), else None.
-    The Drive-copy volume (STUDIO-SYS-02, role D) is a backup drive ONLY while its own lock (drive_copy_enabled) is off the table: while the lock is on it is refused with the
+    The Drive-copy volume (role D) is a backup drive ONLY while its own lock (drive_copy_enabled) is off the table: while the lock is on it is refused with the
     locked text (so target_allowed is False before the click, not an error after it); once switched on it is None and Prepare works as before."""
     dc = next((n for n in names if n and is_drive_copy(n)), None)
     if dc:
@@ -113,16 +113,16 @@ PROTECTED_DRIVE_TEXT = "This drive is protected on this Mac: nothing is written 
 
 
 def is_drive_copy(name):
-    """True for the Drive-copy volume (STUDIO-SYS-02), ignoring the ' N' suffix macOS adds when an old mount point lingers (the same name with ' 1' is still that volume)."""
+    """True for the Drive-copy volume (DIT_DRIVE_COPY_VOLUME), ignoring the ' N' suffix macOS adds when an old mount point lingers (the same name with ' 1' is still that volume)."""
     return bool(name) and bool(config.DRIVE_COPY_VOLUME) and _in_list(name, [config.DRIVE_COPY_VOLUME])
 
 
 def never_card_reason(root, *names):
     """Why this volume can NEVER be a camera/recorder card (a text), or None. Name patterns (2T5-*, 4TE##/4TEX##), the configured system volumes, and any 2T5 marker file
-    at the root (.system-vault-id, .2t5-assets-drive, .system-mount-sentinel, .2t5-dit-drive, .2t5-volume ...; only our own .2t5-card-id is not one). Reads the root listing only."""
+    at the root (.2t5-dit-drive, .2t5-volume ...; only our own .2t5-card-id is not one). Reads the root listing only."""
     for n in names:
         b = base_name(n)
-        if n and (re.match(config.NEVER_CARD_NAME_RE, n, re.I) or re.match(config.NEVER_CARD_NAME_RE, b, re.I)):
+        if n and config.never_card_name(n, b):
             return "named drive %s" % b
     if system_volume_name(*names):
         return "system volume"
@@ -136,7 +136,7 @@ def never_card_reason(root, *names):
 
 
 def system_sentinel(root):
-    """The sentinel file of a 2T5 system volume (STUDIO-SYS-01, STUDIO-SYS-04, STUDIO-VAULT-A), or None. It is NOT a reason to refuse anything by itself (system volumes are refused by Prepare itself, by name; STUDIO-SYS-01 is refused by name and UUID). Only `.2t5-dit-drive` makes a drive."""
+    """The sentinel file of a 2T5 system volume (any configured system volume), or None. It is NOT a reason to refuse anything by itself (system volumes are refused by Prepare itself, by name; the data volume is refused by name and UUID). Only `.2t5-dit-drive` makes a drive."""
     for n in config.OTHER_SENTINELS:
         if os.path.isfile(os.path.join(root, n)):
             return n
@@ -192,7 +192,7 @@ def prove(root, uuid_check=True):
 
 
 def prove_data(root):
-    """Return None when `root` is a proven mounted volume to keep the server's OWN data on (the mini: STUDIO-SYS-01). Mounted, not the boot disk, and carrying a
+    """Return None when `root` is a proven mounted volume to keep the server's OWN data on (a standby Mac's data volume). Mounted, not the boot disk, and carrying a
     sentinel of either kind. This is the data guard, never a copy-target check."""
     try:
         why = _mounted(root)

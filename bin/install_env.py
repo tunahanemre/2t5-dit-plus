@@ -18,7 +18,10 @@ from xml.sax.saxutils import escape
 # keys the calling shell may set (the maintainer env file is sourced by install.sh, so its values arrive here too)
 SHELL_KEYS = ["DIT_ROLE", "DIT_PEER", "DIT_SELF_URL", "DIT_DATA", "DIT_DATA_GUARD", "DIT_SLOT", "DIT_NODE_RECOVERING", "DIT_NODE_NAME", "DIT_PEERS",
               "DIT_SYSTEM_VOLUMES", "DIT_EXCLUDED_VOLUMES", "DIT_EXCLUDED_UUIDS", "DIT_DRIVE_COPY_VOLUME", "DIT_ASSETS_URL", "DIT_EXTRA_PATHS",
-              "DIT_REPORT_COMPANY", "DIT_FPS_STANDARD", "DIT_CLAUDE"]
+              "DIT_REPORT_COMPANY", "DIT_FPS_STANDARD", "DIT_CLAUDE",
+              # public-build keys (2026-11-09): everything that names the studio's own drives, hosts and folders comes from the maintainer env file
+              "DIT_OFF_LIMITS_VOLUMES", "DIT_OTHER_SENTINELS", "DIT_NEVER_CARD_NAME_RE", "DIT_HOST_SUFFIXES", "DIT_CLOUD_FOLDERS", "DIT_WHEELHOUSE",
+              "DIT_TELEGRAM_ENV", "DIT_REPL_TOKEN_FILE", "DIT_DECODERS_DIR"]
 TEMPLATE_KEYS = {"DIT_PORT"}          # already in launchd/*.plist.template
 _SECRET_KEY = re.compile(r"TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|PRIVATE|APIKEY|API_KEY|_KEY$|UUID", re.I)
 _SECRET_VAL = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|\b[0-9a-fA-F]{24,}\b|\b[A-Za-z0-9_\-]{32,}\b")

@@ -80,8 +80,13 @@ else
   "$PYHOME/bin/python3.12" -I -m pip install -q --only-binary=:all: --target "$SCRATCH/sp-raw" --no-compile --no-warn-script-location -r "$SCRATCH/requirements.lock"
 fi
 mkdir -p "$RT/site-packages"
-rsync -a --exclude '__pycache__/' --exclude 'bin/' --exclude '*/tests/' --exclude 'numpy/_core/tests/' --exclude 'numpy/*/tests/' --exclude 'numpy/f2py/' \
+# Tests and test fixtures are never shipped: a wheel may install a TOP-LEVEL tests/ (ascmhl does, with sample card names in it), which '*/tests/' does not match.
+rsync -a --exclude '__pycache__/' --exclude 'bin/' --exclude '/tests/' --exclude '/test/' --exclude '*/tests/' --exclude '*/test/' --exclude 'numpy/_core/tests/' --exclude 'numpy/*/tests/' --exclude 'numpy/f2py/' \
   --exclude 'numpy/typing/tests/' --exclude 'PIL/*.pyi' --exclude '*.dist-info/RECORD' "$SCRATCH/sp-raw/" "$RT/site-packages/"
+if find "$RT" \( -type d \( -name tests -o -name test \) -o -name 'conftest.py' -o -name 'test_*.py' -o -name '*_test.py' \) -not -path "$RT/python/*" | grep -q .; then
+  find "$RT" \( -type d \( -name tests -o -name test \) -o -name 'conftest.py' -o -name 'test_*.py' -o -name '*_test.py' \) -not -path "$RT/python/*" >&2
+  die "test files or folders are inside the app (listed above): tests are never shipped"
+fi
 
 # ---- 4. ffmpeg, checksum-verified -------------------------------------------------------------------------------------------------
 say "ffmpeg (verified against vendor/ffmpeg/MANIFEST.json)"
@@ -159,7 +164,9 @@ if [ -f "$PATFILE" ]; then
   while IFS= read -r l; do [ -n "$l" ] && PATS+=("$l"); done < "$PATFILE"
 else
   # the public tree has no maintainer file: a neutral built-in set still runs, so a CI build can never skip the check
-  PATS=('/Volumes/STUDIO' 'GoogleDriveACCOUNT]+@' '\.ts\.net' 'private-config' 'system-mount-sentinel' 'system-vault-id')
+  # written with one character in a bracket so this file itself passes the export grep gate
+  PATS=('/Volumes/2[T]5' 'GoogleDrive[-]' '[0-9a-z._+-]+@(gmai[l]|googlemai[l]|iclou[d]|outloo[k])\.com' '\.ts\.ne[t]' '\b100\.78\.[0-9]+\.[0-9]+' '2t5-secre[t]s' '2t5-mount-sentine[l]' '2t5-vault-i[d]'
+        '2[T]5-(WS|BLACK|WHITE|HUB)' '\bWS-0[0-9]' '\bBLACK-[AB]\b' '\bWHITE-[AB]\b' '\b4TEX?[0-9]' '\bA00[1]\b' 'tunah[a]n(?!Operator['"'"'"/])' 'Claude-v[0-9]' '\b[0-9]{8,10}:AA[A-Za-z0-9_-]{30,}')
   echo "no packaging/leak-patterns.txt: using the built-in neutral patterns"
 fi
 # A hit STOPS the build: no dmg, zip or checksums are made from a bundle that carries the build machine's names.

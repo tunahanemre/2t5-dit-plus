@@ -1,10 +1,10 @@
 # 2T5 SYNC+ (backend notes)
 
-Spec: `agent-hub/specs/2026-11-09-dit-sync-plus-standalone-spec.md` (v2). Contract for the page: `docs/SYNCPLUS-API.md`. The Go shell: `docs/sync-plus-shell.md`.
+Spec: `the maintainer's design notes` (v2). Contract for the page: `docs/SYNCPLUS-API.md`. The Go shell: `docs/sync-plus-shell.md`.
 
 ## What runs
 
-* The app (`app/sync`, "2T5 SYNC+.app") starts a private child: the installed DIT+ server (`~/.2t5-dit/venv/bin/python ~/.2t5-dit/app/server.py`) with `DIT_SYNC_ONLY=1` and a scrubbed environment.
+* The app (`app/sync`, "2T5 SYNC+.app") starts a private child: the installed DIT+ server (`the installed Python and server.py`) with `DIT_SYNC_ONLY=1` and a scrubbed environment.
 * In that mode `server.py` runs `main_sync_only()` / `boot_sync_only()`: the database and the sound/video sweeps only. No volume watcher, offload, disk index, dual-active, replication (no `repl_*` triggers, no role is seeded), slate agent, tailnet listener, first-run check, group, home copy or clearance. `_live()` is true; `/api/sp/*` is exempt from the 409 and cookie gates (the shell token is its credential); every other `/api/*` route answers 404.
 * The port is an ephemeral one chosen by the shell (never 2560 or 2561, which are the DIT+ servers). `/api/health` answers `sync_only`, `protocol` (`syncplus-1`), `nonce`: the shell checks all three against `sync-plus.pid` before it sends the token.
 
@@ -23,7 +23,7 @@ Uninstall: Settings > `Remove SYNC+ data...` deletes the contents of that folder
 ## Reading in place
 
 Each add makes one pseudo job per (folder, recording date): state `inplace`, one `job_dest` (role A, the folder's realpath), one `job_file` per media file with `src_hash = "inplace:<size>:<mtime_ns>"` (a replaced file changes it; `Refresh changed files` re-reads it). No row is ever a copy: nothing here can say "safe to format". The only writes are the data folder and the export folder the person chose. `ffmpeg`/`ffprobe` get `-protocol_whitelist file` (`syncplus.guard_argv`, installed as a `subprocess` wrapper in this mode).
-A001 is refused as a source; every other drive is a read-only source and never a write target.
+an off-limits drive is refused as a source; every other drive is a read-only source and never a write target.
 
 ## Track model
 

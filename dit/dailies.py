@@ -15,7 +15,7 @@ QUEUE: persistent (tables pjob / pjob_clip), runs in order, one encode at a time
 finished clips are kept). Offloads always win: while a card copies, running encodes are suspended (SIGSTOP on our own PIDs) and resume after. Stop kills the encode and removes the
 half-written file; Pause suspends it; Cancel drops the job (finished outputs are kept, nothing is ever deleted but our own half-written files).
 
-WHERE: `_DIT-PROXIES/<preset>/<roll>/<folders of the source>/` on Copy A (then B ...), or a chosen folder; never STUDIO-SYS-01, never STUDIO-SYS-02, never the boot disk."""
+WHERE: `_DIT-PROXIES/<preset>/<roll>/<folders of the source>/` on Copy A (then B ...), or a chosen folder; never an excluded volume, never the Drive-copy volume, never the boot disk."""
 from __future__ import annotations
 import copy, glob, json, logging, os, re, resource, shutil, signal, subprocess, tempfile, threading, time
 from fractions import Fraction
@@ -1103,7 +1103,7 @@ def _unlink(p):
 
 # ---------------------------------------------------------------------------------------------------------------- destinations
 def _dest_guard(root):
-    """A chosen destination: mounted, not the boot disk, never a system or protected volume (name or UUID), never STUDIO-SYS-02 (the live Drive mirror)."""
+    """A chosen destination: mounted, not the boot disk, never a system or protected volume (name or UUID), never the Drive-copy volume (the live Drive mirror)."""
     try:
         why = guard._mounted(root)
         if why:

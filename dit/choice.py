@@ -1,6 +1,6 @@
 """Every drive seen for the first time on THIS Mac asks the user once.
 
-First sight of a volume (not STUDIO-SYS-01, not the boot disk): state `needs_choice`. Nothing is remounted, no job is made, nothing is written; only the
+First sight of a volume (not the data volume, not the boot disk): state `needs_choice`. Nothing is remounted, no job is made, nothing is written; only the
 root listing is read (the same shallow, read-only look classify() already took) to offer a suggestion. The user answers with one click:
 card / target / ignore. The answer is remembered by the most stable identity the reader exposes:
 
@@ -198,7 +198,7 @@ def name_blocked(name):
     """The name-only form of card_blocked (for a drive that is not plugged in)."""
     if guard.system_volume_name(name):
         return "it is one of your system volumes"
-    if re.match(config.NEVER_CARD_NAME_RE, guard.base_name(name or ""), re.I):
+    if config.never_card_name(guard.base_name(name or "")):
         return "named drive %s" % guard.base_name(name)
     return None
 
@@ -232,7 +232,7 @@ def seed_once():
 
 def cleanup_seeded_once():
     """Once per Mac (setting drive_choice_cleanup_1). Before the B1 fix, seeding copied every old `drive` row into drive_choice as a 'target' answer, so system drives
-    (STUDIO-ARCHIVE-A, STUDIO-VAULT-B, STUDIO-SYS-04 ...) were 'remembered as a backup drive'. Remove ONLY rows whose source is 'seed' AND which are a configured system volume
+    (system drives ...) were 'remembered as a backup drive'. Remove ONLY rows whose source is 'seed' AND which are a configured system volume
     (guard.system_volume_name) or an excluded volume (guard.excluded_name / excluded_uuid). NOT the card-name regex: a real backup drive named 2T5-xxx or 4TEX01 keeps its answer.
     An answer the user gave (any other source) is never touched. Database rows only: no volume is read or written. drive_choice is local to a Mac (not in repl.TABLES / dual).
 
@@ -261,7 +261,7 @@ def cleanup_seeded_once():
 
 
 def cleanup_system_prompts_once():
-    """Once per Mac (setting newdrive_system_cleanup_1). Builds before 2026-11-09 asked about system drives (STUDIO-SYS-02/03/04, STUDIO-ARCHIVE-A, ARCH05 ...) and left `new_drive` alerts. Resolve (active=0)
+    """Once per Mac (setting newdrive_system_cleanup_1). Builds before 2026-11-09 asked about system drives (system drives ...) and left `new_drive` alerts. Resolve (active=0)
     the ACTIVE new_drive alerts THIS Mac authored (node.slot_of(id) == node.slot(); slot -1 = not a node, every row is its own) whose drive is a system / excluded / Drive-copy volume.
     Matching is by NAME ONLY (the card_key of the alert, the normalised comparison): a volume that was excluded by UUID alone, or an old `unclass:*` alert, is not caught here.
     A row the OTHER Mac authored is left alone (it would be re-activated by its next ship anyway): state() and the door hide those at display time (api.hide_silent_new_drive).

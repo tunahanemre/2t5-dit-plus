@@ -1,5 +1,5 @@
 'use strict';
-/* Sound-sync screens (spec: agent-hub/specs/2026-11-08-dit-sync-sound-pass-spec.md section 9), on the real routes of this branch:
+/* Sound-sync screens (spec: the maintainer's design notes section 9), on the real routes of this branch:
    GET/POST /api/names, GET /api/mc/groups, POST /api/mc/(regroup|split|nudge|rename|release), GET /api/sync/health, POST /api/settings (timecode_mode).
    Names panel "Cameras and sound" (Setup): a settings row per channel, saved on Enter or when you leave the field, a message strip with Undo that never moves anything.
    Sync lanes (Reports > Sync lanes): a ruler, one row per camera angle, one per recorder lane, the Not placed strip. Color means state and every state also has a word.

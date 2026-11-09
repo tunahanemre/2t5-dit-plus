@@ -42,7 +42,7 @@ FOLDER_CHECK = None                               # SYNC+ sets a callable(spec, 
 
 
 def _rewrite_prefix(days, groups, pref):
-    """The optional `Path prefix` (for example /Volumes/STUDIO-SYS-04 -> /Volumes/Shared) in every media link of the file we write; the originals are untouched."""
+    """The optional `Path prefix` (for example /Volumes/a system volume -> /Volumes/Shared) in every media link of the file we write; the originals are untouched."""
     a, b = str((pref or {}).get("from") or ""), str((pref or {}).get("to") or "")
     if not a:
         return

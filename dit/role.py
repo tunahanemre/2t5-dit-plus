@@ -20,7 +20,7 @@ How "never two primaries" is enforced (the whole mechanism, in one place):
     page banner, stays read-only until the owner re-joins it as a standby, which first archives its database, never deletes it).
     Two primaries with the SAME epoch (only possible by hand-editing role files): the first to notice fences itself (reason "conflict"), the
     other then sees a fenced peer and stays; if both notice at once both fence. Never two stay primary.
- 5. Honest limit: while the two machines cannot talk, nothing can stop an owner who says "the MacBook is lost" when it is not. The window
+ 5. Honest limit: while the two machines cannot talk, nothing can stop an owner who says "the primary Mac is lost" when it is not. The window
     closes the moment they can talk (one fence round trip); nothing is merged or deleted on either side, the divergence is listed.
 """
 from __future__ import annotations

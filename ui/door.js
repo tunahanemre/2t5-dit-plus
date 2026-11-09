@@ -1,5 +1,5 @@
 'use strict';
-/* Agents tab: everything an agent did through the door (dit, post-agent), newest first, with Undo where an action can be undone.
+/* Agents tab: everything an agent did through the door (dit, the read-only agent), newest first, with Undo where an action can be undone.
    In-page messages only, never a native confirm dialog. Uses $, esc, api, toast, VIEWS from app.js. */
 (() => {
   async function viewAgents() {

@@ -1,6 +1,6 @@
 # Player, proxies and queue UI (look A, branch feature/player-ui)
 
-, then LUT / no LUT, false color, zebra, focus peaking, camera or recorded sound toggle, overlays and aspect frames with opacity sliders,
+Requirement: a built-in player in the app that also plays BRAW, RED RAW and ARRIRAW if possible, then LUT / no LUT, false color, zebra, focus peaking, camera or recorded sound toggle, overlays and aspect frames with opacity sliders,
 false color "like in blackmagic in camera", dailies / proxies from the raw files (same names, same frame rate), a progress bar, a queue, Stop, power saver mode.
 
 | file | what |
@@ -14,7 +14,7 @@ false color "like in blackmagic in camera", dailies / proxies from the raw files
 ## Keys
 Space play/pause · J reverse shuttle (more presses faster) · K pause · **Shift+L** forward shuttle · arrows 1 frame · Shift+arrows 1 s · `[` or I mark in · `]` or Shift+O mark out · R loop · X clear marks ·
 A sound source (Camera / Recorder / Both) · **L LUT on / No LUT** · F false color · Z zebra · P peaking · **O cycles the saved overlay sets** · double-click the picture = full screen.
-Two collisions were settled by the maintainer's newest wording: L is the LUT (so forward shuttle moved to Shift+L) and O is overlays (so Out is `]` or Shift+O).
+Two collisions were settled by The owner's newest wording: L is the LUT (so forward shuttle moved to Shift+L) and O is overlays (so Out is `]` or Shift+O).
 
 ## What the server must send (contract the UI is built to)
 * `GET /api/clips/<job_id>~<url-encoded rel>/play` (the id format of `dit/proxy.py clip_id`): `status` ready | building | needs_decoder | unsupported | other_mac, `src`, `kind` native | proxy, `fps`, `tc_start` ("HH:MM:SS:FF"), `duration_frames`, `width`, `height`, `codec`,

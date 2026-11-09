@@ -1,6 +1,6 @@
 # Agents fill unreadable slates (2T5 DIT+, 2026-11-08)
 
-
+Requirement: connected AI agents can fill in the slate info as an option for unreadable slates.
 The slate reader (docs/SLATES.md) never writes a value it is not sure of, so many real handwritten boards end as "Slate found, couldn't read" with the frame kept.
 With this option the `dit` agent (Claude subscription, no paid API) looks at those frames and fills what is plainly written. Code: `dit/slateagent.py`, `bin/slate-agent-run`.
 
@@ -33,7 +33,7 @@ The page gets the marks in the library payload: `slate.provenance`, `slate.sugge
   * Values are checked like the reader's own (scene/shot shape, take = number 1-40 or letter A-E, no date-shaped scene, no decimal shot; roll/camera short text); a bad value is `rejected`, never written. Unknown field = 400. No slate on the clip = 409.
   * The token decides who `agent` is: a different name in the body is 400. Audit rows `slate_agent_fill` / `slate_agent_suggest` (hash-chained audit log) plus `door_log`. The claim is released.
 * `POST /api/door/slates/{clip_id}/skip {note}` -> "I looked and could not tell": remembered with the reason, not asked again for this reading.
-* The same three verbs exist on `/api/door/act`: `slate.claim`, `slate.fill`, `slate.skip` (args include `clip_id`). `post-agent` (rights `read`) is refused (403) on all of them; no token = 401; the tailnet listener never takes them.
+* The same three verbs exist on `/api/door/act`: `slate.claim`, `slate.fill`, `slate.skip` (args include `clip_id`). `the read-only agent` (rights `read`) is refused (403) on all of them; no token = 401; the tailnet listener never takes them.
 * Person routes (the page, no token): `POST /api/clip/{clip_id}/slate/accept-suggestion {fields?: [...]}`, `.../dismiss-suggestion`, `.../undo-agent` (every `agent:` field goes back to empty, `slate_agent.result = "undone"`). Audit rows `slate_agent_accept`, `slate_agent_dismiss`, `slate_agent_undo`.
 * `POST /api/clip/{clip_id}/slate/restore-suggestion` (Undo of Dismiss; a dismissed suggestion is open again). accept / dismiss / restore / undo-agent answer `{ok, user, suggestion}` (`suggestion` = the open one `{fields, agent, note}` or null); the library item also carries `suggestion`. `GET /api/door/slates/pending` also returns `{n, online}`; `?count=1` gives only `{enabled, n, online, clips:[{job_id, rel}]}`. `/api/state` settings carries `slate_agent_fill`.
 * `GET /api/door/slates/status` -> `{enabled, pending, running, can_run_now, why_not, claude, last_event}`.
@@ -72,4 +72,4 @@ The server calls `slateagent.kick(reason)` on: a slate found but a field still e
 The AI only reads frames; a board it cannot see stays "Slate found, couldn't read". A CLI that is logged out, or a service that refuses, makes the run log the error (without secrets) and stop; the clips stay pending. Seen on the dev Mac 2026-11-08: the `gemini` CLI 0.46 answers "This client is no longer supported for Gemini Code Assist for individuals" (Google moved individuals to Antigravity), so Gemini there needs an API key; the `codex` CLI is not installed. `cli_logged_in` for gemini is only "credentials file exists"; use "Test with a sample slate".
 The `gemini` and `codex` command lines are built from their help text and covered by mocked tests only (no logged-in tool here); the Claude CLI and every API adapter's request shape are covered (API ones mocked, no paid call was made).
 Tests: `tests/test_slate_agents.py`, `tests/test_slate_ai.py` (light, no disk images). Real boards: `tests/e2e_slate_agents_real.py` (private sandbox instance, `--provider claude --mode cli`).
-Deploy note: a fresh Mac has provider `none`. On the maintainer's two Macs set it once: `POST /api/settings {"slate_ai_provider":"claude","slate_ai_mode":"cli"}`.
+Deploy note: a fresh Mac has provider `none`. On The owner's two Macs set it once: `POST /api/settings {"slate_ai_provider":"claude","slate_ai_mode":"cli"}`.

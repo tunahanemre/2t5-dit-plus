@@ -39,7 +39,7 @@ def _live():
 
 
 def _host_ok(host):
-    """Only this machine's own names are served: an IP literal, localhost, a single-label name (MagicDNS short / Bonjour), *.ts.net and *.local.
+    """Only this machine's own names are served: an IP literal, localhost, a single-label name (MagicDNS short / Bonjour), *.local and any ending the launch file adds (DIT_HOST_SUFFIXES).
     A rebinding page can only bring a name of its own with dots in it."""
     if not host:
         return True
@@ -54,7 +54,7 @@ def _host_ok(host):
         import ipaddress; ipaddress.ip_address(h.strip("[]")); return True
     except ValueError:
         pass
-    return h == "localhost" or "." not in h or h.endswith(".ts.net") or h.endswith(".local")
+    return config.host_name_ok(h)
 
 
 
@@ -69,7 +69,7 @@ def _keeper_addr_ok(url):
         ip = ipaddress.ip_address(h)
         return ip.is_private or ip.is_loopback or ip.is_link_local or ip in ipaddress.ip_network("100.64.0.0/10")
     except ValueError:
-        return h == "localhost" or "." not in h or h.endswith(".ts.net") or h.endswith(".local")
+        return config.host_name_ok(h)
 
 
 class NeedsForce(ValueError):
@@ -1334,7 +1334,7 @@ def _alr(aid, q, body, h):
     db.run("UPDATE alert SET active=1 WHERE id=?", (int(aid),)); return {"ok": True, "restored": True}
 
 
-# ---------------- replication (MacBook primary -> Mac mini standby) ----------------------------------------------
+# ---------------- replication (primary Mac -> standby Mac) ----------------------------------------------
 # Token-checked, read-only on the primary, isolated from the offload path (dit/repl.py). The standby asks; the primary never calls out
 # except from its own threads (peer watch, fence notifier).
 def _tok(h): repl.check_token(h.headers)
@@ -1508,7 +1508,7 @@ def _grp_join(q, body, h):
 def _grp_accept(q, body, h):
     """On the joining machine: ask the keeper (its address) with the code, then become a member under the slot it assigns."""
     import urllib.request as ur
-    if not _keeper_addr_ok(body.get("keeper")): return 400, {"error": "the address of the machine that made the group must be on this network or the tailnet (a private, tailnet, .local or .ts.net address), not a public one"}
+    if not _keeper_addr_ok(body.get("keeper")): return 400, {"error": "the address of the machine that made the group must be on this network or the tailnet (a private, tailnet or .local address, or a host ending the launch file allows), not a public one"}
     n = node.get() if node.configured() else {"uuid": db.get_setting("machine_uuid") or __import__("uuid").uuid4().hex}
     if not db.get_setting("machine_uuid"): db.set_setting("machine_uuid", n["uuid"])
     r = ur.Request(body["keeper"].rstrip("/") + "/api/group/join-request", method="POST", headers={"Content-Type": "application/json"},

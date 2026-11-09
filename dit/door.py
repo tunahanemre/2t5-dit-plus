@@ -1,9 +1,9 @@
-"""The agent door: what an agent (dit, post-agent) may read and do, over loopback only, with a per-agent token, every call audit-logged.
+"""The agent door: what an agent (dit, the read-only agent) may read and do, over loopback only, with a per-agent token, every call audit-logged.
 
 Rights (the maintainer, 2026-11-07; docs/AGENT-DOOR.md):
   read   - anyone on this Mac, no token needed (a token only adds attribution)
-  dit    - token with rights "full": every write verb below, including the privileged ones (report / project delete, eject, unlock STUDIO-SYS-02, group changes)
-  post-agent - token with rights "read": REFUSED on every write verb
+  dit    - token with rights "full": every write verb below, including the privileged ones (report / project delete, eject, unlock the Drive-copy volume, group changes)
+  the read-only agent - token with rights "read": REFUSED on every write verb
   never  - format or erase a volume, delete media on any drive, start an offload without a physically inserted card: no verb exists; asking for one
            is refused and logged.
 Tokens are random, shown once, stored only as a SHA-256 in <data>/door/tokens.json (0600).
@@ -13,7 +13,7 @@ import hashlib, hmac, json, os, re, secrets, time
 from . import audit, config, db, dual, node, expect, guard, projects, reports, reports2, clipmeta, notify, live, volumes, visible
 
 READ_VERBS = {"whoami", "projects", "project", "days", "cameras", "drives", "jobs", "job", "live", "verify", "reports", "checks", "running", "alerts", "audit", "group", "door_log", "drives_pending", "clearance", "clearances", "decode", "gaps", "sync.card", "mc.groups", "names.list"}
-# verb -> (rights needed, privileged). privileged = needs the dit token even though post-agent is also "read": same rule, listed for the page and the tests
+# verb -> (rights needed, privileged). privileged = needs the dit token even though the read-only agent is also "read": same rule, listed for the page and the tests
 WRITE_VERBS = {
     "project.create": 0, "project.rename": 0, "day.create": 0, "day.rename": 0, "camera.expect": 0, "expect.set": 0, "drive.assign": 0, "report.build": 0,
     "job.second_copy": 0, "job.reverify": 0, "clip.poster": 0,
@@ -277,7 +277,7 @@ def _do(hub, verb, a, agent=None):
         return {**r, "summary": "group %s given back to the automatic grouping" % a["gid"]}, None
     if verb in ("drive_copy.unlock", "drive_copy.lock", "studio_sys_02.unlock", "studio_sys_02.lock"):
         db.set_setting("drive_copy_enabled", verb.endswith(".unlock"))
-        hub.reattach_drive_copy(verb.endswith(".unlock"))                 # an already plugged STUDIO-SYS-02 follows the switch at once, in both directions
+        hub.reattach_drive_copy(verb.endswith(".unlock"))                 # an already plugged the Drive-copy volume follows the switch at once, in both directions
         return {"summary": "Drive copy %s" % ("unlocked" if verb.endswith(".unlock") else "locked")}, ("/api/settings" if verb.endswith(".unlock") else None)
     if verb.startswith("group."):
         from . import group

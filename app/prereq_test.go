@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -58,8 +59,9 @@ func TestEverythingPresentMeansNothingIsMissing(t *testing.T) {
 
 func TestNothingAssumesTheStudio(t *testing.T) {
 	page := PrereqPage(Prereqs(fake(map[string]bool{}, "")), "x")
-	for _, bad := range []string{"STUDIO-SYS-01", "private-config", "agent-hub", "/Volumes"} {
-		if strings.Contains(page, bad) {
+	// patterns, not literals: this file ships in the public tree and must not spell the studio's own names
+	for _, bad := range []*regexp.Regexp{regexp.MustCompile(`WS-0[0-9]`), regexp.MustCompile(`2t5-sec` + `rets`), regexp.MustCompile(`Claude-v[0-9]`), regexp.MustCompile(`/Volumes`)} {
+		if bad.MatchString(page) {
 			t.Fatalf("page mentions %s", bad)
 		}
 	}

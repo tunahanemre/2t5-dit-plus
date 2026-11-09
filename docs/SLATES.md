@@ -1,6 +1,6 @@
 # Slate reader (2026-11-08)
 
-
+Requirement: find the clapperboard in a video frame and read the scene and shot info from it; keep it simple.
 
 After a clip is copied and verified, the app looks for a clapperboard in it, in the background, and fills the clip's EMPTY scene / shot / take from it. Setting **Read slates**
 (Setup tab, "Slates", next to the key-rotation switch), ON by default.
@@ -30,7 +30,7 @@ After a clip is copied and verified, the app looks for a clapperboard in it, in 
 ## Dual-active
 The record is authored by the Mac that offloaded the clip and travels like every clip row (change-log trigger on UPDATE). The slate thumbnail is fetched by the file sync (`sync_files`). On receipt, `dual._merge_clip_user` keeps a value typed on THIS Mac: a slate value never beats a typed one whatever the stamps; otherwise newer stamp per field.
 
-## Limits (measured, see the report `agent-hub/reports/2026-11-08-backend-agent-dit-slate-reader.html`)
+## Limits (measured, see the report `the maintainer's design notes`)
 Vertical (90 degree) labels, Cyrillic boards, faint chalk and half-lost values (73/74) are not read; a lone handwritten digit is the usual miss. Roll / camera / date are read but not written into fields (the app has no such clip fields; they are in `slate_read`).
 
 ## Files

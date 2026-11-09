@@ -1,7 +1,7 @@
 """Warnings: always on the page (alert table), and ALSO to the dedicated DIT Telegram bot.
 
 * send-only: this module never reads Telegram updates, takes no commands;
-* token + chat id come from ~/.private-config/dit-telegram.env (DIT_TG_TOKEN, DIT_TG_CHAT_ID, mode 600), never from code,
+* token + chat id come from the Telegram env file (DIT_TELEGRAM_ENV) (DIT_TG_TOKEN, DIT_TG_CHAT_ID, mode 600), never from code,
   never logged; until that file exists (or while offline) messages stay queued in the DB and go out in order when they can;
 * one message per event, grouped per card via the dedupe key: the same condition never alerts twice while it is active;
 * a backlog of more than 5 queued messages goes out as ONE digest.

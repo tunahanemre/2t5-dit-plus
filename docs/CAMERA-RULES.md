@@ -25,7 +25,7 @@ A rule with unverified claims is a hint only; a rule that finds nothing yields n
 | dji | Osmo Action / Pocket / 360, Ronin 4D | microSD exFAT | unverified |
 | arri, red, phone | - | - | unverified |
 
-## What the server does with each file system on the MacBook (tested, `tests/test_cameras.py`)
+## What the server does with each file system on the primary Mac (tested, `tests/test_cameras.py`)
 * exFAT, FAT32, HFS+J cards all mount; macOS reads all three. **An HFS+ card remounts read-only** (`diskutil mount readOnly`): `WritableVolume` goes false,
   writes, `mkdir .Spotlight-V100` and `chmod` fail with "Read-only file system". The unclean-journal case (card pulled mid-write) is NOT tested.
 * The **0444 lock applies only to our verified copies** on the backup drives, never to the card; on a read-only card chmod is refused by the OS anyway.
@@ -38,4 +38,4 @@ split by the server; the report must GROUP files into takes (Sony: shared clip s
 Grouping is not built yet.
 
 ## Open: real clips needed (a few seconds per format)
-See the session report. exiftool is not installed on the MacBook (ffprobe/ffmpeg are): serial reads for Canon/RED/ARRI/Blackmagic need `brew install exiftool`.
+See the session report. exiftool is not installed on the primary Mac (ffprobe/ffmpeg are): serial reads for Canon/RED/ARRI/Blackmagic need `brew install exiftool`.

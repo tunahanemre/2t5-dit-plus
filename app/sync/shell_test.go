@@ -44,7 +44,7 @@ func TestScrubbedEnvOnlyAllowedVariables(t *testing.T) {
 	t.Setenv("TELEGRAM_TOKEN", "y")
 	plist := filepath.Join(t.TempDir(), "g.plist")
 	os.WriteFile(plist, []byte(`<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>EnvironmentVariables</key><dict>
-<key>DIT_EXCLUDED_VOLUMES</key><string>STUDIO-SYS-01,A001</string><key>DIT_EXCLUDED_UUIDS</key><string>AAA</string><key>DIT_SYSTEM_VOLUMES</key><string>STUDIO-SYS-02</string><key>DIT_DRIVE_COPY_VOLUME</key><string>STUDIO-SYS-02</string><key>DIT_PEER</key><string>http://nope</string><key>DIT_ROLE</key><string>primary</string></dict></dict></plist>`), 0o600)
+<key>DIT_EXCLUDED_VOLUMES</key><string>Excluded One,Off Limits</string><key>DIT_EXCLUDED_UUIDS</key><string>AAA</string><key>DIT_SYSTEM_VOLUMES</key><string>Drive Copy</string><key>DIT_DRIVE_COPY_VOLUME</key><string>Drive Copy</string><key>DIT_PEER</key><string>http://nope</string><key>DIT_ROLE</key><string>primary</string></dict></dict></plist>`), 0o600)
 	c := fakeChild(t, "")
 	c.Plist = plist
 	if err := c.Start(15 * time.Second); err != nil {
@@ -74,7 +74,7 @@ func TestScrubbedEnvOnlyAllowedVariables(t *testing.T) {
 			t.Errorf("variable %s leaked into the child environment", k)
 		}
 	}
-	if env["DIT_SYNC_ONLY"] != "1" || env["DIT_BIND_TAILNET"] != "0" || env["DIT_EXCLUDED_VOLUMES"] != "STUDIO-SYS-01,A001" || env["DIT_DRIVE_COPY_VOLUME"] != "STUDIO-SYS-02" {
+	if env["DIT_SYNC_ONLY"] != "1" || env["DIT_BIND_TAILNET"] != "0" || env["DIT_EXCLUDED_VOLUMES"] != "Excluded One,Off Limits" || env["DIT_DRIVE_COPY_VOLUME"] != "Drive Copy" {
 		t.Errorf("bad values: %v", env)
 	}
 	for _, k := range []string{"DIT_DATA", "DIT_STATE_DIR", "DIT_DB_PATH", "DIT_STANDALONE_DIR"} {
@@ -439,11 +439,11 @@ func TestProxyAddsTokenAndRefusesPageMadePaths(t *testing.T) {
 	if c := post("/api/sp/add", `{"session":7,"paths":["/Volumes/X/a.mov"],"target":"auto"}`); c != 403 {
 		t.Fatalf("a grant is single use: %d", c)
 	}
-	if c := post("/api/sp/export", `{"session":7,"target":"resolve","folder":"/Users/x/Desktop"}`); c != 403 {
+	if c := post("/api/sp/export", `{"session":7,"target":"resolve","folder":"/home/x/Desktop"}`); c != 403 {
 		t.Fatalf("ungranted folder: %d", c)
 	}
-	r.svc.Grant("/Users/x/Out")
-	if c := post("/api/sp/export", `{"session":7,"target":"resolve","folder":"/Users/x/Out"}`); c != 200 {
+	r.svc.Grant("/home/x/Out")
+	if c := post("/api/sp/export", `{"session":7,"target":"resolve","folder":"/home/x/Out"}`); c != 200 {
 		t.Fatalf("granted folder: %d", c)
 	}
 	if c := post("/api/sp/export", `{"session":7,"target":"resolve","folder":"/saved/folder"}`); c != 200 {
