@@ -1,0 +1,36 @@
+# 2T5 SYNC+ (backend notes)
+
+Spec: `agent-hub/specs/2026-11-09-dit-sync-plus-standalone-spec.md` (v2). Contract for the page: `docs/SYNCPLUS-API.md`. The Go shell: `docs/sync-plus-shell.md`.
+
+## What runs
+
+* The app (`app/sync`, "2T5 SYNC+.app") starts a private child: the installed DIT+ server (`~/.2t5-dit/venv/bin/python ~/.2t5-dit/app/server.py`) with `DIT_SYNC_ONLY=1` and a scrubbed environment.
+* In that mode `server.py` runs `main_sync_only()` / `boot_sync_only()`: the database and the sound/video sweeps only. No volume watcher, offload, disk index, dual-active, replication (no `repl_*` triggers, no role is seeded), slate agent, tailnet listener, first-run check, group, home copy or clearance. `_live()` is true; `/api/sp/*` is exempt from the 409 and cookie gates (the shell token is its credential); every other `/api/*` route answers 404.
+* The port is an ephemeral one chosen by the shell (never 2560 or 2561, which are the DIT+ servers). `/api/health` answers `sync_only`, `protocol` (`syncplus-1`), `nonce`: the shell checks all three against `sync-plus.pid` before it sends the token.
+
+## Where it keeps its data
+
+`~/Library/Application Support/2T5 SYNC+/` (set by `DIT_STANDALONE_DIR`; `DIT_DATA`, `DIT_STATE_DIR` and `DIT_DB_PATH` must resolve inside it, or the service does not start):
+
+```
+sync-plus.db                the private database (sessions = project rows; clips; sync results; track rows)
+sync-plus.token/.port/.pid  per launch, 0600, deleted on a clean stop. Never the Player's standalone.token.
+thumbs/ reports/ logs/      cache: thumbnails, waveform previews, audio previews (purgeable); logs/server.log rotates
+```
+SYNC+'s extra tables (private DB only): `sp_session`, `sp_dailies`, `sp_log` (Undo, 50 steps), `sp_track_auto`. Track existence/order is `track_name` rows of scope `lane` (the same store in DIT+).
+Uninstall: Settings > `Remove SYNC+ data...` deletes the contents of that folder. Dragging the app to the Trash leaves it. Exports and your media are never part of it.
+
+## Reading in place
+
+Each add makes one pseudo job per (folder, recording date): state `inplace`, one `job_dest` (role A, the folder's realpath), one `job_file` per media file with `src_hash = "inplace:<size>:<mtime_ns>"` (a replaced file changes it; `Refresh changed files` re-reads it). No row is ever a copy: nothing here can say "safe to format". The only writes are the data folder and the export folder the person chose. `ffmpeg`/`ffprobe` get `-protocol_whitelist file` (`syncplus.guard_argv`, installed as a `subprocess` wrapper in this mode).
+A001 is refused as a source; every other drive is a read-only source and never a write target.
+
+## Track model
+
+* Auto-sort is virtual (nothing written). A hand placement writes exactly one clip user field: `angle` (video), `lane` (sound), `bound_angle` (sound bound to one camera). Present = locked.
+* `names.angle_of(m, card)` reads `angle` first, else the original `camera_label` (so `<Angle> | <file>` names still appear for a placement). `avsync.recorder_key` returns `user:<lane>` for a placed sound file and `_unit_known` is false for those keys (an overlapping second file gets a `#2` lane). `avsync._sig` includes the three fields.
+* Every edit is a list of ops (`field`, `lane`, `name`) with an inverse: SYNC+ stores it in `sp_log`; the DIT+ page keeps it for the window.
+
+## Exports (`dit/nle.py`)
+
+`nle._track_el` is the ONE place that writes a `<track>` and its name (`TRACK_NAME_ATTR = "MZ.TrackName"`); `nle._marker` writes markers; `SEQ_START` is 01:00:00:00; `seq_rate` picks the most common rate. Change the carrier or the per-track structure there once the PluralEyes reference XML is read.

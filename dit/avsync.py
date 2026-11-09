@@ -164,6 +164,11 @@ def sound_tc(a):
 def _eligible(v, a):
     if v["project_id"] != a["project_id"]:
         return False
+    bound = user_val(a["m"], "bound_angle")
+    if bound:                                            # sound bound to one camera by hand: matched only against that camera's clips
+        from . import names
+        if names.norm_label(names.angle_of(v["m"], v.get("card"))) != names.norm_label(bound):
+            return False
     dv = _local_dt(((v["m"].get("technical") or {}).get("date")))
     sb = (a["m"].get("sound") or {}).get("bext") or {}
     da = _local_dt("%sT%s" % (sb["date"], sb.get("time") or "00:00:00")) if sb.get("date") else None
@@ -474,6 +479,9 @@ def group_id(akey):
 
 
 def recorder_key(a):
+    lane = user_val(a["m"], "lane")
+    if lane:
+        return "user:%s" % lane                      # a hand-placed sound file: the person's lane, never a known unit (see _unit_known)
     r = (a["m"].get("sound") or {}).get("recorder") or {}
     # Identity is make + model + SERIAL. The BWF originator_reference (`unit_id`) is a unique id of each FILE (EBU R99), not of the device, so it never names a recorder.
     return "|".join(str(x) for x in (r.get("make"), r.get("model"), r.get("serial"))) if (r.get("serial") or r.get("model")) else "job%s" % a["job_id"]
@@ -481,7 +489,7 @@ def recorder_key(a):
 
 def _unit_known(key):
     """True when the recorder key carries a serial, so two files with the same key really came from one unit."""
-    return not (key.endswith("|None") or key.startswith("job"))
+    return not (key.endswith("|None") or key.startswith("job") or key.startswith("user:"))
 
 
 def _fps_of(v):
@@ -880,6 +888,9 @@ def _sig(v, pool, have=None):
         base.append("picture file absent")
     if user_val(v["m"], "mos"):
         base.append("mos")
+    for pf in slatem.PLACEMENT_FIELDS:                   # a hand placement re-matches the clip at the next sweep (added only when set: an ordinary clip keeps its stored fingerprint)
+        if user_val(v["m"], pf):
+            base.append([pf, user_val(v["m"], pf)])
     ps = []
     for a in pool:
         if not _eligible(v, a):
@@ -887,6 +898,9 @@ def _sig(v, pool, have=None):
         s = a["m"].get("sound") or {}
         row = [a["job_id"], a["rel"], s.get("start_seconds"), s.get("duration"), sound_slate(a["m"]), user_val(a["m"], "tc"), (a["m"].get("checksum") or {}).get("value"),
                ((a["m"].get("sound") or {}).get("recorder") or {}).get("serial")]
+        for pf in slatem.PLACEMENT_FIELDS:
+            if user_val(a["m"], pf):
+                row.append([pf, user_val(a["m"], pf)])
         if t.get("audio") and _have(a["key"], have) is False:
             row.append("sound file absent")
         ps.append(row)
