@@ -32,7 +32,7 @@ body.dv-open{overflow:hidden}
 .dv-h3{margin:var(--s3) 0 var(--s2);font-size:var(--t3)}
 .dv-list{display:flex;flex-direction:column;gap:var(--s2)}
 .dv-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:var(--s3);align-items:center;padding:var(--s3);border:1px solid var(--line);background:var(--surface2)}
-.dv-rn{display:flex;flex-direction:column;min-width:0}.dv-rn b{overflow-wrap:anywhere}
+.dv-rn{display:flex;flex-direction:column;min-width:0}.dv-rn .dv-block{margin-top:var(--s2)}.dv-rn b{overflow-wrap:anywhere}
 .dv-role{display:flex;gap:var(--s1);flex-wrap:wrap}
 @media (max-width:760px){
   .dv-scrim{align-items:flex-end;padding:0}

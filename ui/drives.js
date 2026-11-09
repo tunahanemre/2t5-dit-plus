@@ -6,6 +6,7 @@
      /api/state                          drives_pending: N  (a number; its presence tells this file the feature exists, so an older server is never asked for a missing route)
                                          settings.card_start: "auto" | "ask"
      GET  /api/drives/pending            [{drive_key, name, mount, size, fs, suggestion: card|target|ignore, why, card_family?, seen_at,
+                                           target_allowed?: false (+ target_blocked_why?) -> the backup-drive choice is disabled and the reason shown
                                            card_allowed?: false (+ card_blocked_why?)   -> the "Copy this card" choice is hidden and the reason shown,
                                            kind?: "start" (a remembered card waits for its Copy click, card_start = ask), camera?}]
      POST /api/drives/{drive_key}/choose {role: card|target|ignore}      (also used to change the role of a remembered drive)
@@ -23,7 +24,9 @@
   const isTyping = (el) => !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
   const ok = () => !!(S.st && 'drives_pending' in S.st);
   const cardOk = (d) => d.card_allowed !== false;
-  const defOf = (d) => d.kind === 'start' ? 'card' : (d.suggestion === 'card' && !cardOk(d)) ? 'ignore' : (d.suggestion || '');
+  const tgtOk = (d) => d.target_allowed !== false;                       /* absent field (older server) = allowed, as before */
+  const TGT_DEFAULT = 'This is a system drive, so it can never be a backup drive.';
+  const defOf = (d) => d.kind === 'start' ? 'card' : ((d.suggestion === 'card' && !cardOk(d)) || (d.suggestion === 'target' && !tgtOk(d))) ? 'ignore' : (d.suggestion || '');
   const meta = (d) => [d.size != null ? fb(d.size) : '', d.fs || ''].filter(Boolean).join(' · ');
 
   /* ---------- the prompt ---------- */
@@ -36,7 +39,7 @@
   function buttons(d) {
     if (d.kind === 'start') return `<button type="button" class="dv-b dv-def" data-dv-role="card" data-def="1"><b>Copy this card</b><span>Nothing has been copied yet. It starts when you click.</span></button>`;
     const def = defOf(d);
-    return ['card', 'target', 'ignore'].filter((r) => r !== 'card' || cardOk(d)).map((r) => `<button type="button" class="dv-b${r === def ? ' dv-def' : ''}" data-dv-role="${r}"${r === def ? ' data-def="1"' : ''}><b>${ROLES[r]}</b>${r === def ? '<i class="dv-sug">Suggested</i>' : ''}<span>${SUB[r]}</span></button>`).join('');
+    return ['card', 'target', 'ignore'].filter((r) => r !== 'card' || cardOk(d)).map((r) => `<button type="button" class="dv-b${r === def ? ' dv-def' : ''}" data-dv-role="${r}"${r === def ? ' data-def="1"' : ''}${r === 'target' && !tgtOk(d) ? ' disabled data-blocked="1"' : ''}><b>${ROLES[r]}</b>${r === def ? '<i class="dv-sug">Suggested</i>' : ''}<span>${SUB[r]}</span></button>`).join('');
   }
   function paint() {
     const r = root(), b = bar();
@@ -53,6 +56,7 @@
       <div class="dv-facts">${[esc(meta(d)), start && d.camera ? esc(d.camera) : '', d.mount ? '<span class="mono">' + esc(d.mount) + '</span>' : ''].filter(Boolean).join(' · ')}</div>
       <p id="dv-d" class="dv-why">${start ? '<b>You chose to copy this card before.</b> ' : (defOf(d) ? '<b>Suggestion: ' + ROLES[defOf(d)] + '.</b> ' : '<b>No suggestion.</b> ')}${esc(d.why || '')}</p>
       ${!cardOk(d) && !start ? `<p class="dv-block" role="note">${esc(d.card_blocked_why || BLOCK_DEFAULT)}</p>` : ''}
+      ${!tgtOk(d) && !start ? `<p class="dv-block" role="note" data-tgt-why>${esc(d.target_blocked_why || TGT_DEFAULT)}</p>` : ''}
       ${S.ro ? '<div class="note">This page is read-only from here. Choose on the Mac the drives are plugged into.</div>' : ''}
       <div class="dv-btns">${buttons(d)}</div>
       ${n > 1 ? `<div class="dv-next"><b>Waiting after this one</b><ul>${list.slice(1).map((x) => `<li>${esc(x.name)}<span>${esc(meta(x))}</span></li>`).join('')}</ul></div>` : ''}
@@ -68,7 +72,7 @@
       if (dlg) dlg.setAttribute('tabindex', '-1');
       if (!typing) { const safe = f && f.dataset.dvRole !== 'card' ? f : dlg; if (safe) safe.focus({ preventScroll: true }); }
     }
-    $$('.dv-b', r).forEach((x) => { x.disabled = S.ro || busy; });
+    $$('.dv-b', r).forEach((x) => { x.disabled = S.ro || busy || x.dataset.blocked === '1'; });
   }
 
   async function fetchPending() {
@@ -130,11 +134,11 @@
       <div class="muted small">Waiting is safer on a busy set: nothing is copied until you click. Automatic is faster when you always use the same cards.</div></fieldset>`;
     const rows = (known || []).map((d) => {
       const key = esc(d.drive_key);
-      return `<div class="dv-row" data-key="${key}"><div class="dv-rn"><b>${esc(d.name)}</b><span class="muted small">${esc(meta(d))}${d.chosen_at ? ' · chosen ' + esc(when(d.chosen_at)) : ''} · ${d.attached ? 'plugged in' : 'not plugged in'}</span></div>
-        <div class="dv-role" role="group" aria-label="Role of ${esc(d.name)}">${['card', 'target', 'ignore'].map((r) => { const off = r === 'card' && !cardOk(d); return `<button type="button" class="btn${d.role === r ? ' pri' : ''}" data-dv-set="${r}" data-key="${key}" aria-pressed="${d.role === r}" ${off || S.ro ? 'disabled' : ''} ${off ? `title="${esc(d.card_blocked_why || BLOCK_DEFAULT)}"` : ''}>${WORD[r]}</button>`; }).join('')}</div>
+      return `<div class="dv-row" data-key="${key}"><div class="dv-rn"><b>${esc(d.name)}</b><span class="muted small">${esc(meta(d))}${d.chosen_at ? ' · chosen ' + esc(when(d.chosen_at)) : ''} · ${d.attached ? 'plugged in' : 'not plugged in'}</span>${tgtOk(d) ? '' : `<span class="dv-block" role="note" data-tgt-why>${esc(d.target_blocked_why || TGT_DEFAULT)}</span>`}</div>
+        <div class="dv-role" role="group" aria-label="Role of ${esc(d.name)}">${['card', 'target', 'ignore'].map((r) => { const offT = r === 'target' && !tgtOk(d), off = (r === 'card' && !cardOk(d)) || offT; return `<button type="button" class="btn${d.role === r ? ' pri' : ''}" data-dv-set="${r}" data-key="${key}" aria-pressed="${d.role === r}" ${off || S.ro ? 'disabled' : ''} ${off ? `title="${esc(offT ? (d.target_blocked_why || TGT_DEFAULT) : (d.card_blocked_why || BLOCK_DEFAULT))}"` : ''}>${WORD[r]}</button>`; }).join('')}</div>
         <button type="button" class="btn" data-dv-forget="${key}" data-name="${esc(d.name)}" ${S.ro ? 'disabled' : ''}>Forget</button></div>`;
     }).join('');
-    return `${startBox}<h3 class="dv-h3">Remembered drives</h3>${rows ? `<div class="dv-list">${rows}</div>` : '<div class="muted">No drive is remembered yet. A new drive asks you once, then it is listed here.</div>'}<div class="muted small">Forget makes a drive ask again the next time it is plugged in.</div>`;
+    return `${startBox}<h3 class="dv-h3">Remembered drives</h3>${rows ? `<div class="dv-list">${rows}</div>` : '<div class="muted">No drive is remembered yet. A new drive asks you once, then it is listed here.</div>'}<div class="muted small">Forget makes a drive ask again the next time it is plugged in.</div><div class="muted small" data-dv-sysnote>System drives are never listed here: they are never a backup drive.</div>`;
   }
   async function refreshKnown() {
     const p = $('#dv-panel'); if (!p) return;
