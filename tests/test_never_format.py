@@ -12,6 +12,7 @@ safety text that says "never format" does not trip it. Tests (tests/) are not sh
 import fnmatch
 import os
 import re
+import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCANNED_TOP = {"app", "bin", "data", "dit", "docs", "launchd", "launcher", "packaging", "scripts", "tools", "ui", "vendor"}      # top-level folders (plus the top-level files) known today
@@ -23,6 +24,22 @@ MAX_BYTES = 5_000_000
 # binaries that ship (or are fetched, checksum-pinned by vendor/*/MANIFEST.json) and cannot be read as text. Listed BY PATH; any other binary fails the scan.
 KNOWN_BINARIES = ["app/icon.png", "launcher/2T5 DIT.app/Contents/Resources/AppIcon.icns", "ui/assets/brand/*.png", "ui/assets/brand/*.icns",
                   "vendor/ffmpeg/ffmpeg", "vendor/ffmpeg/ffprobe", "vendor/decoders/*", "app/build/*", "app/*.test"]
+# the two bundled ffmpeg / ffprobe executables (git-ignored, checksum-pinned by vendor/ffmpeg/MANIFEST.json, shipped by install.sh) are over MAX_BYTES by nature: accepted BY PATH and only when the file
+# really is a Mach-O executable (magic bytes), never a script. Any other oversized or binary file still fails.
+BUNDLED_MACHO = ("vendor/ffmpeg/ffmpeg", "vendor/ffmpeg/ffprobe")
+_MACHO_MAGIC = {bytes.fromhex(x) for x in ("feedface", "feedfacf", "cefaedfe", "cffaedfe", "cafebabe", "bebafeca")}
+
+
+def _is_bundled_macho(rel, fp):
+    if rel not in BUNDLED_MACHO or os.path.islink(fp):
+        return False
+    try:
+        with open(fp, "rb") as f:
+            return f.read(4) in _MACHO_MAGIC
+    except OSError:
+        return False
+
+
 # the two `rsync --delete` lines of the installers: (file, exact text that must be on the line). Narrow on purpose.
 ALLOW_LINES = [("bin/install.sh", '--delete --backup --backup-dir="$ROOT/app.removed-'), ("launcher/install-launcher.sh", '--delete "$SRC/launcher/2T5 DIT.app/" "$APPDST/"')]
 
@@ -155,6 +172,8 @@ def scan(files=None, root=None):
                 hits.append("%s [unscannable: a symlink is not followed; replace it with the real file] " % rel)
                 continue
             size = os.path.getsize(fp)
+            if size > MAX_BYTES and _is_bundled_macho(rel, fp):
+                continue                                          # the bundled ffmpeg / ffprobe: a known Mach-O binary, not text
             if size > MAX_BYTES:
                 hits.append("%s [unscannable: %d bytes is over the %d byte limit; split it or raise MAX_BYTES on purpose]" % (rel, size, MAX_BYTES))
                 continue
@@ -320,3 +339,36 @@ def test_the_known_binaries_are_listed_by_path_and_really_exist_or_are_fetched()
     assert "*" not in KNOWN_BINARIES and "**" not in KNOWN_BINARIES
     for pat in KNOWN_BINARIES:
         assert "/" in pat, pat
+
+
+# ---- the two bundled binaries are accepted by path + Mach-O magic; nothing else big is ---------------------------------------------------------------
+def _big(tmp_path, rel, head):
+    p = tmp_path / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with open(p, "wb") as f:
+        f.write(head)
+        f.truncate(MAX_BYTES + 10)
+    return str(p)
+
+
+@pytest.mark.parametrize("rel", BUNDLED_MACHO)
+def test_the_bundled_macho_binaries_pass_by_path_and_magic(tmp_path, rel):
+    fp = _big(tmp_path, rel, bytes.fromhex("cffaedfe") + b"\0" * 12)
+    assert scan([fp], root=str(tmp_path)) == []
+
+
+@pytest.mark.parametrize("rel,head", [("vendor/ffmpeg/ffmpeg", b"#!/bin/sh\nrm -rf /\n"),            # a script in the bundled path
+                                      ("vendor/ffmpeg/other", bytes.fromhex("cffaedfe")),               # Mach-O but not one of the two paths
+                                      ("dit/big.bin", bytes.fromhex("cffaedfe")),
+                                      ("vendor/ffmpeg/ffprobe", b"PK\x03\x04")])                          # right path, not Mach-O
+def test_any_other_large_or_binary_file_still_fails(tmp_path, rel, head):
+    fp = _big(tmp_path, rel, head)
+    hits = scan([fp], root=str(tmp_path))
+    assert hits and "unscannable" in hits[0]
+
+
+def test_a_symlink_named_like_the_bundled_binary_fails(tmp_path):
+    real = _big(tmp_path, "elsewhere/ffmpeg", bytes.fromhex("cffaedfe"))
+    link = tmp_path / "vendor" / "ffmpeg" / "ffmpeg"
+    link.parent.mkdir(parents=True); link.symlink_to(real)
+    assert scan([str(link)], root=str(tmp_path))
