@@ -146,7 +146,7 @@ def _prove(root):
     why = guard.prove(root)
     if why:
         return why
-    if config.DRIVE_COPY_VOLUME and guard.base_name(os.path.basename(root.rstrip("/"))) == config.DRIVE_COPY_VOLUME:
+    if guard.is_drive_copy(os.path.basename(root.rstrip("/"))):
         return guard.PROTECTED_DRIVE_TEXT
     return None
 

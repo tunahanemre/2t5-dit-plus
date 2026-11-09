@@ -43,7 +43,7 @@ try:
     st = call("GET", "/state")
     ok("api-no-pending", st["drives_pending"] == 0 and st["pending_drives"] == [], (st["drives_pending"], st["pending_drives"]))
     ok("api-no-new-drive-alert", not [a for a in st["alerts"] if a["kind"] in ("new_drive", "unclassified")], st["alerts"])
-    ok("api-system-ignored", sorted(st["system_ignored"]) == sorted(SYSTEM), st["system_ignored"])
+    ok("api-system-ignored", sorted(st["system_ignored"]) == sorted(["Drive copy (off)" if n == "STUDIO-SYS-02" else n for n in SYSTEM]), st["system_ignored"])
     ok("api-recent-only-live", len(st["recent_jobs"]) == 1, [(j.get("job_id"), j.get("project_id")) for j in st["recent_jobs"]])
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
