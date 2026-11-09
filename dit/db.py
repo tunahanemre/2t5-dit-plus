@@ -114,6 +114,10 @@ CREATE TABLE IF NOT EXISTS pjob_clip(
   pjob INTEGER NOT NULL, job_id INTEGER NOT NULL, rel TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'queued', out_root TEXT, out_rel TEXT, verify_json TEXT, reason TEXT,
   frames INTEGER, bytes INTEGER, secs REAL, PRIMARY KEY(pjob, job_id, rel));
 CREATE INDEX IF NOT EXISTS ix_pjob_state ON pjob(state, pos);
+CREATE TABLE IF NOT EXISTS collection(
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('report','smart','manual')), source_json TEXT NOT NULL DEFAULT '{}', project_id INTEGER, ckey TEXT,
+  created TEXT NOT NULL, deleted_at TEXT, restored_at TEXT, deleted_by INTEGER);
+CREATE INDEX IF NOT EXISTS ix_collection_ckey ON collection(ckey);
 """
 
 _local = threading.local()
@@ -162,7 +166,7 @@ def one(sql, args=()):
     r = conn().execute(sql, args).fetchone()
     return dict(r) if r else None
 
-_ID_TABLES = ("project", "shoot_day", "camera", "card", "drive", "job", "report", "alert", "event", "av_sync", "card_clearance", "gap_note", "track_name")
+_ID_TABLES = ("project", "shoot_day", "camera", "card", "drive", "job", "report", "alert", "event", "av_sync", "card_clearance", "gap_note", "track_name", "collection")
 _INS = re.compile(r"^\s*INSERT\s+INTO\s+(\w+)\s*\(([^)]*)\)\s*VALUES\s*\(", re.I)
 
 

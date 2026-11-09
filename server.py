@@ -6,7 +6,7 @@ import hashlib, json, logging, mimetypes, os, re, socket, subprocess, sys, threa
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from dit import firstrun, player, proxy, dailies, luts, power, decoders, homecopy, config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, logos, reports3, slate, slatereader, slateagent, slateai, export, joblog, wildcards, ale, csvout, clipmeta, choice, door, group, avsync, nle, standalone, VERSION
+from dit import firstrun, player, proxy, dailies, luts, power, decoders, homecopy, config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, logos, reports3, slate, slatereader, slateagent, slateai, export, joblog, wildcards, ale, csvout, clipmeta, choice, door, group, avsync, nle, standalone, clipsets, filmstrip, nleicons, fsbrowse, VERSION
 
 PORT = int(os.environ.get("DIT_PORT", "2560"))
 UI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
@@ -154,14 +154,14 @@ PAGE_TOKEN = None if _pt == "off" else (_pt or __import__("secrets").token_urlsa
 OWNER_SETTINGS = {"tailnet_media", "slate_ai_provider", "slate_ai_mode", "slate_ai_base_url", "slate_ai_model", "slate_agent_fill", "drive_copy_enabled", "remote_actions", "export_folder",
                   "assets_url", "group_rotate", "group_rotate_days",
                   "clearance_verify_max_hours", "day_close_requires_clearance", "decode_budget_min", "gap_alert_after_min", "timecode_mode", "sync_multicam"}      # card-safety knobs and the ones that change deliverables: this Mac's own window only
-_PAGE_PATH = re.compile(r"^/api/(project|report)/\d+/(delete|restore)$")
+_PAGE_PATH = re.compile(r"^/api/((project|report)|collections)/\d+/(delete|restore)$")
 # What goes into client deliverables (track names, multicam groups, hand sync): window-only on this Mac's own address, never over the tailnet even with remote actions on,
 # refused on a fenced machine (not an owner path, so the fence check below still applies).
 _LOCAL_WRITE = re.compile(r"^/api/(names|mc/(regroup|split|nudge|rename|release)|sync/(pair|unpair|nudge|release))$")
 _DECODE = threading.BoundedSemaphore(2)                    # at most two footage decodes at once for the GET routes (frames, audio previews, slate images)
 
 
-_PAGE_EXACT = {"/api/settings", "/api/volume/eject", "/api/index/forget", "/api/index/restore", "/api/report/logo", "/api/report/logo/drop"}      # index forget/restore and the logo store are the person's clicks, not an agent's: they need the page cookie too (sec-2). eject = door verb drive.eject (privileged). The other privileged verbs: report/project delete+restore (_PAGE_PATH), group.* (OWNER_POST), drive_copy.lock/unlock (a setting, so /api/settings); card.clearance has no page route (door only)
+_PAGE_EXACT = {"/api/settings", "/api/volume/eject", "/api/index/forget", "/api/index/restore", "/api/report/logo", "/api/report/logo/drop", "/api/fs/choose"}      # index forget/restore and the logo store are the person's clicks, not an agent's: they need the page cookie too (sec-2). eject = door verb drive.eject (privileged). The other privileged verbs: report/project delete+restore (_PAGE_PATH), group.* (OWNER_POST), drive_copy.lock/unlock (a setting, so /api/settings); card.clearance has no page route (door only)
 
 
 def _page_path(path):
@@ -1665,6 +1665,74 @@ def _rdel(rid, q, body, h): dual.delete_report(int(rid)); return {"ok": True, "u
 
 @route("POST", "/api/report/(\\d+)/restore")
 def _rrest(rid, q, body, h): dual.restore_report(int(rid)); return {"ok": True}
+
+# ---------------- UI round 2: collections, filmstrip, NLE icons, folder browse (feature/ui2-api, 2026-11-09) ----------------
+def _n_or_400(q, key, default, lo, hi):
+    try: v = int(q.get(key) or default)
+    except ValueError: raise ValueError("%s is a whole number" % key)
+    return max(lo, min(v, hi))
+
+@route("GET", "/api/collections")
+def _col_list(q, body, h):
+    """Every live collection: [{id, name, kind: report|smart|manual, source, count, created_at}]. ?deleted=1 also lists the deleted ones (flag `deleted`) for an Undo list."""
+    return clipsets.list_collections(include_deleted=q.get("deleted") == "1")
+
+@route("GET", "/api/collections/(\\d+)/clips")
+def _col_clips(cid, q, body, h):
+    try: return clipsets.clips(int(cid), _n_or_400(q, "limit", 300, 1, 20000), _n_or_400(q, "offset", 0, 0, 10**9), q.get("q"))
+    except LookupError as e: return 404, {"error": str(e)}
+
+@route("POST", "/api/collections")
+def _col_make(q, body, h):
+    if body.get("clips") is not None: return clipsets.create_manual(body.get("name"), body.get("clips"))
+    return clipsets.create_smart(body.get("name"), body.get("filter"), body.get("project_id"))
+
+@route("POST", "/api/collections/per")
+def _col_per(q, body, h): return clipsets.create_per(body.get("by"), body.get("project_id"))
+
+@route("POST", "/api/collections/(\\d+)/delete")
+def _col_del(cid, q, body, h):
+    try: clipsets.delete(int(cid))
+    except LookupError as e: return 404, {"error": str(e)}
+    return {"ok": True, "undo": "/api/collections/%s/restore" % cid}
+
+@route("POST", "/api/collections/(\\d+)/restore")
+def _col_rest(cid, q, body, h):
+    try: clipsets.restore(int(cid))
+    except LookupError as e: return 404, {"error": str(e)}
+    return {"ok": True}
+
+@route("GET", "/api/clip/([^/]+)/filmstrip")
+def _filmstrip(cid, q, body, h):
+    if _tailnet_media_refused(h): return _tailnet_media_refused(h)
+    try: return filmstrip.status(cid, q.get("n") or 24)
+    except KeyError: return 404, {"error": "no such clip"}
+
+@route("GET", "/api/clip/([^/]+)/filmstrip/(\\d+)\\.jpg")
+def _filmstrip_frame(cid, idx, q, body, h):
+    if _tailnet_media_refused(h): return _tailnet_media_refused(h)
+    try: p = filmstrip.frame_file(cid, int(idx))
+    except KeyError: p = None
+    if not p: return 404, {"error": "no such frame (not cut yet)"}
+    return h._validated(p, os.stat(p), "image/jpeg")
+
+@route("GET", "/api/nle/icons")
+def _nle_icons(q, body, h): return nleicons.listing()
+
+@route("GET", "/api/nle/icons/(resolve|premiere|avid|fcp)\\.png")
+def _nle_icon_file(name, q, body, h):
+    p = nleicons.file_for(name)
+    if not p or not os.path.isfile(p): return 404, {"error": "that app is not installed on this Mac"}
+    return h._validated(p, os.stat(p), "image/png")
+
+@route("GET", "/api/fs/browse")
+def _fs_browse(q, body, h):
+    try: return fsbrowse.browse(q.get("path") or "")
+    except fsbrowse.Protected as e: return 403, {"error": str(e)}
+    except FileNotFoundError as e: return 404, {"error": str(e)}
+
+@route("POST", "/api/fs/choose")
+def _fs_choose(q, body, h): return fsbrowse.choose(body.get("start") or "")
 
 @route("GET", "/api/repl/link")
 def _rlink(q, body, h): return repl.link_info(HUB)
