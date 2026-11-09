@@ -65,6 +65,6 @@ def test_the_bundle_script_never_ships_tests_and_its_builtin_scan_covers_the_sam
     sh = open(os.path.join(ROOT, "scripts", "build-bundle.sh")).read()
     assert "--exclude '/tests/'" in sh and "tests are never shipped" in sh
     # the built-in (public tree) pattern set: drive names, e-mails, tailnet hosts, drive paths, Telegram bot ids, the secrets folder, mount sentinels
-    for needle in (r"/Volumes/2[T]5", r"GoogleDrive[-]", r"gmai[l]", r"\.ts\.ne[t]", r"2t5-secre[t]s", r"2t5-mount-sentine[l]", r"2t5-vault-i[d]", r"\bWS-0[0-9]", r"\b4TEX?[0-9]", r"AA[A-Za-z0-9_-]{30,}"):
+    for needle in (r"/Volumes/2[T]5", r"GoogleDrive[-]", r"2thirt[y]5", r"\.ts\.ne[t]", r"2t5-secre[t]s", r"2t5-mount-sentine[l]", r"2t5-vault-i[d]", r"\bWS-0[0-9]", r"\b4TEX?[0-9]", r"AA[A-Za-z0-9_-]{30,}"):
         assert needle in sh, needle
     assert "DIT_ALLOW_LEAKS" in sh and 'die "the leak scan found' in sh          # the stop is still there
