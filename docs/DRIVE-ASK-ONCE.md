@@ -54,7 +54,7 @@ Names matching the launch-file archive pattern (DIT_NEVER_CARD_NAME_RE), the con
 
 ## Deploy seeding (one time per Mac, database rows only)
 
-On the first start of this build: every drive already registered on that Mac (`drive` table) becomes a remembered **target** (`source: seed`); `card_start` becomes `auto` if the Mac has any project, job or drive, else `ask`. Nothing is remounted, probed or written during the upgrade. Everything else asks once, STUDIO-ARCHIVE-A and ARCH05 on the standby Mac included (he picks Ignore or target). A volume already mounted at upgrade time gets the question, nothing else.
+On the first start of this build: every drive already registered on that Mac (`drive` table) becomes a remembered **target** (`source: seed`); `card_start` becomes `auto` if the Mac has any project, job or drive, else `ask`. Nothing is remounted, probed or written during the upgrade. Everything else asks once, an archive drive on the standby Mac included (the owner picks Ignore or target). A volume already mounted at upgrade time gets the question, nothing else.
 
 ## Sync
 
