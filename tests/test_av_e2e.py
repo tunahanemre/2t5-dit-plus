@@ -3,7 +3,7 @@ in the Hub's background worker. Also: the recorder on the sound card is identifi
 import os, json
 import numpy as np
 from conftest import new_project, drive, card, plug
-from helpers import wait_for
+from helpers import wait_for, SONY_XML
 import avsynth as S
 from test_avsync import R, mic, sl
 from dit import db, projects, avsync, ident, bwf
@@ -36,7 +36,12 @@ def test_sound_card_then_camera_card_sync_by_themselves_and_the_recorder_maps_to
         assert os.path.isfile(os.path.join(root, d[role]["rel_dir"], "SOUND/S01.WAV"))
     # now the camera card arrives; nothing is pressed
     w.imgs.make("CAMA_A001", 64, "ExFAT")
-    w.imgs.prefill("CAMA_A001", lambda mp: S.make_video(os.path.join(mp, "PRIVATE", "M4ROOT", "CLIP", "A001C0001.mov"), mic(sl(x, 12.0, 10)), R, 25, "10:00:12:00", "2026-11-07T10:00:12Z"))
+    def camera_card(mp):
+        S.make_video(os.path.join(mp, "PRIVATE", "M4ROOT", "CLIP", "A001C0001.mov"), mic(sl(x, 12.0, 10)), R, 25, "10:00:12:00", "2026-11-07T10:00:12Z")
+        # A card label alone is not proof of the camera (folders rule): the card's own files must name it, like a real Sony card's sidecar does (body serial of "Cam A").
+        with open(os.path.join(mp, "PRIVATE", "M4ROOT", "CLIP", "A001C0001M01.XML"), "w") as f:
+            f.write(SONY_XML % "4201234")
+    w.imgs.prefill("CAMA_A001", camera_card)
     projects.add_card(w.pid, w.cams["Cam A"], "A01", "Ayse", volume_name="CAMA_A001")
     plug(w, "CAMA_A001")
     finished(w, 2)

@@ -5,7 +5,7 @@ What it proves, at 1440 and 390 wide, in Dark and Light:
   * the clearance drawer: blockers with the skip path, one tick per warning group, the two-step sign button, the real sign and withdraw round trip, a stale 409 that keeps names and ticks,
     the decode list, "mark gap as explained" and reopen, sound sync information;
   * Setup: cards expected on a shooting day, the counter per camera, the names panel (rename in a settings row, Undo, the error line, the On-in-exports toggle), the timecode choice;
-  * Reports: the gaps panel; Sync lanes: select, nudge, rename a group; the day-close list; the alerts drawer (new titles, sound-sync fold, bell badge);
+  * Reports: the gaps panel; Sync tab (the SYNC+ lanes page, real routes): select, nudge +1 and back, release the group, rename a group; the day-close list; the alerts drawer (new titles, sound-sync fold, bell badge);
   * NO JUMPS: before and after every click, hover, tick, select and state change the bounding boxes of everything in the screen are compared (a changed box fails);
   * look A: no radius, no one-sided accent; no native dialog, no console error, no horizontal scroll at 390.
 Run: DIT_NO_GUI_OPEN=1 DIT_NO_MACOS_NOTIFY=1 DIT_VENDOR_FFMPEG=<wt with vendor/ffmpeg> DIT_VENV_PY=<test venv python> <pyenv python with playwright> tests/ui_safety_sound.py"""
@@ -38,6 +38,16 @@ SNAP = """(sel)=>{
     const r=e.getBoundingClientRect(); if(!r.width&&!r.height)return; if(getComputedStyle(e).visibility==='hidden')return;
     const cl=(typeof e.className==='string'?e.className:'').split(' ')[0];
     const da=[...e.attributes].find(a=>a.name.startsWith('data-')&&!['data-lv','data-mark','data-k'].includes(a.name));
+    const base=e.tagName+'.'+cl+'#'+(e.id||(da?da.name+'='+da.value:''));
+    cnt[base]=(cnt[base]||0)+1; out[base+'@'+cnt[base]]=[Math.round(r.left*10)/10,Math.round((r.top+sc(e))*10)/10,Math.round(r.width*10)/10,Math.round(r.height*10)/10];
+  });return out;}"""
+SNAP_SYNC = """(sel)=>{
+  const root=document.querySelector(sel)||document.body, out={}, cnt={};
+  const sc=(e)=>{let s=0,n=e.parentElement;while(n&&n!==document.body){s+=n.scrollTop||0;n=n.parentElement;}return s+window.scrollY;};
+  root.querySelectorAll('.blk,.ln-lane,.ln-tb,.ln-sbar,.ln-strip,.ln-sh,.ln-gn,.ln-grp,.ln-ruler,.cb,.cb-row,.cb-q,.dwr,.dwr-sec,button,input,select').forEach(e=>{
+    const r=e.getBoundingClientRect(); if(!r.width&&!r.height)return; if(getComputedStyle(e).visibility==='hidden')return;
+    const cl=(typeof e.className==='string'?e.className:'').split(' ')[0];
+    const da=[...e.attributes].find(a=>a.name.startsWith('data-'));
     const base=e.tagName+'.'+cl+'#'+(e.id||(da?da.name+'='+da.value:''));
     cnt[base]=(cnt[base]||0)+1; out[base+'@'+cnt[base]]=[Math.round(r.left*10)/10,Math.round((r.top+sc(e))*10)/10,Math.round(r.width*10)/10,Math.round(r.height*10)/10];
   });return out;}"""
@@ -126,6 +136,9 @@ try:
 
         def snap(pg, sel="body"):
             return pg.evaluate(SNAP, sel)
+
+        def snap_s(pg, sel="#main"):
+            return pg.evaluate(SNAP_SYNC, sel)
 
         # ============================================================ the tile
         for (w, theme) in ((1440, "dark"), (1440, "light"), (390, "dark"), (390, "light")):
@@ -419,38 +432,54 @@ try:
             pg.click('[data-sfc="no"]'); check(pg.locator(".dlg").count() == 0, tag + " Not now closes the list")
             check(call("GET", "/state")["day"]["status"] == "open", tag + " the day is still open after Not now")
 
-            # ============================================================ Sync lanes
-            pg.evaluate("show('lanes')"); pg.wait_for_selector(".sl-group", timeout=15000)
-            check(pg.locator(".sl-gname").count() == 1 and pg.locator(".sl-np").count() == 1, tag + " lanes view")
-            vis = ".sl-blk[data-blk]" if w > 767 else ".sl-li[data-blk]"
-            before = snap(pg, "#main"); pg.hover(vis); compare(before, snap(pg, "#main"), tag + " hover on a block")
-            pg.locator(vis).nth(1).click(); pg.wait_for_timeout(200)
-            after = snap(pg, "#main"); compare(before, after, tag + " selecting a block")
-            check("CAMB" in pg.inner_text("#sl-lbl"), tag + " selected label " + pg.inner_text("#sl-lbl"))
-            lbl0 = pg.evaluate("document.querySelector('#sl-lbl').getBoundingClientRect().width")
-            before = snap(pg, "#main"); pg.click('[data-nu="1"]'); pg.wait_for_function("1") if False else None; pg.wait_for_timeout(900)
-            after = snap(pg, "#main"); nb = lambda s: {k: v for k, v in s.items() if "sl-blk" not in k}
-            compare(nb(before), nb(after), tag + " nudging (everything but the block that was moved)")
-            moved = [k for k in after if "sl-blk" in k and k in before and abs(after[k][0] - before[k][0]) > 0.5]
-            check(w < 768 or (len(moved) == 1 and all(abs(after[k][2] - before[k][2]) < 0.7 for k in moved)), tag + " exactly one block moved, same size: %s" % moved)
-            check("starts 57 frames" in pg.inner_text("#sl-lbl"), tag + " nudged +1 frame: " + pg.inner_text("#sl-lbl"))
-            check(abs(pg.evaluate("document.querySelector('#sl-lbl').getBoundingClientRect().width") - lbl0) < 0.7, tag + " label keeps its width")
-            pg.click("#sl-rel"); pg.wait_for_timeout(700)
-            gn = pg.locator(".sl-gname"); gn.fill("Scene 12 take 3"); gn.press("Enter"); pg.wait_for_timeout(700)
-            check(call("GET", "/mc/groups?project_id=%d" % SEED["project"])["groups"][0]["name"] == "Scene 12 take 3", tag + " group renamed (page said: %r)" % pg.inner_text("#sl-msg"))
-            check(pg.locator("#sl-np .sl-npi").count() >= 1, tag + " not placed strip")
-            gn.fill("Scene 12 take 3b"); pg.keyboard.press("Tab")                                # Tab out of a renamed group: the rebuilt lanes must not drop focus to the page
-            wait_for(lambda: call("GET", "/mc/groups?project_id=%d" % SEED["project"])["groups"][0]["name"] == "Scene 12 take 3b", 10, what="group rename by Tab"); pg.wait_for_timeout(400)
-            check(pg.evaluate("document.activeElement !== document.body && !!document.activeElement.closest('#main')"), tag + " Tab out of the group name keeps focus in the page: %s" % pg.evaluate("document.activeElement.outerHTML.slice(0,80)"))
-            pg.evaluate("document.activeElement.blur()")
-            lb = pg.inner_text("#sl-np .btn").strip() if pg.locator("#sl-np .btn").count() else ""
-            check(lb in ("Select a camera first", "") or lb.startswith("Add to"), tag + " one phrase for the empty selection: %r" % lb)
-            check("camera first" in pg.inner_text("#sl-lbl") or "starts" in pg.inner_text("#sl-lbl"), tag + " control label uses the same phrase: %r" % pg.inner_text("#sl-lbl"))
-            cr = pg.evaluate(CONTRAST, ".sl-tick") if w > 767 else 9; check(cr is not None and cr >= 4.5, tag + " contrast of the ruler numbers: %s" % cr)
-            a = pg.evaluate(AUDIT); check(not a["bad"] and not a["left"], tag + " look A on lanes %s" % a)
-            check(pg.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") <= 1, tag + " no horizontal scroll on lanes")
+            # ============================================================ Sync tab (the SYNC+ lanes page that replaced the old lanes page; real routes, nothing mocked)
+            pid = SEED["project"]
+            pg.evaluate("show('lanes')"); pg.wait_for_selector("[data-sync-tab] .ln-tb", timeout=15000); pg.wait_for_selector(".blk", timeout=15000); pg.wait_for_timeout(900)
+            check(pg.locator("[data-sync-tab] .ln-root").count() == 1 and pg.locator(".sl-group").count() == 0 and pg.locator(".ln-strip[data-strip=nomatch]").count() == 1 and pg.locator(".ln-strip[data-strip=notrack]").count() == 1, tag + " sync tab view (the old lanes page is gone)")
+            check(pg.locator(".ln-gn").count() == (1 if w > 767 else 0), tag + " one group name on the band (wide only)")
+            K1, K2 = "2|CLIP.mov", "3|CLIP.mov"                                     # the two cameras of the seeded take (one matched group, one sound recorder)
+            blk = lambda k: pg.locator('.blk[data-key="%s"]' % k).first
+            lanes_json = lambda: call("GET", "/sync/lanes?project_id=%d" % pid)
+            def clip_state(k):                                                      # the server's own word for a clip, from the raw payload (tracks -> clips, no_track, no_match)
+                raw = lanes_json()
+                allc = [b for kind in ("video", "sound") for t in raw["tracks"][kind] for b in (t.get("clips") or [])] + list(raw.get("no_track") or []) + list(raw.get("no_match") or [])
+                return next(b["state"] for b in allc if b["key"] == k)
+            group_name = lambda: lanes_json()["groups"][0]["name"]
+            def link_off(k):                                                        # the sound link of a clip in frames, as the server holds it
+                raw = lanes_json()
+                allc = [b for kind in ("video", "sound") for t in raw["tracks"][kind] for b in (t.get("clips") or [])]
+                return next(b["links"][0]["offset_frames"] for b in allc if b["key"] == k)
+            off0 = link_off(K1)                                                     # the server is shared by the four combos: a nudge is undone by -1 fr before the combo ends
+            check(clip_state(K1) in ("matched", "locked") and clip_state(K2) == "matched", tag + " the take is matched (%s / %s)" % (clip_state(K1), clip_state(K2)))
+            before = snap_s(pg); blk(K2).hover(); compare(before, snap_s(pg), tag + " hover on a block")
+            blk(K2).click(); pg.wait_for_timeout(200)
+            after = snap_s(pg); compare(before, after, tag + " selecting a block")
+            check(pg.locator(".blk.sel").count() == 1 and blk(K2).get_attribute("aria-selected") == "true", tag + " exactly the clicked block is selected")
+            blk(K1).dblclick(); pg.wait_for_selector(".dwr", timeout=8000); pg.wait_for_timeout(300)
+            check("%+d fr" % off0 in pg.inner_text(".dwr"), tag + " drawer shows the sound link: " + pg.inner_text(".dwr")[-120:].replace("\n", " "))
+            before = snap_s(pg); pg.click('.dwr [data-nudge="1"]'); pg.wait_for_timeout(900)
+            after = snap_s(pg); nb = lambda s: {k: v for k, v in s.items() if ".blk" not in k}
+            compare(nb(before), nb(after), tag + " nudging (everything but the blocks)")
+            check(all(abs(after[k][2] - before[k][2]) < 0.7 and abs(after[k][3] - before[k][3]) < 0.7 for k in after if ".blk" in k and k in before), tag + " no block changed size by a nudge")
+            check(link_off(K1) == off0 + 1 and "Offset set by hand" in pg.inner_text(".ln-st"), tag + " nudged exactly +1 frame (server: %s -> %s) and said so: %r" % (off0, link_off(K1), pg.inner_text(".ln-st")))
+            check(clip_state(K1) == "locked" and clip_state(K2) == "matched", tag + " the nudged clip is locked against the automatic matching, the other camera is not")
+            pg.click('.dwr [data-nudge="-1"]'); pg.wait_for_timeout(900)
+            check(link_off(K1) == off0, tag + " -1 fr puts the link back (server: %s)" % link_off(K1))
+            pg.click(".dwr [data-grel]"); pg.wait_for_timeout(900)
+            check("automatic again" in pg.inner_text(".ln-st") and pg.locator(".dwr").count() == 0, tag + " the group is back to automatic: %r" % pg.inner_text(".ln-st"))
+            if w > 767:
+                pg.locator(".ln-gn").click(); pg.wait_for_selector(".ln-gi", timeout=4000); pg.fill(".ln-gi", "Scene 12 take 3"); pg.press(".ln-gi", "Enter"); pg.wait_for_timeout(900)
+                check(group_name() == "Scene 12 take 3", tag + " group renamed (page said: %r)" % pg.inner_text(".ln-st"))
+                pg.locator(".ln-gn").click(); pg.wait_for_selector(".ln-gi", timeout=4000); pg.fill(".ln-gi", "Scene 12 take 3b"); pg.keyboard.press("Tab"); pg.wait_for_timeout(700)
+                check(group_name() == "Scene 12 take 3" and pg.locator(".ln-gi").count() == 0, tag + " Tab out of the group name drops the edit (the sync tab cancels on blur): name stays %r" % group_name())
+                check(pg.evaluate("document.activeElement !== document.body && !!document.activeElement.closest('#main')"), tag + " Tab out of the group name keeps focus in the page: %s" % pg.evaluate("document.activeElement.outerHTML.slice(0,80)"))
+                pg.evaluate("document.activeElement.blur()")
+            check(pg.locator(".ln-strip[data-strip=nomatch] .blk").count() >= 1, tag + " clips that did not match are listed in their strip")
+            cr = pg.evaluate(CONTRAST, ".ln-ruler .tick") if w > 767 else 9; check(cr is not None and cr >= 4.5, tag + " contrast of the ruler numbers: %s" % cr)
+            a = pg.evaluate(AUDIT); check(not a["bad"] and not a["left"], tag + " look A on the sync tab %s" % a)
+            check(pg.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") <= 1, tag + " no horizontal scroll on the sync tab")
             if w == 1440:
-                pg.screenshot(path=os.path.join(root, "shot-lanes-%s.png" % theme))
+                pg.screenshot(path=os.path.join(root, "shot-sync-%s.png" % theme))
 
             # ============================================================ export dialog options
             pg.evaluate("show('reports')"); pg.wait_for_selector("#nle-open", timeout=10000); pg.click("#nle-open"); pg.wait_for_selector("#nroot [data-opt]", timeout=8000)
