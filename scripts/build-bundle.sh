@@ -48,7 +48,7 @@ if [ -z "$PYHOME" ]; then
 fi
 [ -x "$PYHOME/bin/python3.12" ] && [ -f "$PYHOME/lib/libpython3.12.dylib" ] || die "$PYHOME is not a python-build-standalone 3.12 install"
 case "$PYHOME" in */Cellar/*|*/Frameworks/*|*/.pyenv/*) die "$PYHOME is a Homebrew/pyenv Python, not relocatable: use a python-build-standalone build";; esac
-if otool -L "$PYHOME/bin/python3.12" | grep -E '/opt/homebrew|/usr/local|/Users/' >/dev/null; then die "the Python links to a fixed non-system path: not relocatable"; fi
+if otool -L "$PYHOME/bin/python3.12" | tail -n +2 | grep -E '/opt/homebrew|/usr/local|/Users/' >/dev/null; then die "the Python links to a fixed non-system path: not relocatable"; fi
 mkdir -p "$B/dmgroot" "$SCRATCH" "$RT"
 say "build $B  version $VERSION  python $PYHOME"
 
