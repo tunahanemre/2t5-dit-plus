@@ -10,7 +10,7 @@ usage: DIT_VENV_PY=<server python> python3 tests/ui_drives_tab.py SHOT_DIR      
 import base64, json, os, struct, subprocess, sys, tempfile, urllib.request, zlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import SANDBOX, wait_for, quiet_first_run
-PORT = 2731
+PORT = int(os.environ.get("UI_PORT", "2731"))
 shots = sys.argv[1] if len(sys.argv) > 1 else None
 if shots:
     os.makedirs(shots, exist_ok=True)

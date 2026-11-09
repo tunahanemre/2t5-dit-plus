@@ -104,7 +104,7 @@
     await loadCards();
     await Promise.all([
       (async () => { try { DX.known = null; if (window.DITDrives && DITDrives.mountKnown) { await DITDrives.mountKnown(); DX.known = DITDrives.known(); } } catch (e) { /* older server */ } paintBackup(); paintCards(); })(),
-      loadArchives(), loadProject(), loadPeer(),
+      loadArchives(), loadProject(), loadPeer(), window.DITFormat ? DITFormat.refreshDu() : null,
     ]);
   }
   async function loadProject() { try { const p = S.st && S.st.project; DX.proj = p ? await get('/project/' + p.id) : null; } catch (e) { DX.proj = null; } paintBackup(); }
@@ -117,7 +117,7 @@
     const meta = [files(d.files) + ' in the list', d.capacity ? fb(d.capacity) + ' drive' : '', nA ? nA + (nA === 1 ? ' archive' : ' archives') : ''].filter(Boolean).join(' · ');
     const act = d.removed ? (S.ro ? '' : `<button type="button" class="btn pri dx-one" data-dx="restore" data-key="${key}">Restore</button>`)
       : `<button type="button" class="btn" data-dx="browse" data-key="${key}">Browse</button><button type="button" class="btn" data-dx="history" data-key="${key}">History</button><button type="button" class="btn" data-dx="reindex" data-key="${key}" aria-haspopup="dialog" aria-expanded="false" ${d.attached && !S.ro && !d.running ? '' : 'disabled'} ${d.attached ? '' : 'title="Plug the drive in to index it again"'}>${d.last ? 'Re-index' : 'Index'}</button><button type="button" class="btn" data-dx="remove" data-key="${key}" ${S.ro ? 'disabled' : ''} aria-label="Remove ${esc(d.name)} from the index">Remove</button>`;
-    return `<article class="dc dx-card" data-key="${key}"><h3><span class="dx-nm" title="${esc(d.name)}">${esc(d.name)}</span>${rm ? `<label class="ixl dx-tick"><input type="checkbox" class="dxc" data-key="${key}" aria-label="Select ${esc(d.name)}"${DX.sel.has(d.key) ? ' checked' : ''}></label>` : ''}</h3>
+    return `<article class="dc dx-card" data-key="${key}"><h3><span class="dx-nm" title="${esc(d.name)}">${esc(d.name)}</span>${window.DITFormat ? DITFormat.menuBtn(d) : ''}${rm ? `<label class="ixl dx-tick"><input type="checkbox" class="dxc" data-key="${key}" aria-label="Select ${esc(d.name)}"${DX.sel.has(d.key) ? ' checked' : ''}></label>` : ''}</h3>
       <div class="dx-st">${st}</div><div class="dx-fa">${esc(meta)}</div><div class="dx-la">${last}</div>
       <span class="dx-run${d.running ? ' on' : ''}" ${d.running ? `role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="Indexing ${esc(d.name)}"` : 'aria-hidden="true"'}><i></i></span>
       <div class="dx-act">${act}</div></article>`;
@@ -356,6 +356,7 @@
     const pj = S.st && S.st.project ? S.st.project.name : '';
     h.innerHTML = byName.size ? [...byName.values()].map((e) => `<div class="dx-bk"><b>${esc(e.name)}</b><span class="muted small">${esc(e.meta)}</span><span class="dx-pl"><i class="dot"${e.attached ? ' data-on="1"' : ''} aria-hidden="true"></i>${e.attached ? 'Plugged in' : 'Not plugged in'}</span>${e.copies.map((c) => `<span class="chip ok">${esc(c)}${pj ? ' for ' + esc(pj) : ''}</span>`).join('')}</div>`).join('') + '<p class="muted small dx-note">Offloads are copied onto these. Pick Copy A or Copy B for a project in Setup.</p>'
       : '<p class="muted">No backup drive yet. Plug a drive in and choose “Use as a backup drive” when it asks.</p>';
+    h.insertAdjacentHTML('beforeend', '<div id="fm-du">' + (window.DITFormat ? DITFormat.duHtml() : '') + '</div>');      /* FORMAT: the Disk Utility row (a new drive macOS cannot write to) */
   }
   async function loadPeer() {
     const h = $('#dx-peer'); if (!h) return;
@@ -473,5 +474,5 @@
   document.addEventListener('mousedown', (e) => { if (DX.pop && !e.target.closest('#dx-pop,[data-dx="reindex"]')) closePop(false); });
   addEventListener('resize', () => { if (DX.pop) place(); });
   addEventListener('scroll', () => { if (DX.pop) place(); }, true);
-  window.DITDrivesTab = { reload: loadAll, state: DX };
+  window.DITDrivesTab = { reload: loadAll, state: DX, kindOf, paint: paintCards };
 })();
