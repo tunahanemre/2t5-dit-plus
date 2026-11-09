@@ -19,9 +19,13 @@ TOKEN_POST = {"/api/group/rekey", "/api/group/pairkey", "/api/group/join-request
 OWNER_POST = {"/api/slate-ai/key", "/api/export/open", "/api/group/make", "/api/group/invite", "/api/group/revoke", "/api/group/rotate", "/api/group/accept", "/api/repl/promote", "/api/repl/rejoin", "/api/repl/reseed", "/api/node/choose"}   # the owner, on THIS machine's loopback listener only
 
 
+CARD_SAFETY_POST = {"/api/clearance/sign", "/api/clearance/withdraw", "/api/gaps/explain", "/api/gaps/reopen"}     # card safety: a signature is given in this Mac's own window (page token AND owner)
+CARD_SAFETY_POST_RX = re.compile(r"^/api/(clearance/\d+/recheck-card|job/\d+/decode/recheck)$")
+
+
 def _owner_path(path):
     """Owner-only POSTs: the fixed list, plus the first-run check (install an item, mark this Mac done): they change THIS Mac, so never over the tailnet, and a standby Mac may use them too."""
-    return path in OWNER_POST or path in ("/api/setup/done", "/api/slates/ai/key", "/api/slates/ai/test", "/api/slate-ai/test") or bool(re.match(r"^/api/setup/deps/[a-z0-9_]+/install$", path))
+    return path in OWNER_POST or path in CARD_SAFETY_POST or bool(CARD_SAFETY_POST_RX.match(path)) or path in ("/api/setup/done", "/api/slates/ai/key", "/api/slates/ai/test", "/api/slate-ai/test") or bool(re.match(r"^/api/setup/deps/[a-z0-9_]+/install$", path))
 
 
 def _live():
@@ -148,8 +152,12 @@ _pt = os.environ.get("DIT_PAGE_TOKEN")
 PAGE_TOKEN = None if _pt == "off" else (_pt or __import__("secrets").token_urlsafe(24))
 # Settings that decide where data goes or who may act: loopback owner only, even when 'remote actions' is on.
 OWNER_SETTINGS = {"tailnet_media", "slate_ai_provider", "slate_ai_mode", "slate_ai_base_url", "slate_ai_model", "slate_agent_fill", "drive_copy_enabled", "remote_actions", "export_folder",
-                  "assets_url", "group_rotate", "group_rotate_days"}
+                  "assets_url", "group_rotate", "group_rotate_days",
+                  "clearance_verify_max_hours", "day_close_requires_clearance", "decode_budget_min", "gap_alert_after_min", "timecode_mode", "sync_multicam"}      # card-safety knobs and the ones that change deliverables: this Mac's own window only
 _PAGE_PATH = re.compile(r"^/api/(project|report)/\d+/(delete|restore)$")
+# What goes into client deliverables (track names, multicam groups, hand sync): window-only on this Mac's own address, never over the tailnet even with remote actions on,
+# refused on a fenced machine (not an owner path, so the fence check below still applies).
+_LOCAL_WRITE = re.compile(r"^/api/(names|mc/(regroup|split|nudge|rename|release)|sync/(pair|unpair|nudge|release))$")
 _DECODE = threading.BoundedSemaphore(2)                    # at most two footage decodes at once for the GET routes (frames, audio previews, slate images)
 
 
@@ -157,7 +165,7 @@ _PAGE_EXACT = {"/api/settings", "/api/volume/eject", "/api/index/forget", "/api/
 
 
 def _page_path(path):
-    return _owner_path(path) or path in _PAGE_EXACT or bool(_PAGE_PATH.match(path))
+    return _owner_path(path) or path in _PAGE_EXACT or bool(_PAGE_PATH.match(path)) or bool(_LOCAL_WRITE.match(path))
 
 
 def _tailnet_media_refused(h):
@@ -294,14 +302,14 @@ class Handler(BaseHTTPRequestHandler):
             live = _live() or (role.role() == "fenced" and bool(re.match(r"^/api/job/\d+/pause$", path)))      # a fenced machine may still PAUSE a running copy, nothing else
             if path in TOKEN_POST or path.startswith("/api/standalone/"):       # finder-open: /api/standalone/* checks loopback + its own token inside dit/standalone.py
                 pass
-            elif _owner_path(path) and self.read_only:
+            elif (_owner_path(path) or _LOCAL_WRITE.match(path)) and self.read_only:
                 return self._send(403, {"error": "this is an owner action: do it on this machine itself (its own address), not over the tailnet"})
             elif not self.read_only and _page_path(path) and not self._page_ok():
                 return self._send(403, {"error": "this action is only taken from the 2T5 DIT+ window itself: reload the window and try again (an agent uses its door)"})
             else:
                 if self.read_only and not db.get_setting("remote_actions", False):
                     return self._send(403, {"error": "this address is read-only; do it on the Mac the cards are plugged into (or switch 'remote actions' on there)"})
-                if not live and not _owner_path(path):
+                if not live and (not _owner_path(path) or path in CARD_SAFETY_POST or CARD_SAFETY_POST_RX.match(path)):     # a card-safety record is never written on a standby, fenced or unconfigured Mac
                     return self._send(409, {"error": "this machine is not the primary (role: %s): it is read-only and starts no offload" % role.role()})
         for m, rx, fn in ROUTES:
             if m == method:
@@ -662,6 +670,7 @@ def open_cards_full(day_id):
 
 @route("POST", "/api/day/close")
 def _dayclose(q, body, h):
+    from dit import clearance, gaps
     did = int(body["id"]); d = db.one("SELECT * FROM shoot_day WHERE id=?", (did,))
     if not d: raise ValueError("no such day")
     open_cards = db.q("SELECT id,state FROM job WHERE day_id=? AND state NOT IN ('done','cancelled')", (did,))
@@ -671,13 +680,25 @@ def _dayclose(q, body, h):
     if finishing and not body.get("force"):                   # a card is safe but its clip list, thumbnails and reports are still being made: the hand-off would miss it
         raise NeedsForce("%d card(s) of this day are safe but their clip lists and reports are still being made. Wait a minute and close the day again, or close it anyway (the hand-off will say which cards are missing)." % len(finishing))
     left_out = ["%s (%s)" % (c.get("card_label") or c.get("source_name"), "still copying or not safe" if c["state"] != "done" else "clip lists and reports not finished") for c in list(open_cards_full(did)) + list(finishing)]
+    cl = clearance.closing(did)
+    if cl["not_cleared"] and db.get_setting("day_close_requires_clearance", False) is True and not body.get("force"):
+        raise NeedsForce("%d verified card(s) of this day are not cleared to format yet (%s). Clear them first, or close the day anyway." % (len(cl["not_cleared"]), ", ".join(str(x["card"] or x["job"]) for x in cl["not_cleared"][:6])))
     db.run("UPDATE shoot_day SET status='closed', closed=? WHERE id=?", (db.now(), did))
     reports.build_day_reports(did); folders = reports.handover(did, incomplete=left_out)
     jobs = db.q("SELECT state,total_bytes FROM job WHERE day_id=?", (did,))
-    notify.alert("day_summary", "Day D%02d closed: %d card(s), %.1f GB. %s Day report and Resolve handover folder written." % (d["n"], len(jobs), sum(j["total_bytes"] for j in jobs) / 1e9,
-                 "All cards safe." if all(j["state"] == "done" for j in jobs) else "Cards outstanding: %d." % sum(1 for j in jobs if j["state"] != "done")),
+    if cl["gaps_open"] or cl["gaps_unexplained_cards"]:
+        notify.alert("gaps_at_close", "Day D%02d closed with %d open gap%s%s. They are listed in the day report." % (d["n"], cl["gaps_open"], "" if cl["gaps_open"] == 1 else "s",
+                     (" and expected cards missing: " + ", ".join(cl["gaps_unexplained_cards"])) if cl["gaps_unexplained_cards"] else ""), card_key="end of day", level="warn", dedupe="gapsclose:%d" % did, project_id=d["project_id"])
+    notify.alert("day_summary", "Day D%02d closed: %d card(s), %.1f GB. %d card%s verified, %d cleared to format.%s Day report and Resolve handover folder written." % (d["n"], len(jobs), sum(j["total_bytes"] for j in jobs) / 1e9,
+                 cl["verified"], "" if cl["verified"] == 1 else "s", cl["cleared"], "" if all(j["state"] in ("done", "cancelled") for j in jobs) else " Cards outstanding: %d." % sum(1 for j in jobs if j["state"] not in ("done", "cancelled"))),
                  card_key="end of day", level="ok", dedupe="day:%d" % did, project_id=d["project_id"])
-    return {"ok": True, "handover": folders}
+    return {"ok": True, "handover": folders, "not_cleared": cl["not_cleared"], "gaps_open": cl["gaps_open"], "verified": cl["verified"], "cleared": cl["cleared"]}
+
+@route("GET", "/api/day/(\\d+)/closing")
+def _dayclosing(did, q, body, h):
+    from dit import clearance
+    if not db.one("SELECT 1 FROM shoot_day WHERE id=?", (int(did),)): return 404, {"error": "no such day"}
+    return clearance.closing(int(did))
 
 @route("POST", "/api/camera")
 def _cam(q, body, h):
@@ -898,7 +919,13 @@ def _nle_targets(q, body, h):
         import aaf2; has_aaf = True
     except ImportError:
         has_aaf = False
-    return {"targets": nle.TARGETS, "aaf": has_aaf, "aaf_needs": None if has_aaf else firstrun.gate("aaf_export")}
+    res = {"targets": nle.TARGETS, "aaf": has_aaf, "aaf_needs": None if has_aaf else firstrun.gate("aaf_export")}
+    scope = None
+    if q.get("project_id"): scope = {"kind": "project", "id": int(q["project_id"])}
+    elif q.get("day_id"): scope = {"kind": "day", "id": int(q["day_id"])}
+    elif q.get("job_id"): scope = {"kind": "job", "id": int(q["job_id"])}
+    if scope: res["options"] = nle.options_for(scope)               # every option with enabled + a plain reason when it cannot apply to this scope
+    return res
 
 # ---------------- first-run check (docs/first-run.md) ----------------------
 @route("GET", "/api/setup/deps")
@@ -946,6 +973,116 @@ def _sync_nudge(q, body, h):
 @route("POST", "/api/sync/release")
 def _sync_release(q, body, h):
     return _sync_call(lambda: {"ok": avsync.release(int(body["vjob"]), body["vrel"])})
+
+# ---------------- sync status, track names, multicam (dit/syncstatus.py, dit/names.py, dit/multicam.py) ----------------
+def _int(q, k, req=True):
+    v = q.get(k)
+    if v in (None, ""):
+        if req: raise KeyError(k)
+        return None
+    try: return int(v)
+    except (TypeError, ValueError): raise ValueError("%s must be a number" % k)
+
+def _write_call(fn):
+    """The write routes of names / multicam: 400 for a bad value, 422 for a name that clashes, plain sentences, never a stack."""
+    from dit import names as _n
+    try:
+        return fn()
+    except _n.NameError_ as e:
+        return e.code, {"ok": False, "error": str(e)}
+    except (ValueError, KeyError) as e:
+        a = e.args[0] if e.args else ""
+        return 400, {"ok": False, "error": str(a or e)}
+    except (TypeError, AttributeError):
+        return 400, {"ok": False, "error": "One of the values has the wrong shape (a list where a number or a name belongs, or the other way round). Nothing was changed."}
+
+@route("GET", "/api/sync/card")
+def _sync_card(q, body, h):
+    """The sync status of one card: ADVISORY (advisory true), info only. The cleared-to-format panel reads this exact shape; sync never holds up clearing a card."""
+    from dit import syncstatus
+    try: return syncstatus.card(_int(q, "job_id"))
+    except KeyError as e: return 404, {"error": str(e.args[0] if e.args else e)}
+    except ValueError as e: return 400, {"error": str(e)}
+
+@route("GET", "/api/sync/report")
+def _sync_report(q, body, h):
+    from dit import syncstatus
+    try:
+        rep = syncstatus.report(_int(q, "job_id", False), _int(q, "day_id", False))
+        data, ct = syncstatus.render(rep, q.get("fmt") or "json")
+    except KeyError as e: return 404, {"error": str(e.args[0] if e.args else e)}
+    except ValueError as e: return 400, {"error": str(e)}
+    if ct.startswith("application/json"): return rep
+    return 200, data, ct                                       # csv / html: the escaped text itself
+
+@route("GET", "/api/sync/health")
+def _sync_health(q, body, h):
+    from dit import syncstatus
+    try: return syncstatus.health(_int(q, "day_id", False), _int(q, "project_id", False))
+    except ValueError as e: return 400, {"error": str(e)}
+
+@route("GET", "/api/names")
+def _names_get(q, body, h):
+    from dit import names as _n
+    try:
+        r = _n.listing(_int(q, "project_id"), q.get("recorder"), _int(q, "job_id", False))
+        last = (db.get_setting("nle_names_version", {}) or {}).get(str(_int(q, "project_id")))
+        r["export_stale"] = {"count": _n.stale_count(_int(q, "project_id"), last) if last is not None else 0, "since": last}
+        return r
+    except KeyError as e: return 400, {"error": "this request is missing '%s'" % (e.args[0] if e.args else "")}
+    except ValueError as e: return 400, {"error": str(e)}
+
+@route("POST", "/api/names")
+def _names_post(q, body, h):
+    """Rename a channel / angle / group (a row, never a file edit). One row, or {rows:[...]} (at most 200). name "" resets. -> {ok, effective, previous, supersedes, overridden_by?}"""
+    from dit import names as _n
+    def one(b):
+        return _n.set_name(b["project_id"], b["scope"], b["ref"], b.get("ch", 0), b.get("name", ""), b.get("from_name"), b.get("swap_with"), b.get("on"), who="owner", via="page")
+    def go():
+        if isinstance(body.get("rows"), list):
+            if len(body["rows"]) > _n.MAX_ROWS: raise ValueError("At most %d names in one request" % _n.MAX_ROWS)
+            return {"ok": True, "results": [one(r) for r in body["rows"]]}
+        return one(body)
+    return _write_call(go)
+
+@route("GET", "/api/mc/groups")
+def _mc_groups(q, body, h):
+    from dit import multicam
+    try: return multicam.groups_payload(_int(q, "project_id"), _int(q, "day_id", False))
+    except KeyError as e: return 400, {"error": "this request is missing '%s'" % (e.args[0] if e.args else "")}
+    except ValueError as e: return 400, {"error": str(e)}
+
+@route("GET", "/api/mc/state")
+def _mc_state(q, body, h):
+    from dit import multicam
+    try: return multicam.state_of(_int(q, "job_id"), q.get("rel") or "")
+    except KeyError as e: return 400, {"error": "this request is missing '%s'" % (e.args[0] if e.args else "")}
+    except ValueError as e: return 400, {"error": str(e)}
+
+@route("POST", "/api/mc/regroup")
+def _mc_regroup(q, body, h):
+    from dit import multicam
+    return _write_call(lambda: multicam.regroup(body.get("members"), body.get("anchor"), body.get("name"), "owner", "page"))
+
+@route("POST", "/api/mc/split")
+def _mc_split(q, body, h):
+    from dit import multicam
+    return _write_call(lambda: multicam.split(body["gid"], int(body["vjob"]), body["vrel"], "owner", "page"))
+
+@route("POST", "/api/mc/nudge")
+def _mc_nudge(q, body, h):
+    from dit import multicam
+    return _write_call(lambda: multicam.nudge(body["gid"], int(body["vjob"]), body["vrel"], body.get("delta_frames"), body.get("delta_samples"), body.get("set_samples"), "owner", "page"))
+
+@route("POST", "/api/mc/rename")
+def _mc_rename(q, body, h):
+    from dit import multicam
+    return _write_call(lambda: multicam.rename(body["gid"], body.get("name", ""), "owner", "page"))
+
+@route("POST", "/api/mc/release")
+def _mc_release(q, body, h):
+    from dit import multicam
+    return _write_call(lambda: multicam.release(body["gid"], "owner", "page"))
 
 @route("GET", "/api/audio/(\\d+)/(.+)")
 def _audio(jid, rel, q, body, h):
@@ -1047,6 +1184,12 @@ def _set(q, body, h):
             if k == "auto_dailies_preset" and v:
                 dailies.get_preset(v)                                  # KeyError (400) when the preset does not exist
             if k == "algo" and v not in chain.engine.ALGOS: raise ValueError("checksum type is one of: %s" % ", ".join(chain.engine.ALGOS))
+            if k == "timecode_mode" and v not in ("jammed", "record-run", "hour-per-roll", "none"): raise ValueError("timecode_mode is jammed, record-run, hour-per-roll or none")
+            if k == "sync_multicam" and not isinstance(v, bool): raise ValueError("sync_multicam is on or off")
+            if k == "day_close_requires_clearance" and not isinstance(v, bool): raise ValueError("day_close_requires_clearance is on or off")
+            for nk, lo, hi, what in (("clearance_verify_max_hours", 0.5, 720, "hours, 0.5 to 720"), ("gap_alert_after_min", 1, 1440, "minutes, 1 to 1440"), ("decode_budget_min", 0, 240, "minutes, 0 to 240 (0 leaves the whole decode check to the idle worker)")):
+                if k == nk and (isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or not lo <= v <= hi): raise ValueError("%s is a number of %s" % (nk, what))
+            if k == "clearance_last_signer" and (not isinstance(v, str) or len(v) > 80): raise ValueError("clearance_last_signer is a name of up to 80 characters")
             if k == "card_start" and v not in ("auto", "ask"): raise ValueError("card_start is 'auto' (a remembered card starts copying when inserted) or 'ask' (it waits for Copy this card)")
             if k in ("make_proxies", "queue_hold", "queue_paused") and not isinstance(v, bool): raise ValueError("%s is on or off" % k)
             if k == "dest_template" and v:
@@ -1160,7 +1303,7 @@ def _door_agent(h):
     except door.Denied as e:
         raise repl.AuthError(str(e))
 
-@route("GET", "/api/door/read/(\\w+)")
+@route("GET", "/api/door/read/([\\w.]+)")
 def _door_read(what, q, body, h):
     ag, rights = _door_agent(h)
     if what == "whoami": return {"agent": ag, "rights": rights or "read (anonymous)"}
@@ -1334,9 +1477,85 @@ def _exp_get(q, body, h):
 
 @route("POST", "/api/expect")
 def _exp_set(q, body, h):
-    res = expect.set_(body.get("scope", "project"), int(body["id"]), body.get("settings") or {})
+    res = (expect.merge_ if body.get("merge") else expect.set_)(body.get("scope", "project"), int(body["id"]), body.get("settings") or {})
     audit.log("expect_set", scope=body.get("scope"), id=body["id"], settings=res)
     return {"ok": True, "set_here": res}
+
+
+# ---------------- card safety: cleared to format, decode check, gap check (spec 2026-11-08) ----------------
+def _cs_err(fn):
+    """Run a card-safety action and map its refusals: Conflict -> 409 (with the fresh panel / blockers), unknown id -> 404, bad input -> 400 (ValueError is mapped by the caller)."""
+    from dit import clearance
+    try:
+        return fn()
+    except clearance.Conflict as e:
+        return 409, {"error": str(e), **getattr(e, "extra", {})}
+    except KeyError as e:
+        a = str(e.args[0]) if e.args else ""
+        if re.fullmatch(r"\w+", a):
+            return 400, {"error": "this request is missing '%s'" % a}
+        return 404, {"error": a or "not found"}
+    except PermissionError as e:
+        return 409, {"error": str(e)}
+
+@route("GET", "/api/clearance/(\\d+)")
+def _clr_get(jid, q, body, h):
+    from dit import clearance
+    return _cs_err(lambda: clearance.panel(HUB, int(jid)))
+
+@route("POST", "/api/clearance/(\\d+)/recheck-card")
+def _clr_recheck(jid, q, body, h):
+    from dit import clearance
+    return _cs_err(lambda: clearance.recheck_card(HUB, int(jid), force=bool(body.get("force"))))
+
+@route("POST", "/api/clearance/sign")
+def _clr_sign(q, body, h):
+    from dit import clearance
+    return _cs_err(lambda: clearance.sign(HUB, body))
+
+@route("POST", "/api/clearance/withdraw")
+def _clr_wd(q, body, h):
+    from dit import clearance
+    return _cs_err(lambda: clearance.withdraw(HUB, body))
+
+@route("GET", "/api/clearances")
+def _clr_list(q, body, h):
+    from dit import clearance
+    return {"clearances": clearance.list_(q.get("project"), q.get("day"), q.get("job"), q.get("state"))}
+
+@route("GET", "/api/job/(\\d+)/decode")
+def _decode_get(jid, q, body, h):
+    if not db.one("SELECT 1 FROM job WHERE id=?", (int(jid),)): return 404, {"error": "no such job"}
+    return clipmeta.decode_summary(int(jid), q.get("state"), min(int(q.get("limit", 200)), 1000), int(q.get("offset", 0)))
+
+@route("POST", "/api/job/(\\d+)/decode/recheck")
+def _decode_recheck(jid, q, body, h):
+    if not db.one("SELECT 1 FROM job WHERE id=?", (int(jid),)): return 404, {"error": "no such job"}
+    rels = body.get("rels")
+    if rels is not None:
+        if not isinstance(rels, list) or len(rels) > 1000: raise ValueError("rels must be a list of at most 1000 files")
+        known = {r["rel"] for r in db.q("SELECT rel FROM clip WHERE job_id=?", (int(jid),))}
+        for r in rels:
+            if not isinstance(r, str) or r.startswith("/") or ".." in r.split("/") or "\x00" in r or r not in known:
+                raise ValueError("that file is not part of this offload")
+    return _cs_err(lambda: clipmeta.recheck_decode(int(jid), rels, bool(body.get("override_power"))))
+
+@route("GET", "/api/gaps")
+def _gaps_get(q, body, h):
+    from dit import gaps
+    return gaps.compute(int(q["project"]), q.get("camera"), q.get("day"))
+
+@route("POST", "/api/gaps/explain")
+def _gaps_explain(q, body, h):
+    from dit import gaps, safetyutil
+    if safetyutil.is_fenced(): return 409, {"error": "This Mac is fenced; do it on the active Mac."}
+    return _cs_err(lambda: gaps.explain(int(body["project_id"]), body.get("camera_label", ""), body.get("scope", "clip"), body.get("keys"), body.get("title"), body.get("who"), body.get("note")))
+
+@route("POST", "/api/gaps/reopen")
+def _gaps_reopen(q, body, h):
+    from dit import gaps, safetyutil
+    if safetyutil.is_fenced(): return 409, {"error": "This Mac is fenced; do it on the active Mac."}
+    return _cs_err(lambda: gaps.reopen(int(body["id"]), body.get("who"), body.get("note")))
 
 @route("GET", "/api/calc/running")
 def _crun(q, body, h): return expect.running(int(q["project"]))
@@ -1554,6 +1773,11 @@ def boot():
     else:
         repl.prepare_for_role(mode, r.get("epoch", 0))        # BEFORE anything else writes: primary gets the change-log triggers, everyone else none
     if mode in ("primary", "node"):
+        try:
+            from dit import clearance as _clr
+            _clr.migrate_legacy()                         # the names-only format_clear rows become 'recorded before the checks existed' signs; idempotent, the old table stays
+        except Exception:
+            log.exception("clearance migration")
         if mode == "primary" and repl.meta_get("promoted_boot_epoch") != str(r["epoch"]) and r.get("promoted_from_seq") is not None and r.get("promoted_at"):
             repl.on_promoted_boot(); repl.meta_set("promoted_boot_epoch", r["epoch"])
         HUB = chain.Hub()

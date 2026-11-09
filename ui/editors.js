@@ -5,7 +5,7 @@
   const FIELDS = [
     ['fps', 'Frame rate', 'number', '25'], ['w', 'Width', 'number', '3840'], ['h', 'Height', 'number', '2160'], ['codec', 'Codec', 'text', 'ProRes 422 HQ'],
     ['bit_depth', 'Bit depth', 'number', '10'], ['transfer', 'Transfer / log', 'text', 'S-Log3'], ['audio_ch', 'Audio channels', 'number', '2'], ['make', 'Make', 'text', 'Sony'],
-    ['setting', 'Setting / quality', 'text', ''], ['mbps', 'Data rate (Mbps)', 'number', ''], ['cards', 'Card sizes in GB (comma)', 'text', '512, 512']];
+    ['setting', 'Setting / quality', 'text', ''], ['mbps', 'Data rate (Mbps)', 'number', '']];     /* "Card sizes in GB" was removed: no code ever used it (card safety spec C.5). Cards expected on a day: safety.js */
   const say = (id, t, bad) => { const m = document.getElementById(id); if (!m) return; m.hidden = false; m.className = 'note ' + (bad ? 'bad' : 'ok'); m.textContent = t; };
   const val = (e) => (e && e.value || '').trim();
 
@@ -25,13 +25,14 @@
       <div class="muted" id="ex-eff"></div></div>`;
     main.appendChild(host);
     const refs = { project: [[cur.id, cur.name]], day: det.days.map((d) => [d.id, `D${String(d.n).padStart(2, '0')} ${d.date}`]), camera: det.cameras.map((c) => [c.id, c.label + ' ' + (c.model || '')]) };
+    let curMine = {};
     const load = async () => {
       const sc = $('#ex-scope').value; const opts = refs[sc] || [];
       const sel = $('#ex-ref'); const keep = sel.value;
       sel.innerHTML = opts.map(([id, n]) => `<option value="${id}">${esc(n)}</option>`).join('') || '<option value="">none yet</option>';
       if (keep && opts.some(([id]) => String(id) === keep)) sel.value = keep;
       if (!sel.value) { $('#ex-eff').textContent = 'Nothing at this level yet.'; return; }
-      const j = await api(`/expect?scope=${sc}&id=${sel.value}`); const mine = j.set_here || {};
+      const j = await api(`/expect?scope=${sc}&id=${sel.value}`); const mine = j.set_here || {}; curMine = mine;
       FIELDS.forEach(([k]) => { const v = mine[k]; $('#ex-' + k).value = v == null ? '' : Array.isArray(v) ? v.join(', ') : v; });
       $('#ex-timecode').checked = !!mine.timecode; $('#ex-cfr').checked = !!mine.cfr;
       const e = j.effective || {}; const pr = j.predicted;
@@ -41,6 +42,7 @@
     $('#ex-save').addEventListener('click', async () => {
       const s = {}; FIELDS.forEach(([k]) => { const v = val($('#ex-' + k)); if (v) s[k] = v; });
       if ($('#ex-timecode').checked) s.timecode = true; if ($('#ex-cfr').checked) s.cfr = true;
+      ['card_labels', 'counter'].forEach((k) => { if (curMine[k] != null && s[k] == null) s[k] = curMine[k]; });      /* saving the camera settings keeps the cards-expected list and the counter (they live at the same level; the server replaces the whole level) */
       try { await api('/expect', { scope: $('#ex-scope').value, id: +$('#ex-ref').value, settings: s }); say('exp-msg', 'Saved. New clips are checked against it.'); await load(); } catch (e) { say('exp-msg', e.message, true); }
     });
     $('#ex-clear').addEventListener('click', async () => {

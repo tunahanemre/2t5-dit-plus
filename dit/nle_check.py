@@ -1,0 +1,169 @@
+"""Check what an export wrote, independently of how it was written (D10). The written file is parsed back and every sound offset in it is compared with an offset worked out again
+from the SOURCE facts (the camera's timecode and the recorder file's bext start), not from the stored link. Also: no overlapping clips on a track, no clip reaching beyond its file,
+every file path exists. Reads rows and the file we just wrote; no audio is decoded.
+
+What it can and cannot prove: a link found by the waveform has no timecode relation to compare with, so it is checked against its stored offset only ("row"); a link that rests on
+timecode is checked against the source facts ("timecode"). The achievable error is stated per target: 1 sample for FCPXML (times are rational), 1 frame for FCP7 XML (whole frames: the
+start and the in point are each rounded to a frame)."""
+from __future__ import annotations
+import os, re, urllib.parse
+import xml.etree.ElementTree as ET
+from fractions import Fraction
+from . import tc as tcm
+
+XMEML_TOL_FRAMES = 1.0
+FCPX_TOL_S = 2.0 / 48000
+
+
+def _expected_samples(item, lk):
+    """-> (samples, source). From the camera's timecode and the file's bext start when the link rests on timecode; else the stored offset."""
+    if lk.get("piece"):
+        return lk["a_at_v0"], "row"                                  # a drift piece carries its own measured slip
+    if "timecode" in str(lk.get("method", "")) and lk.get("a_start_s") is not None and item.get("tc"):
+        try:
+            vs = tcm.label_to_seconds(item["tc"], item["fps"])
+        except Exception:
+            vs = None
+        if vs is not None:
+            diff = vs - float(lk["a_start_s"])
+            diff = diff - 86400 if diff > 43200 else (diff + 86400 if diff < -43200 else diff)
+            return int(round(diff * lk["rate"])), "timecode"
+    return lk["a_at_v0"], "row"
+
+
+def _file_path(url_text):
+    if not url_text:
+        return None
+    p = urllib.parse.unquote(urllib.parse.urlparse(url_text).path)
+    return p
+
+
+def check_xmeml(path, days):
+    items = [i for v in days.values() for i in v]
+    root = ET.parse(path).getroot()
+    out, problems = [], []
+    byid = {}
+    for ci in root.iter("clipitem"):
+        byid[ci.get("id")] = ci
+    # 1. every sound offset implied by the file against the source facts
+    for dl, its in days.items():
+        seq = next((s for s in root.iter("sequence") if (s.findtext("name") or "") == dl + " sequence"), None)
+        if seq is None:
+            problems.append("day sequence %s is not in the file" % dl)
+            continue
+        vtrack = seq.find("media/video/track")
+        vlist = vtrack.findall("clipitem")                      # written in the same order as the items (two cameras can have clips of the same name)
+        if len(vlist) != len(its):
+            problems.append("sequence %s has %d clips, the export holds %d" % (dl, len(vlist), len(its)))
+        for idx, it in enumerate(its):
+            vc = vlist[idx] if idx < len(vlist) else None
+            if vc is None or vc.findtext("name") != it["file"]:
+                problems.append("clip %s is not where it should be in the sequence" % it["file"])
+                continue
+            vstart = int(vc.findtext("start"))
+            vid = vc.get("id")
+            linked = [c for c in seq.findall("media/audio/track/clipitem") if (c.findtext("link/linkclipref") or "") == vid]
+            for lk in it["links"]:
+                if lk.get("piece"):
+                    continue
+                want_s, src = _expected_samples(it, lk)
+                want = want_s / float(lk["rate"]) * it["fps"]
+                mine = [c for c in linked if (c.findtext("name") or "").startswith(lk["name"] + " ")]
+                if not mine:
+                    problems.append("%s: its sound %s is missing from the sequence" % (it["file"], lk["name"]))
+                    continue
+                c = mine[0]
+                got = int(c.findtext("in")) - (int(c.findtext("start")) - vstart)
+                out.append({"clip": it["file"], "sound": lk["name"], "want_frames": round(want, 3), "got_frames": got, "source": src})
+                if abs(got - want) > XMEML_TOL_FRAMES:
+                    problems.append("%s: sound %s is %.2f frames from where its timecode puts it (file says %d, expected %.2f)" % (it["file"], lk["name"], got - want, got, want))
+    # 2. structure of every sequence: no overlap on a track, nothing beyond its file, files exist
+    for seq in root.iter("sequence"):
+        for tr in list(seq.findall("media/audio/track")) + list(seq.findall("media/video/track")):
+            prev_end, prev_name = None, None
+            for c in sorted(tr.findall("clipitem"), key=lambda c: int(c.findtext("start"))):
+                s, e = int(c.findtext("start")), int(c.findtext("end"))
+                if prev_end is not None and s < prev_end:
+                    problems.append("%s: %s overlaps %s on one track" % (seq.findtext("name"), c.findtext("name"), prev_name))
+                prev_end, prev_name = e, c.findtext("name")
+    seen = set()
+    for ci in root.iter("clipitem"):
+        f = ci.find("file")
+        if f is None:
+            continue
+        full = byid_file(root, f)
+        if full is None or id(full) in seen:
+            continue
+        seen.add(id(full))
+        p = _file_path(full.findtext("pathurl"))
+        if p and not os.path.exists(p):
+            problems.append("file %s does not exist" % p)
+        dur = full.findtext("duration")
+        if dur and dur.isdigit() and ci.findtext("out") and int(ci.findtext("out")) > int(dur) + 1 and ci.findtext("enabled") is not None:
+            problems.append("%s reaches past the end of its file" % ci.findtext("name"))
+    return {"ok": not problems, "items": out, "problems": problems, "tolerance": "%.1f frame" % XMEML_TOL_FRAMES}
+
+
+def byid_file(root, f):
+    """The full <file> element for a (possibly by-id) reference."""
+    if f.findtext("pathurl"):
+        return f
+    fid = f.get("id")
+    for x in root.iter("file"):
+        if x.get("id") == fid and x.findtext("pathurl"):
+            return x
+    return None
+
+
+def _tsec(s):
+    if s in (None, "", "0s"):
+        return Fraction(0)
+    s = s.rstrip("s")
+    return Fraction(s) if "/" in s else Fraction(int(s))
+
+
+def check_fcpxml(path, days):
+    root = ET.parse(path).getroot()
+    out, problems = [], []
+    items = {i["file"]: i for v in days.values() for i in v}
+    proj = root.find("library/event/project/sequence/spine")
+    scs = list(proj.findall("sync-clip")) if proj is not None else []
+    for sc in root.iter("sync-clip"):
+        if sc not in scs and proj is None:
+            scs.append(sc)
+    for sc in scs:
+        prim = sc.find("asset-clip[@audioRole='dialogue.camera-scratch']")
+        it = items.get(prim.get("name")) if prim is not None else None
+        if it is None:
+            continue
+        for a in sc.findall("asset-clip[@srcEnable='audio']"):
+            lk = next((l for l in it["links"] if l["name"] == a.get("name") and not l.get("piece") and abs(float(l["seg"][0]) - float(_tsec(a.get("offset")) - _tsec(sc.get("start")))) < 1e-3), None)
+            if lk is None:
+                continue
+            got = float(_tsec(a.get("start")) - (_tsec(a.get("offset")) - _tsec(sc.get("start"))))
+            want_s, src = _expected_samples(it, lk)
+            want = want_s / float(lk["rate"])
+            out.append({"clip": it["file"], "sound": lk["name"], "want_frames": round(want * it["fps"], 3), "got_frames": round(got * it["fps"], 3), "source": src})
+            if abs(got - want) > FCPX_TOL_S:
+                problems.append("%s: sound %s is %.4f s from where its timecode puts it" % (it["file"], lk["name"], got - want))
+    return {"ok": not problems, "items": out, "problems": problems, "tolerance": "1 sample"}
+
+
+def run(target, files, days, spec_flavor=None):
+    """-> {ok, items, problems, tolerance}. Only the FCP7 XML and FCPXML files are parsed back (the EDL and ALE carry no sound offsets to recompute)."""
+    res = {"ok": True, "items": [], "problems": [], "tolerance": ""}
+    for p in files:
+        try:
+            if p.endswith(".fcpxml"):
+                r = check_fcpxml(p, days)
+            elif p.endswith(".xml"):
+                r = check_xmeml(p, days)
+            else:
+                continue
+        except Exception as e:
+            r = {"ok": False, "items": [], "problems": ["could not read back %s: %s" % (os.path.basename(p), e)], "tolerance": ""}
+        res["items"] += r["items"]
+        res["problems"] += r["problems"]
+        res["tolerance"] = r.get("tolerance") or res["tolerance"]
+    res["ok"] = not res["problems"]
+    return res

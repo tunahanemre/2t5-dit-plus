@@ -45,11 +45,11 @@ try:
         pg.goto("http://127.0.0.1:%d/" % PORT); pg.wait_for_selector(".tab", timeout=15000)
         # expected settings: project level, then one camera
         pg.click('.tab[data-v="more"]'); pg.click('.mitem[data-go="setup"]'); pg.wait_for_selector("#ex-save", timeout=10000)      # round 6: Setup lives under More
-        pg.fill("#ex-fps", "24"); pg.fill("#ex-codec", "ProRes 422 HQ"); pg.fill("#ex-w", "3840"); pg.fill("#ex-cards", "512, 512"); pg.check("#ex-timecode")
+        pg.fill("#ex-fps", "24"); pg.fill("#ex-codec", "ProRes 422 HQ"); pg.fill("#ex-w", "3840"); assert pg.locator("#ex-cards").count() == 0, "the card sizes field was removed (card safety spec C.5)"; pg.check("#ex-timecode")
         pg.click("#ex-save"); pg.wait_for_selector("#exp-msg:not([hidden])", timeout=8000)
         out["saved_msg"] = pg.inner_text("#exp-msg")
         got = call("GET", "/expect?scope=project&id=%d" % pid)["set_here"]
-        out["project_saved"] = got.get("fps") == 24.0 and got.get("codec") == "ProRes 422 HQ" and got.get("w") == 3840 and got.get("cards") == ["512", "512"] and got.get("timecode") is True
+        out["project_saved"] = got.get("fps") == 24.0 and got.get("codec") == "ProRes 422 HQ" and got.get("w") == 3840 and "cards" not in got and got.get("timecode") is True
         pg.select_option("#ex-scope", "camera"); time.sleep(0.8)
         pg.fill("#ex-fps", "50"); pg.click("#ex-save"); pg.wait_for_function("document.querySelector('#exp-msg').textContent.startsWith('Saved')"); time.sleep(0.5)
         out["camera_saved"] = call("GET", "/expect?scope=camera&id=%d" % cam)["set_here"].get("fps") == 50.0

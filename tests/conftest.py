@@ -77,8 +77,10 @@ def w():
     db._path = None
     db._local = threading.local()
     db.init(os.path.join(config.DATA, "dit.db"))
+    from dit import gaps
+    gaps.reset()         # same project ids in every fresh database: drop the last test's cached gap report
     db.set_setting('warn_free_gb', 0)
-    db.set_setting('reserve_gb', 0)          # the test drives are tiny images; the 1 GB reserve has its own tests
+    db.set_setting('reserve_gb', 0)        # the test drives are tiny images; the 1 GB reserve has its own tests
     db.set_setting('read_slates', False)     # the slate reader (ON by default in the app) has its own tests; the other e2e clips are testsrc patterns, not boards
     db.set_setting('make_proxies', False)    # the player-proxy / dailies worker runs inside every Hub: the older tests offload fake media and must not queue encodes
     db.set_setting('done_before_metadata', False)   # production marks a card 'safe' before its thumbnails and metadata are built (speed-4); the older e2e tests read metadata the moment the job is 'done', so they keep the older order. tests/test_b2_job_engine.py covers the new one.

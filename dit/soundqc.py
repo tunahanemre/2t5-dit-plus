@@ -139,7 +139,12 @@ def chips(info, tracks, project_rate=48000, tc_issues=()):
     for p in info.get("problems") or []:
         if p.startswith("compressed"):
             continue
-        out.append({"id": "truncated", "level": "bad", "text": p})
+        if p.startswith("the audio ends in the middle of a sample frame"):
+            out.append({"id": "stray_bytes", "level": "warn", "text": p})                  # harmless: never a failed decode (card safety B.4)
+        elif p.startswith("the recording was never finalized") or p.startswith("the data chunk says 0 bytes"):
+            out.append({"id": "unfinalized", "level": "bad", "text": p})
+        else:
+            out.append({"id": "truncated", "level": "bad", "text": p})
     if tracks:
         cl = [t for t in tracks if t["peak_db"] >= CLIP_DB and not t["dead"]]
         if cl and (info.get("format") or {}).get("float"):

@@ -27,7 +27,9 @@ The token is printed once and stored only as a hash. Give it to the agent as `DI
 
 `bin/dit-door read VERB [key=value ...]`, or `GET /api/door/read/<verb>`:
 
-`whoami projects project days cameras drives drives_pending jobs job live verify reports checks running alerts audit group door_log`
+`whoami projects project days cameras drives drives_pending jobs job live verify reports checks running alerts audit group door_log clearance clearances decode gaps sync.card mc.groups names.list`
+
+`sync.card job_id=N` is the sound-sync status of one card (advisory: it never holds up clearing a card), `mc.groups project_id=N [day_id=N]` the multicam groups with their angles and sound lanes, `names.list project_id=N` the track names.
 
 Exit code 0 is ok, 2 is refused or failed.
 
@@ -35,9 +37,11 @@ Exit code 0 is ok, 2 is refused or failed.
 
 `bin/dit-door act VERB '{"json":"args"}'`, or `POST /api/door/act`:
 
-`project.create project.rename day.create day.rename camera.expect expect.set drive.assign report.build job.second_copy job.reverify clip.poster slate.claim slate.fill slate.skip`
+`project.create project.rename day.create day.rename camera.expect expect.set drive.assign report.build job.second_copy job.reverify clip.poster slate.claim slate.fill slate.skip names.set mc.regroup mc.release`
 
-These are privileged. They need a token with `full` rights; use them only when the person asks: `report.delete report.restore project.delete project.restore drive.eject drive_copy.unlock drive_copy.lock card.clearance group.invite group.revoke group.rotate`. A deleted report or project is hidden and its files are kept in a `_deleted` folder, and the answer carries an undo; `drive.eject` is refused while a copy or check uses that drive.
+`names.set` renames a sound channel, camera angle, camera channel or multicam group (a row on the record, never a change to a media file; `name ""` resets it). `mc.regroup` makes a person's multicam group, `mc.release` hands it back to the automatic grouping. Every one is stamped `via door:<agent>` on the audit chain.
+
+These are privileged. They need a token with `full` rights; use them only when the person asks: `report.delete report.restore project.delete project.restore drive.eject drive_copy.unlock drive_copy.lock card.clearance clearance.withdraw gap.explain gap.reopen group.invite group.revoke group.rotate`. An agent can never sign a card off: `card.clearance` always answers 409 and writes nothing, a person signs in the 2T5 DIT+ window. Read the warnings with `clearance`, tell the person, and let them sign. Withdrawing a clearance and explaining a gap are recorded as entered by the agent. A deleted report or project is hidden and its files are kept in a `_deleted` folder, and the answer carries an undo; `drive.eject` is refused while a copy or check uses that drive.
 
 A token with `read` rights is refused on every write verb.
 

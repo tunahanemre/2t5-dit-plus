@@ -86,6 +86,26 @@ CREATE TABLE IF NOT EXISTS av_sync(
   id INTEGER PRIMARY KEY, kind TEXT NOT NULL, vjob INTEGER NOT NULL, vrel TEXT NOT NULL, state TEXT NOT NULL, links_json TEXT NOT NULL DEFAULT '[]',
   cand_json TEXT NOT NULL DEFAULT '[]', sig TEXT, created TEXT NOT NULL, pending INTEGER NOT NULL DEFAULT 0, note TEXT);
 CREATE INDEX IF NOT EXISTS ix_av_sync_v ON av_sync(vjob, vrel, created);
+CREATE TABLE IF NOT EXISTS card_clearance(
+  id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('sign','withdraw')), job_id INTEGER NOT NULL, withdraws_json TEXT, saw_json TEXT,
+  card_key TEXT, card_label TEXT, camera_label TEXT, volume_uuid TEXT, who_json TEXT NOT NULL, note TEXT, seen_json TEXT, skipped_json TEXT, skip_reason TEXT,
+  basis_json TEXT, basis_hash TEXT, via TEXT NOT NULL DEFAULT 'page', host TEXT, ts TEXT NOT NULL, ts_utc TEXT NOT NULL, legacy_src INTEGER);
+CREATE INDEX IF NOT EXISTS ix_cc_job ON card_clearance(job_id);
+CREATE TRIGGER IF NOT EXISTS card_clearance_no_update BEFORE UPDATE ON card_clearance WHEN dit_applying()=0 BEGIN SELECT RAISE(ABORT,'card_clearance is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS card_clearance_no_delete BEFORE DELETE ON card_clearance WHEN dit_applying()=0 BEGIN SELECT RAISE(ABORT,'card_clearance is append-only'); END;
+CREATE TABLE IF NOT EXISTS gap_note(
+  id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('explain','reopen')), project_id INTEGER NOT NULL, camera_label TEXT NOT NULL,
+  scope TEXT NOT NULL CHECK(scope IN ('clip','reel','card','unparsed')), keys_json TEXT NOT NULL, title TEXT, ref INTEGER, who TEXT NOT NULL, note TEXT NOT NULL,
+  via TEXT NOT NULL DEFAULT 'page', host TEXT, ts TEXT NOT NULL, ts_utc TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS ix_gap_note ON gap_note(project_id, camera_label);
+CREATE TRIGGER IF NOT EXISTS gap_note_no_update BEFORE UPDATE ON gap_note WHEN dit_applying()=0 BEGIN SELECT RAISE(ABORT,'gap_note is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS gap_note_no_delete BEFORE DELETE ON gap_note WHEN dit_applying()=0 BEGIN SELECT RAISE(ABORT,'gap_note is append-only'); END;
+CREATE TABLE IF NOT EXISTS track_name(
+  id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, scope TEXT NOT NULL, ref TEXT NOT NULL, ch INTEGER NOT NULL DEFAULT 0, field TEXT NOT NULL DEFAULT 'name',
+  name TEXT NOT NULL DEFAULT '', from_name TEXT, supersedes INTEGER, who TEXT, via TEXT, created TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS ix_track_name_k ON track_name(project_id, scope, ref, ch);
+CREATE TRIGGER IF NOT EXISTS track_name_no_update BEFORE UPDATE ON track_name WHEN dit_applying()=0 BEGIN SELECT RAISE(ABORT,'track_name is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS track_name_no_delete BEFORE DELETE ON track_name WHEN dit_applying()=0 BEGIN SELECT RAISE(ABORT,'track_name is append-only'); END;
 CREATE TABLE IF NOT EXISTS pjob(
   id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, kind TEXT NOT NULL DEFAULT 'dailies', preset_json TEXT NOT NULL, dest_json TEXT, state TEXT NOT NULL DEFAULT 'queued',
   pos REAL NOT NULL DEFAULT 0, created TEXT NOT NULL, started TEXT, finished TEXT, reason TEXT, auto INTEGER NOT NULL DEFAULT 0, bytes_out INTEGER NOT NULL DEFAULT 0, busy_secs REAL NOT NULL DEFAULT 0,
@@ -113,6 +133,8 @@ def init(path=None):
     for col, ddl in (("model_id", "TEXT"), ("rented", "INTEGER NOT NULL DEFAULT 0")):     # catalogue model + hired unit flag (2026-11-01)
         if col not in have:
             c.execute("ALTER TABLE camera ADD COLUMN %s %s" % (col, ddl))
+    if "decode_json" not in {r[1] for r in c.execute("PRAGMA table_info(job)")}:       # decode counts for the tile and the clearance validity check (card safety, 2026-11-08)
+        c.execute("ALTER TABLE job ADD COLUMN decode_json TEXT")
     for t in ("project", "shoot_day", "camera"):            # expected recording settings per level (calculator wiring, 2026-11-07)
         if "expected_json" not in {r[1] for r in c.execute("PRAGMA table_info(%s)" % t)}:
             c.execute("ALTER TABLE %s ADD COLUMN expected_json TEXT" % t)
@@ -140,7 +162,7 @@ def one(sql, args=()):
     r = conn().execute(sql, args).fetchone()
     return dict(r) if r else None
 
-_ID_TABLES = ("project", "shoot_day", "camera", "card", "drive", "job", "report", "alert", "event", "av_sync")
+_ID_TABLES = ("project", "shoot_day", "camera", "card", "drive", "job", "report", "alert", "event", "av_sync", "card_clearance", "gap_note", "track_name")
 _INS = re.compile(r"^\s*INSERT\s+INTO\s+(\w+)\s*\(([^)]*)\)\s*VALUES\s*\(", re.I)
 
 
@@ -238,6 +260,20 @@ def save_meta(job_id, rel, m):
     if base is None:
         return update_meta(job_id, rel, lambda _: dict(m))
     return update_meta(job_id, rel, lambda cur: _three_way(base, m, cur))
+
+
+def num_setting(key, default):
+    """A numeric setting; a stored value that is not a number (a hand-edited database, an older build) falls back to the default instead of raising."""
+    v = get_setting(key, default)
+    try:
+        if isinstance(v, bool):
+            raise ValueError
+        f = float(v)
+        if f != f or f in (float("inf"), float("-inf")):
+            raise ValueError
+        return f
+    except (TypeError, ValueError):
+        return float(default)
 
 
 def get_setting(key, default=None):

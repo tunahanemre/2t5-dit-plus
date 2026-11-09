@@ -67,6 +67,11 @@ DEFAULTS = {
     "min_free_block_gb": 5,
     "warn_free_gb": 15,
     "thumb_cap_gb": 5,
+    "clearance_last_signer": "",     # card safety: remembered name 1 on this Mac (not replicated)
+    "day_close_requires_clearance": False,   # true: closing a day with cards not cleared to format takes the "close anyway" path
+    "gap_alert_after_min": 20,       # minutes an unexplained gap stays open before the info alert
+    "clearance_verify_max_hours": 24,        # a copy last fully verified longer ago than this is a warning in the clearance panel
+    "decode_budget_min": 10,         # per-job minutes for the offload-time decode; the rest continues on the idle worker
     "remote_actions": False,         # phone / mini may act, not only read
     "tailnet_media": False,          # other devices on the tailnet may play footage, frames and sound from this Mac (off: they see the lists and thumbnails only)
     "auto_open_day": True,
@@ -94,6 +99,8 @@ DEFAULTS = {
     "stall_secs": 120,                        # careful reading: a source read that gives nothing for this long is given up (file skipped once, logged)
     "settle_secs": 30,                         # careful reading: pause after a skipped file so a sick device can settle (no endless retries, no USB reset storms)
     "sync_sound": True,                        # match sound files to video clips by themselves (timecode, slate, waveform); one Settings toggle "Sync sound"
+    "sync_multicam": True,                     # group cameras that shot the same take (dit/multicam.py); OFF = no groups are made, hand groups stay
+    "timecode_mode": "jammed",                 # what the production did with timecode: jammed (free-run, jammed to the recorder) | record-run | hour-per-roll | none. Timecode health is judged only against it
     "project_sample_rate": 48000,              # a sound file at another rate gets a QC chip
     "ui_order": {},                            # the order of the page sections (ui/sections.js), shared by both Macs
     "make_proxies": True,                     # the player proxy (one browser-playable H.264 per take) is made by itself after an offload; OFF = only on request

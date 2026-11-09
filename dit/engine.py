@@ -46,17 +46,39 @@ def known_files_for(job_id):
     return out
 
 
-def card_unseen_files(job_id, source):
+def card_unseen_files(job_id, source, files=None):
     """Files on the mounted card that the job does not know yet (the card went back into the camera and more was shot). Files an earlier verified job already
-    holds are not counted when duplicates are switched off (the same rule engine.plan applies). [] when the card is not mounted."""
+    holds are not counted when duplicates are switched off (the same rule engine.plan applies). [] when the card is not mounted.
+    `files` is a listing the caller already made ([(rel, size, mtime_ns)]): the card is then not walked again."""
     if not source or not os.path.isdir(source):
         return []
     have = {r["rel"] for r in db.q("SELECT rel FROM job_file WHERE job_id=?", (job_id,))}
-    files = [f for f in list_source(source, []) if f[0] not in have]
+    files = [f for f in (list_source(source, []) if files is None else files) if f[0] not in have]
     if files and not db.get_setting("allow_duplicates", config.DEFAULTS["allow_duplicates"]):
         known = known_files_for(job_id)
         files = [f for f in files if f not in known]
     return [f[0] for f in files]
+
+
+def card_changes(job_id, source, deadline=None, cap=300000, with_files=False):
+    """The card against what this job copied, by NAME, SIZE and MODIFIED TIME (card_unseen_files compares names only, so a card formatted and shot again with reused
+    names read as clean). -> {"new": [rel], "changed": [rel], "missing_on_card": n, "n_card": n}. No duplicate filter: a known file elsewhere is still not covered by THIS job.
+    Raises ListUnfinished (deadline / cap), SourceLost, OSError."""
+    have = {r["rel"]: (r["size"], r["mtime_ns"]) for r in db.q("SELECT rel,size,mtime_ns FROM job_file WHERE job_id=?", (job_id,))}
+    files = list_source(source, [], deadline=deadline, cap=cap)
+    new, changed = [], []
+    seen = set()
+    for rel, size, mt in files:
+        seen.add(rel)
+        h = have.get(rel)
+        if h is None:
+            new.append(rel)
+        elif h[0] != size or (h[1] is not None and h[1] != mt):
+            changed.append(rel)
+    out = {"new": new, "changed": changed, "missing_on_card": sum(1 for r in have if r not in seen), "n_card": len(files)}
+    if with_files:
+        out["files"] = files
+    return out
 
 
 class Blocked(Exception):
@@ -127,11 +149,17 @@ def skip(name):
     return name in config.SKIP_NAMES or name.startswith(config.SKIP_PREFIX)
 
 
-def list_source(root, skipped=None):
+class ListUnfinished(Exception):
+    """list_source gave up: the deadline or the file cap was reached (the card re-check reports this as 'unfinished', never as clean)."""
+
+
+def list_source(root, skipped=None, deadline=None, cap=None):
     """Regular files below root as (rel, size, mtime_ns). macOS host artefacts (._*, .DS_Store, .Spotlight-V100 ...) are skipped
-    and, if a list is given, named in it."""
+    and, if a list is given, named in it. deadline (time.time() value) / cap (file count): raise ListUnfinished when passed."""
     out = []
     def walk(d, rel):
+        if (deadline and time.time() > deadline) or (cap and len(out) > cap):
+            raise ListUnfinished("the card listing did not finish in time")
         try:
             ents = sorted(os.scandir(d), key=lambda e: e.name)
         except OSError as e:

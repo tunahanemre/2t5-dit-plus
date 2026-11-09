@@ -71,7 +71,7 @@ def test_contact_print_and_shootday_statistics(lite):
     assert reports2.render_pdf(cp)[:5] == b"%PDF-"
     sd = reports3.shootday_doc(lite.did)
     by = {s["h"]: s for s in sd["sections"]}
-    assert list(by)[1:] == ["Clips", "Workflow", "Labels", "Backups (verified copies)", "Ratings", "Formats", "Bins"]
+    assert list(by)[1:] == ["Clips", "Workflow", "Labels", "Backups (verified copies)", "Ratings", "Formats", "Bins", "Card safety"]
     assert not any(s.get("clipblocks") or s.get("thumbs") for s in sd["sections"])           # no clip list at all
     lab = {r["label"]: r for r in by["Labels"]["stats"]}
     assert len(lab) == 9 and lab["Green"]["clips"] == 1 and lab["No Label"]["clips"] == 1 and lab["Green"]["pct"] == 50.0
@@ -89,7 +89,7 @@ def test_contact_print_and_shootday_statistics(lite):
     assert "class=bar" in h and "Backups" in h and reports2.render_pdf(sd)[:5] == b"%PDF-"
     # section checkboxes, no bars, group by reel
     sd2 = reports3.shootday_doc(lite.did, {"sections": ["labels"], "bars": False, "group_by_reel": True})
-    assert [s["h"] for s in sd2["sections"]][1:] == ["Labels", "Reels"] and sd2["sections"][1]["stats"][0]["pct"] is None
+    assert [s["h"] for s in sd2["sections"]][1:] == ["Labels", "Reels", "Card safety"] and sd2["sections"][1]["stats"][0]["pct"] is None
     assert b"Green" in reports.render_csv(sd)
 
 
