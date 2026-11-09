@@ -97,6 +97,19 @@ def _add(q, body, h):
     return syncplus.add(body.get("session"), body.get("paths"), body.get("target") or "auto", bool(body.get("confirm_drive_mirror")))
 
 
+@rt("GET", "added")
+def _added(q, body, h):
+    return {"batches": syncplus.added_batches(_sid(q, {}))}
+
+
+@rt("POST", "added")
+def _added_set(q, body, h):
+    """Direct hide / restore of one add (the Undo button does the same through sp_log). Nothing is deleted."""
+    pid = _sid(q, body)
+    n = syncplus.set_batch_hidden(pid, str(body.get("batch") or ""), bool(body.get("hidden", True)))
+    return {"ok": True, "files": n, "message": "Removed from SYNC+ only. Your files are not touched." if body.get("hidden", True) else "Files restored."}
+
+
 @rt("GET", "batch/([^/]+)")
 def _batch(bid, q, body, h):
     return syncplus.batch_doc(bid)
@@ -111,6 +124,11 @@ def _refresh(q, body, h):
 @rt("GET", "lanes")
 def _lanes(q, body, h):
     return synclanes.lanes(_sid(q, {}))
+
+
+@rt("GET", "takes")
+def _takes(q, body, h):
+    return synclanes.takes_payload(_sid(q, {}), int(q["day_id"]) if q.get("day_id") else None)
 
 
 @rt("POST", "track")
@@ -131,7 +149,7 @@ def _undo(q, body, h):
 @rt("POST", "media-mode")
 def _media_mode(q, body, h):
     _sid(q, body)
-    return syncplus.settings_set({"media_mode": body.get("mode")}) and {"ok": True, "mode": db.get_setting("sp_media_mode", "raw")}
+    return syncplus.settings_set({"media_mode": body.get("mode")}) and {"ok": True, "mode": db.get_setting("media_mode", "raw")}
 
 
 @rt("POST", "dailies/treat")
@@ -154,7 +172,7 @@ def _dailies_treat(q, body, h):
 @rt("GET", "clip/([^/]+)/play")
 def _play(k, q, body, h):
     jid, rel, m = _clip(k)
-    mode = db.get_setting("sp_media_mode", "raw")
+    mode = db.get_setting("media_mode", "raw")
     t = m.get("technical") or {}
     d = syncmedia.dailies_for(jid, rel) if mode == "dailies" else None
     ok = bool(d) and syncmedia.usable(t, d)[0]
@@ -162,8 +180,21 @@ def _play(k, q, body, h):
     p = d if ok else avsync.media_path(jid, rel)
     if not p:
         return 404, {"error": "That file is offline."}
-    return {"url": "/api/sp/clip/%s/media" % urllib.parse.quote("%d|%s" % (jid, rel), safe=""), "kind": avsync.kind_of(m), "mode": "dailies" if ok else "raw", "fallback": fallback,
-            "message": "No dailies for this clip: playing RAW." if fallback else ""}
+    from . import proxy
+    kind = avsync.kind_of(m)
+    qk = urllib.parse.quote("%d|%s" % (jid, rel), safe="")
+    ext = os.path.splitext(p)[1].lower()
+    if kind == "sound":
+        playable = ext in CT
+    elif ok:
+        playable = ext in (".mp4", ".mov", ".m4v")                           # dailies dropped in for review: tried as they are
+    else:
+        playable = proxy.is_native(t, p)                                     # the original, only if a browser can play it as it is (no transcode is made here)
+    msg = "No dailies for this clip: playing RAW." if fallback else ""
+    if not playable:
+        msg = (msg + " " if msg else "") + ("This file cannot play in the window. Showing a still frame." if kind == "video" else "This sound file cannot play in the window.")
+    return {"url": "/api/sp/clip/%s/media" % qk if playable else None, "poster": "/api/sp/clip/%s/frame?t=0&w=640" % qk if kind == "video" else None, "audio": "/api/sp/clip/%s/audio" % qk if kind == "sound" else None,
+            "kind": kind, "mode": "dailies" if ok else "raw", "fallback": fallback, "playable": bool(playable), "read_only": True, "file": os.path.basename(p), "message": msg}
 
 
 CT = {".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime", ".wav": "audio/wav", ".bwf": "audio/wav", ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".aif": "audio/aiff", ".aiff": "audio/aiff", ".flac": "audio/flac"}
@@ -173,7 +204,7 @@ CT = {".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime", ".wav
 def _media(k, q, body, h):
     from . import player
     jid, rel, m = _clip(k)
-    mode = db.get_setting("sp_media_mode", "raw")
+    mode = db.get_setting("media_mode", "raw")
     d = syncmedia.dailies_for(jid, rel) if mode == "dailies" else None
     p = d if d and syncmedia.usable(m.get("technical") or {}, d)[0] else avsync.media_path(jid, rel)
     if not p:

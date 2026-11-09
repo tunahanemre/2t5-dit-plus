@@ -34,7 +34,7 @@ var (
 )
 
 // guardVars are copied from the installed launchd plist; an empty list would let an export into STUDIO-SYS-02 through (spec 2.1, cd-4).
-var guardVars = []string{"DIT_EXCLUDED_VOLUMES", "DIT_EXCLUDED_UUIDS", "DIT_SYSTEM_VOLUMES", "DIT_DRIVE_COPY_VOLUME"}
+var guardVars = []string{"DIT_OFF_LIMITS_VOLUMES", "DIT_EXCLUDED_VOLUMES", "DIT_EXCLUDED_UUIDS", "DIT_SYSTEM_VOLUMES", "DIT_DRIVE_COPY_VOLUME"}
 
 func getenvDefault(k, d string) string {
 	if v := os.Getenv(k); v != "" {

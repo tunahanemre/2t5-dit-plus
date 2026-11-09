@@ -11,4 +11,5 @@ os.environ.setdefault('DIT_RESERVE_GB', '0')    # tiny test drives: the 1 GB res
 os.environ.setdefault('DIT_EXCLUDED_UUIDS', '00000000-0000-0000-0000-000000000001')
 os.environ.setdefault('DIT_EXCLUDED_VOLUMES', 'STUDIO-SYS-01,A001')
 os.environ.setdefault('DIT_DRIVE_COPY_VOLUME', 'STUDIO-SYS-02')
+os.environ.setdefault('DIT_OFF_LIMITS_VOLUMES', 'A001')       # SYNC+ refuses these drives as a source (empty by default in the product)
 os.environ.setdefault('DIT_SYSTEM_VOLUMES', 'STUDIO-SYS-02,STUDIO-SYS-03,STUDIO-SYS-04,STUDIO-VAULT-A,STUDIO-ARCHIVE-A,STUDIO-ARCHIVE-B,STUDIO-VAULT-B,ARCH05,ARCH09')

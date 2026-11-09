@@ -126,7 +126,8 @@ def test_new_tracks_remove_undo_and_sort(loaded):
     assert len(synclanes.lanes(sp.session)["tracks"]["video"]) == 2         # A cam, Camera 1 (no new one)
     # undo of the whole chain returns to the start
     for _ in range(8):
-        if synclanes.undo_state(sp.session)["can_undo"]:
+        st = synclanes.undo_state(sp.session)
+        if st["can_undo"] and st["undo_label"] != "add files":              # stop before the "add files" step: that one would hide the files themselves
             synclanes.undo(sp.session)
     assert user_fields(by_name(sp, "B001C001.mov")) == {}
     assert sorted(t["label"] for t in synclanes.lanes(sp.session)["tracks"]["video"] if t["n"]) == ["A cam", "B cam"]
@@ -204,3 +205,51 @@ def test_pending_and_no_match_states(sp):
     lan = synclanes.lanes(sp.session)
     assert lan["tracks"]["video"][0]["clips"][0]["state"] == "not_synced"                               # no sound in the session: nothing to match
     assert lan["tracks"]["sound"] == [] and lan["no_track"] == []
+
+
+def test_takes_are_grouped_per_the_players_rules(sp):
+    """GoPro chapters (GH01xxxx + GH02xxxx) are ONE take; every file keeps its own row."""
+    x = S.speech(6, R, 4)
+    S.make_video(os.path.join(sp.media, "GOPRO", "GH010007.MP4"), mic(x), R, 25, "10:00:00:00", "2026-11-07T10:00:00Z", fmt="mp4")
+    S.make_video(os.path.join(sp.media, "GOPRO", "GH020007.MP4"), mic(x), R, 25, "10:00:06:00", "2026-11-07T10:00:06Z", fmt="mp4")
+    S.make_video(os.path.join(sp.media, "GOPRO", "GH010008.MP4"), mic(x), R, 25, "11:00:00:00", "2026-11-07T11:00:00Z", fmt="mp4")
+    add(sp, sp.media)
+    tk = synclanes.takes_payload(sp.session)["takes"]
+    assert len(tk) == 1 and tk[0]["kind"] == "chapters" and len(tk[0]["members"]) == 2 and tk[0]["title"].startswith("GH010007.MP4 (2 chapters")
+    blocks = {b["name"]: b for t in synclanes.lanes(sp.session)["tracks"]["video"] for b in t["clips"]}
+    assert len(blocks) == 3 and blocks["GH010007.MP4"]["take"]["parts"] == 2 and blocks["GH010007.MP4"]["take"]["leader"] and not blocks["GH020007.MP4"]["take"]["leader"]
+    assert blocks["GH010008.MP4"]["take"] is None
+
+
+def test_undo_of_add_files_is_a_soft_hide_with_restore(loaded_sp):
+    sp = loaded_sp
+    n_files = db.one("SELECT COUNT(*) n FROM job_file")["n"]
+    before = tree(sp.media)
+    assert synclanes.lanes(sp.session)["counts"]["video"] == 2
+    st = synclanes.undo_state(sp.session)
+    assert st["can_undo"] and st["undo_label"] == "add files"
+    r = synclanes.undo(sp.session)
+    lan = synclanes.lanes(sp.session)
+    assert lan["counts"] == {**lan["counts"], "video": 0, "sound": 0} and lan["tracks"]["video"] == [] and avsync.load_clips(sp.session) == []
+    # nothing was deleted: every row is still there, only marked; the media is untouched
+    assert db.one("SELECT COUNT(*) n FROM job_file")["n"] == n_files and db.one("SELECT COUNT(*) n FROM clip")["n"] == 3
+    assert db.one("SELECT COUNT(*) n FROM sp_added WHERE removed_at IS NOT NULL")["n"] == 3 and tree(sp.media) == before
+    assert synclanes.undo_state(sp.session)["can_redo"]
+    synclanes.undo(sp.session, redo=True)                                   # restore
+    assert synclanes.lanes(sp.session)["counts"]["video"] == 2 and db.one("SELECT COUNT(*) n FROM sp_added WHERE removed_at IS NOT NULL")["n"] == 0
+    # the direct route does the same, and a hidden add can be added again
+    b = syncplus.added_batches(sp.session)[0]["batch"]
+    syncplus.set_batch_hidden(sp.session, b, True)
+    assert avsync.load_clips(sp.session) == []
+    d = add(sp, sp.media)
+    assert d["added"]["video"] == 2
+    assert synclanes.lanes(sp.session)["counts"]["video"] == 2
+    syncplus.set_batch_hidden(sp.session, b, False)
+
+
+@pytest.fixture
+def loaded_sp(sp):
+    make_set(sp)
+    add(sp, sp.media)
+    sweep(sp.session)
+    return sp

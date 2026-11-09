@@ -109,8 +109,11 @@ def _local_dt(s):
 
 def load_clips(project_id=None, job_id=None):
     """Every clip of the (open) project(s) with its context: [{job_id, rel, name, kind, m, project_id, day_id, day_date, card, key}]. `job_id` narrows it to one offload."""
+    conds = [x for x, v in (("j.project_id=?", project_id), ("c.job_id=?", job_id)) if v]
+    if config.SYNC_ONLY:                                    # SYNC+: files whose adding was undone are hidden (soft: the rows stay, sp_added.removed_at is set), never deleted
+        conds.append("NOT EXISTS (SELECT 1 FROM sp_added a WHERE a.job_id=c.job_id AND a.rel=c.rel AND a.removed_at IS NOT NULL)")
     sql = ("SELECT c.job_id, c.rel, c.meta_json, j.project_id, j.day_id, j.card_label, j.source_name, d.date day_date FROM clip c JOIN job j ON j.id=c.job_id "
-           "LEFT JOIN shoot_day d ON d.id=j.day_id" + (" WHERE " + " AND ".join(x for x, v in (("j.project_id=?", project_id), ("c.job_id=?", job_id)) if v) if (project_id or job_id) else "") + " ORDER BY c.job_id, c.rel")
+           "LEFT JOIN shoot_day d ON d.id=j.day_id" + (" WHERE " + " AND ".join(conds) if conds else "") + " ORDER BY c.job_id, c.rel")
     out = []
     for r in db.q(sql, tuple(v for v in (project_id, job_id) if v)):
         try:

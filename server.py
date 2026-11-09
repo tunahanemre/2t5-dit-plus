@@ -157,7 +157,7 @@ PAGE_TOKEN = None if _pt == "off" else (_pt or __import__("secrets").token_urlsa
 # Settings that decide where data goes or who may act: loopback owner only, even when 'remote actions' is on.
 OWNER_SETTINGS = {"tailnet_media", "slate_ai_provider", "slate_ai_mode", "slate_ai_base_url", "slate_ai_model", "slate_agent_fill", "drive_copy_enabled", "remote_actions", "export_folder",
                   "assets_url", "group_rotate", "group_rotate_days",
-                  "clearance_verify_max_hours", "day_close_requires_clearance", "decode_budget_min", "gap_alert_after_min", "timecode_mode", "sync_multicam"}      # card-safety knobs and the ones that change deliverables: this Mac's own window only
+                  "clearance_verify_max_hours", "day_close_requires_clearance", "decode_budget_min", "gap_alert_after_min", "timecode_mode", "sync_multicam", "media_mode"}      # card-safety knobs and the ones that change deliverables: this Mac's own window only
 _PAGE_PATH = re.compile(r"^/api/((project|report)|collections)/\d+/(delete|restore)$")
 # What goes into client deliverables (track names, multicam groups, hand sync): window-only on this Mac's own address, never over the tailnet even with remote actions on,
 # refused on a fenced machine (not an owner path, so the fence check below still applies).
@@ -1275,6 +1275,7 @@ def _set(q, body, h):
             if k == "algo" and v not in chain.engine.ALGOS: raise ValueError("checksum type is one of: %s" % ", ".join(chain.engine.ALGOS))
             if k == "timecode_mode" and v not in ("jammed", "record-run", "hour-per-roll", "none"): raise ValueError("timecode_mode is jammed, record-run, hour-per-roll or none")
             if k == "sync_multicam" and not isinstance(v, bool): raise ValueError("sync_multicam is on or off")
+            if k == "media_mode" and v not in ("raw", "dailies"): raise ValueError("media_mode is raw or dailies")
             if k == "day_close_requires_clearance" and not isinstance(v, bool): raise ValueError("day_close_requires_clearance is on or off")
             for nk, lo, hi, what in (("clearance_verify_max_hours", 0.5, 720, "hours, 0.5 to 720"), ("gap_alert_after_min", 1, 1440, "minutes, 1 to 1440"), ("decode_budget_min", 0, 240, "minutes, 0 to 240 (0 leaves the whole decode check to the idle worker)")):
                 if k == nk and (isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or not lo <= v <= hi): raise ValueError("%s is a number of %s" % (nk, what))

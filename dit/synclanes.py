@@ -6,7 +6,7 @@ The track model (A4): a track is `names` lane rows (scope `lane`, ref `video|<la
   * A track that was removed (SYNC+) or hidden (DIT+) is a lane row with on=0: its clips have NO track until they are placed again or the track comes back.
 Every edit is expressed as a list of small ops and returns the inverse ops; SYNC+ keeps them in sp_log (Undo/Redo, 50 steps), the DIT+ page keeps them for the window session."""
 from __future__ import annotations
-import collections, json, logging, os, re
+import collections, json, logging, os, re, urllib.parse
 from . import avsync, db, multicam, names, slate as slatem, syncmedia, syncstatus
 
 log = logging.getLogger("dit.synclanes")
@@ -68,7 +68,7 @@ def label_cameras(jid):
             continue
         label = _auto_label(job["project_id"], m, r["rel"], job["source_path"])
         reel = None
-        if not (m.get("technical") or {}).get("reel"):                    # a file with no reel tag: the reel is the camera's own roll name in the file name (A001C001 -> A001)
+        if not (m.get("technical") or {}).get("reel"):                    # a file with no reel tag: the reel is the camera's own roll name in the file name (for example C001 -> reel C001)
             mm_ = re.match(r"^([A-Za-z]\d{3})(?=[A-Za-z_]|\d{2}|$)", os.path.basename(r["rel"])) or next((x for x in (re.match(r"^([A-Za-z]\d{3})$", p) for p in r["rel"].split("/")[:-1]) if x), None)
             reel = mm_.group(1).upper() if mm_ else None
         if ((m.get("camera") or {}).get("label")) == label and not reel:
@@ -82,6 +82,65 @@ def label_cameras(jid):
 
 
 # ---------------------------------------------------------------------------------------------------------------- reading the model
+def thumb_paths(pid):
+    """{clip key: thumbnail file} for the clips of the project whose thumbnail file really exists (a row without one must not cost the page a 404)."""
+    out = {}
+    for r in db.q("SELECT c.job_id, c.rel, c.thumb FROM clip c JOIN job j ON j.id=c.job_id WHERE j.project_id=? AND c.thumb IS NOT NULL AND c.thumb<>''", (pid,)):
+        if os.path.isfile(r["thumb"]):
+            out[(r["job_id"], r["rel"])] = r["thumb"]
+    return out
+
+
+def thumb_url(job_id, rel, path):
+    """The URL of a clip's thumbnail, or None when there is none (the SYNC+ service and DIT+ serve it from different routes)."""
+    if not path:
+        return None
+    from . import config
+    if config.SYNC_ONLY:
+        return "/api/sp/clip/%s/thumb" % urllib.parse.quote("%d|%s" % (job_id, rel), safe="")
+    return "/api/thumb/%d/%s" % (job_id, urllib.parse.quote(rel, safe="/"))
+
+
+def name_refs(c, kind, label):
+    """The refs a rename of this clip's names needs (POST /api/names | /api/sp/names): `file` (one file), `roll` (the whole offload / folder-day), `recorder` (the whole recorder, only a unit with
+    a serial: null otherwise), `recorder_label` (the sound TRACK's name), `angle` (the camera track's name)."""
+    if kind == "video":
+        return {"angle": names.cam_ref(label), "file": names.file_ref(c["job_id"], c["rel"])}
+    key = avsync.recorder_key(c)
+    return {"file": names.file_ref(c["job_id"], c["rel"]), "roll": str(c["job_id"]), "recorder": key if avsync._unit_known(key) else None, "recorder_label": label}
+
+
+def take_map(clips):
+    """{clip key: take dict} for every video clip, grouped per registered folder exactly as the Player does (dit/takes.py: GoPro chapters, RED segments, Insta360 lens files, Sony / Canon / DJI /
+    Panasonic splits). Nothing is renamed or merged: every file keeps its own row; a take only says which files are ONE recording."""
+    from . import takes
+    per = collections.defaultdict(list)
+    for c in clips:
+        if c["kind"] == "video":
+            per[c["job_id"]].append({"rel": c["rel"], "size": c["m"].get("size") or 0, "tech": c["m"].get("technical") or {}})
+    out = {}
+    for jid, files in per.items():
+        for tk in takes.group(sorted(files, key=lambda f: f["rel"])):
+            for rel in tk["members"]:
+                out[(jid, rel)] = tk
+    return out
+
+
+def takes_payload(pid, day_id=None):
+    """GET /api/sp/takes: the multi-file takes (chapters, segments, splits, lens files) of the session; single files are not listed."""
+    from . import takes
+    clips = [c for c in avsync.load_clips(pid) if day_id is None or c["day_id"] == day_id]
+    tm = take_map(clips)
+    seen, out = set(), []
+    for (jid, rel), tk in sorted(tm.items()):
+        if (jid, tk["id"]) in seen or (len(tk["members"]) < 2 and not tk["sidecars"]):
+            continue
+        seen.add((jid, tk["id"]))
+        out.append({"id": "%d|%s" % (jid, tk["id"]), "title": takes.title(tk), "kind": tk["kind"], "basis": tk["basis"], "note": tk["note"], "flags": tk["flags"],
+                    "members": ["%d|%s" % (jid, m) for m in tk["members"]], "sidecars": tk["sidecars"]})
+    return {"takes": out}
+
+
 def _label_of(c):
     """-> (kind, label, hand placement or '')."""
     m = c["m"]
@@ -139,6 +198,8 @@ def model(pid, day_id=None, roster=False):
     except Exception:
         log.exception("unmatched reasons")
     days = {r["id"]: r["n"] for r in db.q("SELECT id, n FROM shoot_day WHERE project_id=?", (pid,))}
+    tmap = take_map(allc)
+    thumbs = thumb_paths(pid)
     by_key = {c["key"]: c for c in allc}
     starts = {}
     for c in clips:
@@ -215,7 +276,10 @@ def model(pid, day_id=None, roster=False):
                "tc": t.get("timecode") or (c["m"].get("sound") or {}).get("tc_label"), "fps": t.get("fps"), "folder": c.get("card"), "placed_by_hand": bool(hand) or bool(bound),
                "bound_to": names.angle(book, pid, bound) if bound else None, "offline": path is None, "changed": changed, "links": links, "group": gid,
                "scratch_only": bool(kind == "video" and t.get("audio") and not links), "not_confirmed": any(str(l.get("method", "")).startswith("camera-wav") for l in links) and not t.get("audio"),
-               "other_mac": False, "day": days.get(c["day_id"]), "channels": []}
+               "other_mac": False, "day": days.get(c["day_id"]), "channels": [], "take": None, "thumb": thumb_url(c["job_id"], c["rel"], thumbs.get(c["key"])), "name_refs": name_refs(c, kind, label)}
+        tk = tmap.get(c["key"])
+        if tk and len(tk["members"]) > 1:                                                     # one recording in several files (chapters, segments, splits)
+            blk["take"] = {"id": "%d|%s" % (c["job_id"], tk["id"]), "kind": tk["kind"], "parts": len(tk["members"]), "leader": tk["members"][0] == c["rel"], "basis": tk["basis"]}
         s0 = starts.get(c["key"])
         if s0 is not None:
             blk["start_s"] = round((days.get(c["day_id"], 1) - 1) * 86400 + s0, 3)
@@ -293,7 +357,7 @@ def _warnings(video_tracks):
 
 
 def media_info(pid):
-    return {"mode": db.get_setting("sp_media_mode", "raw"), "dailies_available": any(syncmedia.dailies_for(c["job_id"], c["rel"]) for c in avsync.load_clips(pid) if c["kind"] == "video")}
+    return {"mode": db.get_setting("media_mode", "raw"), "dailies_available": any(syncmedia.dailies_for(c["job_id"], c["rel"]) for c in avsync.load_clips(pid) if c["kind"] == "video")}
 
 
 def lanes(pid, day_id=None, roster=False):
@@ -330,6 +394,9 @@ def apply_ops(pid, ops):
             names.set_lane(pid, op["kind"], op["label"], op.get("on"), op.get("pos"))
         elif k == "name":
             names.set_name(pid, op["scope"], op["ref"], op.get("ch", 0), op.get("name", ""))
+        elif k == "added":                                            # SYNC+ only: hide / restore the files one add brought in (soft: removed_at)
+            from . import syncplus
+            syncplus.set_batch_hidden(pid, op["batch"], bool(op.get("hidden")))
         else:
             raise ValueError("unknown op %s" % k)
 
@@ -396,7 +463,7 @@ def track_action(pid, body, ctx="sp"):
     """One edit of the track model. ctx 'sp' (SYNC+: removes clear hand placements, steps are logged for Undo) or 'dit' (the real project: a track is only hidden; the page keeps the inverse)."""
     action = body.get("action")
     allc = avsync.load_clips(pid)
-    m0 = model(pid)
+    m0 = model(pid, roster=(ctx == "dit"))                      # DIT+: the camera roster are tracks too, so an empty camera track can be hidden
     book = names.Book(pid)
     before, after = [], []                       # before = the inverse, after = the redo
     msg, extra = "", {}
@@ -476,7 +543,7 @@ def track_action(pid, body, ctx="sp"):
         apply_ops(pid, after)
     out = {"ok": True, "message": msg, "inverse": before, "redo": after, **extra}
     if action == "remove":
-        m1 = model(pid)
+        m1 = model(pid, roster=(ctx == "dit"))
         left = len(m1["no_track"]) - len(m0["no_track"])
         n = max(left, 0)
         if ctx == "sp":
@@ -656,6 +723,7 @@ def browse(pid, q):
     allc = avsync.load_clips(pid)
     idx = avsync.link_index()
     m = model(pid)
+    thumbs = thumb_paths(pid)
     track_of = {}
     for kind in ("video", "sound"):
         for t in m["tracks"][kind]:
@@ -702,7 +770,7 @@ def browse(pid, q):
         rows.append({"key": key, "job_id": c["job_id"], "rel": c["rel"], "name": c["name"], "kind": c["kind"], "camera": cam, "card": c.get("card"), "day": c["day_date"], "scene": sc, "take": tk,
                      "rating": rating, "label": label, "flag": flag, "dur_s": t.get("duration") or (mm.get("sound") or {}).get("duration"), "tc": t.get("timecode") or (mm.get("sound") or {}).get("tc_label"),
                      "synced": st, "state_text": {"synced": "Matched", "candidates": "Candidates", "not_synced": "Not synced"}[st], "track": track_of.get(key),
-                     "thumb": "/api/thumb/%d/%s" % (c["job_id"], c["rel"])})
+                     "thumb": thumb_url(c["job_id"], c["rel"], thumbs.get(c["key"]))})
     rows.sort(key=lambda r: (r["day"] or "", r["card"] or "", r["name"]))
     lim = max(1, min(int(q.get("limit") or 300), 5000))
     off = max(0, int(q.get("offset") or 0))
