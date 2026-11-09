@@ -313,3 +313,47 @@ def test_choices_follow_the_proven_table():
     assert set(df.ALLOWED_COMBOS[("GPT", "apfs")]) == {"APFS"} and ("MBR", "apfs") not in df.ALLOWED_COMBOS
     rot = c("apfs_gpt", solid_state=False)
     assert rot["APFS"]["warning"]
+
+
+# ---- public build: no studio names in the code; an EMPTY protected list fails closed ----------------------------------------------------------------
+def test_an_empty_protected_list_turns_format_off_and_the_generic_checks_still_refuse(monkeypatch, tmp_path):
+    for attr in ("EXCLUDED_VOLUMES", "SYSTEM_VOLUMES", "EXCLUDED_UUIDS"):
+        monkeypatch.setattr(config, attr, ())
+    monkeypatch.setattr(config, "DRIVE_COPY_VOLUME", "")
+    monkeypatch.setattr(df, "PROTECTED_NAMES", ())
+    monkeypatch.setattr(df, "PROTECTED_UUIDS", frozenset())
+    monkeypatch.setattr(df, "PROTECTED_SERIAL_PREFIXES", ())
+    monkeypatch.setattr(df, "_PROTECTED_RES", [])
+    monkeypatch.setattr(df, "REQUIRED_EXCLUDED", ())
+    monkeypatch.setattr(df, "REQUIRED_SYSTEM", ())
+    assert df.protected_list_empty() and df.lists_missing()
+    assert "lists_missing" in [h["code"] for h in df.settings_hits()]                    # Format is off on a Mac with no protected list
+    # the boot disk, an internal disk, a look-alike with no sentinel: refused whatever the list holds
+    f = facts("hfs_gpt", usb_ssd, image=False, boot=("disk0", facts("hfs_gpt")["whole"]))
+    assert "boot_internal" in codes(df.stage0b(f))
+    f = facts("hfs_gpt", lambda d: usb_ssd(d, bus="PCI-Express", internal=True, ejectable=False), image=False)
+    assert {"boot_internal", "not_external"} <= set(codes(df.stage0b(f)))
+    # a name that WOULD have been protected is protected by nothing now, but the stage-0/1 checks above do not depend on it; the self-test says the list is empty
+    from dit import formatselftest
+    monkeypatch.setattr(config, "STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("DIT_FORMAT_SELFTEST", "1")
+    rec = formatselftest.run()
+    assert rec["ok"] is False and rec["protected_list"] == "empty" and rec["error"] == "The list of protected drives is empty on this Mac, so Format is off."
+    assert formatselftest.blocks()
+
+
+def test_the_names_come_from_the_environment_not_from_the_code(monkeypatch):
+    import re
+    src = open(df.__file__).read()
+    pats = [l.rstrip("\n") for l in open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "packaging", "leak-patterns.txt")) if l.strip()] if os.path.exists(
+        os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "packaging", "leak-patterns.txt")) else []
+    rx = re.compile("|".join(pats), re.I) if pats else None
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    for rel in ("dit/driveformat.py", "dit/formatselftest.py", "dit/atomicfile.py", "ui/format.js", "ui/format.css"):
+        t = open(os.path.join(root, rel)).read()
+        assert not (rx and rx.search(t)), (rel, rx.search(t).group(0))
+    assert "/Volumes/STUDIO" not in src and "WS-0" not in src and "A001" not in src and "ARCH0" not in src
+    for key in ("DIT_FORMAT_PROTECTED_RE", "DIT_FORMAT_PROTECTED_NAMES", "DIT_FORMAT_PROTECTED_UUIDS", "DIT_FORMAT_PROTECTED_SERIALS", "DIT_FORMAT_REQUIRED_EXCLUDED", "DIT_FORMAT_REQUIRED_SYSTEM"):
+        assert key in src and key in open(os.path.join(root, "bin", "install_env.py")).read(), key
+    monkeypatch.delenv("DIT_FORMAT_SANDBOX_ROOT", raising=False); monkeypatch.delenv("DIT_TEST_ROOT", raising=False)
+    assert df.sandbox_root() == ""                                                             # no default folder: with none, images-only mode accepts no image

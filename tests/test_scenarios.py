@@ -182,6 +182,35 @@ def test_verified_files_are_read_only_and_name_clash_goes_to_new_folder(w):
         open(f, "ab")
 
 
+def _without_the_one_format_call(src):
+    """The ONE allowance ("Format a backup drive", same rule as tests/test_never_format.py): in dit/driveformat.py only, the single argv line holding the quoted volume-erase verb, inside `def _erase`,
+    when that quoted token occurs exactly once in the file and nothing else of the erase family is on the line. Anything else (a second token, another file, another verb on the line) stays flagged."""
+    tok = '"eraseVolume"'
+    lines = src.splitlines()
+    idx = [i for i, l in enumerate(lines) if tok in l]
+    if len(idx) != 1 or src.count(tok) != 1:
+        return src
+    rest = lines[idx[0]].replace(tok, "")
+    if re.search(r"eraseDisk|partitionDisk|zeroDisk|secureErase|reformat|newfs|rmtree|os\.remove|os\.unlink", rest):
+        return src
+    start = max(i for i, l in enumerate(lines[:idx[0] + 1]) if l.startswith("def ") or l.startswith("    def ") or l.startswith("class "))
+    if not lines[start].startswith("def _erase("):
+        return src
+    del lines[idx[0]]
+    return "\n".join(lines)
+
+
+def test_the_format_allowance_in_the_static_scan_is_one_line_in_one_file():
+    line = '    argv = [CAFFEINATE, "-i", "--", DISKUTIL, "eraseVolume", fmt, new_name, dev]'
+    good = "def _erase(a):\n    x = 1\n" + line + "\n    return argv"
+    assert _without_the_one_format_call(good).count("eraseVolume") == 0
+    for bad in ("def other(a):\n" + line,                                        # outside _erase
+                good + "\ny = '\"eraseVolume\"'",                                # a second token
+                "def _erase(a):\n" + line.replace("dev]", 'dev, "eraseDisk"]'),   # another verb on the line
+                ):
+        assert "eraseVolume" in _without_the_one_format_call(bad)
+
+
 def test_static_no_delete_or_format_code_in_the_package():
     root = os.path.join(os.path.dirname(__file__), "..", "dit")
     bad = re.compile(r"os\.remove|os\.unlink|rmtree|os\.rmdir|removedirs|os\.replace|shutil\.move|eraseDisk|eraseVolume|\bnewfs|reformat\(|secureErase|zeroDisk|\.truncate\(|\.unlink\(|\.rmdir\(|os\.removexattr")
@@ -195,6 +224,8 @@ def test_static_no_delete_or_format_code_in_the_package():
             src = open(os.path.join(root, fn)).read()
             src = re.sub(r'""".*?"""', "", src, flags=re.S)
             src = "\n".join(l for l in src.splitlines() if not l.strip().startswith("#"))
+            if fn == "driveformat.py":
+                src = _without_the_one_format_call(src)
             assert not bad.search(src), (fn, bad.search(src).group(0))
     vol = open(os.path.join(root, "volumes.py")).read()
     subs = set(re.findall(r'\[DISKUTIL, "(\w+)"', vol)) | set(re.findall(r'cmd = \[DISKUTIL, "(\w+)"', vol))

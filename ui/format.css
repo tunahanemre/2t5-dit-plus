@@ -1,5 +1,5 @@
 /* FORMAT A BACKUP DRIVE (ui/format.js). Right-side drawer of the "dwr" family (ui/drawer.css). Look A: radius 0, no one-sided stripe, complete boxes, selected = solid cyan, dark + light.
-   NO JUMPS: the head, the step row, the message slot and the footer are FIXED in height; only .dw-body scrolls; the countdown digit sits in a fixed box;
+   NO JUMPS (the maintainer: no jumps anywhere in the app): the head, the step row, the message slot and the footer are FIXED in height; only .dw-body scrolls; the countdown digit sits in a fixed box;
    the hint and the error share one reserved slot; the review skeleton has a fixed height; the Confirm step keeps one reserved slot for the countdown / cancel reason. */
 :root{--fm-red:#D4281A;--fm-red-h:#E03A2C}
 :root[data-theme="light"]{--fm-red:#C42417;--fm-red-h:#B21F14}

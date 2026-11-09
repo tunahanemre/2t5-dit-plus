@@ -1,5 +1,5 @@
 'use strict';
-/* FORMAT A BACKUP DRIVE: the Drives-tab drawer (branch feature/format-ui; spec 2026-11-09-backend-agent-dit-format-backup-drive-spec.md v2, sections 2, 4, 5, 6.3, 9).
+/* FORMAT A BACKUP DRIVE: the Drives-tab drawer (branch feature/format-ui; the Format spec v2, sections 2, 4, 5, 6.3, 9).
    Flow: Review -> Choose -> Confirm -> countdown -> Formatting -> Done | Failed. Cancel from the countdown returns to Confirm with a reason and a FRESH token.
    Uses $, $$, esc, fb, S, toast (app.js) and DITDrivesTab (drives-tab.js). No native dialog anywhere. Look A (radius 0, no left stripe), no jumps (fixed footer, one reserved message slot).
    API: docs/FORMAT-API.md of branch feature/format (every call returns the SESSION object; norm() below turns it into what this page draws; every field is optional, a missing one hides its block):
@@ -81,7 +81,8 @@
     { id: 'ExFAT', label: 'exFAT', note: 'exFAT. Mac and Windows. No journal: a pulled cable can damage it.' },
   ];
   const WHERE = [['lto', 'LTO tape ID'], ['cloud', 'Cloud location'], ['post_house', 'Post-house receipt'], ['other', 'Other']];
-  const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,10}$/, PROT_RE = /^(STUDIO-.*|STUDIO-ARCHIVE-.*|STUDIO-VAULT-.*|ARCH\d.*|A001.*)$/i;
+  const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,10}$/;
+  const protRe = () => { const s = F.rv && F.rv.choices && F.rv.choices.name_protected_re; try { return s ? new RegExp(s, "i") : null; } catch (e) { return null; } };      /* the protected-name pattern comes from the server (the launch file), never from this file */
   const nfc = (s) => String(s == null ? '' : s).normalize('NFC').trim();
   const N = (n) => Number(n || 0).toLocaleString('en-US');
   const sz = (n) => fb(n).replace(/(\.\d*?)0+ /, '$1 ').replace(/\.\s/, ' ');      /* fb() of app.js, without useless zeros ("214 GB", "2 TB", "1.5 TB") */
@@ -275,7 +276,7 @@
   function nameProblem(n) {
     if (!n) return 'Enter a new name.';
     if (!NAME_RE.test(n)) return T.nameBad;
-    if (PROT_RE.test(n)) return T.nameProt;
+    const pr = protRe(); if (pr && pr.test(n)) return T.nameProt;
     if (n.toLowerCase() === 'untitled') return T.nameTaken;                  /* a name used by another drive is only known to the server: it answers name_taken at arm */
     return '';
   }
