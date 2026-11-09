@@ -54,7 +54,7 @@
     const card = ((S.st && S.st.cards) || []).find((c) => c.job_id === j.job_id), cl = camLetter(j.card);
     return `<section class="panel lv ${fin ? (fin.kind === 'safe' ? 'fin-ok' : 'fin-bad') : ''}" data-job="${j.job_id}"${cl ? ` data-cam="${cl}"` : ''}>${verdictHtml(j)}
       <div class="lvh"><h3>${cl ? `<i class="sw lg cam-${cl}" title="Camera ${cl}"></i>` : ''}${esc(j.card || 'Job ' + j.job_id)} <span class="chip">${esc(PH[j.phase] || j.phase || '')}</span>${j.paused ? '<span class="chip warn">paused</span>' : ''}</h3></div>
-      ${card && card.detected ? detectedHtml(card.detected) : ''}${framesHtml(j)}
+      ${card && window.DITFolders ? DITFolders.cardLine(card) : ''}${card && card.detected ? detectedHtml(card.detected) : ''}${framesHtml(j)}
       <div class="numbers"><div class="tiles">${tile('Progress', pct(j.overall) + '<small>%</small>', '', bar(j.overall, '', 'Offload progress') + `<span class="fs">${gb(j.bytes.done)} of ${gb(j.bytes.total)}</span>`, 'hero')}${tile('Speed now', big(j.mbs_now), 'MB/s')}${tile('ETA', j.eta == null ? '-' : dur(j.eta), '', '', 'hero')}${tile('Elapsed', dur(j.elapsed))}</div>
       <div class="muteline">${mute}</div>
       ${bottleneck(j.bottleneck)}

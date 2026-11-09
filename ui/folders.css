@@ -1,0 +1,148 @@
+/* PROJECT FOLDERS (feature/folders-ui). Look A: radius 0, no one-sided stripe, complete boxes, selected = solid cyan, Dark and Light through the shared tokens.
+   Built on the right-drawer family (drawer.css): .dwr > .dw-scrim + .dw-panel. Nothing here moves the page: every region has a fixed or flexible-but-bounded size,
+   a message or a problem changes text only, and the nested drawers float over the editor. Prefix fo-. */
+
+/* ---- Setup summary card ---- */
+.fo-sum{min-height:132px}
+.fo-sum .fo-sl{margin:0;font-size:var(--t3)}
+.fo-sum .fo-sl b{font-weight:800}
+.fo-sum .small{margin:var(--s2) 0 0}
+.fo-sum .fo-ro{margin-top:var(--s3)}
+
+.fo-cams{margin-top:var(--s4);display:flex;flex-direction:column;gap:var(--s3);max-width:560px}
+.fo-cams .fr{margin:0}
+
+/* ---- drawers ---- */
+.fo-dwr.fo-wide .dw-panel{width:min(1180px,100vw)}
+.fo-dwr.fo-mid{z-index:98}.fo-dwr.fo-mid .dw-panel{width:min(780px,100vw)}
+.fo-dwr.fo-narrow{z-index:98}.fo-dwr.fo-narrow .dw-panel{width:min(460px,100vw)}
+body.fo-open .dlg-bg{z-index:160}
+.fo-top{flex:none;display:flex;flex-direction:column;gap:var(--s3);padding:var(--s3) var(--s5) var(--s3);border-bottom:1px solid var(--line)}
+.fo-bar{display:flex;flex-wrap:wrap;align-items:flex-end;gap:var(--s3) var(--s4)}
+.fo-bar .fr{margin:0;min-width:0;flex:1 1 360px;max-width:560px}
+.fo-acts{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2)}
+.fo-opt{display:inline-flex;align-items:center;gap:var(--s2);min-height:var(--tap)}
+.fo-legacy{display:flex;flex-wrap:wrap;align-items:flex-end;gap:var(--s3)}
+.fo-legacy input{width:96px}
+.fo-note{border:1px solid var(--line2);background:var(--surface2);padding:var(--s2) var(--s3);font-size:var(--t2);color:var(--ink)}
+.fo-note .fo-ron{display:block;margin-top:var(--s1);font-weight:700}
+.fo-body{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:var(--s4);padding:var(--s4) var(--s5);overflow:hidden}
+.fo-left,.fo-right{min-width:0;min-height:0;display:flex;flex-direction:column;gap:var(--s2)}
+.fo-tb{flex:none;display:flex;flex-wrap:wrap;gap:var(--s2)}
+.fo-tb .btn{padding:0 var(--s3)}
+.fo-keys{flex:none;margin:0}
+.fo-body.fo-fail{grid-template-columns:minmax(0,1fr)}
+.fo-err{margin:var(--s3)}
+
+/* ---- the tree: complete boxes, selected solid cyan ---- */
+.fo-tree{flex:1;min-height:180px;overflow:auto;overscroll-behavior:contain;border:1px solid var(--line);background:var(--surface);padding:var(--s1) var(--s2)}
+.fo-row{display:flex;align-items:center;gap:var(--s2);height:36px;margin:2px 0 2px calc(var(--lv,0) * 18px);padding:0 var(--s2);border:1px solid var(--line2);background:var(--surface2);color:var(--ink);cursor:default;min-width:0}
+@media (pointer:coarse){.fo-row{height:44px}}
+.fo-row:hover{border-color:var(--faint)}
+.fo-row.sel{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.fo-row:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.fo-row.sel:focus-visible{outline-color:var(--ink)}
+.fo-row.bad{border-color:var(--bad)}
+.fo-tg{flex:none;width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
+.fo-tg svg{width:14px;height:14px;transition:transform .14s var(--ease)}
+.fo-row[aria-expanded="true"] .fo-tg svg{transform:rotate(90deg)}
+.fo-fi{flex:none;width:18px;height:18px;display:inline-flex}.fo-fi svg{width:18px;height:18px}
+.fo-nm{flex:1 1 96px;min-width:48px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+.fo-in{flex:1;min-width:0;height:28px;font-size:13px;background:var(--surface);color:var(--ink)}
+.fo-bds{flex:0 1 auto;display:flex;gap:var(--s1);align-items:center;min-width:0;overflow:hidden}
+.fo-bd{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 6px;border:1px solid var(--line2);background:var(--surface);color:var(--muted);font:600 11px var(--mono);white-space:nowrap}
+.fo-bd svg{width:12px;height:12px}
+.fo-pb{flex:none;display:none;align-items:center;gap:4px;height:20px;padding:0 6px;border:1px solid var(--bad);background:var(--surface);color:var(--bad-text);font:700 11px var(--mono)}
+.fo-pb.on{display:inline-flex}.fo-pb svg{width:12px;height:12px}
+@media (max-width:760px){
+  .fo-row{height:auto;min-height:44px;flex-wrap:wrap;padding:var(--s1) var(--s2);row-gap:var(--s1)}
+  .fo-bds{flex:1 1 100%;flex-wrap:wrap;padding-left:46px}.fo-bds:empty{display:none}
+}
+
+/* ---- problems: a fixed-height panel, one line each, each line a button ---- */
+.fo-prob{flex:none;height:152px;display:flex;flex-direction:column;border:1px solid var(--line);background:var(--surface)}
+.fo-prob h3{flex:none;margin:0;height:36px;display:flex;align-items:center;gap:var(--s2);padding:0 var(--s3);border-bottom:1px solid var(--line);font:700 12px var(--mono);letter-spacing:.08em;text-transform:uppercase}
+.fo-pl{flex:1;min-height:0;overflow:auto;margin:0;padding:0;list-style:none;overscroll-behavior:contain}
+.fo-pr{display:flex;align-items:center;gap:var(--s2);width:100%;min-height:36px;padding:0 var(--s3);border:0;border-bottom:1px solid var(--line);background:none;text-align:left;color:var(--ink)}
+.fo-pr:hover{background:var(--surface2)}
+.fo-pk{flex:none;display:inline-flex;align-items:center;gap:4px;font:700 11px var(--mono);color:var(--muted)}
+.fo-pk svg{width:13px;height:13px}
+.fo-pr.error .fo-pk{color:var(--bad-text)}.fo-pr.warning .fo-pk{color:var(--warn)}
+.fo-pn{flex:none;max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
+.fo-pm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--t2)}
+.fo-none{padding:var(--s2) var(--s3);font-size:var(--t2)}
+
+/* ---- preview ---- */
+.fo-right{border:1px solid var(--line);background:var(--surface);gap:0}
+.fo-pvh{flex:none;height:44px;display:flex;align-items:center;justify-content:space-between;gap:var(--s3);padding:0 var(--s3);border-bottom:1px solid var(--line)}
+.fo-pvh h3{margin:0;font:700 12px var(--mono);letter-spacing:.08em;text-transform:uppercase}
+.fo-live{flex:1;min-width:0;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fo-pvb{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:var(--s3)}
+.fo-pvb section+section{margin-top:var(--s4)}
+.fo-pvb h4{display:flex;align-items:center;gap:var(--s2);margin:0 0 var(--s2);font-size:var(--t2)}
+.fo-n{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border:1px solid var(--line2);font:700 12px var(--mono);color:var(--muted)}
+.fo-fx{margin:0;padding:0;list-style:none}
+.fo-fx li{padding-left:calc(var(--d,0) * 18px);line-height:1.7;font-size:13px}
+.fo-wh{display:flex;align-items:flex-start;gap:var(--s2);margin:var(--s2) 0}
+.fo-wp{flex:1;min-width:0;overflow-wrap:anywhere;line-height:1.5}
+#fo-pv:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+.fo-ex{flex:none;padding:var(--s2) var(--s3);border-bottom:1px solid var(--line)}
+.fo-ex select{width:100%}
+.fo-nf{margin:0 0 var(--s2)}
+.fo-bad{color:var(--bad-text)}
+.fo-lg-note{flex-basis:100%}
+.fo-tpl{overflow-wrap:anywhere}
+.fo-what p{margin:var(--s1) 0 0}
+
+/* ---- footer: Discard, the message or the reason, Save ---- */
+.fo-foot{gap:var(--s3)}
+.fo-st{flex:1;min-width:0;min-height:var(--tap);display:flex;align-items:center;gap:var(--s2);font-size:var(--t2)}
+.fo-undo{min-height:32px}
+.btn[aria-disabled="true"]{opacity:.55;cursor:not-allowed;box-shadow:none}
+@media (max-width:760px){
+  .fo-dwr.fo-mid,.fo-dwr.fo-narrow{z-index:131}               /* above the editor (drawer.css puts every .dwr at 130 on a phone) */
+  .fo-foot{flex-wrap:wrap}.fo-st{order:-1;flex:1 1 100%}
+  /* a phone: ONE scroll for the whole drawer (header and footer stay put), the tree and the lists inside it have their own fixed heights */
+  .fo-dwr.fo-wide .dw-panel{width:100vw;display:block;overflow-y:auto;overscroll-behavior:contain}
+  .fo-dwr.fo-wide .dw-head{position:sticky;top:0;z-index:3}
+  .fo-dwr.fo-wide .dw-foot{position:sticky;bottom:0;z-index:3}
+  .fo-body{display:block;overflow:visible;padding:var(--s3)}
+  .fo-left{display:block}.fo-tree{height:min(46vh,420px);flex:none}.fo-prob{margin-top:var(--s2)}
+  .fo-right{margin-top:var(--s3);height:auto;max-height:none}.fo-pvb{overflow:visible}
+  .fo-top{padding:var(--s3)}
+  .fo-dwr .dw-foot{padding:var(--s3)}
+  .fo-bar .fr{flex:1 1 100%;max-width:none}
+}
+
+/* ---- details drawer and the pieces ---- */
+.fo-dbody{padding:var(--s4) var(--s5);display:flex;flex-direction:column;gap:var(--s4)}
+.fo-dbody .fr{margin:0}
+.fo-dbody textarea{width:100%;resize:vertical}
+.fo-tk h4{margin:0 0 var(--s1)}.fo-tk p{margin:0 0 var(--s2)}
+.fo-tg2{margin:var(--s3) 0 var(--s1)}
+.fo-more{margin-top:var(--s3)}.fo-more summary{cursor:pointer;min-height:var(--tap);display:flex;align-items:center;font-weight:700}
+
+/* ---- template drawer ---- */
+.fo-tbody{display:grid;grid-template-columns:240px minmax(0,1fr);gap:var(--s4);padding:var(--s4) var(--s5);overflow:hidden}
+.fo-tl{min-height:0;overflow:auto}
+.fo-ti{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;margin-bottom:var(--s2);padding:var(--s2) var(--s3);border:1px solid var(--line2);background:var(--surface2);color:var(--ink);text-align:left}
+.fo-ti span{color:var(--muted)}
+.fo-ti[aria-selected="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}.fo-ti[aria-selected="true"] span{color:var(--accent-ink)}
+.fo-tp{min-height:0;overflow:auto;border:1px solid var(--line);background:var(--surface);padding:var(--s3)}
+.fo-tp h4{margin:0}.fo-tp p{margin:var(--s1) 0 var(--s3)}
+.fo-tt{color:var(--ink)}
+@media (max-width:760px){.fo-tbody{display:block;overflow:auto;padding:var(--s3)}.fo-tp{margin-top:var(--s3)}}
+
+/* ---- the save dialog ---- */
+.fo-dl{margin:var(--s1) 0 var(--s3);padding:0 0 0 var(--s4)}
+.fo-cnt{margin:0 0 var(--s3)}
+
+/* ---- offload row and roll details: the card identity ---- */
+.cardid{margin-top:var(--s1);font:600 12px var(--mono);color:var(--muted);overflow-wrap:anywhere}
+.cardid-s{margin-top:2px;overflow-wrap:anywhere}
+
+/* ---- Backup B failure choice ---- */
+.fo-fail .fo-ft{min-height:4.4em}
+.fo-seg{display:flex;flex-wrap:wrap;gap:var(--s2);margin-top:var(--s2)}
+.fo-seg .btn[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}

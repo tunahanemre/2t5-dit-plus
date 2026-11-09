@@ -66,9 +66,11 @@
     const byRole = s.reserve_gb_by_role || {}, def = s.reserve_gb;
     const roles = (det ? det.drives : []).filter((d) => d.role === 'A' || d.role === 'B');
     const free = (name) => { const c = (S.st.cards || []).find((x) => x.type === 'drive' && x.name === name); return c && c.free != null ? c.free : null; };
+    /* PROJECT FOLDERS (ui/folders.js): when the folder service answers, its summary card replaces the old Destination folders panel (the wizard stays in this file for tests and agents) */
+    const fo = cur && window.DITFolders && DITFolders.available() ? await DITFolders.load(cur.id).catch(() => null) : null;
     const host = document.createElement('div'); host.id = 'rules-host';
-    host.innerHTML = `<h2 class="sec">Destination folders</h2><div class="panel"><div class="row"><div class="grow"><b>Template</b> <span class="mono" id="r-tpl">${esc(s.dest_template || '') || '<span class="muted">original layout</span>'}</span>
-        <div class="muted small">Where each card is filed on the backup drives. Pick pieces and see the real path before you save.</div></div><button class="btn pri" id="r-wiz">Change destination folders...</button></div></div>
+    host.innerHTML = `${fo ? DITFolders.sectionHtml(fo, cur.id) : `<h2 class="sec">Destination folders</h2><div class="panel"><div class="row"><div class="grow"><b>Template</b> <span class="mono" id="r-tpl">${esc(s.dest_template || '') || '<span class="muted">original layout</span>'}</span>
+        <div class="muted small">Where each card is filed on the backup drives. Pick pieces and see the real path before you save.</div></div><button class="btn pri" id="r-wiz">Change destination folders...</button></div></div>`}
       <h2 class="sec">Offload guard rails</h2><div class="panel"><div id="r-msg" class="note" hidden role="status"></div><div class="rules-grid">
         <div class="rule"><h4>Free space to keep</h4><p>A copy must leave at least this much free on each backup drive ("Free after copy"). Below it that copy is not made: the job says so and shows ONE COPY ONLY, instead of filling the drive.</p>
           <div class="row"><label class="f">All drives (GB)<input id="r-res" size="6" inputmode="decimal" value="${esc(def)}" ${ro}></label>
@@ -90,7 +92,7 @@
     if (window.DITReady) DITReady.load().then(() => { if (S.view !== 'setup') return; const n = $('#sl-ai'); if (n && window.DITSlateAI && !n.contains(document.activeElement)) { n.outerHTML = DITSlateAI.html(S.st.settings, S.ro); DITSlateAI.bind($('#sl-ai')); } const pn = $('.rdy-panel'); if (pn) pn.innerHTML = DITReady.panelBody(); });   // the picture of this Mac is refreshed behind the page, never waited for
     const msg = $('#r-msg');
     const save = async (patch, ok, undoPatch) => { try { await api('/settings', patch); await poll(); KIT.say(msg, ok, 'ok'); if (undoPatch) KIT.undo(ok.replace(/\.$/, '') + '.', async () => { await api('/settings', undoPatch); await poll(); show('setup'); }); } catch (e) { KIT.say(msg, e.message, 'bad'); show('setup'); } };
-    $('#r-wiz').addEventListener('click', () => wizard().catch((e) => KIT.say(msg, e.message, 'bad')));
+    if ($('#r-wiz')) $('#r-wiz').addEventListener('click', () => wizard().catch((e) => KIT.say(msg, e.message, 'bad')));
     $('#r-dup').addEventListener('change', (e) => save({ allow_duplicates: e.target.checked }, e.target.checked ? 'Files offloaded before are copied again.' : 'Files already offloaded from the same card are skipped.', { allow_duplicates: !e.target.checked }));
     $('#r-algo').addEventListener('change', (e) => save({ algo: e.target.value }, 'Checksum type for the next card: ' + e.target.selectedOptions[0].textContent + '.', { algo: s.algo || 'xxh64' }));
     $('#r-part').addEventListener('change', (e) => save({ allow_partial: e.target.checked }, e.target.checked ? 'A partly offloaded card continues with the new files.' : 'A partly offloaded card is blocked.', { allow_partial: !e.target.checked }));
