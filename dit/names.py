@@ -10,7 +10,8 @@ from __future__ import annotations
 import json, re, unicodedata
 from . import db, audit, avsync
 
-SCOPES = ("recorder", "roll", "file", "camaudio", "angle", "group", "recorder_label")
+SCOPES = ("recorder", "roll", "file", "camaudio", "angle", "group", "recorder_label", "lane")
+LANE_FIELDS = ("on", "pos")                                      # scope "lane" rows (ref "video|<label>" / "sound|<label>"): a track that exists (on=1) or was removed/hidden (on=0), and its order (pos)
 CHANNEL_SCOPES = ("file", "roll", "recorder")                    # most specific first
 MAX_LEN = 32
 GROUP_LEN = 60
@@ -113,6 +114,68 @@ def camera_label(m, card=None):
     """What a camera is called when nobody named it: its label, else its operator, else the card it came on. One rule for angles, camera audio names, groups and exports."""
     cam = (m or {}).get("camera") or {}
     return str(cam.get("label") or cam.get("operator") or card or "camera").strip()
+
+
+def angle_of(m, card=None):
+    """The angle (camera track) a clip belongs to: a HAND placement (user field `angle`) first, else its original camera label. camera_label() itself stays the ORIGINAL label, so
+    `angle_renamed` in the exports still tells a placed clip from a plain one."""
+    from . import slate
+    return slate.get_own(m, "angle", "") or camera_label(m, card)
+
+
+def norm_label(s):
+    return " ".join(str(s or "").split()).casefold()
+
+
+def lane_ref(kind, label):
+    return "%s|%s" % (kind, " ".join(str(label or "").split()))
+
+
+def lane_rows(book_, kind=None):
+    """{(kind,label): {"on": bool, "pos": int|None}} for every track that has a lane row (kind video|sound)."""
+    out = {}
+    for (scope, ref, ch, field), hs in book_.heads.items():
+        if scope != "lane" or "|" not in ref:
+            continue
+        k, lab = ref.split("|", 1)
+        if kind and k != kind:
+            continue
+        top = max(hs, key=lambda r: r["id"])
+        d = out.setdefault((k, lab), {"on": True, "pos": None})
+        if field == "on":
+            d["on"] = top["name"] != "0"
+        elif field == "pos":
+            try:
+                d["pos"] = int(top["name"])
+            except ValueError:
+                pass
+    return out
+
+
+def set_lane(project_id, kind, label, on=None, pos=None, who="owner", via="page"):
+    """Write a lane row (a track exists / was removed, or moved). Append-only like every name row; replicates as a track_name row. Returns the row ids."""
+    project_id = int(project_id)
+    if kind not in ("video", "sound"):
+        raise NameError_("A track is a camera (video) or sound track")
+    label = " ".join(str(label or "").split())
+    if not label or len(label) > 120 or any(ord(c) < 32 for c in label):
+        raise NameError_("Missing or bad track name")
+    if not db.one("SELECT 1 FROM project WHERE id=?", (project_id,)):
+        raise NameError_("No such project")
+    ref = lane_ref(kind, label)
+    book_ = Book(project_id)
+    rids = []
+    with db._wlock:
+        for field, val in (("on", None if on is None else ("1" if on else "0")), ("pos", None if pos is None else str(int(pos)))):
+            if val is None:
+                continue
+            cur, _c = book_.get("lane", ref, 0, field)
+            if cur is not None and cur["name"] == val:
+                continue
+            sups = [h["id"] for h in book_.key_rows("lane", ref, 0, field)] or [None]
+            for s in sups:
+                rids.append(_write(project_id, "lane", ref, 0, field, val, None, s, who, via))
+    return rids
 
 
 def book(project_id):
@@ -244,7 +307,7 @@ def names_version(project_id):
 
 def stale_count(project_id, since_version):
     """How many names were written after an export / proxy set stamped `since_version`."""
-    return db.one("SELECT COUNT(*) n FROM track_name WHERE project_id=? AND id>?", (project_id, int(since_version or 0)))["n"]
+    return db.one("SELECT COUNT(*) n FROM track_name WHERE project_id=? AND id>? AND scope<>'lane'", (project_id, int(since_version or 0)))["n"]       # a lane change (add/hide a track) is not a name change
 
 
 # ----------------------------------------------------------------------------------------------------------------------------------- writing
@@ -335,8 +398,8 @@ def set_name(project_id, scope, ref, ch=0, name="", from_name=None, swap_with=No
             raise NameError_("The channel must be between 1 and %d" % MAX_CH)
     elif ch != 0:
         raise NameError_("This kind of name has no channel number")
-    if scope not in SCOPES:
-        raise NameError_("Unknown scope '%s'" % scope)
+    if scope not in SCOPES or scope == "lane":
+        raise NameError_("Unknown scope '%s'" % scope)         # `lane` rows are written by the lanes route (names.set_lane), never typed
     ref = str(ref if ref is not None else "")
     if not ref or len(ref) > 300 or "\0" in ref:
         raise NameError_("Missing or too long reference")

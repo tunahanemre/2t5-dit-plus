@@ -278,7 +278,7 @@ def _cheap(a, b):
 
 
 def angle_of(v):
-    return names.camera_label(v["m"], v.get("card"))
+    return names.angle_of(v["m"], v.get("card"))           # a hand placement (user field `angle`) first, else the clip's original camera label
 
 
 def _norm_label(s):
