@@ -332,7 +332,7 @@ const DITProxies = (() => {
   async function first(c) {
     if (!c || !D) return; D.first = c;
     const bs = c.base || `/clips/${idOf(c)}`;               /* SOLO: a Player clip carries its own route base */
-    try { const j = await api(`${bs}/play`); D.view_lut = j.view_lut; D.curve = j.camera_log; } catch (e) {}
+    try { const j = await api(`${bs}/play`); D.view_lut = j.view_lut; D.curve = j.camera_log; if (j.width && j.height) { const sq = window.DITPlayer ? DITPlayer.squeezeFor(j, c) : 1; D.par = Math.min(2.4, Math.max(1, j.width * sq / j.height)); } } catch (e) {}
     const src = `/api${bs}/frame?f=0&w=640`; D.img = new Image(); D.img.crossOrigin = 'anonymous';
     D.img.onload = () => { if (D) draw(); }; D.img.onerror = () => { if (D) { D.img = null; draw(); } }; D.img.src = src; draw();
   }
@@ -344,6 +344,7 @@ const DITProxies = (() => {
   }
   async function draw() {
     if (!D || !D.root) return; const bf = $('#px-before img', D.root), af = $('#px-after', D.root); if (!af) return;
+    { const pw = $('#px-pvw', D.root); if (pw) pw.style.setProperty('--par', String(D.par || 1.7778)); }          /* the preview has the clip's desqueezed shape (the player's squeeze choice) */
     if (D.img && D.img.complete && D.img.naturalWidth) { bf.src = D.img.src; $('.px-raw', af).src = D.img.src; }
     const cv = $('canvas', af), raw = $('.px-raw', af), note = $('#px-pvn', D.root); const lp = await lutFor(); if (!D || !D.root) return;
     let gl = D.gl; if (!gl || D.glc !== cv) { try { cv.width = 640; cv.height = 360; gl = D.gl = DITGL.create(cv); D.glc = cv; } catch (e) { gl = D.gl = null; } }
