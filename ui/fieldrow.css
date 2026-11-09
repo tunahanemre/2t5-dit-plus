@@ -24,6 +24,7 @@
 .row>.fr{flex:1 1 320px;margin:0}
 /* the in-page folder chooser (a plain browser; the Mac app uses the native chooser) */
 .fb-path{display:flex;align-items:center;gap:var(--s2);height:var(--tap);padding:0 var(--s3);border:1px solid var(--line2);background:var(--surface2);font:600 12px var(--mono);overflow:hidden}
+.fb-path select{flex:none;width:112px;height:32px}
 .fb-path .fb-p{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .fb-list{height:280px;overflow:auto;border:1px solid var(--line);background:var(--surface);margin:var(--s2) 0}
 .fb-list .fb-i{display:flex;align-items:center;gap:var(--s2);width:100%;height:var(--tap);min-height:var(--tap);padding:0 var(--s3);border:0;border-bottom:1px solid var(--line);background:none;text-align:left;font-weight:600}

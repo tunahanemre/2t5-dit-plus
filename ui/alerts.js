@@ -248,7 +248,7 @@
   function onLink(info) {
     clearTimeout(awayTimer);
     const set = () => {
-      linkAlert = { kind: info.state === 'away' ? 'link_away' : 'link_paused', level: info.state === 'paused' && /superseded|no role|role yet/i.test(info.line) ? 'bad' : 'warn', text: info.line, created: new Date().toISOString().slice(0, 19) };
+      linkAlert = { kind: info.state === 'away' ? 'link_away' : 'link_paused', level: info.state === 'paused' && /superseded|no role|role yet/i.test(info.line) ? 'bad' : 'warn', text: info.line, created: new Date().toISOString() };
       merge(); const fresh = linkAlert.level === 'bad' ? [vrow()] : []; if (seen && fresh.length && !seen.has(VID)) { seen.add(VID); showToast(fresh); } refresh();
       if (typeof S !== 'undefined' && S.view === 'alerts' && typeof show === 'function') show('alerts');
     };

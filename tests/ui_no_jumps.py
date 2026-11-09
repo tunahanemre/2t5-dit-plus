@@ -104,6 +104,16 @@ try:
     ok("header-sticky", abs(boxes(pg, [".app>.top"])[".app>.top"][1]) < 0.6 and pg.evaluate("window.scrollY") > 100, boxes(pg, [".app>.top"]))
     ok("rail-sticky", abs(boxes(pg, ["#tabs"])["#tabs"][1] - 60) < 1.5, boxes(pg, ["#tabs"]))
     pg.evaluate("window.scrollTo(0, 0)")
+    # 4b. the tab row: every tab a COMPLETE box (4 borders), one height, the selected one solid accent with a dark label, a gap under the row, no open bottom
+    for pagev in ("setup", "lanes"):
+        pg.evaluate("show('%s')" % pagev); pg.wait_for_timeout(700)
+        tr = pg.evaluate("""(()=>{const bs=[...document.querySelectorAll('#phead .subnav button')];const cs=bs.map(b=>getComputedStyle(b));const sel=bs.findIndex(b=>b.getAttribute('aria-current')==='page');
+          const acc=getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();const m=document.querySelector('main').getBoundingClientRect().top,r=document.querySelector('#phead .subnav').getBoundingClientRect().bottom;
+          return {n:bs.length,full:cs.every(c=>['Top','Right','Bottom','Left'].every(s=>parseFloat(c['border'+s+'Width'])>=1)),h:[...new Set(bs.map(b=>Math.round(b.getBoundingClientRect().height)))],sel:sel,selBg:sel>=0?cs[sel].backgroundColor:'',
+          up:cs.every(c=>c.textTransform==='uppercase'&&parseInt(c.fontWeight)>=700),rad:cs.every(c=>c.borderTopLeftRadius==='0px'),gap:m-r}})()""")
+        ok("tabrow-complete-boxes-" + pagev, tr["n"] >= 2 and tr["full"] and len(tr["h"]) == 1 and tr["up"] and tr["rad"] and tr["sel"] >= 0 and tr["gap"] >= 8, tr)
+        if shots:
+            pg.screenshot(path=os.path.join(shots, "tabrow-%s-dark-1440.png" % pagev), clip={"x": 96, "y": 60, "width": 700, "height": 70})
     # 5. rail fits a 13-inch window (1280x720) with no scroll
     p13 = rig.page(1280, 720, "dark", mock=mock)
     ok("rail-fits-13in", p13.evaluate("(()=>{const t=document.getElementById('tabs');return t.scrollHeight<=t.clientHeight+1})()"))

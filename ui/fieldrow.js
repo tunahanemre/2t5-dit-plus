@@ -44,7 +44,7 @@ const DITFieldRow = (() => {
     return new Promise((resolve) => {
       let cur = '', parent = null, done = false;
       const d = KIT.dialog({ title: 'Choose a folder', onclose: () => { if (!done) { done = true; resolve(null); } },
-        html: `<div class="fb-path"><button type="button" class="btn" data-fb-up disabled>Up</button><span class="fb-p" data-fb-p>Drives</span></div>
+        html: `<div class="fb-path"><button type="button" class="btn" data-fb-up disabled>Up</button><select data-fb-vol aria-label="Drive or Home" hidden></select><span class="fb-p" data-fb-p>Drives</span></div>
           <div class="fb-list" data-fb-list role="list" aria-label="Folders"></div><p class="fb-h" data-fb-h role="status"></p>
           <div class="dlg-foot"><button type="button" class="btn" data-fb-cancel>Cancel</button><button type="button" class="btn pri" data-fb-ok disabled>Choose this folder</button></div>` });
       const el = d.el, list = $('[data-fb-list]', el), hint = $('[data-fb-h]', el), up = $('[data-fb-up]', el), ok = $('[data-fb-ok]', el), pth = $('[data-fb-p]', el);
@@ -53,13 +53,16 @@ const DITFieldRow = (() => {
         say('Loading…');
         let j; try { j = await api('/fs/browse?path=' + encodeURIComponent(p || '')); } catch (e) { say('Could not list folders: ' + e.message, true); return; }
         cur = j.path || ''; parent = j.parent == null ? null : j.parent;
+        const vs = $('[data-fb-vol]', el), vols = j.volumes || [];                       /* Home and the mounted drives (the server hides protected ones) */
+        vs.hidden = !vols.length; vs.innerHTML = '<option value="">Go to…</option>' + vols.map((x) => `<option value="${esc(x.path)}">${esc(x.name)}</option>`).join('');
         pth.textContent = cur || 'Drives'; pth.title = cur;
         up.disabled = !cur; ok.disabled = !cur;
-        const rows = cur ? (j.dirs || []).map((x) => `<button type="button" class="fb-i" role="listitem" data-p="${esc(x.path)}">${FOLDER}<span>${esc(x.name)}</span></button>`)
+        const rows = cur || !(j.volumes || []).length ? (j.dirs || []).map((x) => `<button type="button" class="fb-i" role="listitem" data-p="${esc(x.path)}">${FOLDER}<span>${esc(x.name)}</span></button>`)
           : (j.volumes || []).map((x) => `<button type="button" class="fb-i" role="listitem" data-p="${esc(x.path)}">${DRIVE}<span>${esc(x.name)}</span></button>`);
         list.innerHTML = rows.join('') || `<div class="fb-e">${cur ? 'No folders in here.' : 'No drives are mounted.'}</div>`;
         list.scrollTop = 0; say(cur ? '' : 'Drives that are plugged in. Protected drives are not listed.');
       }
+      el.addEventListener('change', (e) => { const s = e.target.closest('[data-fb-vol]'); if (s && s.value) { const v = s.value; s.value = ''; load(v); } });
       el.addEventListener('click', (e) => {
         const it = e.target.closest('.fb-i'); if (it) return load(it.dataset.p);
         if (e.target.closest('[data-fb-up]')) return load(parent || '');

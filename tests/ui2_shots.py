@@ -67,7 +67,7 @@ try:
         go(pg, "offload", 1500); pg.click('h2.sec:has-text("Earlier offloads") .cl-t'); pg.wait_for_timeout(300); shot(pg, "offload", "group-collapsed", theme, 1440)
         pg.click('h2.sec:has-text("Earlier offloads") .cl-t'); pg.wait_for_timeout(300); shot(pg, "offload", "earlier-offloads-aligned", theme, 1440)
         # field row + folder browser inside the export dialog
-        go(pg, "reports"); pg.click("#nle-open"); pg.wait_for_selector("#x-folder", timeout=15000); pg.wait_for_timeout(500)
+        go(pg, "library", 1500); pg.click("#lexport"); pg.wait_for_selector("#x-folder", timeout=15000); pg.wait_for_timeout(500)
         pg.evaluate("document.querySelector('#x-folder').scrollIntoView({block:'center'})"); pg.wait_for_timeout(300); shot(pg, "export-dialog", "folder-fieldrow", theme, 1440)
         pg.click('[data-browse="x-folder"]'); pg.wait_for_selector(".fb-list .fb-i", timeout=8000); pg.wait_for_timeout(300); shot(pg, "folder-browser", "drives", theme, 1440)
         pg.click('.fb-i:has-text("STUDIO-SYS-01")'); pg.wait_for_timeout(500); pg.click('.fb-i:has-text("EXPORTS")'); pg.wait_for_timeout(500); shot(pg, "folder-browser", "inside-folder", theme, 1440)
@@ -75,8 +75,8 @@ try:
         pg.keyboard.press("Escape"); pg.keyboard.press("Escape")
         # dailies dialog LUT row
         go(pg, "dailies"); pg.click("[data-px-open]"); pg.wait_for_selector(".px-lutrow", timeout=15000); pg.wait_for_timeout(600)
-        pg.evaluate("document.querySelector('.px-lutset').scrollIntoView({block:'center'})"); pg.wait_for_timeout(300); shot(pg, "dailies-dialog", "lut-off", theme, 1440)
-        pg.click("[data-pxlut]"); pg.wait_for_timeout(500); pg.evaluate("document.querySelector('.px-lutset').scrollIntoView({block:'center'})"); shot(pg, "dailies-dialog", "lut-on", theme, 1440)
+        pg.evaluate("document.querySelector('.px-lutset').scrollIntoView({block:'center'})"); pg.wait_for_timeout(300); shot(pg, "dailies-dialog", "lut-on", theme, 1440)      # the Review dailies preset starts with the LUT on
+        pg.click("[data-pxlut]"); pg.wait_for_timeout(500); pg.evaluate("document.querySelector('.px-lutset').scrollIntoView({block:'center'})"); shot(pg, "dailies-dialog", "lut-off", theme, 1440)
         pg.keyboard.press("Escape")
         # 13 inch
         p13 = rig.page(1280, 720, theme, mock=mock); shot(p13, "rail", "fits-13-inch-no-scroll", theme, 1280); p13.context.close()
