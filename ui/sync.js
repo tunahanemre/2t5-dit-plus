@@ -162,6 +162,7 @@
   /* ---------- Export to NLE: five big tiles, a four-number summary, one button that names the target ---------- */
   const NLES = [['fcpx', 'FCP', 'fcp', 'Final Cut Pro', '.fcpxml'], ['premiere', 'Pr', 'pr', 'Premiere Pro', '.xml'], ['resolve', 'Dv', 'rsv', 'DaVinci Resolve', '.xml'], ['avid', 'Av', 'avid', 'Avid', '.ale + .aaf'], ['edl', 'EDL', 'edl', 'EDL', 'CMX 3600']];
   async function nleDialog() {
+    if (window.DITNle) await DITNle.load();                                  // CLIPS2: the real app icons (a null keeps the glyph)
     const cur0 = S.st && S.st.project;
     const [tg, pr, lib] = await Promise.all([api('/export/nle/targets' + (cur0 ? '?project_id=' + cur0.id : '')), api('/projects'), api('/library?q=&limit=20000').catch(() => ({ clips: [] }))]);
     const cur = S.st && S.st.project, det = cur ? await api('/project/' + cur.id).catch(() => null) : null, days = det ? det.days : [];
@@ -178,7 +179,7 @@
     function paint() {
       root.innerHTML = `<div id="nmsg" class="note" hidden role="status"></div>
         <p class="nle-lead">Video with its sound already aligned: the camera's own audio kept but switched off, scene / shot / take / notes as metadata, one bin and one sequence per day.</p>
-        <fieldset><legend>Target</legend><div class="nle-tiles">${NLES.map(([k, mk, cl, t, ext]) => `<label class="nle ${cl}"><input type="radio" name="n-t" value="${k}" ${X.target === k ? 'checked' : ''}><span class="nle-in"><span class="mark">${mk}</span><b>${t}</b><small>${k === 'avid' && !tg.aaf ? '.ale' : ext}</small></span></label>`).join('')}</div></fieldset>
+        <fieldset><legend>Target</legend><div class="nle-tiles">${NLES.map(([k, mk, cl, t, ext]) => `<label class="nle ${cl}"><input type="radio" name="n-t" value="${k}" ${X.target === k ? 'checked' : ''}><span class="nle-in">${window.DITNle ? DITNle.mark(k, `<span class="mark">${mk}</span>`) : `<span class="mark">${mk}</span>`}<b>${t}</b><small>${k === 'avid' && !tg.aaf ? '.ale' : ext}</small></span></label>`).join('')}</div></fieldset>
         <fieldset><legend>Scope</legend><div class="row"><span class="seg" role="radiogroup"><label><input type="radio" name="n-s" value="day" ${X.scope === 'day' ? 'checked' : ''} ${days.length ? '' : 'disabled'}><span>Day</span></label><label><input type="radio" name="n-s" value="project" ${X.scope === 'project' ? 'checked' : ''}><span>Project</span></label></span>
           ${X.scope === 'day' ? `<select id="n-day" aria-label="Shooting day">${days.map((d) => `<option value="${d.id}">D${String(d.n).padStart(2, '0')} ${esc(d.date)}</option>`).join('')}</select>` : `<select id="n-proj" aria-label="Project">${pr.projects.map((p) => `<option value="${p.id}" ${cur && p.id === cur.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>`}</div></fieldset>
         <div class="nle-what" aria-label="What is in this project"><div><b>${vids.length}</b><span>video</span></div><div><b>${snds.length}</b><span>sound</span></div><div><b>${pairs}</b><span>pairs</span></div><div class="${without ? 'warn' : ''}"><b>${without}</b><span>without sound</span></div></div>

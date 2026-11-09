@@ -113,6 +113,7 @@
         : s.unread && !Object.keys(s.fields || {}).length ? `Slate found${at}, but not read with enough certainty, so nothing was filled in. ${agentOn() ? 'An agent may fill or suggest it. Or type' : 'Type'} scene / shot / take from this frame.` : `Slate read${at}${s.conf != null ? `, ${Math.round(s.conf * 100)}% sure` : ''}.`}${more ? `<br>Also on the slate: ${more}` : ''}</div></div>`;
   }
   function rowHtml(c, i) {
+    if (L.grid && window.DITClips2) return DITClips2.card(c, i);                                     // CLIPS2: the short grid card (ui/clips2.js)
     const k = key(c), ro = S.ro ? 'disabled' : '', rate = val(c, 'rating'), isOpen = L.open.has(k);
     const tech = c.kind === 'sound' && c.sound ? [c.sound.rate && c.sound.rate + ' Hz', c.sound.bits && c.sound.bits + ' bit', c.sound.channels && c.sound.channels + ' ch', c.tc && 'TC ' + c.tc].filter(Boolean).join(' · ')
       : [c.codec, c.res, c.fps && c.fps + ' fps' + (c.fps_flag ? ' (not ' + (c.fps_expected || 'the project rate') + ')' : ''), c.tc].filter(Boolean).join(' · ');
@@ -154,9 +155,10 @@
 
   const find = (k) => L.clips.find((c) => key(c) === k);
   const rowOf = (c) => $(`.clr[data-k="${CSS.escape(key(c))}"]`);
-  function redraw(c) { const row = rowOf(c); if (row) row.outerHTML = rowHtml(c, +row.dataset.i); }
+  function redraw(c) { const row = rowOf(c); if (row) row.outerHTML = row.hasAttribute('data-cc') && window.DITClips2 ? DITClips2.redraw(c, +row.dataset.i, row) : rowHtml(c, +row.dataset.i); }
   function patchRow(c) {
     const row = rowOf(c); if (!row) return;
+    if (row.hasAttribute('data-cc') && window.DITClips2) { DITClips2.patch(row, c); return; }       // CLIPS2: a grid card is patched in place
     const by = $('[data-by]', row); if (by) by.innerHTML = byLine(c);
     $('[data-chips]', row).innerHTML = chipsHtml(c);
     const sl = $('.slate', row); if (sl) { const h = document.createElement('div'); h.innerHTML = slateChip(c); if (h.firstElementChild) sl.replaceWith(h.firstElementChild); }   // its label follows who filled the values
@@ -200,7 +202,7 @@
     if (S.view !== 'library') return;
     if (waitOn()) { paintList(); const b = $('#lwait'); if (b && !b.hidden) b.focus({ preventScroll: true }); else { const q = $('#lq'); if (q) q.focus({ preventScroll: true }); } }
     else { redraw(c); const r = rowOf(c), t = r && ($(focusSel, r) || $('.nmb', r)); if (t) t.focus({ preventScroll: true }); paintBulk(); }
-    if (L.dkh && L.dk === key(c) && window.DITSync) { const b = L.dkh.el.querySelector('.drw-body'), sc = b.scrollTop; L.dkh.set(DITSync.drawerBody(c)); b.scrollTop = sc; }
+    if (L.dkh && L.dk === key(c) && window.DITSync) { const b = L.dkh.el.querySelector('.drw-body'), sc = b.scrollTop; L.dkh.set(dbody(c)); b.scrollTop = sc; }
     if (window.DITPlayer) DITPlayer.refresh(c);
   }
   async function agentAct(c, what) {
@@ -228,19 +230,7 @@
     return false;
   }
 
-  /* ---------- bulk ---------- */
-  function bulkHtml() {
-    const n = L.sel.size; if (!n) return '';
-    return `<section class="bulk" aria-label="Set fields on the selected clips"><h3>${n} clip${n > 1 ? 's' : ''} selected: set fields</h3>
-      <div class="muted small">Only the boxes you fill in are changed. Everything else on these clips stays as it is.</div>
-      <div class="row">${TXT.map(([f, l]) => `<label class="f">${l}<input data-b="${f}" maxlength="60" autocomplete="off"></label>`).join('')}
-        <label class="f">Flag<select data-b="flag"><option value="">Keep</option><option value="1">Flagged</option><option value="0">Not flagged</option></select></label>
-        <label class="f">Label<select data-b="label"><option value="">Keep</option><option value="__none">No label</option>${LABELS.map((x) => `<option value="${x}">${SHOWN(x)}</option>`).join('')}</select></label>
-        <label class="f">Rating<select data-b="rating"><option value="">Keep</option>${[0, 1, 2, 3, 4, 5].map((x) => `<option value="${x}">${x ? x + ' star' + (x > 1 ? 's' : '') : 'No rating'}</option>`).join('')}</select></label></div>
-      <div class="row"><label class="f">Caption<input class="w" data-b="caption" maxlength="2000"></label><label class="f">Comment<input class="w" data-b="comment" maxlength="2000"></label></div>
-      <details><summary class="small muted">Empty fields instead</summary><div class="row">${['scene', 'shot', 'take', 'episode', 'caption', 'comment'].map((f) => `<label class="chk"><input type="checkbox" data-bclear="${f}"> ${NAMES[f]}</label>`).join('')}</div></details>
-      <div class="row"><button class="btn pri" data-bapply>Apply to ${n} clip${n > 1 ? 's' : ''}</button><button class="btn" data-bproxy>Make proxies...</button><button class="btn" data-bexport>Export these...</button><button class="btn ghost" data-bnone>Clear selection</button><span id="bmsg" class="note" hidden></span></div></section>`;
-  }
+  /* ---------- bulk (CLIPS2: the form lives in the selection drawer, ui/clips2.js; this applies it) ---------- */
   async function bulkApply() {
     const f = {};
     $$('[data-b]').forEach((x) => { const v = x.value.trim ? x.value.trim() : x.value; if (v === '') return; const k = x.dataset.b; f[k] = k === 'flag' ? v === '1' : k === 'label' ? (v === '__none' ? '' : v) : k === 'rating' ? +v : v; });
@@ -266,16 +256,15 @@
     if (L.kind === 'match' && window.DITMatch) { host.classList.remove('lib-grid'); L.view = []; DITMatch.paint(host, L.clips, { reload: load, open: openDrawer, find }); paintBulk(); return; }
     L.view = visible();
     host.classList.toggle('lib-grid', L.grid);
-    host.innerHTML = (waitOn() ? waitNote() : '') + (L.view.length ? `<div class="lbody">${L.view.map(rowHtml).join('')}</div>` : `<div class="panel list-empty">${kindEmpty()}</div>`);
+    host.innerHTML = (waitOn() ? waitNote() : '') + (L.view.length ? `<div class="lbody">${L.grid && window.DITClips2 ? DITClips2.body(L.view) : L.view.map(rowHtml).join('')}</div>` : `<div class="panel list-empty">${kindEmpty()}</div>`);
+    if (window.DITClips2) { DITClips2.syncBar(); DITClips2.paintColBar(); }
     paintBulk();
   }
   function paintBulk() {
-    const keep = {}; $$('[data-b]').forEach((x) => { keep[x.dataset.b] = x.value; });
-    $('#bulk').innerHTML = bulkHtml();
-    $$('[data-b]').forEach((x) => { if (keep[x.dataset.b] != null) x.value = keep[x.dataset.b]; });
-    const total = L.kind === 'match' ? L.clips.length : L.view.length, n = L.sel.size; $('#lcount').textContent = `${total} ${L.kind === 'sound' && !waitOn() ? 'sound file' : 'clip'}${total === 1 ? '' : 's'}${n ? ' · ' + n + ' selected' : ''}`;
+    if (window.DITClips2) DITClips2.syncSel();                                              // CLIPS2: the slim selection bar and the right drawer
+    const total = L.kind === 'match' ? L.clips.length : L.view.length, n = L.sel.size; $('#lcount').textContent = `${total} ${L.kind === 'sound' && !waitOn() ? 'sound file' : 'clip'}${total === 1 ? '' : 's'}`;
     const more = L.total > L.clips.length;                  // the library is paged: say so, and offer the rest
-    if (more) $('#lcount').textContent = `${L.clips.length} of ${L.total} clips` + (n ? ' · ' + n + ' selected' : '');
+    if (more) $('#lcount').textContent = `${L.clips.length} of ${L.total} clips`;
     const lm = $('#lmore'); if (lm) { lm.hidden = !more; lm.textContent = `Show ${Math.min(300, L.total - L.clips.length)} more`; }
     const wb = $('#lwait');                                  // "Waiting for an agent (N)": only with the setting on, and only when something waits (or the filter is on, so it can be turned off)
     if (wb) { const wn = agentOn() ? waitN() : 0; wb.hidden = !(agentOn() && (wn > 0 || L.wait)); wb.setAttribute('aria-pressed', String(waitOn())); wb.textContent = `Waiting for an agent (${wn})`; }
@@ -284,19 +273,21 @@
     const g = $('#lgrid'); if (g) { g.textContent = L.grid ? 'List' : 'Grid'; g.setAttribute('aria-pressed', String(L.grid)); }
   }
   async function load() {
-    const j = await api('/library?q=' + encodeURIComponent(L.q) + '&limit=' + L.limit);
+    const j = window.DITClips2 && DITClips2.active() != null ? await DITClips2.collectionClips(L) : await api('/library?q=' + encodeURIComponent(L.q) + '&limit=' + L.limit);   // CLIPS2: inside a collection the clips come from the collection
     L.clips = j.clips; L.total = j.total == null ? j.clips.length : j.total; L.sel = new Set([...L.sel].filter((k) => L.clips.some((c) => key(c) === k))); L.last = -1;
     await pending();
     paintList();
-    if (L.dkh && L.dk) { const c = find(L.dk); if (c) { const sc = L.dkh.el.querySelector('.drw-body').scrollTop; L.dkh.set(DITSync.drawerBody(c)); L.dkh.el.querySelector('.drw-body').scrollTop = sc; } }
+    if (L.dkh && L.dk) { const c = find(L.dk); if (c) { const sc = L.dkh.el.querySelector('.drw-body').scrollTop; L.dkh.set(dbody(c)); L.dkh.el.querySelector('.drw-body').scrollTop = sc; } }
   }
+  /* the drawer body; in the grid the fields come first (CLIPS2: Details and Edit of a grid card are this drawer, so a card never stretches its neighbours) */
+  const dbody = (c) => (L.grid && window.DITClips2 ? DITClips2.drawerFields(c) : '') + DITSync.drawerBody(c);
   /* the clip drawer: poster, slate frame, linked sound with nudge, checks, details. Esc / scrim / Close; focus returns to what opened it. */
-  function openDrawer(c) {
+  function openDrawer(c, o) {
     if (!window.DITSync) return;
     L.dk = key(c);
-    const d = KIT.drawer({ title: cname(c), sub: esc([c.kind === 'sound' ? 'Sound file' : 'Video clip', c.camera, c.card].filter(Boolean).join(' · ')), html: DITSync.drawerBody(c),
-      foot: `<button type="button" class="btn" data-drw-edit>Edit fields</button><button type="button" class="btn pri" data-drw-x>Close</button>`, onclose: () => { L.dk = null; L.dkh = null; } });
-    L.dkh = d;
+    const d = KIT.drawer({ title: cname(c), sub: esc([c.kind === 'sound' ? 'Sound file' : 'Video clip', c.camera, c.card].filter(Boolean).join(' · ')), html: dbody(c),
+      foot: `${L.grid ? '' : '<button type="button" class="btn" data-drw-edit>Edit fields</button>'}<button type="button" class="btn pri" data-drw-x>Close</button>`, onclose: () => { L.dk = null; L.dkh = null; } });
+    L.dkh = d; if (L.grid && window.DITClips2) DITClips2.afterDrawer(d, c, o);
     d.el.addEventListener('click', (e) => {
       const cc = find(L.dk); if (!cc) return;
       const b = e.target.closest && e.target.closest('button'); if (!b) return;
@@ -321,11 +312,13 @@
     try { L.kind = localStorage.getItem('dit-libkind') || 'all'; if (!KINDS.some((x) => x[0] === L.kind)) L.kind = 'all'; } catch (e) { L.kind = 'all'; }
     try { L.grid = localStorage.getItem('dit-libgrid') === '1'; } catch (e) { L.grid = false; }
     try { const g = await api('/group'); L.group = g.mode === 'group'; L.me = g.this_slot || 0; L.who = Object.fromEntries((g.members || []).map((m) => [m.slot, m.name])); } catch (e) { L.group = false; }
-    $('#main').innerHTML = `<div class="lib-bar"><input id="lq" type="search" aria-label="Search clips" placeholder="Search clips: name, camera, scene, caption, codec, checksum. Filters: kind:sound qc:clipping scene:12 take:3 circled:yes wild:yes state:unmatched" autocomplete="off"><span class="muted small" id="lcount" aria-live="polite"></span><button type="button" class="btn" id="lmore" hidden>Show more</button>
+    const X = window.DITClips2 ? (DITClips2.reset(), DITClips2.bar()) : { col: '', snd: '', sel: '' };                       // CLIPS2: collections toggle, sound-card switch, selection bar
+    $('#main').innerHTML = `<div class="lib-bar">${X.sel}<input id="lq" type="search" aria-label="Search clips" placeholder="Search clips: name, camera, scene, caption, codec, checksum. Filters: kind:sound qc:clipping scene:12 take:3 circled:yes wild:yes state:unmatched" autocomplete="off"><span class="muted small" id="lcount" aria-live="polite"></span><button type="button" class="btn" id="lmore" hidden>Show more</button>
       <span class="subnav" id="lkind" role="group" aria-label="Show">${KINDS.map(([v, l]) => `<button type="button" data-kind="${v}" aria-pressed="${v === L.kind}">${l}</button>`).join('')}</span>
       <button type="button" class="btn" id="lwait" aria-pressed="false" hidden>Waiting for an agent (0)</button>
-      <button class="btn" id="lgrid" aria-pressed="false">Grid</button><button class="btn" id="lall">Select all</button><button class="btn pri" id="lexport">Export...</button></div>
-      <div id="lmsg" class="note" hidden></div><div id="bulk"></div><div id="lib"><span class="skel"></span><span class="skel"></span></div>`;
+      ${X.col}<button class="btn" id="lgrid" aria-pressed="false">Grid</button>${X.snd}<button class="btn" id="lall">Select all</button><button class="btn pri" id="lexport">Export...</button></div>
+      <div class="lib-wrap" id="libwrap"><aside class="colp" id="colp" aria-label="Collections"></aside><div class="lib-main"><div id="lmsg" class="note" hidden></div><div class="colbar" id="colbar"></div><div id="lib"><span class="skel"></span><span class="skel"></span></div></div></div>`;
+    if (window.DITClips2) { DITClips2.wire($('#main')); DITClips2.loadCols(); }
     $('#lq').addEventListener('input', debounce(() => { L.q = $('#lq').value; load().catch((e) => KIT.say($('#lmsg'), e.message, 'bad')); }, 250));
     const main = $('#main');
     main.onchange = (e) => {
@@ -367,6 +360,6 @@
     };
     await load();
   }
-  window.DITSlate = { key, L, jump, drawer: openDrawer, find, reload: () => load(), edit, val, cname, agentBlock, provChip, agentOn };
+  window.DITSlate = { key, L, jump, drawer: openDrawer, find, reload: () => load(), edit, val, cname, agentBlock, provChip, agentOn, bulkApply, paintList };
   if (typeof VIEWS !== 'undefined') VIEWS.library = viewLibrary;
 })();
