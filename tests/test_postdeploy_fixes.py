@@ -518,3 +518,30 @@ def test_slate_label_value_stays_grey_in_the_data_and_shows_gray():
     assert "Grey" in slate.LABELS and "Gray" not in slate.LABELS               # the stored value (and the other Mac's rows) never change
     js = open(os.path.join(ROOT, "ui", "slate.js")).read()
     assert "SHOWN = (x) => (x === 'Grey' ? 'Gray' : x)" in js and "value=\"${x}\"" in js
+
+
+def test_a_cancelled_job_with_no_file_copied_is_settled_even_with_missing_copies(w):
+    _stamps()
+    dead = _project("2026-11-ZZZ-DEAD-K", deleted=True)
+    j_none = _job(dead, "CANCEL-NONE", state="cancelled", dest_state="missing", files=None)            # cancelled, copies missing, no file row at all
+    j_pending = _job(dead, "CANCEL-PENDING", state="cancelled", dest_state="missing", files="pending")    # file rows only pending: nothing was copied
+    j_copied = _job(dead, "CANCEL-COPIED", state="cancelled", dest_state="missing", files="verified")      # a file WAS copied and verified: stays
+    j_bad = _job(dead, "CANCEL-BADFILE", state="cancelled", dest_state="missing", files="failed")          # a bad file row: stays
+    j_alert = _job(dead, "CANCEL-ALERT", state="cancelled", dest_state="missing", files=None)
+    notify.alert("verify_failed", "bad", card_key="K", level="bad", dedupe="k1", job_id=j_alert, telegram=False)      # an active bad alert of its own: stays
+    j_fail = _job(dead, "FAILED-ONE", state="failed", dest_state="missing", files=None)                      # an offload job that failed: stays, as before
+    shown = _ids(api.state(w.hub)["recent_jobs"])
+    assert not {j_none, j_pending} & shown
+    assert {j_copied, j_bad, j_alert, j_fail} <= shown
+
+
+def test_a_proxy_job_of_a_deleted_project_is_settled_when_done_cancelled_or_failed(w):
+    _stamps()
+    dead = _project("2026-11-ZZZ-DEAD-P", deleted=True)
+    j = _job(dead, "P1")
+    gone = {s: _pjob("px-" + s, [j], state=s) for s in ("done", "cancelled", "failed")}
+    kept = {s: _pjob("px-" + s, [j], state=s) for s in ("queued", "running", "paused", "stopped")}
+    shown = {x["id"] for x in dailies.queue_view(kinds=("dailies",))["jobs"]}
+    assert not set(gone.values()) & shown or set(gone.values()) == {gone["cancelled"]} & set(gone.values())      # cancelled is never listed by the queue anyway
+    assert gone["done"] not in shown and gone["failed"] not in shown
+    assert set(kept.values()) <= shown and all(x["project_deleted"] for x in dailies.queue_view()["jobs"] if x["id"] in kept.values())
