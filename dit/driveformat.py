@@ -345,7 +345,13 @@ def read_facts(v):
         container_list = _diskutil_list(cont)
         if not container_list:
             raise CheckFailed("the APFS volumes")
-    f = facts_from_plists(v, info, winfos, lists, container_list, _hdiutil_images() if (info.get("BusProtocol") == "Disk Image" or winfos[phys[0]].get("BusProtocol") == "Disk Image") else [], _boot_disks())
+    is_img = info.get("BusProtocol") == "Disk Image" or winfos[phys[0]].get("BusProtocol") == "Disk Image"
+    boot = _boot_disks()
+    for attempt in range(3):
+        f = facts_from_plists(v, info, winfos, lists, container_list, _hdiutil_images() if is_img else [], boot)
+        if not (f["disk_image"] and not f["image_backing"]) or attempt == 2:
+            break
+        time.sleep(1)                                           # an image whose backing file is not listed yet: ask again (not finding it refuses, it never allows)
     f["serial"] = v.get("hw_serial") or _serial_of(f["mount"] or v.get("mount"))
     return f
 

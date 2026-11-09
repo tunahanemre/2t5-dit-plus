@@ -500,6 +500,7 @@ def test_hardware_tells_reach_the_decision(rig, monkeypatch):
     mp = rig.drive(uniq("GD"))
     v = rig.vol(mp)
     real = df.read_facts(v)
+    monkeypatch.delenv("DIT_FORMAT_IMAGES_ONLY")                                                                  # these facts stand for REAL hardware: real mode
     def verdict(name, mut, **fixup):
         f = tf.facts(name, mut, image=False)
         f.update(volume_uuid=real["volume_uuid"], mount=real["mount"], mount_hub=real["mount"], name=real["name"], volume_name=real["volume_name"], serial=None, **fixup)
