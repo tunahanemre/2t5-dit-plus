@@ -284,6 +284,8 @@ def join_request(code, uuid, name, url=None, now=None, want_slot=None, code_id=N
         raise Refused("that code is not valid")
     if want_slot is not None and (type(want_slot) is not int or not 0 <= want_slot < SLOT_LIMIT):
         raise Refused("the slot asked for is not valid")                      # before the code is claimed: a bad request must not burn a good code
+    if url is not None and not member_url_ok(url):
+        raise Refused("the address given is not a tailnet or local network address with a port")
     row = db.one("SELECT * FROM grp_code WHERE code_hash=?", (_h(code) if code else str(code_id),))
     if not row:
         audit.log("group_join_refused", reason="unknown code", name=name); raise Refused("that code is not valid")

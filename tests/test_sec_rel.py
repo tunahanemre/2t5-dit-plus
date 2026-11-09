@@ -289,6 +289,17 @@ def test_join_request_rejects_a_bad_want_slot_cleanly_and_keeps_the_code(gdb, ba
     assert group.join_request(code, "uuid-ok", "Mac", "100.64.0.2:2560", want_slot=None)["slot"] == 1
 
 
+@pytest.mark.parametrize("bad", ["http://evil.example.com:2560", "8.8.8.8:2560", "javascript:alert(1)", "http://100.64.0.2", "https://100.64.0.2:2560", "", 5])
+def test_join_request_refuses_a_bad_joiner_url_and_keeps_the_code(gdb, bad):
+    code = group.invite("owner", 600, "100.64.0.1:2560")["code"]
+    with pytest.raises(group.Refused, match="address"):
+        group.join_request(code, "uuid-u", "Mac", bad)
+    assert db.one("SELECT used_at FROM grp_code")["used_at"] is None
+    assert db.one("SELECT COUNT(*) n FROM grp_member")["n"] == 1                   # no member was added
+    assert group.join_request(code, "uuid-ok", "Mac", "100.64.0.2:2560")["slot"] == 1
+    assert group.join_request(group.invite()["code"], "uuid-none", "Mac2", None)["slot"] == 2      # no address at all is still allowed
+
+
 @pytest.mark.parametrize("good", [0 + 5, 2 ** 22 - 1])
 def test_join_request_accepts_an_int_in_range(gdb, good):
     code = group.invite("owner", 600, "100.64.0.1:2560")["code"]
