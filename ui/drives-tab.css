@@ -62,10 +62,12 @@ button.dx-res:hover{background:var(--surface2)}
 
 /* the Re-index popover: over the page, never moves the card */
 .dx-scrim{display:none}
-.dx-pop{position:fixed;z-index:95;width:460px;max-width:calc(100vw - 16px);background:var(--surface);border:1px solid var(--accent);box-shadow:var(--shadow);padding:var(--s4);display:flex;flex-direction:column;gap:var(--s3);opacity:0;transition:opacity .12s var(--ease)}
+.dx-scrim.on{display:block;position:fixed;inset:0;z-index:135;background:var(--scrim)}
+/* the shared popup size (--dlg-w x --dlg-h), centered: step 1 and step 2 never resize it */
+.dx-pop{position:fixed;z-index:140;left:50%;top:50%;transform:translate(-50%,-50%);box-sizing:border-box;width:var(--dlg-w);height:var(--dlg-h);max-width:100%;max-height:100%;overflow:auto;background:var(--surface);border:1px solid var(--accent);box-shadow:var(--shadow);padding:var(--s4);display:flex;flex-direction:column;gap:var(--s3);opacity:0;transition:opacity .12s var(--ease)}
 .dx-pop.on{opacity:1}
 .dx-pop h3{margin:0;font-size:var(--t3);overflow-wrap:anywhere}
-.dx-steps{display:grid}
+.dx-steps{display:grid;flex:1 1 auto;align-content:start}
 .dx-step{grid-area:1/1;display:flex;flex-direction:column;gap:var(--s3);min-width:0}
 .dx-step[inert]{visibility:hidden}
 .dx-opt{display:grid;grid-template-columns:132px minmax(0,1fr);gap:var(--s3);align-items:start}
@@ -122,8 +124,6 @@ button.dx-res:hover{background:var(--surface2)}
 @media (max-width:760px){
   .dx .ixbar{display:grid;grid-template-columns:1fr 1fr;gap:var(--s2)}.dx .ixbar .f:nth-child(3){grid-column:1/-1}.dx .ixbar .f select,.dx .ixbar .f input{width:100%}
   .dx-hint{height:auto;white-space:normal;line-height:1.35}
-  .dx-pop{left:0;right:0;bottom:0;top:auto;width:auto;max-width:none;z-index:140;border-width:1px 0 0;padding-bottom:calc(var(--s4) + env(safe-area-inset-bottom,0px))}
-  .dx-scrim.on{display:block;position:fixed;inset:0;z-index:135;background:var(--scrim)}
   .dx-opt{grid-template-columns:116px minmax(0,1fr)}.dx-ob{width:116px}
   .dx-pop-b2{grid-template-columns:1fr 1fr}
   .dx-act .btn{font-size:13px}

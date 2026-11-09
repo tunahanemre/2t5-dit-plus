@@ -49,7 +49,9 @@
   const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   const CHEV = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
   let busy = false;
-  const keyOf = (h) => (document.body.dataset.view || (typeof S !== 'undefined' && S.view) || '') + '/' + slug(h.textContent);
+  /* the key is the heading's STABLE words: a data-sec wins; otherwise the text without a "(12)" count, without digits and without a " · project name" tail, so a changing count or name never re-opens a collapsed section */
+  const stable = (h) => h.dataset.sec || h.textContent.replace(/\s*·.*$/, '').replace(/\([^)]*\)/g, '').replace(/[0-9]+/g, '');
+  const keyOf = (h) => (document.body.dataset.view || (typeof S !== 'undefined' && S.view) || '') + '/' + slug(stable(h));
   /* the nodes a heading owns: its section (when sections.js wrapped it) or, on the other pages, the siblings up to the next heading */
   function owned(h) {
     if (h.parentElement && h.parentElement.classList.contains('sx')) return null;
@@ -66,7 +68,7 @@
           t = document.createElement('button'); t.type = 'button'; t.className = 'cl-t'; t.innerHTML = CHEV;
           const g = h.querySelector(':scope > .sgrip'); if (g) g.insertAdjacentElement('afterend', t); else h.insertAdjacentElement('afterbegin', t);
         }
-        const name = h.textContent.replace(/\s+/g, ' ').trim(), col = !!ST[keyOf(h)];
+        const name = stable(h).replace(/\s+/g, ' ').trim(), col = !!ST[keyOf(h)];
         t.setAttribute('aria-expanded', String(!col)); t.setAttribute('aria-label', (col ? 'Show ' : 'Hide ') + name); t.title = col ? 'Show' : 'Hide';
         const sx = h.parentElement && h.parentElement.classList.contains('sx') ? h.parentElement : null;
         if (sx) { if (sx.hasAttribute('data-collapsed') !== col) sx.toggleAttribute('data-collapsed', col); }

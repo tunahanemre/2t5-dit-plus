@@ -23,7 +23,14 @@ const DITFieldRow = (() => {
 
   function html(o) {
     const id = o.id || ('fr' + Math.random().toString(36).slice(2, 7)), label = o.label || '';
-    const attrs = o.attrs || '', ro = o.ro ? ' disabled' : '';
+    let attrs = o.attrs || '';
+    const ro = o.ro ? ' disabled' : '';
+    /* the hint is tied to the control for assistive tech (merged with a caller's own aria-describedby) */
+    if (o.hint || o.keep) {
+      const m = /aria-describedby="([^"]*)"/.exec(attrs);
+      if (!m) attrs = `${attrs} aria-describedby="${esc(id)}-h"`;
+      else if (!m[1].split(/\s+/).includes(id + '-h')) attrs = attrs.replace(m[0], `aria-describedby="${m[1]} ${esc(id)}-h"`);
+    }
     const ctl = o.options
       ? `<select id="${esc(id)}" ${attrs}${ro}>${o.options.map(([v, t]) => `<option value="${esc(v)}"${String(v) === String(o.value) ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>`
       : `<input id="${esc(id)}" type="${esc(o.type || 'text')}" value="${esc(o.value == null ? '' : o.value)}"${o.placeholder ? ` placeholder="${esc(o.placeholder)}"` : ''} spellcheck="false" autocomplete="off" ${attrs}${ro}>`;
@@ -45,7 +52,7 @@ const DITFieldRow = (() => {
       let cur = '', parent = null, done = false;
       const d = KIT.dialog({ title: 'Choose a folder', onclose: () => { if (!done) { done = true; resolve(null); } },
         html: `<div class="fb-path"><button type="button" class="btn" data-fb-up disabled>Up</button><select data-fb-vol aria-label="Drive or Home" hidden></select><span class="fb-p" data-fb-p>Drives</span></div>
-          <div class="fb-list" data-fb-list role="list" aria-label="Folders"></div><p class="fb-h" data-fb-h role="status"></p>
+          <div class="fb-list" data-fb-list role="group" aria-label="Folders"></div><p class="fb-h" data-fb-h role="status"></p>
           <div class="dlg-foot"><button type="button" class="btn" data-fb-cancel>Cancel</button><button type="button" class="btn pri" data-fb-ok disabled>Choose this folder</button></div>` });
       const el = d.el, list = $('[data-fb-list]', el), hint = $('[data-fb-h]', el), up = $('[data-fb-up]', el), ok = $('[data-fb-ok]', el), pth = $('[data-fb-p]', el);
       const say = (t, bad) => { hint.textContent = t || ''; hint.classList.toggle('bad', !!bad); };
@@ -57,8 +64,8 @@ const DITFieldRow = (() => {
         vs.hidden = !vols.length; vs.innerHTML = '<option value="">Go to…</option>' + vols.map((x) => `<option value="${esc(x.path)}">${esc(x.name)}</option>`).join('');
         pth.textContent = cur || 'Drives'; pth.title = cur;
         up.disabled = !cur; ok.disabled = !cur;
-        const rows = cur || !(j.volumes || []).length ? (j.dirs || []).map((x) => `<button type="button" class="fb-i" role="listitem" data-p="${esc(x.path)}">${FOLDER}<span>${esc(x.name)}</span></button>`)
-          : (j.volumes || []).map((x) => `<button type="button" class="fb-i" role="listitem" data-p="${esc(x.path)}">${DRIVE}<span>${esc(x.name)}</span></button>`);
+        const rows = cur || !(j.volumes || []).length ? (j.dirs || []).map((x) => `<button type="button" class="fb-i" data-p="${esc(x.path)}">${FOLDER}<span>${esc(x.name)}</span></button>`)
+          : (j.volumes || []).map((x) => `<button type="button" class="fb-i" data-p="${esc(x.path)}">${DRIVE}<span>${esc(x.name)}</span></button>`);
         list.innerHTML = rows.join('') || `<div class="fb-e">${cur ? 'No folders in here.' : 'No drives are mounted.'}</div>`;
         list.scrollTop = 0; say(cur ? '' : 'Drives that are plugged in. Protected drives are not listed.');
       }
