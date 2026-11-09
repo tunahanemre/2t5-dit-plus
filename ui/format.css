@@ -1,0 +1,126 @@
+/* FORMAT A BACKUP DRIVE (ui/format.js). Right-side drawer of the "dwr" family (ui/drawer.css). Look A: radius 0, no one-sided stripe, complete boxes, selected = solid cyan, dark + light.
+   NO JUMPS: the head, the step row, the message slot and the footer are FIXED in height; only .dw-body scrolls; the countdown digit sits in a fixed box;
+   the hint and the error share one reserved slot; the review skeleton has a fixed height; the Confirm step keeps one reserved slot for the countdown / cancel reason. */
+:root{--fm-red:#D4281A;--fm-red-h:#E03A2C}
+:root[data-theme="light"]{--fm-red:#C42417;--fm-red-h:#B21F14}
+@media (prefers-color-scheme:light){:root:not([data-theme]){--fm-red:#C42417;--fm-red-h:#B21F14}}
+
+/* the card menu ("..." in the card head) and its popover */
+.dx-card h3 .fm-more{position:relative;flex:none;margin-left:auto;width:32px;height:24px;padding:0;border:1px solid var(--line2);background:var(--surface);color:var(--muted);font:700 14px/1 var(--mono);letter-spacing:.08em}
+.dx-card h3 .fm-more::before{content:"";position:absolute;inset:-8px -4px}
+.dx-card h3 .fm-more:hover,.dx-card h3 .fm-more[aria-expanded="true"]{background:var(--surface2);color:var(--ink);border-color:var(--faint)}
+.dx-card h3 .fm-more+.ixl{margin-left:0}
+.fm-menu{position:fixed;z-index:97;width:min(280px,calc(100vw - 16px));background:var(--surface);border:1px solid var(--accent);box-shadow:var(--shadow);padding:var(--s2)}
+.fm-menu .fm-mi{display:flex;align-items:center;width:100%;min-height:var(--tap);padding:0 var(--s3);border:1px solid transparent;background:none;text-align:left;font-weight:700;color:var(--bad-text)}
+.fm-menu .fm-mi:hover,.fm-menu .fm-mi:focus-visible{background:var(--surface2);border-color:var(--line2)}
+.fm-menu .fm-mi[aria-disabled="true"]{color:var(--faint);cursor:not-allowed}
+.fm-menu .fm-mi[aria-disabled="true"]:hover{background:none;border-color:transparent}
+.fm-menu .fm-why{margin:var(--s2) var(--s3) var(--s1);font-size:var(--t1);line-height:16px;color:var(--muted)}
+@media (max-width:760px){.fm-menu{z-index:140}}
+
+/* the drawer: width, steps, body, message slot, footer */
+.fm-panel{width:min(560px,100vw)}
+@media (max-width:760px){.fm-panel{width:100vw}}
+.fm-steps{flex:none;padding:var(--s3) var(--s5);background:var(--surface);border-bottom:1px solid var(--line)}
+.fm-steps ol{list-style:none;margin:0;padding:0;display:flex;gap:var(--s2)}
+.fm-steps li{flex:1 1 0;min-width:0;height:var(--tap);display:flex;align-items:center;justify-content:center;gap:var(--s2);border:1px solid var(--line2);background:var(--surface);color:var(--muted);font:700 12px var(--mono);letter-spacing:.06em;text-transform:uppercase;white-space:nowrap;overflow:hidden}
+.fm-steps li b{font-weight:800}
+.fm-steps li[aria-current="step"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.fm-steps li.done{color:var(--ink)}
+.fm-body{padding:var(--s4) var(--s5) var(--s5)}
+.fm-body h3{margin:0 0 var(--s3);font:800 16px var(--sans)}
+.fm-body h3:focus{outline:none}
+.fm-body h3:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.fm-body h4{margin:var(--s5) 0 var(--s2);font:700 12px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.fm-body p{margin:0 0 var(--s3);line-height:20px}
+.fm-note{border:1px solid var(--line2);background:var(--surface2);padding:var(--s3) var(--s4);margin:0 0 var(--s4);font-weight:700}
+.fm-note.red{border-color:var(--fm-red);background:var(--fm-red);color:#fff}
+.fm-verdict{min-height:56px;display:flex;align-items:center;border:1px solid var(--line2);background:var(--surface2);padding:var(--s3) var(--s4);margin:0 0 var(--s4);font-weight:700;line-height:20px}
+.fm-verdict.ok{border-color:var(--ok);color:var(--ok-text)}
+.fm-verdict.no{border-color:var(--bad);color:var(--bad-text)}
+.fm-skel{height:232px;margin:0 0 var(--s4);background:linear-gradient(90deg,var(--track),var(--surface2),var(--track));background-size:200% 100%;animation:sk 1.3s linear infinite}
+@media (prefers-reduced-motion:reduce){.fm-skel{animation:none}}
+.fm-count{margin:0 0 var(--s3);color:var(--muted);line-height:20px;min-height:20px}
+.fm-kv{display:grid;grid-template-columns:minmax(110px,150px) minmax(0,1fr);gap:var(--s1) var(--s3);margin:0 0 var(--s3);font-size:var(--t2)}
+.fm-kv dt{color:var(--muted)}.fm-kv dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.fm-list{list-style:none;margin:0 0 var(--s3);padding:0;border:1px solid var(--line)}
+.fm-list li{display:flex;gap:var(--s3);align-items:baseline;justify-content:space-between;padding:var(--s2) var(--s3);border-bottom:1px solid var(--line);font-size:var(--t2);line-height:20px;min-width:0}
+.fm-list li:last-child{border-bottom:0}
+.fm-list li span:first-child{min-width:0;overflow-wrap:anywhere}
+.fm-list li .fm-sz{flex:none;color:var(--muted);font:600 12px var(--mono)}
+.fm-job{border:1px solid var(--line);padding:var(--s3);margin:0 0 var(--s3);font-size:var(--t2)}
+.fm-job b{display:block;margin-bottom:var(--s1)}
+.fm-job p{margin:var(--s1) 0 0;color:var(--muted);line-height:20px}
+.fm-job .fm-cp{color:var(--ink)}
+.fm-job .btn{margin-top:var(--s2)}
+.fm-more-btn{margin:0 0 var(--s3)}
+.fm-ref{border:1px solid var(--bad);background:var(--surface2);padding:var(--s3) var(--s4);margin:0 0 var(--s3);color:var(--ink);line-height:20px}
+.fm-ref b{color:var(--bad-text)}
+.fm-ref ul{margin:var(--s2) 0 0;padding-left:var(--s4)}
+.fm-ref .btn{margin-top:var(--s2)}
+
+/* choose */
+.fm-fs{border:0;margin:var(--s4) 0 0;padding:0;min-width:0}
+.fm-fs legend{padding:0;margin:0 0 var(--s2);font-size:var(--t1);color:var(--muted);line-height:16px}
+.fm-opt{display:grid;grid-template-columns:20px minmax(0,1fr);column-gap:var(--s3);align-items:start;border:1px solid var(--line2);background:var(--surface);padding:var(--s3) var(--s4);margin:0 0 var(--s2);cursor:pointer}
+.fm-opt input{margin:2px 0 0;height:16px;width:16px}
+.fm-opt .fm-ot{font-weight:800;line-height:20px}
+.fm-opt .fm-on{grid-column:2;font-size:var(--t1);line-height:16px;color:var(--muted)}
+.fm-opt:has(input:checked){background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.fm-opt:has(input:checked) .fm-on{color:var(--accent-ink)}
+.fm-opt:has(input:checked) input{accent-color:var(--accent-ink)}
+.fm-opt:has(input:disabled){cursor:not-allowed;border-style:dashed}
+.fm-opt:has(input:disabled) .fm-ot{color:var(--faint)}
+.fm-opt:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
+.fm-body .fr{margin:var(--s3) 0 0}
+
+/* confirm */
+.fm-sum{border:1px solid var(--fm-red);background:var(--surface2);padding:var(--s4);margin:0 0 var(--s4)}
+.fm-sum b{display:block;font:800 18px/24px var(--sans);overflow-wrap:anywhere}
+.fm-sum small{display:block;margin-top:var(--s2);font-size:var(--t1);line-height:16px;color:var(--muted);overflow-wrap:anywhere}
+.fm-typed{display:block;margin:0 0 var(--s1);line-height:20px}
+.fm-typed b{overflow-wrap:anywhere}
+.fm-tick{display:flex;gap:var(--s3);align-items:flex-start;border:1px solid var(--line2);background:var(--surface);padding:var(--s3) var(--s4);margin:var(--s3) 0 0;line-height:20px;cursor:pointer}
+.fm-tick input{margin:3px 0 0}
+.fm-cd{height:152px;margin:var(--s4) 0 0;border:1px solid var(--line);background:var(--surface2);padding:var(--s4);display:flex;flex-direction:column;gap:var(--s3);overflow:hidden}
+.fm-cd .fm-cl{display:flex;gap:var(--s3);align-items:center;min-height:48px;line-height:24px;font-weight:700}
+.fm-cbox{flex:none;width:64px;height:64px;display:inline-flex;align-items:center;justify-content:center;border:2px solid var(--fm-red);background:var(--surface);font:800 36px var(--mono);font-variant-numeric:tabular-nums}
+.fm-cd .fm-cw{min-width:0;overflow-wrap:anywhere}
+.fm-cd .fm-cs{color:var(--muted);font-size:var(--t2);line-height:20px;min-height:20px}
+.fm-cd[hidden]{display:flex;visibility:hidden}
+.fm-cd.idle{background:transparent;border-color:transparent}
+.fm-lock input{pointer-events:none}
+.fm-state{min-height:200px;display:flex;flex-direction:column;gap:var(--s3)}
+.fm-state p{margin:0}
+
+/* the message slot: hint and error share ONE reserved place */
+.fm-msgs{flex:none;display:grid;height:40px;padding:var(--s2) var(--s5);border-top:1px solid var(--line);background:var(--surface)}
+.fm-msgs>p{grid-area:1/1;margin:0;font-size:var(--t1);line-height:16px;overflow:hidden;align-self:center}
+.fm-hint{color:var(--muted)}
+.fm-err{color:var(--bad-text);font-weight:700}
+.fm-err:empty{visibility:hidden}
+.fm-msgs.err .fm-hint{visibility:hidden}
+
+/* footer: Back + Cancel left, the primary right; the primary is the same size in every step */
+.fm-foot{justify-content:space-between;gap:var(--s3);min-height:60px}
+.fm-foot .fm-l{display:flex;gap:var(--s2);flex:none}
+.fm-foot .fm-l .btn{flex:none;width:78px;min-width:0;padding:0}      /* Back / Cancel / Close / Not now: one width, so the left group never changes */
+.fm-foot .fm-l[data-off]{visibility:hidden}
+.fm-foot .btn{height:var(--tap);min-width:0}
+.fm-foot .fm-main{flex:1 1 0;max-width:260px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block;text-align:center;line-height:34px;padding:0 var(--s3)}
+.fm-foot .fm-main.pri{min-width:0}
+.fm-foot .fm-main.red{background:var(--fm-red);border-color:var(--fm-red);color:#fff}
+.fm-foot .fm-main.red:hover{background:var(--fm-red-h);border-color:var(--fm-red-h)}
+.fm-foot .fm-main.red:disabled{opacity:1;background:transparent;border:1px dashed var(--line2);color:var(--faint);cursor:not-allowed}
+.fm-foot .fm-main:disabled{cursor:not-allowed}
+.fm-foot .btn[hidden]{display:none}
+.fm-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap}
+
+/* delivery form */
+.fm-radios{display:grid;grid-template-columns:1fr 1fr;gap:var(--s2);border:0;margin:var(--s3) 0 0;padding:0;min-width:0}
+.fm-radios legend{grid-column:1/-1;padding:0;margin:0 0 var(--s2);font-size:var(--t1);color:var(--muted)}
+.fm-radios .fm-opt{margin:0;padding:var(--s2) var(--s3);display:flex;gap:var(--s2);align-items:center}
+@media (max-width:480px){.fm-radios{grid-template-columns:1fr}}
+
+/* the Disk Utility row (facts only, no button) */
+.fm-du{border:1px solid var(--line2);background:var(--surface2);padding:var(--s3) var(--s4);margin:var(--s3) 0 0;line-height:20px}
