@@ -204,7 +204,7 @@ try:
     ids = {p["name"]: p["id"] for p in rig.call("GET", "/projects")["projects"]}
     lp = ids.get("2026-11-LEGACY", lp)
     mock = FM.Mock(pid, legacy_pid=lp)
-    CARDS = [FM.mk_card(7, fail={"role": "B", "reason": "that drive is read-only", "working": "A", "ask": True, "choice": None}), FM.mk_card(8, name="NO_NAME", state="done", serial="", kind="none")]
+    CARDS = [FM.mk_card(7, choice=FM.role_choice()), FM.mk_card(8, name="NO_NAME", state="done", serial="", kind="none")]
 
     def mocks(p):
         FM.install(p, mock); FM.card_overlay(p, lambda: CARDS)
@@ -232,7 +232,7 @@ try:
     ok("editor: the standing note is visible", "Saving changes nothing on your drives. The next offload creates any new folders. Files already offloaded stay where they are." in pg.inner_text("#fo-note") and pg.is_visible("#fo-note"))
     ok("editor: the tree is role=tree with 17 fixed folders in the preview", pg.get_attribute("#fo-tree", "role") == "tree" and "Created with the first offload (17 folders)" in pg.inner_text("#fo-pvb"), pg.inner_text("#fo-pvb")[:200])
     ok("editor: preview shows D01-10-15OCT/D01-RV-BMD6K-R01", "D01-10-15OCT/D01-RV-BMD6K-R01" in pg.inner_text("#fo-pvb"))
-    ok("editor: preview shows the next day, other camera", "Next day, other camera" in pg.inner_text("#fo-pvb") and "D02-10-16OCT/D02-RV-FX3-R01" in pg.inner_text("#fo-pvb"))
+    ok("editor: preview shows the next day, other camera", "Next day, other camera" in pg.inner_text("#fo-pvb") and "D02-10-16OCT/D02-RV-CAMB-R01" in pg.inner_text("#fo-pvb"))
     ok("editor: live summary says 'Preview updated. 17 folders. 0 problems.'", pg.inner_text("#fo-live") == "Preview updated. 17 folders. 0 problems.", pg.inner_text("#fo-live"))
     ok("editor: Save is aria-disabled with the reason printed beside it", pg.get_attribute("#fo-save", "aria-disabled") == "true" and pg.inner_text("#fo-st").strip() == "No changes to save." and pg.get_attribute("#fo-save", "aria-describedby") == "fo-st", pg.inner_text("#fo-st"))
     ok("editor: Save reads 'Save...'", pg.inner_text("#fo-save") == "Save...")
@@ -314,7 +314,7 @@ try:
     ok("problems: the count chip says 1", pg.inner_text("#fo-pc") == "1")
     ok("problems: the row is aria-invalid with a Problem badge (text, not color alone)", pg.evaluate("(() => { const r = [...document.querySelectorAll('#fo-tree .fo-row')].find(x => x.getAttribute('aria-invalid') === 'true'); return !!r && r.querySelector('[data-pb]').textContent.trim() === 'Problem'; })()"))
     ok("problems: nothing is printed under the rows (no inline error text in the tree)", pg.evaluate("[...document.querySelectorAll('#fo-tree .note, #fo-tree [role=alert], #fo-tree .fo-err')].length") == 0)
-    ok("problems: Save stays aria-disabled and the reason is beside it", pg.get_attribute("#fo-save", "aria-disabled") == "true" and pg.inner_text("#fo-st").strip() == "Fix 1 problem first.", pg.inner_text("#fo-st"))
+    ok("problems: Save stays aria-disabled and the reason is beside it", pg.get_attribute("#fo-save", "aria-disabled") == "true" and pg.inner_text("#fo-st").strip() == 'A folder name cannot contain / \\ : * ? " < > |.', pg.inner_text("#fo-st"))
     ok("problems: no layout shift of header, note, tree, panel, preview, footer", not same(pb0, boxes(pg)), same(pb0, boxes(pg)))
     pg.click("#fo-save", force=True)
     ok("problems: pressing the disabled Save moves focus to the first problem", active_in(pg, "#fo-pl .fo-pr"))
@@ -355,12 +355,18 @@ try:
     pick(pg, "02-IMPORTs"); pg.click("[data-fo=sub]"); pg.keyboard.type("04-NEW"); pg.keyboard.press("Enter"); settle(pg); pg.wait_for_timeout(1100)
     ok("preview: a new folder changes the count and the message follows (~800 ms)", pg.inner_text("#fo-live") == "Preview updated. 18 folders. 0 problems.", pg.inner_text("#fo-live"))
 
+    # ---------------------------------------------------------------- example card (the job param of the preview)
+    ok("preview: an 'Example card' select starts on the sample card", pg.input_value("#fo-job") == "" and "Sample card" in pg.inner_text("#fo-job") and "(job 7)" in pg.inner_text("#fo-job"))
+    pg.select_option("#fo-job", "7"); settle(pg)
+    ok("preview: choosing a real card sends its job id with the preview", any(c[1] == "/preview" and c[2].get("job") == 7 for c in mock.calls))
+    pg.select_option("#fo-job", ""); settle(pg)
+
     # ---------------------------------------------------------------- details drawer and tokens
     pb1 = boxes(pg)
     pick(pg, "04-NEW"); pg.click("[data-fo=details]"); pg.wait_for_selector("#fo-dtl.on"); pg.wait_for_timeout(150)
     ok("details: a nested drawer named Folder details opens over the editor", pg.evaluate("document.getElementById('fo-dtl-h').textContent") == "Folder details" and active_in(pg, "#fo-dtl"))
     ok("details: opening it moves nothing in the editor", not same(pb1, boxes(pg)), same(pb1, boxes(pg)))
-    ok("details: the pieces are grouped, More pieces collapsed", pg.locator("#fo-dtl .fo-more[open]").count() == 0 and pg.locator("#fo-dtl .tokb", has_text="Day folder").count() == 1 and pg.locator("#fo-dtl .tokb", has_text="Roll folder").count() == 1 and pg.locator("#fo-dtl .fo-tg2").count() == 2)
+    ok("details: the pieces are grouped, More pieces collapsed", pg.locator("#fo-dtl .fo-more[open]").count() == 0 and pg.locator("#fo-dtl .tokb", has_text="Day folder").count() == 1 and pg.locator("#fo-dtl .tokb", has_text="Roll folder").count() == 1 and pg.locator("#fo-dtl .fo-tg2").count() == 1 and pg.locator("#fo-dtl .fo-more .tokb", has_text="Scene").count() == 1)
     pg.fill("#fo-dn", "ab")
     pg.evaluate("(() => { const i = document.getElementById('fo-dn'); i.focus(); i.setSelectionRange(1, 1); })()")
     pg.click('#fo-dtl [data-ins="{roll_dir}"]')
@@ -413,13 +419,13 @@ try:
     pg.click("[data-fo=full]"); pg.wait_for_selector(".dlg")
     ok("full tree: the dialog says how many folders it adds (51)", "This adds 51 folders to this project." in dlg_text(pg) and "created on the drives with the next offload" in dlg_text(pg), dlg_text(pg))
     ask_click(pg, "no")
-    ok("full tree: Cancel changes nothing", pg.locator(".dlg").count() == 0 and not any(c[1].endswith("/full") for c in mock.calls))
+    ok("full tree: Cancel changes nothing", pg.locator(".dlg").count() == 0 and not any(c[1].endswith("/full") and not (c[2] or {}).get("preview") for c in mock.calls))
     pg.click("[data-fo=full]"); pg.wait_for_selector(".dlg"); ask_click(pg, "go"); pg.wait_for_timeout(400); settle(pg)
     ok("full tree: one click adds the AI and export folders (68 folders)", "(68 folders)" in pg.inner_text("#fo-pvb"), pg.inner_text("#fo-pvb")[:120])
     ok("full tree: 04-AI is collapsed by default and the new revision is the saved one", pg.get_attribute("#fo-tree .fo-row:has(.fo-nm:text-is('04-AI'))", "aria-expanded") == "false" and pg.get_attribute("#fo-save", "aria-disabled") == "true")
     pg.click("[data-fo=full]"); pg.wait_for_timeout(500)
     ok("full tree: idempotent, a second click says nothing is left to add and asks nothing", pg.locator(".dlg").count() == 0 and "already has every folder of the full 2T5 structure" in pg.inner_text("#fo-st"), pg.inner_text("#fo-st"))
-    mock.p[str(pid)]["tree"] = FM.copy.deepcopy(FM.T2T5); mock.p[str(pid)]["rev"] = 3
+    mock.p[str(pid)]["tree"] = FM.t2t5(); mock.p[str(pid)]["rev"] = 3
 
     # ---------------------------------------------------------------- draft guard, save dialog, 409
     pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
@@ -453,15 +459,23 @@ try:
     ok("save dialog: role moves are listed (Footage and Photos)", "Role moves" in sd and "Footage:" in sd and "Photos:" in sd and "to none" in sd and "01-PHOTOs" in sd, sd)
     ask_click(pg, "no"); discard(pg)
     pg.check("#fo-reset"); settle(pg)
-    ok("options: 'Reset roll count each day' makes the draft changeable and goes out with the preview", pg.get_attribute("#fo-save", "aria-disabled") == "false" and any(c[1] == "/preview" and (c[2].get("options") or {}).get("roll_reset_daily") for c in mock.calls))
+    ok("options: 'Reset roll count each day' makes the draft changeable", pg.get_attribute("#fo-save", "aria-disabled") == "false")
     pg.uncheck("#fo-reset"); settle(pg)
     ok("options: unchecking it makes the draft clean again", pg.get_attribute("#fo-save", "aria-disabled") == "true")
+    pg.check("#fo-reset"); settle(pg); pg.click("#fo-save", force=True); pg.wait_for_selector(".dlg"); ask_click(pg, "go"); pg.wait_for_timeout(400)
+    ok("options: the setting goes out with the save (roll_reset_daily)", any(c[0] == "POST" and c[1] == "/project/%s" % pid and c[2].get("roll_reset_daily") is True for c in mock.calls))
+    mock.p[str(pid)]["tree"] = FM.t2t5(); mock.p[str(pid)]["rev"] = 3; mock.p[str(pid)]["roll"] = False
+    close_editor_clean(pg); open_editor(pg)
     # populated + merge in the dialog
     discard(pg)
     rename(pg, "00-VIDEOs", "00-VIDEO-NEW")           # the first one is under 00-ASSETs and populated (4 offloads)
     pg.click("#fo-save", force=True); pg.wait_for_selector(".dlg"); sd = dlg_text(pg)
-    ok("save dialog: a rename of a populated folder says how many offloads are in it", "4 offloads are in this folder. Its files stay there." in sd and "Renamed: 1" in sd, sd)
-    ask_click(pg, "no"); discard(pg)
+    ok("save dialog: a rename shows in the counts", "Renamed: 1" in sd and "00-VIDEOs to 00-VIDEO-NEW" in sd, sd)
+    ask_click(pg, "go"); pg.wait_for_selector(".dlg"); sd = dlg_text(pg)
+    ok("after saving: a rename of a populated folder says how many offloads are in it (the service answers it with the save)", "4 offloads are in this folder. Its files stay there." in sd and "00-ASSETs/00-VIDEOs" in sd, sd)
+    ask_click(pg, "ok"); pg.wait_for_timeout(200)
+    mock.p[str(pid)]["tree"] = FM.t2t5(); mock.p[str(pid)]["rev"] = 3; mock.p[str(pid)]["populated"] = {"00-ASSETs/00-VIDEOs": 4}
+    close_editor_clean(pg); open_editor(pg)
     pick(pg, "01-DOCs"); pg.keyboard.press("Delete"); settle(pg)           # a name that is free again: the renamed folder takes the old folder's name
     rename(pg, "03-EXPORTs", "01-docs")
     pg.click("#fo-save", force=True); pg.wait_for_selector(".dlg")
@@ -471,28 +485,42 @@ try:
     # 409 flow
     rename(pg, "03-EXPORTs", "03-DELIVER")
     pg.click("#fo-save", force=True); pg.wait_for_selector(".dlg")
-    theirs = FM.copy.deepcopy(FM.T2T5); theirs["children"].append(FM.N("04-THEIRS"))
-    mock.conflict_next = {"tree": theirs}
+    theirs = FM.copy.deepcopy(mock.p[str(pid)]["tree"]["nodes"]); theirs.append(FM.N("04-THEIRS"))          # somebody else added one folder (same ids as ours)
+    mock.conflict_next = theirs
     ask_click(pg, "go"); pg.wait_for_selector(".dlg")
     ok("409: 'The structure was changed elsewhere.' with Show theirs / Keep mine, draft kept", dlg_title(pg) == "The structure was changed elsewhere." and pg.locator('.dlg [data-ask="theirs"]').inner_text() == "Show theirs" and pg.locator('.dlg [data-ask="mine"]').inner_text() == "Keep mine" and "03-DELIVER" in names(pg), dlg_title(pg))
     ask_click(pg, "theirs"); pg.wait_for_timeout(300); settle(pg)
     ok("409: Show theirs loads the other version with a way back", "04-THEIRS" in names(pg) and "03-DELIVER" not in names(pg) and pg.locator("[data-fo-undo]").count() == 1)
     pg.click("[data-fo-undo]"); settle(pg)
     ok("409: Undo brings my version back", "03-DELIVER" in names(pg) and "04-THEIRS" not in names(pg))
-    pg.click("#fo-save", force=True); pg.wait_for_selector(".dlg"); mock.conflict_next = {"tree": theirs}; ask_click(pg, "go"); pg.wait_for_selector(".dlg")
+    pg.click("#fo-save", force=True); pg.wait_for_selector(".dlg"); mock.conflict_next = FM.copy.deepcopy(theirs); ask_click(pg, "go"); pg.wait_for_selector(".dlg")
     ask_click(pg, "mine"); pg.wait_for_timeout(500)
     st = mock.p[str(pid)]
-    ok("409: Keep mine saves over it with the new revision", any(c[0] == "POST" and c[1] == "/project/%s" % pid and c[2].get("expect_rev") == st["rev"] - 1 for c in mock.calls) and "03-DELIVER" in [n["name"] for n in st["tree"]["children"]], (st["rev"], [n["name"] for n in st["tree"]["children"]]))
+    ok("409: Keep mine saves over it with the new revision", any(c[0] == "POST" and c[1] == "/project/%s" % pid and c[2].get("expect_rev") == st["rev"] - 1 for c in mock.calls) and "03-DELIVER" in [n["name"] for n in st["tree"]["nodes"]], (st["rev"], [n["name"] for n in st["tree"]["nodes"]]))
     ok("save: the footer says 'Saved. The next offload uses this structure.' with Undo", "Saved. The next offload uses this structure." in pg.inner_text("#fo-st") and pg.locator("[data-fo-undo]").count() == 1, pg.inner_text("#fo-st"))
     ok("save: Save goes back to disabled (clean)", (settle(pg), pg.get_attribute("#fo-save", "aria-disabled"))[1] == "true")
     pg.click("[data-fo-undo]"); pg.wait_for_timeout(500); settle(pg)
-    ok("save: Undo re-saves the previous structure ('Undone. The previous structure is back.')", "03-EXPORTs" in names(pg) and "Undone. The previous structure is back." in pg.inner_text("#fo-st") and "03-EXPORTs" in [n["name"] for n in mock.p[str(pid)]["tree"]["children"]], pg.inner_text("#fo-st"))
+    ok("save: Undo re-saves the previous structure ('Undone. The previous structure is back.')", "03-EXPORTs" in names(pg) and "Undone. The previous structure is back." in pg.inner_text("#fo-st") and "03-EXPORTs" in [n["name"] for n in mock.p[str(pid)]["tree"]["nodes"]], pg.inner_text("#fo-st"))
     # save a real change and see the summary behind
     pick(pg, "02-IMPORTs"); pg.click("[data-fo=sub]"); pg.keyboard.type("04-NEW"); pg.keyboard.press("Enter"); settle(pg)
     pg.click("#fo-save", force=True); pg.wait_for_selector(".dlg"); ask_click(pg, "go"); pg.wait_for_timeout(500)
-    want = FM.count_fixed(mock.p[str(pid)]["tree"]["children"]) + 1
+    want = FM.count_fixed(mock.p[str(pid)]["tree"]["nodes"]) + 1
     ok("save: the summary card behind the drawer shows the new folder count", ("%d folders, started from 2T5" % want) in pg.evaluate("document.getElementById('fo-sum').innerText"), (want, pg.evaluate("document.getElementById('fo-sum').innerText")))
     pg.click("[data-fo-undo]"); pg.wait_for_timeout(400)
+    # two Macs saved from the same revision: the service lists both versions
+    pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
+    oth = FM.copy.deepcopy(mock.p[str(pid)]["tree"]); oth["nodes"].append(FM.N("04-OTHER-MAC"))
+    mock.p[str(pid)]["conflict"] = [{"id": "c1", "rev": mock.p[str(pid)]["rev"], "who": "Mac mini", "created": "2026-11-09T11:00:00Z", "tree": oth}]
+    pg.evaluate("show('setup')"); pg.wait_for_selector("#fo-sum [data-fo=edit]", timeout=15000); pg.wait_for_timeout(500)
+    ok("two versions: the summary card says so", "Two versions" in pg.inner_text("#fo-sum"))
+    pg.click("#fo-sum [data-fo=edit]"); pg.wait_for_selector(".dlg", timeout=15000)
+    ok("two versions: opening the editor asks Show theirs / Keep mine", dlg_title(pg) == "The structure was changed elsewhere." and pg.locator('.dlg [data-ask="theirs"]').count() == 1 and pg.locator('.dlg [data-ask="mine"]').count() == 1, dlg_title(pg))
+    ask_click(pg, "theirs"); settle(pg)
+    ok("two versions: Show theirs shows the other Mac's folders, with a way back, and Save is on", "04-OTHER-MAC" in names(pg) and pg.locator("[data-fo-undo]").count() == 1 and pg.get_attribute("#fo-save", "aria-disabled") == "false", pg.inner_text("#fo-st"))
+    pg.click("[data-fo-undo]"); settle(pg)
+    ok("two versions: Undo brings this Mac's folders back and Save stays on (choosing settles it)", "04-OTHER-MAC" not in names(pg) and pg.get_attribute("#fo-save", "aria-disabled") == "false")
+    pg.click("#fo-save", force=True); pg.wait_for_selector(".dlg"); ask_click(pg, "go"); pg.wait_for_timeout(500)
+    ok("two versions: saving the chosen one settles it", mock.p[str(pid)]["conflict"] == [] and any(c[0] == "POST" and c[1] == "/project/%s" % pid and c[2].get("expect_rev") == mock.p[str(pid)]["rev"] - 1 for c in mock.calls))
     # a11y + look A inside the open editor
     a11y = pg.evaluate(A11Y)
     ok("a11y: every button has a name, every field a label, the dialog is named", not a11y, a11y)
@@ -534,9 +562,9 @@ try:
     tb = boxes(pg, ['article[data-key="card-J7"]'])
     fl = pg.inner_text(".fo-fail")
     ok("B fail: the notice names the drive, the reason and the two choices", "Backup B could not create its folders: that drive is read-only." in fl and "Choose what happens next." in fl and "not safe to format until both copies are verified" in fl, fl)
-    ok("B fail: buttons read 'Copy to A now' and 'Wait for B', none pressed", pg.locator("[data-fo-choice=copy]").inner_text() == "Copy to A now" and pg.locator("[data-fo-choice=wait]").inner_text() == "Wait for B" and pg.get_attribute("[data-fo-choice=copy]", "aria-pressed") == "false")
-    pg.click("[data-fo-choice=copy]"); pg.wait_for_timeout(400)
-    ok("B fail: Copy to A now is sent to the service and shown pressed (solid cyan)", mock.choices.get("7") == "copy" and pg.get_attribute("[data-fo-choice=copy]", "aria-pressed") == "true" and "Backup A is copying now." in pg.inner_text(".fo-fail"), (mock.choices, pg.inner_text(".fo-fail")))
+    ok("B fail: buttons read 'Copy to A now' and 'Wait for B', none pressed", pg.locator("[data-fo-choice=copy_now]").inner_text() == "Copy to A now" and pg.locator("[data-fo-choice=wait]").inner_text() == "Wait for B" and pg.get_attribute("[data-fo-choice=copy_now]", "aria-pressed") == "false")
+    pg.click("[data-fo-choice=copy_now]"); pg.wait_for_timeout(400)
+    ok("B fail: Copy to A now is sent to the service and shown pressed (solid cyan)", mock.choices.get("7") == "copy_now" and pg.get_attribute("[data-fo-choice=copy_now]", "aria-pressed") == "true" and "Backup A is copying now." in pg.inner_text(".fo-fail"), (mock.choices, pg.inner_text(".fo-fail")))
     ok("B fail: the choice does not move the tile", not same(tb, boxes(pg, ['article[data-key="card-J7"]'])), same(tb, boxes(pg, ['article[data-key="card-J7"]'])))
     pg.click("[data-fo-choice=wait]"); pg.wait_for_timeout(300)
     ok("B fail: Wait for B changes the sentence, not the box", mock.choices.get("7") == "wait" and "Waiting for Backup B." in pg.inner_text(".fo-fail") and not same(tb, boxes(pg, ['article[data-key="card-J7"]'])), pg.inner_text(".fo-fail"))
@@ -550,7 +578,7 @@ try:
     pg = newpage(rig, 1440, 900, "dark", mock=mocks)
     pg.evaluate("show('setup')"); pg.wait_for_selector("#fo-sum", timeout=15000); pg.wait_for_timeout(600)
     lt = pg.inner_text("#fo-sum")
-    ok("legacy: 'This project still uses its original folder layout.' with an example", "This project still uses its original folder layout." in lt and "Example: 2026-11-LEGACY/D03_2026-11-09/CamA_Ayse/A001" in lt and "Nothing changes until you save." in lt, lt)
+    ok("legacy: 'This project still uses its original folder layout.' with an example", "This project still uses its original folder layout." in lt and "Example: 2026-11-LEGACY/D01_2026-10-15/CamA_Ayse/A001" in lt and "{project}/{day}_{date}/{camera}_{operator}/{roll}" in lt and "Nothing changes until you save." in lt, lt)
     ok("legacy: the button is 'Switch to a folder structure...'", pg.locator("#fo-sum [data-fo=switch]").inner_text() == "Switch to a folder structure...")
     pg.click("#fo-sum [data-fo=switch]"); pg.wait_for_selector("#fo-tree .fo-row", timeout=15000); settle(pg, 300)
     ok("legacy: the editor opens pre-filled and asks which day to start with ('Start with day 3 (the next day).')", pg.is_visible("#fo-legacy") and pg.input_value("#fo-from") == "3" and "Start with day 3 (the next day)." in pg.inner_text("#fo-from-h"), pg.inner_text("#fo-from-h"))
@@ -614,7 +642,7 @@ try:
 
     # ---------------------------------------------------------------- screenshots
     if shots:
-        mock.p[str(pid)]["tree"] = FM.copy.deepcopy(FM.T2T5); mock.p[str(pid)]["rev"] = 3          # the shots show the plain 2T5 tree
+        mock.p[str(pid)]["tree"] = FM.t2t5(); mock.p[str(pid)]["rev"] = 3          # the shots show the plain 2T5 tree
         for theme in ("dark", "light"):
             for w, h in ((1440, 900), (390, 844)):
                 tag = "%s-%d" % (theme, w)
@@ -649,7 +677,7 @@ try:
                 pg.locator('article[data-key="card-J8"]').screenshot(path=os.path.join(shots, "06b-card-no-serial-%s.png" % tag))
                 pg.locator('article[data-key="card-J7"] .fo-fail').scroll_into_view_if_needed(); pg.wait_for_timeout(150)
                 pg.locator('article[data-key="card-J7"]').screenshot(path=os.path.join(shots, "07-copy-to-a-choice-%s.png" % tag))
-                pg.click("[data-fo-choice=copy]"); pg.wait_for_timeout(300)
+                pg.click("[data-fo-choice=copy_now]"); pg.wait_for_timeout(300)
                 pg.locator('article[data-key="card-J7"]').screenshot(path=os.path.join(shots, "08-copy-to-a-chosen-%s.png" % tag))
                 ok("shots %s: no console error" % tag, not real_errors(pg), real_errors(pg))
                 pg.context.close()

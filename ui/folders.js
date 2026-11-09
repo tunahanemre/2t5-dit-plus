@@ -1,23 +1,25 @@
 'use strict';
-/* PROJECT FOLDERS (feature/folders-ui, spec v2 section 13). Classic script, loaded after rules.js, folders-text.js, fieldrow.js. Uses $, $$, esc, S, api, toast, debounce (app.js), KIT, DITFieldRow.
+/* PROJECT FOLDERS (feature/folders-ui, spec v2 section 13, against docs/FOLDERS-API.md of feature/folders). Classic script, loaded after rules.js, folders-text.js, fieldrow.js.
+   Uses $, $$, esc, S, api, toast, fb (app.js), KIT, DITFieldRow.
    - Setup: a summary card ("17 folders, started from 2T5") with Edit folders; a legacy project gets "Switch to a folder structure...".
    - Edit folders: a wide right drawer (ui/drawer.css family). Tree left (roving tabindex, Tab always leaves it, Alt+arrows reorder), Problems panel under it,
      a non-live Preview on the right with a short live summary. A nested drawer holds one folder's details and the pieces; templates open in a second nested drawer.
    - Draft guard on project switch, on close and on a 409. Save is aria-disabled with the reason printed beside it; a save dialog lists counts and role moves.
-   - Offload rows and Roll details: the card identity (name, brand, model, serial with its kind). The Backup B failure choice (Copy to A now / Wait for B).
-   Server contract (spec section 14; docs/FOLDERS-API.md of feature/folders wins when it lands, see the CONTRACT block below). No native confirm / alert / prompt anywhere. */
+   - Offload rows and Roll details: the card identity (card_line / card_info). The Backup B question (job.role_choice): Copy to A now / Wait for B.
+   No native confirm / alert / prompt anywhere. */
 const DITFolders = (() => {
   const T = FO_T;
-  const lsGet = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
-  /* ---------------- CONTRACT (assumed from the spec until docs/FOLDERS-API.md lands) ----------------
-     GET    /api/foldertree/project/<id>  -> {tree:{v:1,children:[{name,lazy?,role?,note?,children?}]}, rev, started_from, legacy, legacy_example, options:{roll_reset_daily,next_day}, saved_at, populated:{"<fixed path>":n}}
-     POST   /api/foldertree/preview       {tree,project_id} -> {problems:[{path:[i,j],msg,level?}], warnings:[...], notes:[...], fixed:["{project}/00-ASSETs",...], where:[{label,path}], next:[{label,path}]}
-     POST   /api/foldertree/project/<id>  {tree,expect_rev,options,apply_from_day?,started_from?} -> {rev} | 409 {rev,tree} | 422 {problems}
-     POST   /api/foldertree/project/<id>/full -> {rev,tree}      POST /api/foldertree/project/<id>/legacy -> {legacy:true}
-     GET    /api/foldertree/templates -> {templates:[{id,name,builtin?,fragment?,tree}]}   POST {name,tree} -> {id}   DELETE /api/foldertree/templates/<id>
-     POST   /api/foldertree/job/<id>/choice {choice:'copy'|'wait'}      card: c.card_info {name,brand,model,serial,serial_kind,uuid,capacity,fs}, c.tree_fail {role,reason,working,ask,choice,none} */
-  async function fx(method, path, body) {
-    const r = await fetch('/api/foldertree' + path, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+  /* ---------------- the service (docs/FOLDERS-API.md) ----------------
+     tree = {v:1, nodes:[{id, name, role:null|'footage'|'sound'|'stills', lazy, children:[...]}]}; the project folder {project} is implicit. Node ids are kept when a node is renamed or moved.
+     GET  /api/foldertree/project/<id> -> {has_structure, legacy, legacy_tpl, rev, tree|null, started_from, apply_from_day, roll_reset_daily, conflict:[{id,rev,who,created,tree}], from_legacy:{tree,lossless,note}|null, pieces, cameras}
+     POST /api/foldertree/preview {tree, project_id, job?} -> {problems:[{node,msg}], warnings:[{node,msg}], notes:[str], count, fixed:[paths], examples:[{role,label,path,not_filled,error?}], next:[{label,path}], pieces}
+     POST /api/foldertree/project/<id> {tree, expect_rev, apply_from_day?, roll_reset_daily?, started_from?} -> {ok, rev, diff:{added,renamed,moved,removed,merges,populated}} | 409 {error, ...state} | 422 {error, problems}
+     POST .../full {preview:true} -> {count} ; {expect_rev} -> {ok, rev, added}     POST .../legacy -> {ok, rev}
+     GET /api/foldertree/templates -> {templates:[{id,name,builtin,tree}], default}   POST {name,tree,id?} -> {ok,id} (400 + message)   POST /templates/<id>/delete -> {ok}
+     POST /api/job/<id>/choose {action:'copy_now'|'wait'}      job card: card_info, card_line, layout, role_choice:{failed:{B:reason}, ok:['A'], waiting, question, actions:[{id,label}]} */
+  async function fx(method, path, body) { return raw(method, '/api/foldertree' + path, body); }
+  async function raw(method, url, body) {
+    const r = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
     let j = {}; try { j = await r.json(); } catch (e) {}
     if (r.status === 403 && typeof S !== 'undefined') { S.ro = true; const b = $('#rob'); if (b) b.hidden = false; }
     return { ok: r.ok, status: r.status, j };
@@ -25,23 +27,25 @@ const DITFolders = (() => {
   const errText = (r) => (r.j && (r.j.error || r.j.message)) || ('HTTP ' + r.status);
 
   /* ---------------- tree model ---------------- */
-  let nid = 0; const uid = () => 'n' + (++nid);
-  const fromServer = (nodes) => (nodes || []).map((n) => ({ id: uid(), name: n.name == null ? '' : String(n.name), lazy: !!n.lazy, role: n.role || '', note: n.note || '', children: fromServer(n.children) }));
-  const toServer = (nodes) => nodes.map((n) => { const o = { name: n.name }; if (n.lazy) o.lazy = true; if (n.role) o.role = n.role; if (n.note) o.note = n.note; if (n.children.length) o.children = toServer(n.children); return o; });
-  const wrap = (nodes) => ({ v: 1, children: toServer(nodes) });
+  let nid = 0; const uid = () => 'n' + Math.random().toString(36).slice(2, 9) + (++nid).toString(36);
+  const treeNodes = (t) => (t && (t.nodes || t.children)) || [];
+  const fromServer = (nodes, fresh) => (nodes || []).map((n) => ({ id: !fresh && typeof n.id === 'string' && n.id ? n.id : uid(), name: n.name == null ? '' : String(n.name), lazy: !!n.lazy, role: n.role || '', children: fromServer(n.children, fresh) }));
+  const toServer = (nodes) => nodes.map((n) => ({ id: n.id, name: n.name, role: n.role || null, lazy: !!n.lazy, children: toServer(n.children) }));
+  const wrap = (nodes) => ({ v: 1, nodes: toServer(nodes) });
   const cloneT = (nodes) => nodes.map((n) => ({ ...n, children: cloneT(n.children) }));
   const cardTok = (name) => /\{(?!project\})[a-z_]+\}/.test(name || '');
-  /* a folder is created at offload (fixed) unless it, or a folder above it, is flagged lazy or carries a per-card piece */
   const countAll = (nodes) => nodes.reduce((a, n) => a + 1 + countAll(n.children), 0);
-  const countServer = (nodes, inLazy) => { let n = 0; (nodes || []).forEach((x) => { const lazy = inLazy || x.lazy || cardTok(x.name); if (!lazy) n++; n += countServer(x.children, lazy); }); return n; };
-  const folderCount = (tree) => 1 + countServer(tree && tree.children);          /* + the project folder */
+  /* a folder is made at the first offload (fixed) unless it, or a folder above it, is lazy or carries a per-card piece */
+  const countFixed = (nodes, inLazy) => { let n = 0; (nodes || []).forEach((x) => { const lazy = inLazy || x.lazy || cardTok(x.name); if (!lazy) n++; n += countFixed(x.children, lazy); }); return n; };
+  const folderCount = (tree) => 1 + countFixed(treeNodes(tree));          /* + the project folder */
 
   /* ---------------- the editor state ---------------- */
   let D = null;
   const find = (id, nodes, parent) => { nodes = nodes || D.tree; for (let i = 0; i < nodes.length; i++) { if (nodes[i].id === id) return { n: nodes[i], list: nodes, i, parent: parent || null }; const r = find(id, nodes[i].children, nodes[i]); if (r) return r; } return null; };
   const levelOf = (id) => { let lv = 2; const rec = (nodes, l) => { for (const n of nodes) { if (n.id === id) { lv = l; return true; } if (rec(n.children, l + 1)) return true; } return false; }; rec(D.tree, 2); return lv; };
   const ROOT = () => ({ id: 'root', name: '{project}', root: true, children: D.tree });
-  const dirty = () => !!D && (JSON.stringify(wrap(D.tree)) + JSON.stringify(D.opts) !== D.baseJson);
+  const key = () => JSON.stringify(wrap(D.tree)) + JSON.stringify(D.opts);
+  const dirty = () => !!D && key() !== D.baseJson;
   const SVG = (p) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
   const IC = {
     folder: SVG('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'),
@@ -53,10 +57,9 @@ const DITFolders = (() => {
     warn: SVG('<path d="M12 3l10 18H2zM12 10v5M12 18h.01"/>'),
     chev: SVG('<path d="M9 6l6 6-6 6"/>')
   };
-  /* the one place where the editor's pieces land in the page */
   const ID = { drawer: 'fo-dwr', tree: 'fo-tree', pv: 'fo-pvb' };
 
-  /* ---------------- helpers: layers (Esc closes the top one, Tab stays inside), dialogs ---------------- */
+  /* ---------------- helpers: layers (Esc closes the top one, Tab stays inside), panels, dialogs ---------------- */
   const FOC = 'button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),a[href],summary,[tabindex]:not([tabindex="-1"])';
   function trap(el, e) {
     const f = $$(FOC, el).filter((x) => x.offsetParent !== null || x === document.activeElement); if (!f.length) { e.preventDefault(); return; }
@@ -66,17 +69,17 @@ const DITFolders = (() => {
   }
   function layer(el, onEsc) {
     const me = { el }; KIT.layers.push(me);
-    const key = (e) => {
+    const k = (e) => {
       if (KIT.layers[KIT.layers.length - 1] !== me) return;
       if (e.key === 'Escape') { if (e.target.closest && e.target.closest('[data-fo-esc]')) return; e.stopPropagation(); e.preventDefault(); onEsc(); }
       else if (e.key === 'Tab') trap(el, e);
     };
-    document.addEventListener('keydown', key, true);
-    return () => { const i = KIT.layers.indexOf(me); if (i >= 0) KIT.layers.splice(i, 1); document.removeEventListener('keydown', key, true); };
+    document.addEventListener('keydown', k, true);
+    return () => { const i = KIT.layers.indexOf(me); if (i >= 0) KIT.layers.splice(i, 1); document.removeEventListener('keydown', k, true); };
   }
   const reduced = () => matchMedia('(prefers-reduced-motion:reduce)').matches;
-  /* a right panel in the .dwr family; opts.cls adds a width class. close() animates out and removes it. */
-  function panel(id, cls, inner, onEsc, label) {
+  /* a right panel in the .dwr family; close() animates out and removes it */
+  function panel(id, cls, inner, onEsc) {
     const old = document.getElementById(id); if (old) old.remove();
     const back = document.activeElement;
     const root = document.createElement('div'); root.id = id; root.className = 'dwr fo-dwr ' + cls;
@@ -110,7 +113,12 @@ const DITFolders = (() => {
   async function load(pid) {
     const r = await fx('GET', '/project/' + encodeURIComponent(pid));
     if (!r.ok) { const e = new Error(errText(r)); e.status = r.status; throw e; }
-    CACHE.set(String(pid), r.j); return r.j;
+    const j = r.j;
+    if (j.legacy && !j.legacy_example && j.from_legacy && j.from_legacy.tree) {        /* "Example: <path>" for the legacy card: the original layout run through the preview with the sample card */
+      const p = await fx('POST', '/preview', { tree: j.from_legacy.tree, project_id: +pid });
+      const ex = p.ok && (p.j.examples || []).find((x) => x.path); if (ex) j.legacy_example = ex.path;
+    }
+    CACHE.set(String(pid), j); return j;
   }
   const savedAgo = (iso) => (iso ? KIT.ago(iso) : '');
 
@@ -119,12 +127,12 @@ const DITFolders = (() => {
     const ro = S.ro ? ' disabled' : '';
     if (j.legacy) {
       return `<p class="fo-sl"><b>${esc(T.legacyHead)}</b>${j.legacy_example ? ` <span class="muted">${esc(T.legacyEx)}</span><span class="mono">${esc(j.legacy_example)}</span>` : ''}</p>
-        <p class="muted small">${esc(T.legacyNothing)}</p>
+        ${j.legacy_tpl ? `<p class="muted small mono fo-tpl">${esc(j.legacy_tpl)}</p>` : ''}<p class="muted small">${esc(T.legacyNothing)}</p>
         <div class="row"><button type="button" class="btn pri" data-fo="switch" data-pid="${esc(pid)}"${ro}>Switch to a folder structure...</button></div>`;
     }
     const n = folderCount(j.tree), from = j.started_from || 'your own structure';
-    const meta = [j.rev != null ? 'revision ' + j.rev : '', j.saved_at ? 'saved ' + savedAgo(j.saved_at) : ''].filter(Boolean).join(' · ');
-    return `<p class="fo-sl"><b data-fo-count>${n} folders</b>, started from <b data-fo-from>${esc(from)}</b>${meta ? ` <span class="muted">· ${esc(meta)}</span>` : ''}</p>
+    const two = (j.conflict || []).length ? ' <span class="chip warn">Two versions</span>' : '';
+    return `<p class="fo-sl"><b data-fo-count>${n} folders</b>, started from <b data-fo-from>${esc(from)}</b>${j.rev != null ? ` <span class="muted">· revision ${esc(j.rev)}</span>` : ''}${two}</p>
       <p class="muted small">${esc(T.intro)}</p>
       <div class="row"><button type="button" class="btn pri" data-fo="edit" data-pid="${esc(pid)}">Edit folders</button><button type="button" class="btn" data-fo="orig" data-pid="${esc(pid)}"${ro}>Use original layout</button></div>`;
   }
@@ -144,13 +152,19 @@ const DITFolders = (() => {
   async function projectList() {
     try { const r = await api('/projects'); const l = Array.isArray(r) ? r : (r.projects || []); return l.filter((p) => !p.deleted_at && p.status !== 'deleted').map((p) => [String(p.id), p.name]); } catch (e) { return []; }
   }
+  /* "Example card": a real card's camera, day, operator and card label in the preview (job param of the preview); the sample card when none */
+  function exampleOptions() {
+    const seen = new Set(), out = [['', 'Sample card']];
+    [].concat((S.st && S.st.cards) || [], (S.st && S.st.recent_jobs) || []).forEach((c) => { const id = c.job_id || c.id; if (!id || seen.has(id) || c.type === 'drive') return; seen.add(id); out.push([String(id), (c.card_label || c.name || c.source_name || ('job ' + id)) + ' (job ' + id + ')']); });
+    return out;
+  }
   function shell(projects, pid) {
     const sel = DITFieldRow.html({ id: 'fo-proj', label: 'Project', options: projects.length ? projects : [[pid, (S.st.project && S.st.project.name) || 'Project']], value: String(pid), cls: 'fo-fr', buttons: [{ label: 'Start from template...', attrs: 'data-fo="tpl"' }] });
     return `<header class="dw-head"><h2 id="fo-dwr-h">${esc(T.title)}</h2><button type="button" class="dw-x" data-fo="close" aria-label="Close">&times;</button></header>
       <div class="fo-top">
         <div class="fo-bar">${sel}<div class="fo-acts"><button type="button" class="btn" data-fo="tsave">Save as template...</button><button type="button" class="btn" data-fo="full">Create full tree</button>
           <label class="chk fo-opt"><input type="checkbox" id="fo-reset"> Reset roll count each day</label></div></div>
-        <div class="fo-legacy" id="fo-legacy" hidden><label class="f" for="fo-from">Apply from day<input id="fo-from" type="number" min="1" inputmode="numeric" aria-describedby="fo-from-h"></label><span class="muted small" id="fo-from-h"></span></div>
+        <div class="fo-legacy" id="fo-legacy" hidden><label class="f" for="fo-from">Apply from day<input id="fo-from" type="number" min="1" inputmode="numeric" aria-describedby="fo-from-h"></label><span class="muted small" id="fo-from-h"></span><span class="small fo-lg-note" id="fo-lg-note" hidden></span></div>
         <div class="fo-note" id="fo-note" role="note"><span>${esc(T.note)}</span><span class="fo-ron" id="fo-ron" hidden>${esc(T.roMac)}</span></div>
       </div>
       <div class="dw-body fo-body" id="fo-body">
@@ -167,6 +181,7 @@ const DITFolders = (() => {
         </section>
         <section class="fo-right" id="fo-pv" role="region" aria-label="Preview" tabindex="0">
           <header class="fo-pvh"><h3>Preview</h3><span class="small muted fo-live" id="fo-live" role="status" aria-live="polite"></span></header>
+          <div class="fo-ex"><label class="f" for="fo-job">Example card<select id="fo-job">${exampleOptions().map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('')}</select></label></div>
           <div class="fo-pvb" id="fo-pvb"></div>
         </section>
       </div>
@@ -176,23 +191,28 @@ const DITFolders = (() => {
   async function openEditor(pid, opener) {
     if (D && D.open) return;
     const projects = await projectList();
-    D = { open: true, pid: String(pid), tree: [], exp: new Set(['root']), sel: 'root', edit: null, probs: [], pv: null, pseq: 0, pmap: new Map(), opts: { roll_reset_daily: false }, rev: null, legacy: false, started: '', populated: {}, msg: null, last: null, opener: opener || null, loadErr: null };
-    const P = panel(ID.drawer, 'fo-wide', shell(projects, pid), () => closeEditor(), T.title);
+    D = { open: true, pid: String(pid), tree: [], exp: new Set(['root']), sel: 'root', edit: null, probs: [], pv: null, pseq: 0, opts: { roll_reset_daily: false }, rev: null, legacy: false, started: '', last: null, opener: opener || null, loadErr: null, pieces: null, job: '', force: false };
+    const P = panel(ID.drawer, 'fo-wide', shell(projects, pid), () => closeEditor());
     D.P = P; D.root = P.el;
     wire(P.el); P.root.addEventListener('click', (e) => { if (e.target.closest('.dw-scrim')) closeEditor(); });
     await loadInto(pid);
     const t = $('#' + ID.tree); const r = t && $(`[data-id="${D.sel}"]`, t); if (r) r.focus({ preventScroll: true });
+    if (D.conflict) resolveConflict();
   }
   async function loadInto(pid) {
     D.pid = String(pid);
     let j;
     try { j = await load(pid); D.loadErr = null; }
     catch (e) { D.loadErr = e; paintAll(); return; }
-    D.tree = fromServer(j.tree && j.tree.children); D.rev = j.rev; D.legacy = !!j.legacy; D.started = j.started_from || ''; D.populated = j.populated || {};
-    D.opts = { roll_reset_daily: !!(j.options && j.options.roll_reset_daily) }; D.nextDay = (j.options && j.options.next_day) || 1; D.fromDay = D.nextDay;
-    D.base = cloneT(D.tree); D.baseOpts = { ...D.opts }; D.baseJson = JSON.stringify(wrap(D.tree)) + JSON.stringify(D.opts);
+    D.legacy = !!j.legacy || !j.tree;
+    const src = D.legacy ? (j.from_legacy && j.from_legacy.tree) : j.tree;
+    D.tree = fromServer(treeNodes(src)); D.rev = j.rev; D.started = D.legacy ? '' : (j.started_from || ''); D.pieces = j.pieces || null;
+    D.opts = { roll_reset_daily: !!j.roll_reset_daily }; D.nextDay = j.apply_from_day || 1; D.fromDay = D.nextDay;
+    D.lossless = !(D.legacy && j.from_legacy) || j.from_legacy.lossless !== false; D.lnote = (D.legacy && j.from_legacy && j.from_legacy.note) || '';
+    D.conflict = !D.legacy && (j.conflict || []).length ? j.conflict[0] : null; D.force = false;
+    D.base = cloneT(D.tree); D.baseOpts = { ...D.opts }; D.baseJson = key();
     D.exp = new Set(['root']); const open = (nodes) => nodes.forEach((n) => { if (n.children.length && !/^(04-AI|03-EXPORTs)$/.test(n.name)) D.exp.add(n.id); open(n.children); }); open(D.tree);
-    D.sel = D.tree.length ? D.tree[0].id : 'root'; D.edit = null; D.probs = []; D.pv = null; D.undo = null; D.msg = null;
+    D.sel = D.tree.length ? D.tree[0].id : 'root'; D.edit = null; D.probs = []; D.pv = null; D.last = null; D.annKey = null;
     D.pending = true; paintAll(); schedulePreview(true);
   }
   function paintAll() {
@@ -200,7 +220,7 @@ const DITFolders = (() => {
     const sel = $('#fo-proj', el); if (sel && sel.value !== D.pid) sel.value = D.pid;
     $('#fo-reset', el).checked = !!D.opts.roll_reset_daily;
     $('#fo-legacy', el).hidden = !D.legacy;
-    if (D.legacy) { $('#fo-from', el).value = D.fromDay; $('#fo-from-h', el).textContent = T.legacyFrom(D.nextDay); }
+    if (D.legacy) { $('#fo-from', el).value = D.fromDay; $('#fo-from-h', el).textContent = T.legacyFrom(D.nextDay); const ln = $('#fo-lg-note', el); ln.hidden = !(D.lnote || !D.lossless); ln.textContent = (D.lossless ? '' : 'This layout could not be copied exactly. Check the folders before you save. ') + (D.lnote || ''); }
     $('#fo-ron', el).hidden = !S.ro;
     const ro = !!S.ro;
     $$('[data-fo]', el).forEach((b) => { if (['add', 'sub', 'up', 'down', 'in', 'out', 'del', 'full', 'tsave', 'tpl'].includes(b.dataset.fo)) b.disabled = ro; });
@@ -249,7 +269,7 @@ const DITFolders = (() => {
   }
   function markRows() {
     const t = $('#' + ID.tree, D.root); if (!t) return;
-    const bad = new Map(); D.probs.forEach((p) => { if (p.id && p.level === 'error') bad.set(p.id, p); });
+    const bad = new Map(); D.probs.forEach((p) => { if (p.id && p.level === 'error' && !bad.has(p.id)) bad.set(p.id, p); });
     $$('.fo-row', t).forEach((r) => { const p = bad.get(r.dataset.id); r.classList.toggle('bad', !!p); if (p) r.setAttribute('aria-invalid', 'true'); else r.removeAttribute('aria-invalid'); const b = $('[data-pb]', r); b.innerHTML = p ? IC.warn + 'Problem' : ''; b.classList.toggle('on', !!p); });
   }
   function toolbar() {
@@ -265,7 +285,7 @@ const DITFolders = (() => {
   /* ---- tree actions ---- */
   function addNode(asChild) {
     if (S.ro) return;
-    const cur = D.sel === 'root' ? null : find(D.sel), node = { id: uid(), name: '', lazy: false, role: '', note: '', children: [], fresh: true };
+    const cur = D.sel === 'root' ? null : find(D.sel), node = { id: uid(), name: '', lazy: false, role: '', children: [], fresh: true };
     if (asChild || !cur) { const host = cur ? cur.n : null; (host ? host.children : D.tree).push(node); if (host) D.exp.add(host.id); }
     else cur.list.splice(cur.i + 1, 0, node);
     D.sel = node.id; D.edit = node.id; D.last = null; paintTree(); toolbar(); foot();
@@ -350,9 +370,10 @@ const DITFolders = (() => {
     tree.addEventListener('focusout', (e) => { if (e.target.matches && e.target.matches('[data-fo-edit]') && D.edit && !(e.relatedTarget && e.relatedTarget.matches && e.relatedTarget.matches('[data-fo-edit]'))) commitEdit(false); });
     el.addEventListener('click', onClick);
     $('#fo-pl', el).addEventListener('click', (e) => { const b = e.target.closest('[data-pid2]'); if (!b) return; const id = b.dataset.pid2; if (id) { revealRow(id); } else { const r = $(`[data-id="${D.sel}"]`, tree) || $('.fo-row', tree); if (r) r.focus({ preventScroll: true }); } });
-    $('#fo-proj', el).addEventListener('change', async (e) => { const to = e.target.value; if (!(await guard())) { e.target.value = D.pid; return; } await loadInto(to); const r = $(`[data-id="${D.sel}"]`, tree); if (r) r.focus({ preventScroll: true }); });
+    $('#fo-proj', el).addEventListener('change', async (e) => { const to = e.target.value; if (!(await guard())) { e.target.value = D.pid; return; } await loadInto(to); const r = $(`[data-id="${D.sel}"]`, tree); if (r) r.focus({ preventScroll: true }); if (D.conflict) resolveConflict(); });
     $('#fo-reset', el).addEventListener('change', (e) => { D.opts.roll_reset_daily = e.target.checked; D.last = null; foot(); schedulePreview(); });
     $('#fo-from', el).addEventListener('input', (e) => { D.fromDay = Math.max(1, parseInt(e.target.value, 10) || D.nextDay); });
+    $('#fo-job', el).addEventListener('change', (e) => { D.job = e.target.value; schedulePreview(true); });
   }
   function revealRow(id) {
     const r = find(id); if (!r) return; let p = r.parent; while (p) { D.exp.add(p.id); const g = find(p.id); p = g ? g.parent : null; }
@@ -391,20 +412,32 @@ const DITFolders = (() => {
     else { const b = $('#fo-sum [data-fo=edit],#fo-sum [data-fo=switch]'); if (b) b.focus({ preventScroll: true }); }
     refreshSummary(pid);
   }
+  /* two Macs saved from the same revision: both versions are on the table; whichever is chosen is saved over this revision */
+  async function resolveConflict() {
+    const c = D.conflict; if (!c) return;
+    const r = await ask({ title: T.conflict, html: '<p>Two versions of this structure exist. See the other one, or keep this one. Saving makes your choice the structure.</p>', buttons: [{ id: 'theirs', label: 'Show theirs' }, { id: 'mine', label: 'Keep mine', cls: 'pri' }], focus: '[data-ask="mine"]' });
+    if (!D || !D.root) return;
+    D.conflict = null; D.force = true;
+    if (r === 'theirs') {
+      const mine = cloneT(D.tree); D.tree = fromServer(treeNodes(c.tree)); D.sel = D.tree[0] ? D.tree[0].id : 'root'; paintTree(); schedulePreview(true);
+      note('Showing the other version.', () => { D.tree = mine; paintTree(); schedulePreview(true); note('Your version is back.'); foot(); });
+    }
+    foot();
+  }
 
   /* ---- problems + preview ---- */
-  const norm = (list, level) => (list || []).map((p) => (typeof p === 'string' ? { msg: p } : p)).map((p) => ({ path: p.path, msg: p.msg || p.message || '', level: p.level || level }));
-  function schedulePreview(now) { D.pending = true; foot(); clearTimeout(D.pt); D.pt = setTimeout(runPreview, now ? 0 : 320); }
+  const norm = (list, level) => (list || []).map((p) => (typeof p === 'string' ? { msg: p } : p)).map((p) => ({ id: p.node || null, msg: p.msg || p.message || '', level: p.level || level }));
+  function schedulePreview(now) { if (!D) return; D.pending = true; foot(); clearTimeout(D.pt); D.pt = setTimeout(runPreview, now ? 0 : 320); }
   async function runPreview() {
     if (!D) return; const my = ++D.pseq;
-    const ids = new Map(); const rec = (nodes, path) => nodes.forEach((n, i) => { ids.set(path.concat(i).join('.'), n.id); rec(n.children, path.concat(i)); }); rec(D.tree, []);
-    const r = await fx('POST', '/preview', { tree: wrap(D.tree), project_id: D.pid, options: D.opts });
+    const body = { tree: wrap(D.tree), project_id: +D.pid }; if (D.job) body.job = +D.job;
+    const r = await fx('POST', '/preview', body);
     if (!D || my !== D.pseq) return;
     D.pending = false;
     if (!r.ok) { D.pv = null; D.probs = [{ id: null, level: 'error', msg: 'The preview could not run: ' + errText(r) }]; D.pvErr = true; }
     else {
-      D.pvErr = false; D.pv = r.j;
-      D.probs = [].concat(norm(r.j.problems, 'error'), norm(r.j.warnings, 'warning'), norm(r.j.notes, 'note')).map((p) => ({ id: p.path && p.path.length ? ids.get(p.path.join('.')) || null : null, level: p.level, msg: p.msg }));
+      D.pvErr = false; D.pv = r.j; if (r.j.pieces) D.pieces = r.j.pieces;
+      D.probs = [].concat(norm(r.j.problems, 'error'), norm(r.j.warnings, 'warning'), norm((r.j.notes || []).map((m) => ({ msg: m })), 'note')).map((p) => ({ id: p.id && find(p.id) ? p.id : null, level: p.level, msg: p.msg }));
     }
     paintProblems(); paintPreview(); markRows(); foot(); announce();
   }
@@ -419,26 +452,28 @@ const DITFolders = (() => {
     const host = $('#' + ID.pv, D.root); if (!host) return;
     const v = D.pv; if (!v) { host.innerHTML = `<p class="muted">${D.pvErr ? 'No preview yet.' : 'Checking the folders...'}</p>`; return; }
     const fixed = v.fixed || [];
-    const seg = (p) => p.split('/');
-    const f = fixed.map((p) => { const s = seg(p); return `<li style="--d:${s.length - 1}"><span class="mono">${esc(s[s.length - 1])}</span></li>`; }).join('');
-    const line = (x) => `<div class="fo-wh"><span class="chip">${esc(x.label)}</span><span class="mono fo-wp">${esc(x.path)}</span></div>`;
+    const f = fixed.map((p) => { const s = p.split('/'); return `<li style="--d:${s.length - 1}"><span class="mono">${esc(s[s.length - 1])}</span></li>`; }).join('');
+    const line = (lab, path) => `<div class="fo-wh"><span class="chip">${esc(lab)}</span><span class="mono fo-wp">${esc(path)}</span></div>`;
+    const miss = (x) => (x.not_filled || []).map((t) => `<p class="small muted fo-nf">${esc('The folder piece {' + String(t).replace(/^\{|\}$/g, '') + '} had no value for this card and became no-' + String(t).replace(/^\{|\}$/g, '') + '.')}</p>`).join('');
+    const ex = (v.examples || []).map((x) => (x.path ? line(x.label || x.role, x.path) + miss(x) : `<div class="fo-wh"><span class="chip">${esc(x.label || x.role)}</span><span class="small fo-bad">${esc(x.error || '')}</span></div>`)).join('');
     host.innerHTML = `<section><h4><span class="fo-n">1</span>${esc(T.pvFixed(fixed.length))}</h4><ul class="fo-fx">${f}</ul></section>
-      <section><h4><span class="fo-n">2</span>${esc(T.pvWhere)}</h4>${(v.where || []).map(line).join('')}<p class="muted small">${esc(T.pvBelow)}</p></section>
-      <section><h4><span class="fo-n">3</span>${esc(T.pvNext)}</h4>${(v.next || []).map(line).join('')}</section>`;
+      <section><h4><span class="fo-n">2</span>${esc(T.pvWhere)}</h4>${ex || '<p class="muted small">Fix the problems to see where a card goes.</p>'}<p class="muted small">${esc(T.pvBelow)}</p></section>
+      <section><h4><span class="fo-n">3</span>${esc(T.pvNext)}</h4>${(v.next || []).map((x) => line(x.label && x.label !== T.pvNext ? x.label : 'Backup A and B', x.path)).join('') || '<p class="muted small">-</p>'}</section>`;
   }
   /* the short live message: only when the counts change, about 800 ms after the last edit */
   function announce() {
-    const fixed = D.pv ? (D.pv.fixed || []).length : null, e = errN(), key = fixed + '|' + e; if (D.pv == null || D.annKey === key) return; D.annKey = key;
+    const fixed = D.pv ? (D.pv.fixed || []).length : null, e = errN(), k = fixed + '|' + e; if (D.pv == null || D.annKey === k) return; D.annKey = k;
     clearTimeout(D.at); D.at = setTimeout(() => { if (!D || !D.root) return; const t = 'Preview updated. ' + fixed + ' folders. ' + e + (e === 1 ? ' problem.' : ' problems.'); const s = $('#fo-live', D.root); if (s) s.textContent = t; }, 800);
   }
 
-  /* ---- footer: Save with the reason beside it ---- */
+  /* ---- footer: Save with the reason printed beside it ---- */
   function saveState() {
     if (S.ro) return { ok: false, why: T.roMac };
     if (D.loadErr) return { ok: false, why: 'The folders did not load.' };
     if (D.pending) return { ok: false, why: 'Checking the folders...' };
-    if (errN()) return { ok: false, why: 'Fix ' + errN() + (errN() === 1 ? ' problem' : ' problems') + ' first.' };
-    if (!dirty() && !D.legacy) return { ok: false, why: 'No changes to save.' };
+    const errs = D.probs.filter((p) => p.level === 'error');
+    if (errs.length) return { ok: false, why: errs[0].msg + (errs.length > 1 ? ' (and ' + (errs.length - 1) + ' more)' : '') };          /* the first message, as the service asks */
+    if (!dirty() && !D.legacy && !D.force) return { ok: false, why: 'No changes to save.' };
     return { ok: true, why: '' };
   }
   function foot() {
@@ -446,7 +481,7 @@ const DITFolders = (() => {
     const s = saveState(), b = $('#fo-save', D.root), st = $('#fo-st', D.root); if (!b) return;
     b.setAttribute('aria-disabled', String(!s.ok)); $('[data-fo="discard"]', D.root).disabled = !dirty();
     const m = D.last && (s.ok || !(errN() || S.ro || D.loadErr)) ? D.last : null;       /* a blocking reason always wins over an old message */
-    st.innerHTML = m ? `<span>${esc(m.text)}</span>${m.undo ? '<button type="button" class="btn ghost fo-undo" data-fo-undo>Undo</button>' : ''}` : `<span class="${s.ok ? '' : 'muted'}">${esc(s.ok ? (dirty() || D.legacy ? 'Ready to save.' : '') : s.why)}</span>`;
+    st.innerHTML = m ? `<span>${esc(m.text)}</span>${m.undo ? '<button type="button" class="btn ghost fo-undo" data-fo-undo>Undo</button>' : ''}` : `<span class="${s.ok ? '' : 'muted'}">${esc(s.ok ? (dirty() || D.legacy || D.force ? 'Ready to save.' : '') : s.why)}</span>`;
     const u = $('[data-fo-undo]', st); if (u) u.onclick = () => { const f = m.undo; D.last = null; f(); };
   }
   function saveClick() {
@@ -459,16 +494,15 @@ const DITFolders = (() => {
   function flat(nodes, parent, path, out) { nodes.forEach((n) => { const p = path.concat(n.name); out.set(n.id, { n, parent, path: p, key: p.join('/') }); flat(n.children, n.id, p, out); }); return out; }
   function computeDiff() {
     const a = flat(D.base, 'root', [], new Map()), b = flat(D.tree, 'root', [], new Map());
-    const added = [], removed = [], renamed = [], moved = [], merges = [], populated = [], roles = [];
+    const added = [], removed = [], renamed = [], moved = [], merges = [], roles = [];
     b.forEach((x, id) => {
       const o = a.get(id);
       if (!o) added.push(x); else { if (o.n.name !== x.n.name) renamed.push([o, x]); if (o.parent !== x.parent) moved.push([o, x]); }
       if ((!o || o.key !== x.key) && !x.n.lazy && !cardTok(x.n.name)) { for (const [k, v] of a) { if (k !== id && !cardTok(v.n.name) && v.key.toLowerCase() === x.key.toLowerCase()) { merges.push(x); break; } } }
     });
     a.forEach((x, id) => { if (!b.has(id)) removed.push(x); });
-    [...renamed.map((r) => r[0]), ...moved.map((r) => r[0]), ...removed].forEach((o) => { const n = D.populated[o.key] || D.populated['{project}/' + o.key]; if (n > 0 && !populated.some((p) => p[0] === o.key)) populated.push([o.key, n]); });
     ['footage', 'sound', 'stills'].forEach((r) => { const was = [...a.values()].find((x) => x.n.role === r), now = [...b.values()].find((x) => x.n.role === r); const wn = was ? was.key : '', nn = now ? now.key : ''; if (wn !== nn) roles.push([r, wn, nn]); });
-    return { added, removed, renamed, moved, merges, populated, roles };
+    return { added, removed, renamed, moved, merges, roles };
   }
   function listOf(items, f) { const l = items.slice(0, 6).map((x) => `<li class="mono">${esc(f(x))}</li>`).join(''); return l ? `<ul class="fo-dl">${l}${items.length > 6 ? `<li class="muted">and ${items.length - 6} more</li>` : ''}</ul>` : ''; }
   function diffHtml(d) {
@@ -479,7 +513,6 @@ const DITFolders = (() => {
       ${d.moved.length ? `<div class="small muted">Moved</div>${listOf(d.moved, ([o, x]) => o.key + ' to ' + x.key)}` : ''}${d.removed.length ? `<div class="small muted">Removed</div>${listOf(d.removed, (x) => x.key)}` : ''}
       ${d.roles.length ? `<div class="small muted">Role moves</div><ul class="fo-dl">${d.roles.map(([r, a, b]) => `<li>${esc(rl[r])}: <span class="mono">${esc(a || 'none')}</span> to <span class="mono">${esc(b || 'none')}</span></li>`).join('')}</ul>` : ''}
       ${d.merges.length ? `<div class="note">${esc(T.merge)}${listOf(d.merges, (x) => x.key)}</div>` : ''}
-      ${d.populated.length ? `<div class="note">${d.populated.map(([k, n]) => `<div><span class="mono">${esc(k)}</span>: ${esc(T.populated(n))}</div>`).join('')}</div>` : ''}
       ${D.legacy ? `<p class="small">${esc(T.legacyFrom(D.fromDay))}</p>` : ''}
       <p class="muted small">${esc(T.saveNote)}</p>`;
   }
@@ -491,32 +524,36 @@ const DITFolders = (() => {
     return await doSave();
   }
   async function doSave() {
-    const prevTree = wrap(D.base), prevOpts = { ...D.baseOpts }, wasLegacy = D.legacy, prevRev = D.rev;
-    const body = { tree: wrap(D.tree), expect_rev: D.rev, options: D.opts, started_from: D.started || undefined };
+    const prev = { tree: wrap(D.base), roll: !!D.baseOpts.roll_reset_daily }, wasLegacy = D.legacy;
+    const body = { tree: wrap(D.tree), expect_rev: D.rev, roll_reset_daily: !!D.opts.roll_reset_daily };
+    if (D.started) body.started_from = D.started;
     if (D.legacy) body.apply_from_day = D.fromDay;
     const r = await fx('POST', '/project/' + encodeURIComponent(D.pid), body);
     if (r.status === 409) return await conflict(r.j);
     if (!r.ok) {
-      if (r.status === 422 && r.j.problems) { D.probs = norm(r.j.problems, 'error').map((p) => ({ id: null, level: p.level, msg: p.msg })).concat(D.probs.filter((p) => p.level !== 'error')); paintProblems(); }
+      if (r.status === 422 && r.j.problems) { D.probs = norm(r.j.problems, 'error').map((p) => ({ id: p.id && find(p.id) ? p.id : null, level: 'error', msg: p.msg })).concat(D.probs.filter((p) => p.level !== 'error')); paintProblems(); markRows(); }
       note(errText(r)); foot(); return false;
     }
-    D.rev = r.j.rev != null ? r.j.rev : D.rev + 1; D.legacy = false; D.base = cloneT(D.tree); D.baseOpts = { ...D.opts }; D.baseJson = JSON.stringify(wrap(D.tree)) + JSON.stringify(D.opts);
+    D.rev = r.j.rev != null ? r.j.rev : D.rev + 1; D.legacy = false; D.force = false; D.base = cloneT(D.tree); D.baseOpts = { ...D.opts }; D.baseJson = key();
     $('#fo-legacy', D.root).hidden = true; CACHE.delete(D.pid); load(D.pid).then(() => paintSummary(D.pid)).catch(() => {});
     note(T.saved, async () => {
-      const u = wasLegacy ? await fx('POST', '/project/' + encodeURIComponent(D.pid) + '/legacy', {}) : await fx('POST', '/project/' + encodeURIComponent(D.pid), { tree: prevTree, expect_rev: D.rev, options: prevOpts });
+      if (!D) return;
+      const u = wasLegacy ? await fx('POST', '/project/' + encodeURIComponent(D.pid) + '/legacy', {}) : await fx('POST', '/project/' + encodeURIComponent(D.pid), { tree: prev.tree, expect_rev: D.rev, roll_reset_daily: prev.roll });
       if (!u.ok) { note(errText(u)); foot(); return; }
       await loadInto(D.pid); note(T.undone); foot(); say(T.undone); load(D.pid).then(() => paintSummary(D.pid)).catch(() => {});
     });
     foot(); say(T.saved); paintTree(D.sel); schedulePreview(true);
+    const pop = (r.j.diff && r.j.diff.populated) || {}, keys = Object.keys(pop).filter((k) => pop[k] > 0);
+    if (keys.length) ask({ title: 'Saved. Some folders already hold offloads', html: `<div class="note">${keys.map((k) => `<div><span class="mono">${esc(k)}</span>: ${esc(T.populated(pop[k]))}</div>`).join('')}</div><p class="muted small">${esc(T.saveNote)}</p>`, buttons: [{ id: 'ok', label: 'OK', cls: 'pri' }], focus: '[data-ask="ok"]' });
     return true;
   }
   async function conflict(theirs) {
-    let t = theirs && theirs.tree ? theirs : null; if (!t) { try { t = await load(D.pid); } catch (e) { t = null; } }
+    let t = theirs && (theirs.tree || theirs.has_structure !== undefined) && theirs.tree ? theirs : null; if (!t) { try { t = await load(D.pid); } catch (e) { t = null; } }
     const c = await ask({ title: T.conflict, html: '<p>Your changes are still here. See the other version, or keep yours and save over it.</p>', buttons: [{ id: 'theirs', label: 'Show theirs' }, { id: 'mine', label: 'Keep mine', cls: 'pri' }], focus: '[data-ask="mine"]' });
     if (!t) return false;
     if (c === 'theirs') {
-      const mine = { tree: cloneT(D.tree), opts: { ...D.opts }, rev: D.rev };
-      D.tree = fromServer(t.tree && t.tree.children); D.rev = t.rev; D.opts = { roll_reset_daily: !!(t.options && t.options.roll_reset_daily) }; D.base = cloneT(D.tree); D.baseOpts = { ...D.opts }; D.baseJson = JSON.stringify(wrap(D.tree)) + JSON.stringify(D.opts);
+      const mine = { tree: cloneT(D.tree), opts: { ...D.opts } };
+      D.tree = fromServer(treeNodes(t.tree)); D.rev = t.rev; D.opts = { roll_reset_daily: !!t.roll_reset_daily }; D.base = cloneT(D.tree); D.baseOpts = { ...D.opts }; D.baseJson = key();
       D.sel = D.tree[0] ? D.tree[0].id : 'root'; D.exp = new Set(['root']); const op = (nodes) => nodes.forEach((n) => { if (n.children.length) D.exp.add(n.id); op(n.children); }); op(D.tree);
       $('#fo-reset', D.root).checked = !!D.opts.roll_reset_daily; paintTree(); schedulePreview(true);
       note('Showing the other version.', () => { D.tree = mine.tree; D.opts = mine.opts; $('#fo-reset', D.root).checked = !!D.opts.roll_reset_daily; paintTree(); schedulePreview(true); note('Your version is back.'); foot(); });
@@ -526,27 +563,36 @@ const DITFolders = (() => {
     return false;
   }
 
-  /* ---- details drawer: one folder (name, what goes here, pieces) ---- */
+  /* ---- details drawer: one folder (name, role, created with the first card, pieces) ---- */
+  function whatGoes(n) {
+    if (n.role === 'footage') return 'Camera cards. Each card gets its own roll folder here, and the card\'s own folders go below it.';
+    if (n.role === 'sound') return 'Sound recorder cards. Each card gets its own roll folder here, and the card\'s own folders go below it.';
+    if (n.role === 'stills') return 'Photo cards. Each card gets its own roll folder here, and the card\'s own folders go below it.';
+    if (cardTok(n.name) || n.lazy) return 'Made with the first card that needs it, never before.';
+    return 'Made with the first offload, on every backup drive. It stays empty until you put something in it.';
+  }
   function tokenGrid() {
-    const g = (list) => `<div class="tokgrid">${list.map(([k, l, ex]) => `<button type="button" class="tokb" data-ins="{${k}}"><b>${esc(l)}</b><small>{${k}} · ${esc(ex)}</small></button>`).join('')}</div>`;
+    const fb2 = [].concat(FO_TOKENS.main.map(([t, l, e]) => ({ token: t, label: l + ' (' + e + ')', group: 'main' })), FO_TOKENS.parts.concat(FO_TOKENS.more).map(([t, l, e]) => ({ token: t, label: l + ' (' + e + ')', group: 'more' })));
+    const list = D.pieces && D.pieces.length ? D.pieces : fb2;
+    const split = (lab) => { const m = /^(.*?)\s*\((.*)\)\s*$/.exec(lab || ''); return m ? [m[1], m[2]] : [lab || '', '']; };
+    const g = (rows) => `<div class="tokgrid">${rows.map((p) => { const [l, ex] = split(p.label); return `<button type="button" class="tokb" data-ins="{${esc(p.token)}}"><b>${esc(l)}</b><small>{${esc(p.token)}}${ex ? ' · ' + esc(ex) : ''}</small></button>`; }).join('')}</div>`;
     return `<div class="fo-tk"><h4>Pieces</h4><p class="small muted">Click a piece to put it in the name where the cursor is.</p>
-      <div class="small muted fo-tg2">Names built for you and the main pieces</div>${g(FO_TOKENS.main)}<div class="small muted fo-tg2">Parts of a name</div>${g(FO_TOKENS.parts)}
-      <details class="fo-more"><summary>More pieces</summary><p class="small muted">Scene and Reel print no-scene on most cards.</p>${g(FO_TOKENS.more)}</details></div>`;
+      <div class="small muted fo-tg2">Main pieces</div>${g(list.filter((p) => p.group === 'main'))}
+      <details class="fo-more"><summary>More pieces</summary><p class="small muted">Scene and Reel print no-scene on most cards.</p>${g(list.filter((p) => p.group !== 'main'))}</details></div>`;
   }
   function openDetails(id) {
     const r = find(id); if (!r) return; const n = r.n, ro = S.ro ? ' disabled' : '';
     const nameRow = DITFieldRow.html({ id: 'fo-dn', label: 'Folder name', value: n.name, mono: true, attrs: `maxlength="80"${ro}` });
     const inner = `<header class="dw-head"><h2 id="fo-dtl-h">Folder details</h2><button type="button" class="dw-x" data-fo-x="fo-dtl" aria-label="Close">&times;</button></header>
       <div class="dw-body fo-dbody">${nameRow}
-        <label class="f fo-what">What goes here<textarea id="fo-dw" rows="2" maxlength="160" placeholder="Optional. A short note for the people who open this folder."${ro}>${esc(n.note)}</textarea></label>
+        <div class="fo-what"><div class="small muted">What goes here</div><p id="fo-dw">${esc(whatGoes(n))}</p></div>
         <label class="f">Role<select id="fo-dr"${ro}>${T.roles.map(([v, l]) => `<option value="${v}"${n.role === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
         <label class="chk"><input type="checkbox" id="fo-dl"${n.lazy ? ' checked' : ''}${ro}> Created with the first card that needs it</label>
-        <p class="muted small">A role folder holds one kind of card (Footage, Sound or Photos). The card's own folders go below it.</p>
+        <p class="muted small">A role folder holds one kind of card (Footage, Sound or Photos) and its name changes per card. The card's own folders go below it.</p>
         ${tokenGrid()}</div>`;
-    const P = panel('fo-dtl', 'fo-narrow', inner, () => { P.close(true); backToTree(id); }, 'Folder details');
-    const inp = $('#fo-dn', P.el), upd = () => { const row = $(`[data-id="${id}"]`, D.root); if (row) { $('.fo-nm', row).textContent = n.name || '(no name)'; $('.fo-bds', row).innerHTML = badges(n); } D.last = null; schedulePreview(); foot(); };
+    const P = panel('fo-dtl', 'fo-narrow', inner, () => { P.close(true); backToTree(id); });
+    const inp = $('#fo-dn', P.el), upd = () => { const row = $(`[data-id="${id}"]`, D.root); if (row) { $('.fo-nm', row).textContent = n.name || '(no name)'; $('.fo-bds', row).innerHTML = badges(n); } $('#fo-dw', P.el).textContent = whatGoes(n); D.last = null; schedulePreview(); foot(); };
     inp.addEventListener('input', () => { n.name = inp.value; upd(); });
-    $('#fo-dw', P.el).addEventListener('input', (e) => { n.note = e.target.value; foot(); });
     $('#fo-dr', P.el).addEventListener('change', (e) => { n.role = e.target.value; upd(); });
     $('#fo-dl', P.el).addEventListener('change', (e) => { n.lazy = e.target.checked; upd(); });
     P.el.addEventListener('click', (e) => {
@@ -569,12 +615,12 @@ const DITFolders = (() => {
     const inner = `<header class="dw-head"><h2 id="fo-tpl-h">Start from template</h2><button type="button" class="dw-x" data-fo-x="fo-tpl" aria-label="Close">&times;</button></header>
       <div class="dw-body fo-tbody"><div class="fo-tl" id="fo-tl" role="listbox" aria-label="Templates"></div><div class="fo-tp" id="fo-tp" role="region" aria-label="Template preview" tabindex="0"></div></div>
       <footer class="dw-foot fo-foot"><button type="button" class="btn" data-t="del" disabled>Delete</button><span class="grow"></span><button type="button" class="btn" data-t="copy">Make my own copy</button><button type="button" class="btn pri" data-t="use">Use</button></footer>`;
-    const P = panel('fo-tpl', 'fo-mid', inner, () => P.close(), 'Templates');
+    const P = panel('fo-tpl', 'fo-mid', inner, () => P.close());
     const paint = () => {
       $('#fo-tl', P.el).innerHTML = list.map((t) => `<button type="button" role="option" class="fo-ti" data-tid="${esc(t.id)}" aria-selected="${t.id === sel}"><b>${esc(t.name)}</b><span class="small">${t.builtin ? 'Built in' : 'Yours'} · ${folderCount(t.tree)} folders</span></button>`).join('') || '<p class="muted">No templates yet.</p>';
       const t = list.find((x) => x.id === sel), tp = $('#fo-tp', P.el);
-      const tr = (nodes, d) => nodes.map((n) => `<li style="--d:${d}"><span class="mono">${esc(n.name)}</span>${n.role ? ` <span class="fo-bd role">${esc(T.badges[n.role])}</span>` : ''}</li>` + tr(n.children || [], d + 1)).join('');
-      tp.innerHTML = t ? `<h4>${esc(t.name)}</h4><p class="small muted">${t.builtin ? 'Built in. It cannot be changed; make your own copy to change names.' : 'Your template.'}</p><ul class="fo-fx"><li style="--d:0"><span class="mono">{project}</span></li>${tr(t.tree.children || [], 1)}</ul>` : '';
+      const tr = (nodes, d) => (nodes || []).map((n) => `<li style="--d:${d}"><span class="mono">${esc(n.name)}</span>${n.role ? ` <span class="fo-bd role">${esc(T.badges[n.role])}</span>` : ''}</li>` + tr(n.children || [], d + 1)).join('');
+      tp.innerHTML = t ? `<h4>${esc(t.name)}</h4><p class="small muted">${t.builtin ? 'Built in. It cannot be changed; make your own copy to change names.' : 'Your template.'}</p><ul class="fo-fx"><li style="--d:0"><span class="mono">{project}</span></li>${tr(treeNodes(t.tree), 1)}</ul>` : '';
       const del = $('[data-t="del"]', P.el); del.disabled = !t || !!t.builtin || !!S.ro; $('[data-t="copy"]', P.el).disabled = !t || !!S.ro; $('[data-t="use"]', P.el).disabled = !t || !!S.ro;
     };
     paint();
@@ -584,16 +630,16 @@ const DITFolders = (() => {
       const a = e.target.closest('[data-t]'); if (!a || a.disabled) return; const t = list.find((q) => q.id === sel); if (!t) return;
       if (a.dataset.t === 'use') {
         if (dirty()) { const c = await ask({ title: 'Replace your changes?', html: '<p>The template replaces the folders you have now. Your unsaved changes are lost.</p>', buttons: [{ id: 'no', label: 'Keep editing' }, { id: 'yes', label: 'Replace', cls: 'pri' }], focus: '[data-ask="no"]' }); if (c !== 'yes') return; }
-        D.tree = fromServer(t.tree.children); D.started = t.name; D.exp = new Set(['root']); const op = (nodes) => nodes.forEach((n) => { if (n.children.length) D.exp.add(n.id); op(n.children); }); op(D.tree);
+        D.tree = fromServer(treeNodes(t.tree), true); D.started = t.name; D.exp = new Set(['root']); const op = (nodes) => nodes.forEach((n) => { if (n.children.length && !/^(04-AI|03-EXPORTs)$/.test(n.name)) D.exp.add(n.id); op(n.children); }); op(D.tree);
         D.sel = D.tree[0] ? D.tree[0].id : 'root'; D.edit = null; P.close(true); paintTree(); schedulePreview(true); note('Started from ' + t.name + '.'); foot(); say('Started from ' + t.name + '.');
         const r2 = $(`[data-id="${D.sel}"]`, D.root); if (r2) r2.focus({ preventScroll: true });
       } else if (a.dataset.t === 'copy') {
-        const nm = ('My ' + t.name).slice(0, 40), cr = await fx('POST', '/templates', { name: nm, tree: t.tree });
+        const nm = ('My ' + t.name).slice(0, 40), cr = await fx('POST', '/templates', { name: nm, tree: wrap(fromServer(treeNodes(t.tree), true)) });
         if (!cr.ok) { toastIn(P, errText(cr)); return; }
         list.push({ id: cr.j.id, name: nm, builtin: false, tree: t.tree }); sel = cr.j.id; paint(); toastIn(P, 'Saved as ' + nm + '.');
       } else if (a.dataset.t === 'del') {
         const c = await ask({ title: 'Delete this template?', html: `<p>${esc(t.name)} is removed from the list. Projects that started from it keep their folders.</p>`, buttons: [{ id: 'no', label: 'Cancel' }, { id: 'yes', label: 'Delete', cls: 'pri' }], focus: '[data-ask="no"]' });
-        if (c !== 'yes') return; const dr = await fx('DELETE', '/templates/' + encodeURIComponent(t.id)); if (!dr.ok) { toastIn(P, errText(dr)); return; }
+        if (c !== 'yes') return; const dr = await fx('POST', '/templates/' + encodeURIComponent(t.id) + '/delete', {}); if (!dr.ok) { toastIn(P, errText(dr)); return; }
         list.splice(list.indexOf(t), 1); sel = list.length ? list[0].id : null; paint(); toastIn(P, 'Template deleted.');
       }
     });
@@ -602,7 +648,7 @@ const DITFolders = (() => {
   }
   function toastIn(P, text) { let n = $('.fo-tt', P.el); if (!n) { n = document.createElement('span'); n.className = 'fo-tt small'; n.setAttribute('role', 'status'); const f = $('.dw-foot .grow', P.el); f.replaceWith(n); n.classList.add('grow'); } n.textContent = text; }
   async function saveTemplate() {
-    const d = await ask({ title: 'Save as template', html: DITFieldRow.html({ id: 'fo-tn', label: 'Template name', placeholder: '1 to 40 characters', attrs: 'maxlength="40"', keep: true, buttons: [{ label: 'Save template', cls: 'pri', attrs: 'data-ask="go"' }] }), buttons: [{ id: 'no', label: 'Cancel' }], focus: '#fo-tn', ready: (dd) => {
+    return ask({ title: 'Save as template', html: DITFieldRow.html({ id: 'fo-tn', label: 'Template name', placeholder: '1 to 40 characters', attrs: 'maxlength="40"', keep: true, buttons: [{ label: 'Save template', cls: 'pri', attrs: 'data-ask="go"' }] }), buttons: [{ id: 'no', label: 'Cancel' }], focus: '#fo-tn', ready: (dd) => {
       const inp = $('#fo-tn', dd.el), hint = $('#fo-tn-h', dd.el);
       inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('[data-ask="go"]', dd.el).click(); } });
       dd.el.addEventListener('click', async (e) => {
@@ -613,23 +659,22 @@ const DITFolders = (() => {
         dd.close(); note('Saved as template ' + nm + '.'); foot(); say('Saved as template ' + nm + '.');
       }, true);
     } });
-    return d;
   }
   async function createFull() {
     if (!(await guard())) return;
-    const tr = await fx('GET', '/templates'); const frag = tr.ok ? (tr.j.templates || []).find((t) => t.fragment) : null;
-    const have = new Set(); const rec = (nodes, p) => nodes.forEach((n) => { have.add(p + '/' + n.name.toLowerCase()); rec(n.children, p + '/' + n.name.toLowerCase()); }); rec(D.tree, '');
-    let add = 0; const rf = (nodes, p) => (nodes || []).forEach((n) => { const k = p + '/' + n.name.toLowerCase(); if (!have.has(k)) add++; rf(n.children, k); }); if (frag) rf(frag.tree.children, '');
-    if (frag && !add) { note(T.fullNone); foot(); say(T.fullNone); return; }
-    const c = await ask({ title: 'Create full tree', html: `<p>${esc(T.fullAsk(frag ? add : 'more'))}</p>`, buttons: [{ id: 'no', label: 'Cancel' }, { id: 'go', label: 'Create full tree', cls: 'pri' }], focus: '[data-ask="go"]' });
+    const pr = await fx('POST', '/project/' + encodeURIComponent(D.pid) + '/full', { preview: true });
+    if (!pr.ok) { note(errText(pr)); foot(); return; }
+    const add = pr.j.count || 0;
+    if (!add) { note(T.fullNone); foot(); say(T.fullNone); return; }
+    const c = await ask({ title: 'Create full tree', html: `<p>${esc(T.fullAsk(add))}</p>`, buttons: [{ id: 'no', label: 'Cancel' }, { id: 'go', label: 'Create full tree', cls: 'pri' }], focus: '[data-ask="go"]' });
     if (c !== 'go') return;
     const r = await fx('POST', '/project/' + encodeURIComponent(D.pid) + '/full', { expect_rev: D.rev });
-    if (!r.ok) { note(errText(r)); foot(); return; }
-    await loadInto(D.pid); note('Added ' + (frag ? add : 'the') + ' folders. They are created with the next offload.'); foot(); say('Full tree added.'); load(D.pid).then(() => paintSummary(D.pid)).catch(() => {});
+    if (!r.ok) { if (r.status === 409) { await loadInto(D.pid); } note(errText(r)); foot(); return; }
+    await loadInto(D.pid); note('Added ' + (r.j.added || add) + ' folders. They are created with the next offload.'); foot(); say('Full tree added.'); load(D.pid).then(() => paintSummary(D.pid)).catch(() => {});
   }
 
-  /* ---------------- legacy: Use original layout ---------------- */
-  async function useOriginal(pid, opener) {
+  /* ---------------- Use original layout ---------------- */
+  async function useOriginal(pid) {
     const c = await ask({ title: 'Use the original folder layout?', html: '<p>New cards use the original layout again. Folders already made stay where they are, and no file moves.</p>', buttons: [{ id: 'no', label: 'Cancel' }, { id: 'go', label: 'Use original layout', cls: 'pri' }], focus: '[data-ask="no"]' });
     if (c !== 'go') return;
     const r = await fx('POST', '/project/' + encodeURIComponent(pid) + '/legacy', {});
@@ -642,38 +687,37 @@ const DITFolders = (() => {
   const serialLabel = (k) => (k === 'reader' ? 'Reader serial' : 'Serial');
   function cardText(i) {
     const mk = [i.brand, i.model].filter(Boolean).join(' ');
-    return ['Card: ' + (i.name || ''), mk, i.serial ? serialLabel(i.serial_kind) + ' ' + i.serial : ''].filter((x, k) => k === 0 || x).join(' · ');
+    return ['Card: ' + (i.volume_name || ''), mk, i.serial ? serialLabel(i.serial_kind) + ' ' + i.serial : ''].filter((x, k) => k === 0 || x).join(' · ');
   }
   function cardLine(c) {
-    const i = c && c.card_info; if (!i) return '';
+    const i = c && c.card_info; if (!i && !(c && c.card_line)) return '';
+    if (c.card_line) return `<div class="cardid" data-cardid>${esc(c.card_line)}</div>`;        /* the service words it: used as it comes */
     return `<div class="cardid" data-cardid>${esc(cardText(i))}${i.serial ? '' : `<span class="muted"> · ${esc(T.noSerial)}</span>`}</div>`;
   }
   function cardRows(c) {
     const i = c && c.card_info; if (!i) return '';
     const row = (k, v) => (v ? `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>` : '');
-    return row('Card name', i.name) + row('Brand', i.brand) + row('Model', i.model) + (i.serial ? row(serialLabel(i.serial_kind), i.serial) : `<dt>Serial</dt><dd>${esc(T.noSerial)}</dd>`) + row('Volume UUID', i.uuid) + row('Capacity', i.capacity ? fb(i.capacity) : '') + row('File system', i.fs) + (c.roll_dir ? row('Roll folder', c.roll_dir) : '');
+    const roll = c.layout && c.layout.rel ? c.layout.rel.split('/').pop() : '';
+    return row('Card name', i.volume_name) + row('Brand', i.brand) + row('Model', i.model) + (i.serial ? row(serialLabel(i.serial_kind), i.serial) : `<dt>Serial</dt><dd>${esc(T.noSerial)}</dd>`) + row('Volume UUID', i.volume_uuid) + row('Capacity', i.capacity ? fb(i.capacity) : '') + row('File system', i.filesystem) + row('Roll folder', roll);
   }
   function cardCell(c) { const i = c && c.card_info; return i ? `<div class="cardid-s small muted">${esc([i.brand, i.model].filter(Boolean).join(' '))}${i.serial ? (i.brand || i.model ? ' · ' : '') + esc(serialLabel(i.serial_kind) + ' ' + i.serial) : ''}</div>` : ''; }
 
-  /* ---------------- Backup B failure: Copy to A now / Wait for B ---------------- */
+  /* ---------------- Backup B could not get its folders: the question on the job card (job.role_choice) ---------------- */
   const OVR = new Map();
   function treeFail(c) {
-    const f = c && c.tree_fail; if (!f) return '';
-    const ch = OVR.has(String(c.job_id)) ? OVR.get(String(c.job_id)) : f.choice, lbl = 'Backup ' + f.role, w = f.working ? 'Backup ' + f.working : '';
-    let msg;
-    if (f.none || !f.working) msg = [T.fail.nothing];
-    else if (f.ask && !ch) msg = [T.fail.head(lbl, f.reason), T.fail.choose, T.fail.safe];
-    else if (f.ask && ch === 'wait') msg = [T.fail.head(lbl, f.reason), T.fail.waiting(lbl), T.fail.safe];
-    else msg = [T.fail.head(lbl, f.reason), T.fail.going(w), T.fail.safe];
-    const choice = f.ask && f.working && !f.none ? `<div class="fo-seg" role="group" aria-label="What happens next"><button type="button" class="btn" data-fo-choice="copy" data-id="${esc(c.job_id)}" aria-pressed="${ch === 'copy'}"${S.ro ? ' disabled' : ''}>Copy to ${esc(f.working)} now</button><button type="button" class="btn" data-fo-choice="wait" data-id="${esc(c.job_id)}" aria-pressed="${ch === 'wait'}"${S.ro ? ' disabled' : ''}>Wait for ${esc(f.role)}</button></div>` : '';
-    return `<div class="note bad fo-fail" data-fail="${esc(c.job_id)}" role="group" aria-label="${esc(lbl)} could not create its folders"><div class="fo-ft">${msg.map((s) => `<span>${esc(s)}</span>`).join(' ')}</div>${choice}</div>`;
+    const rc = c && c.role_choice; if (!rc || !(rc.actions || []).length) return '';
+    const letters = Object.keys(rc.failed || {}), L = letters[0] || 'B', lbl = 'Backup ' + L, why = (rc.failed || {})[L] || '', ok = (rc.ok || [])[0];
+    const ch = OVR.has(String(c.job_id)) ? OVR.get(String(c.job_id)) : (rc.waiting ? 'wait' : null);
+    const msg = [T.fail.head(lbl, why), ch === 'copy_now' && ok ? T.fail.going('Backup ' + ok) : ch === 'wait' ? T.fail.waiting(lbl) : T.fail.choose, T.fail.safe];
+    const btns = rc.actions.map((a) => `<button type="button" class="btn" data-fo-choice="${esc(a.id)}" data-id="${esc(c.job_id)}" aria-pressed="${ch === a.id}"${S.ro ? ' disabled' : ''}>${esc(a.label)}</button>`).join('');
+    return `<div class="note bad fo-fail" data-fail="${esc(c.job_id)}" role="group" aria-label="${esc(lbl)} could not create its folders"><div class="fo-ft">${msg.map((s) => `<span>${esc(s)}</span>`).join(' ')}</div><div class="fo-seg" role="group" aria-label="What happens next">${btns}</div></div>`;
   }
   document.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-fo-choice]'); if (!b || b.disabled) return;
-    const id = b.dataset.id, ch = b.dataset.foChoice, tile = b.closest('.fo-fail'); OVR.set(String(id), ch);
+    const id = b.dataset.id, act = b.dataset.foChoice, tile = b.closest('.fo-fail'); OVR.set(String(id), act);
     const c = ((S.st && S.st.cards) || []).find((x) => String(x.job_id) === String(id));
-    if (c && tile) { tile.outerHTML = treeFail(c); const n = $(`.fo-fail[data-fail="${CSS.escape(id)}"] [data-fo-choice="${ch}"]`); if (n) n.focus({ preventScroll: true }); }
-    const r = await fx('POST', '/job/' + encodeURIComponent(id) + '/choice', { choice: ch });
+    if (c && tile) { tile.outerHTML = treeFail(c); const n = $(`.fo-fail[data-fail="${CSS.escape(id)}"] [data-fo-choice="${act}"]`); if (n) n.focus({ preventScroll: true }); }
+    const r = await raw('POST', '/api/job/' + encodeURIComponent(id) + '/choose', { action: act });
     if (!r.ok) { OVR.delete(String(id)); if (c) { const t2 = $(`.fo-fail[data-fail="${CSS.escape(id)}"]`); if (t2) t2.outerHTML = treeFail(c); } toast(errText(r), 5000); }
     else if (window.poll) poll();
   });
@@ -682,10 +726,10 @@ const DITFolders = (() => {
   document.addEventListener('click', (e) => {
     const b = e.target.closest('#fo-sum [data-fo]'); if (!b) return;
     if (b.dataset.fo === 'edit' || b.dataset.fo === 'switch') openEditor(b.dataset.pid, b);
-    else if (b.dataset.fo === 'orig') useOriginal(b.dataset.pid, b);
+    else if (b.dataset.fo === 'orig') useOriginal(b.dataset.pid);
   });
   /* Is the folder service on this server? A page that asks a route that does not exist gets a console error (and the UI tests fail on it), so Setup asks only when the server says it has the feature:
-     the spec's setting `default_folder_template` (section 8) is in the state's settings. ASSUMPTION until feature/folders is merged: re-check this one line against docs/FOLDERS-API.md. */
+     the setting `default_folder_template` (spec section 8; feature/folders adds it to config.DEFAULTS) is in the state's settings. */
   const available = () => !!(S.st && S.st.settings && 'default_folder_template' in S.st.settings);
   return { available, sectionHtml, load, paintSummary, openEditor, cardLine, cardRows, cardCell, treeFail, folderCount, _state: () => D };
 })();

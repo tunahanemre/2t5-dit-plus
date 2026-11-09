@@ -84,6 +84,14 @@ body.fo-open .dlg-bg{z-index:160}
 .fo-wp{flex:1;min-width:0;overflow-wrap:anywhere;line-height:1.5}
 #fo-pv:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 
+.fo-ex{flex:none;padding:var(--s2) var(--s3);border-bottom:1px solid var(--line)}
+.fo-ex select{width:100%}
+.fo-nf{margin:0 0 var(--s2)}
+.fo-bad{color:var(--bad-text)}
+.fo-lg-note{flex-basis:100%}
+.fo-tpl{overflow-wrap:anywhere}
+.fo-what p{margin:var(--s1) 0 0}
+
 /* ---- footer: Discard, the message or the reason, Save ---- */
 .fo-foot{gap:var(--s3)}
 .fo-st{flex:1;min-width:0;min-height:var(--tap);display:flex;align-items:center;gap:var(--s2);font-size:var(--t2)}

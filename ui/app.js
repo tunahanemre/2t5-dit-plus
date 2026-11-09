@@ -78,7 +78,7 @@ function cardCard(c) {
   if (c.state === 'one_copy') notes += `<div class="note bad"><b>One copy only. Not safe to eject or format yet.</b> ${esc(c.reason || '')} It completes by itself when the missing drive is plugged in.</div>`;
   if (c.state === 'mhl_error') notes += '<div class="note bad"><b>Do not format this card yet.</b> Both copies are verified. Only the MHL file needs redoing.</div>';
   else if (c.state === 'attention') notes += `<div class="note bad">${esc(c.reason || '')}</div>`;
-  if (window.DITFolders && c.tree_fail) notes += DITFolders.treeFail(c);                      /* Backup B could not create its folders: the Copy to A now / Wait for B choice */
+  if (window.DITFolders && c.role_choice) notes += DITFolders.treeFail(c);                    /* Backup B could not create its folders: the Copy to A now / Wait for B question */
   if (c.state === 'waiting') notes += `<div class="note">${esc(c.reason || 'Waiting for a backup drive')}. It starts by itself when one is plugged in.</div>`;
   if (c.state === 'paused' || c.state === 'blocked') notes += `<div class="note">${esc(c.reason || '')}</div>`;
   if (c.detected && c.detected.line) notes += detectedHtml(c.detected, c.family);
