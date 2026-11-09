@@ -198,10 +198,10 @@ def test_the_drive_copy_volume_keeps_its_own_behaviour(ask, monkeypatch):
     m = _vol(w, "DRV_D", uuid="U-DRVD")
     db.set_setting("drive_copy_enabled", False)
     assert guard.system_refusal(m, "DRV_D") and guard.system_refusal(m, "DRV_D 1")             # locked: refused with its own text (post-deploy 2026-11-09: target_allowed False before the click)
-    assert "Drive copy (DRV_D) is switched off" in guard.system_refusal(m, "DRV_D")
+    assert "Drive copy (DRV_D) is off" in guard.system_refusal(m, "DRV_D")
     assert not guard.system_refusal(m, "DRV_D") or "system drives" not in guard.system_refusal(m, "DRV_D")      # not the system-drive text
     db.set_setting("drive_copy_enabled", False)
-    with pytest.raises(ValueError, match=r"Drive copy \(DRV_D\) is switched off"):         # its own refusal, not the system text
+    with pytest.raises(ValueError, match=r"Drive copy \(DRV_D\) is off"):         # its own refusal, not the system text
         w.hub.prepare_drive(m)
     assert not os.path.exists(os.path.join(m, config.DRIVE_SENTINEL))
     kind, why = volumes.classify(_v(w, "DRV_D"))

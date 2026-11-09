@@ -179,11 +179,11 @@ def classify(v):
     names = (v.get("name"), v.get("volume_name"), os.path.basename(m.rstrip("/")))
     if guard.system_volume_name(*names) or any(guard.is_drive_copy(n) for n in names if n):       # a system drive is never a card and never a backup drive, sentinel or not (review dp-2, 2026-11-09)
         if any(guard.is_drive_copy(n) for n in names if n):                    # the Drive-copy volume (STUDIO-SYS-02, role D) keeps its own lock and its own behaviour
+            if not guard.drive_copy_enabled():                                  # locked: decided BEFORE any look at the volume (no sentinel stat on the Drive mirror), whatever it carries
+                return "system", "Drive-copy volume while Drive copy is switched off: never a card or a backup drive, ignored without asking"
             if guard.sentinel_of(m):
                 return "drive", "system volume with a drive sentinel (written only under its dedicated folder)"
-            if guard.drive_copy_enabled():                                      # switched on: it stays reachable for Prepare (still never asked, see Hub._attach)
-                return "unclassified", "unknown drive: system volume, never a card; Prepare it as a destination to use it"
-            return "system", "Drive-copy volume while Drive copy is switched off: never a card or a backup drive, ignored without asking"
+            return "unclassified", "unknown drive: system volume, never a card; Prepare it as a destination to use it"      # switched on: reachable for Prepare (still never asked, see Hub._attach)
         return "system", "system drive: never a card or a backup drive, ignored without asking"      # silent: no pending choice, no alert, no prompt (post-deploy 2026-11-09)
     if guard.sentinel_of(m):
         return "drive", "has a drive sentinel"

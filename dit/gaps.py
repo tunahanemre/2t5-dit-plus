@@ -552,8 +552,10 @@ def raise_alerts():
     after = db.num_setting("gap_alert_after_min", 20) * 60
     now = _t.time()
     from . import visible                                          # no gap alert for a soft-deleted project (display filter, post-deploy 2026-11-09)
-    for p in db.q("SELECT DISTINCT project_id FROM job j WHERE state IN ('done','one_copy','attention') AND finished IS NOT NULL AND finished > ? AND " + visible.live_job_sql("j"), (_t.strftime("%Y-%m-%dT%H:%M:%S", _t.localtime(now - 3 * 86400)),)):
+    for p in db.q("SELECT DISTINCT project_id FROM job WHERE state IN ('done','one_copy','attention') AND finished IS NOT NULL AND finished > ?", (_t.strftime("%Y-%m-%dT%H:%M:%S", _t.localtime(now - 3 * 86400)),)):
         pid = p["project_id"]
+        if visible.project_settled(pid):
+            continue                                              # deleted AND every job settled: nothing new to say; an alert that is already active stays (tagged) until it resolves itself
         res = compute(pid)
         live = set()
         for c in res["cameras"]:

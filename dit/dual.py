@@ -38,15 +38,16 @@ def _on_battery():
 SHARED = {"project": ["id"], "shoot_day": ["id"], "camera": ["id"], "camera_lens": ["camera_id", "gear_uid"], "card": ["id"],
           "drive": ["id"], "drive_assign": ["project_id", "role"]}
 OWNED = {"job": ["id"], "job_dest": ["job_id", "role"], "job_file": ["job_id", "rel"], "job_file_dest": ["job_id", "rel", "role"],
-         "clip": ["job_id", "rel"], "report": ["id"], "alert": ["id"], "event": ["id"], "av_sync": ["id"], "card_clearance": ["id"], "gap_note": ["id"], "track_name": ["id"]}
+         "clip": ["job_id", "rel"], "report": ["id"], "alert": ["id"], "event": ["id"], "av_sync": ["id"], "card_clearance": ["id"], "gap_note": ["id"], "track_name": ["id"], "collection": ["id"]}
 PK = {**SHARED, **OWNED}
-OWNER_COL = {"job": "id", "job_dest": "job_id", "job_file": "job_id", "job_file_dest": "job_id", "clip": "job_id", "report": "id", "alert": "id", "event": "id", "av_sync": "id", "card_clearance": "id", "gap_note": "id", "track_name": "id"}
-CLS = {**{t: 0 for t in SHARED}, "job": 1, "report": 1, "alert": 1, "event": 1, "av_sync": 1, "card_clearance": 1, "gap_note": 1, "track_name": 1, "job_dest": 2, "job_file": 2, "job_file_dest": 2, "clip": 2}
-ID_TABLES = ("project", "shoot_day", "camera", "card", "drive", "job", "report", "alert", "event", "av_sync", "card_clearance", "gap_note", "track_name")
+OWNER_COL = {"job": "id", "job_dest": "job_id", "job_file": "job_id", "job_file_dest": "job_id", "clip": "job_id", "report": "id", "alert": "id", "event": "id", "av_sync": "id", "card_clearance": "id", "gap_note": "id", "track_name": "id", "collection": "id"}
+CLS = {**{t: 0 for t in SHARED}, "job": 1, "report": 1, "alert": 1, "event": 1, "av_sync": 1, "card_clearance": 1, "gap_note": 1, "track_name": 1, "collection": 1, "job_dest": 2, "job_file": 2, "job_file_dest": 2, "clip": 2}
+ID_TABLES = ("project", "shoot_day", "camera", "card", "drive", "job", "report", "alert", "event", "av_sync", "card_clearance", "gap_note", "track_name", "collection")
 APPEND_ONLY = ("card_clearance", "gap_note")      # applied insert-or-ignore: a row that exists is never rewritten
 STAMPED = ("project", "shoot_day", "camera", "camera_lens", "card", "drive", "drive_assign")
 DELETABLE = ("project", "report")
-FK_PROJECT = ("shoot_day", "camera", "card", "job", "report", "alert", "drive_assign", "gap_note", "track_name")
+FK_PROJECT = ("shoot_day", "camera", "card", "job", "report", "alert", "drive_assign", "gap_note", "track_name", "collection")
+STAMP_ONLY = ("report", "collection")          # owned rows whose only change after creation is the two delete stamps; the other Mac may stamp them (it sends the row back, stamps are merged)
 LIVE = "(deleted_at IS NULL OR (restored_at IS NOT NULL AND restored_at >= deleted_at))"
 
 
@@ -228,11 +229,15 @@ def install_triggers():
         # a report is immutable; only its delete stamps change, and those must reach the author
         c.execute("CREATE TRIGGER dual_dr AFTER UPDATE OF deleted_at, restored_at ON report WHEN dit_applying()=0 BEGIN "
                   "UPDATE report SET deleted_by=dit_slot() WHERE id=NEW.id; END")
+        c.execute("CREATE TRIGGER dual_dc AFTER UPDATE OF deleted_at, restored_at ON collection WHEN dit_applying()=0 BEGIN "
+                  "UPDATE collection SET deleted_by=dit_slot() WHERE id=NEW.id; END")
 
 
 def authored_sql(t, slot):
     if t == "report":
         return "(rslot=%d OR deleted_by=%d)" % (slot, slot)
+    if t == "collection":
+        return "((id>>40)=%d OR deleted_by=%d)" % (slot, slot)
     if t in OWNED:
         return "(%s>>40)=%d" % (OWNER_COL[t], slot)
     return "wslot=%d" % slot
@@ -314,6 +319,8 @@ def _rel_under(path, sub):
 def _authored(t, row, s):
     if t == "report":
         return row.get("rslot") == s or row.get("deleted_by") == s
+    if t == "collection":
+        return node.slot_of(row["id"]) == s or row.get("deleted_by") == s
     if t in OWNED:
         return node.slot_of(row[OWNER_COL[t]]) == s
     return row.get("wslot") == s
@@ -348,7 +355,7 @@ def changes(cls, after, limit=BATCH):
     return repl.serve_guard(go)
 
 
-RECOVERY_ORDER = ["project", "shoot_day", "camera", "camera_lens", "card", "drive", "drive_assign", "job", "report", "alert", "event", "job_dest", "job_file", "job_file_dest", "clip", "av_sync", "card_clearance", "gap_note", "track_name"]
+RECOVERY_ORDER = ["project", "shoot_day", "camera", "camera_lens", "card", "drive", "drive_assign", "job", "report", "alert", "event", "job_dest", "job_file", "job_file_dest", "clip", "av_sync", "card_clearance", "gap_note", "track_name", "collection"]
 
 
 def recovery_rows(t, after_rowid, slot, limit=BATCH):
@@ -599,10 +606,10 @@ def apply_items(items, peer_slot, peer_now, recovering_rows=False):
             _fix_fk(c, t, row)
             if t in OWNED:
                 owner = node.slot_of(row[OWNER_COL[t]])
-                if t == "report" and owner != peer_slot and not (recovering_rows and owner == me):     # a delete stamp on someone else's report: stamps only (but a wiped Mac gets ITS OWN reports back whole)
-                    cur = c.execute("SELECT deleted_at,restored_at,deleted_by FROM report WHERE id=?", (row["id"],)).fetchone()
+                if t in STAMP_ONLY and owner != peer_slot and not (recovering_rows and owner == me):     # a delete stamp on someone else's report / collection: stamps only (but a wiped Mac gets ITS OWN rows back whole)
+                    cur = c.execute("SELECT deleted_at,restored_at,deleted_by FROM %s WHERE id=?" % t, (row["id"],)).fetchone()
                     if cur is not None:
-                        _apply_stamps(c, "report", row, cur)
+                        _apply_stamps(c, t, row, cur)
                         cnt["applied"] += 1
                     else:
                         cnt["refused"] += 1
@@ -610,13 +617,13 @@ def apply_items(items, peer_slot, peer_now, recovering_rows=False):
                 if owner != (me if recovering_rows else peer_slot):
                     cnt["refused"] += 1
                     continue
-                if t == "report":
-                    cur = c.execute("SELECT deleted_at,restored_at,deleted_by FROM report WHERE id=?", (row["id"],)).fetchone()
+                if t in STAMP_ONLY:
+                    cur = c.execute("SELECT deleted_at,restored_at,deleted_by FROM %s WHERE id=?" % t, (row["id"],)).fetchone()
                     if cur is None:
                         _upsert(c, t, row, lc)
                     else:
-                        _apply_stamps(c, "report", row, cur)
-                    touched = True
+                        _apply_stamps(c, t, row, cur)
+                    touched = touched or t == "report"
                 elif t in APPEND_ONLY:
                     if _insert_ignore(c, t, row, lc):
                         peer_ao.setdefault(t, []).append((row["id"], hashlib.sha256(json.dumps({k: row.get(k) for k in sorted(lc)}, sort_keys=True, default=str).encode()).hexdigest()[:12]))
