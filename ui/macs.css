@@ -15,7 +15,7 @@
 .top .macs>.mac-ic.neutral{color:var(--faint)}
 .mac-ic.ok .mx-svg{filter:drop-shadow(0 0 5px var(--glow-ok))}
 .mac-ic.bad .mx-svg{filter:drop-shadow(0 0 5px var(--glow-bad))}
-/* "this Mac": a filled screen (shape) and a short bar under the icon, on top of the neutral colour */
+/* "this Mac": a filled screen (shape) and a short bar under the icon, on top of the neutral color */
 .mac-ic.self::after{content:"";position:absolute;left:50%;bottom:6px;width:12px;height:2px;margin-left:-6px;background:currentColor}
 /* phone: the header has 4 px to spare with a job indicator showing, so the block is no wider than the old single icon (46 px): room for two Macs, more of them shrink to share it */
 @media (max-width:520px){.top .macs{--mx-w:22px;width:calc(var(--mx-w)*2 + 2px)}.top .macs>.mac-ic{min-width:12px}.mac-ic .mx-svg{width:18px;height:15px}}

@@ -1,7 +1,7 @@
 'use strict';
 /* THE MACS IN THIS TEAM (fix/rel-icons).
    The header shows ONE small computer icon per Mac, drawn from a LIST (L.macs of /api/node/link), never from fixed slots: a third or fourth Mac is one more entry.
-   State is colour AND shape, in the owner's words (green / red):
+   State is color AND shape, in the owner's words (green / red):
      this Mac     neutral, a filled screen and a bar under it (the list always starts with this Mac)
      connected    green, a check mark on the screen          ("Catching up" stays green, with a note)
      away/paused  red, a cross on the screen                 (two texts: "Not reachable from this Mac" / "Different version, sync paused")
