@@ -6,10 +6,11 @@ def _run(tmp_path, plist_text, force=False):
     src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "install.sh")
     root = str(tmp_path / "tree"); os.makedirs(root + "/bin", exist_ok=True)
     open(root + "/bin/install.sh", "w").write(open(src).read()); os.chmod(root + "/bin/install.sh", 0o755)
+    open(root + "/bin/install_env.py", "w").write(open(os.path.join(os.path.dirname(src), "install_env.py")).read())
     home = str(tmp_path / "home"); os.makedirs(home + "/Library/LaunchAgents", exist_ok=True)
     if plist_text:
         open(home + "/Library/LaunchAgents/com.2t5.dit-server.plist", "w").write(plist_text)
-    env = {**os.environ, "HOME": home, "DIT_PORT": "1"}
+    env = {**{k: v for k, v in os.environ.items() if not k.startswith("DIT_")}, "HOME": home, "DIT_PORT": "1", "DIT_INSTALL_ASSUME_IDLE": "1"}   # no service answers on port 1: the new health-answer refusal is not what these two tests are about
     env.pop("DIT_INSTALL_FORCE", None)
     if force:
         env["DIT_INSTALL_FORCE"] = "1"
