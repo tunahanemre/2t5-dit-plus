@@ -165,7 +165,7 @@ try:
         sh(pg, "icons", "three-%s.png" % tag)
         STATE["macs"].pop(); poll_wait(pg)
         # the popup
-        ic()[1].click(); pg.wait_for_selector(".dlg.mx .mx-r", timeout=8000); pg.wait_for_timeout(400)
+        pg.wait_for_function("!document.querySelector('.dlg.mx')"); ic()[1].click(); pg.wait_for_selector(".dlg.mx .mx-r", timeout=8000); pg.wait_for_timeout(400)
         ok("popup-open-%s" % tag, pg.evaluate("document.getElementById('mac-tip').hidden") and pg.evaluate("document.querySelector('.dlg.mx [role]')||true"))
         ok("popup-focus-%s" % tag, pg.evaluate("document.activeElement.dataset.mxClose==='1'"))
         txt = pg.inner_text(".dlg.mx")
@@ -193,21 +193,21 @@ try:
         ok("popup-esc-focus-%s" % tag, not pg.query_selector(".dlg.mx") and pg.evaluate("document.activeElement.dataset.mac")=="u-b", pg.evaluate("document.activeElement.outerHTML.slice(0,80)"))
         # relay + away popup
         STATE.update(direct=False); STATE["macs"][1].update(state="away", code="away", rtt_ms=None, cause="Not reachable from this Mac", last_seen=NOW - 7200); poll_wait(pg)
-        ic()[1].click(); pg.wait_for_selector(".dlg.mx .mx-r"); pg.wait_for_timeout(400)
+        pg.wait_for_function("!document.querySelector('.dlg.mx')"); ic()[1].click(); pg.wait_for_selector(".dlg.mx .mx-r"); pg.wait_for_timeout(400)
         t2 = pg.inner_text(".dlg.mx")
         ok("popup-away-latency-dash-%s" % tag, "Round trip" not in t2 and pg.evaluate("(()=>{const r=[...document.querySelectorAll('.dlg.mx .mx-r')].find(x=>x.querySelector('dt').textContent==='Latency');return r.querySelector('.mx-v').textContent})()") == "—", t2[:300])
         ok("popup-away-%s" % tag, "Not reachable from this Mac" in t2 and "Through a relay (Frankfurt): slower" in t2, t2[:300])
         sh(pg, "popups", "popup-away-%s.png" % tag)
         pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
         # tailscale missing
-        STATE.update(ts="missing", direct=True); ic()[1].click(); pg.wait_for_selector(".dlg.mx .mx-r"); pg.wait_for_timeout(400)
+        STATE.update(ts="missing", direct=True); pg.wait_for_function("!document.querySelector('.dlg.mx')"); ic()[1].click(); pg.wait_for_selector(".dlg.mx .mx-r"); pg.wait_for_timeout(400)
         t3 = pg.inner_text(".dlg.mx")
         ok("popup-ts-missing-%s" % tag, "not installed" in t3 and abs(pg.evaluate("document.querySelector('.dlg.mx').getBoundingClientRect().height") - box0[1]) < 0.6, t3[:300])
         sh(pg, "popups", "popup-tailscale-missing-%s.png" % tag)
         pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
         STATE.update(ts="running")
         # rename: this Mac, inline, Esc cancels the edit only
-        ic()[0].click(); pg.wait_for_selector(".dlg.mx .mx-r"); pg.wait_for_timeout(300)
+        pg.wait_for_function("!document.querySelector('.dlg.mx')"); ic()[0].click(); pg.wait_for_selector(".dlg.mx .mx-r"); pg.wait_for_timeout(300)
         rows_a = pg.evaluate("[...document.querySelectorAll('.dlg.mx .mx-r')].map(r=>Math.round(r.getBoundingClientRect().top))")
         pg.click(".dlg.mx [data-mx-rename]"); pg.wait_for_timeout(150)
         ok("rename-inline-%s" % tag, pg.evaluate("document.activeElement.className")=="mx-in" and not pg.query_selector(".dlg-bg ~ .dlg-bg"), pg.evaluate("document.activeElement.outerHTML.slice(0,80)"))
@@ -224,7 +224,7 @@ try:
         pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
         ok("rename-header-label-%s" % tag, "Cart <b>One</b>" in pg.evaluate("document.querySelectorAll('#stat button[data-mac]')[0].getAttribute('aria-label')"), pg.evaluate("document.querySelectorAll('#stat button[data-mac]')[0].getAttribute('aria-label')"))
         # empty resets
-        ic()[0].click(); pg.wait_for_selector(".dlg.mx .mx-r"); pg.click(".dlg.mx [data-mx-rename]"); pg.fill(".mx-in", ""); pg.keyboard.press("Enter"); pg.wait_for_timeout(600)
+        pg.wait_for_function("!document.querySelector('.dlg.mx')"); ic()[0].click(); pg.wait_for_selector(".dlg.mx .mx-r"); pg.click(".dlg.mx [data-mx-rename]"); pg.fill(".mx-in", ""); pg.keyboard.press("Enter"); pg.wait_for_timeout(600)
         ok("rename-empty-resets-%s" % tag, RENAMES[-1] == "" and "Edit Suite" in pg.inner_text(".dlg.mx"), RENAMES)
         pg.keyboard.press("Escape"); pg.wait_for_timeout(200)
         # Settings: the name field
