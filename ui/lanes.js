@@ -129,6 +129,7 @@ const DITLanes = (() => {
     const tracks = () => (st.d ? st.d.tracks : []);
     const trk = (id) => tracks().find((t) => t.id === id);
     const clip = (k) => st.d && st.d.clips.find((c) => c.key === k);
+    const linkText = (l) => [l.name, l.method, l.offset_frames != null ? (l.offset_frames >= 0 ? '+' : '') + l.offset_frames + ' fr' : ''].filter(Boolean).join(' · ');
     const kindTracks = (k) => tracks().filter((t) => t.kind === k).sort((a, b) => (a.pos || 0) - (b.pos || 0));
     const cname = (c) => c.name || c.key;
     const stateOf = (c) => (c.state === 'cand' ? 'candidates' : c.state) || 'matched';
@@ -545,7 +546,7 @@ const DITLanes = (() => {
       if (hold.children.length) bd.append(sect('Placement', c.hand ? h('p', { class: 'dwr-n' }, ico(ICON.lock), 'Placed by hand') : null, c.bound ? h('p', { class: 'dwr-n', text: 'Bound to ' + ((trk(c.bound) || {}).name || '') }) : null, hold));
       if (c.kind === 'video' && c.link) {
         const nu = h('div', { class: 'dwr-act' }, h('button', { type: 'button', class: 'btn', 'data-nudge': '-1', 'aria-label': 'Nudge the sound one frame earlier', text: '−1 fr' }), h('button', { type: 'button', class: 'btn', 'data-nudge': '1', 'aria-label': 'Nudge the sound one frame later', text: '+1 fr' }));
-        bd.append(sect('Sound link', h('p', { class: 'dwr-n', text: [c.link.name, c.link.method, c.link.offset_frames != null ? (c.link.offset_frames >= 0 ? '+' : '') + c.link.offset_frames + ' fr' : ''].filter(Boolean).join(' · ') }), nu));
+        bd.append(sect('Sound link', h('p', { class: 'dwr-n', 'data-linkline': '', text: linkText(c.link) }), nu));
       }
       if ((c.channels || []).length) {
         /* Channel names: one field per channel, a scope choice (complete-box segmented), "On in exports", Reset, an in-page message with its own Undo. The refs come from the server (name_refs); "This recorder" is not offered when it is null. */
@@ -600,7 +601,7 @@ const DITLanes = (() => {
         else if (b.dataset.dly) { const opts = st.d.clips.filter((x) => x.kind === 'video' && x.key !== c.key); menu(b, opts.map((o) => ({ label: o.name || o.key, act: async () => { await act({ op: 'dailies', clip: c.key, as: 'dailies', of: o.key }, { msg: 'Treated as dailies of ' + (o.name || o.key) + '.' }); dr.close(true); } })), { label: 'Dailies of' }); }
         else if (b.dataset.split) { await act({ op: 'split', clip: c.key }, { msg: cname(c) + ' is out of the group.' }); dr.close(true); }
         else if (b.dataset.grel) { await act({ op: 'group-release', group: b.dataset.grel }, { msg: 'The group is automatic again.' }); dr.close(true); }
-        else if (b.dataset.nudge) { const n = +b.dataset.nudge; const r = await act({ op: 'nudge', clip: c.key, frames: n }, { msg: 'Offset set by hand: locked against the automatic matching' }); if (r) { const nc = clip(c.key); if (nc && nc.link) { const p = $('.dwr-sec p.dwr-n', bd); void p; } } }
+        else if (b.dataset.nudge) { const n = +b.dataset.nudge; const r = await act({ op: 'nudge', clip: c.key, frames: n }, { msg: 'Offset set by hand: locked against the automatic matching' }); if (r) { const nc = clip(c.key), p = $('[data-linkline]', bd); if (nc && nc.link && p) p.textContent = linkText(nc.link); } }       /* the line follows the nudge (same text slot, one line: nothing around it moves) */
       });
       return dr;
     }
