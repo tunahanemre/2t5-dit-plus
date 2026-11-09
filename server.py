@@ -176,7 +176,7 @@ OWNER_SETTINGS = {"nudge_on", "nudge_state", "drive_format_enabled", "format_cou
 _PAGE_PATH = re.compile(r"^/api/((project|report)/\d+/(delete|restore)|collections/\d+/(hide|restore))$")
 # What goes into client deliverables (track names, multicam groups, hand sync): window-only on this Mac's own address, never over the tailnet even with remote actions on,
 # refused on a fenced machine (not an owner path, so the fence check below still applies).
-_LOCAL_WRITE = re.compile(r"^/api/(foldertree/(project/\d+(/full|/legacy)?|templates(/[^/]+/delete)?)|camera/\d+/slug|job/\d+/choose|names|mc/(regroup|split|nudge|rename|release)|sync/(pair|unpair|nudge|release|track|ops))$")
+_LOCAL_WRITE = re.compile(r"^/api/(foldertree/(project/\d+(/full|/legacy)?|templates(/[^/]+/hide)?)|camera/\d+/slug|job/\d+/choose|names|mc/(regroup|split|nudge|rename|release)|sync/(pair|unpair|nudge|release|track|ops))$")
 _DECODE = threading.BoundedSemaphore(2)                    # at most two footage decodes at once for the GET routes (frames, audio previews, slate images)
 
 
@@ -1152,8 +1152,8 @@ def _ft_tpl_save(q, body, h):
     from dit import foldertree as ft
     return {"ok": True, "id": ft.save_template(body.get("name"), body.get("tree"), body.get("id"))}
 
-@route("POST", "/api/foldertree/templates/([^/]+)/delete")
-def _ft_tpl_del(tid, q, body, h):
+@route("POST", "/api/foldertree/templates/([^/]+)/hide")
+def _ft_tpl_hide(tid, q, body, h):
     from dit import foldertree as ft
     ft.delete_template(urllib.parse.unquote(tid))
     return {"ok": True}

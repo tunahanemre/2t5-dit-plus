@@ -15,7 +15,7 @@ const DITFolders = (() => {
      POST /api/foldertree/preview {tree, project_id, job?} -> {problems:[{node,msg}], warnings:[{node,msg}], notes:[str], count, fixed:[paths], examples:[{role,label,path,not_filled,error?}], next:[{label,path}], pieces}
      POST /api/foldertree/project/<id> {tree, expect_rev, apply_from_day?, roll_reset_daily?, started_from?} -> {ok, rev, diff:{added,renamed,moved,removed,merges,populated}} | 409 {error, ...state} | 422 {error, problems}
      POST .../full {preview:true} -> {count} ; {expect_rev} -> {ok, rev, added}     POST .../legacy -> {ok, rev}
-     GET /api/foldertree/templates -> {templates:[{id,name,builtin,tree}], default}   POST {name,tree,id?} -> {ok,id} (400 + message)   POST /templates/<id>/delete -> {ok}
+     GET /api/foldertree/templates -> {templates:[{id,name,builtin,tree}], default}   POST {name,tree,id?} -> {ok,id} (400 + message)   POST /templates/<id>/hide -> {ok}
      POST /api/job/<id>/choose {action:'copy_now'|'wait'}      job card: card_info, card_line, layout, role_choice:{failed:{B:reason}, ok:['A'], waiting, question, actions:[{id,label}]} */
   async function fx(method, path, body) { return raw(method, '/api/foldertree' + path, body); }
   async function raw(method, url, body) {
@@ -660,7 +660,7 @@ const DITFolders = (() => {
         list.push({ id: cr.j.id, name: nm, builtin: false, tree: t.tree }); sel = cr.j.id; paint(); toastIn(P, 'Saved as ' + nm + '.');
       } else if (a.dataset.t === 'del') {
         const c = await ask({ title: 'Delete this template?', html: `<p>${esc(t.name)} is removed from the list. Projects that started from it keep their folders.</p>`, buttons: [{ id: 'no', label: 'Cancel' }, { id: 'yes', label: 'Delete', cls: 'pri' }], focus: '[data-ask="no"]' });
-        if (c !== 'yes') return; const dr = await fx('POST', '/templates/' + encodeURIComponent(t.id) + '/delete', {}); if (!dr.ok) { toastIn(P, errText(dr)); return; }
+        if (c !== 'yes') return; const dr = await fx('POST', '/templates/' + encodeURIComponent(t.id) + '/hide', {}); if (!dr.ok) { toastIn(P, errText(dr)); return; }
         list.splice(list.indexOf(t), 1); sel = list.length ? list[0].id : null; paint(); toastIn(P, 'Template deleted.');
       }
     });

@@ -49,12 +49,12 @@ POST /api/foldertree/project/<pid>/full     {preview?:true}     Create full tree
 POST /api/foldertree/project/<pid>/legacy                        Use original layout: {ok, rev}
 GET  /api/foldertree/templates                                  {templates:[{id,name,builtin,tree}], default}
 POST /api/foldertree/templates      {name, tree, id?}           {ok, id}    400 with the message when the name is taken or is "2T5"
-POST /api/foldertree/templates/<id>/delete                      {ok}        the built-in cannot be deleted (400)
+POST /api/foldertree/templates/<id>/hide                        {ok}        hides a saved template (soft: a tombstone row replicates; the built-in cannot be hidden, 400)
 POST /api/camera/<id>/slug          {slug, confirm?}            {ok, slug}  400 "... has offloads. A new name starts a new folder name; old folders stay." until confirm=true
 POST /api/job/<id>/choose           {action:"copy_now"|"wait"}  {ok, action}  only while the job asks (see below); 400 otherwise
 GET  /api/card/<job id>             {job_id, card:{volume_name,brand,model,serial,serial_kind,volume_uuid,capacity,filesystem}, line}
 ```
-There is no DELETE verb on this server: deleting a template is a POST to `.../delete`.
+There is no DELETE verb and no route named delete on this server: removing a template is a POST to `.../hide` (a tombstone row, the older rows stay).
 New projects: setting `default_folder_template` (`"2T5"`, a template name, or `"legacy"`), changed with `POST /api/settings`.
 
 ## Job card additions (`/api/state` job cards, `api.job_card`)

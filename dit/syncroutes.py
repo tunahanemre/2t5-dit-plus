@@ -250,7 +250,7 @@ def _audio(k, q, body, h):
         r = subprocess.run([ff, "-nostdin", "-v", "error", "-y", "-i", p, "-vn"] + af + ["-b:a", "128k", dst + ".tmp.mp3"], capture_output=True, timeout=600)
         if r.returncode != 0:
             return 404, {"error": "cannot play that"}
-        os.replace(dst + ".tmp.mp3", dst)
+        os.rename(dst + ".tmp.mp3", dst)
     from . import player
     return player.FileBody(dst, "audio/mpeg")
 

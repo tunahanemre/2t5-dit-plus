@@ -155,8 +155,8 @@ def test_templates_save_list_duplicate_name_reserved_and_delete(w, srv):
     assert req(pa, "POST", "/api/foldertree/templates", {"name": "mine", "tree": T()})[0] == 400
     st, r = req(pa, "POST", "/api/foldertree/templates", {"name": "2T5", "tree": T()})
     assert st == 400 and "2T5 is built in" in r["error"]
-    assert req(pa, "POST", "/api/foldertree/templates/2T5/delete", {})[0] == 400
-    assert req(pa, "POST", "/api/foldertree/templates/%s/delete" % tid, {})[0] == 200
+    assert req(pa, "POST", "/api/foldertree/templates/2T5/hide", {})[0] == 400
+    assert req(pa, "POST", "/api/foldertree/templates/%s/hide" % tid, {})[0] == 200
     assert [t["name"] for t in req(pa, "GET", "/api/foldertree/templates")[1]["templates"]] == ["2T5"]
 
 

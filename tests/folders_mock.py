@@ -1,6 +1,6 @@
 """MOCK of the project-folder service for the folders UI tests and screenshots. It follows docs/FOLDERS-API.md of feature/folders (read 2026-11-09 from the backend worktree, not yet committed
 there): tree {v:1,nodes:[{id,name,role,lazy,children}]}, preview {problems:[{node,msg}],warnings,notes,fixed,examples,next,pieces}, save -> {ok,rev,diff}, 409 {error,...state}, Create full tree
-{preview:true} -> {count}, delete a template with POST .../delete, job.role_choice + POST /api/job/<id>/choose, card_info / card_line.
+{preview:true} -> {count}, hide a template with POST .../hide, job.role_choice + POST /api/job/<id>/choose, card_info / card_line.
 install(page, mock) answers /api/foldertree/** and /api/job/*/choose on the page with Playwright routes; everything else (state, projects, assets) is the real server.
 The validator follows spec section 10 closely enough to drive the Problems panel; the 2T5 tree is the real project's 17 folders (spec section 8). Not a test itself (not collected by pytest)."""
 import copy, datetime, itertools, json, re
@@ -339,7 +339,7 @@ class Mock:
             t = {"id": "t-%d" % (len(self.templates) + 1), "name": nm, "builtin": False, "tree": body["tree"]}
             self.templates.append(t)
             return 200, {"ok": True, "id": t["id"]}
-        m = re.match(r"^/templates/([\w-]+)/delete$", path)
+        m = re.match(r"^/templates/([\w-]+)/hide$", path)
         if m and method == "POST":
             self.templates = [t for t in self.templates if t["id"] != m.group(1)]
             return 200, {"ok": True}
