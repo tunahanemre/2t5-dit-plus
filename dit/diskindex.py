@@ -32,6 +32,16 @@ CREATE TRIGGER IF NOT EXISTS ix_acur_ro_u BEFORE UPDATE ON ix_acur BEGIN SELECT 
 CREATE TRIGGER IF NOT EXISTS ix_acur_ro_d BEFORE DELETE ON ix_acur BEGIN SELECT RAISE(ABORT,'an archived list is read-only'); END;
 CREATE TRIGGER IF NOT EXISTS ix_archive_ro_u BEFORE UPDATE ON ix_archive BEGIN SELECT RAISE(ABORT,'an archived list is read-only'); END;
 CREATE TRIGGER IF NOT EXISTS ix_archive_ro_d BEFORE DELETE ON ix_archive BEGIN SELECT RAISE(ABORT,'an archived list is read-only'); END;
+CREATE TABLE IF NOT EXISTS ix_format(
+  id INTEGER PRIMARY KEY, ts TEXT NOT NULL, host TEXT NOT NULL, old_key TEXT NOT NULL, new_key TEXT, serial TEXT, old_name TEXT, new_name TEXT, fs_from TEXT, fs_to TEXT, capacity INTEGER,
+  archive_id INTEGER, files INTEGER, bytes INTEGER, project TEXT, by_who TEXT, audit_ref TEXT);
+CREATE TRIGGER IF NOT EXISTS ix_format_ro_u BEFORE UPDATE ON ix_format BEGIN SELECT RAISE(ABORT,'append-only'); END;
+CREATE TRIGGER IF NOT EXISTS ix_format_ro_d BEFORE DELETE ON ix_format BEGIN SELECT RAISE(ABORT,'append-only'); END;
+CREATE TABLE IF NOT EXISTS px_format(
+  slot INTEGER NOT NULL, id INTEGER NOT NULL, ts TEXT, host TEXT, old_key TEXT, new_key TEXT, serial TEXT, old_name TEXT, new_name TEXT, fs_from TEXT, fs_to TEXT, capacity INTEGER,
+  archive_id INTEGER, files INTEGER, bytes INTEGER, project TEXT, by_who TEXT, PRIMARY KEY(slot,id));
+CREATE TABLE IF NOT EXISTS px_archive(
+  slot INTEGER NOT NULL, id INTEGER NOT NULL, drive_key TEXT, drive_name TEXT, project TEXT, label TEXT, files INTEGER, bytes INTEGER, created TEXT, PRIMARY KEY(slot,id));
 """
 # a chunked swap (too big for one transaction) leaves ix_swap_pending behind if it dies: the saved snapshot is then put back at the next start
 _NEW_SNAP_COLS = (("moved", "INTEGER"), ("renamed", "INTEGER"), ("snap_path", "TEXT"), ("changes_path", "TEXT"))      # 2026-11-01, from Assets' index_history
@@ -387,6 +397,107 @@ class DiskIndex:
         audit.log("index_archived", drive=d.get("name"), key=key, archive=aid, project=project, files=n, note="the old list was saved as a read-only archive; nothing on the drive was touched")
         return aid
 
+    # ---- format of a backup drive (dit/driveformat.py): the file list is saved first, the old key is retired after ------------------------------------------
+    def archive_for_format(self, key, drive_name, project, *, empty_current=False):
+        """Copy the drive's current list into a read-only archive in ONE transaction (the same rows and label as a new-project archive). The live list stays until the format succeeded
+        (empty_current=False). -> archive id, or None when the drive has no list (a 0-file drive: nothing to save). Index data only: nothing on any drive is touched."""
+        c = self._c()
+        c.isolation_level = None
+        try:
+            c.execute("BEGIN IMMEDIATE")
+            n, nb = c.execute("SELECT COUNT(*), COALESCE(SUM(size),0) FROM ix_cur WHERE drive_key=?", (key,)).fetchone()
+            if not n:
+                c.execute("ROLLBACK")
+                return None
+            prev = c.execute("SELECT COALESCE(MAX(created),'') FROM ix_archive WHERE drive_key=?", (key,)).fetchone()[0]
+            frm, to = c.execute("SELECT MIN(started), MAX(finished) FROM ix_snap WHERE drive_key=? AND complete=1 AND finished>?", (key, prev)).fetchone()
+            now = time.strftime("%Y-%m-%dT%H:%M:%S")
+            name = drive_name or key
+            label = "%s, as it was for %s, last indexed %s" % (name, project, (to or now)[:10])
+            cur = c.execute("INSERT INTO ix_archive(drive_key,drive_name,project,label,from_ts,to_ts,files,bytes,created) VALUES(?,?,?,?,?,?,?,?,?)", (key, name, project, label, frm, to or now, n, nb, now))
+            aid = cur.lastrowid
+            c.execute("INSERT INTO ix_acur(archive_id,path,name,size,mtime) SELECT ?,path,name,size,mtime FROM ix_cur WHERE drive_key=?", (aid, key))
+            c.execute("INSERT INTO ix_afts(rowid,name,path) SELECT id,name,path FROM ix_acur WHERE archive_id=?", (aid,))
+            if empty_current:
+                c.execute("INSERT INTO ix_fts(ix_fts,rowid,name,path) SELECT 'delete', id, name, path FROM ix_cur WHERE drive_key=?", (key,))
+                c.execute("DELETE FROM ix_cur WHERE drive_key=?", (key,))
+            c.execute("COMMIT")
+        except BaseException:
+            try: c.execute("ROLLBACK")
+            except sqlite3.Error: pass
+            raise
+        finally:
+            c.close()
+        audit.log("index_archived", drive=name, key=key, archive=aid, project=project, files=n, note="the drive's list was saved as a read-only file list before a format; nothing on the drive was touched")
+        return aid
+
+    def archive_totals(self, aid):
+        """(files, bytes) of a saved list, read from its rows (not from the header), for the proof against a fresh scan."""
+        with self._c() as c:
+            return tuple(c.execute("SELECT COUNT(*), COALESCE(SUM(size),0) FROM ix_acur WHERE archive_id=?", (int(aid),)).fetchone())
+
+    def retire_after_format(self, old_key, new_key, rec):
+        """After a successful format, in ONE transaction: the old live list is emptied (its rows are in the saved list), the old drive row is soft-removed (removed_by='format') unless
+        the new key equals the old one (a serial- or name-keyed drive keeps its key), and the append-only lineage row ix_format is written. rec: the ix_format fields. -> ix_format id."""
+        with self.lock:
+            c = self._c()
+            c.isolation_level = None
+            try:
+                c.execute("BEGIN IMMEDIATE")
+                c.execute("INSERT INTO ix_fts(ix_fts,rowid,name,path) SELECT 'delete', id, name, path FROM ix_cur WHERE drive_key=?", (old_key,))
+                c.execute("DELETE FROM ix_cur WHERE drive_key=?", (old_key,))
+                if new_key != old_key:
+                    d = c.execute("SELECT removed_at, restored_at FROM ix_drive WHERE key=?", (old_key,)).fetchone()
+                    if d is not None:
+                        c.execute("UPDATE ix_drive SET removed_at=?, removed_by='format', attached=0 WHERE key=?", (self._stamp(d["removed_at"], d["restored_at"]), old_key))
+                cur = c.execute("INSERT INTO ix_format(ts,host,old_key,new_key,serial,old_name,new_name,fs_from,fs_to,capacity,archive_id,files,bytes,project,by_who,audit_ref) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                                (rec.get("ts") or time.strftime("%Y-%m-%dT%H:%M:%S"), rec.get("host") or "", old_key, new_key, rec.get("serial"), rec.get("old_name"), rec.get("new_name"), rec.get("fs_from"), rec.get("fs_to"),
+                                 rec.get("capacity"), rec.get("archive_id"), rec.get("files"), rec.get("bytes"), rec.get("project"), rec.get("by_who"), rec.get("audit_ref")))
+                fid = cur.lastrowid
+                c.execute("COMMIT")
+            except BaseException:
+                try: c.execute("ROLLBACK")
+                except sqlite3.Error: pass
+                raise
+            finally:
+                c.close()
+        return fid
+
+    def formats(self, key=None, limit=50):
+        with self._c() as c:
+            if key:
+                return [dict(r) for r in c.execute("SELECT * FROM ix_format WHERE new_key=? OR old_key=? ORDER BY id DESC LIMIT ?", (key, key, int(limit)))]
+            return [dict(r) for r in c.execute("SELECT * FROM ix_format ORDER BY id DESC LIMIT ?", (int(limit),))]
+
+    def serve_formats(self, limit=50):
+        """The last formats of this Mac, as a SIBLING key next to `drives` in the peer payload (serve_summary stays a list)."""
+        return self.formats(None, limit)
+
+    def serve_archive_summary(self, limit=200):
+        """A summary of each saved file list (label, project, dates, counts). The file rows themselves are not served (serve_rows carries ix_cur only)."""
+        with self._c() as c:
+            return [dict(r) for r in c.execute("SELECT id, drive_key, drive_name, project, label, files, bytes, created FROM ix_archive ORDER BY id DESC LIMIT ?", (int(limit),))]
+
+    def peer_set_formats(self, slot, formats, archives):
+        """Replace the other Mac's format lineage and file-list summaries (derived data; an older peer that sends neither key leaves the lists empty)."""
+        with self.lock, self._c() as c:
+            c.execute("DELETE FROM px_format WHERE slot=?", (int(slot),))
+            c.executemany("INSERT OR REPLACE INTO px_format(slot,id,ts,host,old_key,new_key,serial,old_name,new_name,fs_from,fs_to,capacity,archive_id,files,bytes,project,by_who) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                          [(int(slot), r.get("id"), r.get("ts"), r.get("host"), r.get("old_key"), r.get("new_key"), r.get("serial"), r.get("old_name"), r.get("new_name"), r.get("fs_from"), r.get("fs_to"),
+                            r.get("capacity"), r.get("archive_id"), r.get("files"), r.get("bytes"), r.get("project"), r.get("by_who")) for r in (formats or []) if isinstance(r, dict) and r.get("id") is not None])
+            c.execute("DELETE FROM px_archive WHERE slot=?", (int(slot),))
+            c.executemany("INSERT OR REPLACE INTO px_archive(slot,id,drive_key,drive_name,project,label,files,bytes,created) VALUES(?,?,?,?,?,?,?,?,?)",
+                          [(int(slot), r.get("id"), r.get("drive_key"), r.get("drive_name"), r.get("project"), r.get("label"), r.get("files"), r.get("bytes"), r.get("created")) for r in (archives or [])
+                           if isinstance(r, dict) and r.get("id") is not None])
+
+    def peer_formats(self, include_all=True):
+        with self._c() as c:
+            return [dict(r) for r in c.execute("SELECT * FROM px_format ORDER BY slot, id DESC")]
+
+    def peer_archives(self):
+        with self._c() as c:
+            return [dict(r) for r in c.execute("SELECT * FROM px_archive ORDER BY slot, id DESC")]
+
     def _run(self, d, mode="refresh", project=None):
         """Scan into a STAGE database (never the live index), then swap it in with `apply_stage` (rule and SQL after Assets' reindex.py).
         New project: after the scan is complete and the drive's identity proven, the old list is archived first (see _archive_current), then the stage becomes the fresh list."""
@@ -590,7 +701,10 @@ class DiskIndex:
     def archives(self, key):
         """The drive's archived lists, newest first: [{id, label, project, from, to, files, bytes, created, drive_key, drive}]."""
         with self._c() as c:
-            return [self._arch_row(r) for r in c.execute("SELECT * FROM ix_archive WHERE drive_key=? ORDER BY id DESC", (key,))]
+            keys = {key}
+            for r in c.execute("SELECT old_key FROM ix_format WHERE new_key=? OR (serial IS NOT NULL AND serial=(SELECT serial FROM ix_drive WHERE key=?))", (key, key)):
+                keys.add(r[0])                          # the file lists of this drive's earlier lives (it was formatted: its UUID, so its index key, changed)
+            return [self._arch_row(r) for r in c.execute("SELECT * FROM ix_archive WHERE drive_key IN (%s) ORDER BY id DESC" % ",".join("?" * len(keys)), tuple(keys))]
 
     @staticmethod
     def _arch_row(r):
@@ -703,7 +817,7 @@ class DiskIndex:
             if archive is not None or include_archives:
                 args = [fq] + ([int(archive)] if archive is not None else []) + [limit]
                 for r in c.execute("SELECT ar.id archive_id, ar.label archive_label, ar.project archive_project, ar.drive_key, d.name drive, d.attached, ac.name, ac.path, ac.size, ac.mtime FROM ix_afts f "
-                                   "JOIN ix_acur ac ON ac.id=f.rowid JOIN ix_archive ar ON ar.id=ac.archive_id JOIN ix_drive d ON d.key=ar.drive_key WHERE ix_afts MATCH ? AND " + LIVE_D +
+                                   "JOIN ix_acur ac ON ac.id=f.rowid JOIN ix_archive ar ON ar.id=ac.archive_id JOIN ix_drive d ON d.key=ar.drive_key WHERE ix_afts MATCH ? AND (" + LIVE_D + " OR d.removed_by='format')" +
                                    (" AND ar.id=?" if archive is not None else "") + " LIMIT ?", args):
                     out.append({**dict(r), "attached": bool(r["attached"]), "archived": True})
         self._decorate(out)
@@ -813,6 +927,20 @@ class DiskIndex:
     def holders(self, name, size):
         with self._c() as c:
             return [dict(r) for r in c.execute("SELECT d.name drive, d.attached, c.path FROM ix_cur c JOIN ix_drive d ON d.key=c.drive_key WHERE c.name=? AND c.size=? AND " + LIVE_D, (name, size))]
+
+    def current_files(self, key):
+        """[(path, name, size, mtime)] of a drive's current list (read-only, for the format proof of copies and the review)."""
+        with self._c() as c:
+            return [tuple(r) for r in c.execute("SELECT path,name,size,mtime FROM ix_cur WHERE drive_key=?", (key,))]
+
+    def last_complete(self, key):
+        with self._c() as c:
+            r = c.execute("SELECT * FROM ix_snap WHERE drive_key=? ORDER BY id DESC LIMIT 1", (key,)).fetchone()
+            return dict(r) if r else None
+
+    def drive_key_for(self, v):
+        """The index key `see` uses for a probed volume."""
+        return v.get("volume_uuid") or v.get("hw_serial") or "name:" + v["name"]
 
     # ---- the other Mac's disk index (pulled over the node link; derived data, replaced whole per drive, never written to a drive) ----
     def serve_summary(self):

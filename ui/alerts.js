@@ -20,6 +20,7 @@
     verify_method_changed: ['Verification method changed', 'setup'], settings_check: ['Settings check', 'setup'], meta_failed: ['Metadata not written', 'offload'],
     report_failed: ['Report not built', 'reports'], safe: ['Safe to eject', 'offload'], day_summary: ['Day closed', 'reports'], door: ['Agent action', 'agents'],
     link_away: ['Other Mac away', ''], link_paused: ['Sync paused', ''],       /* UI2: raised here from the link state (see "link alert" below), not by the server */
+    drive_formatted: ['Drive formatted', 'disks'],       /* format a backup drive (2026-11-09): raised by dit/driveformat.py after a verified format */
     /* card safety (spec 3.5) and sound sync (D7): titles; "Show" opens the clearance drawer for the first group */
     decode_failed: ['Decode check failed', 'offload'], decode_warn: ['Decode check warning', 'offload'], clearance_withdrawn: ['Clearance withdrawn', 'offload'], clearance_invalid: ['Clearance no longer valid', 'offload'],
     gaps_open: ['Missing clips', 'reports'], gaps_at_close: ['Gaps at day close', 'reports'],

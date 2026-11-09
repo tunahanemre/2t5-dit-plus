@@ -9,24 +9,30 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dit import syncplus, synclanes, syncroutes, syncexport, names
 from dit import changetoken, firstrun, player, proxy, dailies, luts, power, decoders, homecopy, config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, logos, reports3, slate, slatereader, slateagent, slateai, export, joblog, wildcards, ale, csvout, clipmeta, choice, door, group, avsync, nle, standalone, clipsets, filmstrip, nleicons, fsbrowse, mediafacts, browserapi, VERSION
 
+from dit import driveformat, formatselftest           # format a BACKUP drive (never a card): dit/driveformat.py is the only file with the erase call (docs/FORMAT-API.md)
+
 PORT = int(os.environ.get("DIT_PORT", "2560"))
-UI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
+UI =os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
 HUB = None
 IDX = None
-READY = True                      # main() sets it False until the data volume is proven and the role's parts are running
+FMT = None                        # the drive-format controller (primary / node roles only)
+READY = True                     # main() sets it False until the data volume is proven and the role's parts are running
 BOOT = {"why": ""}
 log = logging.getLogger("dit.http")
 TOKEN_POST = {"/api/group/rekey", "/api/group/pairkey", "/api/group/join-request", "/api/calc/plan", "/api/calc/check", "/api/repl/fence", "/api/repl/stepdown", "/api/node/accept"}                       # machine-to-machine, bearer token, allowed on the tailnet listener
 OWNER_POST = {"/api/slate-ai/key", "/api/export/open", "/api/group/make", "/api/group/invite", "/api/group/revoke", "/api/group/rotate", "/api/group/accept", "/api/repl/promote", "/api/repl/rejoin", "/api/repl/reseed", "/api/node/choose"}   # the owner, on THIS machine's loopback listener only
 
 
+FORMAT_POST = {"/api/drive/format/review", "/api/drive/format/arm", "/api/drive/format/run", "/api/drive/format/cancel", "/api/drive/format/checked", "/api/project/delivery"}     # format a backup drive: the page token AND the owner (this Mac's own window), never the tailnet, never a door verb
+FORMAT_GET = {"/api/drive/format/review", "/api/drive/format/status", "/api/drive/format/eligible"}
+FORMAT_ORIGIN_REQUIRED = FORMAT_POST - {"/api/project/delivery"}      # Origin must be present on these (the global check lets a header-less request through)
 CARD_SAFETY_POST = {"/api/clearance/sign", "/api/clearance/withdraw", "/api/gaps/explain", "/api/gaps/reopen"}     # card safety: a signature is given in this Mac's own window (page token AND owner)
 CARD_SAFETY_POST_RX = re.compile(r"^/api/(clearance/\d+/recheck-card|job/\d+/decode/recheck)$")
 
 
 def _owner_path(path):
     """Owner-only POSTs: the fixed list, plus the first-run check (install an item, mark this Mac done): they change THIS Mac, so never over the tailnet, and a standby Mac may use them too."""
-    return path in OWNER_POST or path in CARD_SAFETY_POST or bool(CARD_SAFETY_POST_RX.match(path)) or path in ("/api/setup/done", "/api/slates/ai/key", "/api/slates/ai/test", "/api/slate-ai/test") or bool(re.match(r"^/api/setup/deps/[a-z0-9_]+/install$", path))
+    return path in OWNER_POST or path in FORMAT_POST or path in CARD_SAFETY_POST or bool(CARD_SAFETY_POST_RX.match(path)) or path in ("/api/setup/done", "/api/slates/ai/key", "/api/slates/ai/test", "/api/slate-ai/test") or bool(re.match(r"^/api/setup/deps/[a-z0-9_]+/install$", path))
 
 
 def _live():
@@ -56,6 +62,15 @@ def _host_ok(host):
         pass
     return config.host_name_ok(h)
 
+
+
+def _forwarded(headers):
+    """Any forwarding or Tailscale identity header: a request that came through a proxy or the tailnet is never a window click."""
+    for k in headers.keys():
+        kl = k.lower()
+        if kl.startswith("x-forwarded-") or kl.startswith("tailscale-") or kl in ("forwarded", "x-real-ip", "via"):
+            return True
+    return False
 
 
 def _keeper_addr_ok(url):
@@ -155,7 +170,7 @@ def _gzip(data):
 _pt = os.environ.get("DIT_PAGE_TOKEN")
 PAGE_TOKEN = None if _pt == "off" else (_pt or __import__("secrets").token_urlsafe(24))
 # Settings that decide where data goes or who may act: loopback owner only, even when 'remote actions' is on.
-OWNER_SETTINGS = {"nudge_on", "nudge_state", "tailnet_media", "slate_ai_provider", "slate_ai_mode", "slate_ai_base_url", "slate_ai_model", "slate_agent_fill", "drive_copy_enabled", "remote_actions", "export_folder",
+OWNER_SETTINGS = {"nudge_on", "nudge_state", "drive_format_enabled", "format_countdown_s", "tailnet_media", "slate_ai_provider", "slate_ai_mode", "slate_ai_base_url", "slate_ai_model", "slate_agent_fill", "drive_copy_enabled", "remote_actions", "export_folder",
                   "assets_url", "group_rotate", "group_rotate_days",
                   "clearance_verify_max_hours", "day_close_requires_clearance", "decode_budget_min", "gap_alert_after_min", "timecode_mode", "sync_multicam", "media_mode"}      # card-safety knobs and the ones that change deliverables: this Mac's own window only
 _PAGE_PATH = re.compile(r"^/api/((project|report)/\d+/(delete|restore)|collections/\d+/(hide|restore))$")
@@ -314,6 +329,11 @@ class Handler(BaseHTTPRequestHandler):
             origin = self.headers.get("Origin")
             if origin and urllib.parse.urlparse(origin).netloc != self.headers.get("Host"):
                 return self._send(403, {"error": "cross-origin request refused"})
+            if path in FORMAT_POST:                                                # format a backup drive: from the window itself only (page token + owner are enforced below)
+                if path in FORMAT_ORIGIN_REQUIRED and not origin:
+                    return self._send(403, {"error": "this action is only taken from the 2T5 DIT+ window itself (no Origin)"})
+                if _forwarded(self.headers):
+                    return self._send(403, {"error": "a forwarded request cannot format a drive"})
             live = _live() or (role.role() == "fenced" and bool(re.match(r"^/api/job/\d+/pause$", path)))      # a fenced machine may still PAUSE a running copy, nothing else
             if path in TOKEN_POST or path.startswith("/api/standalone/") or path.startswith("/api/sp/"):       # finder-open: /api/standalone/* checks loopback + its own token inside dit/standalone.py; /api/sp/* the same, in dit/syncplus.py (no 409 "not live", no page cookie: the shell token is the credential)
                 pass
@@ -324,7 +344,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 if self.read_only and not db.get_setting("remote_actions", False):
                     return self._send(403, {"error": "this address is read-only; do it on the Mac the cards are plugged into (or switch 'remote actions' on there)"})
-                if not live and (not _owner_path(path) or path in CARD_SAFETY_POST or CARD_SAFETY_POST_RX.match(path)):     # a card-safety record is never written on a standby, fenced or unconfigured Mac
+                if not live and (not _owner_path(path) or path in CARD_SAFETY_POST or path in FORMAT_POST or CARD_SAFETY_POST_RX.match(path)):     # a card-safety record is never written on a standby, fenced or unconfigured Mac
                     return self._send(409, {"error": "this machine is not the primary (role: %s): it is read-only and starts no offload" % role.role()})
         ctag = None
         if method == "GET" and COND_GET.match(path):
@@ -916,6 +936,63 @@ def _ixforget(q, body, h):
 def _ixrestore(q, body, h):
     _human_only(h)
     return IDX.restore(_index_keys(body))
+
+# ---- format a BACKUP drive (never a card): docs/FORMAT-API.md. Every route: this Mac's own window (page cookie + loopback + Origin + no forwarding headers), the person, never an agent or a door verb. ----
+def _fmt_gate(h):
+    if h.read_only:
+        raise driveformat.FormatError(403, "owner", "Format is taken on this Mac itself, in its own window.")
+    if _forwarded(h.headers):
+        raise driveformat.FormatError(403, "forwarded", "A forwarded request cannot format a drive.")
+    if PAGE_TOKEN is not None and not h._page_ok():
+        raise driveformat.FormatError(403, "page", "This is only taken from the 2T5 DIT+ window itself: reload the window and try again.")
+    if h.headers.get("Authorization") or h.headers.get("X-DIT-Agent"):
+        raise driveformat.FormatError(403, "agent", "Formatting a drive belongs to the person at the keyboard: an agent has no way to do it.")
+    if FMT is None:
+        raise driveformat.FormatError(409, "not_primary", "This Mac does not format drives (it is not the active Mac).")
+    audit.log("drive_click", path=h.path.split("?")[0])
+
+
+def _fmt(h, fn):
+    try:
+        _fmt_gate(h)
+        return fn()
+    except driveformat.FormatError as e:
+        return e.status, {"error": e.text, "code": e.code, **e.extra}
+
+@route("POST", "/api/drive/format/review")
+def _fmt_review(q, body, h): return _fmt(h, lambda: FMT.review(body.get("drive"), origin=h.headers.get("Origin")))
+
+@route("GET", "/api/drive/format/review")
+def _fmt_review_get(q, body, h): return _fmt(h, lambda: FMT.get(session=q.get("session"), ref=q.get("drive")))
+
+@route("POST", "/api/drive/format/arm")
+def _fmt_arm(q, body, h): return _fmt(h, lambda: FMT.arm(body))
+
+@route("POST", "/api/drive/format/run")
+def _fmt_run(q, body, h): return _fmt(h, lambda: FMT.run(body))
+
+@route("POST", "/api/drive/format/cancel")
+def _fmt_cancel(q, body, h): return _fmt(h, lambda: FMT.cancel(body))
+
+@route("POST", "/api/drive/format/checked")
+def _fmt_checked(q, body, h): return _fmt(h, lambda: FMT.checked(body))
+
+@route("GET", "/api/drive/format/status")
+def _fmt_status(q, body, h): return _fmt(h, lambda: FMT.status(q.get("session")))
+
+@route("GET", "/api/drive/format/eligible")
+def _fmt_eligible(q, body, h): return _fmt(h, lambda: {"drives": FMT.eligible(refresh=bool(q.get("refresh"))), "disk_utility": FMT.disk_utility_rows()})
+
+@route("POST", "/api/project/delivery")
+def _proj_delivery(q, body, h):
+    """Mark a project Delivered / Archived with where the other copy is (LTO tape ID, Cloud location, Post-house receipt, Other), who and when; or withdraw the note. Append-only, replicated."""
+    try:
+        _fmt_gate(h)
+        return driveformat.set_delivery(body)
+    except driveformat.FormatError as e:
+        return e.status, {"error": e.text, "code": e.code}
+    except (ValueError, KeyError, TypeError) as e:
+        return 400, {"error": str(e.args[0]) if e.args else str(e)}
 
 @route("POST", "/api/job/(\\d+)/retry")
 def _retry(jid, q, body, h): HUB.retry(int(jid)); return {"ok": True}
@@ -2128,7 +2205,7 @@ def boot_sync_only():
 
 def boot():
     """Everything that needs the data volume and the role. Runs after the listeners are up; READY flips when it is done."""
-    global HUB, IDX, READY
+    global HUB, IDX, READY, FMT
     if config.SYNC_ONLY:
         return boot_sync_only()
     from logging.handlers import RotatingFileHandler
@@ -2184,6 +2261,9 @@ def boot():
         orig_d = HUB._detach
         HUB._detach = lambda m: (IDX.gone(m), orig_d(m))
         dual.INDEX = IDX
+        FMT = driveformat.Controller(HUB, IDX)          # an interrupted format (marker on the internal disk) is quarantined here, at start
+        FMT.selftest_blocks = formatselftest.blocks
+        formatselftest.start_in_background()
         if mode == "node":
             peers = [x.strip() for x in (os.environ.get("DIT_PEERS") or config.PEER or "").split(",") if x.strip()]
             dual.SYNC = dual.NodeSync(peers)

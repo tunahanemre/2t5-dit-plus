@@ -22,7 +22,7 @@ def _row(i, **kw):
 def test_tables_are_registered_for_replication():
     for t in ("card_clearance", "gap_note"):
         assert t in dual.OWNED and t in dual.ID_TABLES and t in dual.APPEND_ONLY and t in dual.RECOVERY_ORDER and dual.CLS[t] == 1 and dual.OWNER_COL[t] == "id"
-    assert "gap_note" in dual.FK_PROJECT and dual.PROTOCOL == 4
+    assert "gap_note" in dual.FK_PROJECT and dual.PROTOCOL == 5
 
 
 def test_peer_rows_apply_once_and_never_rewrite_what_exists(macs):
@@ -91,7 +91,7 @@ def test_the_same_camera_created_on_both_macs_is_one_gap_unit(lite):
 
 
 def test_the_schema_signature_moved(lite):
-    assert dual.schema_sig() != "000000000000" and dual.PROTOCOL == 4
+    assert dual.schema_sig() != "000000000000" and dual.PROTOCOL == 5
 
 
 # ---------------------------------------------------------------- two real server processes
