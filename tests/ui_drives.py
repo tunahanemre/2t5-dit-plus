@@ -140,7 +140,7 @@ try:
 
         def arrive(*items, view="reports"):
             M["mock"] = True; M["pending"] = [dict(x) for x in items]; M["calls"].clear()
-            pg.evaluate("window.DITDrives && 0"); pg.click('.tab[data-v="%s"]' % view) if view in ("reports", "offload") else None
+            pg.evaluate("window.DITDrives && 0"); pg.evaluate("show('%s')" % view) if view in ("reports", "offload") else None
             pg.wait_for_selector("#dv-scrim:not([hidden]) .dv", timeout=8000)
 
         def clear():
@@ -217,7 +217,7 @@ try:
 
         # ---- 7. Setup -> Drives
         M["known"] = [dict(x) for x in KNOWN]
-        pg.click('.tab[data-v="more"]'); pg.click('[data-go="setup"]'); pg.wait_for_selector("#dv-panel .dv-row")
+        pg.evaluate("show('setup')"); pg.wait_for_selector("#dv-panel .dv-row")
         assert pg.locator("#dv-panel .dv-row").count() == 3 and pg.locator('input[name="dv-cs"][value="ask"]').is_checked()
         assert pg.locator('[data-dv-set="card"][data-key="k-studio_sys_01"]').is_disabled(), "an archive drive cannot be made a card"
         element_shot("setup-drives", "#dv-panel"); audit("setup-drives")
@@ -230,7 +230,7 @@ try:
         pg.click('[data-dv-forget="k-bk"]'); pg.wait_for_timeout(900)
         assert calls("forget") and pg.locator("#dv-panel .dv-row").count() == 2
         out["setup_drives"] = True
-        M["known"] = [dict(x) for x in KNOWN]; pg.click('.tab[data-v="more"]'); pg.click('[data-go="setup"]'); pg.wait_for_selector("#dv-panel .dv-row")
+        M["known"] = [dict(x) for x in KNOWN]; pg.evaluate("show('setup')"); pg.wait_for_selector("#dv-panel .dv-row")
 
         # ---- phone
         pg.set_viewport_size({"width": 390, "height": 844})
@@ -241,7 +241,7 @@ try:
             assert box[0] >= 0 and box[1] <= 390 and box[2] <= box[3] + 1, (name, box)
             assert all(pg.evaluate("e=>e.getBoundingClientRect().height", h) >= 44 for h in pg.locator(".dv-b").element_handles()), "touch targets"
             shot(name); audit("phone-" + name); clear()
-        pg.click('.tab[data-v="more"]'); pg.click('[data-go="setup"]'); pg.wait_for_selector("#dv-panel .dv-row"); pg.wait_for_timeout(500)
+        pg.evaluate("show('setup')"); pg.wait_for_selector("#dv-panel .dv-row"); pg.wait_for_timeout(500)
         assert pg.evaluate("document.documentElement.scrollWidth-document.documentElement.clientWidth") <= 1, "setup 390"
         element_shot("setup-drives", "#dv-panel"); audit("phone-setup-drives")
         out["errors"] = errs; out["dialogs"] = dialogs

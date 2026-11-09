@@ -139,7 +139,7 @@ try:
 
         def library(pg):
             pg.goto("http://127.0.0.1:%d/" % PORT); pg.wait_for_selector(".tab", timeout=15000)
-            pg.click('.tab[data-v="reports"]'); pg.click('#phead [data-go="library"]'); pg.wait_for_selector(".clr", timeout=15000)
+            pg.click('.tab[data-v="library"]'); pg.wait_for_selector(".clr", timeout=15000)
             pg.wait_for_function("document.querySelectorAll('.clr .slate img').length >= 3", timeout=10000) if False else None
             pg.wait_for_timeout(700)
 
@@ -219,16 +219,16 @@ try:
         # ---------- setting: on / off, nothing new when off ----------
         M.update(fresh())
         ctx, pg = page(1440, 1100, "dark"); library(pg)
-        pg.click('.tab[data-v="more"]'); pg.click('.mitem[data-go="setup"]'); pg.wait_for_selector("#sl-agent", timeout=10000)
+        pg.evaluate("show('setup')"); pg.wait_for_selector("#sl-agent", timeout=10000)
         out["setting_default_on"] = pg.is_checked("#sl-agent")
         out["setting_label_and_hint"] = pg.inner_text("#sl-agent + span h4") == "Agents can fill unreadable slates" and len(pg.inner_text("#sl-agent + span p")) < 170
         pg.uncheck("#sl-agent"); pg.wait_for_selector("#sl-msg:not([hidden])", timeout=6000); pg.wait_for_timeout(400)
         out["setting_off_saved"] = M["setting"] is False and "do not fill" in pg.inner_text("#sl-msg").lower()
-        pg.click('.tab[data-v="reports"]'); pg.click('#phead [data-go="library"]'); pg.wait_for_selector(".clr"); pg.wait_for_timeout(500)
+        pg.click('.tab[data-v="library"]'); pg.wait_for_selector(".clr"); pg.wait_for_timeout(500)
         out["off_shows_nothing_new"] = (pg.locator(".sug").count() == 0 and pg.locator("#lwait:visible").count() == 0 and pg.locator(".slate .sf.wt").count() == 0
                                          and "waiting for an agent" not in pg.inner_text("#main").lower() and "agent suggests" not in pg.inner_text("#main").lower())
         out["off_keeps_existing_agent_mark"] = row(pg, "en_marker.mp4").locator(".chip.val.fa").count() == 2
-        pg.click('.tab[data-v="more"]'); pg.click('.mitem[data-go="setup"]'); pg.wait_for_selector("#sl-agent"); pg.check("#sl-agent"); pg.wait_for_timeout(500)
+        pg.evaluate("show('setup')"); pg.wait_for_selector("#sl-agent"); pg.check("#sl-agent"); pg.wait_for_timeout(500)
         out["setting_on_again"] = M["setting"] is True
         ctx.close()
 
@@ -237,7 +237,7 @@ try:
         ctx, pg = page(1440, 1100, "dark"); library(pg)
         out["offline_no_waiting_no_button"] = pg.locator("#lwait:visible").count() == 0
         M["clips"][TR].update(unread=True, user={})
-        pg.reload(); pg.click('.tab[data-v="reports"]'); pg.click('#phead [data-go="library"]'); pg.wait_for_selector(".clr"); pg.wait_for_timeout(500)
+        pg.reload(); pg.click('.tab[data-v="library"]'); pg.wait_for_selector(".clr"); pg.wait_for_timeout(500)
         pg.click("#lwait"); pg.wait_for_timeout(300)
         out["offline_note_says_waits"] = "offline" in pg.inner_text(".wait-note").lower() and "until it is online again" in pg.inner_text(".wait-note").lower()
         ctx.close()
@@ -255,15 +255,15 @@ try:
                 shot(pg, "1-clips-agent-fill-and-suggestion-%s.png" % tag)
                 pg.click("#lwait"); pg.wait_for_timeout(300); shot(pg, "2-filter-waiting-%s.png" % tag)
                 M["online"] = False; M["clips"][TR].update(unread=False, user={"scene": {"v": "5B", "ts": TS, "by": 0}}); pg.reload()
-                pg.click('.tab[data-v="reports"]'); pg.click('#phead [data-go="library"]'); pg.wait_for_selector(".clr"); pg.wait_for_timeout(500)
+                pg.click('.tab[data-v="library"]'); pg.wait_for_selector(".clr"); pg.wait_for_timeout(500)
                 pg.evaluate("window.DITSlate.L.wait = true; window.DITSlate.reload()"); pg.wait_for_timeout(600)
                 shot(pg, "3-filter-empty-mac-offline-%s.png" % tag)
                 M["online"] = True; M["clips"][TR].update(unread=True, user={})
-                pg.reload(); pg.click('.tab[data-v="reports"]'); pg.click('#phead [data-go="library"]'); pg.wait_for_selector(".clr"); pg.wait_for_timeout(500)
+                pg.reload(); pg.click('.tab[data-v="library"]'); pg.wait_for_selector(".clr"); pg.wait_for_timeout(500)
                 tail_row = pg.locator('.clr[data-k$="tail_upside_down.mp4"] [data-drawer]').first
                 tail_row.click(); pg.wait_for_selector(".drw-panel .drw-sec"); pg.wait_for_timeout(500); shot(pg, "4-drawer-suggestion-%s.png" % tag)
                 pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
-                pg.click('.tab[data-v="more"]'); pg.click('.mitem[data-go="setup"]'); pg.wait_for_selector("#sl-agent")
+                pg.evaluate("show('setup')"); pg.wait_for_selector("#sl-agent")
                 pg.locator("#sl-on").scroll_into_view_if_needed(); pg.evaluate("window.scrollBy(0, -80)"); pg.wait_for_timeout(300)
                 shot(pg, "5-setting-%s.png" % tag)
                 ctx.close()

@@ -133,7 +133,7 @@ try:
                 if w == 390: check(small == 0, "UX-10 summary 44 px at phone width")
                 pg.click("[data-dlg-x2]"); pg.wait_for_timeout(300)
                 # ================= Disks: UX-5 / UX-6 / UX-7 / UX-10 =================
-                pg.click('.tab[data-v="more"]'); pg.click('[data-go="disks"]'); pg.wait_for_selector(".grid .dc"); pg.wait_for_timeout(500)
+                pg.evaluate("show('drives')"); pg.wait_for_selector(".grid .dc"); pg.wait_for_timeout(500)
                 if w == 390:
                     bx = pg.evaluate("(()=>{const r=document.querySelector('.ixl').getBoundingClientRect();return [r.width,r.height]})()"); check(bx[0] >= 43.5 and bx[1] >= 43.5, ("UX-10 tick box target", bx))
                     check(pg.evaluate("document.documentElement.scrollWidth-document.documentElement.clientWidth") <= 1, "no sideways scroll at 390")

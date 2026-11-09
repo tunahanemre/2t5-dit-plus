@@ -57,6 +57,9 @@ html{scroll-padding-top:calc(var(--hdr-h) + var(--s3))}
 .ms-i svg{width:22px;height:22px;flex:none;color:var(--muted)}
 .tab-more[aria-selected="true"]{color:var(--accent);background:var(--accent-soft);border-color:var(--accent)}
 
+.subnav{max-width:100%;overflow-x:auto;scrollbar-width:none}
+@media (max-width:520px){.subnav button{padding:0 9px;font-size:11px;letter-spacing:.03em}}
+
 /* ---------- collapsible groups ---------- */
 h2.sec{cursor:pointer;user-select:none}
 h2.sec .cl-t{display:inline-flex;align-items:center;justify-content:center;flex:none;width:28px;height:28px;margin:0 6px 0 -4px;padding:0;border:0;background:none;color:var(--muted)}
@@ -91,6 +94,9 @@ h2.sec{margin:var(--sp-section) 0 var(--s3)}
 .dlg fieldset>.row,.dlg fieldset>.seg{margin-top:var(--s2);margin-bottom:0}
 .dlg fieldset{padding-bottom:var(--s3)}
 .dlg-foot{margin-top:var(--s4);padding-top:var(--s3)}
+/* the "Needs X: Install" box (Slates and the other readers): its own line, 12 px from the text above and below (it sat tight against both) */
+.rdy-need{display:flex;width:fit-content;max-width:100%;margin:var(--s3) 0;min-height:var(--tap)}
+.rdy-need+*{margin-top:var(--s3)}
 /* a settings row: a switch or field with its title and its help text, one under the other, the same distance every time */
 .srow{display:flex;flex-direction:column;gap:var(--s1);padding:var(--s3) 0;border-bottom:1px solid var(--line)}
 .srow:last-child{border-bottom:0}

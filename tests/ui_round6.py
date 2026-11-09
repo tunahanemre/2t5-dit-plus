@@ -27,9 +27,9 @@ def check(name, ok, info=""):
     res[name] = bool(ok)
     if not ok: bad.append("%s %s" % (name, info))
 def more(pg, view):
-    pg.click('.tab[data-v="more"]'); pg.click('.mitem[data-go="%s"]' % view); time.sleep(.8)
+    (pg.evaluate("show('drives')") if view == "disks" else (pg.evaluate("show('settings')"), pg.click('#phead [data-go="%s"]' % view))); time.sleep(.8)
 def clips(pg):
-    pg.click('.tab[data-v="reports"]'); pg.click('#phead [data-go="library"]'); pg.wait_for_selector(".clr")
+    pg.click('.tab[data-v="library"]'); pg.wait_for_selector(".clr")
 try:
     for _ in range(60):
         try:
@@ -51,10 +51,10 @@ try:
         pg = page(1440)
         # ---- shell ----
         tabs = [t.get_attribute("data-v") for t in pg.query_selector_all(".tab")]
-        check("four_tabs", tabs == ["offload", "reports", "calc", "more"], tabs)
+        check("eight_tabs", [t for t in tabs if t] == ["offload", "library", "dailies", "sync", "drives", "reports", "calc", "settings"], tabs)
         check("header_quiet", pg.locator("#ver").count() == 0 and pg.locator("#tg").count() == 0 and "2026-11-DEMO-SPOT" in pg.inner_text("#proj") and "D01" in pg.inner_text("#proj"))
-        check("status_text", pg.inner_text("#stat-t").strip() in ("Both Macs linked", "Primary only", "Other Mac away", "Syncing"), pg.inner_text("#stat-t"))
-        check("linkbar_hidden_when_ok", pg.is_hidden("#linkbar") or "Both" not in pg.inner_text("#stat-t"))
+        check("status_icon_only", pg.inner_text("#stat").strip() == "" and pg.get_attribute("#stat", "aria-label") in ("Both Macs connected", "Both Macs connected, catching up", "This Mac only", "Primary only", "Other Mac not connected", "Checking the other Mac"), pg.get_attribute("#stat", "aria-label"))
+        check("no_link_banner", pg.locator("#linkbar").count() == 0)
         pg.click("#theme"); check("theme_pressed", pg.get_attribute("#theme", "aria-pressed") == "true"); pg.click("#theme")
         # ---- offload idle, then running ----
         pg.wait_for_selector("#livemain"); time.sleep(1.2)
@@ -73,7 +73,7 @@ try:
         pg.click("[data-fin-toggle]")
         wf(pg, "document.querySelector('#pulse-t').textContent.length>0")
         # ---- reports ----
-        pg.click('.tab[data-v="reports"]'); pg.wait_for_selector("#mk-open")
+        pg.evaluate("show('reports')"); pg.wait_for_selector("#mk-open")
         check("reports_buttons", pg.inner_text("#mk-open") == "Make report" and "Re-check day" in pg.inner_text("#main"))
         shot(pg, "reports-1440.png")
         pg.click("#mk-open"); pg.wait_for_selector("#m-go")
@@ -85,10 +85,10 @@ try:
         check("make_thumbs3", "A001_C001" in open(os.path.join(exports, files[0]), errors="ignore").read())
         shot(pg, "reports-made-1440.png")
         # ---- calculator ----
-        pg.click('.tab[data-v="calc"]'); pg.wait_for_selector("#c-out .big", timeout=15000)
+        pg.evaluate("show('calc')"); pg.wait_for_selector("#c-out .big", timeout=15000)
         check("calc_headline", "per card" in pg.inner_text("#c-out .big") and "per copy" in pg.inner_text("#c-out .big"), pg.inner_text("#c-out"))
         pg.fill("#c-hours", "3"); time.sleep(.8); pg.reload(); pg.wait_for_selector("#c-hours", timeout=15000) if pg.evaluate("location.hash") == "#calc" else None
-        pg.click('.tab[data-v="calc"]'); pg.wait_for_selector("#c-hours"); check("calc_remembered", pg.input_value("#c-hours") == "3")
+        pg.evaluate("show('calc')"); pg.wait_for_selector("#c-hours"); check("calc_remembered", pg.input_value("#c-hours") == "3")
         shot(pg, "calculator-1440.png")
         pg.goto("http://127.0.0.1:%d/calc.html" % PORT); pg.wait_for_selector("#c-out", timeout=15000); check("calc_html_redirects", pg.evaluate("location.hash") == "#calc")
         # ---- library ----
@@ -126,9 +126,9 @@ try:
         ale = [f for f in os.listdir(exports) if f.endswith(".ale")]; check("ale_written", len(ale) == 1 and "FPS\t25" in open(os.path.join(exports, ale[0])).read())
         pg.keyboard.press("Escape")
         # ---- more / setup ----
-        pg.click('.tab[data-v="more"]'); pg.wait_for_selector(".mitem"); check("more_list", pg.locator(".mitem").count() == 6)
-        shot(pg, "more-1440.png")
-        pg.click('.mitem[data-go="setup"]'); pg.wait_for_selector("#rules-host"); time.sleep(.6)
+        pg.evaluate("show('settings')"); pg.wait_for_selector("#phead .subnav"); check("settings_pages", pg.locator("#phead .subnav button").count() == 5)
+        shot(pg, "settings-1440.png")
+        pg.click('#phead [data-go="setup"]'); pg.wait_for_selector("#rules-host"); time.sleep(.6)
         check("models_folded", pg.locator("details:has(summary:has-text('models we know'))").count() == 1)
         check("rotate_switch_kept", pg.locator("#k-rot").count() == 1 and not pg.is_checked("#k-rot"))
         shot(pg, "setup-1440.png")
@@ -143,7 +143,7 @@ try:
         pg.keyboard.press("Escape")
         pg.fill("#r-res", "2.5"); pg.click("#r-save-res"); pg.wait_for_selector("#r-msg.ok"); check("reserve_saved", call("GET", "/state")["settings"]["reserve_gb"] == 2.5)
         call("POST", "/settings", {"reserve_gb": 0}); more(pg, "system") if False else None
-        pg.click('.tab[data-v="more"]'); pg.click('.mitem[data-go="alerts"]'); time.sleep(.6); pg.click('#phead .back'); pg.click('.mitem[data-go="system"]'); pg.wait_for_selector("#ver"); check("system_has_version", "v" in pg.inner_text("#ver"))
+        pg.evaluate("show('alerts')"); time.sleep(.6); pg.click('#phead [data-go="system"]'); pg.wait_for_selector("#ver"); check("system_has_version", "v" in pg.inner_text("#ver"))
         # ---- dark ----
         d = page(1440, 900, "dark"); d.click("#theme"); d.click("#theme"); d.evaluate(FEED); time.sleep(.5); shot(d, "offload-running-dark-1440.png")
         # ---- phone 390 ----
@@ -151,13 +151,13 @@ try:
         check("bottom_bar", m.evaluate("getComputedStyle(document.querySelector('#tabs')).position") == "fixed")
         m.wait_for_selector("#livemain"); time.sleep(1.2); check("no_hscroll_offload_idle", not hscroll(m)); shot(m, "offload-idle-390.png")
         m.evaluate(FEED); time.sleep(.4); check("no_hscroll_offload_running", not hscroll(m)); shot(m, "offload-running-390.png")
-        m.click('.tab[data-v="reports"]'); time.sleep(.8); check("no_hscroll_reports", not hscroll(m)); shot(m, "reports-390.png")
+        m.evaluate("show('reports')"); time.sleep(.8); check("no_hscroll_reports", not hscroll(m)); shot(m, "reports-390.png")
         m.click("#mk-open"); m.wait_for_selector("#m-go"); time.sleep(.3); check("no_hscroll_make", not hscroll(m)); shot(m, "make-report-390.png", False); m.keyboard.press("Escape")
-        m.click('.tab[data-v="calc"]'); m.wait_for_selector("#c-out .big", timeout=15000); time.sleep(.5); check("no_hscroll_calc", not hscroll(m)); shot(m, "calculator-390.png")
+        m.evaluate("show('calc')"); m.wait_for_selector("#c-out .big", timeout=15000); time.sleep(.5); check("no_hscroll_calc", not hscroll(m)); shot(m, "calculator-390.png")
         clips(m); time.sleep(.5); check("no_hscroll_library", not hscroll(m)); shot(m, "library-390.png")
         m.locator(".clr [data-open]").first.click(); time.sleep(.3); check("no_hscroll_library_open", not hscroll(m)); shot(m, "library-open-390.png", False)
-        m.click('.tab[data-v="more"]'); m.wait_for_selector(".mitem"); check("no_hscroll_more", not hscroll(m)); shot(m, "more-390.png")
-        m.click('.mitem[data-go="setup"]'); m.wait_for_selector("#rules-host"); time.sleep(1.0)
+        m.click("#tab-more"); m.wait_for_selector("#msheet .ms-i"); check("no_hscroll_more", not hscroll(m)); shot(m, "more-390.png")
+        m.click('#msheet [data-go="settings"]'); m.wait_for_selector("#phead [data-go=setup]"); m.click('#phead [data-go="setup"]'); m.wait_for_selector("#rules-host"); time.sleep(1.0)
         h = m.evaluate("document.documentElement.scrollHeight"); check("setup_phone_not_huge", h < 9000, h); check("no_hscroll_setup", not hscroll(m)); shot(m, "setup-390.png")
         check("no_native_dialogs", not dialogs, dialogs); real = [e for e in errs if "400 (Bad Request)" not in e]
         check("no_console_errors", not real, real)

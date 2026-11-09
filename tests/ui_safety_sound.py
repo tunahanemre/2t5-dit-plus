@@ -390,7 +390,7 @@ try:
             check(pg.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") <= 1, tag + " no horizontal scroll on Setup")
 
             # ============================================================ Reports: gaps panel
-            pg.click('.tab[data-v="reports"]'); pg.wait_for_selector("#sf-gaps [data-gtab] table", timeout=15000)
+            pg.evaluate("show('reports')"); pg.wait_for_selector("#sf-gaps [data-gtab] table", timeout=15000)
             check("C0007" in pg.inner_text("#sf-gaps"), tag + " gaps table")
             nt = lambda s: {k: v for k, v in s.items() if not k.startswith("TABLE") and "#" in k and not k.startswith("BUTTON.btn#@") and not k.startswith("TR") and "data-gx" not in k and "data-gedit" not in k}      # the editor sits under the list, so it follows the list's length
             before = snap(pg, "#sf-gaps"); pg.click('[data-gf="all"]'); compare(nt(before), nt(snap(pg, "#sf-gaps")), tag + " gap filter (the list itself is the only thing that changes length)")
@@ -420,7 +420,7 @@ try:
             check(call("GET", "/state")["day"]["status"] == "open", tag + " the day is still open after Not now")
 
             # ============================================================ Sync lanes
-            pg.click('#phead [data-go="lanes"]'); pg.wait_for_selector(".sl-group", timeout=15000)
+            pg.evaluate("show('lanes')"); pg.wait_for_selector(".sl-group", timeout=15000)
             check(pg.locator(".sl-gname").count() == 1 and pg.locator(".sl-np").count() == 1, tag + " lanes view")
             vis = ".sl-blk[data-blk]" if w > 767 else ".sl-li[data-blk]"
             before = snap(pg, "#main"); pg.hover(vis); compare(before, snap(pg, "#main"), tag + " hover on a block")
@@ -453,7 +453,7 @@ try:
                 pg.screenshot(path=os.path.join(root, "shot-lanes-%s.png" % theme))
 
             # ============================================================ export dialog options
-            pg.click('#phead [data-go="reports"]'); pg.wait_for_selector("#nle-open", timeout=10000); pg.click("#nle-open"); pg.wait_for_selector("#nroot [data-opt]", timeout=8000)
+            pg.evaluate("show('reports')"); pg.wait_for_selector("#nle-open", timeout=10000); pg.click("#nle-open"); pg.wait_for_selector("#nroot [data-opt]", timeout=8000)
             check(pg.locator("#nroot [data-opt]").count() >= 5 and pg.locator("#nroot [data-opt][disabled]").count() >= 1, tag + " export options, some greyed with a reason")
             before = snap(pg, "#nroot"); pg.select_option('[data-opt="multicam"]', "tracks"); compare(before, snap(pg, "#nroot"), tag + " changing an export option")
             pg.keyboard.press("Escape")

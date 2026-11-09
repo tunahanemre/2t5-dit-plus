@@ -40,12 +40,12 @@ try:
         for tone, label, txt in (("ok", "SYNCED", "Synced with MacBook"), ("warn", "CATCHING UP", "Catching up with MacBook: 40 changes left"), ("bad", "NOT SYNCING", "Not syncing: the other Mac is not reachable")):
             state["v"] = {"mode": "node", "role": "node", "tone": tone, "state": "x", "text": txt, "home": {"last_at": time.time()}}
             pg.wait_for_function("l => document.querySelector('#lrole').textContent === l", arg=label, timeout=8000)
-            seen[tone] = [pg.inner_text("#lrole"), pg.get_attribute("#linkbar", "class"), "Spare copy of the database" in pg.inner_text("#ltext")]
+            seen[tone] = [pg.inner_text("#lrole"), pg.get_attribute("#stat", "class"), "Spare copy of the database" in pg.inner_text("#ltext")]
             pg.screenshot(path=os.path.join(root, "link-%s.png" % tone))
         out["link_states"] = seen
         pg.unroute("**/api/node/link")
         # delete with Undo (project)
-        pg.click('.tab[data-v="more"]'); pg.click('.mitem[data-go="setup"]'); pg.wait_for_selector('button[data-a="delproject"]', timeout=10000)      # round 6: Setup lives under More
+        pg.evaluate("show('setup')"); pg.wait_for_selector('button[data-a="delproject"]', timeout=10000)      # round 6: Setup lives under More
         n0 = len(pg.query_selector_all('button[data-a="delproject"]'))
         pg.click('button[data-a="delproject"][data-id="%d"]' % pb)
         pg.wait_for_selector("#undo:not([hidden])", timeout=8000)
@@ -60,7 +60,7 @@ try:
         pg.wait_for_selector('button[data-a="undoproject"]', timeout=8000); pg.click('button[data-a="undoproject"]'); time.sleep(1.2)
         out["restored_from_list"] = len(pg.query_selector_all('button[data-a="delproject"]')) == n0
         # report delete / undo
-        pg.click('.tab[data-v="reports"]'); pg.wait_for_selector('button[data-a="delreport"]', timeout=10000)
+        pg.evaluate("show('reports')"); pg.wait_for_selector('button[data-a="delreport"]', timeout=10000)
         pg.click('button[data-a="delreport"]'); pg.wait_for_selector("#undo:not([hidden])", timeout=8000); time.sleep(0.8)
         out["report_gone"] = not pg.query_selector('button[data-a="delreport"]')
         pg.click("#undo-go"); time.sleep(1.2)

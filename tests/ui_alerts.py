@@ -100,7 +100,7 @@ try:
         rb, rt = rect("#alerts-btn"), rect("#theme")
         check(0 <= rt["l"] - rb["r"] <= 24 and abs(rb["t"] - rt["t"]) < 1 and rb["w"] >= 44 and rb["h"] >= 44, ("bell next to theme, 44 px", rb, rt))
         bd = badge(); check(bd["t"] == "4" and not bd["hidden"] and not bd["hot"] and bd["label"] == "Alerts, 4 unread", bd)
-        check(pg.evaluate("getComputedStyle(document.getElementById('nal')).display") == "none" and pg.evaluate("document.getElementById('nal').closest('.tab').getBoundingClientRect().height") > 0, "More tab shows no count")
+        check(pg.evaluate("document.getElementById('nal')") is None and pg.evaluate("document.querySelector('.tab[data-v=settings]').getBoundingClientRect().height") > 0, "no alert count on the rail (it is on the bell only)")
         check(pg.locator(".al-toast").count() == 0, "alerts already there at load are not toasts")
         shot("dark-1440-bell-badge")
 
@@ -138,7 +138,7 @@ try:
         check(pg.evaluate("document.querySelector('.dc[data-key=\"c:x01\"]').classList.contains('al-flash')"), "card flashes")
         pg.click("#alerts-btn"); pg.wait_for_selector(".al-panel"); pg.click('.al-row[data-id="5"] [data-al=show]'); until("!document.getElementById('al-drw')")
         until("document.activeElement && document.activeElement.dataset && document.activeElement.dataset.key === 'd:7'", what="Show focuses the drive card")
-        pg.click('.tab[data-v="reports"]'); pg.wait_for_timeout(300)
+        pg.evaluate("show('reports')"); pg.wait_for_timeout(300)
         pg.click("#alerts-btn"); pg.wait_for_selector(".al-panel"); pg.click('.al-row[data-id="6"] [data-al=show]')
         until("S.view === 'offload' && document.activeElement && document.activeElement.dataset.key === 'c:x01'", what="Show from another page goes to Offload first")
 
@@ -225,10 +225,10 @@ try:
         fresh("light"); M["alerts"].insert(0, A(31, "copy_error", "bad", "Copy error: the target ZZZ-MINI-B is full (No space left on device).", "Cam X · X01 · roll X001", 1, 1)); pg.wait_for_selector(".al-toast", timeout=6000); pg.wait_for_timeout(400); shot("light-1440-toast")
 
         # ---------- 11. RAIL FIX: a count on a rail item sits at the icon's top-right corner, "99+", labels fit ----------
-        RAILJS = """()=>{const res=[];document.querySelectorAll('.tab').forEach(t=>{const cs=getComputedStyle(t),tr=t.getBoundingClientRect();
-            const txt=[...t.childNodes].find(n=>n.nodeType===3&&n.textContent.trim());const rg=document.createRange();rg.selectNodeContents(txt);const lr=rg.getBoundingClientRect();
+        RAILJS = """()=>{const res=[];document.querySelectorAll('.tab').forEach(t=>{if(!t.offsetParent)return;const cs=getComputedStyle(t),tr=t.getBoundingClientRect();
+            const txt=t.querySelector('.tl');const rg=document.createRange();rg.selectNodeContents(txt);const lr=rg.getBoundingClientRect();
             res.push({label:txt.textContent.trim(),padL:lr.left-tr.left,padR:tr.right-lr.right,tileW:tr.width})});return res}"""
-        BADGEJS = """()=>{const t=document.querySelector('.tab[data-v=calc]');let b=t.querySelector('.badge.tst');if(!b){b=document.createElement('small');b.className='badge tst';b.textContent='99+';t.appendChild(b)}
+        BADGEJS = """()=>{const t=document.querySelector('.tab[data-v=offload]');let b=t.querySelector('.badge.tst');if(!b){b=document.createElement('small');b.className='badge tst';b.textContent='99+';t.appendChild(b)}
             const ic=t.querySelector('.ic').getBoundingClientRect(),br=b.getBoundingClientRect(),tr=t.getBoundingClientRect();
             return {overlap:!(br.left>=ic.right-0.5||br.right<=ic.left||br.top>=ic.bottom||br.bottom<=ic.top),inTile:br.left>=tr.left&&br.right<=tr.right+0.5&&br.top>=tr.top-0.5,gapX:br.left-ic.right,topDiff:br.top-ic.top,bw:br.width,tw:tr.width}}"""
         for th in ("dark", "light"):
@@ -236,9 +236,7 @@ try:
                 fresh(th, w, h); labs = pg.evaluate(RAILJS)
                 need = 6 if w > 760 else 3
                 check(all(x["padL"] >= need and x["padR"] >= need for x in labs), (th, w, "tab labels fit with padding", labs))
-                bj = pg.evaluate(BADGEJS)
-                check(not bj["overlap"] and bj["inTile"] and 0 <= bj["gapX"] <= 6, (th, w, "rail badge at the icon's top-right corner, outside the icon", bj))
-                pg.evaluate("document.querySelector('.badge.tst').remove()")
+                # (UI2: the alert count lives on the bell only; no rail item carries a count any more, so the old badge-corner check is gone)
                 # BEFORE (the base build): the same page without alerts.css / alerts.js, with the alert count on More
                 rail = {"x": 0, "y": 0, "width": 150, "height": 520} if w > 760 else {"x": 0, "y": h - 90, "width": 390, "height": 90}
                 if True:

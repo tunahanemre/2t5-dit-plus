@@ -258,7 +258,7 @@ try:
         pg2 = ctx.new_page(); install(pg2); pg2.goto("http://127.0.0.1:%d/" % PORT); pg2.wait_for_selector(".tab"); pg2.wait_for_timeout(800)
         out["reminds_in_a_new_session"] = pg2.locator("#main h1", has_text="Get this Mac ready").count() == 1
         pg2.close()
-        pg.click('.tab[data-v="more"]'); pg.click('.mitem[data-go="setup"]'); pg.wait_for_selector(".rdy-panel", timeout=10000)
+        pg.evaluate("show('setup')"); pg.wait_for_selector(".rdy-panel", timeout=10000)
         out["setup_this_mac_panel"] = "2 required items to fix" in pg.inner_text(".rdy-panel").lower() and pg.inner_text("#main h2.sec >> nth=0").lower() == "this mac"
         pg.click('.rdy-panel [data-go="ready"]'); pg.wait_for_selector("#main h1")
         out["reopen_from_setup"] = pg.inner_text("#main h1") == "Get this Mac ready"
@@ -281,7 +281,7 @@ try:
         M.update(fresh()); M["needed"] = False; M["first_run"] = False
         ST = {"scenario": "needs_decoder", "extra": {"needs": NEEDS}}
         ctx, pg = page(1440, 1100, ST=ST); goto(pg)
-        pg.click('.tab[data-v="reports"]'); pg.click('#phead [data-go="library"]'); pg.wait_for_selector(".clr.vid", timeout=20000)
+        pg.click('.tab[data-v="library"]'); pg.wait_for_selector(".clr.vid", timeout=20000)
         pg.locator(".clr.vid .th").first.click(); pg.wait_for_selector(".plyr.on"); pg.wait_for_selector("#pl-state:not([hidden])", timeout=10000); pg.wait_for_timeout(600)
         out["player_needs_inline_from_the_document"] = "needs redline: install" in nrm(pg.inner_text("#pl-state")) and pg.locator("#pl-state [data-ready-item=redline][data-ready-auto]").count() == 1
         pg.click("#pl-state [data-ready-item=redline]"); pg.wait_for_selector("#rdy-redline", timeout=8000); pg.wait_for_timeout(700)
@@ -290,9 +290,9 @@ try:
 
         M.update(fresh()); M["needed"] = False
         ctx, pg = page(1440, 1400); goto(pg)
-        pg.click('.tab[data-v="more"]'); pg.click('.mitem[data-go="group"]'); pg.wait_for_selector(".rdy-inline", timeout=8000)
+        pg.evaluate("show('group')"); pg.wait_for_selector(".rdy-inline", timeout=8000)
         out["group_needs_inline"] = "needs tailscale: install" in nrm(pg.inner_text(".rdy-inline")) and "cannot work" in nrm(pg.inner_text(".rdy-inline"))
-        pg.click('.tab[data-v="more"]'); pg.click('.mitem[data-go="setup"]'); pg.wait_for_selector("#sl-ai", timeout=10000); pg.wait_for_timeout(500)
+        pg.evaluate("show('setup')"); pg.wait_for_selector("#sl-ai", timeout=10000); pg.wait_for_timeout(500)
         out["agents_needs_inline_in_setup"] = "needs slate reading ai: install" in nrm(pg.inner_text("#sl-agent >> xpath=ancestor::div[contains(@class,'rule')]"))
         out["agents_switch_still_there"] = pg.is_checked("#sl-agent")
         # the picker
@@ -324,7 +324,7 @@ try:
         out["none_hides_the_rest"] = pg.locator("[data-ai-test]").count() == 0 and pg.locator('input[name="ai-m"]').count() == 0 and "Nothing leaves this Mac" in pg.inner_text("#ai-svc")
         a2 = pg.evaluate(AUDIT); out["look_a_picker"] = a2["n"] > 10 and not a2["bad"]
         # the first-run item opens the same picker (app:setup/slates)
-        pg.click('.tab[data-v="more"]'); pg.click('.mitem[data-go="setup"]'); pg.wait_for_selector(".rdy-panel"); pg.click('.rdy-panel [data-go="ready"]'); pg.wait_for_selector("#rdy-slate_ai")
+        pg.evaluate("show('setup')"); pg.wait_for_selector(".rdy-panel"); pg.click('.rdy-panel [data-go="ready"]'); pg.wait_for_selector("#rdy-slate_ai")
         pg.click("#rdy-slate_ai [data-rdy-app]"); pg.wait_for_selector("#sl-ai", timeout=8000); pg.wait_for_timeout(600)
         out["first_run_item_opens_picker"] = pg.evaluate("document.activeElement && document.activeElement.name === 'ai-p'") and pg.evaluate("S.view") == "setup"
         shut(ctx)
@@ -352,13 +352,13 @@ try:
                 # inline needs: the player banner, the Group page, then Setup (This Mac + the AI picker)
                 M.update(fresh()); M["needed"] = False; M["ai"]["slate_ai_provider"] = "claude"
                 ctx, pg = page(w, 1100 if w == 1440 else 1500, theme, ST={"scenario": "needs_decoder", "extra": {"needs": NEEDS}}); goto(pg)
-                pg.click('.tab[data-v="reports"]'); pg.click('#phead [data-go="library"]'); pg.wait_for_selector(".clr.vid", timeout=20000)
+                pg.click('.tab[data-v="library"]'); pg.wait_for_selector(".clr.vid", timeout=20000)
                 pg.locator(".clr.vid .th").first.click(); pg.wait_for_selector("#pl-state:not([hidden])", timeout=10000); pg.wait_for_timeout(800)
                 shot(pg, "5-inline-needs-player", tag)
                 pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
-                pg.click('.tab[data-v="more"]'); pg.click('.mitem[data-go="group"]'); pg.wait_for_selector(".rdy-inline"); pg.wait_for_timeout(300)
+                pg.evaluate("show('group')"); pg.wait_for_selector(".rdy-inline"); pg.wait_for_timeout(300)
                 shot(pg, "6-inline-needs-group", tag)
-                pg.click('.tab[data-v="more"]'); pg.click('.mitem[data-go="setup"]'); pg.wait_for_selector("#sl-ai"); pg.wait_for_timeout(600)
+                pg.evaluate("show('setup')"); pg.wait_for_selector("#sl-ai"); pg.wait_for_timeout(600)
                 if shots:
                     pg.locator(".rdy-panel").screenshot(path=os.path.join(shots, "7-setup-this-mac-panel-%s.png" % tag))
                     pg.locator("#sl-ai").scroll_into_view_if_needed(); pg.locator("#sl-ai").screenshot(path=os.path.join(shots, "8-slate-ai-picker-cli-%s.png" % tag))
