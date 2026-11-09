@@ -10,7 +10,7 @@ Only an inactive project or no connected assigned drive holds a job back; it the
 """
 from __future__ import annotations
 import json, logging, os, re, subprocess, threading, time
-from . import config, db, guard, volumes, engine, ident, notify, audit, mhl, clipmeta, meta, gear, live, wildcards, slatereader, choice, visible, role as rolemod
+from . import config, db, guard, volumes, engine, ident, notify, audit, mhl, clipmeta, meta, gear, live, wildcards, slatereader, choice, visible, foldertree, cardinfo, role as rolemod
 
 log = logging.getLogger("dit.chain")
 
@@ -87,7 +87,7 @@ class Hub:
             raise RuntimeError("this machine's role is %r, not primary: it never starts the copier (see dit/role.py)" % rolemod.role())
         db.init()
         config.ensure_dirs()
-        for step in (choice.seed_once, choice.cleanup_seeded_once, choice.cleanup_system_prompts_once):      # database rows only: touch no volume (see dit/choice.py). A failure here (audit log, a locked DB) must never keep the server down:
+        for step in (choice.seed_once, choice.cleanup_seeded_once, choice.cleanup_system_prompts_once, foldertree.snapshot_legacy, foldertree.backfill_slugs):      # database rows only: touch no volume (see dit/choice.py). A failure here (audit log, a locked DB) must never keep the server down:
             try:                                                          # the step logs, start goes on, and its once-flag is not stamped, so the next start tries again
                 step()
             except Exception:
@@ -611,9 +611,13 @@ class Hub:
             if v.get("volume_uuid") and c["volume_uuid"] == v["volume_uuid"]:
                 return c, "volume UUID"
         for c in cards:
+            # A reader serial is the READER's, not the card's: two different cards in one reader share it. A card with a different volume UUID is a reformatted or another card
+            # (a new card and a new roll), whatever it is called.
+            if c["volume_uuid"] and v.get("volume_uuid") and c["volume_uuid"] != v["volume_uuid"]:
+                continue
             if v.get("hw_serial") and c["serial"] == v["hw_serial"] and base_name(c["volume_name"]) == base_name(v["name"]):
                 return c, "reader serial + volume name"
-        for c in cards:                       # registered by hand with only a label: the weakest tier; the files can still overrule it
+        for c in cards:                       # registered by hand with only a label: the weakest tier. A NAME ALONE never decides: _on_card keeps this match only when the card's own files name the same camera.
             if not (c["volume_uuid"] or c["serial"] or c["id_token"]) and c["volume_name"] and base_name(c["volume_name"]) == base_name(v["name"]):
                 return c, "volume name (registered by label only)"
         return None, None
@@ -669,7 +673,7 @@ class Hub:
                 if j["source_uuid"] == v["volume_uuid"]:
                     return j                                        # the volume UUID is authoritative, whatever macOS calls the mount
                 continue
-            if base_name(j["source_name"]) == base_name(v["name"]) and j["source_serial"] == v.get("hw_serial"):
+            if base_name(j["source_name"]) == base_name(v["name"]) and j["source_serial"] and j["source_serial"] == v.get("hw_serial"):      # a name alone (no UUID, no serial on either side) is never the same card
                 return j
         return None
 
@@ -741,6 +745,12 @@ class Hub:
         ev = ident.read_evidence(v["mount"])
         cameras = db.q("SELECT * FROM camera WHERE project_id=?", (proj["id"],))
         card, how = self.match_roster(v, proj["id"])
+        v.pop("name_hint", None)
+        if card is not None and (how or "").startswith("volume name"):       # "do not get mixed by folder names": a label alone is not proof. Kept only when the card's own files name the same camera.
+            d0 = ident.decide(ev, cameras, None)
+            if not (d0["action"] == "start" and d0["camera"]):       # files that name a camera (the same: they agree; another: the old conflict question) keep the match; files that name none drop it
+                v["name_hint"] = card["card_label"]
+                card, how = None, None
         dec = ident.decide(ev, cameras, card["camera_id"] if card else None)
         if card is None and dec["action"] == "start" and dec["camera"]:
             cam = dec["camera"]
@@ -750,6 +760,8 @@ class Hub:
             card = db.one("SELECT * FROM card WHERE id=?", (cid,))
             how = "files: " + dec["reason"]
         resolved = dec["action"] == "start" and (card is not None)
+        if not resolved and v.get("name_hint"):
+            dec = dict(dec, reason=dec["reason"] + "; a card called %s is registered, but a name alone is not proof. Choose the camera yourself." % v["name_hint"])
         cam_row = dec["camera"] if resolved else None
         if resolved and card and card.get("camera_id") and (not cam_row or cam_row["id"] != card["camera_id"]):
             cam_row = db.one("SELECT * FROM camera WHERE id=?", (card["camera_id"],))
@@ -793,17 +805,129 @@ class Hub:
                       db.get_setting("algo", "xxh64"), db.now(), json.dumps({"evidence": ev, "decision": {k: dec[k] for k in ("action", "level", "reason")}, "how": how, "unresolved_stamp": "%s-%s" % (stamp, cardid)}),
                       cam["id"] if cam and resolved else None, operator, card["card_label"] if card and resolved else None,
                       "resolved" if resolved else "unresolved", dec["reason"] if not resolved else (how or dec["reason"])))
+        try:
+            snap = cardinfo.snapshot(v, card)
+            kind, clip_type = foldertree.kind_of_source(v["mount"])      # RV / RA / RP from the card's own FILES, read now while it is mounted (a card filed later may be gone)
+            snap["clip_type"] = clip_type
+            db.run("UPDATE job SET card_json=?, kind=? WHERE id=?", (json.dumps(snap), kind, jid))      # which card this came from, frozen now (no SMART, ever)
+        except Exception:
+            log.exception("card record")
         audit.log("job_created", job=jid, project=proj["name"], identity="resolved" if resolved else "unresolved", reason=dec["reason"])
         return jid
 
+    @staticmethod
+    def _role_choice(job):
+        try:
+            return json.loads(job.get("role_choice") or "{}")
+        except ValueError:
+            return {}
+
+    def _prepare_roles(self, job, roles, existing):
+        """Tree mode, for the copies about to be written: is the root an allowed place, are the structure's fixed folders there (created empty, idempotent, links refused), and is the card's
+        own roll folder claimed (an existing folder of that name is never adopted). -> (fails {role: text}, claimed {role: rel_dir with prefix}). One copy failing never touches another."""
+        fails, claimed = {}, {}
+        lay = json.loads(job["layout_json"]) if job.get("layout_json") else None
+        proj = db.one("SELECT name FROM project WHERE id=?", (job["project_id"],))
+        if lay:
+            tree = foldertree.tree_at_rev(job["project_id"], lay["rev"])
+        else:                                                      # an unresolved card: the structure in force builds its fixed folders now; the card is filed when its camera is known
+            dn = (db.one("SELECT n FROM shoot_day WHERE id=?", (job["day_id"],)) or {}).get("n")
+            cur = foldertree.tree_for_day(job["project_id"], dn)
+            tree = cur["tree"] if cur else None
+        for role, (row, v) in roles.items():
+            try:
+                why = foldertree.destination_refusal(v["mount"], role, job.get("source_path"))
+                if why:
+                    raise foldertree.TreeError(why)
+                if tree is None:
+                    raise foldertree.TreeError("the folder structure of this job is missing")
+                prefix = self.dest_prefix(v).strip("/")
+                created, total = foldertree.ensure_tree(v["mount"], prefix, tree, proj["name"])
+                if created:
+                    db.event("tree_created", "Created %d folders on %s" % (len(created), row["name"]), job["id"])
+            except foldertree.TreeError as e:
+                fails[role] = str(e)
+        return fails, claimed
+
+    def _claim_roles(self, job, roles, existing):
+        """After the answer to "which copies go ahead" is settled: make each card's own roll folder (claimed with mkdir; an existing one is never adopted, -2 / -3 is taken).
+        A copy that already has its folder (resume, retry) keeps it. -> (claimed {role: rel_dir with prefix}, fails {role: text})."""
+        lay = json.loads(job["layout_json"])
+        claimed, fails = {}, {}
+        for role, (row, v) in roles.items():
+            if existing.get(role, {}).get("rel_dir"):
+                continue
+            try:
+                claimed[role], n = foldertree.claim_landing(v["mount"], self.dest_prefix(v).strip("/"), lay["rel"])
+                if n > 1:
+                    notify.alert("folder_suffix", "A folder named %s already existed on %s, so this card went into %s." % (os.path.basename(lay["rel"]), row["name"], os.path.basename(claimed[role])),
+                                 card_key=self.job_view_key(job["id"]), level="warn", dedupe="suffix:%s:%s" % (job["id"], role), job_id=job["id"])
+            except foldertree.TreeError as e:
+                fails[role] = str(e)
+        return claimed, fails
+
+    def _ask_role_choice(self, job_id, bad, ok_roles, notes):
+        """One copy cannot get its folders and nothing is copied yet: the job waits and the page asks "Copy to A now" / "Wait for B". The card stays not safe to format until BOTH copies verify."""
+        bad_txt = "; ".join("Backup %s could not create its folders: %s" % (r, w) for r, w in bad.items())
+        msg = "%s. You can choose to copy to %s now and finish %s when it is fixed." % (bad_txt, " and ".join(ok_roles), " and ".join(bad))
+        st = {"state": "ask", "failed": bad, "ok": list(ok_roles), "at": db.now()}
+        db.run("UPDATE job SET state='waiting', reason=?, role_choice=? WHERE id=?", (msg[:300], json.dumps(st), job_id))
+        for r in bad:
+            db.run("INSERT INTO job_dest(job_id,role,state,reason) VALUES(?,?,?,?) ON CONFLICT(job_id,role) DO UPDATE SET state='failed', reason=excluded.reason", (job_id, r, "failed", bad[r]))
+        notify.alert("role_choice", msg[:300] + " The card is not safe to format until both copies are verified.", card_key=self.job_view_key(job_id), level="bad",
+                     dedupe="rolechoice:%s" % job_id, job_id=job_id)
+        audit.log("role_choice_asked", job=job_id, failed=list(bad), ok=list(ok_roles))
+
+    def choose_role(self, job_id, action):
+        """The answer to the question above. 'copy_now': copy to the working drive(s); the failed copy stays open (Retry finishes it). 'wait': nothing starts; Retry asks again."""
+        job = db.one("SELECT * FROM job WHERE id=?", (job_id,))
+        if not job:
+            raise KeyError("no such job")
+        st = self._role_choice(job)
+        if st.get("state") != "ask":
+            raise ValueError("job %s is not waiting for that answer" % job_id)
+        if action == "wait":
+            st["waiting"] = True
+            db.run("UPDATE job SET role_choice=? WHERE id=?", (json.dumps(st), job_id))
+            audit.log("role_choice", job=job_id, answer="wait")
+            return {"ok": True, "action": "wait"}
+        if action != "copy_now":
+            raise ValueError("action is copy_now or wait")
+        db.run("UPDATE job SET role_choice=?, state='queued', reason=NULL WHERE id=?", (json.dumps({"state": "go", "skip": list(st.get("failed") or {}), "at": db.now()}), job_id))
+        notify.resolve("rolechoice:%s" % job_id)
+        audit.log("role_choice", job=job_id, answer="copy_now", ok=st.get("ok"))
+        self.schedule(job_id)
+        return {"ok": True, "action": "copy_now"}
+
+    def pin_layout(self, job_id):
+        """Folder structure builder: the first time a RESOLVED job is scheduled in tree mode, its layout (path without drive prefix, shoot day, roll number, kind, tree revision) is written
+        to the job and never recomputed: resume, retry, a late Copy B or the Drive copy, and a tree edited in between all reuse it. -> the fresh job row. Legacy projects: unchanged."""
+        job = db.one("SELECT * FROM job WHERE id=?", (job_id,))
+        if job.get("layout_json") or job["identity"] != "resolved" or not job.get("camera_id"):
+            return job
+        proj = db.one("SELECT * FROM project WHERE id=?", (job["project_id"],))
+        day = db.one("SELECT * FROM shoot_day WHERE id=?", (job["day_id"],))
+        cam = db.one("SELECT * FROM camera WHERE id=?", (job["camera_id"],))
+        card = db.one("SELECT * FROM card WHERE id=?", (job["card_id"],)) if job.get("card_id") else None
+        lay = foldertree.pin(job, proj, day, cam, card, job.get("source_name"))
+        job = db.one("SELECT * FROM job WHERE id=?", (job_id,))
+        if lay and lay.get("missing"):
+            db.event("template_missing", "folder structure: " + "; ".join(lay["missing"]), job_id)
+        return job
+
     def layout(self, job):
+        if job.get("layout_json"):
+            try:
+                return json.loads(job["layout_json"])["rel"]
+            except (ValueError, KeyError):
+                pass
         proj = db.one("SELECT name FROM project WHERE id=?", (job["project_id"],))
         day = db.one("SELECT * FROM shoot_day WHERE id=?", (job["day_id"],))
         if job["identity"] == "resolved" and job.get("camera_id"):
             cam = db.one("SELECT label FROM camera WHERE id=?", (job["camera_id"],))
             base = "%s/D%02d_%s/%s_%s" % (proj["name"], day["n"], day["date"], slug(cam["label"]), slug(job.get("operator") or "NoOperator"))
             roll = job["roll"] or "ROLL"
-            tpl = db.get_setting("dest_template", None)             # destination path wildcards (dit/wildcards.py); empty = the layout above
+            tpl = foldertree.legacy_tpl(job["project_id"])          # the layout this project started with (snapshot per Mac); destination path wildcards (dit/wildcards.py); empty = the layout above
             if tpl and not wildcards.validate(tpl):
                 path, missing = wildcards.resolve(tpl, {"project": proj["name"], "day": day["n"], "date": day["date"], "camera": slug(cam["label"]), "operator": slug(job.get("operator") or "NoOperator"),
                                                         "roll": roll, "card": job.get("card_label"), "volume": job.get("source_name"), "source_folder": job.get("source_name")}, self._prescan_metas(job, tpl))
@@ -863,6 +987,15 @@ class Hub:
                 db.run("UPDATE job SET state='blocked', reason='the internal disk is nearly full (job journal needs room)' WHERE id=?", (job_id,))
                 notify.alert("internal_full", "Not starting: the internal disk has under 5 GB free.", card_key=key, level="bad", dedupe="intfull:%s" % job_id, job_id=job_id)
                 return
+            ch0 = self._role_choice(job)
+            if ch0.get("state") == "ask":
+                return                                  # waiting for the answer to "Copy to A now / Wait for B": nothing starts, reconcile leaves it alone
+            try:
+                job = self.pin_layout(job_id)           # folder structure builder: layout, shoot day and roll number are pinned once per job
+            except foldertree.TreeError as e:
+                db.run("UPDATE job SET state='blocked', reason=? WHERE id=?", ("Not started. The folder structure has a problem: %s" % e, job_id))
+                notify.alert("tree_invalid", "Not started. The folder structure has a problem: %s" % e, card_key=key, level="bad", dedupe="treeinv:%s" % job_id, job_id=job_id)
+                return
             assign = self.assignments(job["project_id"])
             conn, notes = {}, {}
             for role in ("A", "B"):
@@ -898,6 +1031,46 @@ class Hub:
                     dconn = (drow, dv)
             d_need = bool(dconn) and existing.get("D", {}).get("state") != "complete"
             need_roles = [r for r in ("A", "B") if existing.get(r, {}).get("state") != "complete" and r in conn]
+            claimed = {}
+            tree_on = bool(job.get("layout_json")) or (job["identity"] != "resolved" and foldertree.tree_for_day(job["project_id"], (db.one("SELECT n FROM shoot_day WHERE id=?", (job["day_id"],)) or {}).get("n")) is not None)
+            if tree_on:                                 # tree mode: fixed folders on every copy that will be written, the card's own roll folder claimed, per-role failure
+                fails, claimed = self._prepare_roles(job, {r: conn[r] for r in need_roles}, existing)
+                if dconn and d_need:
+                    why = foldertree.destination_refusal(dconn[1]["mount"], "D", job.get("source_path"))
+                    if why:
+                        fails["D"] = why
+                        dconn, d_need = None, False
+                for r, why in fails.items():
+                    if r in ("A", "B"):
+                        conn.pop(r, None)
+                        notes[r] = "Copy %s drive %s could not create its folders: %s" % (r, assign[r]["name"] if assign.get(r) else r, why)
+                need_roles = [r for r in need_roles if r not in fails]
+                done_any = any(existing.get(r, {}).get("state") == "complete" for r in ("A", "B"))
+                ch1 = self._role_choice(job)
+                bad_ab = {r: w for r, w in fails.items() if r in ("A", "B")}
+                if bad_ab and need_roles and not done_any and ch1.get("state") != "go":
+                    self._ask_role_choice(job_id, bad_ab, need_roles, notes)           # Copy to A now / Wait for B: nothing is copied until the user answers
+                    return
+                if bad_ab and not need_roles and not done_any and not d_need:
+                    msg = "Not started. No backup drive could create its folders. Nothing was copied. " + "; ".join(notes[r] for r in bad_ab)
+                    db.run("UPDATE job SET state='blocked', reason=? WHERE id=?", (msg[:300], job_id))
+                    for r in bad_ab:
+                        db.run("INSERT INTO job_dest(job_id,role,state,reason) VALUES(?,?,?,?) ON CONFLICT(job_id,role) DO UPDATE SET state='failed', reason=excluded.reason", (job_id, r, "failed", bad_ab[r]))
+                    notify.alert("tree_failed", msg[:300], card_key=key, level="bad", dedupe="treefail:%s" % job_id, job_id=job_id)
+                    return
+                for r in bad_ab:
+                    notify.alert("tree_role_failed", "Backup %s could not create its folders: %s" % (r, bad_ab[r]), card_key=key, level="warn", dedupe="treefail:%s:%s" % (job_id, r), job_id=job_id)
+            if job.get("layout_json") and need_roles:
+                claimed, cfails = self._claim_roles(job, {r: conn[r] for r in need_roles}, existing)
+                for r, why in cfails.items():
+                    conn.pop(r, None)
+                    notes[r] = "Copy %s drive %s could not create its folders: %s" % (r, assign[r]["name"] if assign.get(r) else r, why)
+                    notify.alert("tree_role_failed", "Backup %s could not create its folders: %s" % (r, why), card_key=key, level="warn", dedupe="treefail:%s:%s" % (job_id, r), job_id=job_id)
+                need_roles = [r for r in need_roles if r not in cfails]
+                if cfails and not need_roles and not d_need and not any(existing.get(r, {}).get("state") == "complete" for r in ("A", "B")):
+                    msg = "Not started. No backup drive could create its folders. Nothing was copied. " + "; ".join(notes[r] for r in cfails)
+                    db.run("UPDATE job SET state='blocked', reason=? WHERE id=?", (msg[:300], job_id))
+                    return
             incomplete_missing = [r for r in ("A", "B") if existing.get(r, {}).get("state") != "complete" and r not in conn]
             for role in ("A", "B"):
                 if role in conn:
@@ -934,7 +1107,7 @@ class Hub:
                             continue
                         row = drow
                     cur = existing.get(role, {}).get("rel_dir")
-                    rel = cur or self.unique_rel_dir(job, v["mount"], self.dest_prefix(v) + rel_first, None)
+                    rel = cur or claimed.get(role) or self.unique_rel_dir(job, v["mount"], self.dest_prefix(v) + rel_first, None)
                     dests[role] = {"root": v["mount"], "rel_dir": rel, "drive_id": row["id"], "skip": done}
                     db.run("INSERT INTO job_dest(job_id,role,drive_id,root,state,rel_dir) VALUES(?,?,?,?,?,?) ON CONFLICT(job_id,role) DO UPDATE SET "
                            "drive_id=excluded.drive_id, root=excluded.root, rel_dir=excluded.rel_dir, state=CASE WHEN job_dest.state='complete' THEN 'complete' ELSE 'pending' END, reason=NULL",
@@ -1134,7 +1307,13 @@ class Hub:
         try:
             if not known:
                 raise RuntimeError("the hash list for this copy is empty: no verified file to put in an MHL")
-            mhl_path = mhl.write_generation(root, known, job["algo"], comment="2T5 DIT+ job %d card %s" % (job_id, job.get("card_label") or job["source_name"]))
+            if job.get("layout_json") and role in ("A", "B"):         # the card record of this roll, written on the backup drive only and BEFORE the MHL is sealed, so the MHL lists it
+                try:
+                    ci = cardinfo.write_file(d["root"], d["rel_dir"], job, role)
+                    known[ci] = engine.hash_file(ci, job["algo"])
+                except Exception:
+                    log.exception("card info file")
+            mhl_path = mhl.write_generation(root, known, job["algo"], comment=cardinfo.mhl_comment(job, cardinfo.for_job(job)))
             listed = mhl.entries(mhl_path) if mhl_path else set()
             lost = sorted(os.path.relpath(p, root) for p in known if os.path.relpath(p, root) not in listed)
             if not listed or lost:
@@ -1360,6 +1539,14 @@ class Hub:
         job = db.one("SELECT * FROM job WHERE id=?", (job_id,))
         if job["identity"] != "resolved" or job_id in self.running:
             return
+        if not db.one("SELECT 1 FROM job_dest WHERE job_id=? AND rel_dir LIKE '%/_UNRESOLVED/%' LIMIT 1", (job_id,)):
+            return                                          # nothing of this job sits in _UNRESOLVED: nothing to file (and no layout to pin late)
+        try:
+            job = self.pin_layout(job_id)                   # tree mode: the layout is pinned now, at the moment the camera becomes known
+        except foldertree.TreeError as e:
+            notify.alert("tree_invalid", "Could not file the card: the folder structure has a problem: %s" % e, card_key=self.job_view_key(job_id), level="warn", dedupe="treeinv2:%s" % job_id, job_id=job_id)
+            return
+        tree_mode = bool(job.get("layout_json"))
         want = self.layout(job)
         for d in db.q("SELECT * FROM job_dest WHERE job_id=? AND state='complete' AND root IS NOT NULL AND role!='D'", (job_id,)):
             if d["rel_dir"] == want or "/_UNRESOLVED/" not in "/" + (d["rel_dir"] or ""):
@@ -1368,7 +1555,13 @@ class Hub:
                 continue
             tgt = self.unique_rel_dir(job, d["root"], want, None)
             try:
-                guard.safe_mkdirs(d["root"], os.path.dirname(tgt))
+                if tree_mode:
+                    lay = json.loads(job["layout_json"])
+                    pj = db.one("SELECT name FROM project WHERE id=?", (job["project_id"],))
+                    foldertree.ensure_tree(d["root"], "", foldertree.tree_at_rev(job["project_id"], lay["rev"]), pj["name"])
+                    guard.safe_mkdirs(d["root"], os.path.dirname(tgt), strict=True)
+                else:
+                    guard.safe_mkdirs(d["root"], os.path.dirname(tgt))
                 os.rename(os.path.join(d["root"], d["rel_dir"]), os.path.join(d["root"], tgt))
                 old_meta, new_meta = clipmeta.meta_rel(d["rel_dir"]), clipmeta.meta_rel(tgt)
                 if os.path.isdir(os.path.join(d["root"], old_meta)):
@@ -1377,7 +1570,7 @@ class Hub:
                 db.run("UPDATE job_dest SET rel_dir=? WHERE job_id=? AND role=?", (tgt, job_id, d["role"]))
                 db.run("UPDATE job SET rel_dest=? WHERE id=?", (tgt, job_id))
                 audit.log("move", job=job_id, role=d["role"], src=d["rel_dir"], dst=tgt, rechecked_checksums=False)
-            except OSError as e:
+            except (OSError, foldertree.TreeError, guard.GuardError) as e:
                 notify.alert("move_failed", "Could not file the card on %s: %s" % (d["role"], e), card_key=self.job_view_key(job_id), level="warn", dedupe="mv:%s:%s" % (job_id, d["role"]), job_id=job_id)
         if db.one("SELECT meta_done FROM job WHERE id=?", (job_id,))["meta_done"] == 0:
             j = db.one("SELECT * FROM job WHERE id=?", (job_id,))
@@ -1408,6 +1601,10 @@ class Hub:
             self.schedule(j["id"])
         for j in db.q("SELECT id FROM job WHERE identity='resolved' AND state IN ('done','one_copy')"):
             self.sync_layout(j["id"])
+        for p in db.q("SELECT DISTINCT project_id FROM job WHERE roll_no IS NOT NULL"):          # two Macs gave one camera the same roll number: say so (the folders did not merge: the second got -2)
+            for c in foldertree.roll_clashes(p["project_id"]):
+                notify.alert("roll_clash", "Two cards of %s have the same roll number R%02d (jobs %s). Their folders are separate; check the roll names." % (c["cam_slug"], c["roll_no"], ", ".join(map(str, c["jobs"]))),
+                             card_key=c["cam_slug"], level="warn", dedupe="rollclash:%s:%s:%s" % (p["project_id"], c["cam_slug"], c["roll_no"]), telegram=False)
         if db.get_setting("drive_copy_enabled", False):
             for j in db.q("SELECT * FROM job WHERE state='done' AND id NOT IN (SELECT job_id FROM job_dest WHERE role='D' AND state='complete') ORDER BY id"):
                 if j["id"] not in self.running and self._d_wanted(j):
@@ -1449,6 +1646,7 @@ class Hub:
         db.run("UPDATE job_dest SET state='failed', reason='retry of skipped files' WHERE job_id=? AND state='complete' AND role!='D' AND EXISTS "
                "(SELECT 1 FROM job_file_dest x WHERE x.job_id=job_dest.job_id AND x.role=job_dest.role AND x.state='skipped')", (job_id,))
         db.run("UPDATE job_file_dest SET state='pending', error=NULL WHERE job_id=? AND state IN ('failed','mismatch','skipped')", (job_id,))
+        db.run("UPDATE job SET role_choice=NULL WHERE id=?", (job_id,))             # Retry asks the folder question again (Copy B's folders may be fixed now)
         db.run("UPDATE job SET state='queued', reason=NULL WHERE id=? AND state NOT IN ('running','done')", (job_id,))
         audit.log("retry", job=job_id)
         self.schedule(job_id)

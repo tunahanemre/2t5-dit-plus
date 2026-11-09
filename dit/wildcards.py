@@ -21,9 +21,28 @@ DEFAULT = "{project}/D{day_n}_{date}/{camera}_{operator}/{roll}"            # do
 EXAMPLE_CAPTION_MAX = 40
 
 
-def safe(v, maxlen=60):
+RESERVED = {"CON", "PRN", "AUX", "NUL"} | {"COM%d" % i for i in range(1, 10)} | {"LPT%d" % i for i in range(1, 10)}
+# The pieces of the folder structure builder (dit/foldertree.py). They are filled by the caller in ctx (already shaped), never computed here.
+TREE_TOKENS = {"day_dir": "Day folder (D01-10-15OCT)", "roll_dir": "Roll folder (D01-RV-BMD6K-R01)", "day_nn": "Day number (01)", "month_nn": "Month number (10)",
+               "dom": "Day of month (15)", "mon": "Month name (OCT)", "kind": "Kind (RV, RA or RP)", "cam_slug": "Camera name for folders (BMD6K)", "roll_no": "Roll number (01)",
+               "clip_type": "Clip type (VIDEO, AUDIO, STILLS or MIXED)"}
+
+
+def reserved(name):
+    return str(name).split(".")[0].strip().upper() in RESERVED
+
+
+def safe(v, maxlen=60, strict=False):
     s = re.sub(r"[\x00-\x1f/\\:*?\"<>|]+", "-", str(v)).strip(" .-")
     s = re.sub(r"\s+", " ", s)[:maxlen].strip(" .-")
+    if strict:                                    # folder structure builder: NFC, no format / bidi characters, 255 UTF-8 bytes, no Windows reserved name
+        import unicodedata
+        s = "".join(ch for ch in unicodedata.normalize("NFC", s) if unicodedata.category(ch) != "Cf")
+        while len(s.encode("utf-8")) > 255:
+            s = s[:-1]
+        s = s.strip(" .-")
+        if s and reserved(s):
+            s += "-"
     return s
 
 
@@ -70,6 +89,9 @@ def resolve(template, ctx, clip_metas=()):
     vals = {"project": ctx.get("project"), "day": "D%02d" % ctx["day"] if ctx.get("day") is not None else "", "date": ctx.get("date"), "camera": ctx.get("camera"), "operator": ctx.get("operator"),
             "roll": ctx.get("roll"), "card": ctx.get("card"), "bin": ctx.get("card") or ctx.get("volume"), "volume": ctx.get("volume"), "source_folder": ctx.get("source_folder") or ctx.get("volume"),
             "submission_date": time.strftime("%Y-%m-%d", now), "submission_time": time.strftime("%H%M", now), "folder_structure": ""}
+    strict = bool(ctx.get("strict"))
+    for _t in TREE_TOKENS:                                     # folder structure builder pieces, filled by dit/foldertree.py
+        vals[_t] = ctx.get(_t)
     def sub(mm):
         t = mm.group(1)
         if t == "folder_structure":
@@ -81,7 +103,7 @@ def resolve(template, ctx, clip_metas=()):
         else:
             v = vals.get(t)
             why = "no value"
-        v = safe(v) if v not in (None, "") else ""
+        v = safe(v, strict=strict) if v not in (None, "") else ""
         if not v:
             missing.append("{%s}: %s" % (t, why))
             return "no-" + t

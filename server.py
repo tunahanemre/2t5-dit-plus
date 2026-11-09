@@ -157,7 +157,7 @@ OWNER_SETTINGS = {"nudge_on", "nudge_state", "tailnet_media", "slate_ai_provider
 _PAGE_PATH = re.compile(r"^/api/((project|report)/\d+/(delete|restore)|collections/\d+/(hide|restore))$")
 # What goes into client deliverables (track names, multicam groups, hand sync): window-only on this Mac's own address, never over the tailnet even with remote actions on,
 # refused on a fenced machine (not an owner path, so the fence check below still applies).
-_LOCAL_WRITE = re.compile(r"^/api/(names|mc/(regroup|split|nudge|rename|release)|sync/(pair|unpair|nudge|release))$")
+_LOCAL_WRITE = re.compile(r"^/api/(foldertree/(project/\d+(/full|/legacy)?|templates(/[^/]+/delete)?)|camera/\d+/slug|job/\d+/choose|names|mc/(regroup|split|nudge|rename|release)|sync/(pair|unpair|nudge|release))$")
 _DECODE = threading.BoundedSemaphore(2)                    # at most two footage decodes at once for the GET routes (frames, audio previews, slate images)
 
 
@@ -938,6 +938,140 @@ def _resume(jid, q, body, h):
 def _resolve(jid, q, body, h):
     j = HUB.resolve_identity(int(jid), int(body["camera_id"]), body.get("card_label"), body.get("operator"), bool(body.get("write_id_file")))
     return {"ok": True, "job": j["id"], "identity": j["identity"]}
+
+# ---- project folder structure builder (docs/FOLDERS-API.md) ----
+def _ft_state(pid):
+    from dit import foldertree as ft
+    p = db.one("SELECT id,name FROM project WHERE id=?", (pid,))
+    if not p:
+        raise KeyError("project")
+    cur = ft.current(pid)
+    legacy_tpl = ft.legacy_tpl(pid)
+    out = {"project_id": pid, "project": p["name"], "has_structure": bool(cur and not cur["legacy"]), "legacy": bool(cur is None or cur["legacy"]), "legacy_tpl": legacy_tpl,
+           "legacy_example": None, "rev": cur["rev"] if cur else 0, "tree": cur["tree"] if cur and not cur["legacy"] else None, "started_from": cur["started_from"] if cur else None,
+           "apply_from_day": cur["apply_from_day"] if cur else None, "roll_reset_daily": bool(cur and cur["roll_reset_daily"]),
+           "conflict": [{"id": h["id"], "rev": h["rev"], "who": h["who"], "created": h["created"], "tree": json.loads(h["json"] or "{}")} for h in (cur["conflict"] if cur else [])],
+           "from_legacy": ft.from_legacy(legacy_tpl) if (cur is None or cur["legacy"]) else None, "pieces": _ft_pieces(), "cameras": [{"id": c["id"], "label": c["label"], "slug": c.get("slug"),
+           "locked": projects.camera_slug_locked(c["id"])} for c in db.q("SELECT * FROM camera WHERE project_id=? ORDER BY id", (pid,))]}
+    return out
+
+
+def _ft_pieces():
+    from dit import wildcards
+    primary = ["project", "day_dir", "roll_dir", "date", "cam_slug", "card", "kind", "operator"]
+    lab = {**wildcards.JOB_TOKENS, **wildcards.CLIP_TOKENS, **wildcards.TREE_TOKENS}
+    rows = [{"token": t, "label": lab[t], "group": "main" if t in primary else "more"} for t in primary]
+    rows += [{"token": t, "label": l, "group": "more"} for t, l in lab.items() if t not in primary and t != "folder_structure"]
+    return rows
+
+
+@route("GET", "/api/foldertree/project/(\\d+)")
+def _ft_get(pid, q, body, h):
+    return _ft_state(int(pid))
+
+@route("POST", "/api/foldertree/preview")
+def _ft_preview(q, body, h):
+    from dit import foldertree as ft
+    tree = body.get("tree")
+    pid = body.get("project_id")
+    name = (db.one("SELECT name FROM project WHERE id=?", (int(pid),)) or {}).get("name") if pid else None
+    v = ft.validate(tree, name)
+    out = {"problems": v["problems"], "warnings": v["warnings"], "notes": v["notes"], "count": v["count"], "fixed": v["fixed"], "examples": [], "pieces": _ft_pieces()}
+    out["diff"] = None
+    if pid and not v["problems"]:                               # what saving would change, with how many offloads sit in each folder that is renamed, moved or removed (nothing is written)
+        cur = ft.current(int(pid))
+        if cur and not cur["legacy"]:
+            out["diff"] = ft.diff(cur["tree"], tree, int(pid), name)
+    if v["problems"]:
+        return out
+    proj = name or ft.SAMPLE["project"]
+    ctx = ft.sample_ctx(proj)
+    j = db.one("SELECT * FROM job WHERE id=?", (int(body["job"]),)) if body.get("job") else None
+    if j:                                                       # an example from a real card: its camera, day, operator and card label
+        cam = db.one("SELECT * FROM camera WHERE id=?", (j["camera_id"],)) if j.get("camera_id") else None
+        day = db.one("SELECT * FROM shoot_day WHERE id=?", (j["day_id"],))
+        if cam and day:
+            from dit import cardinfo
+            ctx = ft.make_ctx(proj, day["n"], day["date"], ft.slug_of(cam["label"]) if not cam.get("slug") else cam["slug"], j.get("kind") or "RV", int(j.get("roll_no") or 1), camera=chain.slug(cam["label"]),
+                              operator=chain.slug(j.get("operator") or "NoOperator"), roll=j.get("roll") or "A001", card=j.get("card_label") or "", volume=j.get("source_name") or "")
+    for r, lab in (("footage", "Camera cards"), ("sound", "Sound cards"), ("stills", "Photos")):
+        kind = ft.KIND_OF_ROLE[r]
+        c2 = dict(ctx, kind=kind, roll_dir=ft.roll_dir(int(ctx.get("day") or 1), kind, ctx.get("cam_slug") or "CAM", int(ctx.get("roll_no") or 1)))
+        try:
+            rel, miss = ft.landing(tree, r, c2, proj)
+            out["examples"].append({"role": r, "label": lab, "path": rel, "not_filled": miss})
+        except ft.TreeError as e:
+            out["examples"].append({"role": r, "label": lab, "path": None, "error": str(e)})
+    out["next"] = []
+    try:
+        c3 = dict(ctx, day=int(ctx.get("day") or 1) + 1, day_dir=ft.day_dir(int(ctx.get("day") or 1) + 1, ctx["date"]), cam_slug="CAMB")
+        c3["roll_dir"] = ft.roll_dir(int(c3["day"]), "RV", "CAMB", 1)
+        out["next"].append({"label": "Next day, other camera", "path": ft.landing(tree, "footage", c3, proj)[0]})
+    except (ft.TreeError, ValueError, KeyError):
+        pass
+    return out
+
+@route("POST", "/api/foldertree/project/(\\d+)")
+def _ft_save(pid, q, body, h):
+    from dit import foldertree as ft
+    try:
+        r = ft.save(int(pid), body.get("tree"), body.get("expect_rev"), "page", apply_from_day=body.get("apply_from_day"), roll_reset_daily=body.get("roll_reset_daily"), started_from=body.get("started_from"))
+    except ft.Conflict:
+        return 409, {"error": "The structure was changed elsewhere.", **_ft_state(int(pid))}
+    except ft.TreeError:
+        v = ft.validate(body.get("tree"), (db.one("SELECT name FROM project WHERE id=?", (int(pid),)) or {}).get("name"))
+        return 422, {"error": (v["problems"] or [{"msg": "This structure cannot be saved."}])[0]["msg"], "problems": v["problems"]}
+    return {"ok": True, "rev": r["rev"], "diff": r["diff"]}
+
+@route("POST", "/api/foldertree/project/(\\d+)/full")
+def _ft_full(pid, q, body, h):
+    from dit import foldertree as ft
+    cur = ft.current(int(pid))
+    if not cur or cur["legacy"]:
+        raise ValueError("This project has no folder structure yet. Switch to one first.")
+    full = ft.with_full(cur["tree"])
+    if body.get("preview"):
+        return {"count": ft.full_count(cur["tree"])}
+    r = ft.save(int(pid), full, body.get("expect_rev", cur["rev"]), "page", started_from=cur["started_from"])
+    return {"ok": True, "rev": r["rev"], "added": ft.full_count(cur["tree"]), "diff": r["diff"]}
+
+@route("POST", "/api/foldertree/project/(\\d+)/legacy")
+def _ft_legacy(pid, q, body, h):
+    from dit import foldertree as ft
+    return {"ok": True, "rev": ft.use_original_layout(int(pid), "page")["rev"]}
+
+@route("GET", "/api/foldertree/templates")
+def _ft_templates(q, body, h):
+    from dit import foldertree as ft
+    return {"templates": [{"id": t["id"], "name": t["name"], "builtin": t["builtin"], "tree": t["tree"]} for t in ft.templates()], "default": db.get_setting("default_folder_template", "2T5")}
+
+@route("POST", "/api/foldertree/templates")
+def _ft_tpl_save(q, body, h):
+    from dit import foldertree as ft
+    return {"ok": True, "id": ft.save_template(body.get("name"), body.get("tree"), body.get("id"))}
+
+@route("POST", "/api/foldertree/templates/([^/]+)/delete")
+def _ft_tpl_del(tid, q, body, h):
+    from dit import foldertree as ft
+    ft.delete_template(urllib.parse.unquote(tid))
+    return {"ok": True}
+
+@route("POST", "/api/camera/(\\d+)/slug")
+def _cam_slug(cid, q, body, h):
+    return {"ok": True, "slug": projects.set_camera_slug(int(cid), body.get("slug"), bool(body.get("confirm")))}
+
+@route("POST", "/api/job/(\\d+)/choose")
+def _choose(jid, q, body, h):
+    return HUB.choose_role(int(jid), body.get("action"))
+
+@route("GET", "/api/card/(\\d+)")
+def _cardrec(jid, q, body, h):
+    from dit import cardinfo
+    j = db.one("SELECT * FROM job WHERE id=?", (int(jid),))
+    if not j:
+        return 404, {"error": "no such job"}
+    rec = cardinfo.for_job(j)
+    return {"job_id": j["id"], "card": rec, "line": cardinfo.line(rec)}
 
 @route("POST", "/api/reverify")
 def _rv(q, body, h):

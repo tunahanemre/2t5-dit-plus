@@ -48,7 +48,25 @@ def job_card(hub, j):
             "identity": j["identity"], "identity_reason": j.get("identity_reason"), "evidence": ((g.get("evidence") or {}).get("items") or [])[:12], "decision": g.get("decision"),
             "progress": prog, "files": j["total_files"], "bytes": j["total_bytes"], "copies": dests, "safe": state == "done", "unsafe": bool(j["unsafe"]),
             "source_verified": j["source_verified"], "alerts": alerts, "started": j.get("started"), "finished": j.get("finished"), "day_id": j["day_id"], "project_id": j["project_id"],
-            "can_resolve": j["identity"] == "unresolved", "detected": _detected(j["id"]), **_safety(j)}
+            "can_resolve": j["identity"] == "unresolved", "detected": _detected(j["id"]), **_folders(j), **_safety(j)}
+
+
+def _folders(j):
+    """Folder structure fields of a job card: the card it came from, the pinned layout, and the open question when a copy could not get its folders."""
+    from . import cardinfo
+    out = {"card_info": cardinfo.for_job(j) or None, "card_line": cardinfo.line(cardinfo.for_job(j)) or None, "layout": None, "role_choice": None}
+    try:
+        if j.get("layout_json"):
+            lay = json.loads(j["layout_json"])
+            out["layout"] = {k: lay.get(k) for k in ("rel", "rev", "day_n", "day_date", "roll_no", "cam_slug", "kind", "clip_type")}
+        st = json.loads(j.get("role_choice") or "{}")
+        if st.get("state") == "ask":
+            out["role_choice"] = {"failed": st.get("failed"), "ok": st.get("ok"), "waiting": bool(st.get("waiting")),
+                                  "question": "Backup %s could not create its folders. You can choose to copy to %s now and finish %s when it is fixed." % (" and ".join(st.get("failed") or {}), " and ".join(st.get("ok") or []), " and ".join(st.get("failed") or {})),
+                                  "actions": [{"id": "copy_now", "label": "Copy to %s now" % " and ".join(st.get("ok") or [])}, {"id": "wait", "label": "Wait for %s" % " and ".join(st.get("failed") or {})}]}
+    except ValueError:
+        pass
+    return out
 
 
 def drive_card(hub, v=None, row=None):

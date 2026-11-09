@@ -119,6 +119,17 @@ CREATE TABLE IF NOT EXISTS collection(
   id INTEGER PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('report','smart','manual')), source_json TEXT NOT NULL DEFAULT '{}', project_id INTEGER, ckey TEXT,
   created TEXT NOT NULL, deleted_at TEXT, restored_at TEXT, deleted_by INTEGER);
 CREATE INDEX IF NOT EXISTS ix_collection_ckey ON collection(ckey);
+CREATE TABLE IF NOT EXISTS project_tree(
+  id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, rev INTEGER NOT NULL, base_id INTEGER, json TEXT NOT NULL DEFAULT '{}', roll_reset_daily INTEGER NOT NULL DEFAULT 0,
+  apply_from_day INTEGER, started_from TEXT, legacy INTEGER NOT NULL DEFAULT 0, merges TEXT NOT NULL DEFAULT '[]', who TEXT, created TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS ix_project_tree ON project_tree(project_id, rev);
+CREATE TRIGGER IF NOT EXISTS project_tree_no_update BEFORE UPDATE ON project_tree WHEN dit_applying()=0 BEGIN SELECT RAISE(ABORT,'project_tree is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS project_tree_no_delete BEFORE DELETE ON project_tree WHEN dit_applying()=0 BEGIN SELECT RAISE(ABORT,'project_tree is append-only'); END;
+CREATE TABLE IF NOT EXISTS folder_tpl(
+  id INTEGER PRIMARY KEY, tkey TEXT NOT NULL, name TEXT NOT NULL, json TEXT NOT NULL DEFAULT '{}', deleted INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS ix_folder_tpl ON folder_tpl(tkey);
+CREATE TRIGGER IF NOT EXISTS folder_tpl_no_update BEFORE UPDATE ON folder_tpl WHEN dit_applying()=0 BEGIN SELECT RAISE(ABORT,'folder_tpl is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS folder_tpl_no_delete BEFORE DELETE ON folder_tpl WHEN dit_applying()=0 BEGIN SELECT RAISE(ABORT,'folder_tpl is append-only'); END;
 """
 
 _local = threading.local()
@@ -140,6 +151,13 @@ def init(path=None):
             c.execute("ALTER TABLE camera ADD COLUMN %s %s" % (col, ddl))
     if "decode_json" not in {r[1] for r in c.execute("PRAGMA table_info(job)")}:       # decode counts for the tile and the clearance validity check (card safety, 2026-11-08)
         c.execute("ALTER TABLE job ADD COLUMN decode_json TEXT")
+    for tbl, cols in (("camera", (("slug", "TEXT"),)),                                      # folder structure builder (2026-11-09): the camera name used in folder names, stable once its first card is offloaded
+                      ("job", (("day_n", "INTEGER"), ("day_date", "TEXT"), ("roll_no", "INTEGER"), ("cam_slug", "TEXT"), ("kind", "TEXT"), ("layout_json", "TEXT"),
+                               ("tree_rev", "INTEGER"), ("card_json", "TEXT"), ("role_choice", "TEXT")))):
+        have_t = {r[1] for r in c.execute("PRAGMA table_info(%s)" % tbl)}
+        for col, ddl in cols:
+            if col not in have_t:
+                c.execute("ALTER TABLE %s ADD COLUMN %s %s" % (tbl, col, ddl))
     for t in ("project", "shoot_day", "camera"):            # expected recording settings per level (calculator wiring, 2026-11-07)
         if "expected_json" not in {r[1] for r in c.execute("PRAGMA table_info(%s)" % t)}:
             c.execute("ALTER TABLE %s ADD COLUMN expected_json TEXT" % t)
@@ -167,7 +185,7 @@ def one(sql, args=()):
     r = conn().execute(sql, args).fetchone()
     return dict(r) if r else None
 
-_ID_TABLES = ("project", "shoot_day", "camera", "card", "drive", "job", "report", "alert", "event", "av_sync", "card_clearance", "gap_note", "track_name", "collection")
+_ID_TABLES = ("project", "shoot_day", "camera", "card", "drive", "job", "report", "alert", "event", "av_sync", "card_clearance", "gap_note", "track_name", "collection", "project_tree", "folder_tpl")
 _INS = re.compile(r"^\s*INSERT\s+INTO\s+(\w+)\s*\(([^)]*)\)\s*VALUES\s*\(", re.I)
 
 
