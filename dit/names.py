@@ -16,7 +16,10 @@ MAX_LEN = 32
 GROUP_LEN = 60
 MAX_CH = 64
 MAX_ROWS = 200
-BAD_CHARS = set('/\\:*?"<>|%;=[],\'')
+# Refused: what breaks a file path (/ \ :) and what a filter graph, a quoted cell or a template treats as syntax. Apostrophe, comma and dot are ALLOWED ("Sam's Lav",
+# "Boom 1,2", "Mr. Smith"): every sink escapes them (ALE: tab/CR/LF only, EDL comment lines, XML/FCPXML by the serialiser, CSV by quoting, drawtext by dailies._e1/_e2,
+# stream titles by argv, report HTML/PDF by html.escape). tests/test_sync_followups.py runs all three names through each sink.
+BAD_CHARS = set('/\\:*?"<>|%;=[]')
 MIX_RE = re.compile(r"^(mix|mixdown|master|ltrt|lt/rt)", re.I)
 
 
@@ -34,8 +37,9 @@ def clean(s, limit=MAX_LEN):
     or filter graphs, trimmed. Never raises: a hostile row from the other Mac is made harmless here, at the point of use."""
     s = unicodedata.normalize("NFC", str(s or ""))
     s = "".join(c for c in s if unicodedata.category(c) not in ("Cc", "Cf", "Cs"))
-    s = "".join(" " if (c in BAD_CHARS or c == ".") else c for c in s)
-    return re.sub(r"\s+", " ", s).strip()[:limit]
+    s = "".join(" " if c in BAD_CHARS else c for c in s)
+    s = re.sub(r"\s+", " ", s).strip()[:limit]
+    return "" if set(s) <= {".", " "} else s                       # only dots ("." / "..") is not a name: the caller falls back to the default
 
 
 def validate(name, limit=MAX_LEN):
@@ -51,8 +55,8 @@ def validate(name, limit=MAX_LEN):
     forb = sorted({c for c in s if c in BAD_CHARS})
     if forb:
         raise NameError_("A name cannot contain %s" % " ".join(forb))
-    if "." in s:
-        raise NameError_("A name cannot contain a dot")
+    if set(s) <= {".", " "}:
+        raise NameError_("A name cannot be only dots")
     return s
 
 

@@ -8,6 +8,7 @@ from . import avsync, db, notify, slate as slatem, names, tc as tcm
 
 log = logging.getLogger("dit.syncstatus")
 
+SOUND_CARD_WAIT = "waiting for the sound card: no sound card offloaded for this day"
 EXPLAINED_SOUND = {"roomtone": "room tone", "wild": "wild track", "falsestart": "false start", "nogood": "marked no good"}
 HIGHSPEED_RATIO = 1.01
 
@@ -39,9 +40,47 @@ def _has_audio(m):
     return bool((m.get("technical") or {}).get("audio")) and os.path.splitext(m.get("file") or "")[1].lower() not in avsync.NO_AUDIO_DECODE
 
 
-def explained_video(c, pool=None):
+def recorder_mode(project_id, day_id, ctx=None):
+    """The production's answer to "Separate sound recorder?" (expected setting `sound_recorder`, project level, a shooting day may override): 'yes', 'no' or '' (not set)."""
+    k = (project_id, day_id)
+    if ctx is not None and k in ctx:
+        return ctx[k]
+    try:
+        from . import expect
+        v = str(expect.effective(project_id, day_id).get("sound_recorder") or "").lower()
+    except Exception:
+        v = ""
+    v = v if v in ("yes", "no") else ""
+    if ctx is not None:
+        ctx[k] = v
+    return v
+
+
+def _sound_card_state(c, pool, ctx=None):
+    """For a picture clip with no camera audio and no recorder file in its window: 'nosound' (nobody expects a recorder), 'waiting' (a recorder is in use but no sound card of THIS day
+    has been offloaded) or 'open' (the day's sound is here and no file covers this clip: an ordinary unmatched picture). A recorder is "in use" when the production says Yes, or
+    when it is not set and the project already holds a sound file on any day."""
+    mode = recorder_mode(c["project_id"], c.get("day_id"), ctx)
+    if mode == "no":
+        return "nosound"
+    if mode != "yes" and not pool:
+        return "nosound"
+    return "open" if any(a.get("day_id") == c.get("day_id") for a in pool or ()) else "waiting"
+
+
+def _near_sound(c, pool):
+    return [a for a in pool if avsync._eligible(c, a) and avsync.combined(avsync.evidence(c, a)) >= avsync.CAND_MIN]
+
+
+def waiting_for_sound_card(c, pool, ctx=None):
+    """True when this picture clip (no camera audio, no recorder file in its window) belongs to a day for which no sound card has been offloaded yet, and a recorder is in use."""
+    return pool is not None and not _has_audio(c["m"]) and not _near_sound(c, pool) and _sound_card_state(c, pool, ctx) == "waiting"
+
+
+def explained_video(c, pool=None, ctx=None):
     """(key, text) when a picture clip is not expected to have recorder sound: marked MOS (by a person or read from the slate), high-speed (sensor rate differs from the playback
-    rate), or no camera audio and no sound recorded in its window."""
+    rate), or no camera audio and no recorder expected (the production says No, or no sound exists in the project). A clip whose DAY has no sound card yet is NOT explained: it waits
+    for the sound card (waiting_for_sound_card) and raises the day alert."""
     m, t = c["m"], c["m"].get("technical") or {}
     rd = m.get("slate_read") or {}
     if slatem.get_own(m, "mos", False) or rd.get("mos"):
@@ -53,9 +92,8 @@ def explained_video(c, pool=None):
     except (TypeError, ValueError, ZeroDivisionError):
         pass
     if pool is not None and not _has_audio(m):
-        near = [a for a in pool if avsync._eligible(c, a) and avsync.combined(avsync.evidence(c, a)) >= avsync.CAND_MIN]
-        if not near:
-            return "nosound", "no camera audio and no recorder sound in its window"
+        if not _near_sound(c, pool) and _sound_card_state(c, pool, ctx) == "nosound":
+            return "nosound", ("no sound expected (separate sound recorder: No)" if recorder_mode(c["project_id"], c.get("day_id"), ctx) == "no" else "no camera audio and no sound recorder in this project")
     return None
 
 
@@ -96,16 +134,20 @@ def annotate_unmatched(raw=None):
     sound_pool = {p: [a for a in d["sound"] if (a["m"].get("sound") or {}).get("rate")] for p, d in pools.items()}
     backups = {p: avsync.backup_copies(sound_pool[p]) for p in sound_pool}
     out = {"video": [], "sound": []}
+    ctx = {}
     for kind in ("video", "sound"):
         for r in (raw or avsync.unmatched())[kind]:
             c = by.get((r["job_id"], r["rel"]))
             if not c:
                 continue
             info = idx[kind].get(c["key"]) or {}
-            ex = explained_video(c, sound_pool.get(c["project_id"])) if kind == "video" else explained_sound(c, backups.get(c["project_id"], {}))
+            ex = explained_video(c, sound_pool.get(c["project_id"]), ctx) if kind == "video" else explained_sound(c, backups.get(c["project_id"], {}))
             waiting = (info.get("waiting") if kind == "video" else None)
             reason = ex[1] if ex else (video_reason(c, info) if kind == "video" else sound_reason(c, info, bool(pools.get(c["project_id"], {}).get("video"))))
-            out[kind].append({**r, "reason": reason, "explained": ex[0] if ex else None, "waiting": waiting})
+            wc = kind == "video" and not ex and not waiting and waiting_for_sound_card(c, sound_pool.get(c["project_id"]), ctx)
+            if wc:
+                reason = SOUND_CARD_WAIT
+            out[kind].append({**r, "reason": reason, "explained": ex[0] if ex else None, "waiting": waiting, **({"waiting_sound_card": True} if wc else {})})
     return out
 
 
@@ -214,7 +256,8 @@ def card(job_id):
     sound_pool = [a for a in clips if a["kind"] == "sound" and (a["m"].get("sound") or {}).get("rate")]
     backups = avsync.backup_copies(sound_pool)
     anyv = any(c["kind"] == "video" for c in clips)
-    video = {"clips": 0, "matched": 0, "candidates": 0, "not_placed": 0, "waiting": 0, "explained": {"mos": 0, "highspeed": 0, "nosound": 0}}
+    ctx = {}
+    video = {"clips": 0, "matched": 0, "candidates": 0, "not_placed": 0, "waiting": 0, "waiting_sound_card": 0, "explained": {"mos": 0, "highspeed": 0, "nosound": 0}}
     sound = {"files": 0, "matched": 0, "unmatched": 0, "waiting": 0, "explained": {"wild": 0, "roomtone": 0, "falsestart": 0, "nogood": 0, "backup": 0}}
     items = []
     for c in mine:
@@ -224,12 +267,16 @@ def card(job_id):
             if info["state"] == "matched":
                 video["matched"] += 1
                 continue
-            ex = explained_video(c, sound_pool)
+            ex = explained_video(c, sound_pool, ctx)
             if ex:
                 video["explained"][ex[0]] = video["explained"].get(ex[0], 0) + 1
                 continue
             if info.get("pending") or info.get("waiting"):
                 video["waiting"] += 1
+                continue
+            if waiting_for_sound_card(c, sound_pool, ctx):
+                video["waiting_sound_card"] += 1
+                items.append({"job_id": c["job_id"], "rel": c["rel"], "name": c["name"], "kind": "video", "state": "waiting_sound_card", "reason": SOUND_CARD_WAIT, "explained": None})
                 continue
             video["candidates" if info["state"] == "candidates" else "not_placed"] += 1
             items.append({"job_id": c["job_id"], "rel": c["rel"], "name": c["name"], "kind": "video", "state": info["state"], "reason": video_reason(c, info), "explained": None})
@@ -400,6 +447,61 @@ KINDS = {
     "sync_waiting": ("Sync on card %s is waiting for a file on the other Mac (%d clip(s))", "video", "waiting"),
     "sync_not_placed": ("%d clip(s) of card %s are not placed in a multicam group", "multicam", "not_placed"),
 }
+
+
+_day_alert_at = [0.0]
+
+
+def raise_sound_card_alerts(force=False):
+    """Housekeeping (called with the gap alerts, every 20 s; it looks at most once a minute): a shooting day whose picture clips are waiting for a sound card (a recorder is in use, no
+    sound file of that day has been offloaded) raises ONE info alert "No sound card offloaded for D03 (date)" once the newest card of that day finished `gap_alert_after_min`
+    minutes ago (the gap alerts' wait: an out-of-order offload is normal). It resolves by itself when a sound file of the day arrives, when the production says No recorder, or
+    when the clips are explained. Drawer only, no Telegram. -> {'raised': n, 'resolved': n}"""
+    import time as _t
+    now = _t.time()
+    out = {"raised": 0, "resolved": 0}
+    if not force and now - _day_alert_at[0] < 60:
+        return out
+    _day_alert_at[0] = now
+    from . import visible
+    after = db.num_setting("gap_alert_after_min", 20) * 60
+    seen, live = set(), set()
+    for p in db.q("SELECT DISTINCT project_id FROM job WHERE state IN ('done','one_copy','attention') AND finished IS NOT NULL AND finished > ?", (_t.strftime("%Y-%m-%dT%H:%M:%S", _t.localtime(now - 3 * 86400)),)):
+        pid = p["project_id"]
+        if visible.project_settled(pid):
+            continue
+        seen.add(pid)
+        clips = avsync.load_clips(pid)
+        idx = avsync.link_index()
+        pool = [a for a in clips if a["kind"] == "sound" and (a["m"].get("sound") or {}).get("rate")]
+        ctx, days = {}, {}
+        for c in clips:
+            if c["kind"] != "video" or c.get("day_id") is None:
+                continue
+            info = idx["video"].get(c["key"]) or {}
+            if info.get("state") == "matched" or info.get("pending") or info.get("waiting") or explained_video(c, pool, ctx):
+                continue
+            if waiting_for_sound_card(c, pool, ctx):
+                days.setdefault(c["day_id"], set()).add(c["job_id"])
+        for day_id, jobs in days.items():
+            r = db.one("SELECT MAX(finished) f FROM job WHERE id IN (%s) AND finished IS NOT NULL" % ",".join("?" * len(jobs)), tuple(jobs))
+            try:
+                t_fin = _t.mktime(_t.strptime((r["f"] or "")[:19], "%Y-%m-%dT%H:%M:%S"))
+            except (ValueError, TypeError):
+                continue
+            if now - t_fin < after:
+                continue
+            d = db.one("SELECT n, date FROM shoot_day WHERE id=?", (day_id,)) or {}
+            dd = "sync:day:%s:sound_card" % day_id
+            live.add(dd)
+            text = "No sound card offloaded for D%02d (%s): %d picture card(s) wait for it" % (d.get("n") or 0, d.get("date") or "?", len(jobs))
+            if notify.alert("sync_sound_card", text, card_key="D%02d" % (d.get("n") or 0), level="info", dedupe=dd, project_id=pid, telegram=False):
+                out["raised"] += 1
+    for a in db.q("SELECT dedupe, project_id FROM alert WHERE kind='sync_sound_card' AND active=1"):
+        if a["project_id"] in seen and a["dedupe"] not in live:
+            notify.resolve(a["dedupe"])
+            out["resolved"] += 1
+    return out
 
 
 def run_alerts(project_id=None):

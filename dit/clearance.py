@@ -425,12 +425,17 @@ def _sync_summary(s):
         if v.get("clips"):
             expl = sum((v.get("explained") or {}).values())
             want = max(0, v["clips"] - expl)
-            left = max(0, want - v.get("matched", 0) - v.get("waiting", 0))
+            wsc = v.get("waiting_sound_card", 0)
+            left = max(0, want - v.get("matched", 0) - v.get("waiting", 0) - wsc)
             nos = (v.get("explained") or {}).get("nosound", 0)
-            if want == 0 and nos:                           # "0 of 0 matched" reads as done; the truth is that no sound has arrived to match against
-                parts.append("%d clip%s with no camera audio; no sound card has been offloaded for %s yet" % (nos, "" if nos == 1 else "s", "it" if nos == 1 else "them"))
+            if wsc and wsc >= want - v.get("matched", 0):   # every clip still open is waiting for a sound card that was not offloaded: say so instead of "0 of N matched"
+                parts.append("%d clip%s with no camera audio; no sound card offloaded for this day" % (wsc, "" if wsc == 1 else "s"))
+            elif want == 0 and nos:                         # "0 of 0 matched" reads as done; nobody expects sound for these
+                parts.append("%d clip%s with no camera audio; no sound expected" % (nos, "" if nos == 1 else "s"))
             else:
                 p = "%d of %d clips matched to sound" % (v.get("matched", 0), want)
+                if wsc:
+                    p += "; %d waiting for a sound card (none offloaded for this day)" % wsc
                 if v.get("waiting"):
                     p += "; %d still waiting" % v["waiting"]
                 if left:

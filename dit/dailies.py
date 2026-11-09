@@ -449,7 +449,7 @@ def synced_audio(links, idx0, player, ratio, n_prev, max_streams=16):
         labs = chans[key]
         out = "o%d" % j
         fc.append(("".join("[%s]" % x[0] for x in labs) + "amix=inputs=%d:normalize=0:duration=longest[%s]" % (len(labs), out)) if len(labs) > 1 else "[%s]anull[%s]" % (labs[0][0], out))
-        nm = re.sub(r"[^\w .+-]", "", labs[0][1]) or "Tr%d" % key[2]
+        nm = re.sub(r"[^\w .+,'-]", "", labs[0][1]) or "Tr%d" % key[2]        # argv, never a filter graph: apostrophe, comma and dot are safe in a stream title
         maps += ["-map", "[%s]" % out]
         si = n_prev + len(maps) // 2 - 1
         md += ["-metadata:s:a:%d" % si, "title=%s" % nm, "-metadata:s:a:%d" % si, "handler_name=%s" % nm]

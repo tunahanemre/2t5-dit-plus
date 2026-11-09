@@ -22,11 +22,11 @@
     /* card safety (spec 3.5) and sound sync (D7): titles; "Show" opens the clearance drawer for the first group */
     decode_failed: ['Decode check failed', 'offload'], decode_warn: ['Decode check warning', 'offload'], clearance_withdrawn: ['Clearance withdrawn', 'offload'], clearance_invalid: ['Clearance no longer valid', 'offload'],
     gaps_open: ['Missing clips', 'reports'], gaps_at_close: ['Gaps at day close', 'reports'],
-    sync_unmatched_picture: ['Picture without sound', 'library'], sync_unmatched_sound: ['Sound without picture', 'library'], sync_waiting: ['Waiting for the sound card', 'library'], sync_drift: ['Sound drifts', 'library'],
+    sync_unmatched_picture: ['Picture without sound', 'library'], sync_unmatched_sound: ['Sound without picture', 'library'], sync_waiting: ['Waiting for the sound card', 'library'], sync_sound_card: ['No sound card for this day', 'library'], sync_drift: ['Sound drifts', 'library'],
     sync_tc_jam: ['Timecode jam lost', 'library'], sync_not_placed: ['Camera not placed', 'library'], sync_group: ['Sound sync', 'library']
   };
   /* info alerts of these kinds never count in the bell badge (they are lists, not events); the sound-sync kinds fold into ONE row per card */
-  const NO_BADGE = new Set(['decode_warn', 'gaps_open', 'sync_unmatched_picture', 'sync_unmatched_sound', 'sync_waiting', 'sync_drift', 'sync_tc_jam', 'sync_not_placed', 'sync_group']);
+  const NO_BADGE = new Set(['decode_warn', 'gaps_open', 'sync_unmatched_picture', 'sync_unmatched_sound', 'sync_waiting', 'sync_sound_card', 'sync_drift', 'sync_tc_jam', 'sync_not_placed', 'sync_group']);
   const SAFETY_KINDS = new Set(['decode_failed', 'decode_warn', 'clearance_withdrawn', 'clearance_invalid', 'gaps_open', 'gaps_at_close']);
   function foldSync(list) {
     const by = new Map(), out = [];

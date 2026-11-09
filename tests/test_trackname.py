@@ -73,7 +73,7 @@ def test_a_mixers_different_ixml_name_survives_a_recorder_rename(lite):
 def test_name_check_plain_sentences(lite):
     wj, wr, _ = sound(lite)
     ref = names.file_ref(wj, wr)
-    for bad, word in (("a/b", "/"), ("x" * 33, "32"), ("a‮b", "hidden"), ("a​b", "hidden"), ("A.B", "dot"), ("a'b", "'"), ("a;b", ";"), ("a\x07b", "hidden")):
+    for bad, word in (("a/b", "/"), ("x" * 33, "32"), ("a‮b", "hidden"), ("a​b", "hidden"), ("..", "dots"), ("a%b", "%"), ("a;b", ";"), ("a\x07b", "hidden")):
         with pytest.raises(names.NameError_) as e:
             names.set_name(pid(), "file", ref, 1, bad)
         assert word in str(e.value)
