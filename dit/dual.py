@@ -15,7 +15,7 @@ from . import config, db, node, role, audit, group, VERSION
 
 log = logging.getLogger("dit.dual")
 
-PROTOCOL = 6                                   # bump when the wire format or the replicated column set changes meaning (5: project_tree, folder_tpl; 6: release line: collection + copy_erased, project_delivery on top of 5)
+PROTOCOL = 5                                   # bump when the wire format or the replicated column set changes meaning (5, the release line: project_tree + folder_tpl (folders), collection (clips), copy_erased + project_delivery (format); the live Macs run 4, so an older Mac pauses sync cleanly)
 SEP = "\x1f"
 SKEW_LIMIT_S = 300                             # a peer row stamped more than this after the peer's own clock is quarantined
 BATCH = 400
