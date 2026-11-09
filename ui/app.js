@@ -63,7 +63,7 @@ function progHtml(c) {
 function evidence(c) {
   const ev = (c.evidence || []);
   const rows = [['Identity', c.identity === 'unresolved' ? 'copied, identity needs you' : 'resolved'], ['Why', c.identity_reason], ['Decision', c.decision && c.decision.reason]].concat(ev.map((e) => [e.kind + ' / ' + e.field, e.value + ' (' + e.source + ')']));
-  return `<details class="sec2" data-det="${esc(c.key)}"${S.det.has(c.key) ? ' open' : ''}><summary>Details</summary><dl class="kv">${rows.filter((r) => r[1]).map((r) => `<dt>${esc(r[0])}</dt><dd>${esc(r[1])}</dd>`).join('')}<dt>Card</dt><dd>${esc(c.name)} ${c.serial ? '· ' + esc(c.serial) : ''} ${c.capacity ? '· ' + fb(c.capacity) : ''}</dd><dt>Mounted</dt><dd>${c.read_only ? 'read-only' : 'read-write (could not be made read-only; it is only ever opened read-only)'}</dd></dl></details>`;
+  return `<details class="sec2" data-det="${esc(c.key)}"${S.det.has(c.key) ? ' open' : ''}><summary>Details</summary><dl class="kv">${rows.filter((r) => r[1]).map((r) => `<dt>${esc(r[0])}</dt><dd>${esc(r[1])}</dd>`).join('')}${window.DITFolders && c.card_info ? DITFolders.cardRows(c) : `<dt>Card</dt><dd>${esc(c.name)} ${c.serial ? '· ' + esc(c.serial) : ''} ${c.capacity ? '· ' + fb(c.capacity) : ''}</dd>`}<dt>Mounted</dt><dd>${c.read_only ? 'read-only' : 'read-write (could not be made read-only; it is only ever opened read-only)'}</dd></dl></details>`;
 }
 /* Eject with a short inline confirm (no native dialog): first click asks, second click ejects. The server refuses anything that is not safe. */
 function ejectBtn(key, mount, name, label, ask) {
@@ -78,6 +78,7 @@ function cardCard(c) {
   if (c.state === 'one_copy') notes += `<div class="note bad"><b>One copy only. Not safe to eject or format yet.</b> ${esc(c.reason || '')} It completes by itself when the missing drive is plugged in.</div>`;
   if (c.state === 'mhl_error') notes += '<div class="note bad"><b>Do not format this card yet.</b> Both copies are verified. Only the MHL file needs redoing.</div>';
   else if (c.state === 'attention') notes += `<div class="note bad">${esc(c.reason || '')}</div>`;
+  if (window.DITFolders && c.tree_fail) notes += DITFolders.treeFail(c);                      /* Backup B could not create its folders: the Copy to A now / Wait for B choice */
   if (c.state === 'waiting') notes += `<div class="note">${esc(c.reason || 'Waiting for a backup drive')}. It starts by itself when one is plugged in.</div>`;
   if (c.state === 'paused' || c.state === 'blocked') notes += `<div class="note">${esc(c.reason || '')}</div>`;
   if (c.detected && c.detected.line) notes += detectedHtml(c.detected, c.family);
@@ -98,7 +99,7 @@ function cardCard(c) {
   if (c.safe && c.mount && !S.ro) btn.push(ejectBtn(c.key, c.mount, c.name, 'Eject card', decodePending && window.SAFE_T ? SAFE_T.decodeEjectAsk : ''));      /* the last step of the shoot day: only on a verified card (review ux-shoot-day-04) */
   const cl = camLetter(c.camera);
   return `<article class="dc ${cls(c)}" data-key="${esc(c.key)}"><h3><button class="grip" data-grip aria-label="Drag to reorder; Up and Down keys also move it"><i></i><i></i><i></i></button>${cl ? `<i class="sw lg cam-${cl}" title="Camera ${cl}"></i>` : ''}${title}<span class="chip">card</span>${delChip(c)}</h3>
-  <div class="where">${esc(who)}${who ? ' · ' : ''}${esc(c.name)}${c.family ? ' · ' + esc(c.family) : ''}</div>
+  <div class="where">${esc(who)}${who ? ' · ' : ''}${esc(c.name)}${c.family ? ' · ' + esc(c.family) : ''}</div>${window.DITFolders ? DITFolders.cardLine(c) : ''}
   <div class="state ${c.safe ? 'safe' : st}">${c.safe ? CHECK + 'Verified: safe to eject' : esc(c.label || '')}</div>${progHtml(c)}${c.copies && c.copies.length ? copiesHtml(c) : ''}${window.DITSafety ? DITSafety.tile(c) : ''}${notes}${evidence(c)}
   <div class="foot"><span class="grow">${c.files != null ? c.files + ' files · ' + fb(c.bytes) : ''}</span>${btn.join('')}</div>${S.form && S.form.key === c.key ? resolveForm(c) : ''}</article>`;
 }
@@ -217,7 +218,7 @@ const OFF_HEAD = '<tr><th>Camera</th><th>Card</th><th>Roll</th><th>Files</th><th
 /* one row of the offload tables (Earlier offloads, and the read-only hidden ones) */
 function offRow(c, hidden) {
   const ro = hidden ? '' : (c.can_resolve && !S.ro ? `<button class="btn" data-a="resolve" data-id="${c.job_id}">Choose camera</button>` : '');
-  return `<tr${hidden ? ' data-hidden-row' : ''}><td>${esc(c.camera || 'UNRESOLVED')}</td><td>${esc(c.card_label || c.source_name)}</td><td>${esc(c.roll || '')}</td><td>${c.files}</td><td>${fb(c.bytes)}</td><td>${esc(c.label)}${c.identity === 'unresolved' && !hidden ? ' · identity needs you' : ''}${hidden ? `<span class="chip del-chip" data-del-chip title="${esc(c.project_name ? 'Project ' + c.project_name + (c.deleted_at ? ', deleted ' + deletedWhen(c.deleted_at) : '') : 'Deleted project')}">Deleted project</span>` : delChip(c)}</td><td>${esc(c.clearance ? c.clearance.text : '')}</td><td>${ro}${c.clearance && c.clearance.state !== 'not_ready' ? `<button class="btn" data-a="clearance" data-id="${c.job_id}">Clearance</button>` : ''}<button class="btn" data-a="jobreport" data-id="${c.job_id}">Report</button></td></tr>`;
+  return `<tr${hidden ? ' data-hidden-row' : ''}><td>${esc(c.camera || 'UNRESOLVED')}</td><td>${esc(c.card_label || c.source_name)}${window.DITFolders ? DITFolders.cardCell(c) : ''}</td><td>${esc(c.roll || '')}</td><td>${c.files}</td><td>${fb(c.bytes)}</td><td>${esc(c.label)}${c.identity === 'unresolved' && !hidden ? ' · identity needs you' : ''}${hidden ? `<span class="chip del-chip" data-del-chip title="${esc(c.project_name ? 'Project ' + c.project_name + (c.deleted_at ? ', deleted ' + deletedWhen(c.deleted_at) : '') : 'Deleted project')}">Deleted project</span>` : delChip(c)}</td><td>${esc(c.clearance ? c.clearance.text : '')}</td><td>${ro}${c.clearance && c.clearance.state !== 'not_ready' ? `<button class="btn" data-a="clearance" data-id="${c.job_id}">Clearance</button>` : ''}<button class="btn" data-a="jobreport" data-id="${c.job_id}">Report</button></td></tr>`;
 }
 /* "2026-11-08T10:00:00.000Z" -> "8 Nov 2026, 10:00" in local time; an unreadable value is shown as it came */
 function deletedWhen(iso) { const t = Date.parse(iso); return t ? new Date(t).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) : String(iso || ''); }
