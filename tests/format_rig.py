@@ -40,12 +40,12 @@ class Rig:
         img = os.path.join(self.imgs.root, name + ".dmg")
         sh("hdiutil", "create", "-size", "%dm" % mb, "-fs", fs, "-volname", name, "-type", "UDIF", "-layout", layout, img)
         mp = self.imgs.attach(name, img=img)
-        wait_for(lambda: mp in self.w.hub.vols, 20, what="drive seen")
+        wait_for(lambda: mp in self.w.hub.vols, 120, what="drive seen")
         if fill:
             fill(mp)
         if prepare:
             self.w.hub.prepare_drive(mp)
-            wait_for(lambda: self.w.hub.vols[mp].get("kind") == "drive", 10, what="drive kind")
+            wait_for(lambda: self.w.hub.vols[mp].get("kind") == "drive", 60, what="drive kind")
         if kind_index:
             self.idx.see(self.w.hub.vols[mp], self.w.hub.vols[mp].get("kind") or "drive")
         self.names[name] = mp

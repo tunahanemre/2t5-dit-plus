@@ -479,7 +479,7 @@ def test_the_new_empty_drive_asks_once_with_a_formatted_today_note(rig):
     pub, done, new = rig.format(mp, fs="ExFAT")
     assert done["state"] == "done"
     nm = done["new_mount"]
-    wait_for(lambda: any(p.get("mount") == nm for p in rig.w.hub.pending_drives()), 20, what="the new drive asks once")
+    wait_for(lambda: any(p.get("mount") == nm for p in rig.w.hub.pending_drives()), 90, what="the new drive asks once")
     item = [p for p in rig.w.hub.pending_drives() if p.get("mount") == nm][0]
     assert item["why"].startswith("Formatted by DIT+ today") and item["suggestion"] is None                         # never silently asked about as a card, never a default
 
@@ -491,7 +491,7 @@ def test_file_list_continuity_over_two_formats(rig):
     assert done["state"] == "done"
     nm1 = done["new_mount"]
     rig.names[n1] = nm1
-    wait_for(lambda: nm1 in rig.w.hub.vols, 20, what="re-seen")
+    wait_for(lambda: nm1 in rig.w.hub.vols, 90, what="re-seen")
     rig.w.hub.prepare_drive(nm1)
     rig.put(nm1, "second-life/cliptwo.mov", 321)
     rig.idx.see(rig.vol(nm1), "drive")

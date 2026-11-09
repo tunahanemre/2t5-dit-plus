@@ -96,6 +96,17 @@ def test_consensus_majority_and_disagreement():
 
 
 # ---------------------------------------------------------------------------------------------------------------- real OCR on synthetic clips
+@pytest.fixture(autouse=True)
+def full_speed_reader(monkeypatch):
+    """The reader is optional background work: in the app it runs niced and at macOS background QoS (taskpolicy -b) with a 70 s wall-clock budget per clip, so on a Mac that is busy (a full test
+    run, an offload) it is starved, the budget runs out and it honestly reads nothing. That is right for the app and wrong for a test of WHAT it reads: here it runs at normal priority with a
+    budget that cannot expire. Every assertion is unchanged (proved under 16 CPU burners: 2 of 5 runs failed with KeyError 'user' before this, 0 after)."""
+    from dit import power
+    monkeypatch.setattr(R, "NICE", [])
+    monkeypatch.setattr(power, "bg", lambda argv: list(argv))
+    monkeypatch.setattr(R, "BOARD_BUDGET_S", 3600.0)
+
+
 @pytest.fixture(scope="module")
 def clips():
     """The fixture clips, and the helper binaries built ONCE into a stable folder (every test below swaps config.STATE_DIR for a temp one, which would rebuild them each time)."""

@@ -20,8 +20,13 @@ def jobs():
     return db.q("SELECT * FROM job ORDER BY id")
 
 
-def finish(n, timeout=120):
-    return wait_for(lambda: (jobs()[n - 1] if len(jobs()) >= n and jobs()[n - 1]["state"] in ("done", "one_copy", "attention", "failed", "blocked", "waiting") else None), timeout, what="job %d" % n)
+def finish(n, timeout=420):
+    """A card's job reaches a settled state. The bound is only a hang detector: a job of two tiny clips takes seconds, but when the whole suite (or a render) has the Mac busy, the copy threads are
+    starved for minutes, and a 120 s bound failed this test in a full run while it passed alone. The failure message says what the jobs were doing."""
+    try:
+        return wait_for(lambda: (jobs()[n - 1] if len(jobs()) >= n and jobs()[n - 1]["state"] in ("done", "one_copy", "attention", "failed", "blocked", "waiting") else None), timeout, what="job %d" % n)
+    except AssertionError as e:
+        raise AssertionError("%s; jobs now: %s" % (e, [(j["id"], j["state"], j.get("source_name")) for j in jobs()]))
 
 
 def rel(j, role="A"):
