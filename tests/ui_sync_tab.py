@@ -6,7 +6,7 @@ usage: ~/.pyenv/versions/3.10.12/bin/python3 -I tests/ui_sync_tab.py      env SP
 import json, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ui2_rig import Rig
-from spenv import Checks, boxes, same
+from spenv import Checks, boxes, same, box_audit
 from spmock import DitService
 
 C = Checks(); ok = C.ok
@@ -49,11 +49,11 @@ try:
 
     # ---------------------------------------------------------------- 1. the page
     svc = DitService(); pg = rig.page(1440, 900, "dark", mock=mock_for(svc)); goto_lanes(pg)
-    ok("lanes-page-replaces-old", pg.locator("[data-sync-tab]").count() == 1 and pg.locator(".st-wrap .ln").count() == 1 and pg.locator(".st-wrap .cb").count() == 1)
+    ok("lanes-page-replaces-old", pg.locator("[data-sync-tab]").count() == 1 and pg.locator(".st-wrap .ln-root").count() == 1 and pg.locator(".st-wrap .cb").count() == 1)
     ok("sync-subnav-keeps-lanes-and-match", [x.lower() for x in pg.locator("#phead .subnav button").all_inner_texts()] == ["lanes", "match"], pg.locator("#phead .subnav button").all_inner_texts())
     ok("no-add-files-no-export-in-dit", pg.locator("[data-act=addfiles],[data-act=addfolder],[data-act=export]").count() == 0)
     ok("undo-covers-this-window-session", pg.locator(".ln-uhint").inner_text() == "Undo covers this window session.")
-    ok("toolbar-switches", [x.lower() for x in pg.locator("[data-sw] button").all_inner_texts()] == ["dailies (none yet)", "raw", "auto", "off"], pg.locator("[data-sw] button").all_inner_texts())
+    ok("toolbar-switches", [x.lower() for x in pg.locator("[data-sw] button").all_inner_texts()] == ["dailies\nno dailies yet", "raw", "auto", "off"], pg.locator("[data-sw] button").all_inner_texts())
     ok("raw-is-default", pg.locator("[data-sw=media] button[aria-checked=true]").inner_text().lower() == "raw")
     ok("lanes-drawn", pg.locator(".ln-lane").count() == 3 and pg.locator(".blk").count() >= 9)
     ok("block-names-not-squeezed-by-the-app-css", pg.evaluate("document.querySelector(\".blk[data-key='1|A001C001'] .ln-bt\").getBoundingClientRect().width") >= 60, pg.evaluate("document.querySelector(\".blk[data-key='1|A001C001'] .ln-bt\").getBoundingClientRect().width"))
@@ -91,7 +91,7 @@ try:
     ok("collapse-fixed-width-40", abs(bb(pg, "#st-cb")["width"] - 40) < 1 and pg.evaluate("localStorage.getItem('dit-cb-open')") == "0", bb(pg, "#st-cb"))
     ok("collapsed-lanes-fill", bb(pg, "#st-ln")["width"] > 1000)
     pg.locator(".cb-tg").first.click(); pg.wait_for_timeout(500)
-    ok("expand-back-300", abs(bb(pg, "#st-cb")["width"] - 300) < 1)
+    ok("expand-back-300", abs(bb(pg, "#st-cb")["width"] - 380) < 1)
     ok("no-console-errors-browser", not pg.errs, pg.errs)
 
     # ---------------------------------------------------------------- 3. dragging keys and the keyboard way
@@ -156,6 +156,7 @@ try:
     for theme in ("dark", "light"):
         svc = DitService(); pg = rig.page(1440, 900, theme, mock=mock_for(svc)); goto_lanes(pg)
         bad = pg.evaluate(AUDIT); ok("look-a-sync-tab-" + theme, not bad, bad)
+        bad = box_audit(pg, align="#st-ln"); ok("box-audit-sync-tab-" + theme, not bad, bad)
         pg.locator(".blk[data-key='1|A001C001']").dblclick(); pg.wait_for_timeout(500); bad = pg.evaluate(AUDIT); ok("look-a-sync-drawer-" + theme, not bad, bad); pg.keyboard.press("Escape"); pg.wait_for_timeout(400)
         pg.locator("[data-act=addtrack]").click(); bad = pg.evaluate(AUDIT); ok("look-a-sync-menu-" + theme, not bad, bad); pg.keyboard.press("Escape")
         ok("no-native-dialogs-" + theme, not pg.evaluate("window.__dialogs.length") and not pg.evaluate("window.__opened.length") and not pg.dialogs, pg.dialogs)
@@ -167,7 +168,7 @@ try:
     pg.evaluate("show('lanes')"); pg.wait_for_selector("[data-sync-tab] .ln-tb", timeout=20000); pg.wait_for_timeout(900)
     ok("phone-no-horizontal-scroll", pg.evaluate("document.scrollingElement.scrollWidth") <= 390, pg.evaluate("document.scrollingElement.scrollWidth"))
     ok("phone-browser-starts-collapsed", pg.evaluate("document.querySelector('#st-cb').classList.contains('cb-closed')"))
-    ok("phone-lanes-as-list", pg.evaluate("document.querySelector('.ln').classList.contains('ln-narrow')") and pg.locator(".ln-mv").count() >= 5)
+    ok("phone-lanes-as-list", pg.evaluate("document.querySelector('.ln-root').classList.contains('ln-narrow')") and pg.locator(".ln-mv").count() >= 5)
     ok("phone-no-errors", not [e for e in pg.errs if "pageerror" in e], pg.errs)
 finally:
     n = rig.browser is not None

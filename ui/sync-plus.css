@@ -6,7 +6,7 @@ body.sp-page::before{display:none}
 .sp-brand{display:inline-flex;align-items:center;gap:8px;flex:none;color:var(--ink);font:800 13px var(--mono);letter-spacing:.14em;white-space:nowrap}
 .sp-brand .mk{width:30px;height:23px}
 .sp-grow{flex:1}
-.sp-top .btn{height:26px;min-height:26px;padding:0 var(--s3);font-size:12px;max-width:44vw}
+.sp-top .btn{height:28px;min-height:28px;padding:0 var(--s3);font-size:12px;max-width:44vw}
 .sp-top .btn .sn{overflow:hidden;text-overflow:ellipsis}
 .sp-top .ibtn{width:30px;height:28px}
 .sp-main{flex:1;min-height:0;position:relative}

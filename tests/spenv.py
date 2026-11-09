@@ -77,6 +77,57 @@ BOXES = """(sels) => Object.fromEntries(sels.map(s => { const e = document.query
 ALLBOXES = """(sel) => [...document.querySelectorAll(sel)].map(e => { const r = e.getBoundingClientRect(); return [e.getAttribute('data-key')||e.getAttribute('data-rv')||e.className, Math.round(r.x*10)/10, Math.round(r.y*10)/10, Math.round(r.width*10)/10, Math.round(r.height*10)/10]; })"""
 
 
+# Box / alignment audit. Returns a list of failures; [] = clean.
+# no glow (only the inset selection ring, and the floating layers' own shadow) · complete 4-sided borders · equal heights per row · aligned left edges per column · no overlap between a group outline and a block border · no list row cut at the bottom.
+BOX_AUDIT = """(opts) => {
+  const bad = [], R = (e) => e.getBoundingClientRect(), $$ = (s, r) => [...(r || document).querySelectorAll(s)];
+  const near = (a, b, t) => Math.abs(a - b) <= (t == null ? 0.6 : t);
+  const root = document.querySelector(opts.root); if (!root) return [['no root', opts.root]];
+  // 1. no glow / box-shadow: an inset ring (selection) is fine; a drop shadow only on floating layers
+  for (const e of [root, ...$$('*', root)]) { const s = getComputedStyle(e);
+    if (s.boxShadow !== 'none' && !/inset/.test(s.boxShadow) && !e.closest('.ln-menu,.dwr,.dlg')) bad.push(['glow', e.tagName, String(e.className).slice(0, 40), s.boxShadow.slice(0, 40)]);
+    if (s.filter !== 'none' && /drop-shadow/.test(s.filter)) bad.push(['glow-filter', e.tagName, String(e.className).slice(0, 40)]); }
+  // 2. complete borders: every box has all four sides, one width, one color
+  const BOXES = opts.boxes.join(',');
+  for (const e of $$(BOXES, document)) { if (!e.offsetParent && e !== root) continue; const s = getComputedStyle(e), w = ['Top', 'Right', 'Bottom', 'Left'].map((x) => parseFloat(s['border' + x + 'Width'])), c = ['Top', 'Right', 'Bottom', 'Left'].map((x) => s['border' + x + 'Color']);
+    if (!(w.every((x) => x > 0 && x === w[0]) && c.every((x) => x === c[0]) && ['Top', 'Right', 'Bottom', 'Left'].every((x) => s['border' + x + 'Style'] !== 'none'))) bad.push(['incomplete-border', e.tagName, String(e.className).slice(0, 40), w.join('/')]); }
+  // 3. equal heights per row: every toolbar control one height, one top; rows of one kind one height
+  const tb = $$(opts.toolbar + ' > .ln-seg, ' + opts.toolbar + ' > .btn', document);
+  if (tb.length) { const h0 = R(tb[0]).height, t0 = R(tb[0]).top; tb.forEach((e) => { if (!near(R(e).height, h0) || !near(R(e).top, t0)) bad.push(['toolbar-height-or-baseline', String(e.className).slice(0, 30), R(e).height, R(e).top]); }); }
+  const kinds = {}; $$('.ln-lane, .ln-new', root).forEach((e) => { const k = e.className.includes('k-video') || e.dataset.new === 'new-video' ? 'v' : 's'; (kinds[k] = kinds[k] || []).push(R(e).height); });
+  Object.entries(kinds).forEach(([k, a]) => { if (!a.every((x) => near(x, a[0]))) bad.push(['row-heights', k, a.join(',')]); });
+  const blk = $$('.ln-lane .blk', root).filter((b) => !b.classList.contains('two')); if (blk.length) { const per = {}; blk.forEach((b) => { const k = b.closest('.ln-lane').className.includes('k-video') ? 'v' : 's'; (per[k] = per[k] || []).push(R(b).height); }); Object.entries(per).forEach(([k, a]) => { if (!a.every((x) => near(x, a[0]))) bad.push(['block-heights', k, a.join(',')]); }); }
+  // 4. left edges aligned per column: name and status line of a block start on one edge; track headers one edge; strips one edge
+  $$('.ln-lane .blk, .ln-sc .blk', root).forEach((b) => { const n = b.querySelector('.ln-bt'), s = b.querySelector('.ln-bs'); if (n && s && s.offsetParent && !near(R(n).left, R(s).left)) bad.push(['block-text-left', b.dataset.key, R(n).left, R(s).left]); });
+  const hs = $$('.ln-lane .ln-h .ln-tn, .ln-new .ln-nh .ln-tn', root); if (hs.length && !hs.every((e) => near(R(e).left, R(hs[0]).left))) bad.push(['track-header-left', hs.map((e) => R(e).left).join(',')]);
+  const two = $$(opts.toolbar + ' > *', document).filter((e) => e.classList.contains('ln-seg') || e.classList.contains('btn')); two.forEach((e) => { if (R(e).height < 30 || R(e).height > 34) bad.push(['toolbar-height', R(e).height]); });
+  // 5. a group outline never touches a block border: blocks it contains sit >= 3 px inside, blocks outside are clear
+  $$('.ln-grp', root).forEach((g) => { const gr = R(g); $$('.blk', root).forEach((b) => { const br = R(b), ix = br.left < gr.right && br.right > gr.left && br.top < gr.bottom && br.bottom > gr.top; if (!ix) return;
+      const inside = br.left >= gr.left + 1 + 3 - 0.6 && br.right <= gr.right - 1 - 3 + 0.6 && br.top >= gr.top + 1 + 2 - 0.6 && br.bottom <= gr.bottom - 1 - 2 + 0.6; if (!inside) bad.push(['group-overlaps-block', b.dataset.key, [br.left - gr.left, gr.right - br.right, br.top - gr.top, gr.bottom - br.bottom].map((x) => Math.round(x * 10) / 10).join('/')]); });
+    const tag = g.nextElementSibling && g.nextElementSibling.classList.contains('ln-gn') ? g.nextElementSibling : null; if (tag) { const tr = R(tag); if (!(tr.bottom <= gr.top + 0.6)) bad.push(['group-tag-not-above-outline', tr.bottom, gr.top]); } });
+  // 6. clip browser: fixed rows, one thumb box, one button box and column, whole rows at the bottom of the list, filter columns aligned
+  const L = document.querySelector(opts.list || '.cb-list');
+  if (L) { const rows = $$('.cb-row', L); if (rows.length) {
+      if (!rows.every((r) => near(R(r).height, 56))) bad.push(['cb-row-height', rows.map((r) => R(r).height).join(',')]);
+      const ths = rows.map((r) => R(r.querySelector('.cb-th'))); if (!ths.every((t) => near(t.width, ths[0].width) && near(t.height, ths[0].height) && near(t.left, ths[0].left))) bad.push(['cb-thumb-box', ths.map((t) => t.width + 'x' + t.height).join(',')]);
+      const ads = rows.map((r) => R(r.querySelector('.cb-add'))); if (!ads.every((t) => near(t.right, ads[0].right) && near(t.width, ads[0].width) && near(t.height, ads[0].height))) bad.push(['cb-add-box', ads.map((t) => t.right + '/' + t.width).join(',')]);
+      const nms = rows.map((r) => r.querySelector('.cb-nm')); if (!nms.every((n) => R(n).height <= 18)) bad.push(['cb-name-two-lines']);
+      L.scrollTop = 0; const lr = R(L); rows.forEach((r) => { const rr = R(r); if (rr.top < lr.bottom - 1 && rr.bottom > lr.bottom - 1 + 0.6) bad.push(['cb-row-cut-at-list-bottom', r.dataset.key, rr.bottom, lr.bottom]); });
+      L.scrollTop = L.scrollHeight; const last = rows[rows.length - 1]; if (R(last).bottom > R(L).bottom + 0.6) bad.push(['cb-last-row-hidden', R(last).bottom, R(L).bottom]); L.scrollTop = 0; }
+    const sels = $$('.cb-fg select', L.closest('.cb') || document); if (sels.length > 2) { const l1 = R(sels[0]).left, l2 = R(sels[1]).left; sels.forEach((s, i) => { if (!near(R(s).left, i % 2 ? l2 : l1)) bad.push(['cb-filter-column', i, R(s).left]); if (!near(R(s).width, R(sels[0]).width)) bad.push(['cb-filter-width', i, R(s).width]); });
+      const labs = $$('.cb-fg .cb-f span', L.closest('.cb')); labs.forEach((s, i) => { if (!near(R(s).left, i % 2 ? l2 : l1)) bad.push(['cb-label-column', i]); }); }
+    const cb = L.closest('.cb'), ln = document.querySelector(opts.root); if (cb && ln && opts.align) { if (!near(R(cb).top, R(ln.closest(opts.align)).top)) bad.push(['panel-top', R(cb).top, R(ln.closest(opts.align)).top]);
+      const bodyPad = R(cb.querySelector('.cb-body')).left + parseFloat(getComputedStyle(cb.querySelector('.cb-body')).paddingLeft) - R(cb).left, tbf = R(ln.querySelector('.ln-tb > *')).left - R(ln.closest(opts.align)).left;
+      if (!near(bodyPad, 17, 1.2) || !near(tbf, 17, 1.2)) bad.push(['panel-inner-edge', bodyPad, tbf]); } }
+  return bad.slice(0, 25); }"""
+
+
+def box_audit(pg, **o):
+    opts = dict(root=".ln-root", toolbar=".ln-tb", boxes=[".ln-root .ln-seg", ".ln-tb > .btn", ".blk", ".ln-grp", ".ln-gn", ".cb-add", ".cb-th", ".cb-q", ".cb select", ".cb-list", ".cb"], list=".cb-list")
+    opts.update(o)
+    return pg.evaluate(BOX_AUDIT, opts)
+
+
 def boxes(pg, sels): return pg.evaluate(BOXES, sels)
 
 

@@ -17,7 +17,7 @@ try:
     pg.locator('.tab[data-v="sync"]').click(); pg.wait_for_selector("[data-sync-tab] .ln-tb", timeout=30000); pg.wait_for_timeout(1500)
     D = lambda: pg.evaluate("JSON.parse(JSON.stringify(DITSyncTab.lanes.state().d))")
     d = D()
-    ok("real-new-page-replaced-old", pg.locator("[data-sync-tab] .ln").count() == 1 and pg.locator("[data-sync-tab] .cb").count() == 1)
+    ok("real-new-page-replaced-old", pg.locator("[data-sync-tab] .ln-root").count() == 1 and pg.locator("[data-sync-tab] .cb").count() == 1)
     ok("real-tracks-and-clips", len(d["tracks"]) >= 1 and len(d["clips"]) >= 2, ([t["name"] for t in d["tracks"]], len(d["clips"])))
     ok("real-blocks-drawn", pg.locator(".blk").count() == len(d["clips"]), (pg.locator(".blk").count(), len(d["clips"])))
     ok("real-browser-rows", pg.locator(".cb-row").count() >= 2, pg.locator(".cb-n").inner_text())

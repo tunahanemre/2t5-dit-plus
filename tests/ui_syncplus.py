@@ -4,7 +4,7 @@ The service and the Go shell are page-level mocks (tests/spmock.py); a REAL DIT+
 usage: ~/.pyenv/versions/3.10.12/bin/python3 -I tests/ui_syncplus.py      env SP_PORT (2820-2829, default 2820)"""
 import os, re, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from spenv import Env, Checks, boxes, same, same_list, ALLBOXES
+from spenv import Env, Checks, boxes, same, same_list, ALLBOXES, box_audit
 from spmock import Service, blk
 
 C = Checks(); ok = C.ok
@@ -49,7 +49,7 @@ def focus_rv(pg, rv): pg.evaluate("(r) => document.querySelector('[data-rv=\"' +
 def active(pg): return pg.evaluate("(() => { const a = document.activeElement; return a ? (a.dataset.rv || a.dataset.key || a.className || a.tagName) : '' })()")
 
 
-def sw_state(pg, sw): return pg.evaluate("(s) => [...document.querySelectorAll('[data-sw=\"' + s + '\"] button')].map(b => [b.textContent.trim(), b.getAttribute('aria-checked'), b.disabled])", sw)
+def sw_state(pg, sw): return pg.evaluate("(s) => [...document.querySelectorAll('[data-sw=\"' + s + '\"] button')].map(b => [(b.querySelector('.ln-dl > span') || b).textContent.trim(), b.getAttribute('aria-checked'), b.disabled])", sw)
 
 
 env = Env()
@@ -71,12 +71,15 @@ try:
     ok("empty-hidden-when-filled", not pg.locator(".ln-empty").is_visible())
 
     # ---------------------------------------------------------------- 2. toolbar: switches as complete boxes
-    ok("media-starts-raw", sw_state(pg, "media") == [["Dailies (none yet)", "false", True], ["RAW", "true", False]], sw_state(pg, "media"))
+    ok("media-starts-raw", sw_state(pg, "media") == [["Dailies", "false", True], ["RAW", "true", False]], sw_state(pg, "media"))
+    ok("dailies-reason-visible-text-and-tooltip", pg.locator(".ln-why").inner_text() == "No dailies yet" and "No dailies yet" in pg.locator(".ln-dly").get_attribute("title") and bb(pg, ".ln-dly")["width"] < 130, (pg.locator(".ln-why").inner_text(), bb(pg, ".ln-dly")["width"]))
     ok("multicam-auto-off", sw_state(pg, "mc") == [["Auto", "true", False], ["Off", "false", False]], sw_state(pg, "mc"))
     sel_bg = pg.evaluate("getComputedStyle(document.querySelector('[data-sw=media] button[aria-checked=true]')).backgroundColor")
     ok("selected-box-solid-cyan", sel_bg == ACC, sel_bg)
-    sides = pg.evaluate("""[...document.querySelectorAll('[data-sw] button')].map(b => { const s = getComputedStyle(b); return ['Top','Right','Bottom','Left'].every(x => s['border'+x+'Width'] === '1px' && s['border'+x+'Style'] === 'solid'); })""")
-    ok("switch-boxes-complete", all(sides) and len(sides) == 4, sides)
+    sides = pg.evaluate("""[...document.querySelectorAll('.ln-tb .ln-seg')].map(b => { const s = getComputedStyle(b); return ['Top','Right','Bottom','Left'].every(x => s['border'+x+'Width'] === '1px' && s['border'+x+'Style'] === 'solid') && Math.round(b.getBoundingClientRect().height) === 32; })""")
+    ok("every-control-group-is-one-complete-box-32-high", all(sides) and len(sides) >= 5, sides)
+    ok("toolbar-groups-one-gap", len(set(pg.evaluate("(() => { const k = [...document.querySelectorAll('.ln-tb > *:not(.ln-grow)')]; return k.slice(1, -1).map((e, i) => Math.round(e.getBoundingClientRect().left - k[i].getBoundingClientRect().right)); })()"))) == 1, pg.evaluate("(() => { const k = [...document.querySelectorAll('.ln-tb > *:not(.ln-grow)')]; return k.slice(1, -1).map((e, i) => Math.round(e.getBoundingClientRect().left - k[i].getBoundingClientRect().right)); })()"))
+    ok("export-at-the-right-end-same-height", abs(bb(pg, "[data-act=export]")["height"] - 32) < 1 and bb(pg, "[data-act=export]")["x"] + bb(pg, "[data-act=export]")["width"] > 1440 - 40)
     ok("radiogroups", pg.locator("[role=radiogroup]").count() == 2 and pg.locator("[data-sw=media]").get_attribute("aria-labelledby") == "ln-gl-media")
     ok("toolbar-labels", [x.lower() for x in pg.locator(".ln-gl").all_inner_texts()[:3]] == ["media", "multicam", "zoom"], pg.locator(".ln-gl").all_inner_texts())    # CSS upper-cases them
     pg.locator("[data-sw=mc] button[data-v=off]").click(); pg.wait_for_timeout(300)
@@ -86,8 +89,8 @@ try:
     # ---------------------------------------------------------------- 3. lane structure and fixed heights
     h = pg.evaluate("[...document.querySelectorAll('.ln-lane')].map(r => [r.className.includes('k-video') ? 'v' : 's', Math.round(r.getBoundingClientRect().height)])")
     ok("camera-rows-56-sound-44", h == [["v", 56], ["v", 56], ["s", 44]], h)
-    ok("dashed-rows-40", pg.evaluate("[...document.querySelectorAll('.ln-new')].map(r => Math.round(r.getBoundingClientRect().height))") == [40, 40])
-    ok("dashed-row-texts", pg.locator(".ln-new .ln-tn").all_inner_texts() == ["Drop here for a new camera track", "Drop here for a new sound track"], pg.locator(".ln-new .ln-tn").all_inner_texts())
+    ok("dashed-rows-same-height-as-their-track-rows", pg.evaluate("[...document.querySelectorAll('.ln-new')].map(r => Math.round(r.getBoundingClientRect().height))") == [56, 44])
+    ok("dashed-row-texts", pg.locator(".ln-new .ln-tn").all_inner_texts() == ["New camera track", "New sound track"] and pg.locator(".ln-new .ln-nh").evaluate_all("e => e.map(x => x.getAttribute('aria-label'))") == ["Drop here for a new camera track", "Drop here for a new sound track"] and pg.evaluate("[...document.querySelectorAll('.ln-new .ln-tn')].every(e => e.getBoundingClientRect().height < 20)"), pg.locator(".ln-new .ln-tn").all_inner_texts())
     ok("dashed-text-not-clipped", pg.evaluate("[...document.querySelectorAll('.ln-new .ln-nh')].every(h => h.scrollHeight <= h.clientHeight + 1 && h.querySelector('.ln-tn').getBoundingClientRect().right <= h.getBoundingClientRect().right + 1)"))
     ok("section-labels", pg.locator(".ln-sec").all_inner_texts() == ["CAMERAS", "SOUND"])
     ok("two-cameras-one-recorder", pg.locator(".k-video").count() == 2 and pg.locator(".k-sound").count() == 1)
@@ -95,9 +98,10 @@ try:
     ok("strips-hold-clips", pg.locator("[data-strip=notrack] .blk").count() == 1 and pg.locator("[data-strip=nomatch] .blk").count() == 1)
     ok("nomatch-reason-shown", "weak match (best 0.31, needs 0.50)" in pg.locator("[data-strip=nomatch]").inner_text())
     ok("strip-labels", pg.locator(".ln-sh h3").all_inner_texts() == ["No track", "No match"])
-    ok("group-box-named", pg.locator(".ln-grp .ln-gn").inner_text() == "Scene 4 take 2")
+    ok("group-box-named", pg.locator(".ln-gn").inner_text() == "Scene 4 take 2")
     ok("states-have-text", all(t in pg.locator(".ln-inner").inner_text() for t in ("Matched", "Locked", "Check drift", "Candidates", "Not synced")))
-    ok("hand-lock-mark", "Placed by hand" in pg.locator("[data-key='1|A001C002']").inner_text())
+    ok("hand-lock-mark-one-icon-with-tooltip", pg.locator("[data-key='1|A001C002'] .ln-hl").count() == 1 and pg.locator("[data-key='1|A001C002'] .ln-hl").get_attribute("title") == "Locked \u00b7 Placed by hand" and pg.locator("[data-key='1|A001C002']").inner_text().count("\n") == 1, pg.locator("[data-key='1|A001C002']").inner_text())
+    ok("blocks-are-two-lines", all(t.count("\n") == 1 for t in pg.locator(".ln-lane .blk:not(.two)").all_inner_texts()), pg.locator(".ln-lane .blk").all_inner_texts())
     ok("grid-semantics", pg.locator("[role=grid]").count() == 1 and pg.locator("[role=rowheader]").count() >= 5 and pg.locator("[role=gridcell]").count() >= 9)
     ok("one-roving-stop", pg.evaluate("[...document.querySelectorAll('[data-rv]')].filter(x => x.tabIndex === 0).length") == 1)
 
@@ -349,7 +353,7 @@ try:
     ok("dailies-enabled-when-some", sw_state(pg, "media") == [["Dailies", "false", False], ["RAW", "true", False]], sw_state(pg, "media"))
     pg.locator("[data-sw=media] button[data-v=dailies]").click(); pg.wait_for_timeout(350)
     ok("dailies-switch-op-and-message", svc.media == "dailies" and status(pg) == "6 clips have no dailies: playing RAW.", (svc.media, status(pg)))
-    ok("raw-mark-on-clips-without-dailies", "RAW" in pg.locator("[data-key='1|A001C003']").inner_text() and "RAW" not in pg.locator("[data-key='1|A001C001'] .ln-bc").inner_text())
+    ok("raw-mark-on-clips-without-dailies", "RAW" in pg.locator("[data-key='1|A001C003']").inner_text() and "RAW" not in pg.locator("[data-key='1|A001C001'] .ln-bs").inner_text())
     ok("dailies-selected-solid-cyan", pg.evaluate("getComputedStyle(document.querySelector('[data-sw=media] button[data-v=dailies]')).backgroundColor") == ACC)
     pg.locator("[data-sw=media] button[data-v=dailies]").focus(); pg.keyboard.press("ArrowRight"); pg.wait_for_timeout(300)
     ok("radio-arrow-keys-switch", svc.media == "raw", svc.media)
@@ -459,7 +463,7 @@ try:
 
     # ---------------------------------------------------------------- 15. narrow (390) and 960x600
     svc = Service(); pg = env.sp(svc, w=390, h=844)
-    ok("narrow-list-mode", pg.evaluate("document.querySelector('.ln').classList.contains('ln-narrow')") and pg.locator(".ln-lt").count() == 3)
+    ok("narrow-list-mode", pg.evaluate("document.querySelector('.ln-root').classList.contains('ln-narrow')") and pg.locator(".ln-lt").count() == 3)
     ok("narrow-no-page-scroll", pg.evaluate("document.scrollingElement.scrollWidth") <= 390, pg.evaluate("document.scrollingElement.scrollWidth"))
     ok("narrow-move-to-buttons", pg.locator(".ln-mv").count() == 7 and pg.locator(".ln-mv").first.inner_text() == "Move to...")
     pg.locator('.ln-mv[data-move="1|A001C003"]').click(); pg.locator(".ln-mi", has_text="B cam").click(); pg.wait_for_timeout(350)
@@ -469,7 +473,7 @@ try:
     pg = env.sp(Service(), w=960, h=600)
     wr = bb(pg, ".ln-wrap")
     ok("lanes-area-at-960x600-at-least-380", wr["height"] - 24 >= 378, wr)
-    ok("wide-mode-at-960", not pg.evaluate("document.querySelector('.ln').classList.contains('ln-narrow')"))
+    ok("wide-mode-at-960", not pg.evaluate("document.querySelector('.ln-root').classList.contains('ln-narrow')"))
 
     # ---------------------------------------------------------------- 16. not set up, reduced motion
     svc = Service(); svc.not_set_up = True; pg = env.sp(svc, wait=False); pg.wait_for_selector("#sp-opendit", timeout=15000)
@@ -494,6 +498,8 @@ try:
     for theme in ("dark", "light"):
         svc = Service(); pg = env.sp(svc, theme=theme)
         bad = pg.evaluate(AUDIT); ok("look-a-lanes-" + theme, not bad, bad)
+        bad = box_audit(pg); ok("box-audit-sync-plus-lanes-" + theme, not bad, bad)
+        pg.locator("[data-key='1|A001C001']").click(); bad = box_audit(pg); ok("box-audit-sync-plus-selected-" + theme, not bad, bad)
         pg.locator("[data-key='1|A001C001']").click(); pg.keyboard.press("Enter"); pg.wait_for_timeout(450); bad = pg.evaluate(AUDIT); ok("look-a-clip-drawer-" + theme, not bad, bad); pg.keyboard.press("Escape"); pg.wait_for_timeout(400)
         pg.locator("[data-act=export]").click(); pg.wait_for_timeout(450); bad = pg.evaluate(AUDIT); ok("look-a-export-drawer-" + theme, not bad, bad); pg.keyboard.press("Escape"); pg.wait_for_timeout(400)
         pg.locator("[data-act=addtrack]").click(); bad = pg.evaluate(AUDIT); ok("look-a-menu-" + theme, not bad, bad); pg.keyboard.press("Escape")
