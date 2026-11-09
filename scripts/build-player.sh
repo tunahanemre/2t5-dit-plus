@@ -9,7 +9,7 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="$REPO/app/build/bin"
 APP="$OUT/2T5 DIT+ Player.app"
 SIGN="${DIT_APP_SIGN:--}"
-VERSION="${DIT_APP_VERSION:-1.0}"
+VERSION="${DIT_APP_VERSION:-$(sed -n 's/^VERSION *= *["'"'"']\([^"'"'"']*\)["'"'"'].*/\1/p' "$REPO/dit/__init__.py" | head -1)}"      # dit.VERSION unless build-bundle.sh passes it
 BUILD_ID="${DIT_APP_STAMP:-dev}"
 ICON="${DIT_PLAYER_ICON:-$REPO/launcher/2T5 DIT.app/Contents/Resources/AppIcon.icns}"
 mkdir -p "$OUT"

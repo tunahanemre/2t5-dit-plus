@@ -76,6 +76,9 @@ class Rig:
         os.makedirs(vb, exist_ok=True)
         for n in ("python", "pip"):
             _shim(vb, n, "exit 0")
+        sec = self.home + "/Library/Application Support/2T5-DIT/secrets"          # the replication token where the code reads it by default
+        os.makedirs(sec, exist_ok=True)
+        open(sec + "/dit-repl.env", "w").write("DIT_REPL_TOKEN=x\n")
         if build:
             open(self.tree + "/BUILD", "w").write(build)
         if git:
@@ -122,7 +125,7 @@ DUAL = "branch=dual-active commit=abcdef1\n"
 def _mini_env(port):
     return {"DIT_PORT": str(port), "DIT_ROLE": "standby", "DIT_SLOT": "1", "DIT_PEER": "http://100.64.0.2:2560", "DIT_SELF_URL": "http://100.64.0.3:2561",
             "DIT_DATA": "/Volumes/X/data", "DIT_DATA_GUARD": "/Volumes/X", "DIT_NODE_RECOVERING": "0", "DIT_CLAUDE": "/Users/u/.2t5-dit/bin/claude-sub",
-            "DIT_EXCLUDED_VOLUMES": "A,B", "DIT_NODE_KEY": UUID}
+            "DIT_EXCLUDED_VOLUMES": "A,B", "DIT_NODE_KEY": UUID, "DIT_NEVER_CARD_NAME_RE": "^(ARC.*)$"}
 
 
 def test_every_installed_dit_key_is_kept_and_secrets_are_never_printed(tmp_path):
