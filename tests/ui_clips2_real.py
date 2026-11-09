@@ -38,8 +38,8 @@ def main():
         ck("real rows: 3 cards (1 video + 2 sound) in option A", pg.locator(".cc").count() == 3, str(pg.locator(".cc").count()))
         st = pg.evaluate("() => Object.fromEntries([...document.querySelectorAll('.cc')].map(c => [c.dataset.k.split('|').pop().split('/').pop(), c.querySelector('.cc-stt').textContent]))")
         ck("real video card: status line says Synced · <sound> <confidence>%", st[vname].startswith("Synced · ") and "%" in st[vname], str(st))
-        ck("real sound cards: the linked one names its video, the loose one says no video", any(s.startswith("Synced · ") for k, s in st.items() if k != vname) and any(s == "No video linked" for s in st.values()), str(st))
-        ck("real cards: all the same height", len(pg.evaluate("[...new Set([...document.querySelectorAll('.cc')].map(e => Math.round(e.getBoundingClientRect().height)))]")) == 1)
+        ck("real sound cards: the linked one names its video, the loose one says no video", any(s.startswith("Synced · ") for k, s in st.items() if k != vname) and any(s == "Not linked to a video" for s in st.values()), str(st))
+        ck("real cards: video and unlinked sound cards the same height", len(pg.evaluate("[...new Set([...document.querySelectorAll('.cc:not(.cs)')].map(e => Math.round(e.getBoundingClientRect().height)))]")) == 1)
         # card edits through the real API
         pg.click(".cc.vid [data-rate='4']"); settle(pg, 600)
         lib = api("/library")["clips"]; v = [c for c in lib if c["kind"] == "video"][0]
@@ -68,12 +68,12 @@ def main():
         if SHOTS:
             pg.screenshot(path=os.path.join(SHOTS, "real-collections-dark-1440.png"))
         # selection bar + drawer against the real bulk route
-        pg.locator(".cc >> nth=0 >> .cc-sel input").check(); pg.locator(".cc >> nth=1 >> .cc-sel input").check(); settle(pg, 300)
+        pg.locator(".cc.vid >> nth=0 >> .cc-sel input").check(); pg.locator(".cs >> nth=0 >> .cs-ck input").check(); settle(pg, 300)
         pg.click("#selbar >> text=Set fields..."); pg.wait_for_selector(".sd.on"); pg.fill("[data-b=take]", "7"); pg.click("#seldrw [data-bapply]"); settle(pg, 900)
         lib = api("/library")["clips"]; ck("bulk apply went through the real /api/clip/fields/bulk to both selected clips", sum(1 for c in lib if (c["user"].get("take") or {}).get("v") == "7") == 2, str([c["user"] for c in lib]))
         pg.keyboard.press("Escape"); settle(pg, 300); pg.click("#selbar >> text=Clear"); settle(pg, 300)
         # sound B on real rows
-        pg.click("[data-snd=b]"); settle(pg, 600)
+        settle(pg, 300)
         ck("option B on real rows: the linked sound sits in a stack under its video, the loose one is its own card", pg.locator(".cc-stack .cs").count() == 1 and pg.locator(".cc-stack").count() == 1 and pg.locator(".cc").count() == 3, "%d %d" % (pg.locator(".cc-stack .cs").count(), pg.locator(".cc").count()))
         pg.click("[data-fold='0']"); settle(pg, 700)
         ck("B open = a video card's size (real rows)", abs(pg.evaluate("document.querySelector('.cs').getBoundingClientRect().height") - pg.evaluate("document.querySelector('.cc-stack .vid').getBoundingClientRect().height")) < 1.1)

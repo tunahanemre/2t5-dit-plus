@@ -40,6 +40,7 @@ def build():
         snds.append({"job_id": job, "rel": "SOUND/" + n, "name": n, "kind": "sound", "camera": None, "card": "S0%d" % job, "codec": "PCM 24", "res": None, "fps": None, "duration": dur, "tc": "10:23:%02d:00" % (7 + i),
                      "thumb": True, "copies": {"A": "verified", "B": "verified"}, "user": {}, "slate": None, "parts": 1, "link": dict(NONE_S), "sound": _sound(dur=dur, rec=rec, names=("BOOM", "LAV 1", "LAV 2", "MIX") if i != 4 else ("MIX L", "MIX R"), ch=4 if i != 4 else 2),
                      "project_id": 1, "day": 3, "size": 4_000_000, "checksum": "x" + str(i), "take_flags": [], "sidecars": None, "circled": False, "clip_id": "%d~SOUND%%2F%s" % (job, n), "suggestion": None, "slate_read": None})
+    snds[4]["sound"]["ixml"] = {"scene": "12C", "take": "2"}
     vids = []
     for i, (n, cam, card, job, day, dur, audio, si, conf, ex) in enumerate(V):
         user = {}

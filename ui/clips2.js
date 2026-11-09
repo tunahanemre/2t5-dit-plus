@@ -14,7 +14,7 @@
 (() => {
   const ls = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : v; } catch (e) { return d; } };
   const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* private window */ } };
-  const C = { snd: ls('dit-sndcards', 'a') === 'b' ? 'b' : 'a', fold: ls('dit-sndfold', '1') !== '0', ov: new Map(), cols: null, colOK: null, colOn: ls('dit-colp', '') === '' ? matchMedia('(min-width:1100px)').matches : ls('dit-colp', '') === '1', col: null, sd: null };
+  const C = { fold: ls('dit-sndfold', '1') !== '0', ov: new Map(), cols: null, colOK: null, colOn: ls('dit-colp', '') === '' ? matchMedia('(min-width:1100px)').matches : ls('dit-colp', '') === '1', col: null, sd: null };
   const SL = () => window.DITSlate, LL = () => SL().L;
   const key = (c) => c.job_id + '|' + c.rel;
   const base = (n) => String(n || '').split('/').pop();
@@ -44,7 +44,7 @@
       const drift = (lk.links || []).some((x) => x.drift_flag);
       return { id: drift ? 'drift' : 'ok', pc: pcl(l.group), text: `${drift ? 'Check drift' : 'Synced'} · ${base(l.other.name)}${pctn(l.confidence)}${n > 0 ? ' +' + n : ''}`, title: drift ? 'A sound file drifts by more than one frame against this clip.' : '' };
     }
-    if (c.kind === 'sound') return lk.state === 'candidates' ? { id: 'cand', text: 'Possible video match' } : { id: 'none', text: 'No video linked' };
+    if (c.kind === 'sound') return lk.state === 'candidates' ? { id: 'cand', text: 'Possible video match' } : { id: 'none', text: 'Not linked to a video' };
     if (lk.state === 'candidates') return { id: 'cand', text: 'Possible sound match' };
     if (lk.state === 'pending') return { id: 'pend', text: 'Matching sound...' };
     return c.has_audio ? { id: 'cam', text: 'Camera audio only' } : { id: 'none', text: 'No sound' };     // has_audio: sent by the library payload when the camera file carries audio
@@ -62,8 +62,13 @@
       <button type="button" class="cc-flag" data-flag aria-pressed="${fl ? 'true' : 'false'}" aria-label="Flag" title="${fl ? 'Flagged' : 'Flag'}"${ro}>${FLAG}</button>
       <div class="cc-strip"><span class="cc-stars" role="group" aria-label="Rating">${[1, 2, 3, 4, 5].map((n) => `<button type="button" data-rate="${n}" aria-pressed="${n <= rate}" aria-label="${n} star${n > 1 ? 's' : ''}"${ro}>${STAR}</button>`).join('')}</span>${dur ? `<span class="cc-dur">${clock(dur)}</span>` : ''}</div>`;
   }
+  /* an unlinked sound shows its OWN scene / shot / take: typed values first, else what the recorder wrote into the file (iXML scene, take) */
+  function ownScene(c) {
+    const ix = (c.sound && c.sound.ixml) || {}, u = (f, k) => (val(c, f) !== '' ? val(c, f) : (ix[k] || '')), p = [['Scene', u('scene', 'scene')], ['Shot', u('shot', 'shot')], ['Take', u('take', 'take')]].filter((x) => x[1]).map((x) => x[0] + ' ' + x[1]).join(' · ');
+    return `<span class="cc-scn" data-scn>${esc(p || 'No scene')}</span>`;
+  }
   function thumb(c, withSel) {
-    if (c.kind === 'sound') return `<div class="cc-th cc-wv">${window.DITSync ? DITSync.wave(c) : ''}${ctl(c, withSel)}<div class="cl-play"></div></div>`;
+    if (c.kind === 'sound') return `<div class="cc-th cc-wv">${window.DITSync ? DITSync.wave(c) : ''}${ctl(c, withSel)}${linkOf(c) ? '' : ownScene(c)}<div class="cl-play"></div></div>`;
     return `<div class="cc-th">${c.thumb ? `<img class="th" alt="" loading="lazy" src="/api/thumb/${c.job_id}/${encodeURIComponent(c.rel)}">` : '<span class="th"></span>'}${ctl(c, withSel)}</div>`;
   }
   const btnRow = (c) => `<div class="cc-btn"><button type="button" class="cbtn" ${c.kind === 'sound' ? 'data-play="mix" title="Play the sound"' : 'data-play-clip title="Play this clip (Space)"'}>Play</button><button type="button" class="cbtn" data-drawer>Details</button><button type="button" class="cbtn" data-cedit>Edit</button></div>`;
@@ -79,8 +84,9 @@
   const isOpen = (k) => (C.ov.has(k) ? C.ov.get(k) : !C.fold);
   function facts(c) {
     const s = c.sound || {}, rec = s.recorder && ((s.recorder.make || '') + ' ' + (s.recorder.model || '')).trim();
+    const l0 = linkOf(c), vc = l0 && SL().find(l0.other.job_id + '|' + l0.other.rel), sx = vc ? [['Scene', 'scene'], ['Shot', 'shot'], ['Take', 'take']].map(([l, f]) => (val(vc, f) !== '' ? l + ' ' + val(vc, f) : '')).filter(Boolean).join(' · ') : '';   // scene / shot / take come from the linked video
     return `<div class="cc-th cs-facts"><div class="cs-f1">${esc([s.rate && (s.rate / 1000) + ' kHz', s.bits && s.bits + ' bit', s.channels && s.channels + ' ch'].filter(Boolean).join(' · '))}</div>
-      <div class="cs-f2">${esc([c.tc && 'TC ' + c.tc, rec].filter(Boolean).join(' · '))}</div>${window.DITSync ? DITSync.tracks(c) : ''}${ctl(c, false)}<div class="cl-play"></div></div>`;
+      <div class="cs-f3" title="From the linked video">${esc(sx || 'Scene, shot, take: not set on the video')}</div><div class="cs-f2">${esc([c.tc && 'TC ' + c.tc, rec].filter(Boolean).join(' · '))}</div>${window.DITSync ? DITSync.tracks(c) : ''}${ctl(c, false)}<div class="cl-play"></div></div>`;
   }
   const trackLine = (c) => esc(((c.sound && c.sound.track_names) || []).join(' · ') || 'Sound');
   function sndB(c, i) {
@@ -96,7 +102,7 @@
   }
   /* the grid body: option A = one card after another (slate.js arranges a sound right after its first video); option B = a stack per video with its sound cards under it */
   function body(view) {
-    if (C.snd !== 'b') return view.map(card).join('');
+
     const U = LL().under, out = []; let cur = null;
     view.forEach((c, i) => {
       if (c.kind !== 'sound') { cur = { v: c, i, s: [] }; out.push(cur); } else if (U.has(key(c)) && cur) cur.s.push({ c, i }); else out.push({ solo: c, i });
@@ -115,15 +121,14 @@
   function barHtml() {
     return {
       col: `<button type="button" class="btn" id="lcol" aria-pressed="${C.colOn}" hidden>Collections</button>`,
-      snd: `<span class="lsnd" id="lsnd" role="group" aria-label="Sound cards (grid)"><span class="lsnd-l">Sound cards</span><span class="subnav" id="lsndab" role="group" aria-label="Sound card layout"><button type="button" data-snd="a" aria-pressed="${C.snd === 'a'}" title="A: sound cards are cards like the video cards">A</button><button type="button" data-snd="b" aria-pressed="${C.snd === 'b'}" title="B: the sound card sits under its video">B</button></span><span class="subnav" id="lsndfo" role="group" aria-label="Sound cards under video"><button type="button" data-fold="1" aria-pressed="${C.fold}">Folded</button><button type="button" data-fold="0" aria-pressed="${!C.fold}">Open</button></span></span>`,
+      snd: `<span class="lsnd" id="lsnd" role="group" aria-label="Sound cards (grid)"><span class="lsnd-l">Sound cards</span><span class="subnav" id="lsndfo" role="group" aria-label="Sound cards under video"><button type="button" data-fold="1" aria-pressed="${C.fold}">Folded</button><button type="button" data-fold="0" aria-pressed="${!C.fold}">Open</button></span></span>`,
       sel: `<div class="selbar" id="selbar" role="region" aria-label="Selection" hidden><button type="button" class="selcount" id="selcount" data-seldrw aria-controls="seldrw" aria-expanded="false">0 selected</button><button type="button" class="btn" data-seldrw>Set fields...</button><button type="button" class="btn" data-bproxy>Make proxies...</button><button type="button" class="btn" data-bexport>Export...</button><button type="button" class="btn ghost" data-bnone>Clear</button></div>`
     };
   }
   /* the view option rows follow the grid switch; B's folded/open follows B */
   function syncBar() {
-    const L = LL(), g = $('#lsnd'); if (g) { g.classList.toggle('off', !L.grid); $$('#lsnd button').forEach((b) => { b.disabled = !L.grid; }); $('#lsndfo').classList.toggle('off', C.snd !== 'b'); $$('#lsndfo button').forEach((b) => { b.disabled = !L.grid || C.snd !== 'b'; }); }
+    const L = LL(), g = $('#lsnd'); if (g) { g.classList.toggle('off', !L.grid); $$('#lsnd button').forEach((b) => { b.disabled = !L.grid; }); $$('#lsndfo button').forEach((b) => { b.disabled = !L.grid; }); }
     const al = $('#colp .col-it[data-col=""] small'); if (al) al.textContent = String(L.total || L.clips.length);
-    $$('#lsndab [data-snd]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.snd === C.snd)));
     $$('#lsndfo [data-fold]').forEach((b) => b.setAttribute('aria-pressed', String((b.dataset.fold === '1') === C.fold)));
   }
 
@@ -318,7 +323,6 @@
       if (b && b.dataset.colper !== undefined) { perDialog(); return; }
       if (b && b.dataset.colplay !== undefined) { const c = LL().clips.find((x) => x.kind !== 'sound'); if (c && window.DITPlayer) DITPlayer.open(c); else toast('No video clip in this collection.', 2500); return; }
       if (b && b.dataset.colexp !== undefined) { const L = LL(); if (window.DITExport) window.DITExport.open({ clips: L.clips.filter((x) => x.kind !== 'sound'), shown: L.clips }); return; }
-      if (b && b.dataset.snd) { C.snd = b.dataset.snd === 'b' ? 'b' : 'a'; lsSet('dit-sndcards', C.snd); syncBar(); SL().paintList(); return; }
       if (b && b.dataset.fold !== undefined) { C.fold = b.dataset.fold === '1'; C.ov = new Map(); lsSet('dit-sndfold', C.fold ? '1' : '0'); syncBar(); $$('.cs', main).forEach((r) => setOpen(r, !C.fold)); return; }
       if (!row) return;
       if (b && b.dataset.cstog !== undefined) { const o = !isOpen(row.dataset.k); C.ov.set(row.dataset.k, o); setOpen(row, o); return; }

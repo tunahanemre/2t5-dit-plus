@@ -26,6 +26,7 @@ def ck(name, cond, info=""):
 
 def shot(pg, name, full=False):
     if SHOTS:
+        pg.evaluate("(() => { const u = document.getElementById('undo'), t = document.getElementById('toast'); if (u) u.hidden = true; if (t) t.classList.remove('on'); })()")
         pg.screenshot(path=os.path.join(SHOTS, "%s-%s-%d.png" % (name, CUR["t"], CUR["w"])), full_page=full)
 
 
@@ -88,17 +89,17 @@ def run_checks_desktop(r, pg):
     M = r.mock
     # ---------------------------------------------------------------- 1. the short card
     cards = pg.locator(".cc"); n = cards.count()
-    ck("17 cards (12 video + 5 sound) in option A", n == 17, str(n))
-    hs = pg.evaluate("[...new Set([...document.querySelectorAll('.cc')].map(e => Math.round(e.getBoundingClientRect().height * 10) / 10))]")
-    ws = pg.evaluate("[...new Set([...document.querySelectorAll('.cc')].map(e => Math.round(e.getBoundingClientRect().width * 10) / 10))]")
-    ck("all cards the same height (video and sound)", len(hs) == 1, str(hs)); ck("all cards the same width", len(ws) == 1, str(ws))
+    ck("17 cards (12 video + 5 sound)", n == 17, str(n))
+    hs = pg.evaluate("[...new Set([...document.querySelectorAll('.cc:not(.cs)')].map(e => Math.round(e.getBoundingClientRect().height * 10) / 10))]")
+    ws = pg.evaluate("[...new Set([...document.querySelectorAll('.cc:not(.cs)')].map(e => Math.round(e.getBoundingClientRect().width * 10) / 10))]")
+    ck("all video cards and unlinked sound cards the same height", len(hs) == 1, str(hs)); ck("all cards the same width", len(ws) == 1, str(ws))
     nm = style(pg, ".cc-nt", ["fontWeight", "whiteSpace", "fontFamily", "fontSize"])
     ck("name: regular weight, mono, no wrap", nm["fontWeight"] in ("400", "normal") and nm["whiteSpace"] == "nowrap" and "mono" in nm["fontFamily"].lower(), str(nm))
     ck("name font 12px or smaller", float(nm["fontSize"][:-2]) <= 12.0, nm["fontSize"])
     one = pg.evaluate("[...document.querySelectorAll('.cc .cc-nt')].every(e => e.getBoundingClientRect().height <= 18)")
     ck("every name on ONE line", one)
-    long_i = pg.evaluate("[...document.querySelectorAll('.cc')].findIndex(e => e.dataset.k.endsWith('proxy_v02_final.mxf'))")
-    cut = pg.evaluate("(i) => { const c = document.querySelectorAll('.cc')[i]; const a = c.querySelector('.cc-n1'), b = c.querySelector('.cc-n2'), btn = c.querySelector('.cc-nb'); const br = btn.getBoundingClientRect(), bb = b.getBoundingClientRect();"
+    long_i = pg.evaluate("[...document.querySelectorAll('.cc.vid')].findIndex(e => e.dataset.k.endsWith('proxy_v02_final.mxf'))")
+    cut = pg.evaluate("(i) => { const c = document.querySelectorAll('.cc.vid')[i]; const a = c.querySelector('.cc-n1'), b = c.querySelector('.cc-n2'), btn = c.querySelector('.cc-nb'); const br = btn.getBoundingClientRect(), bb = b.getBoundingClientRect();"
                       " return {cut: a.scrollWidth > a.clientWidth + 1, tail: b.textContent, tailIn: bb.right <= br.right + 1 && bb.left >= br.left, head: a.textContent.slice(0, 10), ell: getComputedStyle(a).textOverflow}; }", long_i)
     ck("long name cut in the MIDDLE: start kept, extension visible", cut["cut"] and cut["tail"].endswith(".mxf") and cut["tailIn"] and cut["ell"] == "ellipsis" and cut["head"] == "DW0002C002", str(cut))
     short = pg.evaluate("() => { const c = [...document.querySelectorAll('.cc')].find(e => e.dataset.k.endsWith('C0184.MP4')); const a = c.querySelector('.cc-n1'); return a.scrollWidth <= a.clientWidth + 1 && c.querySelector('.cc-nt').textContent === 'C0184.MP4'; }")
@@ -113,7 +114,7 @@ def run_checks_desktop(r, pg):
     cb = style(pg, ".cbtn", ["backgroundColor", "color", "fontWeight", "textTransform", "borderRadius", "fontFamily"]); ref = style(pg, "#lkind [aria-pressed=true]", ["backgroundColor", "color", "fontWeight", "textTransform", "borderRadius"])
     ck("buttons = the selected CLIPS button look: solid accent fill, dark bold uppercase mono, square", cb["backgroundColor"] == ref["backgroundColor"] and cb["color"] == ref["color"] and int(cb["fontWeight"]) >= 700 and cb["textTransform"] == "uppercase" and cb["borderRadius"] == "0px" and "mono" in cb["fontFamily"].lower(), str((cb, ref)))
     ck("button text contrast >= 4.5", contrast(parse(cb["backgroundColor"]), parse(cb["color"])) >= 4.5, str(cb))
-    b0 = rect(pg, ".cbtn", 1); pg.hover(".cc >> nth=0 >> .cbtn >> nth=1"); settle(pg, 150); hv = style(pg, ".lbody > .cc:first-child .cbtn", ["backgroundColor"], 1); b1 = rect(pg, ".cbtn", 1)
+    b0 = rect(pg, ".cbtn", 1); pg.hover(".cc.vid >> nth=0 >> .cbtn >> nth=1"); settle(pg, 150); hv = style(pg, ".lbody .cc.vid .cbtn", ["backgroundColor"], 1); b1 = rect(pg, ".cbtn", 1)
     ck("hover: slightly lighter fill, same size", hv["backgroundColor"] != cb["backgroundColor"] and all(abs(b0[k] - b1[k]) < .1 for k in "lwh"), str((hv, b0, b1)))
     pg.mouse.move(5, 5)
     # status line
@@ -121,7 +122,7 @@ def run_checks_desktop(r, pg):
     ck("status: Synced · <sound> <confidence>", st["DW0001C021_251020_132307_a1I7H.mxf"] == "Synced · S01_T012.WAV 95%", st["DW0001C021_251020_132307_a1I7H.mxf"])
     ck("status: Camera audio only", st["DW0001C023_251020_133522_c5N2P.mxf"] == "Camera audio only"); ck("status: No sound", st["DW0001C024_251020_134107_d7Q4R.mxf"] == "No sound")
     ck("status: drift is said", st["DW0001C025_251020_140233_e9S6T.mxf"].startswith("Check drift"), st["DW0001C025_251020_140233_e9S6T.mxf"])
-    ck("status line of a sound card names its video", st["S01_T012.WAV"].startswith("Synced · DW0001C021"), st["S01_T012.WAV"]); ck("unmatched sound", st["260226_0042.WAV"] == "No video linked")
+    ck("status line of a sound card names its video", st["S01_T012.WAV"].startswith("Synced · DW0001C021"), st["S01_T012.WAV"]); ck("unmatched sound", st["260226_0042.WAV"] == "Not linked to a video")
     lines = pg.evaluate("[...new Set([...document.querySelectorAll('.cc-st')].map(e => e.getBoundingClientRect().height))]"); ck("one status line: one height", lines == [26], str(lines))
     ab = pg.evaluate("() => { const c = document.querySelector('.cc'); return [...c.querySelectorAll('.cc-ab b')].map(b => b.textContent + (b.classList.contains('ok') ? '+' : '-')); }"); ck("A/B verified as small labels on the status line", ab == ["A+", "B+"], str(ab))
     ck("pending copy B shows as not verified", pg.evaluate("[...document.querySelectorAll('.cc')].find(c => c.dataset.k.endsWith('A007_C043_1108AB_002.mov')).querySelector('.cc-ab b:nth-child(2)').classList.contains('wr')"))
@@ -130,7 +131,7 @@ def run_checks_desktop(r, pg):
       const inside = (r) => r.left >= th.left - .5 && r.right <= th.right + .5 && r.top >= th.top - .5 && r.bottom <= th.bottom + .5; return {flag: inside(f), stars: inside(s), sel: inside(x), flagRight: th.right - f.right < 12, starsBottom: th.bottom - s.bottom < 6, boxed: getComputedStyle(c.querySelector('.cc-stars')).borderTopWidth}; }""")
     ck("flag (top right), stars (bottom) and the select box are ON the thumbnail", on["flag"] and on["stars"] and on["sel"] and on["flagRight"] and on["starsBottom"], str(on)); ck("stars have no outer box", on["boxed"] == "0px")
     ck("flagged clip: flag pressed + filled", pg.evaluate("document.querySelector('.cc .cc-flag').getAttribute('aria-pressed')") == "true" and style(pg, ".cc .cc-flag svg", ["fill"])["fill"] != "none")
-    ck("4 filled stars on a 4-star clip", pg.evaluate("document.querySelectorAll('.cc')[0].querySelectorAll('.cc-stars [aria-pressed=true]').length") == 4)
+    ck("4 filled stars on a 4-star clip", pg.evaluate("document.querySelectorAll('.cc.vid')[0].querySelectorAll('.cc-stars [aria-pressed=true]').length") == 4)
     k3 = "A001" ; c3 = ".cc[data-k$='DW0001C023_251020_133522_c5N2P.mxf']"
     pg.click(c3 + " [data-rate='5']"); settle(pg, 400)
     fc = [c for c in call_log(r, "/clip/fields") if "rating" in c[2]["fields"]]
@@ -141,26 +142,32 @@ def run_checks_desktop(r, pg):
     pg.click(c3 + " .cc-flag"); settle(pg, 400); ck("flag click flags it", pg.evaluate("(s) => document.querySelector(s + ' .cc-flag').getAttribute('aria-pressed')", c3) == "true")
     pg.click(c3 + " .cc-flag"); settle(pg, 300)
     # sound A
-    sa = pg.evaluate("() => { const c = document.querySelector('.cc.snd'); return {wave: !!c.querySelector('.cc-th img'), inTh: c.querySelector('.cc-th').getBoundingClientRect().height, v: document.querySelector('.cc.vid .cc-th').getBoundingClientRect().height, btn: c.querySelector('.cbtn').textContent}; }")
-    ck("option A: sound card = a card with the waveform in the thumbnail box, same box size", sa["wave"] and abs(sa["inTh"] - sa["v"]) < .6, str(sa))
-    pg.click(".cc.snd .cbtn[data-play='mix']"); settle(pg, 500); ck("sound card Play opens the player bar on the card", pg.locator(".cc.snd .cl-play .pbar").count() == 1)
-    (pg.click(".cc.snd .cl-play [data-pp]", timeout=3000), settle(pg, 200)) if pg.locator(".cc.snd .cl-play [data-pp]").count() else None
+    un = ".cc[data-k$='260226_0042.WAV']"
+    sa = pg.evaluate("(s) => { const c = document.querySelector(s); return {wave: !!c.querySelector('.cc-th img'), inTh: c.querySelector('.cc-th').getBoundingClientRect().height, v: document.querySelector('.cc.vid .cc-th').getBoundingClientRect().height, h: c.getBoundingClientRect().height, vh: document.querySelector('.cc.vid').getBoundingClientRect().height, scn: c.querySelector('[data-scn]').textContent, st: c.querySelector('.cc-stt').textContent, tucked: !!c.closest('.cc-stack')}; }", un)
+    ck("unlinked sound: own card, same size as a video card, waveform in the picture box, never tucked under a video", sa["wave"] and abs(sa["inTh"] - sa["v"]) < .6 and abs(sa["h"] - sa["vh"]) < .6 and not sa["tucked"], str(sa))
+    ck("unlinked sound: own scene / take from the recorder file (iXML)", sa["scn"] == "Scene 12C · Take 2", sa["scn"]); ck("unlinked sound: status 'Not linked to a video'", sa["st"] == "Not linked to a video", sa["st"])
+    pg.locator(un).screenshot(path=os.path.join(SHOTS, "sound-unlinked-dark-1440.png")) if SHOTS else None
+    pg.click(un + " .cbtn[data-play='mix']"); settle(pg, 500); ck("sound card Play opens the player bar on the card", pg.locator(un + " .cl-play .pbar").count() == 1)
+    (pg.click(un + " .cl-play [data-pp]", timeout=3000), settle(pg, 200)) if pg.locator(un + " .cl-play [data-pp]").count() else None
+    r.mock.snds[4]["sound"]["ixml"] = {}; pg.fill("#lq", "x"); settle(pg, 700); pg.fill("#lq", ""); settle(pg, 900)
+    ck("unlinked sound with no scene in the file says No scene", pg.inner_text(un + " [data-scn]").strip().lower() == "no scene", pg.inner_text(un + " [data-scn]"))
+    r.mock.snds[4]["sound"]["ixml"] = {"scene": "12C", "take": "2"}; pg.fill("#lq", "x"); settle(pg, 700); pg.fill("#lq", ""); settle(pg, 900)
 
     # ---------------------------------------------------------------- 2. no jumps
     sel = ".cc, .cc *, .lib-bar, .lib-bar > *, #colbar, #colp, #lib"
-    a = snap(pg, sel)
+    pg.evaluate("scrollTo(0, 0)"); a = snap(pg, sel)
     for i in (0, 3, 6):
         for b in range(3):
-            pg.hover(".cc >> nth=%d >> .cbtn >> nth=%d" % (i, b)); pg.wait_for_timeout(60)
-        pg.hover(".cc >> nth=%d >> .cc-stars button >> nth=2" % i); pg.wait_for_timeout(60)
-        pg.hover(".cc >> nth=%d >> .cc-nb" % i); pg.wait_for_timeout(60)
-    pg.focus(".cc >> nth=0 >> .cbtn >> nth=0"); pg.keyboard.press("Tab"); pg.keyboard.press("Tab"); pg.mouse.move(5, 5)
+            pg.hover(".cc.vid >> nth=%d >> .cbtn >> nth=%d" % (i, b)); pg.wait_for_timeout(60)
+        pg.hover(".cc.vid >> nth=%d >> .cc-stars button >> nth=2" % i); pg.wait_for_timeout(60)
+        pg.hover(".cc.vid >> nth=%d >> .cc-nb" % i); pg.wait_for_timeout(60)
+    pg.focus(".cc.vid >> nth=0 >> .cbtn >> nth=0"); pg.keyboard.press("Tab"); pg.keyboard.press("Tab"); pg.mouse.move(5, 5)
     pg.wait_for_timeout(3500)                                               # a state poll lands
-    mv = moved(a, snap(pg, sel)); ck("NO JUMPS: hover, focus and a poll move nothing", not mv, str(mv[:4]))
+    pg.evaluate("scrollTo(0, 0)"); mv = moved(a, snap(pg, sel)); ck("NO JUMPS: hover, focus and a poll move nothing", not mv, str(mv[:4]))
 
     # ---------------------------------------------------------------- 3. selection bar + drawer
     tb0 = rect(pg, ".lib-bar"); first0 = snap(pg, ".cc, #lib")
-    pg.locator(".cc >> nth=0 >> .cc-sel input").check(); pg.locator(".cc >> nth=2 >> .cc-sel input").check(); pg.locator(".cc >> nth=4 >> .cc-sel input").check(); settle(pg, 250)
+    pg.locator(".cc.vid >> nth=0 >> .cc-sel input").check(); pg.locator(".cc.vid >> nth=2 >> .cc-sel input").check(); pg.locator(".cc.vid >> nth=4 >> .cc-sel input").check(); settle(pg, 250)
     tb1 = rect(pg, ".lib-bar"); vis = pg.evaluate("(() => { const b = document.getElementById('selbar'); return !b.hidden && getComputedStyle(b).display !== 'none'; })()")
     ck("selecting shows the slim bar", vis); ck("selection bar text '3 selected'", pg.inner_text("#selcount").strip().lower() == "3 selected", pg.inner_text("#selcount"))
     ck("NO JUMPS: the toolbar row keeps its box when the bar appears", abs(tb0["h"] - tb1["h"]) < .1 and abs(tb0["t"] - tb1["t"]) < .1, str((tb0, tb1)))
@@ -180,16 +187,16 @@ def run_checks_desktop(r, pg):
     bk = [c for c in r.mock.calls if c[1] == "/clip/fields/bulk"]
     ck("Apply sends the filled boxes only, for the 3 clips", bk and bk[-1][2]["fields"] == {"scene": "99", "rating": 3} and len(bk[-1][2]["clips"]) == 3, str(bk[-1:]))
     ck("message in the reserved line, which keeps its size", pg.locator("#bmsg:not([hidden])").count() == 1 and abs(rect(pg, ".sd-slot")["h"] - sl0["h"]) < .1)
-    ck("rating applied to the 3 cards at once", pg.evaluate("[0,2,4].map(i => document.querySelectorAll('.cc')[i].querySelectorAll('.cc-stars [aria-pressed=true]').length)") == [3, 3, 3])
+    ck("rating applied to the 3 cards at once", pg.evaluate("[0,2,4].map(i => document.querySelectorAll('.cc.vid')[i].querySelectorAll('.cc-stars [aria-pressed=true]').length)") == [3, 3, 3])
     pg.keyboard.press("Escape"); settle(pg, 450); ck("Esc closes the drawer", pg.locator("#seldrw").count() == 0)
     ck("focus returns to the button that opened it", pg.evaluate("document.activeElement && document.activeElement.textContent.trim()") == "Set fields...")
     pg.click("#selcount"); pg.wait_for_selector(".sd.on", timeout=3000); settle(pg, 350); ck("'3 selected' reopens it", pg.locator("#seldrw").count() == 1)
-    pg.evaluate("document.querySelectorAll('.cc')[5].querySelector('.cc-sel input').click()"); settle(pg, 250); ck("selecting while it is open updates the count (4 selected)", pg.inner_text("#sd-t") == "4 selected" and "Apply to 4 clips" in pg.inner_text("#seldrw"))
-    pg.fill("[data-b=scene]", "55"); pg.evaluate("document.querySelectorAll('.cc')[6].querySelector('.cc-sel input').click()"); settle(pg, 250)
+    pg.evaluate("document.querySelectorAll('.cc.vid')[5].querySelector('.cc-sel input').click()"); settle(pg, 250); ck("selecting while it is open updates the count (4 selected)", pg.inner_text("#sd-t") == "4 selected" and "Apply to 4 clips" in pg.inner_text("#seldrw"))
+    pg.fill("[data-b=scene]", "55"); pg.evaluate("document.querySelectorAll('.cc.vid')[6].querySelector('.cc-sel input').click()"); settle(pg, 250)
     ck("what was typed stays when the count changes (5 selected)", pg.input_value("[data-b=scene]") == "55" and pg.inner_text("#sd-t") == "5 selected")
     pg.click("#seldrw [data-sdx]"); settle(pg, 450); ck("the x closes it, selection stays", pg.locator("#seldrw").count() == 0 and pg.inner_text("#selcount").strip().lower() == "5 selected")
     pg.click("#selbar >> text=Clear"); settle(pg, 300); ck("Clear hides the bar", pg.evaluate("document.getElementById('selbar').hidden")); ck("NO JUMPS: toolbar and cards back where they were", not moved(first0, snap(pg, ".cc, #lib")) and abs(rect(pg, ".lib-bar")["h"] - tb0["h"]) < .1)
-    pg.locator(".cc >> nth=1 >> .cc-sel input").check(); pg.click("#selcount"); pg.wait_for_selector(".sd.on"); pg.locator(".cc >> nth=1 >> .cc-sel input").uncheck(force=True) if False else None
+    pg.locator(".cc.vid >> nth=1 >> .cc-sel input").check(); pg.click("#selcount"); pg.wait_for_selector(".sd.on")
     pg.click("#seldrw [data-bnone]"); settle(pg, 500); ck("Clear selection in the drawer closes the drawer and the bar", pg.locator("#seldrw").count() == 0 and pg.evaluate("document.getElementById('selbar').hidden"))
 
     # ---------------------------------------------------------------- 4. Details / Edit = drawer, neighbours never move
@@ -210,8 +217,7 @@ def run_checks_desktop(r, pg):
     ck("a click on the card body does nothing (no inline editor, no stretch)", (pg.click(c2 + " .cc-st"), settle(pg, 200), pg.locator(".cl-ed").count() == 0 and pg.locator(".drw").count() == 0)[2])
 
     # ---------------------------------------------------------------- 5. sound B
-    shot(pg, "cards-grid"); shot(pg, "sound-optionA")
-    pg.click("[data-snd=b]"); settle(pg, 500)
+    shot(pg, "cards-grid")
     stacks = pg.locator(".cc-stack").count(); ck("option B: a stack per video, the sound card under it", stacks == 12 and pg.locator(".cc-stack .cs").count() == 4, "%d stacks %d under" % (stacks, pg.locator(".cc-stack .cs").count()))
     geo = pg.evaluate("""() => [...document.querySelectorAll('.cc-stack')].filter(s => s.querySelector('.cs')).map(s => { const v = s.querySelector('.vid').getBoundingClientRect(), c = s.querySelector('.cs').getBoundingClientRect(); return {dl: Math.abs(v.left - c.left), dw: Math.abs(v.width - c.width), gap: c.top - v.bottom, h: c.height}; })""")
     ck("B: same column, same width as the video card, directly under it", all(g["dl"] < .6 and g["dw"] < .6 and -2 <= g["gap"] <= 6 for g in geo), str(geo))
@@ -230,11 +236,12 @@ def run_checks_desktop(r, pg):
     ck("B: the neighbours in the same row stay aligned when one unfolds", not sameRow, str(sameRow[:3]))
     pg.click(".cs.open >> [data-cstog]"); settle(pg, 500); ck("B: folds again", pg.locator(".cs.open").count() == 0)
     pg.click("[data-fold='0']"); settle(pg, 600); ck("B: Open switch unfolds every sound card (equal to video size)", pg.locator(".cs.open").count() == 4 and all(abs(h - vh) < 1.1 for h in pg.evaluate("[...document.querySelectorAll('.cs')].map(e => e.getBoundingClientRect().height)")))
+    f3 = pg.evaluate("[...document.querySelectorAll('.cs .cs-f3')].map(e => [e.textContent, e.getBoundingClientRect().height])")
+    ck("opened sound card shows scene / shot / take of its linked video on ONE line, same height in every card", f3[0][0].startswith("Scene ") and f3[0][0].endswith("Take 3") and f3[1][0] == "Scene 12A · Take 4" and len({h for _, h in f3}) == 1 and f3[0][1] <= 18, str(f3))
     shot(pg, "sound-optionB-open")
     pg.click("[data-fold='1']"); settle(pg, 600); ck("B: Folded switch folds them all", pg.locator(".cs.open").count() == 0)
     ck("B card: Details opens the drawer (sound facts)", (pg.click(".cs >> nth=0 >> .cc-nb"), pg.wait_for_selector(".drw.on", timeout=3000), pg.keyboard.press("Escape"), settle(pg, 400))[0] is None)
     pg.reload(); pg.wait_for_selector(".tab"); r.boot_done(pg); open_clips(r, pg); ck("A/B choice is remembered per viewer", pg.locator(".cc-stack").count() == 12)
-    pg.click("[data-snd=a]"); settle(pg, 400); ck("switching back to A", pg.locator(".cc-stack").count() == 0 and pg.locator(".cc.snd").count() == 5)
     pg.click("#lgrid"); settle(pg, 500); ck("List view still renders the old rows", pg.locator(".clr:not(.cc)").count() == 17 and pg.locator(".cc").count() == 0)
     pg.click("#lgrid"); settle(pg, 500)
 
@@ -282,9 +289,9 @@ def run_checks_desktop(r, pg):
     shot(pg, "nle-icons"); pg.keyboard.press("Escape"); settle(pg, 300)
 
     # ---------------------------------------------------------------- 8. look A, no native dialog, no console error
-    open_clips(r, pg); pg.click("[data-snd=b]"); settle(pg, 400); pg.locator(".cc >> nth=0 >> .cc-sel input").check(); pg.click("#selcount"); pg.wait_for_selector(".sd.on"); settle(pg, 400)
+    open_clips(r, pg); pg.locator(".cc.vid >> nth=0 >> .cc-sel input").check(); pg.click("#selcount"); pg.wait_for_selector(".sd.on"); settle(pg, 400)
     bad = look_a(pg, "#libwrap") + look_a(pg, "#seldrw") + look_a(pg, "#selbar"); ck("look A: radius 0 and no one-sided colored edge on cards, panel, bar, drawer", not bad, str(bad))
-    pg.keyboard.press("Escape"); settle(pg, 300); pg.click("#selbar >> text=Clear"); pg.click("[data-snd=a]"); settle(pg, 300)
+    pg.keyboard.press("Escape"); settle(pg, 300); pg.click("#selbar >> text=Clear")
     pg.click("#colp [data-colnew]"); pg.wait_for_selector(".dlg"); bad = look_a(pg, ".dlg"); ck("look A in the new-collection dialog", not bad, str(bad)); pg.keyboard.press("Escape"); settle(pg, 300)
     ck("no native dialog during the whole run", not r.dialogs, str(r.dialogs))
 
@@ -298,13 +305,13 @@ def run_light_contrast(pg):
 
 def phone_checks(r, pg):
     ck("390: no horizontal scroll", pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth"))
-    ws = pg.evaluate("[...new Set([...document.querySelectorAll('.cc')].map(e => Math.round(e.getBoundingClientRect().width)))]"); ck("390: two cards across, all the same width", len(ws) == 1 and 150 < ws[0] < 200, str(ws))
-    hs = pg.evaluate("[...new Set([...document.querySelectorAll('.cc')].map(e => Math.round(e.getBoundingClientRect().height)))]"); ck("390: all cards the same height", len(hs) == 1, str(hs))
-    ck("390: buttons inside the card, three equal boxes", pg.evaluate("[...document.querySelectorAll('.cc')].every(c => { const cr = c.getBoundingClientRect(), b = [...c.querySelectorAll('.cbtn')].map(x => x.getBoundingClientRect()); return b.length === 3 && b.every(x => x.left >= cr.left && x.right <= cr.right + .5) && Math.max(...b.map(x => x.width)) - Math.min(...b.map(x => x.width)) < 1.1; })"))
+    ws = pg.evaluate("[...new Set([...document.querySelectorAll('.cc:not(.cs)')].map(e => Math.round(e.getBoundingClientRect().width)))]"); ck("390: two cards across, all the same width", len(ws) == 1 and 150 < ws[0] < 200, str(ws))
+    hs = pg.evaluate("[...new Set([...document.querySelectorAll('.cc:not(.cs)')].map(e => Math.round(e.getBoundingClientRect().height)))]"); ck("390: all cards the same height", len(hs) == 1, str(hs))
+    ck("390: buttons inside the card, three equal boxes", pg.evaluate("[...document.querySelectorAll('.cc:not(.cs)')].every(c => { const cr = c.getBoundingClientRect(), b = [...c.querySelectorAll('.cbtn')].map(x => x.getBoundingClientRect()); return b.length === 3 && b.every(x => x.left >= cr.left && x.right <= cr.right + .5) && Math.max(...b.map(x => x.width)) - Math.min(...b.map(x => x.width)) < 1.1; })"))
     ck("390: stars on the picture", pg.evaluate("(() => { const c = document.querySelector('.cc'), t = c.querySelector('.cc-th').getBoundingClientRect(), s = c.querySelector('.cc-stars').getBoundingClientRect(); return s.right <= t.right && s.left >= t.left && s.bottom <= t.bottom; })()"))
     ck("390: name cut in the middle, one line", pg.evaluate("(() => { const a = document.querySelector('.cc .cc-n1'); return a.scrollWidth > a.clientWidth && document.querySelector('.cc .cc-nt').getBoundingClientRect().height <= 18; })()"))
     ck("390: tap targets >= 36", pg.evaluate("[...document.querySelectorAll('.cc .cc-flag, .cc .cc-sel, .cc .cbtn')].every(e => { const r = e.getBoundingClientRect(); return r.width >= 36 && r.height >= 36; })"))
-    pg.locator(".cc >> nth=0 >> .cc-sel input").check(); pg.locator(".cc >> nth=2 >> .cc-sel input").check(); settle(pg, 300)
+    pg.locator(".cc.vid >> nth=0 >> .cc-sel input").check(); pg.locator(".cc.vid >> nth=2 >> .cc-sel input").check(); settle(pg, 300)
     sb = rect(pg, "#selbar"); ck("390: the selection bar floats above the bottom bar, inside the screen", sb and sb["l"] >= 0 and sb["r"] <= 391 and sb["b"] - 0 > 0, str(sb))
     shot(pg, "selection-bar")
     pg.click("#selbar >> text=Set fields..."); pg.wait_for_selector(".sd.on"); settle(pg, 500)
@@ -314,21 +321,16 @@ def phone_checks(r, pg):
     a = snap(pg, ".cc"); pg.click("#colp >> text=Report: Card A001"); settle(pg, 800); ck("390: choosing a collection closes the overlay and shows its clips", pg.locator(".cc").count() == 5 and not pg.evaluate("document.getElementById('libwrap').classList.contains('col-on')"), str(pg.locator(".cc").count()))
     shot(pg, "collection-open"); pg.click("#colbar >> text=Show all clips"); settle(pg, 600)
     c2 = ".cc[data-k$='DW0001C022_251020_132911_b3K9M.mxf']"; g1 = snap(pg, ".cc, #lib"); pg.click(c2 + " >> text=Details"); pg.wait_for_selector(".drw.on"); settle(pg, 500); ck("390: Details opens a sheet, cards stay put", not moved(g1, snap(pg, ".cc, #lib"))); shot(pg, "details-drawer"); pg.keyboard.press("Escape"); settle(pg, 400)
-    pg.click("[data-snd=b]"); settle(pg, 500); ck("390: option B stacks keep the column width", pg.evaluate("[...document.querySelectorAll('.cc-stack')].filter(s => s.querySelector('.cs')).every(s => Math.abs(s.querySelector('.vid').getBoundingClientRect().width - s.querySelector('.cs').getBoundingClientRect().width) < .6)")); ck("390: B no horizontal scroll", pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth"))
-    pg.click("[data-snd=a]"); settle(pg, 300)
+    ck("390: option B stacks keep the column width", pg.evaluate("[...document.querySelectorAll('.cc-stack')].filter(s => s.querySelector('.cs')).every(s => Math.abs(s.querySelector('.vid').getBoundingClientRect().width - s.querySelector('.cs').getBoundingClientRect().width) < .6)")); ck("390: B no horizontal scroll", pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth"))
 
 
 def scene_shots(r, pg):
     """the same screens in every theme and width"""
     pg.evaluate("(() => { scrollTo(0, 0); document.getElementById('undo').hidden = true; document.getElementById('toast').classList.remove('on'); })()")
-    for snd in ("a", "b"):
-        pg.click("[data-snd=%s]" % snd); settle(pg, 500)
-        pg.evaluate("scrollTo(0, 0)"); shot(pg, "cards-grid" if snd == "a" else "sound-optionB-folded")
-        if snd == "a":
-            shot(pg, "sound-optionA")
-        else:
-            pg.click("[data-fold='0']"); settle(pg, 700); shot(pg, "sound-optionB-open"); pg.click("[data-fold='1']"); settle(pg, 600)
-    pg.click("[data-snd=a]"); settle(pg, 300)
+    pg.evaluate("scrollTo(0, 0)"); shot(pg, "cards-grid"); shot(pg, "sound-optionB-folded")
+    pg.click("[data-fold='0']"); settle(pg, 700); shot(pg, "sound-optionB-open")
+    un = ".cc[data-k$='260226_0042.WAV']"; pg.locator(un).scroll_into_view_if_needed(); settle(pg, 300); pg.locator(un).screenshot(path=os.path.join(SHOTS, "sound-unlinked-%s-%d.png" % (CUR["t"], CUR["w"]))) if SHOTS else None
+    pg.click("[data-fold='1']"); settle(pg, 600); pg.evaluate("scrollTo(0, 0)")
 
 
 def side_by_side():
@@ -359,10 +361,10 @@ def main():
         CUR.update(w=1440, t="dark"); pg = r.page(1440, 900, "dark"); open_clips(r, pg); run_checks_desktop(r, pg); run_light_contrast(pg); pg.context.close()
         # light 1440
         r.mock.reset(); CUR.update(w=1440, t="light"); pg = r.page(1440, 900, "light"); open_clips(r, pg); run_light_contrast(pg); scene_shots(r, pg)
-        pg.locator(".cc >> nth=0 >> .cc-sel input").check(); pg.locator(".cc >> nth=2 >> .cc-sel input").check(); settle(pg, 300); shot(pg, "selection-bar")
+        pg.locator(".cc.vid >> nth=0 >> .cc-sel input").check(); pg.locator(".cc.vid >> nth=2 >> .cc-sel input").check(); settle(pg, 300); shot(pg, "selection-bar")
         pg.click("#selbar >> text=Set fields..."); pg.wait_for_selector(".sd.on"); settle(pg, 500); shot(pg, "selection-drawer"); pg.keyboard.press("Escape"); settle(pg, 400); pg.click("#selbar >> text=Clear"); settle(pg, 300)
-        pg.click(".cc >> nth=1 >> text=Details"); pg.wait_for_selector(".drw.on"); settle(pg, 500); shot(pg, "details-drawer"); pg.keyboard.press("Escape"); settle(pg, 400)
-        pg.click(".cc >> nth=1 >> text=Edit"); pg.wait_for_selector(".drw.on"); settle(pg, 500); shot(pg, "edit-drawer"); pg.keyboard.press("Escape"); settle(pg, 400)
+        pg.click(".cc.vid >> nth=1 >> text=Details"); pg.wait_for_selector(".drw.on"); settle(pg, 500); shot(pg, "details-drawer"); pg.keyboard.press("Escape"); settle(pg, 400)
+        pg.click(".cc.vid >> nth=1 >> text=Edit"); pg.wait_for_selector(".drw.on"); settle(pg, 500); shot(pg, "edit-drawer"); pg.keyboard.press("Escape"); settle(pg, 400)
         shot(pg, "collections-panel"); pg.click("#colp >> text=Report: Card B001"); settle(pg, 700); shot(pg, "collection-open")
         pg.click("#colbar >> text=Show all clips"); settle(pg, 500)
         pg.click("#colp [data-colper]"); pg.wait_for_selector(".dlg"); shot(pg, "collection-per-dialog"); pg.keyboard.press("Escape"); settle(pg, 300)
@@ -375,17 +377,17 @@ def main():
                 phone_checks(r, pg)
             else:
                 run_light_contrast(pg); scene_shots(r, pg)
-                pg.locator(".cc >> nth=0 >> .cc-sel input").check(); pg.locator(".cc >> nth=2 >> .cc-sel input").check(); settle(pg, 300); shot(pg, "selection-bar")
+                pg.locator(".cc.vid >> nth=0 >> .cc-sel input").check(); pg.locator(".cc.vid >> nth=2 >> .cc-sel input").check(); settle(pg, 300); shot(pg, "selection-bar")
                 pg.click("#selbar >> text=Set fields..."); pg.wait_for_selector(".sd.on"); settle(pg, 500); shot(pg, "selection-drawer"); pg.keyboard.press("Escape"); settle(pg, 400); pg.click("#selbar >> text=Clear"); settle(pg, 300)
                 pg.click("#lcol"); settle(pg, 500); shot(pg, "collections-panel"); pg.click("#colp >> text=Report: Card A001"); settle(pg, 800); shot(pg, "collection-open"); pg.click("#colbar >> text=Show all clips"); settle(pg, 500)
-                pg.click(".cc >> nth=1 >> text=Details"); pg.wait_for_selector(".drw.on"); settle(pg, 500); shot(pg, "details-drawer"); pg.keyboard.press("Escape"); settle(pg, 400)
+                pg.click(".cc.vid >> nth=1 >> text=Details"); pg.wait_for_selector(".drw.on"); settle(pg, 500); shot(pg, "details-drawer"); pg.keyboard.press("Escape"); settle(pg, 400)
             if th == "dark":
                 scene_shots(r, pg)
             pg.context.close()
         CUR.update(w=390, t="dark")
         ck("no console error in the whole run", not r.errs, str(r.errs[:5]))
         ck("no native dialog in the whole run", not r.dialogs, str(r.dialogs))
-        side_by_side()
+        pass
         out["ok"] = not R["fail"]
     finally:
         r.close()
