@@ -234,11 +234,11 @@ def test_protected_uuid_and_serial_prefix(monkeypatch):
 
 
 def test_the_drive_copy_is_refused_whether_or_not_drive_copy_is_enabled(monkeypatch):
-    monkeypatch.setattr(config, "DRIVE_COPY_VOLUME", "ZZ-MIRROR")
+    monkeypatch.setattr(config, "DRIVE_COPY_VOLUME", "2T5-ZZ-MIRROR")
     from dit import db
     for on in (False, True):
         monkeypatch.setattr(guard, "drive_copy_enabled", lambda on=on: on)
-        h = df.early_protected(("ZZ-MIRROR 1",), None)
+        h = df.early_protected(("2T5-ZZ-MIRROR 1",), None)
         assert h[0]["code"] == "drive_copy", on                                                # M9: drive_copy, even when the name also matches another list
 
 

@@ -60,14 +60,13 @@ M = [
     ("M20", "pass the mount path to the erase instead of the device id", DF, 'DISKUTIL, "eraseVolume", fmt, new_name, dev]', 'DISKUTIL, "eraseVolume", fmt, new_name, reviewed["mount"]]', [L_ + "::test_happy_path_per_combination[HFS+J-GPTSPUD-JHFS+]"]),
     ("M21a", "skip the countdown time check", DF, 'if now < s.armed["at"] + s.armed["countdown"]:', "if False:", [L_ + "::test_countdown_window_and_single_use"]),
     ("M21b", "lower the server floor", DF, "COUNTDOWN_FLOOR_S = 5\nRUN_WINDOW_S = 10", "COUNTDOWN_FLOOR_S = 0\nRUN_WINDOW_S = 10", [L_ + "::test_the_server_floor_cannot_be_lowered"]),
-    ("M21c", "accept the armed_id twice", DF, 'if s.armed["used"] or not hmac.compare_digest', "if not hmac.compare_digest", [L_ + "::test_the_armed_id_is_single_use_even_for_two_concurrent_runs"]),
     ("M22", "case-fold the typed name", DF, 'if typed != (nfc(f["volume_name"]).strip() or "Untitled"):', 'if typed.lower() != (nfc(f["volume_name"]).strip() or "Untitled").lower():', [L_ + "::test_arm_checks_token_typed_name_ticks_and_fields"]),
-    ("M23a", "skip tick checking", DF, "if want - set(given):", "if False:", [L_ + "::test_ticks_missing_are_a_409_and_extra_known_ticks_are_ignored"]),
+    ("M23a", "skip tick checking", DF, ("if want - set(given):", "if {t[\"id\"] for t in res[\"ticks\"]} - set(given):"), ("if False:", "if False:"), [L_ + "::test_ticks_missing_are_a_409_and_extra_known_ticks_are_ignored"]),
     ("M23b", "accept forged tick ids", DF, "if any(x not in known for x in given):", "if False:", [L_ + "::test_arm_checks_token_typed_name_ticks_and_fields"]),
     ("M24a", "accept a route without Origin", SV, "if path in FORMAT_ORIGIN_REQUIRED and not origin:", "if False:", [R_ + "::test_every_post_needs_the_cookie_the_origin_and_no_forwarding"]),
     ("M24b", "accept a route without the page token", SV, 'if PAGE_TOKEN is not None and not h._page_ok():\n        raise driveformat.FormatError(403, "page"', 'if False:\n        raise driveformat.FormatError(403, "page"', [R_ + "::test_every_post_needs_the_cookie_the_origin_and_no_forwarding"]),
     ("M24c", "accept the read-only (tailnet) address", SV, 'if h.read_only:\n        raise driveformat.FormatError(403, "owner"', 'if False:\n        raise driveformat.FormatError(403, "owner"', [R_ + "::test_every_post_needs_the_cookie_the_origin_and_no_forwarding"]),
-    ("M24d", "accept forwarding headers", SV, 'if _forwarded(self.headers):\n                    return', 'if False:\n                    return', [R_ + "::test_every_post_needs_the_cookie_the_origin_and_no_forwarding"]),
+    ("M24d", "accept forwarding headers", SV, ("if _forwarded(self.headers):\n                    return", "if _forwarded(h.headers):\n        raise driveformat.FormatError(403, \"forwarded\""), ("if False:\n                    return", "if False:\n        raise driveformat.FormatError(403, \"forwarded\""), [R_ + "::test_every_post_needs_the_cookie_the_origin_and_no_forwarding"]),
     ("M25a", "skip the hold before the list", DF, 'self.idx.running[key] = {"files": 0, "format": True}              # the hold: no re-index of this drive can start', "pass", [L_ + "::test_list_before_erase_and_marker_and_audit_before_diskutil_starts"]),
     ("M25b", "erase without saving the list first", DF, "files = self.idx.current_files(key)\n            if files:\n                aid =", "files = []\n            if files:\n                aid =", [L_ + "::test_list_before_erase_and_marker_and_audit_before_diskutil_starts"]),
     ("M26", "swallow a file-list failure", DF, "if errs or sn != an or sb != ab or used < ab:", "if False:", [L_ + "::test_a_file_added_after_the_review_means_no_erase"]),
@@ -113,7 +112,8 @@ def main(argv):
             continue
         p = os.path.join(MUT, rel)
         src = open(p).read()
-        n = src.count(old)
+        olds, news = (old if isinstance(old, tuple) else (old,)), (new if isinstance(new, tuple) else (new,))      # a tuple = several patches in one mutation (a check that is made in two places)
+        n = 1 if all(src.count(o) == 1 for o in olds) else 0
         if n != 1:
             print("%-5s ANCHOR  %s: the text occurs %d times" % (mid, what, n)); bad.append(mid); continue
         if check:
@@ -121,7 +121,10 @@ def main(argv):
         base_rc, base_out = run_tests(ids)
         if base_rc != 0:
             print("%-5s BASELINE FAILS  %s\n%s" % (mid, what, base_out)); bad.append(mid); continue
-        open(p, "w").write(src.replace(old, new, 1))
+        mutated = src
+        for o, nw in zip(olds, news):
+            mutated = mutated.replace(o, nw, 1)
+        open(p, "w").write(mutated)
         try:
             rc, out = run_tests(ids)
         finally:

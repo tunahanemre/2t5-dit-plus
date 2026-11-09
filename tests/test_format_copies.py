@@ -129,6 +129,8 @@ def test_the_drive_copy_and_a_protected_drive_never_count(rig, monkeypatch):
     d = rig.drive("ZZ-MIRROR", prepare=False, kind_index=False)
     p = rig.drive("ARCH09", prepare=False, kind_index=False)
     for m in (d, p):
+        rig.w.hub.vols[m]["kind"] = "drive"                                                          # as if the Hub had taken them for backup drives: the filter in `candidates` is what keeps them out
+    for m in (d, p):
         for rel in FILES:
             rig.put(m, REL_DIR + "/" + rel, 1000, FIXED_MTIME_NS)
     pub = t.review()
