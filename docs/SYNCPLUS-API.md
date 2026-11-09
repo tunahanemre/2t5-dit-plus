@@ -54,6 +54,10 @@ Child environment (scrubbed; the shell passes ONLY these): `PATH, HOME, LANG, DI
 `GET /api/sp/batch/<id>` -> `{id, state: "reading"|"matching"|"done"|"error", read: n, of: n, added: {video, sound}, skipped: [{name, reason}], skipped_n, message, warnings: [..], finished: bool}`; `message` is e.g. `Added 12 video and 4 sound files. 2 skipped.` while reading `Reading 120 of 340 files`.
 Walk limits: depth 8, 3,000 media files and 100,000 entries per drop, 20,000 media files per session, 60 s wall clock; `ffprobe`/`ffmpeg` run with `-protocol_whitelist file`.
 
+**Undo of an add (soft hide, never a delete):** every finished add writes an `add files` step to the Undo log; `POST /api/sp/undo` hides the files that add brought in (`sp_added.removed_at` is set; the lanes, the sync and the exports no longer see them; the rows and the media stay) and `redo` restores them. Directly: `GET /api/sp/added?session=` -> `{batches: [{batch, n, added_at, hidden}]}`, `POST /api/sp/added` `{session, batch, hidden: true|false}` -> `{ok, files, message}` (`Removed from SYNC+ only. Your files are not touched.`). A hidden file can be added again.
+
+**Takes (`dit/takes.py`, as the Player groups them):** `GET /api/sp/takes?session=&day_id=` -> `{takes: [{id, title, kind: "chapters"|"segments"|"lens files"|"parts"..., basis, note, flags, members: ["<job>|<rel>"...], sidecars}]}` (multi-file takes only). Every lane block also carries `take: null | {id, kind, parts, leader, basis}`; every file keeps its own block and row.
+
 `POST /api/sp/refresh` `{session}` -> `{batch}` re-reads files whose size or mtime changed (`Changed since it was added` clears) and re-matches them.
 
 Shell events (Go shell, not HTTP; see `docs/sync-plus-shell.md`): `sync:drop {dropId,x,y,nVideo,nSound,nFolder}` -> the page answers `Shell.PlaceDrop(dropId, target)`; `sync:added {batch}` / `sync:error`; `sync:undo` / `sync:redo` (Cmd-Z; the page calls `Shell.TextFocus(bool)`); `sync:menu {id}`. The page tells the shell which session is open with `Shell.SetSession(id)`.

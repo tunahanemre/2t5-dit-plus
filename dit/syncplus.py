@@ -203,8 +203,10 @@ def install_guards():
 # ---------------------------------------------------------------------------------------------------------------- schema
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sp_session(project_id INTEGER PRIMARY KEY, removed INTEGER NOT NULL DEFAULT 0, opened TEXT, mirror_ok TEXT);
-CREATE TABLE IF NOT EXISTS sp_dailies(project_id INTEGER NOT NULL, job_id INTEGER NOT NULL, rel TEXT NOT NULL, path TEXT NOT NULL, size INTEGER, tc TEXT, dur_frames INTEGER, state TEXT NOT NULL DEFAULT 'attached',
+CREATE TABLE IF NOT EXISTS sp_dailies(project_id INTEGER NOT NULL, job_id INTEGER NOT NULL, rel TEXT NOT NULL, path TEXT NOT NULL, size INTEGER, tc TEXT, dur_frames INTEGER, state TEXT NOT NULL DEFAULT 'attached', batch TEXT,
   PRIMARY KEY(project_id, job_id, rel));
+CREATE TABLE IF NOT EXISTS sp_added(job_id INTEGER NOT NULL, rel TEXT NOT NULL, project_id INTEGER NOT NULL, batch TEXT NOT NULL, added_at TEXT NOT NULL, removed_at TEXT, PRIMARY KEY(job_id, rel));
+CREATE INDEX IF NOT EXISTS ix_sp_added_batch ON sp_added(batch);
 CREATE TABLE IF NOT EXISTS sp_log(id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL, ts TEXT NOT NULL, action TEXT NOT NULL, before_json TEXT NOT NULL, after_json TEXT NOT NULL, undone INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS sp_track_auto(project_id INTEGER NOT NULL, key TEXT NOT NULL, label TEXT NOT NULL, PRIMARY KEY(project_id, key));
 """
@@ -213,7 +215,29 @@ CREATE TABLE IF NOT EXISTS sp_track_auto(project_id INTEGER NOT NULL, key TEXT N
 def init_schema():
     c = db.conn()
     c.executescript(SCHEMA)
+    if "batch" not in {r[1] for r in c.execute("PRAGMA table_info(sp_dailies)")}:
+        c.execute("ALTER TABLE sp_dailies ADD COLUMN batch TEXT")
     c.commit()
+
+
+# ---------------------------------------------------------------------------------------------------------------- undo of "add files": a SOFT hide
+def set_batch_hidden(pid, batch, hidden):
+    """Hide (removed_at set) or restore (removed_at cleared) every file one add brought in. Rows are never deleted and no media is touched; the lanes, the sync and the exports simply do not see
+    a hidden file. -> number of files."""
+    ts = db.now() if hidden else None
+    with db._wlock:
+        rows = db.q("SELECT job_id, rel FROM sp_added WHERE project_id=? AND batch=?", (int(pid), batch))
+        if hidden:
+            db.run("UPDATE sp_added SET removed_at=? WHERE project_id=? AND batch=? AND removed_at IS NULL", (ts, int(pid), batch))
+        else:
+            db.run("UPDATE sp_added SET removed_at=NULL WHERE project_id=? AND batch=?", (int(pid), batch))
+        db.run("UPDATE sp_dailies SET state=? WHERE project_id=? AND batch=?", ("hidden" if hidden else "attached", int(pid), batch))
+    avsync.kick()
+    return len(rows)
+
+
+def added_batches(pid):
+    return [dict(r) for r in db.q("SELECT batch, COUNT(*) n, MIN(added_at) added_at, SUM(removed_at IS NOT NULL) hidden FROM sp_added WHERE project_id=? GROUP BY batch ORDER BY MIN(added_at) DESC", (int(pid),))]
 
 
 # ---------------------------------------------------------------------------------------------------------------- sessions
@@ -532,7 +556,8 @@ def add(session, paths, target="auto", confirm_mirror=False):
 def _known_paths(pid):
     """realpath set of every file already in the session, and (name,size)->[(dur, tc, drive)] for the same-file-on-another-drive check."""
     paths, by = set(), collections.defaultdict(list)
-    for r in db.q("SELECT d.root, f.rel, f.size, c.meta_json FROM job j JOIN job_dest d ON d.job_id=j.id AND d.role='A' JOIN job_file f ON f.job_id=j.id LEFT JOIN clip c ON c.job_id=f.job_id AND c.rel=f.rel WHERE j.project_id=?", (pid,)):
+    for r in db.q("SELECT d.root, f.rel, f.size, c.meta_json FROM job j JOIN job_dest d ON d.job_id=j.id AND d.role='A' JOIN job_file f ON f.job_id=j.id LEFT JOIN clip c ON c.job_id=f.job_id AND c.rel=f.rel "
+                  "WHERE j.project_id=? AND NOT EXISTS (SELECT 1 FROM sp_added a WHERE a.job_id=f.job_id AND a.rel=f.rel AND a.removed_at IS NOT NULL)", (pid,)):
         paths.add(os.path.join(r["root"], r["rel"]))
         try:
             t = (json.loads(r["meta_json"] or "{}").get("technical") or {})
@@ -636,8 +661,8 @@ def _do_batch(b):
         if os.path.splitext(rel)[1].lower() in VIDEO_EXT:                                    # a dropped file that is the DAILIES of a clip already here is attached to it, not added as a clip
             hit, why = _dailies_match(originals, item, f)
             if hit:
-                db.run("INSERT OR REPLACE INTO sp_dailies(project_id,job_id,rel,path,size,tc,dur_frames,state) VALUES(?,?,?,?,?,?,?,'attached')",
-                       (pid, hit["job_id"], hit["rel"], os.path.join(root, rel), size, f["tc"], int(round((f["dur"] or 0) * hit["fps"]))))
+                db.run("INSERT OR REPLACE INTO sp_dailies(project_id,job_id,rel,path,size,tc,dur_frames,state,batch) VALUES(?,?,?,?,?,?,?,'attached',?)",
+                       (pid, hit["job_id"], hit["rel"], os.path.join(root, rel), size, f["tc"], int(round((f["dur"] or 0) * hit["fps"])), b.id))
                 n_dail += 1
                 continue
             if why:
@@ -654,7 +679,7 @@ def _do_batch(b):
     b.state = "matching"
     jobs = []
     for (root, date), items in sorted(groups.items(), key=lambda kv: (kv[0][1], kv[0][0])):          # days are numbered in date order
-        jobs.append((_register(pid, root, date, items), root))
+        jobs.append((_register(pid, root, date, items, b.id), root))
     for jid, root in jobs:
         _build(jid, root)
     for jid, root in jobs:
@@ -671,6 +696,8 @@ def _do_batch(b):
                 b.skipped.append((os.path.basename(r["rel"]), "not a media file"))
     from . import synclanes
     synclanes.after_add(pid, b)
+    if jobs or n_dail:                                                # Undo / Redo of "add files": a soft hide of this batch's rows (never a delete)
+        synclanes._log(pid, "add files", [{"op": "added", "batch": b.id, "hidden": True}], [{"op": "added", "batch": b.id, "hidden": False}])
     avsync.kick()
 
 
@@ -712,7 +739,7 @@ def _day_id(pid, date):
     return db.run("INSERT INTO shoot_day(project_id,n,date,label) VALUES(?,?,?,?)", (pid, n, date, "Undated" if date == "Undated" else ""))
 
 
-def _register(pid, root, date, items):
+def _register(pid, root, date, items, batch_id=""):
     """One pseudo job for (root, recording date): state `inplace`, one job_dest (role A, the root's realpath) and one job_file per file. Nothing is counted as a copy anywhere."""
     day = _day_id(pid, date)
     name = os.path.basename(root) or root
@@ -721,6 +748,7 @@ def _register(pid, root, date, items):
     db.run("INSERT INTO job_dest(job_id,role,root,state,rel_dir,verified_files) VALUES(?,?,?,?,?,?)", (jid, "A", root, "complete", "", 0))
     for _root, rel, size, mt in items:
         db.run("INSERT INTO job_file(job_id,rel,size,src_hash,state,mtime_ns) VALUES(?,?,?,?,?,?)", (jid, rel, size, "inplace:%d:%d" % (size, mt), "inplace", mt))
+        db.run("INSERT OR IGNORE INTO sp_added(job_id,rel,project_id,batch,added_at) VALUES(?,?,?,?,?)", (jid, rel, pid, batch_id, db.now()))
     return jid
 
 

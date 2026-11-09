@@ -97,6 +97,19 @@ def _add(q, body, h):
     return syncplus.add(body.get("session"), body.get("paths"), body.get("target") or "auto", bool(body.get("confirm_drive_mirror")))
 
 
+@rt("GET", "added")
+def _added(q, body, h):
+    return {"batches": syncplus.added_batches(_sid(q, {}))}
+
+
+@rt("POST", "added")
+def _added_set(q, body, h):
+    """Direct hide / restore of one add (the Undo button does the same through sp_log). Nothing is deleted."""
+    pid = _sid(q, body)
+    n = syncplus.set_batch_hidden(pid, str(body.get("batch") or ""), bool(body.get("hidden", True)))
+    return {"ok": True, "files": n, "message": "Removed from SYNC+ only. Your files are not touched." if body.get("hidden", True) else "Files restored."}
+
+
 @rt("GET", "batch/([^/]+)")
 def _batch(bid, q, body, h):
     return syncplus.batch_doc(bid)
@@ -111,6 +124,11 @@ def _refresh(q, body, h):
 @rt("GET", "lanes")
 def _lanes(q, body, h):
     return synclanes.lanes(_sid(q, {}))
+
+
+@rt("GET", "takes")
+def _takes(q, body, h):
+    return synclanes.takes_payload(_sid(q, {}), int(q["day_id"]) if q.get("day_id") else None)
 
 
 @rt("POST", "track")

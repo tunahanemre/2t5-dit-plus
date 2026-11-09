@@ -237,10 +237,11 @@ def test_dit_plus_lanes_hide_and_browse(sp, monkeypatch):
     lan = synclanes.lanes(pid, roster=True)
     assert "C cam" in [t["label"] for t in lan["tracks"]["video"]]                 # the camera roster are tracks even when empty
     b = next(c for c in avsync.load_clips(pid) if c["name"] == "B001C001.mov")
+    n_log = db.one("SELECT COUNT(*) n FROM sp_log")["n"]                              # (this rig also has SYNC+'s tables because the files were added through SYNC+)
     out = synclanes.track_action(pid, {"action": "remove", "track": "video|B cam"}, "dit")
+    assert db.one("SELECT COUNT(*) n FROM sp_log")["n"] == n_log                      # a DIT+ edit writes no sp_log row
     assert out["message"].startswith("Hid track B cam. Its 1 clip now have no track.".replace("now have", "now has")) or out["message"].startswith("Hid track B cam.")
     assert db.q("SELECT id,label FROM camera") == cams0                              # a camera row is never deleted
-    assert not db.one("SELECT 1 FROM sqlite_master WHERE name='sp_log'") or not db.q("SELECT 1 FROM sp_log")            # DIT+ keeps no sp_log: the inverse goes to the page
     assert out["inverse"] and "log_id" not in out
     assert any(x["rel"] == b["rel"] for x in synclanes.lanes(pid, roster=True)["no_track"])
     synclanes.apply_ops(pid, out["inverse"])                                         # the page's Undo

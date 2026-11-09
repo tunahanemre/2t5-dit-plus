@@ -82,6 +82,37 @@ def label_cameras(jid):
 
 
 # ---------------------------------------------------------------------------------------------------------------- reading the model
+def take_map(clips):
+    """{clip key: take dict} for every video clip, grouped per registered folder exactly as the Player does (dit/takes.py: GoPro chapters, RED segments, Insta360 lens files, Sony / Canon / DJI /
+    Panasonic splits). Nothing is renamed or merged: every file keeps its own row; a take only says which files are ONE recording."""
+    from . import takes
+    per = collections.defaultdict(list)
+    for c in clips:
+        if c["kind"] == "video":
+            per[c["job_id"]].append({"rel": c["rel"], "size": c["m"].get("size") or 0, "tech": c["m"].get("technical") or {}})
+    out = {}
+    for jid, files in per.items():
+        for tk in takes.group(sorted(files, key=lambda f: f["rel"])):
+            for rel in tk["members"]:
+                out[(jid, rel)] = tk
+    return out
+
+
+def takes_payload(pid, day_id=None):
+    """GET /api/sp/takes: the multi-file takes (chapters, segments, splits, lens files) of the session; single files are not listed."""
+    from . import takes
+    clips = [c for c in avsync.load_clips(pid) if day_id is None or c["day_id"] == day_id]
+    tm = take_map(clips)
+    seen, out = set(), []
+    for (jid, rel), tk in sorted(tm.items()):
+        if (jid, tk["id"]) in seen or (len(tk["members"]) < 2 and not tk["sidecars"]):
+            continue
+        seen.add((jid, tk["id"]))
+        out.append({"id": "%d|%s" % (jid, tk["id"]), "title": takes.title(tk), "kind": tk["kind"], "basis": tk["basis"], "note": tk["note"], "flags": tk["flags"],
+                    "members": ["%d|%s" % (jid, m) for m in tk["members"]], "sidecars": tk["sidecars"]})
+    return {"takes": out}
+
+
 def _label_of(c):
     """-> (kind, label, hand placement or '')."""
     m = c["m"]
@@ -139,6 +170,7 @@ def model(pid, day_id=None, roster=False):
     except Exception:
         log.exception("unmatched reasons")
     days = {r["id"]: r["n"] for r in db.q("SELECT id, n FROM shoot_day WHERE project_id=?", (pid,))}
+    tmap = take_map(allc)
     by_key = {c["key"]: c for c in allc}
     starts = {}
     for c in clips:
@@ -215,7 +247,10 @@ def model(pid, day_id=None, roster=False):
                "tc": t.get("timecode") or (c["m"].get("sound") or {}).get("tc_label"), "fps": t.get("fps"), "folder": c.get("card"), "placed_by_hand": bool(hand) or bool(bound),
                "bound_to": names.angle(book, pid, bound) if bound else None, "offline": path is None, "changed": changed, "links": links, "group": gid,
                "scratch_only": bool(kind == "video" and t.get("audio") and not links), "not_confirmed": any(str(l.get("method", "")).startswith("camera-wav") for l in links) and not t.get("audio"),
-               "other_mac": False, "day": days.get(c["day_id"]), "channels": []}
+               "other_mac": False, "day": days.get(c["day_id"]), "channels": [], "take": None}
+        tk = tmap.get(c["key"])
+        if tk and len(tk["members"]) > 1:                                                     # one recording in several files (chapters, segments, splits)
+            blk["take"] = {"id": "%d|%s" % (c["job_id"], tk["id"]), "kind": tk["kind"], "parts": len(tk["members"]), "leader": tk["members"][0] == c["rel"], "basis": tk["basis"]}
         s0 = starts.get(c["key"])
         if s0 is not None:
             blk["start_s"] = round((days.get(c["day_id"], 1) - 1) * 86400 + s0, 3)
@@ -330,6 +365,9 @@ def apply_ops(pid, ops):
             names.set_lane(pid, op["kind"], op["label"], op.get("on"), op.get("pos"))
         elif k == "name":
             names.set_name(pid, op["scope"], op["ref"], op.get("ch", 0), op.get("name", ""))
+        elif k == "added":                                            # SYNC+ only: hide / restore the files one add brought in (soft: removed_at)
+            from . import syncplus
+            syncplus.set_batch_hidden(pid, op["batch"], bool(op.get("hidden")))
         else:
             raise ValueError("unknown op %s" % k)
 
@@ -396,7 +434,7 @@ def track_action(pid, body, ctx="sp"):
     """One edit of the track model. ctx 'sp' (SYNC+: removes clear hand placements, steps are logged for Undo) or 'dit' (the real project: a track is only hidden; the page keeps the inverse)."""
     action = body.get("action")
     allc = avsync.load_clips(pid)
-    m0 = model(pid)
+    m0 = model(pid, roster=(ctx == "dit"))                      # DIT+: the camera roster are tracks too, so an empty camera track can be hidden
     book = names.Book(pid)
     before, after = [], []                       # before = the inverse, after = the redo
     msg, extra = "", {}
@@ -476,7 +514,7 @@ def track_action(pid, body, ctx="sp"):
         apply_ops(pid, after)
     out = {"ok": True, "message": msg, "inverse": before, "redo": after, **extra}
     if action == "remove":
-        m1 = model(pid)
+        m1 = model(pid, roster=(ctx == "dit"))
         left = len(m1["no_track"]) - len(m0["no_track"])
         n = max(left, 0)
         if ctx == "sp":
