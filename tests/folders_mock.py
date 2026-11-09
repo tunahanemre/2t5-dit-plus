@@ -370,7 +370,7 @@ def role_choice(waiting=False):
 
 def mk_card(job, name="EOS_DIGITAL", state="one_copy", info=True, choice=None, serial="0123456789AB", kind="reader"):
     c = {"type": "card", "key": "card-J%d" % job, "name": name, "job_id": job, "camera": "Cam A", "card_label": "A00%d" % job, "roll": "R0%d" % job, "operator": "Ayse", "camera_model": "Sony FX6",
-         "camera_code": "", "family": "XDCAM", "state": state, "label": "Waiting" if state == "waiting" else "Verified", "reason": "Backup B could not create its folders.", "safe": state == "done",
+         "camera_code": "", "family": "XDCAM", "state": state, "label": {"waiting": "Waiting", "one_copy": "One copy only"}.get(state, "Verified"), "reason": "Backup B could not create its folders.", "safe": state == "done",
          "unsafe": state != "done", "files": 24, "bytes": 32000000000, "identity": "resolved", "mount": "/Volumes/" + name, "read_only": True, "serial": serial, "capacity": 512000000000, "alerts": [], "copies": [],
          "layout": {"rel": "2026-11-AVSYNC/00-ASSETs/00-VIDEOs/D01-10-15OCT/D01-RV-BMD6K-R0%d" % job, "rev": 3, "day_n": 1, "day_date": "2026-10-15", "roll_no": job, "cam_slug": "BMD6K", "kind": "RV", "clip_type": "VIDEO"}}
     if info:
