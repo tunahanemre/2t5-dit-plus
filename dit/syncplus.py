@@ -89,7 +89,7 @@ def _write_private(path, data):
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
         f.write(data)
-    os.replace(tmp, path)
+    os.rename(tmp, path)      # same folder: replaces the target in one step; the 0600 mode of the temp file is kept (dit/atomicfile.py writes JSON with the default mode)
 
 
 def start(port):
