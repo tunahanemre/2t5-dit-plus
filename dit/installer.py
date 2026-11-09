@@ -219,6 +219,62 @@ def copy_runtime(src, p):
     return aside
 
 
+def _free_name(path):
+    """A name nothing uses yet (two moves within one second must not collide): path, else path-2, path-3 ..."""
+    cand, k = path, 1
+    while os.path.exists(cand):
+        k += 1
+        cand = "%s-%d" % (path, k)
+    return cand
+
+
+COMPANIONS = ("2T5 DIT+ Player.app", "2T5 SYNC+.app")        # small separate apps carried inside the main app's Resources; placed side by side in the user's Applications folder
+LSREGISTER = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+
+
+def companion_apps(app_path):
+    """[(name, path)] of the companion apps found in <app>/Contents/Resources (the Player and SYNC+)."""
+    base = os.path.join(app_path.rstrip("/") if app_path.endswith(".app") or app_path.endswith(".app/") else app_path, "Contents", "Resources")
+    if not os.path.isdir(base):                                       # app_path may be the runtime folder: <app>/Contents/Resources/runtime
+        base = os.path.dirname(app_path.rstrip("/"))
+    return [(n, os.path.join(base, n)) for n in COMPANIONS if os.path.isdir(os.path.join(base, n))]
+
+
+def place_companions(app_path, p, register=False):
+    """Copy the Player and SYNC+ to <home>/Applications, side by side. An older copy is moved aside to <support>/removed/ (never deleted). Never launches anything, never touches the Dock.
+    `register` runs lsregister -f on each so Finder lists them (their file types are Alternate rank: no default handler changes). -> [placed paths]."""
+    placed = []
+    dest = os.path.join(p["home"], "Applications")
+    for name, src in companion_apps(app_path):
+        os.makedirs(dest, exist_ok=True)
+        dst = os.path.join(dest, name)
+        new = dst + ".new-" + _stamp()
+        shutil.copytree(src, new, symlinks=True)
+        if os.path.isdir(dst):
+            os.makedirs(p["removed"], exist_ok=True)
+            os.rename(dst, _free_name(os.path.join(p["removed"], name + "." + _stamp())))
+        os.rename(new, dst)
+        placed.append(dst)
+        if register and os.path.exists(LSREGISTER):
+            subprocess.run([LSREGISTER, "-f", dst], capture_output=True, timeout=60)
+    return placed
+
+
+def remove_companions(p, register=False):
+    """Uninstall: the placed copies are moved to <support>/removed/ (lsregister -u first when asked). -> [moved paths]."""
+    moved = []
+    for name in COMPANIONS:
+        dst = os.path.join(p["home"], "Applications", name)
+        if os.path.isdir(dst):
+            if register and os.path.exists(LSREGISTER):
+                subprocess.run([LSREGISTER, "-u", dst], capture_output=True, timeout=60)
+            os.makedirs(p["removed"], exist_ok=True)
+            to = _free_name(os.path.join(p["removed"], name + "." + _stamp()))
+            os.rename(dst, to)
+            moved.append(to)
+    return moved
+
+
 def _write_plist_atomic(path, data):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp-%d" % os.getpid()
@@ -245,7 +301,11 @@ def install(app_path, *, consent=False, home=None, label=DEFAULT_LABEL, port=DEF
         os.makedirs(p["removed"], exist_ok=True)
         os.rename(p["plist"], os.path.join(p["removed"], os.path.basename(p["plist"]) + "." + _stamp()))
     _write_plist_atomic(p["plist"], pl)
-    res = {"plist": p["plist"], "runtime": p["runtime"], "old_runtime": aside, "loaded": False, "launchctl": None}
+    res = {"plist": p["plist"], "runtime": p["runtime"], "old_runtime": aside, "loaded": False, "launchctl": None, "apps": [], "apps_error": None}
+    try:                                                             # the Player and SYNC+ travel in the same app; a failure here never fails the install of the service
+        res["apps"] = place_companions(app_path, p, register=bool(load and runner is None))
+    except (OSError, shutil.Error, subprocess.SubprocessError) as e:
+        res["apps_error"] = "The Player and SYNC+ could not be placed in Applications: %s" % e
     if load:
         run = runner or _launchctl
         dom = "gui/%d" % os.getuid()
@@ -272,6 +332,7 @@ def uninstall(*, home=None, label=DEFAULT_LABEL, load=True, runner=None):
         dst = os.path.join(p["removed"], os.path.basename(p["plist"]) + "." + _stamp())
         os.rename(p["plist"], dst)
         res["plist_moved_to"] = dst
+    res["apps_moved"] = remove_companions(p, register=bool(load and runner is None))
     return res
 
 
