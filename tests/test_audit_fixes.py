@@ -53,7 +53,7 @@ def test_c2_ws01_is_refused_by_name_and_uuid_but_ws04_can_be_prepared_and_assign
         projects.assign_drive(did, w.pid, "A")
     # STUDIO-SYS-04 (own mount sentinel, an empty file) is a SYSTEM drive since 2026-11-09 (the maintainer: system drives are never backup drives): Prepare refuses it and writes nothing
     m = _vol(w, "STUDIO-SYS-04", ".system-mount-sentinel")
-    assert volumes.classify({"mount": m, "name": "STUDIO-SYS-04", "internal": False, "disk_image": True})[0] == "unclassified"
+    assert volumes.classify({"mount": m, "name": "STUDIO-SYS-04", "internal": False, "disk_image": True})[0] == "system"      # silent by design: never a card, never a question
     with pytest.raises(ValueError, match="system drives"):
         w.hub.prepare_drive(m)
     assert not os.path.exists(os.path.join(m, config.DRIVE_SENTINEL))
@@ -66,7 +66,7 @@ def test_c2_ws01_is_refused_by_name_and_uuid_but_ws04_can_be_prepared_and_assign
     projects.assign_drive(d4, w.pid, "A")
     # STUDIO-VAULT-A (vault id) the same
     b = os.path.join(w.root, "STUDIO-VAULT-A"); os.makedirs(b); open(os.path.join(b, ".system-vault-id"), "w").write("x")       # a real STUDIO-VAULT-A has no camera folders
-    assert volumes.classify({"mount": b, "name": "STUDIO-VAULT-A", "internal": False, "disk_image": True})[0] == "unclassified"
+    assert volumes.classify({"mount": b, "name": "STUDIO-VAULT-A", "internal": False, "disk_image": True})[0] == "system"
 
 
 def test_h2_all_destinations_lost_mid_file_never_stores_a_partial_source_hash(w, monkeypatch):
