@@ -223,8 +223,8 @@ def test_drive_copy_volume_is_not_a_target_while_locked_on_every_path(ask):
     assert row["target_allowed"] is False and row["target_blocked_why"] == why
     w.hub.vols[m] = v
     choice.remember({"name": "STUDIO-SYS-02", "volume_uuid": "U-STUDIO_SYS_02", "capacity": 10**12}, "ignore", "user")
-    rem = [r for r in choice.remembered(w.hub) if r["name"] == "STUDIO-SYS-02"][0]
-    assert rem["target_allowed"] is False and rem["target_blocked_why"]
+    assert not [r for r in choice.remembered(w.hub) if r["name"] == "STUDIO-SYS-02"]      # UI round 2: the Drive copy is never listed in the remembered list (hidden server-side), so it cannot be picked there at all
+    rem = {"drive_key": db.one("SELECT drive_key FROM drive_choice WHERE role=?", ("ignore",))["drive_key"]}
     pend = choice.pending_item({**v, "mount": m, "drive_key": "kx"})
     assert pend["target_allowed"] is False and pend["target_blocked_why"]
     # every action path refuses and writes nothing

@@ -40,14 +40,17 @@ def test_install_refuses_while_an_offload_is_running(tmp_path):
     from helpers import free_port  # noqa: F401  (shared helper exists)
     srv = _fake_health('{"ok": true, "running": [{"id": 7}]}')
     home = tmp_path / "home"; home.mkdir()
-    env = {**os.environ, "HOME": str(home), "DIT_PORT": str(srv.server_address[1]), "DIT_INSTALL_FORCE": ""}
+    (home / "Library" / "LaunchAgents").mkdir(parents=True)      # the busy check asks the port the INSTALLED service listens on (read from its plist, 2026-11-09)
+    with open(home / "Library" / "LaunchAgents" / "com.2t5.dit-server.plist", "wb") as f:
+        plistlib.dump({"Label": "com.2t5.dit-server", "EnvironmentVariables": {"PATH": "/usr/bin", "DIT_PORT": str(srv.server_address[1])}}, f)
+    env = {**os.environ, "HOME": str(home), "DIT_INSTALL_FORCE": ""}
     env.pop("DIT_INSTALL_FORCE")
     try:
         r = subprocess.run(["/bin/bash", os.path.join(HERE, "bin", "install.sh")], env=env, capture_output=True, text=True, timeout=60)
     finally:
         srv.shutdown()
     assert r.returncode == 1 and "offload(s) are running" in r.stdout, r.stdout + r.stderr
-    assert not (home / ".2t5-dit").exists() and not (home / "Library").exists()      # it stopped before touching anything
+    assert not (home / ".2t5-dit").exists()      # it stopped before touching anything
 
 
 def test_scripts_have_valid_syntax_and_no_offline_go_trap():

@@ -56,7 +56,7 @@ def test_group_and_disk_fields_have_names():
     g = rd("group.js")
     for i in ("gname", "gurl", "jk", "jc", "jn", "ju"):
         assert re.search(r'<input id="%s" aria-label="[^"]+"' % i, g), i
-    assert 'id="iq" aria-label=' in rd("app.js")
+    assert 'id="dx-q" type="search" placeholder="Search every indexed drive and card" aria-label=' in rd("drives-tab.js")      # the Drives tab search (replaces the Disks one)
     assert "::placeholder{color:var(--muted);opacity:1}" in rd("app.css")
 
 

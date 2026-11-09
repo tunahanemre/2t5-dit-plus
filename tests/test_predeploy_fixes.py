@@ -237,7 +237,7 @@ def test_pending_remembered_and_state_rows_carry_target_allowed(ask, monkeypatch
     _choice_row("k-r1", "STUDIO-ARCHIVE-A", "user", role="ignore")
     _choice_row("k-r2", "BACKUP-Z", "user", role="target")
     rem = {r["name"]: r for r in choice.remembered(w.hub)}
-    assert rem["STUDIO-ARCHIVE-A"]["target_allowed"] is False and rem["STUDIO-ARCHIVE-A"]["target_blocked_why"] == guard.SYSTEM_DRIVE_TEXT % "STUDIO-ARCHIVE-A"
+    assert "STUDIO-ARCHIVE-A" not in rem      # UI round 2: a system drive is never listed in the remembered list (hidden server-side), so no row can offer it as a backup
     assert rem["BACKUP-Z"]["target_allowed"] is True and rem["BACKUP-Z"]["target_blocked_why"] is None
     # the per-volume rows of /api/state (the unclassified ones otherCard renders)
     from dit import api

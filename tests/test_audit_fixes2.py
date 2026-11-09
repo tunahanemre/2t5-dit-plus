@@ -150,6 +150,7 @@ def test_n11_install_refuses_a_non_dual_active_or_dirty_tree(tmp_path):
     src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "install.sh")
     root = str(tmp_path / "tree"); os.makedirs(root + "/bin")
     open(root + "/bin/install.sh", "w").write(open(src).read()); os.chmod(root + "/bin/install.sh", 0o755)
+    open(root + "/bin/install_env.py", "w").write(open(src.replace("install.sh", "install_env.py")).read())      # install.sh reads the installed plist through it
     home = str(tmp_path / "home"); os.makedirs(home)
     git = lambda *a: subprocess.run(["git", "-C", root] + list(a), check=True, capture_output=True)
     git("init", "-q", "-b", "feature"); git("add", "-A"); git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "x")
