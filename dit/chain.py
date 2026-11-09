@@ -716,6 +716,7 @@ class Hub:
         """A card the user has said is a card. start=False (card_start 'ask'): protect it (read-only remount, at INSERT, so macOS adds nothing to it) and wait for 'Copy this card';
         no job, no copy. A card already mounted when the server started is not touched at all until the user clicks Copy."""
         booted_done = None
+        engine.forget_listing(v["mount"])            # a card that is (re)plugged is walked afresh: a kept walk of an earlier plug of this mount point is never reused (forget_listing had no caller)
         if v["mount"] in self.boot_mounts and not explicit and not v.get("readonly_mount"):
             booted_done = self.find_job_for(v, any_state=True)       # a job of ANY state, finished ones included
         if v["mount"] in self.boot_mounts and not v.get("readonly_mount") and (booted_done or self.find_job_for(v)):
