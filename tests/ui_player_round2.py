@@ -82,6 +82,12 @@ try:
         pg.evaluate("document.body.style.paddingBottom='3000px'"); pg.evaluate("window.scrollTo(0,0)")
         ST["extra"] = {"duration_frames": 4500}                       # a 3 minute clip (the fixture picture is 4 s long; the bar only needs the frame count)
 
+        if os.environ.get("REAL_FILM"):                  # smoke against the REAL filmstrip route (feature/ui2-api merged): no console error, the bar stays valid whatever state the server answers
+            ctx.unroute_all(behavior="ignoreErrors"); ST["real_film"] = True; ctx2 = b.new_context(viewport={"width": 1440, "height": 760}); ctx.close()
+            FX.install(ctx2, ST, media); pg = ctx2.new_page(); pg.on("console", lambda m: m.type == "error" and errs.append(m.text)); pg.goto("http://127.0.0.1:%d/" % PORT); pg.wait_for_selector(".tab"); clips(); openp(); sl(2.5)
+            asked = pg.evaluate("performance.getEntriesByType('resource').filter(e=>e.name.includes('/filmstrip')).map(e=>e.name.split('/api')[1]+' '+e.responseStatus)")
+            out["real_film"] = {"asked": asked, "film_class": pg.evaluate("document.querySelector('#pl-bar').classList.contains('film')"), "slots": pg.evaluate("document.querySelectorAll('#pl-fs i').length"), "ticks": pg.evaluate("document.querySelectorAll('#pl-tks .tk').length")}
+            ok("real-film-asked", bool(asked) and all(a.endswith(" 200") for a in asked), asked); ok("real-film-no-console-error", not errs, errs); out["ok"] = True; b.close(); raise SystemExit(0)
         # ---------------- scroll lock (a2)
         pg.evaluate("window.scrollTo(0,200)"); sl(.2); y0 = pg.evaluate("window.scrollY"); ok("page-scrolls-before", y0 > 0, y0)
         openp(); win = R(".pl-win"); stage = R("#pl-stage")

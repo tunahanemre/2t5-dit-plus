@@ -99,7 +99,7 @@ def install(ctx, ST, media):
     ctx.route(re.compile(r".*/api/clips/[^/]+/play(\?.*)?$"), play)
     ctx.route(re.compile(r".*/api/clips/[^/]+/frame\?.*"), frame)
     ctx.route(re.compile(r".*/api/clips/[^/]+/proxy$"), proxy)
-    ctx.route(re.compile(r".*/api/clip/[^/]+/filmstrip\?.*"), filmstrip)
+    if not ST.get("real_film"): ctx.route(re.compile(r".*/api/clip/[^/]+/filmstrip\?.*"), filmstrip)      # real_film: the REAL server answers (feature/ui2-api merged)
     ctx.route(re.compile(r".*/api/_fx/.*"), fx)
     ST.setdefault("queue", []); ST.setdefault("hold", False); ST.setdefault("offload", False); ST.setdefault("power", {"battery": {"has_battery": True, "pct": 80, "ac": True, "charging": True, "minutes_remaining": None}, "low_power_mode": False, "power_saver": {"on": False, "auto": True, "floor_pct": 30}, "power_saver_active": False, "active_because": ""})
     WHYS = {"decoder_missing": "The decoder for this camera format is not installed on this Mac.", "no_space": "The drive is full."}
