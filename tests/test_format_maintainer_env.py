@@ -7,7 +7,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ENV_FILE = __import__("tempfile").gettempdir() + "/dit-sandbox/dit-server/deploy/dit-maintainer.env"
 
 PROTECTED = ["STUDIO-SYS-01", "STUDIO-SYS-02", "STUDIO-SYS-04", "STUDIO-VAULT-A", "STUDIO-VAULT-B", "STUDIO-ARCHIVE-A", "STUDIO-ARCHIVE-B", "STUDIO-ARCHIVE-A", "STUDIO-VAULT-B", "ARCH05", "ARCH09", "4TEX01", "4TEX02", "A001", "STUDIO-anything"]
-USABLE = ["SHOOT-BACKUP-1", "T7 Spare", "BACKUP-C"]
+USABLE = ["SHOOT-BACKUP-1", "T7 Spare", "BACKUP-C", "4TEX03", "4TEX07", "4TEX12"]      # a name DIT+ itself suggests for a formatted drive (4TEX03...) is NOT protected: only the two existing data drives are, by name
 
 
 def _ask(names):
