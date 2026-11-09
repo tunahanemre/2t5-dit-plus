@@ -410,7 +410,7 @@ def test_gap_alerts_and_sweep_work_at_project_level(w):
     db.run("INSERT INTO job_dest(job_id,role,state) VALUES(?,?,?)", (j, "A", "complete"))
     db.run("INSERT INTO job_file(job_id,rel,size) VALUES(?,?,?)", (j, "missing.mov", 10))
     for x in db.q("SELECT id FROM job WHERE project_id=? AND id!=?", (dead, j)):
-        db.run("UPDATE job SET state='cancelled' WHERE id=?", (x["id"],))
+        db.run("UPDATE job SET state='done' WHERE id=?", (x["id"],))
         db.run("INSERT OR IGNORE INTO job_dest(job_id,role,state) VALUES(?,?,?)", (x["id"], "A", "complete"))
     assert visible.project_settled(dead) is True and j not in w.hub.sweep_done_jobs()
     db.run("UPDATE project SET restored_at=? WHERE id=?", ("2026-11-09T09:00:00.000Z", dead))
