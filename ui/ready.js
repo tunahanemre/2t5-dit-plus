@@ -136,7 +136,7 @@
     if (b.dataset.rdyUnwait) { R.wait.delete(b.dataset.rdyUnwait); paint(); return; }
     if (b.dataset.rdyStop) return q(b.dataset.rdyStop, 'stop', 'Stopped');
     if (b.dataset.rdyResume) return q(b.dataset.rdyResume, 'resume');
-    if (b.dataset.rdyCancel) return q(b.dataset.rdyCancel, 'cancel', 'Cancelled');
+    if (b.dataset.rdyCancel) return q(b.dataset.rdyCancel, 'cancel', 'Canceled');
     if (b.dataset.rdyCopy) {
       const it = items().find((x) => x.id === b.dataset.rdyCopy), t = it && it.how && it.how.command; if (!t) return;
       let ok = false; try { await navigator.clipboard.writeText(t); ok = true; } catch (x) { const ta = document.createElement('textarea'); ta.value = t; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(ta); ta.select(); try { ok = document.execCommand('copy'); } catch (y) {} ta.remove(); }

@@ -195,7 +195,7 @@ try:
                 ok("setup-target-disabled-" + tag, tb.is_disabled() and ob2.is_enabled())
                 a, c2 = tb.bounding_box(), ob2.bounding_box(); ok("setup-same-size-" + tag, abs(a["width"] - c2["width"]) < .5 and abs(a["height"] - c2["height"]) < .5, (a, c2))
                 ok("setup-reason-visible-" + tag, SYS_WHY in pg.inner_text('#dv-panel .dv-row[data-key="k-sys"] .dv-block') and pg.locator('#dv-panel .dv-row[data-key="k-ok"] .dv-block').count() == 0)
-                ok("setup-footer-" + tag, "System drives are never listed here: they are never a backup drive." in pg.inner_text("#dv-panel") and "Macintosh" not in pg.inner_text("[data-dv-sysnote]"))
+                ok("setup-footer-" + tag, "System drives are never a card or a backup drive. None plugged in." in pg.inner_text("#dv-panel") and "Macintosh" not in pg.inner_text("[data-dv-sysnote]"))
                 rows = pg.eval_on_selector_all("#dv-panel .dv-row", "n=>n.map(x=>x.getBoundingClientRect().toJSON())"); sl(3.2)
                 ok("setup-does-not-jump-" + tag, rows == pg.eval_on_selector_all("#dv-panel .dv-row", "n=>n.map(x=>x.getBoundingClientRect().toJSON())"))
                 if theme == "dark" or w == 390: pg.locator("#dv-panel").screenshot(path=os.path.join(shots, "system-setup-drives-%s.png" % tag)) if shots else None

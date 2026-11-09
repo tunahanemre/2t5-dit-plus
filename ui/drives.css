@@ -43,3 +43,5 @@ body.dv-open{overflow:hidden}
   .dv-row{grid-template-columns:1fr}
   .dv-role .btn{flex:1 1 30%;padding:0 var(--s2);white-space:normal}
 }
+/* system-drives line: one fixed 20px line, always rendered, so it never jumps */
+.dv-sys{height:20px;line-height:20px;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

@@ -121,7 +121,7 @@
     const c = e.target.closest && e.target.closest('[data-mk]'); if (!c || !host || !host.contains(c)) return;
     if (e.target !== c) return;
     const side = c.dataset.side, nameOf = (el) => (el.querySelector('b') || {}).textContent || '';
-    if (e.key === 'Escape' && held) { e.preventDefault(); e.stopPropagation(); cancelHold('Cancelled'); return; }
+    if (e.key === 'Escape' && held) { e.preventDefault(); e.stopPropagation(); cancelHold('Canceled'); return; }
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
       if (!held) { held = c.dataset.mk; c.classList.add('held'); announce(`Picked up ${nameOf(c)}. Arrow to the other side, press Enter to pair, Escape to cancel.`); return; }

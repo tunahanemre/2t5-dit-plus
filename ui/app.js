@@ -32,7 +32,7 @@ async function deletedList() {
   if (!(S.st && S.st.dual)) return '';
   const d = await api('/trash').catch(() => ({ projects: [], reports: [] }));
   if (!d.projects.length && !d.reports.length) return '';
-  return `<h2 class="sec">Deleted (can be restored)</h2><div class="panel">${d.projects.map((p) => `<div class="row"><span>Project ${esc(p.name)} · deleted ${esc(p.deleted_at)}</span>${S.ro ? '' : `<button class="btn" data-a="undoproject" data-id="${p.id}">Restore</button>`}</div>`).join('')}${d.reports.map((r) => `<div class="row"><span>Report ${esc(r.level)} ${esc(r.ref)} r${r.rev} (${esc(r.fmts)}) · deleted ${esc(r.deleted_at)}</span>${S.ro ? '' : `<button class="btn" data-a="undoreport" data-id="${r.id}">Restore</button>`}</div>`).join('')}</div>`;
+  return `<h2 class="sec">Deleted (can be restored)</h2><div class="panel">${d.projects.map((p) => `<div class="row"><span>Project ${esc(p.name)} · deleted ${esc(deletedWhen(p.deleted_at))}<span class="muted small" data-del-note> Its offloads are hidden until you restore it.${p.unfinished_visible > 0 ? ' ' + p.unfinished_visible + (p.unfinished_visible === 1 ? ' unfinished offload is' : ' unfinished offloads are') + ' still shown.' : ''}</span></span>${S.ro ? '' : `<button class="btn" data-a="undoproject" data-id="${p.id}">Restore</button>`}</div>`).join('')}${d.reports.map((r) => `<div class="row"><span>Report ${esc(r.level)} ${esc(r.ref)} r${r.rev} (${esc(r.fmts)}) · deleted ${esc(r.deleted_at)}</span>${S.ro ? '' : `<button class="btn" data-a="undoreport" data-id="${r.id}">Restore</button>`}</div>`).join('')}</div>`;
 }
 
 /* camera color: "Cam A" -> A. Carried as a small square swatch (.sw.cam-A), never as a one-sided stripe. */
@@ -97,7 +97,7 @@ function cardCard(c) {
   if (c.job_id) btn.push(`<button class="btn" data-a="jobreport" data-id="${c.job_id}">Report</button><button class="btn" data-a="joblog" data-id="${c.job_id}">Log</button>`);
   if (c.safe && c.mount && !S.ro) btn.push(ejectBtn(c.key, c.mount, c.name, 'Eject card', decodePending && window.SAFE_T ? SAFE_T.decodeEjectAsk : ''));      /* the last step of the shoot day: only on a verified card (review ux-shoot-day-04) */
   const cl = camLetter(c.camera);
-  return `<article class="dc ${cls(c)}" data-key="${esc(c.key)}"><h3><button class="grip" data-grip aria-label="Drag to reorder; Up and Down keys also move it"><i></i><i></i><i></i></button>${cl ? `<i class="sw lg cam-${cl}" title="Camera ${cl}"></i>` : ''}${title}<span class="chip">card</span></h3>
+  return `<article class="dc ${cls(c)}" data-key="${esc(c.key)}"><h3><button class="grip" data-grip aria-label="Drag to reorder; Up and Down keys also move it"><i></i><i></i><i></i></button>${cl ? `<i class="sw lg cam-${cl}" title="Camera ${cl}"></i>` : ''}${title}<span class="chip">card</span>${delChip(c)}</h3>
   <div class="where">${esc(who)}${who ? ' · ' : ''}${esc(c.name)}${c.family ? ' · ' + esc(c.family) : ''}</div>
   <div class="state ${c.safe ? 'safe' : st}">${c.safe ? CHECK + 'Verified: safe to eject' : esc(c.label || '')}</div>${progHtml(c)}${c.copies && c.copies.length ? copiesHtml(c) : ''}${window.DITSafety ? DITSafety.tile(c) : ''}${notes}${evidence(c)}
   <div class="foot"><span class="grow">${c.files != null ? c.files + ' files · ' + fb(c.bytes) : ''}</span>${btn.join('')}</div>${S.form && S.form.key === c.key ? resolveForm(c) : ''}</article>`;
@@ -196,18 +196,50 @@ function patchCards(cards) {
 async function viewOffload() {
   const m = $('#main'); if (!S.st) await poll(); const st = S.st;
   m.innerHTML = `<div class="pgh"><h1 style="margin:0;font-size:var(--t4)">Offload</h1><span class="chip sf-day" id="sf-day" title="Cards of this shooting day that are verified and signed off as cleared to format in the camera"></span><span class="pulse" id="pulse" role="status"><i></i><span id="pulse-t">Live</span></span></div><div id="livemain"></div><div id="banner"></div>
-    <h2 class="sec" id="cards-h">Cards and drives</h2><div class="grid" id="grid"></div><h2 class="sec">Earlier offloads</h2><div id="recent"></div>`;
-  S.sig.clear(); patchCards(st.cards); recent(st); banner(st);
+    <h2 class="sec" id="cards-h">Cards and drives</h2><div class="grid" id="grid"></div><h2 class="sec">Earlier offloads</h2><div class="muted small hid-line" id="hid-line" style="visibility:hidden"><span id="hid-t">&nbsp;</span> <button type="button" class="btn link" id="hid-b" data-a="hidtoggle" aria-controls="hid-rows" aria-expanded="false" tabindex="-1">Show</button></div><div id="hid-rows"></div><div id="recent"></div>`;
+  $('#hid-b').onclick = hidToggle;
+  S.sig.clear(); patchCards(st.cards); recent(st); banner(st); if (S.showHidden) hidRows();
   if (window.__live) window.__live.mount();
 }
 function recent(st) {
   const r = $('#recent'); if (!r) return;
+  hidLine(st);
   const sf = S.form && S.form.standalone ? resolveForm({ job_id: S.form.job }) : '';
   const skip = window.__live ? window.__live.shownIds() : [];
   const rows = st.recent_jobs.filter((c) => !skip.includes(c.job_id));
   const sg = JSON.stringify(rows) + sf + S.ro; if (r.dataset.sig === sg) return; r.dataset.sig = sg;
-  r.innerHTML = sf + (rows.length ? `<table><tr><th>Camera</th><th>Card</th><th>Roll</th><th>Files</th><th>Size</th><th>State</th><th>Clearance</th><th></th></tr>${rows.map((c) => `<tr><td>${esc(c.camera || 'UNRESOLVED')}</td><td>${esc(c.card_label || c.source_name)}</td><td>${esc(c.roll || '')}</td><td>${c.files}</td><td>${fb(c.bytes)}</td><td>${esc(c.label)}${c.identity === 'unresolved' ? ' · identity needs you' : ''}</td><td>${esc(c.clearance ? c.clearance.text : '')}</td><td>${c.can_resolve && !S.ro ? `<button class="btn" data-a="resolve" data-id="${c.job_id}">Choose camera</button>` : ''}${c.clearance && c.clearance.state !== 'not_ready' ? `<button class="btn" data-a="clearance" data-id="${c.job_id}">Clearance</button>` : ''}<button class="btn" data-a="jobreport" data-id="${c.job_id}">Report</button></td></tr>`).join('')}</table>` : '<div class="muted">No other offloads yet.</div>');
+  r.innerHTML = sf + (rows.length ? `<table>${OFF_HEAD}${rows.map((c) => offRow(c)).join('')}</table>` : '<div class="muted">No other offloads yet.</div>');
 }
+/* the small "Deleted project" chip: one fixed size, plain, on every unfinished or failed row of a deleted project (Offload, alerts, dailies, clearance) */
+const delChip = (r) => (r && r.project_deleted ? '<span class="chip del-chip" data-del-chip title="This project was deleted. Restore it in Setup to bring its offloads back.">Deleted project</span>' : '');
+window.delChip = delChip;
+const OFF_HEAD = '<tr><th>Camera</th><th>Card</th><th>Roll</th><th>Files</th><th>Size</th><th>State</th><th>Clearance</th><th></th></tr>';
+/* one row of the offload tables (Earlier offloads, and the read-only hidden ones) */
+function offRow(c, hidden) {
+  const ro = hidden ? '' : (c.can_resolve && !S.ro ? `<button class="btn" data-a="resolve" data-id="${c.job_id}">Choose camera</button>` : '');
+  return `<tr${hidden ? ' data-hidden-row' : ''}><td>${esc(c.camera || 'UNRESOLVED')}</td><td>${esc(c.card_label || c.source_name)}</td><td>${esc(c.roll || '')}</td><td>${c.files}</td><td>${fb(c.bytes)}</td><td>${esc(c.label)}${c.identity === 'unresolved' && !hidden ? ' · identity needs you' : ''}${hidden ? `<span class="chip del-chip" data-del-chip title="${esc(c.project_name ? 'Project ' + c.project_name + (c.deleted_at ? ', deleted ' + deletedWhen(c.deleted_at) : '') : 'Deleted project')}">Deleted project</span>` : delChip(c)}</td><td>${esc(c.clearance ? c.clearance.text : '')}</td><td>${ro}${c.clearance && c.clearance.state !== 'not_ready' ? `<button class="btn" data-a="clearance" data-id="${c.job_id}">Clearance</button>` : ''}<button class="btn" data-a="jobreport" data-id="${c.job_id}">Report</button></td></tr>`;
+}
+/* "2026-11-08T10:00:00.000Z" -> "8 Nov 2026, 10:00" in local time; an unreadable value is shown as it came */
+function deletedWhen(iso) { const t = Date.parse(iso); return t ? new Date(t).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) : String(iso || ''); }
+/* "N offloads from deleted projects are hidden" + Show/Hide. One 20px line, painted on every poll, never added or removed: only its text (and visibility) change. */
+function hidLine(st) {
+  const el = $('#hid-line'); if (!el) return;
+  const n = (st && st.hidden_offloads && st.hidden_offloads.count) || 0, t = $('#hid-t'), b = $('#hid-b');
+  const txt = n ? (n === 1 ? '1 offload from a deleted project is hidden' : n + ' offloads from deleted projects are hidden') : ' ';
+  if (t.textContent !== txt) t.textContent = txt;
+  const vis = n || S.showHidden ? 'visible' : 'hidden'; if (el.style.visibility !== vis) el.style.visibility = vis;
+  const w = S.showHidden ? 'Hide' : 'Show'; if (b.textContent !== w) b.textContent = w;
+  b.setAttribute('aria-expanded', S.showHidden ? 'true' : 'false'); b.tabIndex = n || S.showHidden ? 0 : -1;
+  if (S.showHidden && S.hiddenJobs && !S.hidBusy && n !== S.hiddenJobs.length) { S.hidBusy = true; hidRows().finally(() => { S.hidBusy = false; }); }   /* an open reveal follows the count; it is never collapsed */
+}
+async function hidRows() {
+  const host = $('#hid-rows'); if (!host) return;
+  if (!S.showHidden) { host.innerHTML = ''; host.dataset.sig = ''; return; }
+  try { S.hiddenJobs = (await api('/hidden_offloads')).jobs || []; } catch (e) { toast('Could not load the hidden offloads: ' + e.message, 5000); S.showHidden = false; hidLine(S.st); return; }
+  if (!S.showHidden) return;
+  host.innerHTML = S.hiddenJobs.length ? `<table class="hid-tab">${OFF_HEAD}${S.hiddenJobs.map((c) => offRow(c, true)).join('')}</table>` : '<div class="muted small">Nothing is hidden.</div>';
+}
+function hidToggle() { S.showHidden = !S.showHidden; hidLine(S.st); hidRows(); }
 function banner(st) {
   const b = $('#banner'); if (!b) return;
   /* the same warning twice is one row with a count (review ux-shoot-day-07) */

@@ -68,7 +68,7 @@ try:
                 pg.screenshot(path=os.path.join(shots, "offload-%s-1440.png" % theme), full_page=False)
             pg.click('.tab[data-v="more"]'); pg.click('[data-go="setup"]'); pg.wait_for_selector("#dv-panel [data-dv-sysnote]", timeout=15000); pg.wait_for_timeout(500)
             note = pg.inner_text("[data-dv-sysnote]")
-            ok("setup-quiet-line-" + theme, all(n in note for n in SYSTEM) and note.startswith("Ignoring these system drives"), note)
+            ok("setup-quiet-line-" + theme, all(n in note for n in SYSTEM) and note.startswith("System drives are never a card or a backup drive. Ignored now: "), note)
             ok("setup-no-system-rows-" + theme, pg.locator("#dv-panel .dv-row").count() == 0, pg.locator("#dv-panel .dv-row").count())
             if shots:
                 pg.screenshot(path=os.path.join(shots, "setup-drives-%s-1440.png" % theme), full_page=False)

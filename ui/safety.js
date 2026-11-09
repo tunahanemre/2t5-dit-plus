@@ -61,7 +61,7 @@
   const OPEN_STATES = ['cleared', 'invalid', 'disputed'];
   const sTxt = (x) => (x == null ? '' : String(x));
   function topHtml(d) {
-    return `<div class="sf-top"><span class="chip sf-state" data-lv="${d.status === 'cleared' ? 'ok' : ['invalid', 'disputed', 'blocked'].includes(d.status) ? 'bad' : d.status === 'withdrawn' ? 'warn' : ''}">${esc(T.states[d.status] || d.status)}</span><p class="sf-lead">${esc(d.note || T.lead)}</p></div>${d.status_reason ? `<p class="sf-st" data-lv="bad" style="min-height:0">${esc(d.status_reason)}</p>` : ''}`;
+    return `<div class="sf-top"><span class="chip sf-state" data-lv="${d.status === 'cleared' ? 'ok' : ['invalid', 'disputed', 'blocked'].includes(d.status) ? 'bad' : d.status === 'withdrawn' ? 'warn' : ''}">${esc(T.states[d.status] || d.status)}</span>${window.delChip ? window.delChip(d) : ''}<p class="sf-lead">${esc(d.note || T.lead)}</p></div>${d.status_reason ? `<p class="sf-st" data-lv="bad" style="min-height:0">${esc(d.status_reason)}</p>` : ''}`;
   }
   function blockersHtml(d) {
     const b = d.blockers || []; if (!b.length) return '';

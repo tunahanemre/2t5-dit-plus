@@ -60,8 +60,8 @@ const DITQueue = (() => {
   const Q = { known: false, jobs: [], pausedAll: false, offload: false, at: 0, open: new Set(), timer: null, busy: false, lastLive: 0 };
   const fbytes = (n) => (n == null ? '' : fb(n));
   const clock = (s) => { if (s == null) return ''; s = Math.round(s); return s >= 3600 ? Math.floor(s / 3600) + ':' + String(Math.floor(s % 3600 / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0') : Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
-  const STATE = { running: 'Running', queued: 'Queued', paused: 'Paused', stopped: 'Stopped', done: 'Done', failed: 'Needs attention', partial: 'Done, some failed', cancelled: 'Cancelled', waiting_battery: 'Waiting for battery', paused_offload: 'Paused while a card offloads' };
-  const WHY = { no_space: 'The drive is full.', decoder_missing: 'The decoder for this camera format is not installed on this Mac.', source_missing: 'The source file is not on a drive that is plugged in.', verify_failed: 'The new file does not match the source, so it was not kept.', cancelled: 'Cancelled.' };
+  const STATE = { running: 'Running', queued: 'Queued', paused: 'Paused', stopped: 'Stopped', done: 'Done', failed: 'Needs attention', partial: 'Done, some failed', cancelled: 'Canceled', waiting_battery: 'Waiting for battery', paused_offload: 'Paused while a card offloads' };
+  const WHY = { no_space: 'The drive is full.', decoder_missing: 'The decoder for this camera format is not installed on this Mac.', source_missing: 'The source file is not on a drive that is plugged in.', verify_failed: 'The new file does not match the source, so it was not kept.', cancelled: 'Canceled.' };
   const reason = (c) => esc(c.error_text || WHY[c.error] || c.error || 'It did not finish.');
   const pct = (f) => Math.round(Math.max(0, Math.min(1, +f || 0)) * 100);
   const bar = (f, cls, label) => `<span class="bar ${cls || ''}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct(f)}" aria-label="${esc(label || 'Progress')}"><i style="width:${pct(f)}%"></i></span>`;
@@ -102,7 +102,7 @@ const DITQueue = (() => {
     const stats = [['fps', j.fps != null ? (+j.fps).toFixed(1) + ' fr/s' : ''], ['speed', j.speed != null ? (+j.speed).toFixed(1) + 'x real time' : ''], ['ETA', j.eta_s != null ? clock(j.eta_s) : ''], ['elapsed', j.elapsed_s != null ? clock(j.elapsed_s) : ''], ['output', j.bytes != null ? fbytes(j.bytes) : ''], ['drive free', j.dest_free != null ? fbytes(j.dest_free) : '']].filter((x) => x[1]);
     const en = j.energy && j.energy.estimate_pct != null && st !== 'done' ? `<span class="small muted">about ${Math.max(1, Math.round(j.energy.estimate_pct))}% battery</span>` : '';
     return `<article class="qj ${st}${o.dialog ? ' dlg' : ''}" data-qj="${j.id}">
-      <div class="qh">${o.dialog ? '' : `<button type="button" class="grip qg" data-qgrip aria-label="Move ${esc(j.name || 'job')}: drag, or Up and Down keys"><i></i><i></i><i></i></button>`}<b class="qn">${esc(j.name || 'Proxy job')}</b>${chip}${j.preset ? `<span class="chip">${esc(j.preset)}</span>` : ''}<span class="grow"></span>${acts.join('')}</div>
+      <div class="qh">${o.dialog ? '' : `<button type="button" class="grip qg" data-qgrip aria-label="Move ${esc(j.name || 'job')}: drag, or Up and Down keys"><i></i><i></i><i></i></button>`}<b class="qn">${esc(j.name || 'Proxy job')}</b>${chip}${j.preset ? `<span class="chip">${esc(j.preset)}</span>` : ''}${window.delChip ? window.delChip(j) : ''}<span class="grow"></span>${acts.join('')}</div>
       ${st === 'done' || st === 'cancelled' ? '' : bar(f, st === 'failed' || st === 'partial' ? 'warn' : st === 'running' ? '' : 'idle')}
       <div class="qs small"><b>${esc(head)}</b>${st === 'running' ? ` · ${pct(f)}%` : ''} ${en}</div>
       ${cur && st === 'running' ? `<div class="qcur"><span class="mono small">${esc(cur.name || '')}</span>${bar(cur.frac)}</div>` : ''}
@@ -167,7 +167,7 @@ const DITQueue = (() => {
     if (a === 'cancel') {
       const left = j ? (j.clips || []).filter((c) => c.state !== 'done' && c.clip_id).map((c) => c.clip_id) : [], pre = j && j.raw && j.raw.preset;
       const r = await post(`/queue/${id}/cancel`);
-      if (r) undoMsg(`Cancelled ${nm}. The finished clips are kept.`, async () => { if (!left.length || !pre) throw new Error('nothing left to queue again'); await api('/proxies', { clip_ids: left, preset: pre, dest: (j.raw && j.raw.dest && j.raw.dest.mode) ? { mode: j.raw.dest.mode, path: j.raw.dest.path } : { mode: 'default' }, name: nm }); await load(true); }, 'Queued again: the unfinished clips');
+      if (r) undoMsg(`Canceled ${nm}. The finished clips are kept.`, async () => { if (!left.length || !pre) throw new Error('nothing left to queue again'); await api('/proxies', { clip_ids: left, preset: pre, dest: (j.raw && j.raw.dest && j.raw.dest.mode) ? { mode: j.raw.dest.mode, path: j.raw.dest.path } : { mode: 'default' }, name: nm }); await load(true); }, 'Queued again: the unfinished clips');
     }
   }
   document.addEventListener('click', async (e) => {
