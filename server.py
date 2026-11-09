@@ -738,7 +738,11 @@ def _ixs(q, body, h):
 @route("GET", "/api/index/file")
 def _ixf(q, body, h):
     """One file's details: ?drive=<key>&path= [&archive=<id>] [&probe=1]. probe=1 reads the file's own technical facts with ffprobe, only when its drive is plugged in (read-only, one file)."""
-    try: return IDX.file_detail(q["drive"], q.get("path", ""), archive=_ix_archive(q), probe=_ix_flag(q, "probe"))
+    probe = _ix_flag(q, "probe")
+    if probe and h.read_only and _tailnet_media_refused(h): return _tailnet_media_refused(h)       # an ffprobe of client footage: tailnet_media decides, like frames
+    try:
+        if probe and h.read_only: return _decoding(h, lambda: IDX.file_detail(q["drive"], q.get("path", ""), archive=_ix_archive(q), probe=True))
+        return IDX.file_detail(q["drive"], q.get("path", ""), archive=_ix_archive(q), probe=probe)
     except LookupError as e: return 404, {"error": str(e)}
 
 @route("GET", "/api/index/icon/([A-Za-z0-9_+-]{1,16})\\.png")
@@ -2126,6 +2130,8 @@ def _col_rest(cid, q, body, h):
 @route("GET", "/api/clip/([^/]+)/filmstrip")
 def _filmstrip(cid, q, body, h):
     if _tailnet_media_refused(h): return _tailnet_media_refused(h)
+    if (h.headers.get("Sec-Fetch-Site") or "same-origin") not in ("same-origin", "none"):      # a GET can start the ffmpeg build: never from another site's <img>/link
+        return 403, {"error": "cross-site request refused"}
     try: return filmstrip.status(cid, q.get("n") or 24)
     except KeyError: return 404, {"error": "no such clip"}
 
@@ -2148,6 +2154,7 @@ def _nle_icon_file(name, q, body, h):
 
 @route("GET", "/api/fs/browse")
 def _fs_browse(q, body, h):
+    if h.read_only: return 403, {"error": "folders are browsed on the Mac itself"}
     try: return fsbrowse.browse(q.get("path") or "")
     except fsbrowse.Protected as e: return 403, {"error": str(e)}
     except FileNotFoundError as e: return 404, {"error": str(e)}

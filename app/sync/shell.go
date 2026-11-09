@@ -25,6 +25,7 @@ import (
 const tokenHeader = "X-DIT-Standalone"
 const grantTTL = 10 * time.Minute
 const apiPrefix = "/api/sp/"
+const maxBody = 2000000 // the same cap as the Python server's request-body limit (server.py _body)
 
 var videoExt = map[string]bool{".braw": true, ".r3d": true, ".ari": true, ".arx": true, ".mxf": true, ".mov": true, ".mp4": true, ".m4v": true, ".mts": true, ".m2ts": true, ".avi": true, ".mkv": true, ".mpg": true, ".webm": true}
 var audioExt = map[string]bool{".wav": true, ".bwf": true, ".w64": true, ".aif": true, ".aiff": true, ".mp3": true, ".m4a": true, ".aac": true, ".flac": true, ".caf": true}
@@ -495,9 +496,26 @@ func (s *Svc) Handler() http.Handler {
 		}
 		if strings.HasPrefix(r.URL.Path, apiPrefix) {
 			if r.Method == http.MethodPost {
-				b, _ := io.ReadAll(io.LimitReader(r.Body, 256<<10))
+				b, _ := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
+				if int64(len(b)) > maxBody { // never forward a cut-off body (the guards below would have seen only a prefix)
+					http.Error(w, `{"error":"that request is too large"}`, http.StatusRequestEntityTooLarge)
+					return
+				}
 				var m map[string]any
-				_ = json.Unmarshal(b, &m)
+				if len(bytes.TrimSpace(b)) > 0 {
+					// Fail closed: a body Go cannot parse (NaN, Infinity, ...) is one Python's json.loads might accept, with the grant checks skipped. What is forwarded is the
+					// re-encoded document Go itself checked, so both sides see the same JSON.
+					dec := json.NewDecoder(bytes.NewReader(b))
+					dec.UseNumber()
+					var tail json.RawMessage
+					if err := dec.Decode(&m); err != nil || m == nil || dec.Decode(&tail) != io.EOF {
+						http.Error(w, `{"error":"that request is not a plain JSON object"}`, http.StatusBadRequest)
+						return
+					}
+					if nb, err := json.Marshal(m); err == nil {
+						b = nb
+					}
+				}
 				if r.URL.Path == "/api/sp/add" { // a path may come from the page ONLY if the user just chose it in a native dialog
 					if !s.takeGrants(pathStrings(m, "paths", "path")) {
 						http.Error(w, `{"error":"the page cannot hand over a path the user did not just choose in the Add dialog"}`, http.StatusForbidden)
