@@ -5,7 +5,7 @@
    Payload: { session:{id,name}, media_mode:'raw'|'dailies', dailies_count, multicam:'auto'|'off', time_base?, tracks:[{id,kind:'video'|'sound',name,pos}],
               clips:[{key,name,kind,track|null,t|null,t_own|null,dur,state,reason,hand,bound,group,pair,no_dailies,other_mac,offline,link,channels[],dailies_candidates[],is_dailies}],
               groups:[{gid,name}], undo:{can_undo,can_redo,label} }.
-   Layout contract: a fixed scale per zoom step; Fit only on press; the origin is frozen when a session loads, the extent only grows to the right;
+   Layout contract (house rule: nothing on the page may jump): a fixed scale per zoom step; Fit only on press; the origin is frozen when a session loads, the extent only grows to the right;
    a block being matched is PENDING and moves once, when its result is final; polling re-renders only when the payload changed and never while a drag, rename, menu or field is active; no auto-scroll.
    Names are put on the page with textContent only (spec 10, sec-8): this file builds the DOM with h(), never innerHTML for a name.
    Look A: radius 0, no one-sided stripes, complete boxes, solid cyan for the selected switch; tokens from app.css. Wording: spec 13, US spelling. */
