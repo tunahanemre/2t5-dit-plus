@@ -172,7 +172,16 @@ def health(day_id=None, project_id=None, job_id=None):
     chose: hour-per-roll / unjammed / none are never reported as 'jam lost'."""
     mode = _tc_mode()
     eff = avsync.effective_cached()
-    clips = {c["key"]: c for c in avsync.load_clips(project_id)}
+    # perf-08: only the clips this answer is about are read (by primary key), not every clip of the project: the pictures of the card / day that HAVE links, and the sound files they link to
+    if job_id is not None:
+        jobs_ok = {int(job_id)}
+    elif day_id is not None or project_id is not None:
+        jobs_ok = {r["id"] for r in db.q("SELECT id FROM job WHERE " + " AND ".join(x for x, v in (("day_id=?", day_id), ("project_id=?", project_id)) if v is not None), tuple(v for v in (day_id, project_id) if v is not None))}
+    else:
+        jobs_ok = None
+    cand = [k for k, e in eff.items() if e["links"] and (jobs_ok is None or k[0] in jobs_ok)]
+    need = set(cand) | {(l["ajob"], l["arel"]) for k in cand for l in eff[k]["links"]}
+    clips = {c["key"]: c for c in avsync.load_clips(keys=need) if project_id is None or c["project_id"] == project_id}
     project_rate = int(db.get_setting("project_sample_rate", 48000) or 48000)
     groups = {}
     for k, e in eff.items():
@@ -250,12 +259,14 @@ def card(job_id):
     j = db.one("SELECT * FROM job WHERE id=?", (job_id,))
     if not j:
         raise KeyError("no such job")
-    clips = avsync.load_clips(j["project_id"])
-    mine = [c for c in clips if c["job_id"] == job_id]
-    idx = avsync.link_index()
-    sound_pool = [a for a in clips if a["kind"] == "sound" and (a["m"].get("sound") or {}).get("rate")]
+    # perf-08: this card's own clips (primary-key range), the project's SOUND files (SQL prefilter: a picture's JSON is never parsed) and one "is there any picture" probe, instead of
+    # parsing every clip of the project twice per call. The link index is built from the entries that touch this card only.
+    mine = avsync.load_clips(job_id=job_id)
+    eff_all = avsync.effective_cached()
+    idx = avsync.link_index({k: e for k, e in eff_all.items() if k[0] == job_id or any(l["ajob"] == job_id for l in e["links"]) or any(c["ajob"] == job_id for c in e["cands"])})
+    sound_pool = [a for a in avsync.load_clips(j["project_id"], sound_only=True) if (a["m"].get("sound") or {}).get("rate")]
     backups = avsync.backup_copies(sound_pool)
-    anyv = any(c["kind"] == "video" for c in clips)
+    anyv = any(c["kind"] == "video" for c in mine) or avsync.any_clip_of_kind(j["project_id"], "video")
     ctx = {}
     video = {"clips": 0, "matched": 0, "candidates": 0, "not_placed": 0, "waiting": 0, "waiting_sound_card": 0, "explained": {"mos": 0, "highspeed": 0, "nosound": 0}}
     sound = {"files": 0, "matched": 0, "unmatched": 0, "waiting": 0, "explained": {"wild": 0, "roomtone": 0, "falsestart": 0, "nogood": 0, "backup": 0}}
@@ -450,6 +461,7 @@ KINDS = {
 
 
 _day_alert_at = [0.0]
+_day_memo: dict = {}                      # project_id -> (db_epoch, {day_id: {job_id}}) of the last look
 
 
 def raise_sound_card_alerts(force=False):
@@ -471,18 +483,25 @@ def raise_sound_card_alerts(force=False):
         if visible.project_settled(pid):
             continue
         seen.add(pid)
-        clips = avsync.load_clips(pid)
-        idx = avsync.link_index()
-        pool = [a for a in clips if a["kind"] == "sound" and (a["m"].get("sound") or {}).get("rate")]
-        ctx, days = {}, {}
-        for c in clips:
-            if c["kind"] != "video" or c.get("day_id") is None:
-                continue
-            info = idx["video"].get(c["key"]) or {}
-            if info.get("state") == "matched" or info.get("pending") or info.get("waiting") or explained_video(c, pool, ctx):
-                continue
-            if waiting_for_sound_card(c, pool, ctx):
-                days.setdefault(c["day_id"], set()).add(c["job_id"])
+        from . import changetoken
+        ep = changetoken.db_epoch()
+        memo = _day_memo.get(pid)
+        if memo and ep is not None and memo[0] == ep:
+            days = memo[1]                                         # perf-07: nothing was committed since the last look: the answer is the same, only the clock moved
+        else:
+            clips = avsync.load_clips(pid)
+            idx = avsync.link_index()
+            pool = [a for a in clips if a["kind"] == "sound" and (a["m"].get("sound") or {}).get("rate")]
+            ctx, days = {}, {}
+            for c in clips:
+                if c["kind"] != "video" or c.get("day_id") is None:
+                    continue
+                info = idx["video"].get(c["key"]) or {}
+                if info.get("state") == "matched" or info.get("pending") or info.get("waiting") or explained_video(c, pool, ctx):
+                    continue
+                if waiting_for_sound_card(c, pool, ctx):
+                    days.setdefault(c["day_id"], set()).add(c["job_id"])
+            _day_memo[pid] = (ep, days)
         for day_id, jobs in days.items():
             r = db.one("SELECT MAX(finished) f FROM job WHERE id IN (%s) AND finished IS NOT NULL" % ",".join("?" * len(jobs)), tuple(jobs))
             try:
@@ -517,7 +536,7 @@ def run_alerts(project_id=None):
             log.exception("sync card for alerts")
             continue
         if r["project_id"] not in has_sound:                  # a project shot without a sound recorder has nothing to wait for: its pictures are never "unmatched"
-            has_sound[r["project_id"]] = any(c["kind"] == "sound" for c in avsync.load_clips(r["project_id"]))
+            has_sound[r["project_id"]] = avsync.any_clip_of_kind(r["project_id"], "sound")
         label = st["card"] or "job %d" % r["id"]
         j = db.one("SELECT project_id FROM job WHERE id=?", (r["id"],))
         counts = {"sync_unmatched_picture": (st["video"]["not_placed"] + st["video"]["candidates"]) if has_sound[r["project_id"]] else 0, "sync_unmatched_sound": st["sound"]["unmatched"], "sync_waiting": st["video"]["waiting"],

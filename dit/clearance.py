@@ -209,7 +209,7 @@ def plug_check(hub, v, job_id):
         um = "equal" if a == b else "different"
     out = {"job_id": job_id, "at": db.now(), "uuid_match": um, "state": "unfinished", "n_new": 0, "n_changed": 0, "new": []}
     try:
-        res = engine.card_changes(job_id, v.get("mount") or job["source_path"], deadline=time.time() + RECHECK_DEADLINE, cap=RECHECK_CAP)
+        res = engine.card_changes(job_id, v.get("mount") or job["source_path"], deadline=time.time() + RECHECK_DEADLINE, cap=RECHECK_CAP, shared=True)      # perf-05: reuses the copy job's walk, or walks once at throttled disk priority
         out.update(state="new_files" if res["new"] else "changed_files" if res["changed"] else "clean", n_new=len(res["new"]), n_changed=len(res["changed"]), new=res["new"][:20], n_card=res["n_card"], missing_on_card=res["missing_on_card"])
     except (engine.ListUnfinished, engine.SourceLost, OSError) as e:
         out["state"] = "unfinished"
