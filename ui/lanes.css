@@ -1,6 +1,6 @@
 /* LANES (ui/lanes.js): the sync lanes of 2T5 SYNC+ and the DIT+ Sync tab. Look A: radius 0 everywhere, no one-sided colored edge on a row, card, icon or block (state lives in a full outline, a tint or a text/icon mark),
    dark and light from the app tokens. Fixed heights everywhere (toolbar 44, ruler 24, camera row 56, sound row 44, dashed row 40, strips 48 each, status 24): nothing here changes a size when a state changes
-. Selection is an inset ring (box-shadow), never a border-width change. */
+   (house rule: nothing on the page may jump). Selection is an inset ring (box-shadow), never a border-width change. */
 .p0{--pc:var(--p0)}.p1{--pc:var(--p1)}.p2{--pc:var(--p2)}.p3{--pc:var(--p3)}.p4{--pc:var(--p4)}.p5{--pc:var(--p5)}.p6{--pc:var(--p6)}.p7{--pc:var(--p7)}.p8{--pc:var(--p8)}
 .ln-root{position:relative;display:flex;flex-direction:column;min-width:0;min-height:0;height:100%;background:var(--bg);color:var(--ink);font-size:var(--t1)}
 :where(.ln-root) button{font:inherit}

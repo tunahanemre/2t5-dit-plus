@@ -266,7 +266,7 @@ def schema_sig():
     h = hashlib.sha256()
     for t in sorted(PK):
         h.update(t.encode())
-        for r in c.execute("PRAGMA table_info(%s)" % t).fetchall():
+        for r in sorted(c.execute("PRAGMA table_info(%s)" % t).fetchall(), key=lambda r: r[1]):      # by NAME: rows travel as dicts and apply with named columns, so only the set of (name, type) matters; a fresh database and one upgraded in place order added columns differently
             h.update(("%s:%s;" % (r[1], r[2])).encode())
     return h.hexdigest()[:12]
 

@@ -1,4 +1,4 @@
-/* DIT+ Sync tab, lanes page: the clip browser rail beside the lanes. Fixed frame: the page never changes size with data. Look A. */
+/* DIT+ Sync tab, lanes page: the clip browser rail beside the lanes. Fixed frame: the page never changes size with data (house rule: nothing on the page may jump). Look A. */
 .st-wrap{display:grid;grid-template-columns:auto minmax(0,1fr);gap:var(--s4);height:calc(100dvh - 168px);min-height:480px}
 #st-cb{width:360px;min-height:0}
 #st-cb.cb-closed{width:40px}

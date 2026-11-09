@@ -47,7 +47,8 @@ def _days(fps, drop, n_days=2):
     days = {}
     for d in range(n_days):
         days["Day %d" % (d + 1)] = [{"fps": fps, "drop": drop, "dur_frames": 100, "tc_frames": tc.label_to_frames(tcs, fps, drop), "reel": "A001", "roll": "A", "name": "C%d" % d,
-                                    "file": "C%d.MOV" % d, "scene": "1", "shot": "A", "take": "1", "circled": False, "notes": "", "camera": "A", "links": []}]
+                                    "file": "C%d.MOV" % d, "scene": "1", "shot": "A", "take": "1", "circled": False, "notes": "", "camera": "A", "links": [],
+                                    "path": "/x/C%d.MOV" % d, "angle": "A", "angle_renamed": False}]       # the export always builds `path` and `angle` for every row (nle._items), so a fixture row carries them
     return days
 
 
