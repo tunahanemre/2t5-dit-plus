@@ -38,6 +38,7 @@ STILL_EXT = metam.STILL_EXT
 NO_AUDIO_DECODE = {".braw", ".r3d", ".arx", ".ari", ".crm"}       # ffmpeg cannot demux these: timecode / slate only (BRAW needs the Blackmagic SDK)
 SHARED_FIELDS = ("scene", "shot", "take", "episode", "flag", "circled", "label", "rating", "caption", "comment", "wild", "roomtone", "falsestart")
 _wake = threading.Event()
+SKIPPED = {"n": 0}                                          # worker passes skipped because nothing changed (tests, measurement)
 _env_cache: dict = {}
 _lock = threading.RLock()
 
@@ -107,22 +108,58 @@ def _local_dt(s):
     return d
 
 
-def load_clips(project_id=None, job_id=None):
-    """Every clip of the (open) project(s) with its context: [{job_id, rel, name, kind, m, project_id, day_id, day_date, card, key}]. `job_id` narrows it to one offload."""
-    sql = ("SELECT c.job_id, c.rel, c.meta_json, j.project_id, j.day_id, j.card_label, j.source_name, d.date day_date FROM clip c JOIN job j ON j.id=c.job_id "
-           "LEFT JOIN shoot_day d ON d.id=j.day_id" + (" WHERE " + " AND ".join(x for x, v in (("j.project_id=?", project_id), ("c.job_id=?", job_id)) if v) if (project_id or job_id) else "") + " ORDER BY c.job_id, c.rel")
+_CLIP_SQL = ("SELECT c.job_id, c.rel, c.meta_json, j.project_id, j.day_id, j.card_label, j.source_name, d.date day_date FROM clip c JOIN job j ON j.id=c.job_id "
+             "LEFT JOIN shoot_day d ON d.id=j.day_id")
+_SOUND_PREFILTER = "(c.meta_json LIKE '%\"sound\":%' OR " + " OR ".join("LOWER(c.rel) LIKE '%%%s'" % e for e in sorted(SOUND_EXT)) + ")"       # a superset of kind_of()=='sound' decided in SQL without parsing JSON
+_PICTURE_PREFILTER = "c.meta_json LIKE '%\"width\":%'"
+
+
+def _clip_row(r, want=None):
+    try:
+        m = json.loads(r["meta_json"] or "{}")
+    except ValueError:
+        return None
+    k = kind_of(m)
+    if k == "other" or (want and k != want):
+        return None
+    return {"job_id": r["job_id"], "rel": r["rel"], "name": os.path.basename(r["rel"]), "kind": k, "m": m, "project_id": r["project_id"], "day_id": r["day_id"],
+            "day_date": r["day_date"], "card": r["card_label"] or r["source_name"], "key": (r["job_id"], r["rel"])}
+
+
+def load_clips(project_id=None, job_id=None, keys=None, sound_only=False):
+    """Every clip of the (open) project(s) with its context: [{job_id, rel, name, kind, m, project_id, day_id, day_date, card, key}]. `job_id` narrows it to one offload.
+    `keys` = [(job_id, rel)] loads exactly those clips (indexed on the primary key); `sound_only` skips the JSON parse of every picture clip (SQL prefilter, then kind_of decides)."""
+    if keys is not None:
+        out = []
+        keys = list(dict.fromkeys(keys))
+        for i in range(0, len(keys), 300):
+            part = keys[i:i + 300]
+            for r in db.q(_CLIP_SQL + " WHERE (c.job_id, c.rel) IN (VALUES %s) ORDER BY c.job_id, c.rel" % ",".join("(?,?)" for _ in part), tuple(x for k in part for x in k)):
+                c = _clip_row(r)
+                if c:
+                    out.append(c)
+        return out
+    conds = [(x, v) for x, v in (("j.project_id=?", project_id), ("c.job_id=?", job_id)) if v]
+    if sound_only:
+        conds.append((_SOUND_PREFILTER, None))
+    sql = _CLIP_SQL + (" WHERE " + " AND ".join(x for x, _v in conds) if conds else "") + " ORDER BY c.job_id, c.rel"
     out = []
-    for r in db.q(sql, tuple(v for v in (project_id, job_id) if v)):
-        try:
-            m = json.loads(r["meta_json"] or "{}")
-        except ValueError:
-            continue
-        k = kind_of(m)
-        if k == "other":
-            continue
-        out.append({"job_id": r["job_id"], "rel": r["rel"], "name": os.path.basename(r["rel"]), "kind": k, "m": m, "project_id": r["project_id"], "day_id": r["day_id"],
-                    "day_date": r["day_date"], "card": r["card_label"] or r["source_name"], "key": (r["job_id"], r["rel"])})
+    for r in db.q(sql, tuple(v for _x, v in conds if v is not None)):
+        c = _clip_row(r, "sound" if sound_only else None)
+        if c:
+            out.append(c)
     return out
+
+
+def any_clip_of_kind(project_id, kind):
+    """Is there at least one clip of this kind ('video' / 'sound') in the project? Stops at the first one (a lazy cursor over the SQL prefilter), never parses the whole table."""
+    pre = _SOUND_PREFILTER if kind == "sound" else _PICTURE_PREFILTER
+    cur = db.conn().execute(_CLIP_SQL + " WHERE j.project_id=? AND " + pre, (project_id,))
+    for r in cur:
+        if _clip_row(dict(r), kind):
+            cur.close()
+            return True
+    return False
 
 
 def media_path(job_id, rel):
@@ -946,8 +983,9 @@ class Worker(threading.Thread):
         self.stop_ev = threading.Event()
 
     def run(self):
+        last = None                                          # (database token after the last pass, the two audio gates, when)
         while not self.stop_ev.is_set():
-            _wake.wait(15)
+            woken = _wake.wait(15)
             _wake.clear()
             if self.stop_ev.is_set():
                 return
@@ -957,12 +995,21 @@ class Worker(threading.Thread):
                 busy = bool(getattr(self.hub, "running", None))
                 # Power saver: below the light floor on battery the waveform work waits (timecode / slate matching still runs, it costs almost nothing); the clips are marked
                 # pending and are finished when the battery is back above the floor or the Mac is plugged in.
-                from . import power
+                from . import power, changetoken
                 light_ok, _why = power.gate(light=True)
+                heavy_ok = power.gate(light=False)[0]
+                gate = (not busy and light_ok, not busy and heavy_ok, bool(db.get_setting("sync_sound", True)), bool(db.get_setting("sync_multicam", True)))
+                tok = changetoken.db_epoch()
+                # perf-07: nothing was committed since the last pass, the audio gates are the same, nobody woke us and the safety interval is not up: the pass would find nothing, and it
+                # costs a full parse of the clip table twice (0.2 s per 2000 clips, every 15 s for good). A wake-up (new clip, edit) always runs.
+                if not woken and last and tok is not None and last[0] == tok and last[1] == gate and time.time() - last[2] < changetoken.FORCE_S:
+                    SKIPPED["n"] += 1
+                    continue
                 clips = load_clips()                        # ONE parse of the clip table for both sweeps
-                sweep(audio_ok=not busy and light_ok, clips=clips)
+                sweep(audio_ok=gate[0], clips=clips)
                 from . import multicam                      # camera to camera work is optional heavy work: it never runs at the light floor (paused below 30 % in Power saver)
-                multicam.sweep(audio_ok=not busy and power.gate(light=False)[0], clips=clips)
+                multicam.sweep(audio_ok=gate[1], clips=clips)
+                last = (changetoken.db_epoch(), gate, time.time())
             except Exception:
                 log.exception("sound sync sweep")
 

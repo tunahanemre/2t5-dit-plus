@@ -6,7 +6,7 @@ import hashlib, json, logging, mimetypes, os, re, socket, subprocess, sys, threa
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from dit import firstrun, player, proxy, dailies, luts, power, decoders, homecopy, config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, logos, reports3, slate, slatereader, slateagent, slateai, export, joblog, wildcards, ale, csvout, clipmeta, choice, door, group, avsync, nle, standalone, clipsets, filmstrip, nleicons, fsbrowse, mediafacts, VERSION
+from dit import changetoken, firstrun, player, proxy, dailies, luts, power, decoders, homecopy, config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, logos, reports3, slate, slatereader, slateagent, slateai, export, joblog, wildcards, ale, csvout, clipmeta, choice, door, group, avsync, nle, standalone, clipsets, filmstrip, nleicons, fsbrowse, mediafacts, VERSION
 
 PORT = int(os.environ.get("DIT_PORT", "2560"))
 UI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
@@ -311,6 +311,13 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(403, {"error": "this address is read-only; do it on the Mac the cards are plugged into (or switch 'remote actions' on there)"})
                 if not live and (not _owner_path(path) or path in CARD_SAFETY_POST or CARD_SAFETY_POST_RX.match(path)):     # a card-safety record is never written on a standby, fenced or unconfigured Mac
                     return self._send(409, {"error": "this machine is not the primary (role: %s): it is read-only and starts no offload" % role.role()})
+        ctag = None
+        if method == "GET" and COND_GET.match(path):
+            ep = changetoken.db_epoch()            # read BEFORE the work: a write during it makes the next poll a miss, never a stale hit
+            if ep:
+                ctag = '"c%s"' % hashlib.md5(json.dumps([path, sorted(qs.items()) if isinstance(qs, dict) else str(qs), ep, bool(self.read_only)], default=str).encode()).hexdigest()[:16]
+                if self.headers.get("If-None-Match") == ctag:
+                    return self._send(304, b"", "application/json", [("ETag", ctag)], cache="no-cache")
         for m, rx, fn in ROUTES:
             if m == method:
                 mt = rx.match(path)
@@ -319,6 +326,8 @@ class Handler(BaseHTTPRequestHandler):
                         body = self._body() if method == "POST" else {}
                         res = fn(*mt.groups(), q=qs, body=body, h=self)
                         if res is SENT: return
+                        if ctag and not isinstance(res, tuple) and not isinstance(res, player.FileBody):
+                            return self._send(200, res, "application/json", [("ETag", ctag)], cache="no-cache")
                         if isinstance(res, player.FileBody): return self._file(res)
                         if isinstance(res, tuple): return self._send(*res)
                         return self._send(200, res)
@@ -412,8 +421,22 @@ def _health(q, body, h):
     if not READY: return {"ok": False, "starting": BOOT["why"] or True, "version": VERSION, "role": role.role()}
     return {"ok": True, "version": VERSION, "role": role.role(), "live": bool(getattr(HUB, "live", True)), "epoch": role.get().get("epoch"), "now": db.now(), "watcher": HUB.watcher.is_alive(), "ascmhl": __import__("dit.mhl", fromlist=["x"]).available(), "volumes": len(HUB.vols), "running": list(HUB.running)}
 
+_STATE_TAGS: dict = {}          # state_token -> ETag of the full answer made at that token
+
+# GET routes whose answer is a pure function of the database (and the query): they answer 304 from the database change token without running (perf-07). Anything that reads
+# memory, a file or the clock (alerts + Telegram queue, clearance + card re-check, live progress, media) is NOT listed.
+COND_GET = re.compile(r"^/api/(sync/(state|unmatched|card|report|health)|names|gaps)$")
+
+
 @route("GET", "/api/state")
 def _state(q, body, h):
+    # perf-07: when nothing the answer is made of has moved since the answer the page holds (database commits, volumes, link, gap warm-up, re-checks; see dit/changetoken.py),
+    # answer 304 BEFORE doing any of the work. A running copy, or any change, gives the full answer.
+    extra = [bool(h.read_only), role.role(), node.configured(), _live(), db.get_setting("remote_actions", False)]
+    ctok = changetoken.state_token(HUB, extra)
+    inm = h.headers.get("If-None-Match")
+    if ctok and inm and _STATE_TAGS.get(ctok) == inm:
+        return 304, b"", "application/json", [("ETag", inm)]
     st = {**api.state(HUB), "read_only": bool((h.read_only and not db.get_setting("remote_actions", False)) or not _live()), "role": role.role(), "dual": node.configured()}
     # An unchanged screen answers 304 with no body (review speed-7: ~48 KB/s per idle window). The tag ignores the clock and the 'N s ago' link text, which change every second.
     lk = st.get("link") or {}
@@ -421,6 +444,10 @@ def _state(q, body, h):
     key = {**st, "now": 0, "internal": {"pct": (st.get("internal") or {}).get("pct")}, "link": {k: v for k, v in lk.items() if k not in ("text", "synced_at", "checked_at", "last_ok", "at")}}
     body_bytes = json.dumps(st, default=str).encode()
     tag = '"%s"' % hashlib.md5(json.dumps(key, default=str, sort_keys=True).encode()).hexdigest()[:16]
+    if ctok:
+        if len(_STATE_TAGS) > 16:
+            _STATE_TAGS.clear()
+        _STATE_TAGS[ctok] = tag
     if h.headers.get("If-None-Match") == tag:
         return 304, b"", "application/json", [("ETag", tag)]
     return 200, body_bytes, "application/json", [("ETag", tag)]

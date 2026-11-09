@@ -60,12 +60,12 @@ def card_unseen_files(job_id, source, files=None):
     return [f[0] for f in files]
 
 
-def card_changes(job_id, source, deadline=None, cap=300000, with_files=False):
+def card_changes(job_id, source, deadline=None, cap=300000, with_files=False, shared=False):
     """The card against what this job copied, by NAME, SIZE and MODIFIED TIME (card_unseen_files compares names only, so a card formatted and shot again with reused
     names read as clean). -> {"new": [rel], "changed": [rel], "missing_on_card": n, "n_card": n}. No duplicate filter: a known file elsewhere is still not covered by THIS job.
     Raises ListUnfinished (deadline / cap), SourceLost, OSError."""
     have = {r["rel"]: (r["size"], r["mtime_ns"]) for r in db.q("SELECT rel,size,mtime_ns FROM job_file WHERE job_id=?", (job_id,))}
-    files = list_source(source, [], deadline=deadline, cap=cap)
+    files = shared_listing(source, None, deadline=deadline, cap=cap, low_priority=True) if shared else list_source(source, [], deadline=deadline, cap=cap)
     new, changed = [], []
     seen = set()
     for rel, size, mt in files:
@@ -153,13 +153,145 @@ class ListUnfinished(Exception):
     """list_source gave up: the deadline or the file cap was reached (the card re-check reports this as 'unfinished', never as clean)."""
 
 
-def list_source(root, skipped=None, deadline=None, cap=None):
+COUNTERS = {"walks": 0, "reused": 0, "low_walks": 0}            # card walks done / avoided (tests and the perf measurement read these)
+LIST_CACHE_MAX_AGE = 30.0                                      # seconds a finished walk of a READ-ONLY card may serve the copy job / the plug-in re-check
+LIST_CACHE_REQUIRE_RO = True                                   # a writable card could have changed since: it is always walked again
+SETTLE_S = 3.0                                                 # the low-priority walk first gives the copy job this long to start its own listing, then reuses it
+_lcache: dict = {}
+_inflight: dict = {}
+_lmeta = threading.Lock()
+
+
+def _is_ro(root):
+    try:
+        return bool(os.statvfs(root).f_flag & os.ST_RDONLY)
+    except OSError:
+        return False
+
+
+class low_io:
+    """Context manager: the calling THREAD reads at throttled disk priority (macOS setiopolicy_np IOPOL_THROTTLE, thread scope) so a background walk of a card never competes with
+    the copy for the reader. A no-op where the call does not exist. `applied` says whether the OS accepted it."""
+    IOPOL_TYPE_DISK, IOPOL_SCOPE_THREAD, IOPOL_DEFAULT, IOPOL_THROTTLE = 0, 2, 0, 3
+
+    def __enter__(self):
+        self.applied = False
+        try:
+            import ctypes
+            self.fn = ctypes.CDLL(None, use_errno=True).setiopolicy_np
+            self.applied = self.fn(self.IOPOL_TYPE_DISK, self.IOPOL_SCOPE_THREAD, self.IOPOL_THROTTLE) == 0
+        except (OSError, AttributeError):
+            pass
+        return self
+
+    def __exit__(self, *exc):
+        if self.applied:
+            try:
+                self.fn(self.IOPOL_TYPE_DISK, self.IOPOL_SCOPE_THREAD, self.IOPOL_DEFAULT)
+            except Exception:
+                pass
+        return False
+
+
+def _token(root):
+    """Identity of the mounted volume's root: another card put in the same mount point (same name) has another device / inode / time, so it never reads the last card's walk."""
+    try:
+        st, vf = os.stat(root), os.statvfs(root)
+        return (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns, vf.f_blocks, vf.f_files)      # capacity: a different card in the same slot differs here even when a reader reuses the device number (free space is left out: it moves on a busy volume)
+    except OSError:
+        return None
+
+
+def _fresh(key, max_age, cap):
+    c = _lcache.get(key)
+    if c and time.time() - c["at"] <= max_age and (cap is None or len(c["files"]) <= cap) and c["tok"] is not None and c["tok"] == _token(key):
+        return c
+    return None
+
+
+def shared_listing(root, skipped=None, deadline=None, cap=None, low_priority=False, max_age=None):
+    """ONE walk of a card for everyone who needs its file list at about the same time (the copy job's plan and the plug-in re-check used to walk it twice, side by side).
+    A finished walk of a read-only card is kept for LIST_CACHE_MAX_AGE seconds and handed to the next caller; the copy job (normal priority) walks at once and publishes its
+    walk; the re-check (low_priority) waits up to SETTLE_S for the copy job to start, then reuses that walk, and only when none comes walks itself at throttled disk priority
+    with pauses. -> [(rel, size, mtime_ns)]. Raises ListUnfinished / SourceLost like list_source."""
+    key = os.path.realpath(root)
+    age = LIST_CACHE_MAX_AGE if max_age is None else max_age
+
+    def use(c):
+        COUNTERS["reused"] += 1
+        if skipped is not None:
+            skipped.extend(c["skipped"])
+        return list(c["files"])
+
+    if low_priority:
+        t_end = time.time() + SETTLE_S
+        while True:
+            with _lmeta:
+                c, ev = _fresh(key, age, cap), _inflight.get(key)
+            if c:
+                return use(c)
+            if ev is not None:
+                ev.wait(max(0.0, (deadline or time.time() + 60) - time.time()))
+                with _lmeta:
+                    c = _fresh(key, age, cap)
+                if c:
+                    return use(c)
+                break
+            if time.time() >= t_end:
+                break
+            time.sleep(0.05)
+    else:
+        with _lmeta:
+            c = _fresh(key, age, cap)
+            if c:
+                return use(c)
+            ev = _inflight.setdefault(key, threading.Event()) if age > 0 else None
+    sk = []
+    tok0 = _token(root)
+    try:
+        if low_priority:
+            with low_io():
+                files = list_source(root, sk, deadline, cap, pause_every=1000)
+            COUNTERS["low_walks"] += 1
+        else:
+            files = list_source(root, sk, deadline, cap)
+        COUNTERS["walks"] += 1
+        if (not LIST_CACHE_REQUIRE_RO or _is_ro(root)) and age > 0:
+            with _lmeta:
+                _lcache[key] = {"files": files, "skipped": sk, "at": time.time(), "tok": tok0 if tok0 == _token(root) else None}
+    finally:
+        if not low_priority and age > 0:
+            with _lmeta:
+                e = _inflight.pop(key, None)
+            if e is not None:
+                e.set()
+    if skipped is not None:
+        skipped.extend(sk)
+    return list(files)
+
+
+def forget_listing(root=None):
+    """Drop the kept walk of one card (it was unplugged / re-plugged) or of all."""
+    with _lmeta:
+        if root is None:
+            _lcache.clear()
+        else:
+            _lcache.pop(os.path.realpath(root), None)
+
+
+def list_source(root, skipped=None, deadline=None, cap=None, pause_every=0):
     """Regular files below root as (rel, size, mtime_ns). macOS host artefacts (._*, .DS_Store, .Spotlight-V100 ...) are skipped
-    and, if a list is given, named in it. deadline (time.time() value) / cap (file count): raise ListUnfinished when passed."""
+    and, if a list is given, named in it. deadline (time.time() value) / cap (file count): raise ListUnfinished when passed.
+    pause_every: sleep a few ms every that many directory entries (a background walk that must not starve the copy)."""
     out = []
+    seen = [0]
     def walk(d, rel):
         if (deadline and time.time() > deadline) or (cap and len(out) > cap):
             raise ListUnfinished("the card listing did not finish in time")
+        if pause_every:
+            seen[0] += 1
+            if seen[0] % 50 == 0:
+                time.sleep(0.003)
         try:
             ents = sorted(os.scandir(d), key=lambda e: e.name)
         except OSError as e:
@@ -310,7 +442,7 @@ class Offload:
                 pass
             have = {r["rel"] for r in db.q("SELECT rel FROM job_file WHERE job_id=?", (self.job_id,))}
             skipped = []
-            files = list_source(self.source, skipped)
+            files = shared_listing(self.source, skipped)                   # the plug-in re-check may already have walked this card a moment ago (read-only card only): one walk, not two
             if skipped:
                 db.run("UPDATE job SET notes=? WHERE id=?", (json.dumps({"skipped_host_files": skipped[:200], "skipped_count": len(skipped)}), self.job_id))
             if not have and files and not (self.settings.get("allow_duplicates", config.DEFAULTS["allow_duplicates"]) and self.settings.get("allow_partial", config.DEFAULTS["allow_partial"])):
