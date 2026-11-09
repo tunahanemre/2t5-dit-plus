@@ -197,7 +197,7 @@ try:
           [d,...d.querySelectorAll('*')].forEach(e=>{const cs=getComputedStyle(e);if(rad(cs))bad.push(e.tagName+'.'+e.className);const lw=parseFloat(cs.borderLeftWidth),rw=parseFloat(cs.borderRightWidth);
           if(cs.borderLeftStyle!=='none'&&lw>=2&&lw>rw)left.push(e.tagName+'.'+e.className);if(/inset\\s+-?[1-9]\\d*px\\s+0(px)?\\s+0/.test(cs.boxShadow))left.push('inset '+e.className);
           ['::before','::after'].forEach(q=>{const c2=getComputedStyle(e,q);if(c2.content&&c2.content!=='none'&&rad(c2))bad.push(e.tagName+q)})});return {bad,left}}"""
-        sizes = {}
+        sizes, FOOT = {}, {}
         for w, h in ((1440, 900), (390, 844)):
             for theme in ("dark", "light"):
                 for live in (False, True):
@@ -214,14 +214,43 @@ try:
                     ck("fits_" + tag, box[0] >= 0 and box[0] + box[2] <= w and box[1] >= 0 and box[1] + box[3] <= h and after["sw"] <= w, box)
                     sizes.setdefault(w, set()).add((round(box[2]), round(box[3])))
                     ck("scrim_dims_the_page_" + tag, pg.evaluate("getComputedStyle(document.querySelector('.dlg-bg.nd')).backgroundColor") not in ("rgba(0, 0, 0, 0)", "transparent"))
+                    # ---- the redesign: size, padding, logo (loads and is visible), headline, button row, no shadow / glow
+                    dz = pg.evaluate("""(()=>{const d=document.querySelector('.dlg.nd'),cs=getComputedStyle(d),bd=getComputedStyle(d.querySelector('.dlg-body')),mk=d.querySelector('[data-nd-logo]'),mr=mk.getBoundingClientRect(),h=d.querySelector('.nd-h'),
+                      bt=[...d.querySelectorAll('.nd-foot .btn')],f=d.querySelector('.nd-foot').getBoundingClientRect(),pri=getComputedStyle(d.querySelector('.nd-foot .pri'));
+                      return {w:d.getBoundingClientRect().width,pad:[bd.paddingLeft,bd.paddingRight],shadow:cs.boxShadow,prishadow:pri.boxShadow,mk:[mr.width,mr.height],mask:getComputedStyle(mk).webkitMaskImage||getComputedStyle(mk).maskImage,mkrect:[mr.x,mr.y,mr.width,mr.height],
+                      hsize:parseFloat(getComputedStyle(h).fontSize),hid:h.id,bt:bt.map(x=>{const r=x.getBoundingClientRect();return [Math.round(r.width),Math.round(r.height),Math.round(r.y)]}),foot:[Math.round(f.width),Math.round(f.height)],pribg:pri.backgroundColor,
+                      name:d.querySelector('.nd-name').textContent,hascloseX:!!d.querySelector('[data-dlg-x]'),hdr:getComputedStyle(d.querySelector('header')).display}})()""")
+                    ck("heights_44_or_more_" + tag, all(x[1] >= 44 for x in dz["bt"]), dz["bt"])
+                    ck("no_shadow_or_glow_" + tag, dz["shadow"] == "none" and dz["prishadow"] == "none", (dz["shadow"], dz["prishadow"]))
+                    ck("logo_64_to_80_tall_" + tag, 64 <= dz["mk"][1] <= 80, dz["mk"])
+                    ck("headline_large_" + tag, dz["hsize"] >= 24 and dz["name"] == "2T5 DIT+" and dz["hascloseX"], dz)
+                    ck("primary_is_solid_accent_" + tag, dz["pribg"] != "rgba(0, 0, 0, 0)", dz["pribg"])
+                    rows = {x[2] for x in dz["bt"]}
+                    if w == 1440:
+                        ck("width_560_to_600_" + tag, 560 <= dz["w"] <= 600, dz["w"]); ck("padding_32_" + tag, dz["pad"] == ["32px", "32px"], dz["pad"])
+                        ck("one_row_equal_boxes_" + tag, len(rows) == 1 and len({x[0] for x in dz["bt"]}) == 1, dz["bt"])
+                    else:
+                        ck("phone_equal_rows_" + tag, all(x[0] >= 120 for x in dz["bt"]) and dz["bt"][0][0] == dz["foot"][0], dz["bt"])
+                    FOOT.setdefault(w, set()).add(tuple(dz["foot"]))
+                    # the logo: its image loads (200, an image, decodes with a size) and is really painted (pixels differ from the surface), in both themes
+                    img = pg.evaluate("""(async()=>{const m=getComputedStyle(document.querySelector('[data-nd-logo]')).webkitMaskImage.match(/url\\("?([^")]+)"?\\)/);if(!m)return null;const u=m[1];const r=await fetch(u);
+                      const im=new Image();im.src=u;try{await im.decode()}catch(e){};return {u,status:r.status,type:r.headers.get('content-type'),nw:im.naturalWidth,nh:im.naturalHeight}})()""")
+                    ck("logo_image_loads_" + tag, img and img["status"] == 200 and (img["type"] or "").startswith("image/") and img["nw"] > 100 and img["nh"] > 100 and "2t5-mark" in img["u"], img)
+                    from PIL import Image as PI
+                    import io
+                    mr = dz["mkrect"]
+                    png = pg.screenshot(clip={"x": mr[0], "y": mr[1], "width": mr[2], "height": mr[3]})
+                    im = PI.open(io.BytesIO(png)).convert("RGB"); bgp = im.getpixel((1, 1)); px = im.load()
+                    ink = sum(1 for xx in range(im.width) for yy in range(im.height) if sum(abs(px[xx, yy][c] - bgp[c]) for c in range(3)) > 200)
+                    ck("logo_is_visible_" + tag, ink > 0.08 * im.width * im.height, (ink, im.size))
                     if shots:
                         pg.screenshot(path=os.path.join(shots, "nudge-%s.png" % tag))
                     a = pg.evaluate(AUDIT)
                     ck("look_a_radius0_" + tag, not a["bad"], a["bad"]); ck("look_a_no_left_accent_" + tag, not a["left"], a["left"])
                     if w == 1440 and theme == "dark" and not live:
-                        e = pg.evaluate("(()=>{const d=document.querySelector('.dlg.nd');return {role:d.getAttribute('role'),modal:d.getAttribute('aria-modal'),lab:document.getElementById(d.getAttribute('aria-labelledby')).textContent,desc:document.getElementById(d.getAttribute('aria-describedby')).textContent,active:document.activeElement.textContent,txt:d.querySelector('.nd-p').textContent,btns:[...d.querySelectorAll('.dlg-foot .btn')].map(x=>x.textContent.trim()),tag:document.activeElement.tagName}})()")
+                        e = pg.evaluate("(()=>{const d=document.querySelector('.dlg.nd');return {role:d.getAttribute('role'),modal:d.getAttribute('aria-modal'),lab:document.getElementById(d.getAttribute('aria-labelledby')).textContent,desc:document.getElementById(d.getAttribute('aria-describedby')).textContent,active:document.activeElement.textContent,txt:d.querySelector('.nd-p').textContent,btns:[...d.querySelectorAll('.nd-foot .btn')].map(x=>x.textContent.trim()),tag:document.activeElement.tagName}})()")
                         ck("role_dialog_modal", e["role"] == "dialog" and e["modal"] == "true", e)
-                        ck("text_exact", e["txt"] == "2T5 DIT+ is made by 2T5. If it helps your shoots, visit our website or support the work." and e["desc"] == e["txt"], e)
+                        ck("text_exact", e["txt"] == "2T5 DIT+ is free for you. If it helps your shoots, visit our website or support the work." and e["desc"] == e["txt"] and e["lab"] == "Made by 2T5", e)
                         ck("buttons_site_only_until_sponsors_live", e["btns"] == ["Visit 2t5.co", "Not now"], e)
                         ck("focus_on_not_now", e["active"].strip() == "Not now" and e["tag"] == "BUTTON", e)
                         # focus trap: Tab and Shift+Tab never leave the box; Esc = Not now and focus goes back to where it was
@@ -234,6 +263,7 @@ try:
                         pg.keyboard.press("Escape"); pg.wait_for_timeout(250)
                         ck("esc_closes_and_focus_returns", dlg_count(pg) == 0 and pg.evaluate("document.activeElement.id") == "theme")
                     close_open(pg); ctx.close()
+        ck("footer_fixed_size_with_and_without_donate", all(len(v) == 1 for v in FOOT.values()), FOOT)
         ck("same_size_with_and_without_donate", all(len(v) == 1 for v in sizes.values()), sizes)
 
         # ================= the links: through the app shell, mocked =================

@@ -19,7 +19,7 @@
     CHECK_MS: 15000, INPUT_QUIET_MS: 3000,
   };
   const DAY = 86400000;
-  const TEXT = { title: '2T5 DIT+', body: '2T5 DIT+ is made by 2T5. If it helps your shoots, visit our website or support the work.', visit: 'Visit 2t5.co', donate: 'Donate', no: 'Not now' };
+  const TEXT = { title: '2T5 DIT+', headline: 'Made by 2T5', body: '2T5 DIT+ is free for you. If it helps your shoots, visit our website or support the work.', visit: 'Visit 2t5.co', donate: 'Donate', no: 'Not now' };
   const BUSY_JOB = /^(running|queued|paused|waiting|starting|identifying|copying|verifying|encoding|formatting)/;
   const BUSY_CARD = /^(running|queued|paused|waiting|waiting_copy|blocked|attention|one_copy|mhl_error|identifying|starting|copying|verifying|formatting)$/;
   const LAYERS = '.dlg-bg, .drw, [role="dialog"], [role="menu"], #thememenu, .top [aria-expanded="true"]';
@@ -87,11 +87,11 @@
     const link = (cls, href, label, key) => `<a class="btn ${cls}" href="${href}" target="_blank" rel="noopener noreferrer" data-brand-link data-nd="${key}">${label}</a>`;
     let choice = null;
     const d = KIT.dialog({
-      title: TEXT.title,
-      html: `<p class="nd-p" id="nd-desc">${TEXT.body}</p><div class="dlg-foot nd-foot">${link('pri', site, TEXT.visit, 'visit')}${withDonate ? link('', donate, TEXT.donate, 'donate') : ''}<button type="button" class="btn ghost" data-nd="no">${TEXT.no}</button></div>`,
+      title: TEXT.headline,                    // KIT's own header is hidden by nudge.css: the big centered headline below is the dialog's name
+      html: `<div class="nd-logo"><span class="mk" role="img" aria-label="2T5 Film logo" data-nd-logo></span><span class="nd-name">${TEXT.title}</span></div><h2 class="nd-h" id="nd-head">${TEXT.headline}</h2><p class="nd-p" id="nd-desc">${TEXT.body}</p><div class="nd-foot">${link('pri', site, TEXT.visit, 'visit')}${withDonate ? link('', donate, TEXT.donate, 'donate') : ''}<button type="button" class="btn ghost" data-nd="no">${TEXT.no}</button></div>`,
       onclose: () => { open = null; if (!choice) snooze(); },
     });
-    open = d; d.el.classList.add('nd'); d.el.parentElement.classList.add('nd'); d.el.setAttribute('aria-describedby', 'nd-desc');
+    open = d; d.el.classList.add('nd'); d.el.parentElement.classList.add('nd'); d.el.setAttribute('aria-labelledby', 'nd-head'); d.el.setAttribute('aria-describedby', 'nd-desc');
     const no = d.el.querySelector('[data-nd="no"]');
     no.addEventListener('click', () => d.close());
     d.el.querySelectorAll('a[data-nd]').forEach((a) => a.addEventListener('click', () => { choice = a.dataset.nd; setTimeout(() => d.close(), 0); }));
