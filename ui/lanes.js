@@ -10,7 +10,7 @@
    Names are put on the page with textContent only (spec 10, sec-8): this file builds the DOM with h(), never innerHTML for a name.
    Look A: radius 0, no one-sided stripes, complete boxes, solid cyan for the selected switch; tokens from app.css. Wording: spec 13, US spelling. */
 const DITLanes = (() => {
-  const HDR = 176, ROWH = { video: 56, sound: 44, new: 40, sec: 22 }, MINW = 44, ZOOM = [0.25, 0.5, 1, 2, 4, 8, 16, 32], Z0 = 4;
+  const LPAD = 8, HDR = 176, ROWH = { video: 56, sound: 44, new: 40, sec: 22 }, MINW = 44, ZOOM = [0.25, 0.5, 1, 2, 4, 8, 16, 32], Z0 = 4;
   const T = {
     newCam: 'Drop here for a new camera track', newSnd: 'Drop here for a new sound track', dropAuto: 'Drop to sort automatically',
     refuse: 'Sound tracks hold sound only. Drop picture on a camera track.', none: 'None', noTrack: 'No track', noMatch: 'No match',
@@ -116,7 +116,7 @@ const DITLanes = (() => {
     const st = { d: null, key: null, sel: new Set(), rv: null, zi: Z0, scale: ZOOM[Z0], origin: 0, endS: 0, order: false, msg: '', msgKind: '', undoOne: false, hist: [], redo: [], busy: 0, next: null, fp: '', drawer: null, narrow: false,
       over: null, outline: false, timer: null, drag: null, lastCls: '' };
     const E = {};                                                          /* the static frame (built once) */
-    const summary = () => (st.d ? pl(st.d.clips.length, 'clip') + ' on ' + pl(st.d.tracks.length, 'track') : '');
+    const summary = () => (st.d ? pl(st.d.clips.length, 'clip') + ' on ' + pl(st.d.tracks.length, 'track') + (st.d.dailies_count > 0 ? '' : ' \u00b7 No dailies yet') : '');
     const say = (t, kind, undoable, link) => {
       st.msg = t || ''; st.msgKind = kind || ''; st.undoOne = !!undoable;
       E.status.textContent = link && link.before != null ? link.before : (st.msg || summary()); E.status.className = 'ln-st ' + (kind || ''); E.status.title = st.msg;
@@ -151,7 +151,7 @@ const DITLanes = (() => {
         sp ? seg('', 'Add', cell('addfiles', 'Add files'), cell('addfolder', 'Add folder')) : null,
         h('button', { type: 'button', class: 'btn ln-b', 'data-act': 'addtrack', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, 'Add track ', ico(ICON.chev)),
         seg('', 'History', cell('undo', 'Undo', { disabled: true }), cell('redo', 'Redo', { disabled: true })),
-        sw('media', 'Media', [['dailies', h('span', { class: 'ln-dl' }, h('span', { text: 'Dailies' }), h('small', { class: 'ln-why', text: 'No dailies yet', hidden: true })), { class: 'ln-c ln-dly' }], ['raw', 'RAW']]),
+        sw('media', 'Media', [['dailies', 'Dailies', { class: 'ln-c ln-dly' }], ['raw', 'RAW']]),
         sw('mc', 'Multicam', [['auto', 'Auto'], ['off', 'Off']]),
         h('div', { class: 'ln-seg', 'data-seg': 'zoom' }, h('span', { class: 'ln-gl', text: 'Zoom' }), cell('zout', '\u2212', { 'aria-label': 'Zoom out' }), cell('fit', 'Fit', { 'aria-label': 'Fit to the session' }), cell('zin', '+', { 'aria-label': 'Zoom in' })),
         h('button', { type: 'button', class: 'btn ln-b', 'data-act': 'selmenu', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, 'More ', ico(ICON.chev)),
@@ -218,7 +218,7 @@ const DITLanes = (() => {
       const setSw = (id, val, dis) => $$('[data-sw="' + id + '"] button', E.tb).forEach((b) => { const on = b.dataset.v === val; b.setAttribute('aria-checked', String(on)); b.tabIndex = on ? 0 : -1; if (dis && dis[b.dataset.v] != null) { b.disabled = !!dis[b.dataset.v]; } });
       const none = !(d.dailies_count > 0);
       setSw('media', none ? 'raw' : (d.media_mode === 'dailies' ? 'dailies' : 'raw'), { dailies: none });
-      const dly = $('.ln-dly', E.tb); $('.ln-why', dly).hidden = !none; dly.title = none ? 'No dailies yet: SYNC+ plays and links the RAW files until dailies are dropped in or made in DIT+.' : 'Play and link dailies where a clip has them';
+      const dly = $('.ln-dly', E.tb); dly.title = none ? 'No dailies yet. SYNC+ plays and links the RAW files until dailies are dropped in or made in DIT+.' : 'Play and link dailies where a clip has them';
       setSw('mc', d.multicam === 'off' ? 'off' : 'auto');
       const u = $('[data-act=undo]', E.tb), r = $('[data-act=redo]', E.tb), lab = d.undo && d.undo.label;
       u.disabled = !canUndo(); r.disabled = !canRedo();
@@ -230,11 +230,11 @@ const DITLanes = (() => {
     /* ----- layout ----- */
     function laneBlocks(t) {
       const sc = st.scale, cs = st.d.clips.filter((c) => c.track === t.id && stateOf(c) !== 'nomatch');
-      const items = []; let acc = 0, end = 0;
+      const items = []; let acc = LPAD, end = 0;
       cs.forEach((c) => {
         const tm = timeOf(c), w = Math.max(MINW, (+c.dur || 0) * sc);
         if (st.order) { items.push({ c, x: acc, w: Math.max(w, 90) }); acc += Math.max(w, 90) + 6; }
-        else if (tm != null) { const x = (tm - st.origin) * sc; items.push({ c, x: Math.max(0, x), w, early: x < 0 }); end = Math.max(end, Math.max(0, x) + w); }
+        else if (tm != null) { const x = (tm - st.origin) * sc + LPAD; items.push({ c, x: Math.max(LPAD, x), w, early: x < LPAD }); end = Math.max(end, Math.max(LPAD, x) + w); }
         else items.push({ c, x: null, w });
       });
       let tail = (st.order ? acc : end) + 8; items.forEach((it) => { if (it.x == null) { it.x = tail; tail += it.w + 6; } });
@@ -253,7 +253,7 @@ const DITLanes = (() => {
       const state = h('span', { class: 'ln-bs', text: [STATE[s]].concat(extras).join(' \u00b7 ') });
       const lockTip = [s === 'locked' ? 'Locked' : '', c.hand ? 'Placed by hand' : ''].filter(Boolean).join(' \u00b7 ');
       const mk = (svg, cls, tip) => { const i = ico(svg, cls); i.setAttribute('title', tip); return i; };
-      const b = h('div', { class: `blk s-${s} ${c.pair ? pcOf(c.pair) : ''}${st.sel.has(c.key) ? ' sel' : ''}${it && it.early ? ' early' : ''}${it && it.subs > 1 ? ' two' : ''}${compact ? ' cmp' : ''}`, role: 'gridcell', tabindex: '-1', 'data-key': c.key, 'data-rv': 'b:' + c.key,
+      const b = h('div', { class: `blk s-${s} ${c.pair ? pcOf(c.pair) : ''}${st.sel.has(c.key) ? ' sel' : ''}${it && it.early ? ' early' : ''}${it && it.subs > 1 ? ' two' : ''}${compact ? ' cmp' : ''}`, role: 'gridcell', tabindex: '-1', 'data-key': c.key, 'data-group': c.group || null, 'data-rv': 'b:' + c.key,
         'aria-selected': String(st.sel.has(c.key)), 'aria-label': tip(c), title: tip(c), style },
         h('span', { class: 'ln-bn' }, h('span', { class: 'ln-bt', text: cname(c) }), lockTip ? mk(ICON.lock, 'ln-hl', lockTip) : null, s === 'drift' ? mk(ICON.warn, 'ln-hw', 'Check drift' + (c.reason ? ': ' + c.reason : '')) : null, c.pair ? h('i', { class: 'sw', 'aria-hidden': 'true' }) : null), state);
       return b;
@@ -268,7 +268,7 @@ const DITLanes = (() => {
       const info = new Map(); let laneEnd = 0;
       [...cams, ...snds].forEach((t) => { const lb = laneBlocks(t); info.set(t.id, lb); laneEnd = Math.max(laneEnd, lb.end); });
       const viewW = Math.max(200, E.scroll.clientWidth - HDR);
-      const W = Math.ceil(Math.max(viewW, laneEnd + 40, (st.endS - st.origin) * st.scale * 1.05));
+      const W = Math.ceil(Math.max(viewW, laneEnd + 40, (st.endS - st.origin) * st.scale * 1.05 + LPAD));
       if (st.narrow) paintList(cams, snds, info); else paintWide(cams, snds, info, W);
       const hasAny = d.clips.length > 0; E.empty.hidden = hasAny;
       E.empty.classList.toggle('on', !hasAny);
@@ -293,7 +293,7 @@ const DITLanes = (() => {
       const ruler = h('div', { class: 'ln-row ln-ruler', role: 'row' }, h('div', { class: 'ln-h ln-rh', role: 'columnheader' }, st.order ? 'Clip order' : 'Session time'), h('div', { class: 'ln-t', style: `width:${W}px`, role: 'presentation' }));
       if (!st.order) {
         const steps = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200], step = steps.find((s) => s * st.scale >= 96) || 7200, rt = $('.ln-t', ruler);
-        for (let s = Math.ceil(st.origin / step) * step; (s - st.origin) * st.scale < W; s += step) rt.append(h('span', { class: 'tick', style: `left:${Math.round((s - st.origin) * st.scale)}px`, text: fmtT(s, base) }));
+        for (let s = Math.ceil(st.origin / step) * step; (s - st.origin) * st.scale < W; s += step) rt.append(h('span', { class: 'tick', style: `left:${Math.round((s - st.origin) * st.scale) + LPAD}px`, text: fmtT(s, base) }));
       }
       E.inner.append(ruler);
       let top = ROWH.sec + 0; const geo = new Map(), rowsIn = [];
@@ -321,12 +321,14 @@ const DITLanes = (() => {
       cams.forEach((t) => { info.get(t.id).items.forEach((it) => { if (it.c.group) { const g = gro.get(it.c.group) || { x0: 1e9, x1: 0, y0: 1e9, y1: 0 }; const gg = geo.get(t.id); g.x0 = Math.min(g.x0, it.x); g.x1 = Math.max(g.x1, it.x + it.w); g.y0 = Math.min(g.y0, gg.y); g.y1 = Math.max(g.y1, gg.y + gg.h); gro.set(it.c.group, g); } }); });
       gro.forEach((g, gid) => {
         const meta = (st.d.groups || []).find((x) => x.gid === gid) || { gid, name: gid };
-        gl.append(h('div', { class: 'ln-grp', style: `left:${g.x0 - 4}px;top:${g.y0}px;width:${g.x1 - g.x0 + 8}px;height:${g.y1 - g.y0}px` }));
-        /* the name is its own complete box in the CAMERAS strip above the outline: it never sits on a border or on a block */
-        gl.append(h('button', { type: 'button', class: 'ln-gn', 'data-gname': gid, title: 'Rename the group', text: meta.name || gid, tabindex: '-1', style: `left:${g.x0 - 4}px` }));
+        /* a filled BAND, no border: 6 px clear of its blocks on every side, over the row lines (so no divider shows through) and under the blocks, never left of the lanes area (the layer clips it) */
+        const bl = Math.max(0, g.x0 - 6);
+        gl.append(h('div', { class: 'ln-grp', 'data-gid': gid, style: `left:${bl}px;top:${g.y0 - 3}px;width:${g.x1 + 6 - bl}px;height:${g.y1 - g.y0 + 6}px` }));
+        /* the name is a small complete-box chip in the CAMERAS row, its left edge exactly the band's */
+        gl.append(h('button', { type: 'button', class: 'ln-gn', 'data-gname': gid, 'data-gid': gid, title: 'Rename the group', text: meta.name || gid, tabindex: '-1', style: `left:${bl}px` }));
       });
       E.inner.append(gl);
-      E.inner.style.minWidth = (HDR + W) + 'px';
+      E.inner.style.minWidth = (HDR + W) + 'px'; groupHi();
     }
     function paintList(cams, snds, info) {
       E.inner.style.minWidth = '';
@@ -353,8 +355,16 @@ const DITLanes = (() => {
     }
 
     /* ----- selection, focus, roving ----- */
+    /* the band of a group is slightly stronger while one of its blocks is hovered or selected (no border, no size change) */
+    let hotGid = null;
+    function groupHi() {
+      const on = new Set([...st.sel].map((k) => (clip(k) || {}).group).filter(Boolean)); if (hotGid) on.add(hotGid);
+      $$('.ln-grp, .ln-gn', host).forEach((e) => e.classList.toggle('hi', on.has(e.dataset.gid)));
+    }
+    host.addEventListener('pointerover', (e) => { const b = e.target.closest && e.target.closest('.blk'); const g = b && b.dataset.group || null; if (g !== hotGid) { hotGid = g; groupHi(); } });
+    host.addEventListener('pointerleave', () => { if (hotGid) { hotGid = null; groupHi(); } });
     function setSel(keys, rvKey) {
-      st.sel = new Set(keys);
+      st.sel = new Set(keys); setTimeout(groupHi, 0);
       $$('.blk', host).forEach((b) => { const on = st.sel.has(b.dataset.key); b.classList.toggle('sel', on); b.setAttribute('aria-selected', String(on)); });
       if (cfg.onSelect) cfg.onSelect([...st.sel]);
     }

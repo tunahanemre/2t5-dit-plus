@@ -28,10 +28,10 @@
 .cb-l1{display:flex;align-items:center;gap:var(--s2);min-width:0}
 .cb-nm{display:flex;flex:1 1 auto;min-width:0;font-weight:700;white-space:nowrap}
 .cb-n1{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:pre}.cb-n2{flex:none;white-space:pre}
-.cb-tk{flex:none;max-width:84px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:700 10px var(--mono);color:var(--muted)}
+.cb-tk{color:var(--ink)}
 .cb-sub{color:var(--muted);font:600 10px var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* "Add to track..." is a proper complete box, right-aligned, the same place in every row */
-.cb-add{box-sizing:border-box;height:28px;padding:0 var(--s3);border:1px solid var(--line2);background:var(--surface2);color:var(--accent);font:700 11px var(--mono);white-space:nowrap}
+.cb-add{box-sizing:border-box;width:64px;height:28px;padding:0;border:1px solid var(--line2);background:var(--surface2);color:var(--accent);font:700 11px var(--mono);white-space:nowrap;text-align:center}
 .cb-add:hover{background:var(--surface);border-color:var(--faint)}
 /* collapsed: a fixed 40 px rail with the vertical label */
 .cb-closed{width:40px}

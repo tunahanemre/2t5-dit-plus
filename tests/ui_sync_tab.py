@@ -6,8 +6,8 @@ usage: ~/.pyenv/versions/3.10.12/bin/python3 -I tests/ui_sync_tab.py      env SP
 import json, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ui2_rig import Rig
-from spenv import Checks, boxes, same, box_audit
-from spmock import DitService
+from spenv import Checks, boxes, same, box_audit, band_pixels
+from spmock import DitService, blk
 
 C = Checks(); ok = C.ok
 PORT = int(os.environ.get("SP_PORT", 2821)); assert 2820 <= PORT <= 2829
@@ -53,11 +53,13 @@ try:
     ok("sync-subnav-keeps-lanes-and-match", [x.lower() for x in pg.locator("#phead .subnav button").all_inner_texts()] == ["lanes", "match"], pg.locator("#phead .subnav button").all_inner_texts())
     ok("no-add-files-no-export-in-dit", pg.locator("[data-act=addfiles],[data-act=addfolder],[data-act=export]").count() == 0)
     ok("undo-covers-this-window-session", pg.locator(".ln-uhint").inner_text() == "Undo covers this window session.")
-    ok("toolbar-switches", [x.lower() for x in pg.locator("[data-sw] button").all_inner_texts()] == ["dailies\nno dailies yet", "raw", "auto", "off"], pg.locator("[data-sw] button").all_inner_texts())
+    ok("toolbar-switches", [x.lower() for x in pg.locator("[data-sw] button").all_inner_texts()] == ["dailies", "raw", "auto", "off"], pg.locator("[data-sw] button").all_inner_texts())
     ok("raw-is-default", pg.locator("[data-sw=media] button[aria-checked=true]").inner_text().lower() == "raw")
     ok("toolbar-fits-without-scrolling-at-1440", pg.evaluate("(() => { const t = document.querySelector('.st-wrap .ln-tb'); return t.scrollWidth <= t.clientWidth + 1; })()"), pg.evaluate("(() => { const t = document.querySelector('.st-wrap .ln-tb'); return [t.scrollWidth, t.clientWidth]; })()"))
     ok("lanes-drawn", pg.locator(".ln-lane").count() == 3 and pg.locator(".blk").count() >= 9)
     ok("block-names-not-squeezed-by-the-app-css", pg.evaluate("document.querySelector(\".blk[data-key='1|A001C001'] .ln-bt\").getBoundingClientRect().width") >= 60, pg.evaluate("document.querySelector(\".blk[data-key='1|A001C001'] .ln-bt\").getBoundingClientRect().width"))
+    ok("short-names-never-truncated-at-1440", pg.evaluate("[...document.querySelectorAll('.cb-row')].filter(r => r.querySelector('.cb-nm').textContent.length <= 12).every(r => { const n = r.querySelector('.cb-n1'); return n.scrollWidth <= n.clientWidth; })"), pg.evaluate("[...document.querySelectorAll('.cb-row')].map(r => [r.querySelector('.cb-nm').textContent, r.querySelector('.cb-n1').scrollWidth, r.querySelector('.cb-n1').clientWidth])"))
+    ok("name-line-has-no-duplicate-track-label", pg.evaluate("[...document.querySelectorAll('.cb-l1')].every(l => !l.querySelector('.cb-tk'))") and pg.locator(".cb-add").first.inner_text() == "+ Track" and pg.locator(".cb-add").first.get_attribute("aria-label").startswith("Add ") and pg.locator(".cb-add").first.get_attribute("title") == "Add to track...")
     ok("tracks-are-project-roster", pg.locator(".ln-lane .ln-tn").all_inner_texts() == ["A cam", "B cam", "Rec 1"], pg.locator(".ln-lane .ln-tn").all_inner_texts())
     fr = bb(pg, ".st-wrap")
     ok("frame-fits-window", fr["y"] + fr["height"] <= 900 + 1 and fr["height"] >= 480, fr)
@@ -95,6 +97,9 @@ try:
     ok("expand-back-300", abs(bb(pg, "#st-cb")["width"] - 360) < 1)
     ok("no-console-errors-browser", not pg.errs, pg.errs)
 
+    svcL = DitService(); svcL.clips.append(blk("DW0001C021_251020_132307_a1I7H.mxf", "video", T1, 36300, 20)); pgL = rig.page(1440, 900, "dark", mock=mock_for(svcL)); goto_lanes(pgL)
+    ok("long-name-cut-in-the-middle-end-stays", pgL.locator(".cb-row .cb-n2").count() == 1 and pgL.locator(".cb-row .cb-n2").inner_text().endswith(".mxf") and pgL.evaluate("(() => { const r = [...document.querySelectorAll('.cb-row')].find(x => x.querySelector('.cb-n2')); const n = r.querySelector('.cb-nm'); return n.scrollWidth <= n.clientWidth + 1; })()"))
+    pgL.context.close()
     # ---------------------------------------------------------------- 3. dragging keys and the keyboard way
     n0 = len(track_calls(svc))
     pg.evaluate("""(a) => { const row = document.querySelector(".cb-row[data-key='1|C0099']"); const lane = document.querySelector('[data-lane="' + a + '"] .ln-t'); const r = lane.getBoundingClientRect(); const dt = new DataTransfer();
@@ -167,6 +172,8 @@ try:
         svc = DitService(); pg = rig.page(1440, 900, theme, mock=mock_for(svc)); goto_lanes(pg)
         bad = pg.evaluate(AUDIT); ok("look-a-sync-tab-" + theme, not bad, bad)
         bad = box_audit(pg, align="#st-ln"); ok("box-audit-sync-tab-" + theme, not bad, bad)
+        bad = band_pixels(pg); ok("band-no-divider-pixels-in-padding-sync-tab-" + theme, not bad, bad)
+        ok("band-exists-sync-tab-" + theme, pg.locator(".ln-grp").count() == 1 and pg.locator(".ln-gn").count() == 1)
         pg.locator(".blk[data-key='1|A001C001']").dblclick(); pg.wait_for_timeout(500); bad = pg.evaluate(AUDIT); ok("look-a-sync-drawer-" + theme, not bad, bad); pg.keyboard.press("Escape"); pg.wait_for_timeout(400)
         pg.locator("[data-act=addtrack]").click(); bad = pg.evaluate(AUDIT); ok("look-a-sync-menu-" + theme, not bad, bad); pg.keyboard.press("Escape")
         ok("no-native-dialogs-" + theme, not pg.evaluate("window.__dialogs.length") and not pg.evaluate("window.__opened.length") and not pg.dialogs, pg.dialogs)

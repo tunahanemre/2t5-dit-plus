@@ -101,10 +101,13 @@ BOX_AUDIT = """(opts) => {
   $$('.ln-lane .blk, .ln-sc .blk', root).forEach((b) => { const n = b.querySelector('.ln-bt'), s = b.querySelector('.ln-bs'); if (n && s && s.offsetParent && !near(R(n).left, R(s).left)) bad.push(['block-text-left', b.dataset.key, R(n).left, R(s).left]); });
   const hs = $$('.ln-lane .ln-h .ln-tn, .ln-new .ln-nh .ln-tn', root); if (hs.length && !hs.every((e) => near(R(e).left, R(hs[0]).left))) bad.push(['track-header-left', hs.map((e) => R(e).left).join(',')]);
   const two = $$(opts.toolbar + ' > *', document).filter((e) => e.classList.contains('ln-seg') || e.classList.contains('btn')); two.forEach((e) => { if (R(e).height < 30 || R(e).height > 34) bad.push(['toolbar-height', R(e).height]); });
-  // 5. a group outline never touches a block border: blocks it contains sit >= 3 px inside, blocks outside are clear
-  $$('.ln-grp', root).forEach((g) => { const gr = R(g); $$('.blk', root).forEach((b) => { const br = R(b), ix = br.left < gr.right && br.right > gr.left && br.top < gr.bottom && br.bottom > gr.top; if (!ix) return;
-      const inside = br.left >= gr.left + 1 + 3 - 0.6 && br.right <= gr.right - 1 - 3 + 0.6 && br.top >= gr.top + 1 + 2 - 0.6 && br.bottom <= gr.bottom - 1 - 2 + 0.6; if (!inside) bad.push(['group-overlaps-block', b.dataset.key, [br.left - gr.left, gr.right - br.right, br.top - gr.top, gr.bottom - br.bottom].map((x) => Math.round(x * 10) / 10).join('/')]); });
-    const tag = g.nextElementSibling && g.nextElementSibling.classList.contains('ln-gn') ? g.nextElementSibling : null; if (tag) { const tr = R(tag); if (!(tr.bottom <= gr.top + 0.6)) bad.push(['group-tag-not-above-outline', tr.bottom, gr.top]); } });
+  // 5. a group is a filled BAND (no border): >= 6 px clear of every block it holds, never left of the lanes area, its name chip starts exactly at the band's left edge and sits above it
+  $$('.ln-grp', root).forEach((g) => { const gr = R(g), area = R(g.parentElement), cs = getComputedStyle(g);
+    if (['Top', 'Right', 'Bottom', 'Left'].some((x) => parseFloat(cs['border' + x + 'Width']) !== 0)) bad.push(['band-has-border']);
+    if (gr.left < area.left - 0.6) bad.push(['band-left-of-lanes-area', gr.left, area.left]);
+    $$('.blk', root).forEach((b) => { const br = R(b); if (!(br.left < gr.right && br.right > gr.left && br.top < gr.bottom && br.bottom > gr.top)) return;
+      const gaps = [br.left - gr.left, gr.right - br.right, br.top - gr.top, gr.bottom - br.bottom]; if (gaps.some((x) => x < 6 - 0.6)) bad.push(['band-block-gap-under-6', b.dataset.key, gaps.map((x) => Math.round(x * 10) / 10).join('/')]); });
+    const tag = [...$$('.ln-gn', root)].find((t) => t.dataset.gid === g.dataset.gid); if (tag) { const tr = R(tag); if (!near(tr.left, gr.left)) bad.push(['chip-left-not-band-left', tr.left, gr.left]); if (!(tr.bottom <= gr.top + 0.6)) bad.push(['chip-not-above-band', tr.bottom, gr.top]); } });
   // 6. clip browser: fixed rows, one thumb box, one button box and column, whole rows at the bottom of the list, filter columns aligned
   const L = document.querySelector(opts.list || '.cb-list');
   if (L) { const rows = $$('.cb-row', L); if (rows.length) {
@@ -123,7 +126,7 @@ BOX_AUDIT = """(opts) => {
 
 
 def box_audit(pg, **o):
-    opts = dict(root=".ln-root", toolbar=".ln-tb", boxes=[".ln-root .ln-seg", ".ln-tb > .btn", ".blk", ".ln-grp", ".ln-gn", ".cb-add", ".cb-th", ".cb-q", ".cb select", ".cb-list", ".cb"], list=".cb-list")
+    opts = dict(root=".ln-root", toolbar=".ln-tb", boxes=[".ln-root .ln-seg", ".ln-tb > .btn", ".blk", ".ln-gn", ".cb-add", ".cb-th", ".cb-q", ".cb select", ".cb-list", ".cb"], list=".cb-list")
     opts.update(o)
     return pg.evaluate(BOX_AUDIT, opts)
 
@@ -158,3 +161,21 @@ class Checks:
         print("\n%d checks, %d failed" % (n, len(f)))
         for k in f: print("  FAILED:", k)
         return 0 if not f else 1
+
+
+def band_pixels(pg, root=".ln-root"):
+    """Pixel check: inside each group band's padding (left and right of its blocks, between the rows) every pixel is the band's tint: no row divider shows through. Returns failures."""
+    import io
+    from PIL import Image
+    bad = []
+    info = pg.evaluate("""(root) => [...document.querySelectorAll(root + ' .ln-grp')].map(g => { const gr = g.getBoundingClientRect(); const bl = [...document.querySelectorAll(root + ' .ln-lane .blk')].filter(b => { const r = b.getBoundingClientRect(); return r.left < gr.right && r.right > gr.left && r.top < gr.bottom && r.bottom > gr.top; }).map(b => b.getBoundingClientRect());
+      return {gr: [gr.left, gr.top, gr.right, gr.bottom], left: Math.min(...bl.map(r => r.left)), right: Math.max(...bl.map(r => r.right))}; })""", root)
+    for i, g in enumerate(info):
+        l, t, r, b = g["gr"]
+        for name, (x0, x1) in (("left", (l + 1, g["left"] - 1)), ("right", (g["right"] + 1, r - 1))):
+            if x1 - x0 < 2: continue
+            png = pg.screenshot(clip={"x": x0, "y": t + 1, "width": x1 - x0, "height": b - t - 2})
+            im = Image.open(io.BytesIO(png)).convert("RGB"); cols = {im.getpixel((x, y)) for x in range(im.width) for y in range(im.height)}
+            base = im.getpixel((0, 0))
+            if any(max(abs(p[k] - base[k]) for k in range(3)) > 2 for p in cols): bad.append(("divider-pixel-inside-band-padding", i, name, len(cols), sorted(cols)[:3]))
+    return bad

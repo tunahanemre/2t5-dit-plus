@@ -79,7 +79,7 @@ try:
     ok("real-clip-keys", all("|" in c["key"] and c["key"].split("|", 1)[1].lower().endswith((".mov", ".wav")) for c in d["clips"]), [c["key"] for c in d["clips"]])
     ok("real-blocks-on-screen", pg.locator(".blk").count() == 3 and pg.locator(".ln-lane").count() >= 3)
     ok("real-states-have-text", all(s in ("Matched", "Locked", "Check drift", "Candidates", "Not synced", "Matching", "No match") for s in [x.split("\n")[1] if "\n" in x else x for x in pg.locator(".ln-lane .blk .ln-bs").all_inner_texts()]), pg.locator(".ln-lane .blk .ln-bs").all_inner_texts())
-    ok("real-media-starts-raw-dailies-none-yet", pg.locator("[data-sw=media] button[aria-checked=true]").inner_text().lower() == "raw" and "no dailies yet" in pg.locator("[data-sw=media] button").first.inner_text().lower())
+    ok("real-media-starts-raw-dailies-none-yet", pg.locator("[data-sw=media] button[aria-checked=true]").inner_text().lower() == "raw" and "no dailies yet" in pg.locator("[data-sw=media] button").first.get_attribute("title").lower())
     ok("real-ruler-time-of-day", pg.locator(".ln-ruler .tick").count() > 2 and pg.locator(".ln-ruler .tick").first.inner_text().count(":") == 2, pg.locator(".ln-ruler .tick").first.inner_text())
     ok("real-no-console-errors-load", not errs, errs)
     F = [".ln-tb", ".ln-ruler", ".ln-strip[data-strip=notrack]", ".ln-sbar"]

@@ -4,7 +4,7 @@ The service and the Go shell are page-level mocks (tests/spmock.py); a REAL DIT+
 usage: ~/.pyenv/versions/3.10.12/bin/python3 -I tests/ui_syncplus.py      env SP_PORT (2820-2829, default 2820)"""
 import os, re, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from spenv import Env, Checks, boxes, same, same_list, ALLBOXES, box_audit
+from spenv import Env, Checks, boxes, same, same_list, ALLBOXES, box_audit, band_pixels
 from spmock import Service, blk
 
 C = Checks(); ok = C.ok
@@ -72,7 +72,8 @@ try:
 
     # ---------------------------------------------------------------- 2. toolbar: switches as complete boxes
     ok("media-starts-raw", sw_state(pg, "media") == [["Dailies", "false", True], ["RAW", "true", False]], sw_state(pg, "media"))
-    ok("dailies-reason-visible-text-and-tooltip", pg.locator(".ln-why").inner_text() == "No dailies yet" and "No dailies yet" in pg.locator(".ln-dly").get_attribute("title") and bb(pg, ".ln-dly")["width"] < 130, (pg.locator(".ln-why").inner_text(), bb(pg, ".ln-dly")["width"]))
+    ok("dailies-reason-in-tooltip-and-status-line-button-single-line", "No dailies yet" in pg.locator(".ln-dly").get_attribute("title") and "No dailies yet" in status(pg) and pg.locator(".ln-dly").inner_text().strip().lower() == "dailies" and bb(pg, ".ln-dly")["width"] < 100, (status(pg), bb(pg, ".ln-dly")["width"]))
+    ok("one-label-style-in-the-toolbar", len(set(pg.evaluate("[...document.querySelectorAll('.ln-tb .ln-c, .ln-tb .btn.ln-b, .ln-tb .ln-gl')].map(e => { const s = getComputedStyle(e); return [s.fontWeight, s.fontSize, s.fontFamily.split(',')[0], s.textTransform].join('|'); })"))) == 1, set(pg.evaluate("[...document.querySelectorAll('.ln-tb .ln-c, .ln-tb .btn.ln-b, .ln-tb .ln-gl')].map(e => { const s = getComputedStyle(e); return [s.fontWeight, s.fontSize, s.fontFamily.split(',')[0], s.textTransform].join('|'); })")))
     ok("multicam-auto-off", sw_state(pg, "mc") == [["Auto", "true", False], ["Off", "false", False]], sw_state(pg, "mc"))
     sel_bg = pg.evaluate("getComputedStyle(document.querySelector('[data-sw=media] button[aria-checked=true]')).backgroundColor")
     ok("selected-box-solid-cyan", sel_bg == ACC, sel_bg)
@@ -99,6 +100,12 @@ try:
     ok("nomatch-reason-shown", "weak match (best 0.31, needs 0.50)" in pg.locator("[data-strip=nomatch]").inner_text())
     ok("strip-labels", pg.locator(".ln-sh h3").all_inner_texts() == ["No track", "No match"])
     ok("group-box-named", pg.locator(".ln-gn").inner_text() == "Scene 4 take 2")
+    g0 = pg.evaluate("(() => { const g = document.querySelector('.ln-grp'); const r = g.getBoundingClientRect(); return [getComputedStyle(g).backgroundColor, r.width, r.height]; })()")
+    pg.locator("[data-key='1|A001C001']").hover(); pg.wait_for_timeout(150)
+    g1 = pg.evaluate("(() => { const g = document.querySelector('.ln-grp'); const r = g.getBoundingClientRect(); return [getComputedStyle(g).backgroundColor, r.width, r.height, g.classList.contains('hi'), getComputedStyle(g).borderTopWidth]; })()")
+    ok("band-stronger-on-hover-no-border-no-size-change", g1[3] and g1[0] != g0[0] and g1[1:3] == g0[1:3] and g1[4] == "0px", (g0, g1))
+    pg.mouse.move(700, 600); pg.wait_for_timeout(150)
+    ok("band-back-to-subtle-when-not-hovered", not pg.evaluate("document.querySelector('.ln-grp').classList.contains('hi')"))
     ok("states-have-text", all(t in pg.locator(".ln-inner").inner_text() for t in ("Matched", "Locked", "Check drift", "Candidates", "Not synced")))
     ok("hand-lock-mark-one-icon-with-tooltip", pg.locator("[data-key='1|A001C002'] .ln-hl").count() == 1 and pg.locator("[data-key='1|A001C002'] .ln-hl").get_attribute("title") == "Locked \u00b7 Placed by hand" and pg.locator("[data-key='1|A001C002']").inner_text().count("\n") == 1, pg.locator("[data-key='1|A001C002']").inner_text())
     ok("blocks-are-two-lines", all(t.count("\n") == 1 for t in pg.locator(".ln-lane .blk:not(.two)").all_inner_texts()), pg.locator(".ln-lane .blk").all_inner_texts())
@@ -554,6 +561,8 @@ try:
         svc = Service(); pg = env.sp(svc, theme=theme)
         bad = pg.evaluate(AUDIT); ok("look-a-lanes-" + theme, not bad, bad)
         bad = box_audit(pg); ok("box-audit-sync-plus-lanes-" + theme, not bad, bad)
+        bad = band_pixels(pg); ok("band-no-divider-pixels-in-padding-sync-plus-" + theme, not bad, bad)
+        ok("band-exists-sync-plus-" + theme, pg.locator(".ln-grp").count() == 1 and pg.locator(".ln-gn").count() == 1)
         pg.locator("[data-key='1|A001C001']").click(); bad = box_audit(pg); ok("box-audit-sync-plus-selected-" + theme, not bad, bad)
         pg.locator("[data-key='1|A001C001']").click(); pg.keyboard.press("Enter"); pg.wait_for_timeout(450); bad = pg.evaluate(AUDIT); ok("look-a-clip-drawer-" + theme, not bad, bad); pg.keyboard.press("Escape"); pg.wait_for_timeout(400)
         pg.locator("[data-act=export]").click(); pg.wait_for_timeout(450); bad = pg.evaluate(AUDIT); ok("look-a-export-drawer-" + theme, not bad, bad); pg.keyboard.press("Escape"); pg.wait_for_timeout(400)
