@@ -712,6 +712,104 @@ class DiskIndex:
                 r["note"] = "archived, no longer on the drive" if r["where_now"]["state"] in ("moved", "missing") else "archived (the file is still on the drive)"
         return out
 
+    # ---- the file browser (docs/BROWSER-API.md): filtered, sorted, paged listing of the saved lists. Reads the index database ONLY, never a drive. ----
+    FIND_SCAN_MAX = 400000
+    FIND_SORTS = ("name", "size", "mtime", "kind", "path", "drive")
+
+    def find(self, q="", drive=None, path="", archive=None, include_archives=False, kind=None, ext=None, min_size=None, max_size=None,
+             mtime_from=None, mtime_to=None, sort="name", order="asc", limit=200, offset=0):
+        """-> {total, rows, facets: {kind: [{value, count}], ext: [...]}, capped, offset, limit}.
+        Scope: `archive` = that one archived list; else the live lists, narrowed to `drive` (a key) and to the folder `path` (everything below it); include_archives adds archived lists.
+        q is the same prefix-phrase match as search(). kind = video|audio|image|doc|other; ext = one extension without the dot. Size in bytes, mtime as epoch seconds.
+        Facets are worked out on the rows that pass the text, size and date filters (kind counts ignore the kind filter, ext counts ignore the ext filter), so a chip always shows what choosing it would give."""
+        from . import mediafacts
+        limit = max(1, min(int(limit), 1000)); offset = max(0, int(offset))
+        sort = sort if sort in self.FIND_SORTS else "name"
+        desc = str(order).lower() == "desc"
+        path = normalize_path(path); pre = (path + "/") if path else ""
+        fq = None
+        if q and str(q).strip():
+            fq = build_fts_query(str(q))
+            if not fq:
+                return {"total": 0, "rows": [], "facets": {"kind": [], "ext": []}, "capped": False, "offset": offset, "limit": limit}
+
+        def extra(a, pfx, args):
+            sql = ""
+            if pre:
+                sql += " AND %s.path>=? AND %s.path<?" % (a, a); args += [pre, pre + "\U0010ffff"]
+            if min_size is not None:
+                sql += " AND %s.size>=?" % a; args.append(int(min_size))
+            if max_size is not None:
+                sql += " AND %s.size<=?" % a; args.append(int(max_size))
+            if mtime_from is not None:
+                sql += " AND %s.mtime>=?" % a; args.append(int(mtime_from))
+            if mtime_to is not None:
+                sql += " AND %s.mtime<=?" % a; args.append(int(mtime_to))
+            return sql
+
+        rows, capped = [], False
+        with self._c() as c:
+            if archive is None:
+                args = []
+                sql = "SELECT c.drive_key, d.name drive, d.attached, c.path, c.name, c.size, c.mtime FROM ix_cur c JOIN ix_drive d ON d.key=c.drive_key" + (" JOIN ix_fts f ON f.rowid=c.id" if fq else "") + " WHERE " + LIVE_D
+                if fq:
+                    sql += " AND ix_fts MATCH ?"; args.append(fq)
+                if drive:
+                    sql += " AND c.drive_key=?"; args.append(drive)
+                sql += extra("c", pre, args) + " LIMIT ?"; args.append(self.FIND_SCAN_MAX + 1)
+                for r in c.execute(sql, args):
+                    rows.append({**dict(r), "attached": bool(r["attached"]), "archived": False})
+            if archive is not None or include_archives:
+                args = []
+                sql = "SELECT ar.id archive_id, ar.label archive_label, ar.project archive_project, ar.drive_key, d.name drive, d.attached, ac.path, ac.name, ac.size, ac.mtime FROM ix_acur ac JOIN ix_archive ar ON ar.id=ac.archive_id JOIN ix_drive d ON d.key=ar.drive_key" + (" JOIN ix_afts f ON f.rowid=ac.id" if fq else "") + " WHERE " + LIVE_D
+                if fq:
+                    sql += " AND ix_afts MATCH ?"; args.append(fq)
+                if archive is not None:
+                    sql += " AND ar.id=?"; args.append(int(archive))
+                elif drive:
+                    sql += " AND ar.drive_key=?"; args.append(drive)
+                sql += extra("ac", pre, args) + " LIMIT ?"; args.append(self.FIND_SCAN_MAX + 1)
+                for r in c.execute(sql, args):
+                    rows.append({**dict(r), "attached": bool(r["attached"]), "archived": True})
+        if len(rows) > self.FIND_SCAN_MAX:
+            rows, capped = rows[:self.FIND_SCAN_MAX], True
+        kc = {}
+
+        def kind_of(name):
+            e = os.path.splitext(name or "")[1].lower()
+            k = kc.get(e)
+            if k is None:
+                cls = mediafacts.type_class_py(mediafacts.KIND_BY_EXT.get(e), e, False)
+                k = kc[e] = {"video": "video", "raw": "video", "audio": "audio", "image": "image", "doc": "doc", "project": "doc"}.get(cls, "other")
+            return k
+
+        want_ext = (ext or "").lower().lstrip(".") or None
+        for r in rows:
+            r["kind"] = kind_of(r["name"])
+            r["ext"] = os.path.splitext(r["name"])[1].lower().lstrip(".")
+        by_kind, by_ext = {}, {}
+        for r in rows:
+            if not want_ext or r["ext"] == want_ext:
+                by_kind[r["kind"]] = by_kind.get(r["kind"], 0) + 1
+            if not kind or r["kind"] == kind:
+                if r["ext"]:
+                    by_ext[r["ext"]] = by_ext.get(r["ext"], 0) + 1
+        if kind:
+            rows = [r for r in rows if r["kind"] == kind]
+        if want_ext:
+            rows = [r for r in rows if r["ext"] == want_ext]
+        keyf = {"name": lambda r: (r["name"].lower(), r["path"]), "size": lambda r: (r["size"] or 0, r["name"].lower()), "mtime": lambda r: (r["mtime"] or 0, r["name"].lower()),
+                "kind": lambda r: (r["kind"], r["ext"], r["name"].lower()), "path": lambda r: r["path"].lower(), "drive": lambda r: ((r["drive"] or "").lower(), r["path"].lower())}[sort]
+        rows.sort(key=keyf, reverse=desc)
+        page = rows[offset:offset + limit]
+        self._decorate(page)
+        for r in page:
+            if r["archived"]:
+                r["note"] = "archived, no longer on the drive" if r["where_now"]["state"] in ("moved", "missing") else "archived (the file is still on the drive)"
+        fk = sorted(({"value": k, "count": n} for k, n in by_kind.items()), key=lambda x: -x["count"])
+        fe = sorted(({"value": k, "count": n} for k, n in by_ext.items()), key=lambda x: (-x["count"], x["value"]))[:16]
+        return {"total": len(rows), "rows": page, "facets": {"kind": fk, "ext": fe}, "capped": capped, "offset": offset, "limit": limit}
+
     def holders(self, name, size):
         with self._c() as c:
             return [dict(r) for r in c.execute("SELECT d.name drive, d.attached, c.path FROM ix_cur c JOIN ix_drive d ON d.key=c.drive_key WHERE c.name=? AND c.size=? AND " + LIVE_D, (name, size))]

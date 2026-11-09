@@ -378,7 +378,7 @@
         const att = x.attached !== undefined ? x.attached : (DX.cards.find((c) => c.key === x.drive_key) || {}).attached;
         const tags = [peer ? esc(peer) : '', (att === false || att === 0) && !arch ? 'not plugged in' : '', arch ? (x.note || 'archived, no longer on the drive') : ''].filter(Boolean).map((t) => `<span class="chip${/archived/.test(t) ? ' warn' : ''}">${t}</span>`).join('');
         const can = !peer && x.drive_key;
-        return `<${can ? 'button type="button" data-dx="found" data-key="' + esc(x.drive_key) + '" data-path="' + esc(dir) + '" data-arch="' + esc(x.archive_id != null ? x.archive_id : '') + '"' : 'div'} class="dx-res">${picOf(x, k)}<span class="dx-rn"><b class="dx-nmc" title="${esc(nm)}">${mc(nm)}</b><small>${esc(x.drive)} / ${esc(dir)}${f.length ? ' · ' + esc(f.join(' · ')) : ''}</small></span><span class="dx-tg">${tags}<span class="dx-sz">${x.size != null ? fb(x.size) : ''}</span></span></${can ? 'button' : 'div'}>`;
+        return `<${can ? 'button type="button" data-dx="found" data-key="' + esc(x.drive_key) + '" data-path="' + esc(dir) + '" data-name="' + esc(nm) + '" data-arch="' + esc(x.archive_id != null ? x.archive_id : '') + '"' : 'div'} class="dx-res">${picOf(x, k)}<span class="dx-rn"><b class="dx-nmc" title="${esc(nm)}">${mc(nm)}</b><small>${esc(x.drive)} / ${esc(dir)}${f.length ? ' · ' + esc(f.join(' · ')) : ''}</small></span><span class="dx-tg">${tags}<span class="dx-sz">${x.size != null ? fb(x.size) : ''}</span></span></${can ? 'button' : 'div'}>`;
       };
       const rows = r.results.map((x) => row(x)).concat(pr.results.map((x) => row(x, x.peer || 'other Mac')));
       h.innerHTML = rows.join('') || '<p class="muted">Nothing found in the saved lists' + (DX.inc ? '' : ' (archived indexes are skipped)') + '.</p>';
@@ -391,7 +391,7 @@
     const opt = (v, l, cur) => `<option value="${esc(v)}"${cur === v ? ' selected' : ''}>${esc(l)}</option>`;
     $('#main').innerHTML = `<div class="dx" id="dx-root">
       <h2 class="sec">Find a file</h2>
-      <div class="dx-fd"><input id="dx-q" type="search" placeholder="Search every indexed drive and card" aria-label="Search every indexed drive and card" autocomplete="off"><label class="chk"><input type="checkbox" id="dx-inc"${DX.inc ? ' checked' : ''}> Include archived indexes</label><div id="dx-sr" class="dx-sr" aria-live="polite" hidden></div></div>
+      <div class="dx-fd"><input id="dx-q" type="search" placeholder="Search every indexed drive and card" aria-label="Search every indexed drive and card" autocomplete="off"><label class="chk"><input type="checkbox" id="dx-inc"${DX.inc ? ' checked' : ''}> Include archived indexes</label><button type="button" class="btn" data-dx="browse-all">Browse all drives and cards</button><div id="dx-sr" class="dx-sr" aria-live="polite" hidden></div></div>
       <p class="muted small dx-hint">Searches the saved lists. The drives do not need to be plugged in.</p>
             <h2 class="sec">Drives</h2>
       <div class="row ixbar"><label class="f">Show<select id="dx-show">${opt('live', 'Active', DX.show)}${opt('removed', 'Removed', DX.show)}${opt('all', 'All', DX.show)}</select></label><label class="f">Kind<select id="dx-kind"><option value="">All kinds</option>${KINDS.map(([v, l]) => opt(v, l, DX.kind)).join('')}</select></label><label class="f">Not plugged in for more than<input id="dx-away" type="number" min="0" max="3650" placeholder="days" value="${esc(DX.away)}" size="5"></label>${S.ro ? '' : '<button type="button" class="btn" data-dx="selall">Select all shown</button><span class="dx-sel" id="dx-sel"><b id="dx-seln">0 selected</b><button type="button" class="btn pri" data-dx="rmsel" disabled>Remove…</button><button type="button" class="btn" data-dx="selclear" disabled>Clear</button></span>'}</div>
@@ -427,7 +427,7 @@
       case 'back': return level(false);
       case 'remove': return remove([key]);
       case 'restore': try { await post('/index/restore', { drives: [key] }); toast('Restored'); } catch (er) { toast(er.message, 5000); } return loadAll();
-      case 'browse': return openDrawer(key, 'files', b);
+      case 'browse': if (window.DITBrowser) return DITBrowser.open({ t: 'drive', key, opener: b }); return openDrawer(key, 'files', b);          /* the file browser (ui/browser.js); the drawer stays for History and as the fallback */
       case 'history': return openDrawer(key, 'history', b);
       case 'reindex': return openPop(b);
       case 'pop-cancel': return closePop(true);
@@ -444,9 +444,10 @@
       case 'enter': if (DX.dr) { DX.dr.path = b.dataset.path; DX.dr.sel = null; $('#dx-ff').value = ''; loadFiles(); } return;
       case 'pick': if (DX.dr) { DX.dr.sel = +b.dataset.i; level(true); } return;
       case 'probe': return probe();
-      case 'arch-open': return openDrawer(key, 'files', DX.dr ? null : b, b.dataset.id);
+      case 'browse-all': return window.DITBrowser && DITBrowser.open({ t: 'all', opener: b });
+      case 'arch-open': if (window.DITBrowser) { if (DX.dr) closeDrawer(); return DITBrowser.open({ t: 'archive', key, id: b.dataset.id, opener: b }); } return openDrawer(key, 'files', DX.dr ? null : b, b.dataset.id);
       case 'live': if (DX.dr) { DX.dr.arch = null; DX.dr.path = ''; DX.dr.sel = null; loadFiles(); } return;
-      case 'found': { const sr = $('#dx-sr'); if (sr) sr.hidden = true; } return openDrawer(key, 'files', b, b.dataset.arch || null, b.dataset.path);
+      case 'found': { const sr = $('#dx-sr'); if (sr) sr.hidden = true; } if (window.DITBrowser) return DITBrowser.open({ t: b.dataset.arch ? 'archive' : 'drive', key, id: b.dataset.arch || '', path: b.dataset.path, select: b.dataset.name || '', opener: b }); return openDrawer(key, 'files', b, b.dataset.arch || null, b.dataset.path);
     }
   });
   document.addEventListener('keydown', (e) => {
@@ -473,5 +474,5 @@
   document.addEventListener('mousedown', (e) => { if (DX.pop && !e.target.closest('#dx-pop,[data-dx="reindex"]')) closePop(false); });
   addEventListener('resize', () => { if (DX.pop) place(); });
   addEventListener('scroll', () => { if (DX.pop) place(); }, true);
-  window.DITDrivesTab = { reload: loadAll, state: DX };
+  window.DITDrivesTab = { reload: loadAll, state: DX, util: { when, span, files, mc, ico, kindKey, KIND_WORD, KOF, F, res, fps, audio, dur, facts, thumbOf, typeImg, picOf, pd, N, cap, days, kindOf } };      /* the file browser (ui/browser.js) reuses these */
 })();
