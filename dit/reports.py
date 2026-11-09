@@ -162,7 +162,7 @@ def day_doc(day_id):
              ("Every card cleared to format in the camera", bool(n_verified) and n_cleared == n_verified and not outstanding), ("No unexplained gaps", not open_gaps)]
     return {"level": "day", "ref": "day%d" % day_id, "project": proj["name"], "title": "Shooting day report - D%02d" % day["n"], "subtitle": "%s · %s" % (proj["name"], day["date"]),
             "flags": (["Cards outstanding: " + "; ".join(outstanding)] if outstanding else []), "project_id": proj["id"],
-            "sections": [{"h": "Totals", "kv": [("Cards", len(jobs)), ("Files", files), ("Total size", _fmt_b(tot)), ("Day status", day["status"]), ("Cleared to format", "%d of %d cards" % (n_cleared, n_verified))]},
+            "sections": [{"h": "Totals", "kv": [("Cards", len(jobs)), ("Files", files), ("Total size", _fmt_b(tot)), ("Day status", day["status"]), ("Cleared to format in the camera", "%d of %d cards" % (n_cleared, n_verified))]},
                          {"h": "Cards", "table": {"cols": ["Camera", "Card", "Roll", "Operator", "Files", "Size", "Status", "Cleared"], "rows": rows}},
                          *_day_stats(day_id),
                          {"h": "Free space per drive", "table": {"cols": ["Copy", "Drive", "Capacity", "Free"], "rows": drives}},

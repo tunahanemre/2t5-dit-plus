@@ -66,7 +66,7 @@ def gap_line(job_id):
 
 def kv_rows(job_id):
     c = clipmeta.counts_of(clipmeta._recs_of(job_id))
-    return [("Decode check", clipmeta.summary_line(c) or "Not checked"), ("Clip and reel gaps", gap_line(job_id)), ("Cleared to format", cleared_text(job_id)[1])]
+    return [("Decode check", clipmeta.summary_line(c) or "Not checked"), ("Clip and reel gaps", gap_line(job_id)), ("Cleared to format in the camera", cleared_text(job_id)[1])]
 
 
 def failed_flags(job_id):

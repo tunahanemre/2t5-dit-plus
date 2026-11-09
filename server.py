@@ -682,14 +682,14 @@ def _dayclose(q, body, h):
     left_out = ["%s (%s)" % (c.get("card_label") or c.get("source_name"), "still copying or not safe" if c["state"] != "done" else "clip lists and reports not finished") for c in list(open_cards_full(did)) + list(finishing)]
     cl = clearance.closing(did)
     if cl["not_cleared"] and db.get_setting("day_close_requires_clearance", False) is True and not body.get("force"):
-        raise NeedsForce("%d verified card(s) of this day are not cleared to format yet (%s). Clear them first, or close the day anyway." % (len(cl["not_cleared"]), ", ".join(str(x["card"] or x["job"]) for x in cl["not_cleared"][:6])))
+        raise NeedsForce("%d verified card(s) of this day are not cleared to format in the camera yet (%s). Clear them first, or close the day anyway." % (len(cl["not_cleared"]), ", ".join(str(x["card"] or x["job"]) for x in cl["not_cleared"][:6])))
     db.run("UPDATE shoot_day SET status='closed', closed=? WHERE id=?", (db.now(), did))
     reports.build_day_reports(did); folders = reports.handover(did, incomplete=left_out)
     jobs = db.q("SELECT state,total_bytes FROM job WHERE day_id=?", (did,))
     if cl["gaps_open"] or cl["gaps_unexplained_cards"]:
         notify.alert("gaps_at_close", "Day D%02d closed with %d open gap%s%s. They are listed in the day report." % (d["n"], cl["gaps_open"], "" if cl["gaps_open"] == 1 else "s",
                      (" and expected cards missing: " + ", ".join(cl["gaps_unexplained_cards"])) if cl["gaps_unexplained_cards"] else ""), card_key="end of day", level="warn", dedupe="gapsclose:%d" % did, project_id=d["project_id"])
-    notify.alert("day_summary", "Day D%02d closed: %d card(s), %.1f GB. %d card%s verified, %d cleared to format.%s Day report and Resolve handover folder written." % (d["n"], len(jobs), sum(j["total_bytes"] for j in jobs) / 1e9,
+    notify.alert("day_summary", "Day D%02d closed: %d card(s), %.1f GB. %d card%s verified, %d cleared to format in the camera.%s Day report and Resolve handover folder written." % (d["n"], len(jobs), sum(j["total_bytes"] for j in jobs) / 1e9,
                  cl["verified"], "" if cl["verified"] == 1 else "s", cl["cleared"], "" if all(j["state"] in ("done", "cancelled") for j in jobs) else " Cards outstanding: %d." % sum(1 for j in jobs if j["state"] not in ("done", "cancelled"))),
                  card_key="end of day", level="ok", dedupe="day:%d" % did, project_id=d["project_id"])
     return {"ok": True, "handover": folders, "not_cleared": cl["not_cleared"], "gaps_open": cl["gaps_open"], "verified": cl["verified"], "cleared": cl["cleared"]}

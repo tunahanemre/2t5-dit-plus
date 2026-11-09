@@ -321,7 +321,7 @@ def test_card_report_rows_and_csv_guard(lite, monkeypatch):
     p = clearance.panel(hub, jid)
     clearance.sign(hub, body(jid, p, note='=HYPERLINK("http://x","y")'))
     kv = dict(safetyreport.kv_rows(jid))
-    assert kv["Decode check"].startswith("Decode check: 0 of 2 clips OK, 2 failed") and kv["Cleared to format"].startswith("Yes: Ayse Yilmaz")
+    assert kv["Decode check"].startswith("Decode check: 0 of 2 clips OK, 2 failed") and kv["Cleared to format in the camera"].startswith("Yes: Ayse Yilmaz")
     sec = safetyreport.section(jid)
     assert sec["h"] == "Card safety" and sec["table"]["rows"][0][3] == "first frame: Invalid data found"
     assert safetyreport.guard_cell('=HYPERLINK("x")') == "'=HYPERLINK(\"x\")" and safetyreport.guard_cell("@x") == "'@x" and safetyreport.guard_cell("plain") == "plain"
@@ -331,10 +331,10 @@ def test_card_report_rows_and_csv_guard(lite, monkeypatch):
     doc = reports.card_doc(jid)
     assert any(s["h"] == "Card safety" for s in doc["sections"]) and any("did not decode" in f for f in doc["flags"])
     rep = next(s for s in doc["sections"] if s["h"] == "Report Summary")
-    assert {"Decode check", "Clip and reel gaps", "Cleared to format"} <= {k for k, _ in rep["kv"]}
+    assert {"Decode check", "Clip and reel gaps", "Cleared to format in the camera"} <= {k for k, _ in rep["kv"]}
     day_doc = reports.day_doc(db.one("SELECT day_id d FROM job WHERE id=?", (jid,))["d"])
     assert "Cleared" in next(s for s in day_doc["sections"] if s["h"] == "Cards")["table"]["cols"]
-    assert any("Cleared to format" in str(s) for s in day_doc["sections"])
+    assert any("Cleared to format in the camera" in str(s) for s in day_doc["sections"])
 
 
 # ---------------------------------------------------------------- routes (a real listener, a fake hub, no images)
@@ -395,7 +395,7 @@ def test_routes_end_to_end_and_status_codes(srv):
     assert req(pa, "GET", "/api/day/%d/closing" % day)[1]["cleared"] == 1
     code, r = req(pa, "POST", "/api/day/close", {"id": day})
     assert code == 200 and r["cleared"] == 1 and "not_cleared" in r
-    assert "1 card verified, 1 cleared to format" in db.one("SELECT text FROM alert WHERE kind='day_summary'")["text"]
+    assert "1 card verified, 1 cleared to format in the camera" in db.one("SELECT text FROM alert WHERE kind='day_summary'")["text"]
 
 
 def test_fenced_mac_answers_409_for_sign_withdraw_explain_reopen(srv, monkeypatch):

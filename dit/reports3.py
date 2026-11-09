@@ -154,7 +154,7 @@ def shootday_doc(day_id, opts=None):
         from . import clipmeta
         fails = sum((clipmeta.job_counts(j["id"]) or {}).get("failed", 0) for j in db.q("SELECT id FROM job WHERE day_id=?", (day_id,)))
         okc = sum((clipmeta.job_counts(j["id"]) or {}).get("ok", 0) for j in db.q("SELECT id FROM job WHERE day_id=?", (day_id,)))
-        sec = sec + [{"h": "Card safety", "kv": [("Cards verified", n_ver), ("Cleared to format", n_cl), ("Clips decoded OK", okc), ("Clips that failed the decode check", fails), ("Open gaps", _gaps.compute(proj["id"], day_id=day_id)["totals"]["open"])]}]
+        sec = sec + [{"h": "Card safety", "kv": [("Cards verified", n_ver), ("Cleared to format in the camera", n_cl), ("Clips decoded OK", okc), ("Clips that failed the decode check", fails), ("Open gaps", _gaps.compute(proj["id"], day_id=day_id)["totals"]["open"])]}]
     except Exception:
         pass
     return reports2._base("shootday", "day%d" % day_id, proj["id"], "Shooting Day statistics - D%02d" % day["n"], "%s · %s" % (proj["name"], day["date"]),
