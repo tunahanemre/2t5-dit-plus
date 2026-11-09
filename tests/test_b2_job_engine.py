@@ -268,7 +268,10 @@ def test_suffixed_system_volume_names_keep_their_rules(w):
 
 
 # ---- data-safety-06 --------------------------------------------------------------------------------------------------------------------------
-def test_backup_drive_marker_is_not_written_onto_a_camera_card(w):
+def test_backup_drive_marker_is_not_written_onto_a_camera_card(w, monkeypatch):
+    from dit import guard
+    monkeypatch.setattr(w.hub, "volumes_dir", w.root)                               # the fake card is a plain folder directly under the test root = this hub's scan root, counted as a mounted root
+    monkeypatch.setattr(guard, "ismount", lambda p: os.path.dirname(os.path.realpath(p)) == os.path.realpath(w.root))
     new_project(w)
     m = os.path.join(w.root, "SONYCARD")
     os.makedirs(os.path.join(m, "PRIVATE", "M4ROOT", "CLIP")); os.makedirs(os.path.join(m, "DCIM"))

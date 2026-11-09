@@ -35,6 +35,8 @@ def test_c2_ws01_is_refused_by_name_and_uuid_but_ws04_can_be_prepared_and_assign
     import pytest
     new_project(w)
     monkeypatch.setattr(guard, "volume_uuid", lambda root: None)                    # the sandbox folders live ON STUDIO-SYS-01: only the explicit uuid case below uses the UUID
+    monkeypatch.setattr(w.hub, "volumes_dir", w.root)                               # the fake volumes are plain folders directly under the test root = this hub's scan root ...
+    monkeypatch.setattr(guard, "ismount", lambda p: os.path.dirname(os.path.realpath(p)) == os.path.realpath(w.root))       # ... and count as mounted roots
     for nm in ("STUDIO-SYS-01", "STUDIO-SYS-01 1", "STUDIO-SYS-01 2", "A001 1"):                  # a stale numbered mount of STUDIO-SYS-01 / A001: excluded with or without a sentinel
         m = _vol(w, nm, ".system-mount-sentinel")
         kind, why = volumes.classify({"mount": m, "name": nm, "internal": False, "disk_image": True})
@@ -49,13 +51,18 @@ def test_c2_ws01_is_refused_by_name_and_uuid_but_ws04_can_be_prepared_and_assign
     did = db.run("INSERT INTO drive(name,first_seen,last_seen) VALUES('STUDIO-SYS-01 1',?,?)", (db.now(), db.now()))
     with pytest.raises(projects.Refused):
         projects.assign_drive(did, w.pid, "A")
-    # STUDIO-SYS-04 (own mount sentinel, an empty file) is not a drive by itself, can be PREPARED, then is a drive and can be assigned
+    # STUDIO-SYS-04 (own mount sentinel, an empty file) is a SYSTEM drive since 2026-11-09 (the maintainer: system drives are never backup drives): Prepare refuses it and writes nothing
     m = _vol(w, "STUDIO-SYS-04", ".system-mount-sentinel")
     assert volumes.classify({"mount": m, "name": "STUDIO-SYS-04", "internal": False, "disk_image": True})[0] == "unclassified"
+    with pytest.raises(ValueError, match="system drives"):
+        w.hub.prepare_drive(m)
+    assert not os.path.exists(os.path.join(m, config.DRIVE_SENTINEL))
+    # an ordinary drive: PREPARED, then a drive, and can be assigned
+    m = _vol(w, "BACKUP-ORD")
     w.hub.prepare_drive(m)
     assert os.path.exists(os.path.join(m, config.DRIVE_SENTINEL))
-    assert volumes.classify({"mount": m, "name": "STUDIO-SYS-04", "internal": False, "disk_image": True})[0] == "drive"
-    d4 = db.run("INSERT INTO drive(name,first_seen,last_seen) VALUES('STUDIO-SYS-04',?,?)", (db.now(), db.now()))
+    assert volumes.classify({"mount": m, "name": "BACKUP-ORD", "internal": False, "disk_image": True})[0] == "drive"
+    d4 = db.run("INSERT INTO drive(name,first_seen,last_seen) VALUES('BACKUP-ORD',?,?)", (db.now(), db.now()))
     projects.assign_drive(d4, w.pid, "A")
     # STUDIO-VAULT-A (vault id) the same
     b = os.path.join(w.root, "STUDIO-VAULT-A"); os.makedirs(b); open(os.path.join(b, ".system-vault-id"), "w").write("x")       # a real STUDIO-VAULT-A has no camera folders

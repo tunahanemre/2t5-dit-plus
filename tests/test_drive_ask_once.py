@@ -30,6 +30,8 @@ def ask(w, monkeypatch):
         FACTS[v["mount"]]["readonly_mount"] = True
         return True, "remounted read-only"
     monkeypatch.setattr(volumes, "probe", probe)
+    monkeypatch.setattr(w.hub, "volumes_dir", w.root)                       # the fake volumes are plain directories directly under the test root: that is this hub's scan root
+    monkeypatch.setattr(guard, "ismount", lambda p: os.path.realpath(p) in {os.path.realpath(x) for x in FACTS})      # ... and a fake volume counts as a mounted root
     monkeypatch.setattr(volumes, "remount_readonly", remount)
     monkeypatch.setattr(w.hub, "schedule", lambda jid: w.pop.append(jid))
     new_project(w)

@@ -5,7 +5,7 @@ exists on it. A folder is created one level at a time and only BELOW a proven mo
 a plain directory on the boot disk, which is how 162 GB once filled the internal SSD.
 """
 from __future__ import annotations
-import os, re, shutil
+import os, re, shutil, unicodedata
 from . import config
 
 
@@ -30,16 +30,51 @@ def base_name(n):
     return re.sub(r" \d+$", "", n or "")
 
 
+def _norm(n):
+    """Comparison form of a volume name (2026-11-09, review sec-3/cd-3): Unicode NFKC, case-folded, trimmed, and every trailing ' N' suffix macOS adds
+    removed ('STUDIO-SYS-04 1 2' is still STUDIO-SYS-04). Used ONLY to compare against the configured lists; base_name stays the display form."""
+    s = unicodedata.normalize("NFKC", n or "").casefold().strip()
+    while True:
+        t = re.sub(r"\s+\d+$", "", s).strip()
+        if t == s:
+            return s
+        s = t
+
+
+def _in_list(n, lst):
+    return bool(n) and _norm(n) in {_norm(x) for x in lst}
+
+
 def excluded_name(*names):
-    """True when any of the names (mount-point basename, VolumeName) is an excluded volume, ignoring the ' N' suffix (audit C2)."""
-    return any(base_name(n) in config.EXCLUDED_VOLUMES or n in config.EXCLUDED_VOLUMES for n in names if n)
+    """True when any of the names (mount-point basename, VolumeName) is an excluded volume, ignoring case, Unicode form and the ' N' suffix (audit C2, review sec-3)."""
+    return any(_in_list(n, config.EXCLUDED_VOLUMES) for n in names if n)
 
 
 def system_volume_name(*names):
-    return any(base_name(n) in config.SYSTEM_VOLUMES or n in config.SYSTEM_VOLUMES for n in names if n)
+    return any(_in_list(n, config.SYSTEM_VOLUMES) for n in names if n)
 
 
-SYSTEM_DRIVE_TEXT = "%s is one of your system drives: it is never a backup drive. Nothing was written to it."       # Prepare refuses a system volume with this (2026-11-09)
+SYSTEM_DRIVE_TEXT = "%s is one of your system drives: it is never a backup drive. Nothing was written to it. Choose Ignore, or use another drive."       # Prepare refuses a system volume with this (2026-11-09)
+
+
+def system_refusal(root, *names):
+    """The refusal text when this volume is one of the system drives (by any of its names, or by a 2T5 system sentinel at its root), else None.
+    The Drive-copy volume (STUDIO-SYS-02, role D) is NOT decided here: it keeps its own lock (drive_copy_enabled) and its own refusal, exactly as before."""
+    if any(is_drive_copy(n) for n in names if n):
+        return None
+    hit = system_volume_name(*names) or bool(root and system_sentinel(root))
+    if not hit:
+        return None
+    shown = next((n for n in names if n), None) or os.path.basename((root or "").rstrip("/")) or "This volume"
+    return SYSTEM_DRIVE_TEXT % base_name(shown)
+
+
+def ismount(p):
+    """os.path.ismount, as a seam: the tests fake volumes as plain directories and replace this."""
+    try:
+        return os.path.ismount(p)
+    except OSError:
+        return False
 
 PROTECTED_DRIVE_TEXT = "This drive is protected on this Mac: nothing is written to it from here"       # the one wording every refusal for the Drive-copy volume uses (no drive names)
 

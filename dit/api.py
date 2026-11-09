@@ -153,8 +153,9 @@ def state(hub):
             cards.append(c)
         else:
             nc = _never_card({**v, "mount": m})                    # the same rule mark_card enforces: the page hides "Treat as a card" when it is set (2T5-*, 4TE##, system volume, any .2t5- marker)
+            tb = choice.target_blocked({**v, "mount": m})              # UI contract: target_allowed / target_blocked_why (a system drive is never a backup drive; the page shows no Prepare button)
             cards.append({"key": "u:%s" % (v.get("volume_uuid") or v["name"]), "type": "unclassified", "name": v["name"], "serial": v.get("hw_serial"), "capacity": v.get("capacity"), "free": v.get("free"), "mount": m, "why": v.get("why"),
-                          "never_card": nc is not None, "never_card_why": nc})
+                          "never_card": nc is not None, "never_card_why": nc, "target_allowed": tb is None, "target_blocked_why": tb})
     attached_ids = {v.get("drive_id") for v in hub.vols.values() if v.get("kind") == "drive"}
     if proj:
         for role, row in hub.assignments(proj["id"]).items():
