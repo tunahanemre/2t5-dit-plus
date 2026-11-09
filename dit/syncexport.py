@@ -82,6 +82,8 @@ def _scope(pid, body):
         for c in body.get("clips") or []:
             if isinstance(c, str):
                 j, _, rel = c.partition("|")
+                if not j.strip().isdigit():
+                    raise ValueError("That clip choice is not valid.")
                 clips.append({"job_id": int(j), "rel": rel})
             else:
                 clips.append({"job_id": int(c["job_id"]), "rel": c["rel"]})
@@ -103,7 +105,9 @@ def preview(pid, q):
     target = q.get("target") or "resolve"
     if target not in TARGETS:
         raise ValueError("target must be one of: " + ", ".join(TARGETS))
-    body = {**{k: v for k, v in q.items()}, "clips": [c for c in (q.get("clips") or "").split(",") if c] or None}
+    cl = q.get("clips") or ""
+    cl = [c for c in cl if c] if isinstance(cl, (list, tuple)) else [c for c in re.split(r",(?=\s*\d+\|)", cl) if c]          # keys are "<job>|<rel>" joined by commas: split only where a new key starts, so a comma inside a file name survives
+    body = {**{k: v for k, v in q.items()}, "clips": cl or None}
     scope = _scope(pid, {k: v for k, v in body.items() if v})
     opts = nle.clean_options(_opts(q))
     days, skipped, info = nle.collect(scope, opts)

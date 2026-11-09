@@ -854,7 +854,9 @@ def settings_set(body):
         if body["multicam"] not in ("auto", "off"):
             raise ValueError("multicam is auto or off")
         db.set_setting("sync_multicam", body["multicam"] == "auto")
-    if body.get("export_folder"):
+    if "export_folder" in body and not body["export_folder"]:
+        db.set_setting("export_folder", "")                                       # back to the default folder (the readers treat "" as unset)
+    elif body.get("export_folder"):
         from . import syncexport
         why = syncexport.folder_check(None, body["export_folder"])
         if why:
