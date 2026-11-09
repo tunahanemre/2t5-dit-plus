@@ -135,6 +135,10 @@ class Service:
                 if c: c["bound"] = None
             return {"ok": True}
         if a == "sort": return {"ok": True, "moved": 0}
+        if a == "rename":
+            t = self.tr(b["track"])
+            if not t: return {"error": "No such track."}
+            self.push("Renamed " + t["name"]); old = t["name"]; t["name"] = b["name"]; return self.msg("Renamed to %s." % b["name"], {"ok": True})
         return {"error": "Unknown action " + str(a)}
 
     def names_post(self, b):
@@ -242,7 +246,7 @@ class DitService(Service):
         self.collections = [{"id": "c1", "name": "Scene 4", "count": 4}, {"id": "c2", "name": "Cam A, day 1", "count": 3}]
 
     def track(self, b):
-        if b.get("action") in ("add", "remove", "assign", "release", "unbind", "sort"):
+        if b.get("action") in ("add", "remove", "assign", "release", "unbind", "sort", "rename"):
             self.snaps.append(self.snap()); i0 = len(self.snaps) - 1
             r = super().track(b)
             if "error" in r: return r

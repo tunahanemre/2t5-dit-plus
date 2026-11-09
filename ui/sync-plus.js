@@ -1,5 +1,5 @@
 'use strict';
-/* 2T5 SYNC+ window (spec 2026-11-09-dit-sync-plus-standalone-spec.md v2). One page, no project / card / offload screens. Contract: docs/SYNCPLUS-UI.md; the service: docs/SYNCPLUS-API.md (feature/syncplus b5a5db4); the shell: docs/sync-plus-shell.md.
+/* 2T5 SYNC+ window (spec 2026-11-09-dit-sync-plus-standalone-spec.md v2). One page, no project / card / offload screens. Contract: docs/SYNCPLUS-UI-spec.md; the service: docs/SYNCPLUS-API.md (feature/syncplus b5a5db4); the shell: docs/sync-plus-shell.md.
    Pieces: the session menu, the lanes (ui/lanes.js + ui/lanes-wire.js), adding files (shell dialogs; drops are HELD BY THE SHELL, the page only answers where they land), the batch progress, the export drawer, Remove SYNC+ data.
    EVERY route and body name of the service for this page is in the table SPW below; the lanes' own routes are in ui/lanes-wire.js. Uses $, $$, esc, api, toast, undoMsg (sp-shim.js), KIT (kit.js), DITFieldRow (fieldrow.js),
    DITLanes, DITWire. No native dialog anywhere (confirm / alert / prompt); names go in with textContent. */

@@ -61,6 +61,14 @@ const DITClipBrowse = (() => {
       [...st.sel].forEach((k) => { if (!st.rows.some((r) => r.key === k)) st.sel.delete(k); });
       paint();
     }
+    /* a thumbnail the server has not made (the row still names a URL) falls back to the text mark, never a broken-image icon */
+    function thumbEl(r) {
+      const mark = () => h('span', { class: 'cb-th cb-nt', 'aria-hidden': 'true', text: r.kind === 'sound' ? 'WAV' : 'VID' });
+      if (!r.thumb) return mark();
+      const im = h('img', { class: 'cb-th', alt: '', src: r.thumb, loading: 'lazy', draggable: 'false' });
+      im.addEventListener('error', () => { if (im.isConnected) im.replaceWith(mark()); });
+      return im;
+    }
     function paint() {
       const act = document.activeElement, keep = act && E.list.contains(act) ? act.dataset.key : null;
       E.count.textContent = st.rows.length ? `${st.rows.length}${st.total > st.rows.length ? ' of ' + st.total : ''} clip${st.total === 1 ? '' : 's'}` : 'No clips match.';
@@ -68,7 +76,7 @@ const DITClipBrowse = (() => {
       st.rows.forEach((r, i) => {
         const tn = r.track ? cfg.trackName(r.track) : '';
         const row = h('div', { class: 'cb-row' + (st.sel.has(r.key) ? ' sel' : ''), role: 'option', 'aria-selected': String(st.sel.has(r.key)), tabindex: (st.rv ? st.rv === r.key : i === 0) ? '0' : '-1', draggable: 'true', 'data-key': r.key, 'aria-label': r.name + (tn ? ', on ' + tn : ', no track') },
-          r.thumb ? h('img', { class: 'cb-th', alt: '', src: r.thumb, loading: 'lazy', draggable: 'false' }) : h('span', { class: 'cb-th cb-nt', 'aria-hidden': 'true', text: r.kind === 'sound' ? 'WAV' : 'VID' }),
+          thumbEl(r),
           h('span', { class: 'cb-m' }, h('span', { class: 'cb-nm', text: r.name }), h('span', { class: 'cb-sub', text: [r.camera, r.dur_s ? clock(r.dur_s) : '', r.state_text].filter(Boolean).join(' · ') })),
           h('span', { class: 'cb-tk', text: tn || 'No track', title: tn ? 'On ' + tn : 'No track' }),
           h('button', { type: 'button', class: 'cb-add', 'data-add': r.key, tabindex: '-1', 'aria-label': 'Add ' + r.name + ' to a track', text: 'Add to track...' }));

@@ -50,11 +50,7 @@ const DITWire = (() => {
         case 'unbind': return track({ action: 'unbind', clips: keys(b.clips) });
         case 'release': return track({ action: 'release', clips: keys(b.clips) });
         case 'sort': return track({ action: 'sort' });
-        case 'rename': {
-          const t = m.tracks.find((x) => x.id === b.track); if (!t) return { error: 'No such track.' };
-          const scope = t.added ? 'lane' : t.kind === 'video' ? 'angle' : 'recorder_label', ref = t.added ? t.id : t.kind === 'video' ? camRef(t.label) : t.label;
-          return post('/names', { scope, ref, ch: 0, name: b.name });
-        }
+        case 'rename': return track({ action: 'rename', track: b.track, name: b.name });                // the track route writes the right names row (angle / recorder_label) and the Undo ops
         case 'channel': {
           const body = { scope: b.scope || 'file', ref: fileRef(b.clip), ch: +b.ch };                                                   // roll / recorder scope refs are not in the draft: only the file scope is wired
           if (b.name !== undefined) body.name = b.name; if (b.on !== undefined) body.on = b.on;

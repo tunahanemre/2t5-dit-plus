@@ -42,7 +42,7 @@ def track_calls(svc): return [c[2] for c in svc.calls if c[1] == "/sync/track"]
 rig = Rig(PORT)
 try:
     # ---------------------------------------------------------------- 0. an older server (no /api/sync/lanes): the previous page stays
-    pg0 = rig.page(1440, 900, "dark", mock=lambda p: p.add_init_script(INIT))
+    pg0 = rig.page(1440, 900, "dark", mock=lambda p: (p.add_init_script(INIT), p.route("**/api/sync/lanes**", lambda r: r.fulfill(status=404, content_type="application/json", body='{"error":"not found"}'))))   # the older server: the route is absent
     pg0.locator('.tab[data-v="sync"]').click(); pg0.wait_for_timeout(1500)
     ok("older-server-keeps-old-lanes-page", pg0.locator("[data-sync-tab]").count() == 0 and pg0.locator("#main").inner_text().strip() != "", pg0.locator("#main").inner_text()[:100])
     ok("older-server-no-js-error", not [e for e in pg0.errs if "pageerror" in e or "TypeError" in e], pg0.errs)
