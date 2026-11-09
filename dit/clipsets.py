@@ -151,12 +151,27 @@ def _has_col(table, col):
 
 
 def ensure_report_collections():
-    """One collection per made report (level + ref), for the reports THIS Mac authored. A deleted report collection is not made again. -> number created."""
+    """One collection per made report (level + ref), for the reports THIS Mac authored. A deleted report collection is not made again. -> number created.
+    The check and the insert run under the one write lock (the page asks twice at load, on separate threads); a second live collection of one report that an
+    earlier build already made is delete-stamped (the lowest id stays, nothing is physically removed, Undo works)."""
+    with db._wlock:
+        return _ensure_report_collections()
+
+
+def _ensure_report_collections():
     me = max(node.slot(), 0)
     made = 0
     slotcol = "rslot" if _has_col("report", "rslot") else "0"            # a Mac that is not a dual-active node has no author column on reports: every report is its own
     groups = db.q("SELECT level, ref, %s rslot, MIN(id) first_id, MAX(created) created, MAX(project_id) project_id FROM report GROUP BY level, ref%s" % (slotcol, ", rslot" if slotcol == "rslot" else ""))
     have = {r["ckey"] for r in db.q("SELECT ckey FROM collection WHERE kind='report'")}
+    seen = {}
+    for r in db.q("SELECT id, ckey, deleted_at, restored_at FROM collection WHERE kind='report' AND ckey LIKE ? ORDER BY id", ("%%:%d" % me,)):
+        if dual.is_deleted(r):
+            continue
+        if r["ckey"] in seen:                                              # a duplicate left by two racing list calls: hide it with the normal delete stamp
+            db.run("UPDATE collection SET deleted_at=? WHERE id=?", (dual.stamp(dual.max_stamp(r["deleted_at"], r["restored_at"])), r["id"]))
+        else:
+            seen[r["ckey"]] = r["id"]
     for g in groups:
         if node.slot() >= 0 and g["rslot"] != me:
             continue

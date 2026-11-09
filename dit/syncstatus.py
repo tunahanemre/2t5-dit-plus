@@ -508,11 +508,11 @@ def raise_sound_card_alerts(force=False):
                 t_fin = _t.mktime(_t.strptime((r["f"] or "")[:19], "%Y-%m-%dT%H:%M:%S"))
             except (ValueError, TypeError):
                 continue
+            dd = "sync:day:%s:sound_card" % day_id
+            live.add(dd)                                           # the day still waits for a sound card: an alert that is already up stays up (a late card of the day must not resolve and re-raise it)
             if now - t_fin < after:
                 continue
             d = db.one("SELECT n, date FROM shoot_day WHERE id=?", (day_id,)) or {}
-            dd = "sync:day:%s:sound_card" % day_id
-            live.add(dd)
             text = "No sound card offloaded for D%02d (%s): %d picture card(s) wait for it" % (d.get("n") or 0, d.get("date") or "?", len(jobs))
             if notify.alert("sync_sound_card", text, card_key="D%02d" % (d.get("n") or 0), level="info", dedupe=dd, project_id=pid, telegram=False):
                 out["raised"] += 1
