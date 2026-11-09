@@ -627,7 +627,14 @@ try:
     pg.context.close()
 
     # ---------------------------------------------------------------- a server without the folder service: the old panel stays, nothing asks a missing route
-    pg = newpage(rig, 1440, 900, "dark")
+    def no_service(p):              # the release server HAS the folder service now: the page decides by 'default_folder_template' in the state settings, so take that key out
+        def h(route):
+            try:
+                r = route.fetch(); j = r.json(); (j.get("settings") or {}).pop("default_folder_template", None); route.fulfill(response=r, body=__import__("json").dumps(j))
+            except Exception:      # the page closed while the call was in flight
+                pass
+        p.route("**/api/state*", h)
+    pg = newpage(rig, 1440, 900, "dark", mock=no_service)
     pg.evaluate("show('setup')"); pg.wait_for_selector("#r-wiz", timeout=15000); pg.wait_for_timeout(500)
     ok("no service: Setup keeps the Destination folders panel and no summary card", pg.locator("#fo-sum").count() == 0 and "destination folders" in pg.inner_text("#rules-host").lower())
     ok("no service: no console error (the missing route is never asked)", not pg.errs, pg.errs)
