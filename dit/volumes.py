@@ -176,14 +176,15 @@ def classify(v):
         return "system", "internal disk"
     if v.get("disk_image") and not _disk_images_allowed():
         return "system", "disk image (an installer or a mounted file), not a drive: ignored without asking"
-    if guard.system_volume_name(v.get("name"), v.get("volume_name")):       # a system drive is never a card and never a backup drive, sentinel or not (review dp-2, 2026-11-09)
-        if guard.is_drive_copy(v.get("name")) or guard.is_drive_copy(v.get("volume_name")):      # the Drive-copy volume (STUDIO-SYS-02, role D) keeps its own lock and its own behaviour
+    names = (v.get("name"), v.get("volume_name"), os.path.basename(m.rstrip("/")))
+    if guard.system_volume_name(*names) or any(guard.is_drive_copy(n) for n in names if n):       # a system drive is never a card and never a backup drive, sentinel or not (review dp-2, 2026-11-09)
+        if any(guard.is_drive_copy(n) for n in names if n):                    # the Drive-copy volume (STUDIO-SYS-02, role D) keeps its own lock and its own behaviour
             if guard.sentinel_of(m):
                 return "drive", "system volume with a drive sentinel (written only under its dedicated folder)"
-            return "unclassified", "unknown drive: system volume, never a card; Prepare it as a destination to use it"
-        if guard.sentinel_of(m):                                                                  # an old / stray .2t5-dit-drive on a system drive does not make it a destination
-            return "system", "system drive: never a card or a backup drive"
-        return "unclassified", "unknown drive: system volume, never a card or a backup drive (nothing is done to it)"      # still asked once (Ignore); the page offers no Prepare for it (target_allowed)
+            if guard.drive_copy_enabled():                                      # switched on: it stays reachable for Prepare (still never asked, see Hub._attach)
+                return "unclassified", "unknown drive: system volume, never a card; Prepare it as a destination to use it"
+            return "system", "Drive-copy volume while Drive copy is switched off: never a card or a backup drive, ignored without asking"
+        return "system", "system drive: never a card or a backup drive, ignored without asking"      # silent: no pending choice, no alert, no prompt (post-deploy 2026-11-09)
     if guard.sentinel_of(m):
         return "drive", "has a drive sentinel"
     never = guard.never_card_reason(m, v.get("name"), v.get("volume_name"), os.path.basename(m.rstrip("/")))

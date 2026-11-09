@@ -10,7 +10,7 @@ Only an inactive project or no connected assigned drive holds a job back; it the
 """
 from __future__ import annotations
 import json, logging, os, re, subprocess, threading, time
-from . import config, db, guard, volumes, engine, ident, notify, audit, mhl, clipmeta, meta, gear, live, wildcards, slatereader, choice, role as rolemod
+from . import config, db, guard, volumes, engine, ident, notify, audit, mhl, clipmeta, meta, gear, live, wildcards, slatereader, choice, visible, role as rolemod
 
 log = logging.getLogger("dit.chain")
 
@@ -86,7 +86,7 @@ class Hub:
             raise RuntimeError("this machine's role is %r, not primary: it never starts the copier (see dit/role.py)" % rolemod.role())
         db.init()
         config.ensure_dirs()
-        for step in (choice.seed_once, choice.cleanup_seeded_once):      # database rows only: touch no volume (see dit/choice.py). A failure here (audit log, a locked DB) must never keep the server down:
+        for step in (choice.seed_once, choice.cleanup_seeded_once, choice.cleanup_system_prompts_once):      # database rows only: touch no volume (see dit/choice.py). A failure here (audit log, a locked DB) must never keep the server down:
             try:                                                          # the step logs, start goes on, and its once-flag is not stamped, so the next start tries again
                 step()
             except Exception:
@@ -124,7 +124,7 @@ class Hub:
         """One read-only pass over finished jobs (audit N4): a job marked done / one_copy under the old C1/N1 bug may lack files on a copy. List them as ONE alert each
         so the card can still be offloaded again while it exists. Changes no job state. Returns the job ids found."""
         bad = []
-        for j in db.q("SELECT id,state,card_label,source_name FROM job WHERE state IN ('done','one_copy') ORDER BY id"):
+        for j in db.q("SELECT id,state,card_label,source_name FROM job j WHERE state IN ('done','one_copy') AND %s ORDER BY id" % visible.live_job_sql("j")):       # no alert for a job of a soft-deleted project
             miss = {}
             for d in db.q("SELECT role FROM job_dest WHERE job_id=? AND state='complete' AND role IN ('A','B')", (j["id"],)):
                 m = engine.missing_files(j["id"], d["role"])
@@ -325,10 +325,13 @@ class Hub:
             self.vols[mount] = v
         if kind == "system":
             return
-        if db.get_setting("drive_ask", True):
+        silent = self.is_silent_system(v)                           # a system / excluded / Drive-copy volume is never asked about (post-deploy 2026-11-09): no pending row, no alert, no modal
+        if db.get_setting("drive_ask", True) and not silent:
             kind = self._gate(v, mount, kind, why)
             if kind is None:
                 return
+        if silent and kind not in ("drive", "card"):
+            return                                                  # e.g. the Drive-copy volume, unprepared and switched on: reachable for Prepare, but no "unknown drive" alert
         if kind == "drive":
             row = self.register_drive(v)
             v["drive_id"] = row["id"]
@@ -342,6 +345,17 @@ class Hub:
                          "If it is a card, mark it as one; to use it as a backup drive, Prepare it on the page." % v["name"], card_key=v["name"], level="info", dedupe="unclass:" + (v.get("volume_uuid") or v["name"]), telegram=False)
 
     # ---- ask once (dit/choice.py) -----------------------------------------------------------------------------------------------------
+    @staticmethod
+    def is_silent_system(v):
+        """The volume is on the system list, the excluded list or is the Drive-copy volume (by any of its names, the normalised match, or an excluded UUID): never asked about."""
+        return guard.silent_system(v.get("name"), v.get("volume_name"), os.path.basename((v.get("mount") or "").rstrip("/")), uuid=v.get("volume_uuid"))
+
+    def system_ignored(self):
+        """Names of the plugged-in system drives the app is ignoring (for the one quiet line in Setup -> Drives). Display only."""
+        with self.lock:
+            return sorted({guard.base_name(v.get("name") or os.path.basename(m.rstrip("/"))) for m, v in self.vols.items()
+                           if v.get("kind") == "system" and self.is_silent_system({**v, "mount": m})})
+
     def _gate(self, v, mount, kind, why):
         """First sight of a volume on this Mac asks the user; a remembered one follows its answer. Returns the kind to carry on with, or None when it is handled here.
         Nothing is remounted, no job is made and nothing is written to the volume on this path."""
@@ -377,7 +391,7 @@ class Hub:
     def pending_drives(self):
         """What waits for a click: drives never seen here (needs_choice) and remembered cards waiting for Copy (kind 'start', card_start = ask)."""
         with self.lock:
-            out = [choice.pending_item(v) for v in self.vols.values() if v.get("kind") == "needs_choice"]
+            out = [choice.pending_item(v) for v in self.vols.values() if v.get("kind") == "needs_choice" and not self.is_silent_system(v)]      # belt and braces: a system volume never waits for a choice
             for v in self.vols.values():
                 if v.get("kind") == "card" and self.card_awaiting(v) and v.get("drive_key"):
                     it = choice.pending_item(v)

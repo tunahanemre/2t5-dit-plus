@@ -220,7 +220,7 @@ const DITProxies = (() => {
     { id: 'date', field: 'date', label: 'Date', on: false, x: 40, y: 4, size: 3.4, op: 100, color: '#FFFFFF', bg: 'none', bgc: '#000000', bgop: 60, pad: .6, outline: true },
     { id: 'custom', field: 'custom_text', label: 'Custom text', on: false, x: 40, y: 47, size: 5, op: 100, color: '#FFFFFF', bg: 'none', bgc: '#000000', bgop: 60, pad: .6, outline: true, text: 'FOR REVIEW' },
   ];
-  const SPOTS = [['tl', 'Top left', 2, 4], ['tc', 'Top centre', 38, 4], ['tr', 'Top right', 74, 4], ['bl', 'Bottom left', 2, 91], ['bc', 'Bottom centre', 38, 91], ['br', 'Bottom right', 74, 91]];
+  const SPOTS = [['tl', 'Top left', 2, 4], ['tc', 'Top center', 38, 4], ['tr', 'Top right', 74, 4], ['bl', 'Bottom left', 2, 91], ['bc', 'Bottom center', 38, 91], ['br', 'Bottom right', 74, 91]];
   /* the server stores an item by an ANCHOR point (e.g. bottom centre at 50 / 97); the preview moves items by their top-left corner. Converting an anchored preset uses a nominal text size. */
   const toTL = (x, y, anchor, size) => { const a = anchor || 'tl'; const dx = a[1] === 'c' ? 12 : a[1] === 'r' ? 24 : 0, dy = a === 'c' ? size * .7 : a[0] === 'b' ? size * 1.5 : a[0] === 'c' ? size * .7 : 0; return [clamp(x - dx, 0, 100), clamp(y - dy, 0, 100)]; };
   const resOf = (r) => (!r ? 'w1920' : r.mode === 'width' ? 'w' + (r.value || r.width || 1920) : r.mode === 'half' ? 'half' : r.mode === 'quarter' ? 'quarter' : 'full');

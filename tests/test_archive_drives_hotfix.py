@@ -37,7 +37,7 @@ def test_big_drive_with_a_deep_bwf_soundbank_and_2t5_sentinels_is_not_a_card(w):
     """The real STUDIO-ARCHIVE-A shape: ASSETS/01-SFX-SOUNDBANK/02-S-AUDIO/x.wav (three levels down) plus .2t5-assets-drive and .system-vault-id."""
     m = _vol(w.root, "STUDIO-ARCHIVE-A", files=["ASSETS/01-SFX-SOUNDBANK/02-S-AUDIO/a.wav"], dirs=["2026-10-MOST-SHOW-SPONSOR/cam1"], markers=[".2t5-assets-drive", ".system-vault-id"])
     kind, why = _classify(m)
-    assert kind == "unclassified" and "never a card" in why and "unknown drive" in why, (kind, why)
+    assert kind == "system" and "never a card" in why, (kind, why)               # a configured system drive: silently ignored (post-deploy 2026-11-09)
 
 
 def test_deep_soundbank_alone_is_not_a_card_even_under_an_innocent_name_and_without_sentinels(w):
@@ -49,7 +49,7 @@ def test_named_archive_drives_and_2t5_markers_are_never_cards_even_with_a_perfec
     for nm in ("ARCH05", "ARCH09", "4TEX12", "ARCH05 1", "STUDIO-ARCHIVE-B", "STUDIO-VAULT-B", "STUDIO-anything"):
         m = _vol(w.root, nm, dirs=["DCIM/100GOPRO", "PRIVATE/M4ROOT"])                       # looks exactly like a camera card
         kind, why = _classify(m)
-        assert kind == "unclassified" and "never a card" in why, (nm, kind, why)
+        assert kind in ("system", "unclassified") and "never a card" in why, (nm, kind, why)      # system-list names are "system" now, the rest "unclassified"
     for mk in (".2t5-assets-drive", ".system-vault-id", ".system-mount-sentinel", ".2t5-volume", ".2t5-drive-id"):
         m = _vol(w.root, "SOMEDISK" + mk.replace(".", "-"), dirs=["DCIM/100GOPRO"], markers=[mk])
         kind, why = _classify(m)

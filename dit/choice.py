@@ -258,6 +258,31 @@ def cleanup_seeded_once():
     return n
 
 
+def cleanup_system_prompts_once():
+    """Once per Mac (setting newdrive_system_cleanup_1). Builds before 2026-11-09 asked about system drives (STUDIO-SYS-02/03/04, STUDIO-ARCHIVE-A, ARCH05 ...) and left `new_drive` alerts. Resolve (active=0)
+    every ACTIVE new_drive alert whose drive is a system / excluded / Drive-copy volume. The pending rows themselves live in memory and are not rebuilt (classify says "system" now).
+
+    NEVER touches drive_choice: an answer the user gave (source 'user', e.g. role ignore) stays, and classifying a system volume does not depend on it. No volume is read or written.
+    No system / excluded volume configured -> nothing can be judged: return 0 and leave the flag unset.
+
+    RESTORE: every resolved alert goes in full to the audit log (action newdrive_system_cleanup, field `row`); `UPDATE alert SET active=1 WHERE id=<row.id>` brings it back."""
+    if db.one("SELECT value FROM setting WHERE key='newdrive_system_cleanup_1'"):
+        return 0
+    if not (config.SYSTEM_VOLUMES or config.EXCLUDED_VOLUMES or config.DRIVE_COPY_VOLUME or config.EXCLUDED_UUIDS):
+        log.warning("new_drive alert cleanup skipped: no system or excluded volumes are configured (dit-maintainer.env missing?); it runs at the first start that has them")
+        return 0
+    n = 0
+    for r in db.q("SELECT * FROM alert WHERE kind='new_drive' AND active=1"):
+        if not guard.silent_system(r["card_key"]):
+            continue
+        audit.log("newdrive_system_cleanup", drive=r["card_key"], alert_id=r["id"], row={k: r[k] for k in r.keys()}, why="a system, excluded or Drive-copy volume is never asked about")
+        db.run("UPDATE alert SET active=0 WHERE id=?", (r["id"],))
+        n += 1
+    db.set_setting("newdrive_system_cleanup_1", db.now())
+    audit.log("newdrive_system_cleanup_done", resolved=n)
+    return n
+
+
 # ---- the macOS notification (an event, never polled) ---------------------------------------------------------------------------------------
 def _osascript(title, text):
     if os.environ.get("DIT_NO_MACOS_NOTIFY"):

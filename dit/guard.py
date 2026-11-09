@@ -57,11 +57,31 @@ def system_volume_name(*names):
 SYSTEM_DRIVE_TEXT = "%s is one of your system drives: it is never a backup drive. Nothing was written to it. Choose Ignore, or use another drive."       # Prepare refuses a system volume with this (2026-11-09)
 
 
+def drive_copy_enabled():
+    """The Drive-copy lock (setting drive_copy_enabled). Unreadable (no database yet) counts as LOCKED."""
+    try:
+        from . import db
+        return bool(db.get_setting("drive_copy_enabled", False))
+    except Exception:
+        return False
+
+
+DRIVE_COPY_LOCKED_TEXT = "Drive copy (%s) is switched off: this volume is not a backup drive until Drive copy is turned on ('drive_copy_enabled' in the settings). Nothing was written to it."
+
+
+def silent_system(*names, uuid=None):
+    """True for a volume the app classifies as a system drive WITHOUT ever asking (2026-11-09, post-deploy): a name on the system list, on the excluded list, the
+    Drive-copy volume, or an excluded UUID. Name matching is the normalised one (_norm). Independent of drive_choice rows: an answer given earlier changes nothing here."""
+    return bool(system_volume_name(*names) or excluded_name(*names) or any(is_drive_copy(n) for n in names if n) or excluded_uuid(uuid))
+
+
 def system_refusal(root, *names):
     """The refusal text when this volume is one of the system drives (by any of its names, or by a 2T5 system sentinel at its root), else None.
-    The Drive-copy volume (STUDIO-SYS-02, role D) is NOT decided here: it keeps its own lock (drive_copy_enabled) and its own refusal, exactly as before."""
-    if any(is_drive_copy(n) for n in names if n):
-        return None
+    The Drive-copy volume (STUDIO-SYS-02, role D) is a backup drive ONLY while its own lock (drive_copy_enabled) is off the table: while the lock is on it is refused with the
+    locked text (so target_allowed is False before the click, not an error after it); once switched on it is None and Prepare works as before."""
+    dc = next((n for n in names if n and is_drive_copy(n)), None)
+    if dc:
+        return None if drive_copy_enabled() else DRIVE_COPY_LOCKED_TEXT % base_name(dc)
     hit = system_volume_name(*names) or bool(root and system_sentinel(root))
     if not hit:
         return None
@@ -81,7 +101,7 @@ PROTECTED_DRIVE_TEXT = "This drive is protected on this Mac: nothing is written 
 
 def is_drive_copy(name):
     """True for the Drive-copy volume (STUDIO-SYS-02), ignoring the ' N' suffix macOS adds when an old mount point lingers (the same name with ' 1' is still that volume)."""
-    return bool(name) and base_name(name) == config.DRIVE_COPY_VOLUME
+    return bool(name) and bool(config.DRIVE_COPY_VOLUME) and _in_list(name, [config.DRIVE_COPY_VOLUME])
 
 
 def never_card_reason(root, *names):

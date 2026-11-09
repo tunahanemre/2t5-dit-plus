@@ -1,7 +1,7 @@
 """Everything the page and agents see, as plain functions returning JSON-able data."""
 from __future__ import annotations
 import json, logging, os, shutil, time
-from . import choice, firstrun, config, db, guard, notify, audit, ident, gear as gearmod, projects, reports, chain, takes, repl, node, dual, slate, VERSION
+from . import choice, firstrun, config, db, guard, notify, audit, ident, gear as gearmod, projects, reports, chain, takes, visible, repl, node, dual, slate, VERSION
 
 log = logging.getLogger("dit.api")
 
@@ -161,12 +161,13 @@ def state(hub):
         for role, row in hub.assignments(proj["id"]).items():
             if row and row["id"] not in attached_ids:
                 cards.append({"key": "d:%s" % row["id"], "type": "drive", **drive_card(hub, None, row)})
-    recent = [job_card(hub, j) for j in db.q("SELECT * FROM job ORDER BY id DESC LIMIT 30") if j["id"] not in seen_jobs]
+    recent = [job_card(hub, j) for j in db.q("SELECT * FROM job j WHERE %s ORDER BY j.id DESC LIMIT 30" % visible.live_job_sql("j")) if j["id"] not in seen_jobs]       # jobs of a soft-deleted project are not listed (display filter, post-deploy 2026-11-09)
     # every active failure and warning always reaches the page; routine ok/info rows (a "safe to eject" per card) are capped, so an old failure never drops out behind them
     _cols = "id,kind,level,text,card_key,created,tg_state,job_id"
-    alerts = sorted(db.q("SELECT %s FROM alert WHERE active=1 AND level IN ('bad','warn') ORDER BY id DESC LIMIT 200" % _cols)
-                    + db.q("SELECT %s FROM alert WHERE active=1 AND level NOT IN ('bad','warn') ORDER BY id DESC LIMIT 40" % _cols), key=lambda r: -r["id"])
-    return {"version": VERSION, "now": db.now(), "project": proj, "day": day, "cards": cards, "pending_drives": hub.pending_drives(), "drives_pending": len(hub.pending_drives()), "recent_jobs": recent, "alerts": alerts, "internal": fmt_free(), "telegram": notify.status(),
+    _live = visible.live_alert_sql("alert")                    # an alert tied to a soft-deleted project (directly or through its job) is not shown
+    alerts = sorted(db.q("SELECT %s FROM alert WHERE active=1 AND level IN ('bad','warn') AND %s ORDER BY id DESC LIMIT 200" % (_cols, _live))
+                    + db.q("SELECT %s FROM alert WHERE active=1 AND level NOT IN ('bad','warn') AND %s ORDER BY id DESC LIMIT 40" % (_cols, _live)), key=lambda r: -r["id"])
+    return {"version": VERSION, "now": db.now(), "project": proj, "day": day, "cards": cards, "pending_drives": hub.pending_drives(), "drives_pending": len(hub.pending_drives()), "system_ignored": hub.system_ignored(), "recent_jobs": recent, "alerts": alerts, "internal": fmt_free(), "telegram": notify.status(),
             "setup_needed": firstrun.needed(), "keep_awake": hub.keep.active, "last_wake": hub.last_wake, "link": (dual.link_info(hub) if node.configured() else repl.link_info(hub)), "live": getattr(hub, "live", True), "settings": {**{k: db.get_setting(k) for k in config.DEFAULTS}, "slate_ai_key_set": _ai_keys()},
             "slate_ai_provider": db.get_setting("slate_ai_provider", "none"), "slate_ai_mode": db.get_setting("slate_ai_mode", "cli"), "slate_ai_model": db.get_setting("slate_ai_model", ""), "slate_ai_key_set": _ai_keys()}
 

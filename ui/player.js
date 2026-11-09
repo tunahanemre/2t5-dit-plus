@@ -22,7 +22,7 @@
   };
   /* aspect presets: label, ratio, palette color of the frame line. 2.35:1 is ALWAYS first; 2.39:1 stays. 2.35 has its own color (p8) so it never reads as 2.39. */
   const RATIOS = [['2.35:1', 2.35, 'p8'], ['16:9', 16 / 9, 'p1'], ['9:16', 9 / 16, 'p0'], ['4:3', 4 / 3, 'p4'], ['1:1', 1, 'p3'], ['4:5', .8, 'p5'], ['2.39:1', 2.39, 'p2'], ['1.85:1', 1.85, 'p6'], ['2:1', 2, 'p7']];
-  const OPS = [['mask', 'Outside the frame'], ['lines', 'Frame lines and labels'], ['grid', 'Grid, centre and safe areas'], ['fc', 'False color'], ['zebra', 'Zebra'], ['peak', 'Focus peaking']];
+  const OPS = [['mask', 'Outside the frame'], ['lines', 'Frame lines and labels'], ['grid', 'Grid, center and safe areas'], ['fc', 'False color'], ['zebra', 'Zebra'], ['peak', 'Focus peaking']];
   const PEAK = { red: [1, .1, .1], green: [.1, 1, .25], white: [1, 1, 1] }, PSENS = [.30, .18, .10];
   const defCfg = () => ({ r: [], custom: '', active: '', off: {}, cross: false, thirds: false, safe: 'off', op: { mask: 60, lines: 100, grid: 100, fc: 100, zebra: 100, peak: 100 } });
   const ratioOf = (s) => { const f = RATIOS.find((x) => x[0] === s); if (f) return f[1]; const m = /^\s*([\d.]+)\s*[:x/]\s*([\d.]+)\s*$/.exec(s || ''); return m && +m[2] ? +m[1] / +m[2] : 0; };
@@ -367,7 +367,7 @@
     const clip = G.CLIP[p.curve.i], B = G.BANDS(clip), f = (x) => (x >= 0 ? '+' : '&minus;') + Math.abs(x).toFixed(1);
     const lab = { wc95: f(clip - .15), wc80: f(clip - .45), mg1: '+1', mg: '0', nbdl: f(-2.5), bdl: '&lt; &minus;3' }, by = Object.fromEntries(B.map((b) => [b.id, b]));
     const row = (id) => `<span class="pl-lgi" style="--c:rgb(${by[id].col.join(',')})" title="${esc(by[id].note)}"><i></i><b>${by[id].name}</b><small>${lab[id]} st</small></span>`, gap = (c) => `<span class="pl-lgi gap" style="--c:${c}"><i></i></span>`;
-    e.innerHTML = `<div class="pl-lg" role="img" aria-label="False color legend, ${esc(p.curve.label)}">${row('wc95')}${row('wc80')}${gap('#cfcfcf')}${row('mg1')}${gap('#727272')}${row('mg')}${gap('#3a3a3a')}${row('nbdl')}${row('bdl')}</div><div class="pl-lgn">${esc(p.curve.label)}${p.curve.unknown ? ': IRE on raw signal' : p.curve.i === 0 ? ': IRE' : ': stops from 18% grey'}</div>`;
+    e.innerHTML = `<div class="pl-lg" role="img" aria-label="False color legend, ${esc(p.curve.label)}">${row('wc95')}${row('wc80')}${gap('#cfcfcf')}${row('mg1')}${gap('#727272')}${row('mg')}${gap('#3a3a3a')}${row('nbdl')}${row('bdl')}</div><div class="pl-lgn">${esc(p.curve.label)}${p.curve.unknown ? ': IRE on raw signal' : p.curve.i === 0 ? ': IRE' : ': stops from 18% gray'}</div>`;
   }
   function badge() {
     const p = P, e = $('#pl-badge', p.root), t = [];
@@ -415,7 +415,7 @@
       <div class="pl-rs">${RATIOS.map(([s, , c]) => `<button type="button" class="pl-rb ${c}" data-ovr="${s}" aria-pressed="${has(s)}"><i class="sw"></i>${s}</button>`).join('')}</div>
       <div class="row"><label class="f">Custom W:H<input id="ov-cu" size="8" placeholder="e.g. 5:4" value="${esc(cfg.custom)}" autocomplete="off"></label><button type="button" class="btn" data-ovcu>${cfg.custom ? 'Update' : 'Add'}</button></div>
       <label class="f">Mask frame<select data-ovact aria-label="Frame that the outside mask follows">${F.length ? F.map((s) => `<option ${((cfg.active || F[0]) === s) ? 'selected' : ''}>${esc(s)}</option>`).join('') : '<option>no frame on</option>'}</select></label>
-      <div class="pl-ex"><label class="chk"><input type="checkbox" data-ovx="cross" ${cfg.cross ? 'checked' : ''}> Centre cross</label><label class="chk"><input type="checkbox" data-ovx="thirds" ${cfg.thirds ? 'checked' : ''}> Rule of thirds</label>
+      <div class="pl-ex"><label class="chk"><input type="checkbox" data-ovx="cross" ${cfg.cross ? 'checked' : ''}> Center cross</label><label class="chk"><input type="checkbox" data-ovx="thirds" ${cfg.thirds ? 'checked' : ''}> Rule of thirds</label>
         <label class="f">Safe areas<select data-ovsafe><option value="off" ${cfg.safe === 'off' ? 'selected' : ''}>Off</option><option value="93/90" ${cfg.safe === '93/90' ? 'selected' : ''}>Action 93% / Title 90%</option><option value="90/80" ${cfg.safe === '90/80' ? 'selected' : ''}>Action 90% / Title 80%</option></select></label></div>
       ${['mask', 'lines', 'grid'].map((k) => slider(k, OPS.find((o) => o[0] === k)[1], cfg.op[k])).join('')}
       <h4>Saved sets <small>(O cycles them)</small></h4>

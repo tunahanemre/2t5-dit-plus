@@ -551,7 +551,8 @@ def raise_alerts():
     from . import notify
     after = db.num_setting("gap_alert_after_min", 20) * 60
     now = _t.time()
-    for p in db.q("SELECT DISTINCT project_id FROM job WHERE state IN ('done','one_copy','attention') AND finished IS NOT NULL AND finished > ?", (_t.strftime("%Y-%m-%dT%H:%M:%S", _t.localtime(now - 3 * 86400)),)):
+    from . import visible                                          # no gap alert for a soft-deleted project (display filter, post-deploy 2026-11-09)
+    for p in db.q("SELECT DISTINCT project_id FROM job j WHERE state IN ('done','one_copy','attention') AND finished IS NOT NULL AND finished > ? AND " + visible.live_job_sql("j"), (_t.strftime("%Y-%m-%dT%H:%M:%S", _t.localtime(now - 3 * 86400)),)):
         pid = p["project_id"]
         res = compute(pid)
         live = set()

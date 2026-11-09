@@ -3,7 +3,8 @@
    click a row to open its editor (scene, shot, take, episode, label, caption, comment), plus a bulk set for the clips ticked and a grid view. Every edit is saved at once (POST /api/clip/fields, bulk: /api/clip/fields/bulk), the newest edit of a field wins on the server,
    and each row says which Mac last changed what. In-page messages and Undo only - no native dialog. Uses $, $$, esc, api, fb, KIT, VIEWS. */
 (() => {
-  const LABELS = ['Red', 'Orange', 'Yellow', 'Green', 'Blue', 'Purple', 'Pink', 'Grey'];
+  const LABELS = ['Red', 'Orange', 'Yellow', 'Green', 'Blue', 'Purple', 'Pink', 'Grey'];      /* the STORED values (DB / API / the other Mac): never renamed */
+  const SHOWN = (x) => (x === 'Grey' ? 'Gray' : x);                                           /* what the person reads: US spelling (2026-11-09) */
   const TXT = [['scene', 'Scene', 's'], ['shot', 'Shot', 's'], ['take', 'Take', 's'], ['episode', 'Episode', 's']];
   const NAMES = { scene: 'Scene', shot: 'Shot', take: 'Take', episode: 'Episode', roll: 'Roll', camera: 'Camera', flag: 'Flag', label: 'Label', rating: 'Rating', caption: 'Caption', comment: 'Comment' };
   const SHORT = { scene: 'Sc', shot: 'Sh', take: 'Tk', roll: 'Roll', camera: 'Cam', episode: 'Ep' };
@@ -55,7 +56,7 @@
       if (ag) return out.push(`<span class="chip val fa" title="Filled by agent ${esc(ag)}. Click Edit to correct it: what you type is yours.">${l} ${esc(v)} ${agTag(ag)}</span>`);
       out.push(`<span class="chip val${fs ? ' fs' : ''}"${fs ? ` title="From the slate (${Math.round((e.conf || 0) * 100)}% sure). Click Edit to correct it."` : ''}>${l} ${esc(v)}${fs ? ' <small>from slate</small>' : ''}</span>`);
     });
-    const lab = val(c, 'label'); if (lab) out.push(`<span class="chip val"><i class="dot c-${esc(lab)}"></i>${esc(lab)}</span>`);
+    const lab = val(c, 'label'); if (lab) out.push(`<span class="chip val"><i class="dot c-${esc(lab)}"></i>${esc(SHOWN(lab))}</span>`);
     if (c.decode && c.decode.state && c.decode.state !== 'ok') out.push(`<span class="chip val ${c.decode.state === 'failed' ? 'bad' : 'warn'}" title="${esc(c.decode.message || c.decode.why || '')}">Decode: ${esc(String(c.decode.state).replace('_', ' '))}</span>`);   /* shown when the library payload carries the clip's decode result (card safety B.2); the per-card list is in the clearance drawer */
     const cap = val(c, 'caption'); if (cap) out.push(`<span class="chip val" title="${esc(cap)}">${esc(cap.length > 40 ? cap.slice(0, 40) + '...' : cap)}</span>`);
     if (val(c, 'comment')) out.push('<span class="chip val">Comment</span>');
@@ -97,7 +98,7 @@
   function editorHtml(c) {
     const ro = S.ro ? 'disabled' : '', lab = val(c, 'label');
     return `<div class="cl-ed"><div class="cl-f">${TXT.map(([f, l]) => `<label class="f${srcAgent((c.user || {})[f]) && val(c, f) !== '' ? ' fa' : ''}">${l}${srcAgent((c.user || {})[f]) && val(c, f) !== '' ? ' ' + agTag(srcAgent(c.user[f])) : ''}<input class="s" data-f="${f}" value="${esc(val(c, f))}" ${ro} maxlength="60" autocomplete="off"></label>`).join('')}
-        <label class="f">Label<select data-f="label" ${ro}><option value="">No label</option>${LABELS.map((x) => `<option ${x === lab ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
+        <label class="f">Label<select data-f="label" ${ro}><option value="">No label</option>${LABELS.map((x) => `<option value="${x}" ${x === lab ? 'selected' : ''}>${SHOWN(x)}</option>`).join('')}</select></label>
         <label class="f fl">Caption<input data-f="caption" value="${esc(val(c, 'caption'))}" ${ro} maxlength="2000"></label>
         <label class="f fl">Comment<input data-f="comment" value="${esc(val(c, 'comment'))}" ${ro} maxlength="2000"></label></div>
       <div class="cl-by" data-by aria-live="polite">${byLine(c)}</div>${slateHtml(c)}${window.DITSync ? DITSync.detail(c) : ''}</div>`;
@@ -234,7 +235,7 @@
       <div class="muted small">Only the boxes you fill in are changed. Everything else on these clips stays as it is.</div>
       <div class="row">${TXT.map(([f, l]) => `<label class="f">${l}<input data-b="${f}" maxlength="60" autocomplete="off"></label>`).join('')}
         <label class="f">Flag<select data-b="flag"><option value="">Keep</option><option value="1">Flagged</option><option value="0">Not flagged</option></select></label>
-        <label class="f">Label<select data-b="label"><option value="">Keep</option><option value="__none">No label</option>${LABELS.map((x) => `<option>${x}</option>`).join('')}</select></label>
+        <label class="f">Label<select data-b="label"><option value="">Keep</option><option value="__none">No label</option>${LABELS.map((x) => `<option value="${x}">${SHOWN(x)}</option>`).join('')}</select></label>
         <label class="f">Rating<select data-b="rating"><option value="">Keep</option>${[0, 1, 2, 3, 4, 5].map((x) => `<option value="${x}">${x ? x + ' star' + (x > 1 ? 's' : '') : 'No rating'}</option>`).join('')}</select></label></div>
       <div class="row"><label class="f">Caption<input class="w" data-b="caption" maxlength="2000"></label><label class="f">Comment<input class="w" data-b="comment" maxlength="2000"></label></div>
       <details><summary class="small muted">Empty fields instead</summary><div class="row">${['scene', 'shot', 'take', 'episode', 'caption', 'comment'].map((f) => `<label class="chk"><input type="checkbox" data-bclear="${f}"> ${NAMES[f]}</label>`).join('')}</div></details>

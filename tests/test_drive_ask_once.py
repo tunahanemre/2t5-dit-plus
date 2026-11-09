@@ -150,11 +150,11 @@ def test_a_refused_target_leaves_no_trace(ask):
     w = ask
     m = _vol(w, config.DRIVE_COPY_VOLUME, uuid="U-7")
     v = _plug(w, m)
-    assert v["kind"] == "needs_choice" and choice.pending_item(v)["card_allowed"] is False
-    with pytest.raises(ValueError):
-        w.hub.choose_drive(v["drive_key"], "target")                                         # the Drive copy volume stays locked until its setting is on
+    assert v["kind"] == "system" and w.hub.pending_drives() == []                            # post-deploy 2026-11-09: the Drive-copy volume is never asked about while it is locked
+    with pytest.raises(ValueError, match="switched off"):
+        w.hub.prepare_drive(m)                                                               # ... and the lock still refuses Prepare
     assert not os.path.exists(os.path.join(m, config.DRIVE_SENTINEL)) and db.q("SELECT * FROM drive_choice") == []
-    assert w.hub.vols[m]["kind"] == "needs_choice"                                           # still waiting; the user can choose ignore
+    assert choice.target_blocked({**v, "mount": m}) is not None                              # target_allowed is False BEFORE the click, with a reason
 
 
 def test_remembered_card_waits_when_card_start_is_ask(ask):
@@ -238,7 +238,7 @@ def test_change_a_remembered_role(ask):
     with pytest.raises(KeyError):
         w.hub.choose_drive("kdeadbeef", "ignore")
     # an archive drive's remembered answer can be changed to ignore/target but never to card
-    a = _vol(w, "ARCH05", uuid="U-ARCH")
+    a = _vol(w, "4TEX77", uuid="U-ARCH")                    # an archive-pattern name that is NOT on the system list (system-list names are never asked about, post-deploy 2026-11-09)
     ka = _plug(w, a)["drive_key"]
     w.hub.choose_drive(ka, "ignore")
     with pytest.raises(ValueError):
@@ -249,7 +249,7 @@ def test_change_a_remembered_role(ask):
 
 def test_names_that_can_never_be_cards_cannot_be_chosen_as_card(ask):
     w = ask
-    for nm, kw in (("STUDIO-ARCHIVE-A", dict(markers=[".2t5-assets-drive", ".system-vault-id"])), ("ARCH05", dict(dirs=["DCIM", "PRIVATE/M4ROOT"])), ("2T5-ANY", dict(dirs=["DCIM"])),
+    for nm, kw in (("2T5-QARCHIVE", dict(markers=[".2t5-assets-drive", ".system-vault-id"])), ("4TEX12", dict(dirs=["DCIM", "PRIVATE/M4ROOT"])), ("2T5-ANY", dict(dirs=["DCIM"])),
                    ("PLAINNAME", dict(dirs=["DCIM"], markers=[".2t5-volume"]))):
         m = _vol(w, nm, uuid="U-" + nm, **kw)
         v = _plug(w, m)
@@ -261,7 +261,7 @@ def test_names_that_can_never_be_cards_cannot_be_chosen_as_card(ask):
         assert not REMOUNTS and not _jobs()
         w.hub.choose_drive(v["drive_key"], "ignore")                                          # ...but ignore is fine
         assert choice.remembered(w.hub)
-    r = [r for r in choice.remembered(w.hub) if r["name"] == "ARCH05"][0]
+    r = [r for r in choice.remembered(w.hub) if r["name"] == "4TEX12"][0]
     assert r["card_allowed"] is False
 
 
@@ -290,8 +290,8 @@ def test_seeding_on_upgrade_remembers_registered_targets_and_touches_nothing(ask
     # a seeded drive follows its answer on the next attach (sentinel present -> an ordinary backup drive)
     m = _vol(w, "BACKUP-X", uuid="UUID-X", markers=[config.DRIVE_SENTINEL])
     assert _plug(w, m)["kind"] == "drive" and w.hub.pending_drives() == []
-    # everything else asks once, STUDIO-ARCHIVE-A on the mini included
-    m2 = _vol(w, "STUDIO-ARCHIVE-A", uuid="UUID-WA", markers=[".2t5-assets-drive", ".system-vault-id"], cap=4 * 10**12)
+    # everything else asks once (a system-list name like STUDIO-ARCHIVE-A is never asked about since 2026-11-09: tests/test_postdeploy_fixes.py)
+    m2 = _vol(w, "2T5-QARCHIVE", uuid="UUID-WA", markers=[".2t5-assets-drive", ".system-vault-id"], cap=4 * 10**12)
     v2 = _plug(w, m2)
     assert v2["kind"] == "needs_choice" and not REMOUNTS
     # a fresh Mac (no history) asks before it copies

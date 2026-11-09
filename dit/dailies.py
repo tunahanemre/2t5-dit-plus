@@ -1314,7 +1314,8 @@ def _view(j, with_clips=True):
 
 
 def queue_view(with_clips=True, kinds=("dailies",)):
-    js = db.q("SELECT * FROM pjob WHERE kind IN (%s) AND state!='cancelled' ORDER BY pos, id" % ",".join("?" * len(kinds)), kinds)
+    from . import visible                                          # proxy / dailies jobs of a soft-deleted project are not listed (display filter; the rows stay)
+    js = db.q("SELECT * FROM pjob WHERE kind IN (%s) AND state!='cancelled' AND NOT %s ORDER BY pos, id" % (",".join("?" * len(kinds)), visible.hidden_pjob_sql("pjob")), kinds)
     copying = bool(getattr(WORKER and WORKER.hub, "running", None))
     return {"jobs": [_view(j, with_clips) for j in js], "hold": bool(db.get_setting("queue_hold", False)), "paused": bool(db.get_setting("queue_paused", False)),
             "parallel": int(db.get_setting("queue_parallel", 1) or 1), "offload_running": copying, "worker": bool(WORKER and WORKER.is_alive())}

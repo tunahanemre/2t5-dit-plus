@@ -723,6 +723,9 @@ def list_(project=None, day=None, job=None, state=None, limit=500):
         where.append("j.project_id=?"); args.append(int(project))
     if day:
         where.append("j.day_id=?"); args.append(int(day))
+    from . import visible
+    if not job:
+        where.append(visible.live_job_sql("j"))                # a soft-deleted project's cards are not listed (display filter); a job asked for by id still answers
     rs = db.q("SELECT c.job_id FROM card_clearance c JOIN job j ON j.id=c.job_id %s GROUP BY c.job_id ORDER BY c.job_id DESC LIMIT ?" % (("WHERE " + " AND ".join(where)) if where else ""), args + [limit])
     out = []
     for r in rs:

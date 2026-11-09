@@ -180,8 +180,8 @@ def _v(w, name, **kw):
 def test_a_system_volume_is_classified_system_even_with_a_drive_sentinel(ask, sysvols):
     w = ask
     v = _v(w, "STUDIO-SYS-04")
-    kind, why = volumes.classify(v)                                                    # no sentinel: still asked once (Ignore), but never offered as a destination
-    assert kind == "unclassified" and "never a card or a backup drive" in why and "Prepare" not in why
+    kind, why = volumes.classify(v)                                                    # no sentinel: silently "system" (post-deploy 2026-11-09), never offered as a destination
+    assert kind == "system" and "never a card or a backup drive" in why and "Prepare" not in why
     open(os.path.join(v["mount"], config.DRIVE_SENTINEL), "w").write("TOKEN\n")        # an old sentinel on it does not make it a drive
     kind, why = volumes.classify(v)
     assert kind == "system" and "never a card or a backup drive" in why and "Prepare" not in why
@@ -196,14 +196,21 @@ def test_the_drive_copy_volume_keeps_its_own_behaviour(ask, monkeypatch):
     monkeypatch.setattr(config, "SYSTEM_VOLUMES", SYSTEM + ("DRV_D",))
     monkeypatch.setattr(config, "DRIVE_COPY_VOLUME", "DRV_D")
     m = _vol(w, "DRV_D", uuid="U-DRVD")
-    assert guard.system_refusal(m, "DRV_D") is None and guard.system_refusal(m, "DRV_D 1") is None
+    db.set_setting("drive_copy_enabled", False)
+    assert guard.system_refusal(m, "DRV_D") and guard.system_refusal(m, "DRV_D 1")             # locked: refused with its own text (post-deploy 2026-11-09: target_allowed False before the click)
+    assert "Drive copy (DRV_D) is switched off" in guard.system_refusal(m, "DRV_D")
+    assert not guard.system_refusal(m, "DRV_D") or "system drives" not in guard.system_refusal(m, "DRV_D")      # not the system-drive text
     db.set_setting("drive_copy_enabled", False)
     with pytest.raises(ValueError, match=r"Drive copy \(DRV_D\) is switched off"):         # its own refusal, not the system text
         w.hub.prepare_drive(m)
     assert not os.path.exists(os.path.join(m, config.DRIVE_SENTINEL))
     kind, why = volumes.classify(_v(w, "DRV_D"))
-    assert kind == "unclassified" and "Prepare it as a destination" in why                   # unchanged wording for this one volume
+    assert kind == "system" and "Drive copy is switched off" in why                          # locked: silently system (post-deploy 2026-11-09), never asked, never a button
+    assert choice.target_blocked({"mount": m, "name": "DRV_D", "volume_name": "DRV_D"}) is not None      # ... and target_allowed is False before any click
     db.set_setting("drive_copy_enabled", True)
+    assert choice.target_blocked({"mount": m, "name": "DRV_D", "volume_name": "DRV_D"}) is None
+    kind, why = volumes.classify(_v(w, "DRV_D"))
+    assert kind == "unclassified" and "Prepare it as a destination" in why                   # switched on: reachable for Prepare, as on 6220d28
     w.hub.prepare_drive(m)
     assert os.path.exists(os.path.join(m, config.DRIVE_SENTINEL))
     kind, why = volumes.classify(_v(w, "DRV_D"))
@@ -223,7 +230,8 @@ def test_pending_remembered_and_state_rows_carry_target_allowed(ask, monkeypatch
     monkeypatch.setattr(config, "SYSTEM_VOLUMES", SYSTEM + ("LATE-SYS",))
     by = {p["name"]: p for p in w.hub.pending_drives()}
     assert by["BACKUP-OK"]["target_allowed"] is True and by["BACKUP-OK"]["target_blocked_why"] is None
-    s = by["LATE-SYS"]
+    assert "LATE-SYS" not in by                                   # a volume the list now knows is never listed as waiting (post-deploy 2026-11-09) ...
+    s = choice.pending_item(w.hub.vols[sysm])                     # ... but the row builder still carries the contract fields
     assert s["target_allowed"] is False and s["target_blocked_why"] == guard.SYSTEM_DRIVE_TEXT % "LATE-SYS"
     assert s["target_blocked_why"] == "LATE-SYS is one of your system drives: it is never a backup drive. Nothing was written to it. Choose Ignore, or use another drive."
     _choice_row("k-r1", "STUDIO-ARCHIVE-A", "user", role="ignore")
