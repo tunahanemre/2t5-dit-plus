@@ -112,5 +112,5 @@ def write_file(root, rel_dir, job, role):
         json.dump(body, f, indent=2, sort_keys=True)
         f.flush()
         os.fsync(f.fileno())
-    os.replace(tmp, path)
+    os.rename(tmp, path)
     return path

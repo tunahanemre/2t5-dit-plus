@@ -743,7 +743,7 @@ class Hub:
         v.pop("name_hint", None)
         if card is not None and (how or "").startswith("volume name"):       # "do not get mixed by folder names": a label alone is not proof. Kept only when the card's own files name the same camera.
             d0 = ident.decide(ev, cameras, None)
-            if not (d0["action"] == "start" and d0["camera"] and d0["camera"]["id"] == card["camera_id"]):
+            if not (d0["action"] == "start" and d0["camera"]):       # files that name a camera (the same: they agree; another: the old conflict question) keep the match; files that name none drop it
                 v["name_hint"] = card["card_label"]
                 card, how = None, None
         dec = ident.decide(ev, cameras, card["camera_id"] if card else None)
