@@ -9,6 +9,9 @@
 .fo-sum .small{margin:var(--s2) 0 0}
 .fo-sum .fo-ro{margin-top:var(--s3)}
 
+.fo-cams{margin-top:var(--s4);display:flex;flex-direction:column;gap:var(--s3);max-width:560px}
+.fo-cams .fr{margin:0}
+
 /* ---- drawers ---- */
 .fo-dwr.fo-wide .dw-panel{width:min(1180px,100vw)}
 .fo-dwr.fo-mid{z-index:98}.fo-dwr.fo-mid .dw-panel{width:min(780px,100vw)}

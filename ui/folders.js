@@ -132,10 +132,31 @@ const DITFolders = (() => {
     }
     const n = folderCount(j.tree), from = j.started_from || 'your own structure';
     const two = (j.conflict || []).length ? ' <span class="chip warn">Two versions</span>' : '';
+    const cams = (j.cameras || []).map((c) => DITFieldRow.html({ id: 'fo-cs-' + c.id, label: 'Camera name for folders · ' + c.label, value: c.slug || '', placeholder: 'A-Z and 0-9', mono: true, keep: true, cls: 'fo-cs',
+      attrs: `maxlength="12" data-cam="${esc(c.id)}" data-was="${esc(c.slug || '')}" autocapitalize="characters"${S.ro ? ' disabled' : ''}`, hint: esc(camHint(c)),
+      buttons: [{ label: 'Save name', attrs: `data-fo="slug" data-cam="${esc(c.id)}"` }] })).join('');
     return `<p class="fo-sl"><b data-fo-count>${n} folders</b>, started from <b data-fo-from>${esc(from)}</b>${j.rev != null ? ` <span class="muted">· revision ${esc(j.rev)}</span>` : ''}${two}</p>
       <p class="muted small">${esc(T.intro)}</p>
-      <div class="row"><button type="button" class="btn pri" data-fo="edit" data-pid="${esc(pid)}">Edit folders</button><button type="button" class="btn" data-fo="orig" data-pid="${esc(pid)}"${ro}>Use original layout</button></div>`;
+      <div class="row"><button type="button" class="btn pri" data-fo="edit" data-pid="${esc(pid)}">Edit folders</button><button type="button" class="btn" data-fo="orig" data-pid="${esc(pid)}"${ro}>Use original layout</button></div>${cams ? `<div class="fo-cams">${cams}</div>` : ''}`;
   }
+  /* the camera name in folder names (cameras[].slug / locked of the project GET; POST /api/camera/<id>/slug): A-Z and 0-9, uppercase, locked after the camera's first offload */
+  const camHint = (c) => (c.locked ? 'Locked after its first offload. ' + (c.slug ? c.slug + ' has offloads: ' : '') + 'a new name starts a new folder name; old folders stay.' : (c.slug ? '' : 'Used in the day and roll folder names. A-Z and 0-9 only.'));
+  async function saveSlug(btn) {
+    const id = btn.dataset.cam, inp = $(`#fo-cs-${CSS.escape(id)}`), hint = $(`#fo-cs-${CSS.escape(id)}-h`); if (!inp) return;
+    const say2 = (t, bad) => { hint.textContent = t; hint.classList.toggle('bad', !!bad); };
+    const v = inp.value.trim().toUpperCase();
+    if (!/^[A-Z0-9]{1,12}$/.test(v)) { say2('Use 1 to 12 letters A-Z and digits 0-9.', true); inp.focus(); return; }
+    if (v === inp.dataset.was) { say2('That is the name now.', false); return; }
+    let r = await raw('POST', '/api/camera/' + encodeURIComponent(id) + '/slug', { slug: v });
+    if (!r.ok && /has offloads/.test(errText(r))) {
+      const c = await ask({ title: 'Change the camera name?', html: `<p>${esc(errText(r))}</p>`, buttons: [{ id: 'no', label: 'Keep ' + (inp.dataset.was || 'it') }, { id: 'go', label: 'Change name', cls: 'pri' }], focus: '[data-ask="no"]' });
+      if (c !== 'go') { inp.value = inp.dataset.was; return; }
+      r = await raw('POST', '/api/camera/' + encodeURIComponent(id) + '/slug', { slug: v, confirm: true });
+    }
+    if (!r.ok) { say2(errText(r), true); inp.focus(); return; }
+    const pid = $('#fo-sum').dataset.pid; await refreshSummary(pid); const n = $(`#fo-cs-${CSS.escape(id)}`); if (n) { n.focus(); const h = $(`#fo-cs-${CSS.escape(id)}-h`); if (h) h.textContent = 'Saved. The next offload uses ' + (r.j.slug || v) + '.'; }
+  }
+  document.addEventListener('input', (e) => { const i = e.target; if (i.matches && i.matches('#fo-sum input[data-cam]')) { const v = i.value.toUpperCase().replace(/[^A-Z0-9]/g, ''); if (v !== i.value) i.value = v; } });
   /* sectionHtml(j, pid): j = the loaded project data, or null when the folder service is not there (the caller then keeps the old panel) */
   function sectionHtml(j, pid) {
     return `<h2 class="sec">${esc(T.title)}</h2><div class="panel fo-sum" id="fo-sum" data-pid="${esc(pid || '')}">${pid && j ? sumBody(j, pid) : `<p class="muted">${esc(T.empty)}</p>`}${S.ro ? `<div class="note fo-ro">${esc(T.roMac)}</div>` : ''}</div>`;
@@ -727,6 +748,7 @@ const DITFolders = (() => {
     const b = e.target.closest('#fo-sum [data-fo]'); if (!b) return;
     if (b.dataset.fo === 'edit' || b.dataset.fo === 'switch') openEditor(b.dataset.pid, b);
     else if (b.dataset.fo === 'orig') useOriginal(b.dataset.pid);
+    else if (b.dataset.fo === 'slug') saveSlug(b);
   });
   /* Is the folder service on this server? A page that asks a route that does not exist gets a console error (and the UI tests fail on it), so Setup asks only when the server says it has the feature:
      the setting `default_folder_template` (spec section 8; feature/folders adds it to config.DEFAULTS) is in the state's settings. */

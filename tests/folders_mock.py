@@ -204,6 +204,8 @@ class Mock:
     def __init__(self, pid, name="2026-11-AVSYNC", legacy_pid=None, legacy_name="2026-11-LEGACY"):
         now = (datetime.datetime.utcnow() - datetime.timedelta(minutes=12)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
         self.names = {str(pid): name}
+        self.main = str(pid)
+        self.cams = [{"id": 11, "label": "Cam A", "slug": "BMD6K", "locked": True}, {"id": 12, "label": "Cam B", "slug": None, "locked": False}]
         self.p = {str(pid): {"tree": t2t5(), "rev": 3, "started": "2T5", "roll": False, "legacy": False, "saved_at": now, "populated": {"00-ASSETs/00-VIDEOs": 4}, "conflict": [], "apply_from_day": None}}
         if legacy_pid is not None:
             self.names[str(legacy_pid)] = legacy_name
@@ -224,7 +226,7 @@ class Mock:
         name = self.names[str(pid)]
         out = {"project_id": int(pid), "project": name, "has_structure": not s["legacy"], "legacy": s["legacy"], "legacy_tpl": "{project}/{day}_{date}/{camera}_{operator}/{roll}", "legacy_example": None,
                "rev": s["rev"], "tree": None if s["legacy"] else s["tree"], "started_from": None if s["legacy"] else s["started"], "apply_from_day": s["apply_from_day"], "roll_reset_daily": s["roll"],
-               "conflict": s["conflict"], "from_legacy": None, "pieces": PIECES, "cameras": []}
+               "conflict": s["conflict"], "from_legacy": None, "pieces": PIECES, "cameras": self.cams if str(pid) == self.main else []}
         if s["legacy"]:
             out["from_legacy"] = {"tree": s["tree"], "lossless": True, "note": ""}
         return 200, out
@@ -361,6 +363,23 @@ def install(pg, mock):
         mock.calls.append(("POST", "/job/%s/choose" % jid, body))
         route.fulfill(status=200, content_type="application/json", body=json.dumps({"ok": True, "action": body.get("action")}))
     pg.route("**/api/job/*/choose", choose)
+
+    def slug(route):
+        req = route.request
+        cid = int(req.url.split("/api/camera/", 1)[1].split("/")[0])
+        body = json.loads(req.post_data or "{}")
+        mock.calls.append(("POST", "/camera/%d/slug" % cid, body))
+        cam = next(c for c in mock.cams if c["id"] == cid)
+        v = (body.get("slug") or "").strip().upper()
+        if not re.match(r"^[A-Z0-9]{1,12}$", v):
+            return route.fulfill(status=400, content_type="application/json", body=json.dumps({"error": "Use 1 to 12 letters A-Z and digits 0-9."}))
+        if any(c["slug"] == v and c["id"] != cid for c in mock.cams):
+            return route.fulfill(status=400, content_type="application/json", body=json.dumps({"error": "Another camera already uses %s in folder names. Pick a different camera name." % v}))
+        if cam["slug"] and cam["slug"] != v and cam["locked"] and not body.get("confirm"):
+            return route.fulfill(status=400, content_type="application/json", body=json.dumps({"error": "%s has offloads. A new name starts a new folder name; old folders stay." % cam["slug"]}))
+        cam["slug"] = v
+        route.fulfill(status=200, content_type="application/json", body=json.dumps({"ok": True, "slug": v}))
+    pg.route("**/api/camera/*/slug", slug)
 
 
 def role_choice(waiting=False):

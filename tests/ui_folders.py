@@ -164,7 +164,7 @@ def newpage(rig, width, height, theme, touch=False, mock=None):
 
 
 def real_errors(pg):
-    return [e for e in pg.errs if not re.search(r"status of (409|422|500)", e)]
+    return [e for e in pg.errs if not re.search(r"status of (400|409|422|500)", e)]
 
 
 def count_browsers():
@@ -223,6 +223,25 @@ try:
     ok("summary: the intro sentence", "These are the folders every backup drive gets for this project. Each card then goes into its own day and roll folders." in txt)
     ok("summary: the old Destination folders wizard is gone from Setup", pg.locator("#r-wiz").count() == 0)
     ok("summary: not a native dialog button, Use original layout offered", pg.locator("#fo-sum [data-fo=orig]").count() == 1)
+
+    # ---------------------------------------------------------------- camera name for folders (slug)
+    ok("slug: one field per camera with the real label", pg.locator("#fo-sum input[data-cam]").count() == 2 and "Camera name for folders" in pg.inner_text("#fo-sum"))
+    ok("slug: the field and its button sit on one row (fieldrow)", pg.locator("#fo-sum .fr .fr-c input[data-cam] ~ .btn").count() == 2)
+    ok("slug: the locked camera says why, in view", "Locked after its first offload." in pg.inner_text("#fo-cs-11-h") and pg.input_value("#fo-cs-11") == "BMD6K", pg.inner_text("#fo-cs-11-h"))
+    pg.fill("#fo-cs-12", "sd-688 x")
+    ok("slug: typing keeps only uppercase A-Z and 0-9", pg.input_value("#fo-cs-12") == "SD688X", pg.input_value("#fo-cs-12"))
+    pg.fill("#fo-cs-12", "BMD6K"); pg.click('#fo-sum [data-fo=slug][data-cam="12"]'); pg.wait_for_timeout(300)
+    ok("slug: a name another camera uses is refused beside the field", "Another camera already uses BMD6K" in pg.inner_text("#fo-cs-12-h") and pg.input_value("#fo-cs-12") == "BMD6K", pg.inner_text("#fo-cs-12-h"))
+    pg.fill("#fo-cs-12", "SD688"); pg.click('#fo-sum [data-fo=slug][data-cam="12"]'); pg.wait_for_timeout(500)
+    ok("slug: a free name is saved and the field says so", mock.cams[1]["slug"] == "SD688" and "Saved." in pg.inner_text("#fo-cs-12-h") and pg.input_value("#fo-cs-12") == "SD688", pg.inner_text("#fo-cs-12-h"))
+    pg.fill("#fo-cs-11", "BMD6KX"); pg.click('#fo-sum [data-fo=slug][data-cam="11"]'); pg.wait_for_selector(".dlg")
+    ok("slug: changing a locked name asks in a dialog with the service's sentence", "has offloads. A new name starts a new folder name; old folders stay." in dlg_text(pg) and not pg.dialogs, dlg_text(pg))
+    ask_click(pg, "no")
+    ok("slug: Keep puts the old name back and changes nothing", pg.input_value("#fo-cs-11") == "BMD6K" and mock.cams[0]["slug"] == "BMD6K")
+    pg.fill("#fo-cs-11", "BMD6KX"); pg.click('#fo-sum [data-fo=slug][data-cam="11"]'); pg.wait_for_selector(".dlg"); ask_click(pg, "go"); pg.wait_for_timeout(500)
+    ok("slug: Change name sends confirm and saves", mock.cams[0]["slug"] == "BMD6KX" and any(c[1] == "/camera/11/slug" and c[2].get("confirm") is True for c in mock.calls))
+    mock.cams[0]["slug"] = "BMD6K"; mock.cams[1]["slug"] = None
+    pg.evaluate("show('setup')"); pg.wait_for_selector("#fo-sum [data-fo=edit]", timeout=15000); pg.wait_for_timeout(500)
 
     # ---------------------------------------------------------------- editor opens
     pg.click("#fo-sum [data-fo=edit]")
