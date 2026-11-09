@@ -120,6 +120,23 @@ PCM_NAMES = {"pcm_s16le": "Linear PCM", "pcm_s24le": "Linear PCM", "pcm_s32le": 
 GENERIC_TRACK_NAMES = {"", "soundhandler", "sound media handler", "sound handler", "audio", "audiohandler", "core media audio"}
 
 
+def pixel_aspect(sar):
+    """ffprobe's sample_aspect_ratio ("4:3", "1:1", "0:1" = unknown) -> the pixel aspect as a number, or None when it is not given. 1.0 = square pixels."""
+    try:
+        n, d = str(sar).replace("/", ":").split(":")
+        n, d = float(n), float(d)
+        return round(n / d, 4) if n > 0 and d > 0 else None
+    except (ValueError, ZeroDivisionError):
+        return None
+
+
+def squeeze_fields(tech):
+    """{pixel_aspect, squeeze} for a clip payload: pixel_aspect is the stored SAR as a number (null if ffprobe gave none); squeeze is the desqueeze factor
+    to apply to the width (1.0 for square pixels, e.g. 1.3333 for 4:3 anamorphic pixels)."""
+    pa = pixel_aspect((tech or {}).get("sar"))
+    return {"pixel_aspect": pa, "squeeze": pa if pa and abs(pa - 1.0) > 0.01 else (1.0 if pa else None)}
+
+
 def audio_info(streams):
     """Audio metadata from the ffprobe audio streams: a one-line description, track count, channels, sample rate, bit depth and track names (only real names)."""
     if not streams:
@@ -221,6 +238,7 @@ def probe(path):
                  date=tags.get("creation_time"), reel=tags.get("reel_name"))
         # device fields for the settings checks (iPhone, GoPro, Insta360 ...): all from the ffprobe JSON already read, no extra I/O
         if v:
+            m.update(sar=v.get("sample_aspect_ratio"), dar=v.get("display_aspect_ratio"))          # pixel shape from ffprobe ("4:3" = anamorphic), for the player's auto-desqueeze
             m.update(profile=v.get("profile"), pix_fmt=v.get("pix_fmt"), bit_depth=_bits(v), transfer=v.get("color_transfer"), primaries=v.get("color_primaries"),
                      video_bps=int(v["bit_rate"]) if str(v.get("bit_rate") or "").isdigit() else None, vfr=_vfr(v))
         for k_out, keys in (("make", ("com.apple.quicktime.make", "make")), ("model", ("com.apple.quicktime.model", "model")), ("software", ("com.apple.quicktime.software", "software", "encoder")),
