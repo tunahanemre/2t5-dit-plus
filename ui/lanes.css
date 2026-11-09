@@ -1,0 +1,154 @@
+/* LANES (ui/lanes.js): the sync lanes of 2T5 SYNC+ and the DIT+ Sync tab. Look A: radius 0 everywhere, no one-sided colored edge on a row, card, icon or block (state lives in a full outline, a tint or a text/icon mark),
+   dark and light from the app tokens. Fixed heights everywhere (toolbar 44, ruler 24, camera row 56, sound row 44, dashed row 40, strips 48 each, status 24): nothing here changes a size when a state changes
+. Selection is an inset ring (box-shadow), never a border-width change. */
+.p0{--pc:var(--p0)}.p1{--pc:var(--p1)}.p2{--pc:var(--p2)}.p3{--pc:var(--p3)}.p4{--pc:var(--p4)}.p5{--pc:var(--p5)}.p6{--pc:var(--p6)}.p7{--pc:var(--p7)}.p8{--pc:var(--p8)}
+.ln-root{position:relative;display:flex;flex-direction:column;min-width:0;min-height:0;height:100%;background:var(--bg);color:var(--ink);font-size:var(--t1)}
+:where(.ln-root) button{font:inherit}
+.ln-grow{flex:1;min-width:8px}
+/* toolbar */
+.ln-tb{flex:none;height:44px;display:flex;align-items:center;gap:var(--s2);padding:0 var(--s4);overflow-x:auto;overflow-y:hidden;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--bg) 70%,var(--surface));scrollbar-width:thin}
+.ln-tb>*{flex:none}.ln-tb>.ln-grow{flex:1 1 auto}
+.ln-root .btn.pri{box-shadow:none}
+.ln-tb .btn{height:32px;min-height:32px;padding:0 var(--s3);font-size:var(--t1)}
+.ln-tb .btn .ic{display:inline-flex}
+.ln-gl{font:700 11px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+/* a control group = ONE complete box: 1 px outer border, cells split by 1 px dividers (a gap on a line-colored ground), the label is the first cell. Every control is 32 px high. */
+.ln-seg{display:inline-flex;align-items:stretch;height:32px;box-sizing:border-box;border:1px solid var(--line2);background:var(--line2);gap:1px}
+.ln-seg>.ln-gl{display:flex;align-items:center;padding:0 var(--s2);background:var(--surface2)}
+.ln-sw{display:flex;gap:1px;background:var(--line2)}
+.ln-c{display:inline-flex;align-items:center;justify-content:center;gap:var(--s1);min-width:0;height:100%;padding:0 var(--s2);border:0;background:var(--surface);color:var(--muted);font:700 11px var(--mono);letter-spacing:.06em;text-transform:uppercase;white-space:nowrap}
+.ln-c:hover:not([disabled]):not([aria-checked=true]){color:var(--ink);background:var(--surface2)}
+.ln-c[aria-checked=true]{background:var(--accent);color:var(--accent-ink)}
+.ln-c[disabled]{opacity:.5;cursor:not-allowed}
+.ln-c.ln-dly{padding:0 var(--s2)}
+.ln-tb .btn.ln-b{border:1px solid var(--line2);background:var(--surface);color:var(--muted);font:700 11px var(--mono);letter-spacing:.06em;text-transform:uppercase}
+.ln-tb .btn.ln-b:hover{color:var(--ink);background:var(--surface2)}
+.ln-tb .btn.pri.ln-b{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.ln-root :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* the frame */
+.ln-wrap{position:relative;flex:1 1 0;min-height:0}
+.ln-scroll{position:absolute;inset:0;overflow:auto;overscroll-behavior:contain;background:var(--bg)}
+.ln-inner{position:relative;min-width:100%}
+.ln-row{display:flex;position:relative;border-bottom:1px solid var(--line);background:var(--bg)}
+.ln-ruler{position:sticky;top:0;z-index:6;height:24px;background:var(--surface2)}
+.ln-ruler .ln-rh{font:700 10px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.ln-t{position:relative;flex:none;height:100%}
+.ln-ruler .tick{position:absolute;top:0;height:24px;padding-left:4px;border-left:1px solid var(--line2);font:600 10px/24px var(--mono);color:var(--muted);white-space:nowrap}
+.ln-h{position:sticky;left:0;z-index:4;flex:none;width:176px;height:100%;display:flex;align-items:center;gap:var(--s2);padding:0 var(--s2) 0 var(--s4);border-right:1px solid var(--line2);background:var(--surface);color:var(--ink);font:700 12px var(--sans);overflow:hidden}
+.ln-h .ln-tn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ln-h .ln-k{color:var(--muted);display:inline-flex;flex:none}
+.ln-h .ln-hm{flex:none;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border:1px solid transparent;background:none;color:var(--muted);padding:0}
+.ln-h .ln-hm:hover{background:var(--surface2);border-color:var(--line2);color:var(--ink)}
+.ln-ri{flex:1;min-width:0;height:28px;padding:0 6px;border:1px solid var(--accent);background:var(--surface2);color:var(--ink);font:700 12px var(--sans)}
+.ln-ri[aria-invalid=true]{border-color:var(--bad)}
+.ln-sec{position:relative;height:22px;display:flex;align-items:center;background:var(--surface2);border-bottom:1px solid var(--line);font:700 10px var(--mono);letter-spacing:.1em;color:var(--muted)}
+.ln-sec span{position:sticky;left:var(--s4)}
+.ln-lane.over,.ln-new.over,.ln-lt.over{box-shadow:inset 0 0 0 2px var(--accent);background:var(--accent-soft)}
+.ln-lane.over .ln-h,.ln-new.over .ln-h{background:var(--accent-soft)}
+.ln-new .ln-t{border:1px dashed var(--line2);margin:4px 8px;height:calc(100% - 8px);background:transparent}
+.ln-new .ln-nh{color:var(--muted);font-weight:600;font-size:12px;white-space:nowrap}
+.ln-new .ln-nh .ln-tn{white-space:nowrap}
+.ln-new .ln-nh:hover{color:var(--ink);background:var(--surface2);cursor:pointer}
+/* blocks */
+.blk{position:absolute;z-index:3;margin-top:3px;box-sizing:border-box;overflow:hidden;display:flex;flex-direction:column;justify-content:center;gap:1px;padding:2px 6px;border:1px solid var(--line2);background:var(--surface);color:var(--ink);font-size:11px;line-height:14px;cursor:grab;user-select:none;-webkit-user-select:none;touch-action:none}
+.blk .ln-bn{display:flex;align-items:center;gap:var(--s1);min-width:0;font-weight:700}.blk .ln-bn .ln-bt{flex:0 1 auto}.blk .ln-bn .sw{margin-left:auto}
+.blk .ln-bt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.blk .sw{flex:none;width:8px;height:8px;background:var(--pc)}
+.blk .ln-bs{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font:600 10px var(--mono);letter-spacing:.03em}
+
+.blk.two .ln-bs{display:none}
+
+.blk:hover{border-color:var(--faint)}
+.blk.sel{box-shadow:inset 0 0 0 2px var(--accent);background:var(--accent-soft)}
+.blk:focus-visible{outline:2px solid var(--accent);outline-offset:1px;z-index:3}
+.blk.s-cand,.blk.s-drift{border-color:var(--warn)}.blk.s-cand .ln-bs,.blk.s-drift .ln-bs{color:var(--warn)}
+.blk.s-nomatch{border-color:var(--bad)}.blk.s-nomatch .ln-bs{color:var(--bad-text)}
+.blk.s-locked{border-color:var(--faint)}.blk.s-locked .ln-bs{color:var(--ink)}
+.blk.s-pending,.blk.s-notsynced{background-image:repeating-linear-gradient(135deg,transparent 0 5px,color-mix(in srgb,var(--faint) 35%,transparent) 5px 6px);background-color:var(--surface)}
+.blk.s-offline{opacity:.6;border-style:dashed}
+.blk.early::before{content:"\25C0";position:absolute;left:1px;top:1px;font-size:8px;color:var(--warn)}
+body.ln-dragging,body.ln-dragging *{cursor:grabbing!important}
+.ln-ghost{position:fixed;z-index:200;pointer-events:none;padding:4px 8px;border:1px solid var(--accent);background:var(--surface);color:var(--ink);font:700 11px var(--mono);box-shadow:var(--shadow)}
+/* groups */
+.ln-groups{position:absolute;top:24px;bottom:0;right:0;pointer-events:none;z-index:2;overflow:hidden}
+.ln-grp{position:absolute;box-sizing:border-box;border:0;background:color-mix(in srgb,var(--accent) 9%,var(--bg));pointer-events:none}
+.ln-grp.hi{background:color-mix(in srgb,var(--accent) 17%,var(--bg))}
+.ln-gn{position:absolute;top:1px;box-sizing:border-box;height:17px;max-width:180px;padding:0 var(--s2);border:1px solid var(--line2);background:var(--surface);color:var(--ink);font:700 10px/15px var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:auto;cursor:text}
+.ln-gn.hi{border-color:var(--accent);color:var(--accent)}
+.ln-gi{position:absolute;top:0;height:19px;width:160px;padding:0 var(--s2);border:1px solid var(--accent);background:var(--surface2);color:var(--ink);font:700 10px var(--mono);pointer-events:auto}
+/* empty state and drop outline: both sit INSIDE the same frame, they never push anything */
+.ln-empty{position:absolute;left:176px;right:0;top:46px;bottom:0;z-index:7;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--s3);padding:0 var(--s5);text-align:center;pointer-events:none;visibility:hidden}
+.ln-empty.on{visibility:visible}
+.ln-empty p{margin:0;max-width:520px;font-size:var(--t3);color:var(--muted);background:color-mix(in srgb,var(--bg) 88%,transparent);padding:var(--s2)}
+.ln-eb{display:flex;gap:var(--s2);pointer-events:auto}
+.ln-eb .btn{min-height:36px}
+.ln-outline{position:absolute;inset:0;z-index:20;pointer-events:none;border:2px dashed var(--accent);background:color-mix(in srgb,var(--accent) 7%,transparent);display:flex;align-items:center;justify-content:center;opacity:0}
+.ln-outline span{padding:var(--s2) var(--s4);background:var(--surface);border:1px solid var(--accent);font:700 13px var(--mono);letter-spacing:.04em}
+.ln-wrap.dropping .ln-outline{opacity:1}
+/* strips: always present, fixed height */
+.ln-strips{flex:none;border-top:1px solid var(--line2);background:var(--bg)}
+.ln-strip{display:flex;height:48px;border-bottom:1px solid var(--line)}
+.ln-sh{flex:none;width:176px;display:flex;align-items:center;justify-content:space-between;gap:var(--s2);padding:0 var(--s4);border-right:1px solid var(--line2);background:var(--surface)}
+.ln-sh h3{margin:0;font:700 12px var(--sans)}
+.ln-cnt{font:700 10px var(--mono);color:var(--muted)}
+.ln-sc{flex:1;min-width:0;display:flex;align-items:center;gap:6px;padding:0 var(--s2);overflow-x:auto;overflow-y:hidden}
+.ln-none{color:var(--muted);font:600 11px var(--mono);padding:0 var(--s2)}
+.ln-sc .blk.sb{position:relative;flex:none;width:176px;height:36px;margin:0;justify-content:center}
+.ln-sc .blk.sb .ln-bs,.ln-sc .blk.sb .ln-bc{display:none}
+.ln-sc .blk.sb .ln-br{font:600 10px var(--mono);color:var(--bad-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* status line */
+.ln-sbar{flex:none;height:24px;display:flex;align-items:center;gap:var(--s2);padding:0 var(--s4);border-top:1px solid var(--line);background:var(--surface2);font:600 11px var(--mono);overflow:hidden;white-space:nowrap}
+.ln-st{min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--ink)}.ln-st.bad{color:var(--bad-text)}.ln-st.ok{color:var(--ink)}.ln-st.warn{color:var(--warn)}
+.blk .ln-hl,.blk .ln-hw{flex:none;color:var(--muted);display:inline-flex}.blk .ln-hw{color:var(--warn)}
+.ln-ulink{flex:none;height:20px;padding:0 6px;border:1px solid var(--line2);background:var(--surface);color:var(--accent);font:700 10px var(--mono);text-transform:uppercase}
+.ln-uhint{color:var(--muted)}
+.ln-sr{display:inline-flex;align-items:center;gap:var(--s2);flex:none}
+/* narrow: a list of tracks with their clips and a Move to... button, no drag */
+.ln-narrow .ln-inner{min-width:0}
+.ln-narrow .ln-lt{border-bottom:1px solid var(--line)}
+.ln-narrow .ln-lt .ln-h{position:static;width:auto;height:40px;border-right:0;border-bottom:1px solid var(--line);z-index:1}
+.ln-narrow .ln-lr{display:flex;align-items:center;gap:var(--s2);padding:4px var(--s2);border-bottom:1px solid var(--line)}
+.ln-narrow .ln-lr .blk{position:relative;flex:1;min-width:0;height:44px;margin:0}
+.ln-narrow .ln-lr .ln-bs{display:flex}.ln-narrow .ln-lr .ln-bc{display:none}
+.ln-narrow .ln-mv{flex:none;height:44px;min-height:44px}
+.ln-narrow .ln-empty{left:0;top:0}
+.ln-narrow .ln-sh{width:96px}
+.ln-narrow .ln-sc .blk.sb{width:140px}
+/* menu */
+.ln-menu{position:fixed;z-index:210;min-width:200px;max-height:60vh;overflow:auto;background:var(--surface);border:1px solid var(--line2);box-shadow:var(--shadow);padding:4px 0}
+.ln-mi{display:block;width:100%;height:34px;padding:0 var(--s4);border:0;background:none;color:var(--ink);text-align:left;font:600 13px var(--sans);white-space:nowrap}
+.ln-mi:hover:not([disabled]),.ln-mi:focus-visible{background:var(--surface2);outline:0;box-shadow:inset 0 0 0 2px var(--accent)}
+.ln-mi[disabled]{color:var(--faint);cursor:not-allowed}
+.ln-msep{height:1px;margin:4px 0;background:var(--line)}
+/* drawer body pieces (the .dwr family is ui/drawer.css) */
+.dwr-sec{padding:var(--s4) var(--s5);border-bottom:1px solid var(--line)}
+.dwr-sec h3{margin:0 0 var(--s3);font:700 11px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.dwr-n{margin:var(--s2) 0 0;font-size:var(--t1);color:var(--muted)}
+.dwr-act{display:flex;flex-wrap:wrap;gap:var(--s2);margin-top:var(--s3)}
+.dwr-kv{display:grid;grid-template-columns:96px minmax(0,1fr);gap:var(--s1) var(--s3);margin:0;font-size:var(--t1)}
+.dwr-kv dt{color:var(--muted)}.dwr-kv dd{margin:0;overflow:hidden;text-overflow:ellipsis}
+.ln-pv{position:relative;height:200px;background:var(--wave-bg);border:1px solid var(--line);display:flex;align-items:center;justify-content:center;overflow:hidden}
+.ln-pv img{max-width:100%;max-height:100%;object-fit:contain}
+.ln-pvn{color:var(--muted);font:600 11px var(--mono)}
+.ln-fl{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);height:100%;max-width:100%;border:2px solid var(--pc,var(--accent));pointer-events:none}
+.ln-fl[hidden]{display:none}
+.ln-pvc{display:flex;align-items:center;gap:var(--s2);margin-top:var(--s2)}.ln-pvc label{color:var(--muted)}.ln-pvc select{height:32px}
+.ln-ch{display:flex;flex-direction:column;gap:var(--s2)}
+.ln-cr{display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:var(--s2);align-items:center}
+.ln-cr .cn{font:700 11px var(--mono);color:var(--muted);text-align:center}
+.ln-cr input{height:32px;min-width:0}
+.ln-on{height:32px;padding:0 var(--s3);border:1px solid var(--line2);background:var(--surface);color:var(--muted);font:700 11px var(--mono);text-transform:uppercase}
+.ln-on[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.ln-ap{display:flex;align-items:center;gap:var(--s3);margin:var(--s3) 0;color:var(--muted)}
+.ln-chseg .ln-c{padding:0 var(--s3)}
+.ln-fr{margin:var(--s2) 0}
+.ln-fr .ln-on[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.ln-pvm{max-width:100%;max-height:100%;display:block}
+.ln-sk{display:grid;grid-template-columns:auto 1fr;gap:var(--s2) var(--s4);margin:0 0 var(--s3)}.ln-sk dt{font:700 12px var(--mono)}.ln-sk dd{margin:0;color:var(--muted)}
+/* SYNC+ (the lanes fill the window): the status line is a complete box on the same 16 px edges as the toolbar; in the Sync tab the panel's own border is the box */
+.ln-root.ln-sp .ln-sbar{margin:0 var(--s4);border:1px solid var(--line2);background:var(--surface)}
+.ln-root.ln-sp .ln-strips{margin-bottom:0}
+@media (prefers-reduced-motion:reduce){.ln-root *{transition:none!important}}
+@media (max-width:760px){.ln-tb{gap:6px}.ln-g .ln-gl{display:none}}
+
+.ln-new .ln-nh{padding-left:calc(var(--s4) + 22px)}
