@@ -39,10 +39,13 @@ def _env_list(key):
 
 
 PROTECTED_NAME_RE = os.environ.get("DIT_FORMAT_PROTECTED_RE", "").strip()
+REGEX_BAD = False
 try:
     _PROTECTED_RES = [re.compile(PROTECTED_NAME_RE, re.I)] if PROTECTED_NAME_RE else []
 except re.error:
     _PROTECTED_RES = []
+    REGEX_BAD = True                       # a protected-name regex that does not compile must not silently drop that protection: lists_missing() turns Format off
+    logging.getLogger("dit.driveformat").error("DIT_FORMAT_PROTECTED_RE does not compile; Format is OFF until the launch file is fixed")
 PROTECTED_NAMES = _env_list("DIT_FORMAT_PROTECTED_NAMES")
 PROTECTED_UUIDS = frozenset(x.upper() for x in _env_list("DIT_FORMAT_PROTECTED_UUIDS"))
 PROTECTED_SERIAL_PREFIXES: tuple = _env_list("DIT_FORMAT_PROTECTED_SERIALS")
@@ -72,7 +75,7 @@ ALLOWED_COMBOS = {("GPT", "hfs"): ("JHFS+", "ExFAT"), ("GPT", "exfat"): ("JHFS+"
                   ("GPT", "apfs"): ("APFS",)}
 SCHEMES = {"GUID_partition_scheme": "GPT", "Apple_partition_scheme": "APM", "FDisk_partition_scheme": "MBR"}
 FS_KINDS = {"hfs": "hfs", "exfat": "exfat", "msdos": "msdos", "apfs": "apfs"}
-NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,10}$")
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,10}\Z")             # \Z, not $: "$" would accept a trailing newline
 SUGGEST_RE = re.compile(r"^\d+TEX\d\d$")
 
 # ---- the refusal texts (spec section 9; order: permanent first, then the ones that clear by waiting) ----------------------------------------------------
@@ -274,7 +277,13 @@ def lists_missing():
     Format stays off. Reading config only."""
     if protected_list_empty():
         return True
-    ex = {guard._norm(x) for x in config.EXCLUDED_VOLUMES}
+    if REGEX_BAD or (PROTECTED_NAME_RE and not _PROTECTED_RES):          # the regex was given but is not in force: fail closed
+        return True
+    if not (PROTECTED_NAMES or _PROTECTED_RES or PROTECTED_UUIDS or PROTECTED_SERIAL_PREFIXES):       # only the old config lists are filled: the format lists of the launch file are missing
+        return True
+    if not (REQUIRED_EXCLUDED and REQUIRED_SYSTEM):                       # a half-filled env (the required-name lists unset) must not pass as "all required names present"
+        return True
+    ex ={guard._norm(x) for x in config.EXCLUDED_VOLUMES}
     sy = {guard._norm(x) for x in config.SYSTEM_VOLUMES} | ex
     if not all(guard._norm(n) in ex for n in REQUIRED_EXCLUDED):
         return True
@@ -1042,7 +1051,7 @@ def evaluate(ctx, v, rd=None, *, probe_busy=False, since=None, exempt_index=Fals
     busy = ctx.busy_for(session_id, f) if hasattr(ctx, "busy_for") else False
     if busy:
         wait.append(hit("format_busy"))
-    if probe_busy and not perm:
+    if probe_busy and not perm and not wait:                  # a drive already known to be busy is reported, never probed with an unmount
         names, problem = _step(wait, "apps", lambda: rd.apps_on(mount)) or ([], "x")
         if problem:
             wait.append(hit("check_failed:apps"))
@@ -1463,6 +1472,12 @@ class Controller:
 
     def checked(self, body):
         """The person says 'I checked this drive': the quarantine and the unresolved marker end (audited)."""
+        with self.lock:
+            if self.active is not None or any(x.state in ("running", "unknown") for x in self.sessions.values()):
+                raise FormatError(409, "format_busy", TEXT["format_busy"])
+        who = re.sub(r"\s+", " ", str(body.get("who") or "")).strip()
+        if not 2 <= len(who) <= 60:
+            raise FormatError(400, "who", "Say who checked this drive (2 to 60 characters).")
         m = marker()
         uuid, serial = body.get("uuid") or m.get("uuid"), body.get("serial") or m.get("serial")
         n = resolve_quarantine(uuid, serial)
@@ -1686,6 +1701,8 @@ class Controller:
                 raise FormatError(409, "format_busy", TEXT["format_busy"])
             if marker_unresolved() and self.busy_for(s.id, f):
                 raise FormatError(409, "format_busy", TEXT["format_busy"])
+            if s.state != "ready" or str(body.get("token")).split(".")[0] in s.used:          # a second arm that finished late must not re-arm a session that is armed or running
+                raise FormatError(409, "stale", TEXT["stale"], state=s.state)
             s.used.add(str(body.get("token")).split(".")[0])
             self.active = s.id
             cd = self.countdown_s()
@@ -1776,10 +1793,14 @@ class Controller:
                 raise Changed("a new tick is needed")
             s.step = "saving the file list"
             files = self.idx.current_files(key)
+            sn, sb, errs = self.rd.scan_totals(f1["mount"])                      # ALWAYS a live walk of the disk, even when the review-time index says empty
+            if not files and (errs or sn):
+                ctx["fail"] = "archive_failed"
+                ctx["detail"] = {"list_files": 0, "list_bytes": 0, "scan_files": sn, "scan_bytes": sb, "scan_errors": errs[:5], "only_in_scan": sorted(self.rd.last_paths)[:8]}
+                raise Changed("archive_failed")                                  # the drive was empty in the index but holds files now: nothing is erased
             if files:
                 aid = self.idx.archive_for_format(key, nfc(f1["volume_name"]), s.armed["project"])
                 an, ab = self.idx.archive_totals(aid)
-                sn, sb, errs = self.rd.scan_totals(f1["mount"])
                 try:
                     u = os.statvfs(f1["mount"])
                     used = (u.f_blocks - u.f_bfree) * u.f_frsize
@@ -1797,6 +1818,9 @@ class Controller:
             ctx["ref"] = ref
 
             def started(argv):
+                # the busy checks again, right before diskutil: the archive scan above can take minutes, and a copy may have started on this drive meanwhile
+                if _in_use_job(self, f1) or self._busy_mount(f1["mount"]) or _in_use_index(self, f1, key, True):
+                    raise Refused([hit("in_use_job")])
                 audit.log("drive_format_started", drive=nfc(f1["volume_name"]), new_name=s.armed["name"], fs_from=f1["fs_name"], fs_to=s.armed["fs"], capacity=f1["capacity"], serial=f1["serial"], uuid=f1["volume_uuid"],
                           device=f1["device"], whole=f1["whole"], files=ctx["files"], bytes=ctx["bytes"], archive=ctx["aid"], project=s.armed["project"], jobs=[(r["job"], r["role"]) for r in ledger(f1)],
                           copies=s.armed["copies"], delivery_notes=s.armed["notes"], ticks=s.armed["ticks"], who=s.armed["who"], host=socket.gethostname(), session=s.id, origin=s.origin, argv=argv, audit_ref=ref)
