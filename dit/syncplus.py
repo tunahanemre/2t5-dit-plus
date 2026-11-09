@@ -133,10 +133,10 @@ def _watch_parent(pid, ppid0):
 
 
 def health():
-    return {"sync_only": True, "protocol": PROTOCOL, "nonce": NONCE, "build": _build(), "pid": os.getpid(), "ppid": os.getppid()}
+    return {"sync_only": True, "protocol": PROTOCOL, "nonce": NONCE, "build": build_stamp(), "pid": os.getpid(), "ppid": os.getppid()}
 
 
-def _build():
+def build_stamp():
     try:
         with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "BUILD")) as f:
             return f.read().strip()[:120]

@@ -923,7 +923,8 @@ def run(spec):
     for lm in ("raw (no dailies)", "raw (timecode differed)"):
         bad = [i["name"] for v in days.values() for i in v if i.get("link_mode") == lm]
         if bad:
-            warns.append(("%d clips have no dailies: playing RAW." if lm == "raw (no dailies)" else "%d clips: the dailies' timecode or length differed from the original, so the RAW is linked.") % len(bad))
+            warns.append((("%d clips have no dailies: playing RAW." % len(bad)) if len(bad) != 1 else "1 clip has no dailies: playing RAW.") if lm == "raw (no dailies)"
+                         else "%d clip%s: the dailies' timecode or length differed from the original, so the RAW is linked." % (len(bad), "" if len(bad) == 1 else "s"))
     unproven = [i["name"] for v in days.values() for i in v for lk in i["links"] if lk.get("no_evidence")]
     if unproven:
         warns.append("%d clip(s) were paired by hand with no proof of the offset (set to 0, check by ear): %s" % (len(unproven), ", ".join(unproven[:5])))

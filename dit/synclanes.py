@@ -67,9 +67,18 @@ def label_cameras(jid):
         if avsync.kind_of(m) != "video":
             continue
         label = _auto_label(job["project_id"], m, r["rel"], job["source_path"])
-        if ((m.get("camera") or {}).get("label")) == label:
+        reel = None
+        if not (m.get("technical") or {}).get("reel"):                    # a file with no reel tag: the reel is the camera's own roll name in the file name (A001C001 -> A001)
+            mm_ = re.match(r"^([A-Za-z]\d{3})(?=[A-Za-z_]|\d{2}|$)", os.path.basename(r["rel"])) or next((x for x in (re.match(r"^([A-Za-z]\d{3})$", p) for p in r["rel"].split("/")[:-1]) if x), None)
+            reel = mm_.group(1).upper() if mm_ else None
+        if ((m.get("camera") or {}).get("label")) == label and not reel:
             continue
-        db.update_meta(jid, r["rel"], lambda mm, lb=label: mm.__setitem__("camera", {**(mm.get("camera") or {}), "label": lb}))
+
+        def put(mm, lb=label, rl=reel):
+            mm["camera"] = {**(mm.get("camera") or {}), "label": lb}
+            if rl:
+                mm.setdefault("technical", {})["reel"] = rl
+        db.update_meta(jid, r["rel"], put)
 
 
 # ---------------------------------------------------------------------------------------------------------------- reading the model

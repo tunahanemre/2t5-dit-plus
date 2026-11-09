@@ -118,7 +118,7 @@ def preview(pid, q):
         warns.append({"id": id_, "text": text, "n": n})
     nd = [i for i in items if i.get("link_mode") in ("raw (no dailies)",)]
     if opts["media"] == "dailies" and nd:
-        w("no_dailies", "%d clips have no dailies: playing RAW." % len(nd), len(nd))
+        w("no_dailies", ("%d clips have no dailies: playing RAW." % len(nd)) if len(nd) != 1 else "1 clip has no dailies: playing RAW.", len(nd))
     if len(rate_n) > 1:
         w("mixed_rates", "Clips have different frame rates (%s). The sequence uses the most common rate. Use One sequence per frame rate to keep each." % ", ".join("%g" % r for r in sorted(rate_n)), len(rate_n))
     drifting = [i for i in items for lk in i["links"] if lk.get("drift_flag")]

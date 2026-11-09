@@ -19,7 +19,8 @@ Every lanes/track/browse payload below has the same shape in both; only the pref
 * JSON in, JSON out. Errors: `{"error": "plain sentence"}` with 400 (bad value), 403 (not allowed), 404, 409 (conflict / refused by a rule), 422 (a name clash). Never a stack.
 * A **clip key** is `"<job_id>|<rel>"` (the rel is the path inside the registered folder). Bodies carry `{job_id, rel}` objects; URLs carry the key URL-encoded.
 * A **track** is `{kind: "video"|"sound", label: string}`. `label` is the stable identity (the original camera label, or `user:<lane>` style label for a sound lane); `name` is what the person sees (rename rows applied). `id` = `"<kind>|<label>"`.
-* Times: `start_s` / `dur_s` in seconds on the session's time axis (time of day from timecode, else recording time, else `null`). A block with `start_s: null` has no time: draw it at the end of its lane in file order.
+* Times: `start_s` / `dur_s` in seconds on the session's time axis: `(day number - 1) * 86400 + time of day` (from timecode, else recording time, else `null`). A block with `start_s: null` has no time: draw it at the end of its lane in file order. Synced sound sits where its link puts it; the members of a multicam group are lined up by their synced offsets.
+* Track `label` rules: a camera track's label is the clip's ORIGINAL camera label (SYNC+ derives it once per body `Make Model <last 4 of serial>`, else reel letter `A cam`, else `Camera N` per source folder) or the label a hand placement wrote; a sound track's label is the recorder key (`Make|Model|Serial`) or, for a recorder with no serial, the card/folder name, or the lane a hand placement wrote. Use `name` for display and `id` for every call.
 * Text rules (spec 13) are applied on the server for every sentence it returns (`message`, `reason`, `warnings`). The page puts every name on the screen with `textContent`.
 
 ## 1. SYNC+ service: `/api/sp/*`
@@ -54,6 +55,8 @@ Child environment (scrubbed; the shell passes ONLY these): `PATH, HOME, LANG, DI
 Walk limits: depth 8, 3,000 media files and 100,000 entries per drop, 20,000 media files per session, 60 s wall clock; `ffprobe`/`ffmpeg` run with `-protocol_whitelist file`.
 
 `POST /api/sp/refresh` `{session}` -> `{batch}` re-reads files whose size or mtime changed (`Changed since it was added` clears) and re-matches them.
+
+Shell events (Go shell, not HTTP; see `docs/sync-plus-shell.md`): `sync:drop {dropId,x,y,nVideo,nSound,nFolder}` -> the page answers `Shell.PlaceDrop(dropId, target)`; `sync:added {batch}` / `sync:error`; `sync:undo` / `sync:redo` (Cmd-Z; the page calls `Shell.TextFocus(bool)`); `sync:menu {id}`. The page tells the shell which session is open with `Shell.SetSession(id)`.
 
 ### 1.4 Lanes
 
@@ -118,7 +121,7 @@ Rename (any track, channel, group) uses the existing `POST /api/names` (DIT+) / 
 ### 1.7 Clip preview (Dailies or RAW per `media_mode`)
 
 `GET /api/sp/clip/<key>/play` -> `{url, kind, mode: "raw"|"dailies", fallback: bool, message}`; `GET /api/sp/clip/<key>/media` (byte ranges); `/frame?t=`, `/thumb`, `/audio?track=mix|<n>` (MP3 made from the file, cached in `cache/`).
-`POST /api/sp/dailies/treat` `{clip: {job_id, rel}, as: "picture"|"dailies_of", of?: {job_id, rel}}` -> `{ok, message}`. `POST /api/sp/media-mode` `{session, mode}` -> `{ok, mode}`; `Dailies` is `enabled: false` (`Dailies (none yet)`) in `lanes.media.dailies_available` when no clip has dailies. **There is no route that makes dailies.**
+`POST /api/sp/dailies/treat` `{clip: {job_id, rel}, as: "picture"|"dailies_of", of?: {job_id, rel}}` -> `{ok, message}`. `POST /api/sp/media-mode` `{session, mode}` -> `{ok, mode}`; `lanes.media` = `{mode, dailies_available, dailies_label}`: when no clip has dailies `dailies_available` is false, `dailies_label` is `Dailies (none yet)` (the choice is disabled) and `lanes.media_mode` stays `raw` whatever was stored. **There is no route that makes dailies.**
 
 ### 1.8 Multicam, names, hand sync (session-scoped copies of the DIT+ contracts)
 
