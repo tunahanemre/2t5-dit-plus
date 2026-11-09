@@ -61,7 +61,7 @@
         <fieldset><legend>3 · File</legend><div class="row"><label class="f">Filename<select id="x-fpre">${Object.keys(o.filename_presets).map((k) => `<option value="${esc(k)}">${esc(FNAME_TXT[k] || k)}</option>`).join('')}</select></label>
           <label class="f">or your own, with {report} {scope} {project} {date} {time}<input id="x-fcustom" size="34" placeholder="{project} {scope} {report}"></label></div>
           <div class="pre" id="x-ex" aria-live="polite"></div>
-          <div class="row"><label class="f" style="flex:1 1 320px">Folder (remembered)<input id="x-folder" style="width:100%" value="${esc(keep['x-folder'] || o.folder)}" spellcheck="false"></label></div>
+          ${DITFieldRow.html({ id: "x-folder", label: "Folder (remembered)", value: keep["x-folder"] || o.folder, browse: true, mono: true })}
           <div class="muted small">The folder must already exist. Nothing is overwritten: a name that is taken gets -2, -3. Never a protected drive.</div></fieldset>
         <div class="dlg-foot"><span class="muted small grow" id="x-sum" role="status"></span><button class="btn" data-dlg-x2>Close</button><button class="btn pri" id="x-go" ${S.ro ? 'disabled' : ''}>Export</button></div><div id="xres"></div>`;
       $$('input,select', root).forEach((e) => { if (e.id && e.id in keep && e.type !== 'radio') { if (e.type === 'checkbox') e.checked = keep[e.id]; else e.value = keep[e.id]; } });
@@ -171,7 +171,7 @@
         <details class="sec2" id="m-opt" style="margin-top:12px"><summary>Options</summary>
           ${fmts.length > 1 ? `<div class="row"><label class="f">Format${seg('m-fmt', fmts.map((f) => [f, f.toUpperCase()]), M.fmt)}</label></div>` : '<div class="row" aria-hidden="true" style="visibility:hidden"><label class="f">Format<span class="seg"><label><span>HTML</span></label><label><span>PDF</span></label></span></label></div>'}   <!-- the slot stays when a Look has one format, so the buttons below never move -->
           <div class="row"><label class="f">Filename<select id="m-fpre">${Object.keys(o.filename_presets).map((k) => `<option value="${esc(k)}">${esc(FNAME_TXT[k] || k)}</option>`).join('')}</select></label><label class="f">or your own, with {report} {scope} {project} {date} {time}<input id="m-fcustom" size="30" placeholder="{project} {scope} {report}"></label></div>
-          <div class="row"><label class="f" style="flex:1 1 300px">Folder (remembered)<input id="m-folder" style="width:100%" value="${esc(keep['m-folder'] || o.folder)}" spellcheck="false"></label></div>
+          ${DITFieldRow.html({ id: "m-folder", label: "Folder (remembered)", value: keep["m-folder"] || o.folder, browse: true, mono: true })}
           <div class="row"><button class="linkbtn" id="m-all">All options (columns, layout, pictures)...</button></div></details>
         <div class="dlg-foot"><span class="why" id="m-why" role="status"></span><button class="btn" data-dlg-x2>Close</button><button class="btn pri" id="m-go" ${S.ro ? 'disabled' : ''}>Make</button></div>`;
       $$('input,select', root).forEach((e) => { if (e.id && keep[e.id] != null && e.type !== 'radio') e.value = keep[e.id]; });
