@@ -6,7 +6,7 @@ import hashlib, json, logging, mimetypes, os, re, socket, subprocess, sys, threa
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from dit import changetoken, firstrun, player, proxy, dailies, luts, power, decoders, homecopy, config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, logos, reports3, slate, slatereader, slateagent, slateai, export, joblog, wildcards, ale, csvout, clipmeta, choice, door, group, avsync, nle, standalone, clipsets, filmstrip, nleicons, fsbrowse, mediafacts, VERSION
+from dit import changetoken, firstrun, player, proxy, dailies, luts, power, decoders, homecopy, config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, logos, reports3, slate, slatereader, slateagent, slateai, export, joblog, wildcards, ale, csvout, clipmeta, choice, door, group, avsync, nle, standalone, clipsets, filmstrip, nleicons, fsbrowse, mediafacts, browserapi, VERSION
 
 PORT = int(os.environ.get("DIT_PORT", "2560"))
 UI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
@@ -701,6 +701,46 @@ def _ixicon(ext, q, body, h):
     png = mediafacts.type_icon_png(ext)
     if not png: return 404, {"error": "no icon for this type (the page draws its own)"}
     return 200, png, "image/png", [("Cache-Control", "max-age=86400")]
+
+def _ix_int(q, k):
+    v = q.get(k)
+    if v in (None, ""): return None
+    if not re.fullmatch(r"\d{1,15}", v): raise ValueError("%s is a whole number" % k)
+    return int(v)
+
+def _ix_day(q, k, end=False):
+    """YYYY-MM-DD (local day) -> epoch seconds; `end` = the last second of that day."""
+    v = q.get(k)
+    if v in (None, ""): return None
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", v): raise ValueError("%s is a date like 2026-11-09" % k)
+    t = time.mktime(time.strptime(v, "%Y-%m-%d"))
+    return int(t + 86399) if end else int(t)
+
+@route("GET", "/api/index/find")
+def _ixfind(q, body, h):
+    """The file browser's list (docs/BROWSER-API.md). ?drive=<key> &path=<folder, everything below> &archive=<id> &include_archives=1 &q= &kind=video|audio|image|doc|other &ext= &min_size= &max_size= (bytes)
+    &from= &to= (YYYY-MM-DD) &sort=name|size|mtime|kind|path|drive &order=asc|desc &limit= &offset=. Reads the saved lists only."""
+    arch = _ix_archive(q)
+    kind = q.get("kind") or None
+    if kind not in (None, "video", "audio", "image", "doc", "other"): raise ValueError("kind is video, audio, image, doc or other")
+    ext = q.get("ext") or None
+    if ext and not re.fullmatch(r"[A-Za-z0-9_+-]{1,16}", ext): raise ValueError("ext is an extension without the dot")
+    try:
+        return IDX.find(q=q.get("q", ""), drive=q.get("drive") or None, path=q.get("path", ""), archive=arch, include_archives=_ix_flag(q, "include_archives"), kind=kind, ext=ext,
+                        min_size=_ix_int(q, "min_size"), max_size=_ix_int(q, "max_size"), mtime_from=_ix_day(q, "from"), mtime_to=_ix_day(q, "to", True),
+                        sort=q.get("sort") or "name", order=q.get("order") or "asc", limit=_ix_int(q, "limit") or 200, offset=_ix_int(q, "offset") or 0)
+    except LookupError as e: return 404, {"error": str(e)}
+
+@route("GET", "/api/browser/cards")
+def _bwcards(q, body, h):
+    """Copied cards (offloads), newest first, for the browser's sidebar. ?project=<id> &limit=. Reads DIT+'s database only."""
+    return browserapi.cards(_ix_int(q, "project"), _ix_int(q, "limit") or 300)
+
+@route("GET", "/api/browser/card/(\\d+)/files")
+def _bwcard(jid, q, body, h):
+    """The files of one copied card as browser rows (name, path, size, mtime, icon, facts, thumb, copies). Reads DIT+'s database only; the card itself is never opened."""
+    try: return browserapi.card_files(int(jid))
+    except LookupError as e: return 404, {"error": str(e)}
 
 @route("GET", "/api/index/([^/]+)/archives")
 def _ixar(drive, q, body, h): return IDX.archives(urllib.parse.unquote(drive))

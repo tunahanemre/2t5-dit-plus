@@ -10,7 +10,7 @@ usage: DIT_VENV_PY=<server python> python3 tests/ui_drives_tab.py SHOT_DIR      
 import base64, json, os, struct, subprocess, sys, tempfile, urllib.request, zlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import SANDBOX, wait_for, quiet_first_run
-PORT = 2731
+PORT = int(os.environ.get("DIT_TEST_PORT", 2731))
 shots = sys.argv[1] if len(sys.argv) > 1 else None
 if shots:
     os.makedirs(shots, exist_ok=True)
@@ -160,6 +160,7 @@ try:
 
         pg.goto("http://127.0.0.1:%d/" % PORT); pg.wait_for_selector(".tab"); pg.wait_for_timeout(1500)
         pg.evaluate("sessionStorage.setItem('dit-ready-seen','1')")
+        pg.evaluate("delete window.DITBrowser")          # feature/browser: "Browse" now opens the file browser (tests/ui_browser.py). This script keeps testing the file DRAWER, which stays as the fallback and for History / Archives.
         pg.click('.tab[data-v="drives"]'); pg.wait_for_selector(".dx-card"); ck(pg.get_attribute('.tab[data-v="drives"]', "aria-selected") == "true" and pg.locator("#dx-root").count() == 1, "the Drives rail tab opens the Drives page and stays lit")
         go()
 
