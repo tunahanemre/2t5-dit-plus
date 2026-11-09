@@ -66,7 +66,7 @@ READY = session(
     choices={"formats": [{"id": "JHFS+", "label": "HFS+ Journaled", "help": "Mac OS Extended (Journaled). Mac only. Recommended: your standard for backup drives.", "enabled": True, "why_disabled": None, "default": True, "warning": None},
                          {"id": "APFS", "label": "APFS", "help": "APFS. Mac only. Needs a GUID drive. Not recommended for a spinning hard disk.", "enabled": False, "why_disabled": "APFS. Needs a GUID drive. This drive is not APFS.", "default": False, "warning": None},
                          {"id": "ExFAT", "label": "exFAT", "help": "exFAT. Mac and Windows. No journal: a pulled cable can damage it.", "enabled": True, "why_disabled": None, "default": False, "warning": None}],
-             "suggested_name": "4TEX01", "name_pattern": "letters, numbers, - and _, up to 11 characters", "current_name": "T7 Spare"},
+             "suggested_name": "4TEX01", "name_protected_re": "^(STUDIO-.*|STUDIO-ARCHIVE-.*|STUDIO-VAULT-.*|ARCH\\d.*|A001.*)$", "name_pattern": "letters, numbers, - and _, up to 11 characters", "current_name": "T7 Spare"},
     ticks=[{"id": "peer_unknown", "n": 1, "text": TXT_TICK1}, {"id": "unknown_files", "n": 2, "text": TXT_TICK2, "files": 1204, "bytes": 214_000_000_000}])
 REFUSED = session("refused", review={"verdict": {"ok": False, "text": "Cannot be formatted yet: This drive has camera folders on it (DCIM). DIT+ never formats a camera card. Format it in the camera."}, "header": {"name": "T7 Spare"}},
                   refusals=[{"code": "in_use_job", "text": "A copy is using this drive. Wait for it to finish.", "clears_by_waiting": True},

@@ -187,7 +187,7 @@
       verdict: rv.verdict, contents: od ? { files: od.files, bytes: od.bytes, folders: od.top_folders || [], updated: 'just now' } : null,
       offloads: rv.offloads || [], projects: rv.projects || [], other: rv.other_copies || [], unknown: rv.unknown, ending: rv.ending || [],
       ticks: s.ticks || [], refusals: s.refusals || [],
-      choices: ch.formats ? { suggestion: ch.suggested_name, current: ch.current_name, pattern: ch.name_pattern, formats: ch.formats.map((f) => ({ id: f.id, label: f.label, note: f.help, disabled: f.enabled === false, why: f.why_disabled, warning: f.warning, def: !!f.default })) } : null,
+      choices: ch.formats ? { name_protected_re: ch.name_protected_re, suggestion: ch.suggested_name, current: ch.current_name, pattern: ch.name_pattern, formats: ch.formats.map((f) => ({ id: f.id, label: f.label, note: f.help, disabled: f.enabled === false, why: f.why_disabled, warning: f.warning, def: !!f.default })) } : null,
     };
   }
   async function review() {
