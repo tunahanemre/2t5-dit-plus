@@ -349,6 +349,8 @@ def test_the_armed_id_is_single_use_even_for_two_concurrent_runs(rig, monkeypatc
 
 
 def test_the_server_floor_cannot_be_lowered(rig, monkeypatch):
+    import re
+    assert re.search(r"^COUNTDOWN_FLOOR_S = 5$", open(df.__file__).read(), re.M)                                  # the shipped floor (the rig lowers it for the other tests)
     monkeypatch.setattr(df, "COUNTDOWN_FLOOR_S", 5)
     for v in (0, 1, -3, "x", None):
         db.set_setting("format_countdown_s", v)
@@ -393,6 +395,7 @@ def test_arm_checks_token_typed_name_ticks_and_fields(rig):
     bad("stale", 409, token="garbage")
     bad("ticks", 400, ticks="nope")
     bad("ticks", 409, ticks=["forged_tick"])
+    bad("ticks", 409, ticks=["unknown_files", "forged_tick"])                                                  # every real tick given, plus a forged id
     # a token from another session for the same drive is refused too
     pub_b = rig.review(mp)
     bad("changed", 409, token=pub_b["token"])
