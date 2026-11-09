@@ -202,7 +202,7 @@
     const b = e.target.closest('[data-al]'); if (!b) return;
     const id = +b.dataset.id, a = items.find((x) => x.id === id), g = gone.find((x) => x.a.id === id);
     switch (b.dataset.al) {
-      case 'linkdetails': close(true); if (typeof openStatus === 'function') openStatus(true); { const s = document.getElementById('stat'); if (s) s.focus(); } return;
+      case 'linkdetails': close(true); if (window.DITMacs && DITMacs.openFor()) return; if (typeof openStatus === 'function') openStatus(true); { const s = document.getElementById('stat'); const f = s && (s.querySelector('button') || s); if (f) f.focus(); } return;
       case 'markall': return markAllRead();
       case 'dismissall': return dismissMany(items.slice());
       case 'dismiss': return a && dismissMany([a]);
@@ -240,7 +240,7 @@
 
   /* ---------- the link alert (UI2) ----------
      The banner is gone; the header icon turns red (repl.js) and THIS alert
-     says why. It is raised when the other Mac goes away (after 8 s of being away, so a blip is not an alert), kept out of Dismiss (nothing to dismiss), and resolves by itself when the Mac
+     says why. It is raised when the other Mac goes away (repl.js gives the line only after the Mac has been gone for a minute, so a blip is not an alert), kept out of Dismiss (nothing to dismiss), and resolves by itself when the Mac
      is back (an unread one disappears, a read one is forgotten, so the next time is new again). "Details" opens the same link panel the icon opens. Same for "sync paused: different versions". */
   const VID = 2147483000, AWAY_MS = 8000;
   let base = [], linkAlert = null, awayTimer = 0;
@@ -258,7 +258,7 @@
       return;
     }
     if (linkAlert) { if (linkAlert.text === info.line) return; return set(); }
-    if (info.state === 'away') awayTimer = setTimeout(set, AWAY_MS); else set();
+    if (info.state === 'away' && !info.waited) awayTimer = setTimeout(set, AWAY_MS); else set();       /* with the per-Mac code (waited) repl.js already held the line back for a minute; without it (older server) the 8 s timer stays */
   }
   document.addEventListener('dit-link', (e) => onLink(e.detail));
   if (window.__link) onLink(window.__link);

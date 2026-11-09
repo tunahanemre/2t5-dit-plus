@@ -1,0 +1,49 @@
+/* MACS (fix/rel-icons): the header icons, the tooltip and the Mac popup. Look A: radius 0, no left stripes, complete boxes, selected = solid cyan. Dark and Light from the app tokens.
+   Requirement: one icon per Mac, green or red for each paired one, the computer name on hover;
+   the block below has a FIXED width (room for three Macs), icons are left aligned in it, a color change never changes a size. */
+
+/* ---------- the block: fixed width, whatever the number of Macs ---------- */
+.top .macs{--mx-w:34px;display:flex;align-items:center;justify-content:flex-start;gap:2px;flex:none;width:calc(var(--mx-w)*3 + 4px);height:44px;min-width:0}
+.top .macs>.mac-ic{position:relative;flex:0 1 var(--mx-w);width:var(--mx-w);min-width:18px;height:44px;padding:0;border:1px solid transparent;background:none;color:var(--faint);display:inline-flex;align-items:center;justify-content:center;letter-spacing:0;text-transform:none}
+.top .macs>.mac-ic:hover{background:var(--surface2);border-color:var(--line)}
+.top .macs>.mac-ic:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.mac-ic .mx-svg{width:24px;height:20px;overflow:visible;display:block}
+/* neutral = this Mac; green = connected; red = away or paused */
+.top .macs>.mac-ic.self{color:var(--muted)}
+.top .macs>.mac-ic.ok{color:var(--ok-text)}
+.top .macs>.mac-ic.bad{color:var(--bad-text)}
+.top .macs>.mac-ic.neutral{color:var(--faint)}
+.mac-ic.ok .mx-svg{filter:drop-shadow(0 0 5px var(--glow-ok))}
+.mac-ic.bad .mx-svg{filter:drop-shadow(0 0 5px var(--glow-bad))}
+/* "this Mac": a filled screen (shape) and a short bar under the icon, on top of the neutral colour */
+.mac-ic.self::after{content:"";position:absolute;left:50%;bottom:6px;width:12px;height:2px;margin-left:-6px;background:currentColor}
+/* phone: the header has 4 px to spare with a job indicator showing, so the block is no wider than the old single icon (46 px): room for two Macs, more of them shrink to share it */
+@media (max-width:520px){.top .macs{--mx-w:22px;width:calc(var(--mx-w)*2 + 2px)}.top .macs>.mac-ic{min-width:12px}.mac-ic .mx-svg{width:18px;height:15px}}
+
+/* ---------- the popup (a KIT.dialog; its size is the app-wide dialog size). Every row is drawn from the start, so nothing moves when the values arrive ---------- */
+.dlg.mx .dlg-body{display:flex;flex-direction:column;overflow:hidden;padding:0 var(--s4)}
+.mx-wrap{display:flex;flex-direction:column;flex:1 1 auto;min-height:0}
+.mx-scroll{flex:1 1 auto;min-height:0;overflow:auto;padding-bottom:var(--s2)}
+.mx-foot{flex:none;margin:0;padding:6px 0 8px}.mx-foot .btn{min-height:28px;height:28px}
+.mx-dl{margin:0}
+.mx-h{margin:var(--s1) 0 0;height:22px;line-height:22px;box-sizing:border-box;border-bottom:1px solid var(--line);font:700 11px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.mx-dl{padding-top:var(--s1)}
+.mx-r{display:grid;grid-template-columns:140px minmax(0,1fr);align-items:center;gap:var(--s3);height:26px;border-bottom:1px solid var(--line)}
+.mx-r dt{font:600 12px var(--mono);letter-spacing:.03em;color:var(--muted);white-space:nowrap}
+.mx-r dd{margin:0;display:flex;align-items:center;gap:var(--s2);min-width:0}
+.mx-v{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:var(--t2)}
+.mx-v.muted{color:var(--muted)}
+.mx-v[data-state=connected]{color:var(--ok-text)}.mx-v[data-state=away],.mx-v[data-state=paused]{color:var(--bad-text)}
+.mx-ip6{font:500 12px var(--mono)}
+.mx-r .btn{min-height:22px;height:22px;flex:none;padding:0 var(--s2)}
+.mx-copy{width:68px}
+.mx-editbox{display:flex;flex:1 1 auto;min-width:0;gap:var(--s2);align-items:center}
+.mx-in{flex:1 1 auto;min-width:0;height:24px;padding:0 var(--s2)}
+@media (max-width:520px){.mx-r{grid-template-columns:116px minmax(0,1fr);gap:var(--s2)}.mx-r.mx-2{height:40px}.mx-2 .mx-v{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;line-height:1.25}}
+
+/* ---------- the app's own tooltip ---------- */
+.mac-tip{position:fixed;z-index:200;display:flex;flex-direction:column;gap:2px;max-width:min(320px,calc(100vw - 16px));padding:8px 10px;background:var(--surface);border:1px solid var(--line2);box-shadow:var(--shadow);pointer-events:auto;color:var(--ink)}
+.mac-tip[hidden]{display:none}
+.mac-tip .mt-n{font:800 13px var(--sans);overflow-wrap:anywhere}
+.mac-tip .mt-s{font:600 11px var(--mono);letter-spacing:.03em;color:var(--muted);overflow-wrap:anywhere}
+

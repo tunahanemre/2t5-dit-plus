@@ -18,16 +18,7 @@ html{scroll-padding-top:calc(var(--hdr-h) + var(--s3))}
 .bars{position:fixed;top:var(--hdr-h);left:var(--rail-w);right:0;z-index:64;display:flex;flex-direction:column;pointer-events:none}
 .bars>*{pointer-events:auto;border-top:0}
 
-/* ---------- the link icon: two Macs, green when both are connected, red when one is not ---------- */
-.top .ibtn.stat{width:44px;height:44px;min-width:44px;padding:0;gap:0;justify-content:center;color:var(--faint);letter-spacing:0;text-transform:none}
-.top .ibtn.stat .lkic{width:30px;height:20px;overflow:visible}
-.top .ibtn.stat.ok{color:var(--ok-text)}
-.top .ibtn.stat.bad{color:var(--bad-text)}
-.stat .lk-mid{stroke-width:2.2}
-.stat.bad .lk-mid{stroke-dasharray:1.2 3.4;stroke-width:2.4}
-.stat.neutral .lk-mid{stroke-dasharray:1.2 3.4}
-.stat.ok .lkic{filter:drop-shadow(0 0 5px var(--glow-ok))}
-.stat.bad .lkic{filter:drop-shadow(0 0 5px var(--glow-bad))}
+/* ---------- the Mac icons: one computer per Mac, styled in macs.css (this file only reserves the slot) ---------- */
 
 /* ---------- the rail: 8 tabs, no logo tile, fits a 13-inch screen without scrolling ---------- */
 .tab .tl{display:block;white-space:nowrap}

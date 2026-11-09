@@ -222,10 +222,11 @@ th .u{text-transform:none}
 .lib-grid .clr .cl-id .small{display:none}.lib-grid .clr.snd{margin-left:0}
 
 /* ---------- dialog and form bits ---------- */
-.dlg-bg{position:fixed;inset:0;background:var(--scrim);backdrop-filter:blur(4px);display:flex;align-items:flex-start;justify-content:center;padding:4vh var(--s3);z-index:80;overflow:auto}
-.dlg{background:var(--surface);border:1px solid var(--line2);width:min(640px,100%);box-shadow:var(--shadow)}.dlg.wide{width:min(900px,100%)}
-.dlg>header{display:flex;align-items:center;justify-content:space-between;gap:var(--s2);padding:var(--s3) var(--s4);border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--surface);z-index:2}
-.dlg>header h2{margin:0;font:800 16px var(--sans)}.dlg-body{padding:6px var(--s4) var(--s4)}.dlg-foot{display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center;justify-content:flex-end;padding-top:var(--s3);border-top:1px solid var(--line);margin-top:var(--s4)}
+:root{--dlg-w:min(640px,100% - 32px);--dlg-h:min(560px,100dvh - 32px)}                 /* ONE popup size for the whole app (dialogs, modals, centered sheets): the size never follows the content, long content scrolls inside */
+.dlg-bg{position:fixed;inset:0;background:var(--scrim);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:0;z-index:80;overflow:hidden}
+.dlg,.dlg.wide{box-sizing:border-box;background:var(--surface);border:1px solid var(--line2);width:var(--dlg-w);height:var(--dlg-h);max-width:100%;max-height:100%;display:flex;flex-direction:column;overflow:hidden;box-shadow:var(--shadow)}
+.dlg>header{display:flex;align-items:center;justify-content:space-between;gap:var(--s2);padding:var(--s3) var(--s4);border-bottom:1px solid var(--line);flex:none;background:var(--surface);z-index:2}
+.dlg>header h2{margin:0;font:800 16px var(--sans)}.dlg-body{flex:1 1 auto;min-height:0;overflow:auto;padding:6px var(--s4) var(--s4)}.dlg-foot{display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center;justify-content:flex-end;padding-top:var(--s3);border-top:1px solid var(--line);margin-top:var(--s4)}
 .dlg-foot .why{color:var(--warn);font-weight:600;font-size:var(--t2);flex:1;text-align:left}
 .dlg fieldset{border:1px solid var(--line);margin:var(--s3) 0 0;padding:var(--s2) var(--s3) 10px;min-width:0}.dlg legend{font:700 11px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);padding:0 6px}
 .seg{display:inline-flex;border:1px solid var(--line2);flex-wrap:wrap;max-width:100%}.seg label{display:flex}.seg input{position:absolute;opacity:0;width:1px;height:1px}
@@ -280,7 +281,7 @@ th .u{text-transform:none}
   .lib-grid .lbody{grid-template-columns:1fr 1fr}.lib-grid .clr{grid-template-columns:1fr}
   .lib-bar #lq{max-width:none;flex-basis:100%}.bulk input.w{width:100%}
   .cl-f input.s{width:calc(50% - 6px)}
-  .dlg-bg{padding:0}.dlg,.dlg.wide{width:100%;min-height:100dvh}
+  /* popups keep the shared size on a phone too: the window minus a 16px gutter (--dlg-w, --dlg-h) */
   .dlg-foot .btn{flex:1}
   .calc .span2{grid-column:1/-1}
   .pgh h1{font-size:22px}

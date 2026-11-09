@@ -180,7 +180,7 @@ _LOCAL_WRITE = re.compile(r"^/api/(foldertree/(project/\d+(/full|/legacy)?|templ
 _DECODE = threading.BoundedSemaphore(2)                    # at most two footage decodes at once for the GET routes (frames, audio previews, slate images)
 
 
-_PAGE_EXACT = {"/api/settings", "/api/volume/eject", "/api/index/forget", "/api/index/restore", "/api/report/logo", "/api/report/logo/drop", "/api/fs/choose"}      # index forget/restore and the logo store are the person's clicks, not an agent's: they need the page cookie too (sec-2). eject = door verb drive.eject (privileged). The other privileged verbs: report/project delete+restore (_PAGE_PATH), group.* (OWNER_POST), drive_copy.lock/unlock (a setting, so /api/settings); card.clearance has no page route (door only)
+_PAGE_EXACT = {"/api/settings", "/api/node/name", "/api/volume/eject", "/api/index/forget", "/api/index/restore", "/api/report/logo", "/api/report/logo/drop", "/api/fs/choose"}      # index forget/restore and the logo store are the person's clicks, not an agent's: they need the page cookie too (sec-2). eject = door verb drive.eject (privileged). The other privileged verbs: report/project delete+restore (_PAGE_PATH), group.* (OWNER_POST), drive_copy.lock/unlock (a setting, so /api/settings); card.clearance has no page route (door only)
 
 
 _SP_STATIC_NO = {"index.html", "calc.html", "standalone.html"}          # DIT+'s own pages are not served by SYNC+'s private service
@@ -1962,6 +1962,8 @@ def _need_node():
 def _nstatus(q, body, h):
     _nauth(h); _need_node(); st = dual.status()
     st["you"] = dual.note_peer(h.headers.get("X-DIT-Slot"), h.headers.get("X-DIT-Uuid"), h.headers.get("X-DIT-Name"))
+    try: dual.PEER_READ[str(h.headers.get("X-DIT-Slot"))] = time.time()          # that Mac has just read our hello (names included): the "Not synced to ... yet" note ends
+    except Exception: pass
     return st
 
 @route("GET", "/api/node/changes")
@@ -2004,6 +2006,52 @@ def _nchoose(q, body, h):
 
 @route("GET", "/api/node/link")
 def _nlink(q, body, h): return dual.link_info(HUB)
+
+@route("GET", "/api/node/macs")
+def _nmacs(q, body, h):
+    """The team as a list (this Mac first) for the header icons. Loopback only: the tailnet listener never serves the roster."""
+    if h.read_only: return 403, {"error": "the team list is shown on the Mac itself"}
+    return {"macs": dual.macs_info()}
+
+@route("POST", "/api/node/name")
+def _nname(q, body, h):
+    """Rename THIS Mac inside the app (the macOS Computer Name is never touched; this release renames only the Mac you are on). Trimmed, at most 32 characters,
+    empty = the Computer Name. The other Macs read the new name from this Mac's hello on their next look. Loopback only."""
+    if h.read_only: return 403, {"error": "rename a Mac on that Mac itself, not over the tailnet"}
+    if not node.configured(): return 409, {"error": "this Mac is not set up to pair yet"}
+    nm = " ".join(str(body.get("name") or "").split())
+    if len(nm) > dual.NAME_MAX: return 400, {"error": "Use at most %d characters." % dual.NAME_MAX}
+    if nm:
+        for m in dual.macs_info():
+            if not m["self"] and (m["name"] or "").strip().lower() == nm.lower():          # best effort: the names this Mac knows about
+                return 409, {"error": "Another Mac in the team is already called %s." % m["name"]}
+    shown = node.set_display_name(nm)
+    audit.log("node_renamed", name=shown)
+    try:
+        if dual.SYNC is not None: dual.SYNC.kick.set()
+    except Exception: pass
+    return {"ok": True, "display_name": shown, "computer_name": node.computer_name(), "custom": bool(nm)}
+
+@route("GET", "/api/node/mac")
+def _nmac(q, body, h):
+    """Everything the icon popup shows about one Mac: status and cause, sync, the connection, the Tailscale device (allow-listed fields of ONE device, read with
+    `tailscale status --json` only) and the DIT+ port / version / sync version. ?id= is the Mac's id from `macs` of /api/node/link, or `self`. Loopback only."""
+    if h.read_only: return 403, {"error": "these details are shown on the Mac itself, not over the tailnet"}
+    from dit import tsinfo
+    want = q.get("id") or "self"
+    macs = dual.macs_info()
+    m = next((x for x in macs if x["self"]), None) if want == "self" else next((x for x in macs if str(x["id"]) == want), None)
+    if m is None: return 404, {"error": "no such Mac in this team"}
+    ts = tsinfo.read()
+    out = {"mac": m, "tailscale": {"installed": ts["installed"], "state": ts["state"], "message": ts.get("message") or "", "device": None}}
+    if ts["state"] in ("running", "starting"):
+        dev = ts.get("self") if m["self"] else tsinfo.match(ts, m.get("url"))          # the address the pairing recorded, never a name the peer sent
+        out["tailscale"]["device"] = tsinfo.public(dev)
+        if dev is None and not m["self"]: out["tailscale"]["message"] = "Not on the Tailscale network (it may be on the same Wi-Fi)."
+    pt = (str(m.get("url") or "").rsplit(":", 1) + [""])[1].split("/")[0]
+    out["dit"] = {"port": PORT if m["self"] else (int(pt) if pt.isdigit() else None), "version": m.get("version"), "sync_version": m.get("protocol")}
+    out["sync"] = None if m["self"] else {"state": m.get("sync_state"), "last_sync": m.get("synced_at"), "rows_waiting": m.get("rows_waiting"), "files_waiting": m.get("files_waiting")}
+    return out
 
 @route("GET", "/api/node/diskindex")
 def _ndiskindex(q, body, h):

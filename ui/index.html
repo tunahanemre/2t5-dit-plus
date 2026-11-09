@@ -27,6 +27,7 @@
 <link rel="stylesheet" href="/fieldrow.css"><!-- UI2: shared field + button row -->
 <link rel="stylesheet" href="/folders.css"><!-- PROJECT FOLDERS: summary card, editor drawer, templates, card identity, Backup B choice -->
 <link rel="stylesheet" href="/lanes.css"><link rel="stylesheet" href="/clipbrowse.css"><link rel="stylesheet" href="/sync-tab.css"><!-- SYNC+ / Sync tab lanes page -->
+<link rel="stylesheet" href="/macs.css"><!-- MACS: header icons, tooltip, popup -->
 <link rel="stylesheet" href="/shell.css"><!-- UI2: header, rail, phone bar, spacing scale (last: wins over the older files) -->
 <script src="/theme.js"></script>
 </head>
@@ -37,7 +38,7 @@
     <button class="chip" id="proj" title="Project and shooting day. Opens Setup."></button>
     <span id="dayc" hidden></span>
     <span class="grow"></span>
-    <button type="button" class="ibtn stat" id="stat" aria-expanded="false" aria-controls="stp" aria-label="Checking the other Mac" title="Checking the other Mac"><svg class="lkic" viewBox="0 0 30 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="3.5" width="9" height="7"/><path d="M0.5 13.5h11"/><rect x="19.5" y="3.5" width="9" height="7"/><path d="M18.5 13.5h11"/><path class="lk-mid" d="M12.5 7h5"/></svg></button>
+    <div class="macs stat neutral" id="stat" role="group" aria-label="Macs in this team" data-count="0"></div><!-- MACS: one computer icon per Mac, drawn by macs.js from the team list -->
     <!-- ALERTS:begin (bell + unread badge; ui/alerts.js / alerts.css) --><button type="button" class="ibtn" id="alerts-btn" aria-label="Alerts" aria-haspopup="dialog" aria-expanded="false" title="Alerts (A)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg><span class="al-badge" id="al-badge" hidden></span></button><!-- ALERTS:end -->
     <button class="ibtn" id="theme" aria-label="Theme" aria-haspopup="menu" aria-expanded="false" title="Theme: Dark, Light or System">
       <svg class="ti d" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
@@ -109,6 +110,7 @@
 <script src="/alerts.js"></script><!-- ALERTS (after app.js: wraps poll, replaces banner) -->
 <script src="/brand.js"></script><!-- BRAND -->
 <script src="/nudge.js"></script><!-- NUDGE: the occasional website / support message (after brand.js: reads its links) -->
+<script src="/macs.js"></script><!-- MACS: header icons (one per Mac), tooltip, Tailscale popup, name of this Mac (before shell.js) -->
 <script src="/shell.js"></script><!-- UI2: rail, Settings pages, link icon, collapsible groups, phone More sheet -->
 <script src="/boot.js"></script>
 </body>

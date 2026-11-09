@@ -298,6 +298,7 @@ def status():
     aud = os.path.join(config.DATA, "logs", "audit.jsonl")
     n = node.get()
     return {"group_epoch": group.epoch() if group.enabled() else None, "mode": "node", "protocol": PROTOCOL, "schema": schema_sig(), "version": VERSION, "slot": n.get("slot"), "uuid": n.get("uuid"),
+            "computer_name": node.computer_name(), "display_name": node.display_name(), "name_at": n.get("name_at"),      # additive: an older Mac sends none of these and is shown by its stored node name
             "name": n.get("name"), "hwid": n.get("hwid"), "now": now_utc(), "seq": seq, "db_id": dbid, "recovering": bool(n.get("recovering")),
             "audit_size": os.path.getsize(aud) if os.path.exists(aud) else 0, "running": 0, "live": _live_block()}
 
@@ -1005,6 +1006,8 @@ class NodeSync(threading.Thread):
                    "skew_s": None, "held": 0, "files_pending": 0, "slot_choice": False, "applied_rows": 0}
         self.files_dirty = True
         self.refused = None
+        self.pinfo = {}              # address -> what is known about that Mac (see _note)
+        self._reached = None
 
     def _set(self, **kw):
         with self.lock:
@@ -1030,7 +1033,7 @@ class NodeSync(threading.Thread):
                     backoff = max(backoff, IDLE_POLL_EVERY)
             except Exception as e:
                 log.exception("nodesync tick")
-                self._set(state="not_syncing", reason="internal error: %s: %s" % (type(e).__name__, e))
+                self._set(state="not_syncing", code="paused", reason="internal error: %s: %s" % (type(e).__name__, e))
                 backoff = min(60.0, backoff * 1.5)
             self.kick.wait(backoff)
             self.kick.clear()
@@ -1090,21 +1093,59 @@ class NodeSync(threading.Thread):
         raise last or PeerDown("no peer address")
 
     def tick(self, only=None):
+        self._reached = None
+        ok = self._tick(only)
+        try:
+            self._note(only)
+        except Exception:
+            log.exception("peer note")
+        return ok
+
+    def _note(self, only):
+        """Remember what is known about each Mac we look at (name, versions, when it was last seen, how the last sync went), for the header icons and the
+        popup. One entry per address, so a team of any size has one row each. Persisted at most once a minute (and on a change), so a Mac that is away
+        still shows its name and 'last seen' after this one restarts."""
+        base = (self._reached[0] if self._reached else None) or only or (self.peers[0] if len(self.peers) == 1 else self.good)
+        if not base:
+            return
+        with self.lock:
+            st = dict(self.st)
+        e = self.pinfo.get(base)
+        if e is None:
+            try: e = json.loads(meta_get("peer_seen:" + base) or "{}")
+            except ValueError: e = {}
+        was = (e.get("up"), e.get("display_name"), e.get("state"))
+        if self._reached:
+            ps = self._reached[1]
+            e.update(up=True, last_seen=time.time(), uuid=ps.get("uuid"), slot=ps.get("slot"), name=ps.get("name"), computer_name=ps.get("computer_name"), display_name=ps.get("display_name"),
+                     name_at=ps.get("name_at"), version=ps.get("version"), protocol=ps.get("protocol"))
+            e.pop("down_since", None)
+        else:
+            e["up"] = False
+            e.setdefault("down_since", time.time())        # the page raises the "Mac is away" alert only after this has lasted a minute (a one-poll blip is not an alert)
+        e.update(base=base, state=st.get("state"), code=st.get("code") or {"synced": "ok", "catching_up": "catching_up", "starting": "catching_up"}.get(st.get("state"), "paused"), reason=st.get("reason"), left=st.get("left"), files_pending=st.get("files_pending"), synced_at=st.get("synced_at"))
+        self.pinfo[base] = e
+        if was != (e.get("up"), e.get("display_name"), e.get("state")) or time.time() - e.get("saved_at", 0) > 60:
+            e["saved_at"] = time.time()
+            meta_set("peer_seen:" + base, json.dumps(e))
+
+    def _tick(self, only=None):
         try:
             base, ps = self.find_peer(only)
         except PeerDown as e:
             if self.refused:
-                self._set(state="not_syncing", reason="the other Mac does not accept this Mac: %s" % self.refused, peer=None)
+                self._set(state="not_syncing", code="paused", reason="the other Mac does not accept this Mac: %s" % self.refused, peer=None)
                 return False
             ff = self.st["first_fail"] or time.time()
-            self._set(state="not_syncing", reason="the other Mac is not reachable since %s. Working on its own; syncs by itself when it is back" % time.strftime("%H:%M", time.localtime(ff)), first_fail=ff, peer=None)
+            self._set(state="not_syncing", code="away", reason="the other Mac is not reachable since %s. Working on its own; syncs by itself when it is back" % time.strftime("%H:%M", time.localtime(ff)), first_fail=ff, peer=None)
             return False
-        self._set(last_ok=time.time(), first_fail=None, peer=ps.get("name"))
+        self._reached = (base, ps)
+        self._set(last_ok=time.time(), first_fail=None, peer=ps.get("display_name") or ps.get("name"))
         from . import live
         live.note_peer(ps.get("live") or [])
         # --- handshake ---
         if ps.get("protocol") != PROTOCOL or ps.get("schema") != schema_sig():
-            self._set(state="not_syncing", reason="the other Mac is on a different version (protocol/schema): sync is paused, both keep working")
+            self._set(state="not_syncing", code="paused_version", reason="the other Mac is on a different version (protocol/schema): sync is paused, both keep working")
             return True
         if group.enabled():
             if int(ps.get("group_epoch") or 0) > group.epoch():          # this Mac missed a rotate: ask the keeper for its new keys
@@ -1120,7 +1161,7 @@ class NodeSync(threading.Thread):
                 pass
         verdict = ps.get("you")
         if verdict == "self":
-            self._set(state="not_syncing", reason="both Macs claim slot %s with the same identity (a copied data folder): choose 'this is a new install' on one of them" % node.slot())
+            self._set(state="not_syncing", code="paused", reason="both Macs claim slot %s with the same identity (a copied data folder): choose 'this is a new install' on one of them" % node.slot())
             self._set(slot_choice=True)
             return True
         if verdict == "slot_reuse" and node.get().get("recovery") == "newinstall":
@@ -1137,7 +1178,7 @@ class NodeSync(threading.Thread):
             if n.get("recovery") in ("none", None):
                 node.update(recovery="asked")
             if node.get().get("recovery") == "asked":
-                self._set(state="not_syncing", reason="this Mac says it is slot %s but its data is new: restore its history from the other Mac?" % node.slot(), slot_choice=True)
+                self._set(state="not_syncing", code="paused", reason="this Mac says it is slot %s but its data is new: restore its history from the other Mac?" % node.slot(), slot_choice=True)
                 return True
         if verdict == "accepted" and node.get().get("recovering") and node.get().get("recovery") in ("none", "asked", None):
             node.update(recovering=False, recovery="done")        # first contact settled: a new slot, ids from the recovery sub-range stay valid
@@ -1168,9 +1209,9 @@ class NodeSync(threading.Thread):
             self.finish(held, skew)
             return True
         if not due:
-            self._set(state="catching_up", reason="")
+            self._set(state="catching_up", code="catching_up", reason="")
             return True
-        self._set(state="catching_up", reason="")
+        self._set(state="catching_up", code="catching_up", reason="")
         try:
             self.cycle(base, ps)
         except PeerDown as e:                                  # the link dropped mid-sync (sleep, Wi-Fi): the normal case for two Macs, said in plain words
@@ -1182,17 +1223,17 @@ class NodeSync(threading.Thread):
     def _lost(self, e):
         log.info("link lost during sync: %s", e)
         ff = self.st["first_fail"] or time.time()
-        self._set(state="not_syncing", reason="the other Mac is not reachable since %s. Working on its own; syncs by itself when it is back" % time.strftime("%H:%M", time.localtime(ff)), first_fail=ff, peer=None)
+        self._set(state="not_syncing", code="away", reason="the other Mac is not reachable since %s. Working on its own; syncs by itself when it is back" % time.strftime("%H:%M", time.localtime(ff)), first_fail=ff, peer=None)
         return False
 
     def finish(self, held, skew):
         sweep_tombstones()
         if abs(skew) > SKEW_LIMIT_S:
-            self._set(state="not_syncing", reason="the clock of the other Mac differs by %d min: the newest edit may be wrong" % round(abs(skew) / 60))
+            self._set(state="not_syncing", code="clock", reason="the clock of the other Mac differs by %d min: the newest edit may be wrong" % round(abs(skew) / 60))
         elif held:
-            self._set(state="not_syncing", reason="%d rows are held back because they are stamped in the future of the other Mac's clock" % held)
+            self._set(state="not_syncing", code="held", reason="%d rows are held back because they are stamped in the future of the other Mac's clock" % held)
         else:
-            self._set(state="synced", reason="", synced_at=time.time())
+            self._set(state="synced", code="ok", reason="", synced_at=time.time())
 
     def cycle(self, base, ps):
         peer_uuid, peer_slot = ps["uuid"], ps["slot"]
@@ -1391,7 +1432,62 @@ def choose(restore):
     return node.get()
 
 
+PEER_READ = {}          # slot (as the peer sent it) -> when that Mac last read our hello: a rename is "synced" once this is newer than the edit
+NAME_MAX = 32
+
+
+def mac_entry(e):
+    """One paired Mac as the header icons and the popup see it.
+    state: connected (green; 'note' says Catching up when it is) | paused (red: reachable, sync stopped, e.g. another version) | away (red: not reachable from this Mac).
+    cause: the plain-words reason for a red icon, two different texts."""
+    up = bool(e.get("up")); stt = e.get("state"); reason = (e.get("reason") or ""); code = e.get("code")        # code: ok | catching_up | away | paused_version | clock | held | paused (set by NodeSync, never parsed from text)
+    if not up: code = "away"
+    if not up or code == "away":
+        state, cause = "away", "Not reachable from this Mac"
+    elif code == "clock":
+        state, cause = "paused", "Clocks differ"
+    elif code == "held":
+        state, cause = "paused", "Some changes held"
+    elif code == "paused_version":
+        state, cause = "paused", "Different version, sync paused"
+    elif code == "paused" or (code is None and stt == "not_syncing"):
+        state, cause = "paused", (reason[:1].upper() + reason[1:] if reason else "Sync paused")
+    else:
+        state, cause = "connected", None
+    nm = e.get("display_name") or e.get("computer_name") or e.get("name") or "Other Mac"
+    return {"id": e.get("uuid") or e.get("base"), "self": False, "name": nm, "computer_name": e.get("computer_name") or e.get("name"), "state": state, "cause": cause,
+            "note": "Catching up" if state == "connected" and code == "catching_up" else None, "peer_slot": e.get("slot"), "code": ("ok" if code in (None, "paused") and state == "connected" else code),
+            "away_s": int(max(0, time.time() - e["down_since"])) if state == "away" and e.get("down_since") else 0,
+            "last_seen": e.get("last_seen"), "url": e.get("base"), "slot": e.get("slot"), "version": e.get("version"), "protocol": e.get("protocol"), "sync_state": stt,
+            "synced_at": e.get("synced_at"), "rows_waiting": e.get("left"), "files_waiting": e.get("files_pending")}
+
+
+def macs_info():
+    """The team as a LIST: this Mac first, then every other Mac this one looks at (one entry per address; works for any number). Additive field of link_info."""
+    n = node.get()
+    out = [{"id": n.get("uuid"), "self": True, "name": node.display_name(), "computer_name": node.computer_name() or n.get("name"), "state": "self", "cause": None, "note": None,
+            "last_seen": None, "url": None, "slot": n.get("slot"), "version": VERSION, "protocol": PROTOCOL, "custom": bool((n.get("display_name") or "").strip()), "pending_for": []}]
+    at = n.get("name_at") or 0
+    for b in list(getattr(SYNC, "peers", None) or []):
+        e = (SYNC.pinfo.get(b) if SYNC is not None else None)
+        if e is None:
+            try: e = json.loads(meta_get("peer_seen:" + b) or "{}")
+            except Exception: e = {}
+            e["base"] = b; e["up"] = False
+        m = mac_entry(e)
+        out.append(m)
+        if out[0]["custom"] and at and PEER_READ.get(str(e.get("slot")), 0) < at:
+            out[0]["pending_for"].append(m["name"])            # this Mac has not read the new name yet
+    return out
+
+
 def link_info(hub=None):
+    """The link state, exactly its old fields (this route is served to every tailnet device). The team list is its own loopback-only route: /api/node/macs."""
+    r = _link_info(hub)
+    return r
+
+
+def _link_info(hub=None):
     n = node.get()
     base = {"mode": "node", "role": "node", "slot": n.get("slot"), "node": n.get("name"), "recovering": bool(n.get("recovering")), "recovery": n.get("recovery")}
     if SYNC is None:
