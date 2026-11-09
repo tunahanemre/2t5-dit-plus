@@ -16,11 +16,24 @@ def test_c1_resumed_one_copy_job_with_new_clips_reaches_both_copies(w):
     w.imgs.prefill(n, add)                       # one more clip on the SAME card (same volume UUID, not formatted)
     b = drive(w, "DRV_B", "B")
     plug(w, n)
-    j = wait_for(lambda: (x := db.q("SELECT * FROM job")) and x[0]["state"] in ("done", "attention", "failed", "mhl_error") and x[0], 120, what="final")
+    # Plugging drive B and the card back are two events a few seconds apart. B arriving first lets the job finish copy B of the files it already knew (the card is not there to read);
+    # the card arriving after that is a new job for the one new clip. Either order is safe, so this does not look at "the" job: it waits until nothing is open any more and then
+    # asks where the new clip went (the old assertion read job 1 the moment it said done and raced the second job; it failed on 5a94aa6, before the perf work, too).
+    clip = "PRIVATE/M4ROOT/CLIP/C0099.MP4"
+    settled = ("done", "attention", "failed", "mhl_error", "one_copy")
+    def clip_job():
+        for r in db.q("SELECT job_id FROM job_file WHERE rel=?", (clip,)):
+            return r["job_id"]
+    wait_for(lambda: (js := db.q("SELECT * FROM job")) and all(x["state"] in settled for x in js) and clip_job(), 120, what="final")
+    jid = clip_job()
+    j = db.one("SELECT * FROM job WHERE id=?", (jid,))
     assert j["state"] == "done", (j["state"], j["reason"])
     for role, mp in (("A", a), ("B", b)):
-        d = db.one("SELECT * FROM job_dest WHERE job_id=? AND role=?", (j["id"], role))
-        assert os.path.exists(os.path.join(mp, d["rel_dir"], "PRIVATE/M4ROOT/CLIP/C0099.MP4")), "copy %s lacks the new clip" % role
+        d = db.one("SELECT * FROM job_dest WHERE job_id=? AND role=?", (jid, role))
+        assert d["state"] == "complete", (role, d["state"], d["reason"])
+        assert os.path.exists(os.path.join(mp, d["rel_dir"], clip)), "copy %s lacks the new clip" % role
+        assert os.path.getsize(os.path.join(mp, d["rel_dir"], clip)) == 200000, "copy %s holds a short or wrong new clip" % role
+    assert all(x["state"] == "done" for x in db.q("SELECT state FROM job")), [(x["id"], x["state"], x["reason"]) for x in db.q("SELECT * FROM job")]
 
 
 

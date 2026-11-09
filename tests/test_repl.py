@@ -120,6 +120,9 @@ def offload_one(world, P, tag="A"):
         st = P.state()
         raise AssertionError("offload did not finish: cards=%s alerts=%s log=%s" % (json.dumps([{k: c.get(k) for k in ("type", "name", "state", "label", "mount")} for c in st["cards"]]), [a["text"] for a in st["alerts"]], open(P.log).read()[-1500:]))
     assert j["state"] == "done", (j.get("reason"), j.get("label"), open(P.log).read()[-1500:])
+    # 'done' now arrives BEFORE the clip metadata, thumbnails and reports (done_before_metadata, speed-4): they follow in the background, the day report last. Everything below that
+    # compares the standby with the primary (or promotes the standby) must start from a primary that has finished them, or it races that work (it did, on a loaded Mac).
+    wait_for(lambda: all(x["meta_done"] for x in P.db_rows("job")) and any(r["level"] == "day" for r in P.db_rows("report")), 150, what="metadata, thumbnails and reports built on the primary")
     return j
 
 
