@@ -1646,12 +1646,15 @@ def _ixpd(q, body, h): return {"drives": IDX.peer_drives()}
 @route("GET", "/api/index/peer-search")
 def _ixps(q, body, h): return {"results": IDX.peer_search(q.get("q", ""))}
 
+@route("GET", "/api/hidden_offloads")
+def _hidoff(q, body, h): return api.hidden_offloads(HUB)         # read-only: the settled jobs of soft-deleted projects the Offload page does not list (no row limit)
+
 @route("GET", "/api/trash")
 def _trash(q, body, h):
     """Projects and report revisions that were deleted and can still be restored (Undo list in the page)."""
     if not node.configured(): return {"projects": [], "reports": []}
     notlive = "NOT " + dual.LIVE
-    return {"projects": db.q("SELECT id,name,client,deleted_at FROM project WHERE %s ORDER BY deleted_at DESC LIMIT 100" % notlive),
+    return {"projects": api.deleted_projects(),            # + hidden_offloads / unfinished_visible per project (post-deploy 2026-11-09)
             "reports": db.q("SELECT MIN(id) id,level,ref,rev,GROUP_CONCAT(fmt) fmts,MAX(deleted_at) deleted_at FROM report WHERE %s GROUP BY level,ref,rslot,rev ORDER BY deleted_at DESC LIMIT 100" % notlive)}
 
 @route("POST", "/api/project/(\\d+)/delete")
