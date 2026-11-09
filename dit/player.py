@@ -29,6 +29,20 @@ def _location(jid, first):
     return "missing", None
 
 
+_sar_cache = {}
+
+
+def _sar_of(path):
+    try:
+        k = (path, os.stat(path).st_mtime_ns)
+    except OSError:
+        return None
+    if k not in _sar_cache:
+        v = next((s for s in proxy._ffprobe_json(path).get("streams", []) if s.get("codec_type") == "video"), {})
+        _sar_cache[k] = v.get("sample_aspect_ratio")
+    return _sar_cache[k]
+
+
 def play_doc(cid, request_proxy=True):
     jid, rel = proxy.parse_id(cid)
     members, tk, metas = proxy.take_of(jid, rel)
@@ -47,6 +61,10 @@ def play_doc(cid, request_proxy=True):
            "tc_start": tech.get("timecode"), "duration_frames": sum(frames) or None, "width": tech.get("width"), "height": tech.get("height"), "codec": tech.get("codec"), "camera_log": log_name,
            "camera_log_basis": basis, "view_lut": None if baked else luts.lut_ref(log_name), "view_lut_baked": baked, "audio": [], "chapters": [], "decoder_note": None, "on_other_mac": where == "other_mac",
            "location": where, "proxy_state": st.get("state"), "frame_numbering": "0-based from the first frame of the take, chapters included", "family": fam, "can_build_proxy": False, "progress": None}
+    sq = meta.squeeze_fields(tech)
+    if sq["pixel_aspect"] is None and p0 and fam == "ffmpeg":                      # clips offloaded before the SAR was stored: ask ffprobe once for this file (cached in memory)
+        sq = meta.squeeze_fields({"sar": _sar_of(p0)})
+    doc.update(sq)
     start = 0
     for x, n in zip(members, frames):
         doc["chapters"].append({"file": x, "start_frame": start, "frames": n})

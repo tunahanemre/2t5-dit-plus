@@ -353,6 +353,7 @@ def library_page(q=None, limit=300, offset=0, job=None):
                         "user": (m.get("user") or {}), "slate": _slate_brief(m), "suggestion": __import__("dit.slateagent", fromlist=["x"]).suggestion_view(m), "card": r["card_label"] or r["source_name"], "project_id": r["project_id"],
                         "take_flags": tk.get("flags") or [], "take_members": tk["members"] if len(tk["members"]) > 1 else None, "sidecars": tk["sidecars"] or None,
                         "thumb_last": tk["members"][-1] if len(tk["members"]) > 1 else None, "detected": (det_by_job[jid] if jid in det_by_job else det_by_job.setdefault(jid, (_detected(jid) or {}).get("line"))),
+                        "has_audio": bool(t.get("audio") or t.get("audio_tracks")), **__import__("dit.meta", fromlist=["x"]).squeeze_fields(t),
                         "kind": kind, "link": lk,"sound": _sound_view(m) if kind == "sound" else None, "slate_read": m.get("slate_read"),
                         "circled": slate.circled(m), "recorder_circled": bool(((m.get("sound") or {}).get("flags") or {}).get("circled")), "clip_id": "%d~%s" % (jid, __import__("urllib.parse", fromlist=["x"]).quote(r["rel"], safe="")), "proxy_state": (m.get("proxy") or {}).get("state"),
                         "note": "; ".join(x for x in (t.get("note"), tk["basis"] if len(allr) > 1 else None, tk["note"] or None) if x) or None})

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -30,6 +31,8 @@ type App struct {
 	installFn func() ([]byte, error) // tests only: replaces the bundled installer
 	opened    [][]string             // tests only: what would have been opened
 	granted   map[string]bool        // REPORT-LINKS: files this window opened or saved (the only ones Reveal accepts)
+	ctx       context.Context        // the Wails window context (set at startup): the folder chooser needs it
+	chooseFn  func(start string) (string, error) // tests only: replaces the native folder dialog
 }
 
 func NewApp(port, label string, noLaunchd bool) *App {
@@ -152,6 +155,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("/_native/open", a.openHandler)
 	mux.HandleFunc("/_native/install", a.installHandler)
 	mux.HandleFunc("/_native/shell", a.shellHandler) // REPORT-LINKS
+	mux.HandleFunc("/api/fs/choose", a.chooseHandler(p)) // the native folder chooser (UI round 2); in tests / a browser the server answers
 	mux.Handle("/", p)
 	return mux
 }

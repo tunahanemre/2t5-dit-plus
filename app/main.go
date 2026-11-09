@@ -45,7 +45,7 @@ func main() {
 		AssetServer: &assetserver.Options{
 			Handler: a.Handler(),
 		},
-		OnStartup: func(ctx context.Context) { a.startup() },
+		OnStartup: func(ctx context.Context) { a.setCtx(ctx); a.startup() },
 		Bind:      []interface{}{&Shell{a: a}}, // REPORT-LINKS: window.go.main.Shell.{OpenURL,OpenReport,Reveal}
 		Mac: &mac.Options{
 			TitleBar:   mac.TitleBarDefault(),
