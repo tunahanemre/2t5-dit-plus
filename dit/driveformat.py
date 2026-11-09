@@ -151,7 +151,12 @@ def _dsk(verb, *args, timeout=30):
 
 
 def _plist(verb, target):
-    r = _dsk(verb, "-plist", target)
+    r = None
+    for attempt in range(3):                                     # diskutil can answer nothing for a moment while a disk is being (un)mounted: ask again; an empty answer still refuses
+        r = _dsk(verb, "-plist", target)
+        if r is not None and r.returncode == 0 and r.stdout:
+            break
+        time.sleep(0.5)
     if r is None or r.returncode != 0 or not r.stdout:
         return {}
     try:
