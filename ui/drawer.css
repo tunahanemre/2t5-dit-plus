@@ -1,0 +1,22 @@
+/* The right-side drawer family "dwr" (UI round 2; the older .drw in features.css is untouched). Same look as the alerts drawer: a dim scrim over the page (click closes), a panel that slides in from the right and never moves the page.
+   Structure: .dwr > .dw-scrim + .dw-panel > .dw-head (title + x, fixed) · .dw-tabs (optional, fixed) · .dw-body (the ONE scroll area) · .dw-foot (optional, fixed).
+   One left edge for everything inside: var(--s5) = 24px. Look A: radius 0, no one-sided stripe. Other drawers can adopt it: add the classes, set .on to open. */
+.dwr{position:fixed;inset:0;z-index:96;pointer-events:none}
+.dwr.on{pointer-events:auto}
+.dw-scrim{position:absolute;inset:0;background:var(--scrim);opacity:0;transition:opacity .22s}
+.dwr.on .dw-scrim{opacity:1}
+.dw-panel{position:absolute;top:0;right:0;bottom:0;width:min(560px,100vw);display:flex;flex-direction:column;background:var(--surface);border-left:1px solid var(--line2);box-shadow:var(--shadow);transform:translateX(104%);transition:transform .26s var(--ease)}
+.dwr.on .dw-panel{transform:none}
+.dw-head{flex:none;display:flex;align-items:center;gap:var(--s3);height:64px;padding:0 var(--s4) 0 var(--s5);background:var(--surface2)}
+.dw-head h2{margin:0;flex:1;min-width:0;font:800 20px var(--sans);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dw-x{flex:none;width:var(--tap);height:var(--tap);border:1px solid transparent;background:none;font-size:24px;line-height:1;color:var(--muted)}
+.dw-x:hover{background:var(--surface2);border-color:var(--line);color:var(--ink)}
+.dw-tabs{flex:none;padding:var(--s3) var(--s5) var(--s3)}
+.dw-tabrow.subnav{display:flex;flex-wrap:nowrap;width:100%;margin:0}
+.dw-tabrow.subnav button{flex:1 1 0;overflow:hidden;text-overflow:ellipsis}   /* the look is the shell's .subnav (complete boxes, solid cyan when selected) */
+.dw-body{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
+.dw-foot{flex:none;display:flex;gap:var(--s3);align-items:center;padding:var(--s3) var(--s5);background:var(--surface2)}
+.dwr :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+body.dx-open{overflow:hidden}
+@media (prefers-reduced-motion:reduce){.dw-panel,.dw-scrim{transition:none}}
+@media (max-width:760px){.dwr{z-index:130}.dw-panel{width:100vw;border-left:0}}

@@ -333,3 +333,12 @@ def test_unplugging_a_pending_drive_withdraws_the_question(ask):
     assert w.hub.pending_drives() == [] and db.one("SELECT active FROM alert WHERE dedupe=?", ("newdrive:" + key,))["active"] == 0
     with pytest.raises(KeyError):
         w.hub.choose_drive(key, "card")
+
+
+def test_a_system_drive_with_a_leftover_choice_row_is_never_in_the_remembered_list(ask):
+    """UI round 2: Remembered drives never lists a system, excluded or Drive-copy volume, even when a drive_choice row exists for it (it shows only in the quiet 'System drives' note)."""
+    choice.remember({"name": "STUDIO-ARCHIVE-A", "volume_uuid": "U-SYS-1", "capacity": 10 ** 12}, "card")
+    choice.remember({"name": "STUDIO-SYS-02", "volume_uuid": "U-SYS-2", "capacity": 10 ** 12}, "ignore")
+    choice.remember({"name": "BACKUP-A", "volume_uuid": "U-OK-1", "capacity": 10 ** 12}, "target")
+    names = [r["name"] for r in choice.remembered(ask.hub)]
+    assert names == ["BACKUP-A"], names

@@ -277,29 +277,6 @@ async function viewSetup() {
   <h2 class="sec">Card roster</h2><div class="panel"><table><tr><th>Card</th><th>Camera</th><th>Operator</th><th>Identity evidence stored</th></tr>${det.cards.map((c) => `<tr><td>${esc(c.card_label)}</td><td>${esc(c.camera || '')}</td><td>${esc(c.operator || '')}</td><td>${[c.volume_uuid && 'volume UUID', c.serial && 'serial', c.id_token && 'ID file', c.volume_name && 'name ' + c.volume_name].filter(Boolean).join(', ')}</td></tr>`).join('')}</table><div class="muted">Cards also register themselves when their files clearly name one of the cameras above, or from the action card (Choose camera).</div></div>` : ''}
   ${gear.assets_url ? `<h2 class="sec">Gear</h2><div class="panel"><div class="row"><button class="btn" data-a="gearrefresh" ${disabled}>Refresh gear list</button><span class="muted">${gear.gear.length} items saved · last refresh ${esc(gear.last_refresh || 'never')} · ${gear.pending} added on set, waiting to be sent to the gear list</span></div></div>` : ''}${await deletedList()}`;
 }
-/* Disks page: take drives / cards off the list. Soft remove of INDEX rows only (nothing on a drive is touched); Undo is in-page, never a native dialog. */
-S.ix = { show: 'live', kind: '', away: '', sel: new Set() };
-async function ixRemove(keys) {
-  if (!keys.length) return;
-  let r; try { r = await api('/index/forget', { drives: keys }); } catch (e) { return toast(e.message, 6000); }
-  S.ix.sel.clear();
-  const n = r.removed.length, why = r.refused.length ? ' Not removed: ' + r.refused.map((x) => x.name + ' (' + x.reason + ')').join('; ') + '.' : '';
-  if (n) undoMsg((n === 1 ? r.removed[0].name : n + ' drives and cards') + ' removed from the index. Nothing on the drive was touched.' + why, async () => { await api('/index/restore', { drives: r.removed.map((x) => x.key) }); show('disks'); }, 'Restored', 15000);
-  else toast(why.trim(), 6000);
-  show('disks');
-}
-const ixKinds = ['card', 'backup drive', 'ignored', 'unknown'];
-async function viewDisks() {
-  const ix = S.ix, qs = new URLSearchParams({ show: ix.show }); if (ix.kind) qs.set('kind', ix.kind); if (/^\d+$/.test(ix.away)) qs.set('away_days', ix.away);
-  const j = await api('/index/drives?' + qs);
-  const shown = new Set(j.drives.map((d) => d.key)); ix.sel = new Set([...ix.sel].filter((k) => shown.has(k)));
-  const canRm = !S.ro && ix.show !== 'removed';
-  const toolbar = `<div class="row ixbar"><label class="f">Show<select id="ix-show"><option value="live"${ix.show === 'live' ? ' selected' : ''}>Active</option><option value="removed"${ix.show === 'removed' ? ' selected' : ''}>Removed</option><option value="all"${ix.show === 'all' ? ' selected' : ''}>All</option></select></label><label class="f">Kind<select id="ix-kind"><option value="">All kinds</option>${ixKinds.map((k) => `<option${ix.kind === k ? ' selected' : ''}>${k}</option>`).join('')}</select></label><label class="f">Not attached for more than<input id="ix-away" type="number" min="0" max="3650" placeholder="days" value="${esc(ix.away)}" size="5"></label>${canRm ? `<button class="btn" data-a="ixselall">Select all shown</button><button class="btn pri" data-a="ixforgetsel" ${ix.sel.size ? '' : 'disabled'}>Remove selected (${ix.sel.size})</button>` : ''}</div>`;
-  const px = S.st.dual ? await api('/index/peer-drives').catch(() => ({ drives: [] })) : { drives: [] };
-  const peerHtml = px.drives.length ? `<h2 class="sec">On the other Mac (index pulled over the link; names, sizes and dates only)</h2><table><tr><th>Mac</th><th>Drive</th><th>Kind</th><th>Files</th><th>Indexed</th><th>Plugged in there</th></tr>${px.drives.map((d) => `<tr><td>${esc(d.peer || 'slot ' + d.slot)}</td><td>${esc(d.name)}</td><td>${esc(d.kind || '')}</td><td>${(d.files || 0).toLocaleString('en-GB')}</td><td>${esc(d.snap_finished || 'never')}</td><td>${d.attached ? 'yes' : 'no (last seen ' + esc(d.last_seen || '?') + ')'}</td></tr>`).join('')}</table>` : '';
-  $('#main').innerHTML = `<div class="row"><input id="iq" aria-label="Search every indexed drive and card" placeholder="Search every indexed drive and card" size="46"></div>${toolbar}<div id="isr"></div><div class="grid">${j.drives.map((d) => `<article class="dc"><h3>${canRm ? `<label class="ixl"><input type="checkbox" class="ixc" data-key="${esc(d.key)}" aria-label="Select ${esc(d.name)}"${ix.sel.has(d.key) ? ' checked' : ''}></label>` : ''}${esc(d.name)}<span class="chip">${esc(d.kind_label || d.kind || '')}</span>${d.attached ? '' : '<span class="chip">not attached' + (d.days_away ? ' · ' + d.days_away + ' d' : '') + '</span>'}${d.removed ? '<span class="chip">removed</span>' : ''}</h3><div class="where">${d.removed ? 'Removed ' + esc(d.removed_at || '') + ' · ' : ''}${d.files.toLocaleString('en-GB')} files indexed${d.last ? ' · last complete index ' + esc(d.last.finished) + ' (+' + d.last.added + ' / -' + d.last.removed + ' / ~' + d.last.changed + ')' : ' · not indexed yet'}</div>${d.running ? `<span class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="Indexing ${esc(d.name)}"><i style="width:100%;opacity:.4"></i></span>` : ''}<div class="foot"><span class="grow"></span>${d.removed ? (S.ro ? '' : `<button class="btn pri" data-a="ixrestore" data-key="${esc(d.key)}">Restore</button>`) : `<button class="btn" data-a="browse" data-key="${esc(d.key)}">Browse</button><button class="btn" data-a="snaps" data-key="${esc(d.key)}">History</button><button class="btn pri" data-a="reindex" data-key="${esc(d.key)}" ${d.attached && !S.ro ? '' : 'disabled'}>${d.last ? 'Re-index' : 'Index'}</button>${S.ro ? '' : `<details class="mm"><summary class="btn ghost" aria-label="More actions for ${esc(d.name)}">&hellip;</summary><div class="mm-b"><button class="btn" data-a="ixforget" data-key="${esc(d.key)}">Remove from index</button></div></details>`}`}</div></article>`).join('') || `<div class="muted">${ix.show === 'removed' ? 'Nothing removed.' : ix.kind || ix.away ? 'No drive or card matches these filters.' : 'Drives and cards appear here when plugged in.'}</div>`}</div><div id="ibrowse"></div>${peerHtml}`;
-  $('#iq').addEventListener('input', debounce(async () => { const q = $('#iq').value; if (!q) { $('#isr').innerHTML = ''; return; } const [r, pr] = await Promise.all([api('/index/search?q=' + encodeURIComponent(q)), S.st.dual ? api('/index/peer-search?q=' + encodeURIComponent(q)).catch(() => ({ results: [] })) : { results: [] }]); $('#isr').innerHTML = `<table><tr><th>Drive</th><th>Path</th><th>Size</th></tr>${r.results.map((x) => `<tr><td>${esc(x.drive)}</td><td>${esc(x.path)}</td><td>${fb(x.size)}</td></tr>`).join('')}${pr.results.map((x) => `<tr><td>${esc(x.drive)} <span class="chip">${esc(x.peer || 'other Mac')}${x.attached ? '' : ' · not plugged in'}</span></td><td>${esc(x.path)}</td><td>${fb(x.size)}</td></tr>`).join('')}</table>`; }, 250));
-}
 
 /* Settings is a rail tab with five pages (Setup, Alerts, Group, Agents, System); Sync is a rail tab with two (Lanes, Match). "settings" / "sync" alone open the page this viewer used last. */
 const SUBS = { settings: ['setup', 'alerts', 'group', 'agents', 'system'], sync: ['lanes', 'match'] };
@@ -328,7 +305,7 @@ async function viewSystem() {
 }
 const debounce = (f, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => f(...a), ms); }; };
 /* The rail (8 tabs): Offload, Clips, Dailies, Sync, Drives, Reports, Calculator, Settings. TABOF maps every page to the tab that stays lit. Other scripts register their page in VIEWS (dailies: proxies.js, drives: the Drives branch). */
-const VIEWS = { offload: viewOffload, reports: viewReports, setup: viewSetup, disks: viewDisks, drives: viewDisks, alerts: viewAlerts, system: viewSystem };
+const VIEWS = { offload: viewOffload, reports: viewReports, setup: viewSetup, alerts: viewAlerts, system: viewSystem };
 const TABOF = { offload: 'offload', live: 'offload', library: 'library', dailies: 'dailies', sync: 'sync', lanes: 'sync', match: 'sync', drives: 'drives', disks: 'drives', reports: 'reports', calc: 'calc', settings: 'settings', more: 'settings', setup: 'settings', alerts: 'settings', group: 'settings', agents: 'settings', system: 'settings', ready: 'settings' };
 function pageHead(v) {
   const h = $('#phead'), t = subTab(v);
@@ -451,20 +428,6 @@ document.addEventListener('toggle', async (e) => {
 }, true);
 document.addEventListener('toggle', (e) => { const t = e.target; if (t.matches && t.matches('details[data-det]')) { t.open ? S.det.add(t.dataset.det) : S.det.delete(t.dataset.det); save(); } }, true);
 document.addEventListener('change', (e) => { if (e.target.id === 'cm-g') { const o = e.target.selectedOptions[0], s = $('#cm-s'); if (o && s && o.dataset.serial) s.value = o.dataset.serial; } });
-document.addEventListener('change', (e) => {                                          /* Disks page: filters and the per-card tick boxes */
-  const t = e.target; if (!t || !t.id && !(t.classList && t.classList.contains('ixc'))) return;
-  if (t.classList.contains('ixc')) { t.checked ? S.ix.sel.add(t.dataset.key) : S.ix.sel.delete(t.dataset.key); return ixSyncSel(); }   /* in place: no refetch, focus stays on the box */
-  /* a filter redraws the page; the control the person changed gets its focus back (only if it had it) */
-  const had = document.activeElement === t, back = async () => { await show('disks'); if (had) { const n = document.getElementById(t.id); if (n) n.focus({ preventScroll: true }); } };
-  if (t.id === 'ix-show') { S.ix.show = t.value; S.ix.sel.clear(); return back(); }
-  if (t.id === 'ix-kind') { S.ix.kind = t.value; return back(); }
-  if (t.id === 'ix-away') { S.ix.away = t.value.trim(); return back(); }
-});
-/* Disks: keep the tick boxes, the Remove selected button and its count in step without redrawing the page */
-function ixSyncSel() {
-  const n = S.ix.sel.size, b = document.querySelector('[data-a="ixforgetsel"]'); if (!b) return;
-  b.disabled = !n; b.textContent = 'Remove selected (' + n + ')';
-}
 /* the "..." menus: one open at a time; Escape or a click anywhere else closes them (Escape returns focus to the button) */
 document.addEventListener('toggle', (e) => { const t = e.target; if (t.matches && t.matches('details.mm') && t.open) $$('details.mm[open]').forEach((o) => { if (o !== t) o.open = false; }); }, true);
 document.addEventListener('click', (e) => { $$('details.mm[open]').forEach((o) => { if (!o.contains(e.target)) o.open = false; }); });
@@ -530,13 +493,6 @@ document.addEventListener('click', async (e) => {
       return;
     }
     case 'reverifyday': { $('#rvres').textContent = 'Reading every verified file again on every connected copy...'; const r = await act('/reverify', { day_id: +id }); $('#rvres').textContent = r ? `Checked ${r.checked} files: ${r.bad.length ? r.bad.length + ' problem(s): ' + r.bad.slice(0, 3).join('; ') : 'all match the recorded checksums'}${r.missing.length ? ' · ' + r.missing.join('; ') : ''}` : ''; return; }
-    case 'ixforget': return ixRemove([b.dataset.key]);
-    case 'ixforgetsel': return ixRemove([...S.ix.sel]);
-    case 'ixselall': $$('.ixc').forEach((c) => { S.ix.sel.add(c.dataset.key); c.checked = true; }); return ixSyncSel();
-    case 'ixrestore': { try { await api('/index/restore', { drives: [b.dataset.key] }); toast('Restored'); } catch (e) { toast(e.message, 5000); } return show('disks'); }
-    case 'reindex': await act('/index/reindex', { drive: b.dataset.key }, 'Re-indexing'); return setTimeout(() => show('disks'), 1500);
-    case 'browse': { const j = await api('/index/browse?drive=' + encodeURIComponent(b.dataset.key) + '&path=' + encodeURIComponent(b.dataset.path || '')); $('#ibrowse').innerHTML = `<h2 class="sec">${esc(j.path || '/')}</h2><table>${j.folders.map((f) => `<tr><td><button class="btn ghost" data-a="browse" data-key="${esc(b.dataset.key)}" data-path="${esc((j.path ? j.path + '/' : '') + f.name)}">${esc(f.name)}/</button></td><td>${f.files} files</td><td>${fb(f.bytes)}</td></tr>`).join('')}${j.files.map((f) => `<tr><td>${esc(f.name)}</td><td></td><td>${fb(f.size)}</td></tr>`).join('')}</table>`; return; }
-    case 'snaps': { const j = await api('/index/snapshots?drive=' + encodeURIComponent(b.dataset.key)); $('#ibrowse').innerHTML = `<h2 class="sec">Index history</h2><table><tr><th>Finished</th><th>Result</th><th>Files</th><th>Added</th><th>Removed</th><th>Changed</th><th>Moved</th><th>Renamed</th></tr>${j.snapshots.map((s) => `<tr><td>${esc(s.finished)}</td><td>${esc(s.state)}${s.complete ? '' : ' (old index kept)'}</td><td>${s.files}</td><td>${s.added ?? ''}</td><td>${s.removed ?? ''}</td><td>${s.changed ?? ''}</td><td>${s.moved ?? ''}</td><td>${s.renamed ?? ''}</td></tr>`).join('')}</table>`; return; }
   }
 });
 /* the rail: Up / Down on a desktop (it is a column), Left / Right on a phone (it is a row); only the tabs that are on screen */

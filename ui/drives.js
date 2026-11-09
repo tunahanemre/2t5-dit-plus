@@ -124,7 +124,7 @@
   }, true);
 
   /* ---------- Setup -> Drives ---------- */
-  const when = (t) => { try { return new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }); } catch (e) { return t || ''; } };
+  const when = (t) => { try { const d = new Date(String(t).replace(' ', 'T')); return isNaN(d) ? (t || '') : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }); } catch (e) { return t || ''; } };
   function knownHtml() {
     const cs = S.st && S.st.settings && S.st.settings.card_start;
     const dis = S.ro ? 'disabled' : '';
@@ -139,7 +139,7 @@
         <div class="dv-role" role="group" aria-label="Role of ${esc(d.name)}">${['card', 'target', 'ignore'].map((r) => { const offT = r === 'target' && !tgtOk(d), off = (r === 'card' && !cardOk(d)) || offT; return `<button type="button" class="btn${d.role === r ? ' pri' : ''}" data-dv-set="${r}" data-key="${key}" aria-pressed="${d.role === r}" ${off || S.ro ? 'disabled' : ''} ${off ? `title="${esc(offT ? (d.target_blocked_why || TGT_DEFAULT) : (d.card_blocked_why || BLOCK_DEFAULT))}"` : ''}>${WORD[r]}</button>`; }).join('')}</div>
         <button type="button" class="btn" data-dv-forget="${key}" data-name="${esc(d.name)}" ${S.ro ? 'disabled' : ''}>Forget</button></div>`;
     }).join('');
-    return `${startBox}<h3 class="dv-h3">Remembered drives</h3>${rows ? `<div class="dv-list">${rows}</div>` : '<div class="muted">No drive is remembered yet. A new drive asks you once, then it is listed here.</div>'}<div class="muted small">Forget makes a drive ask again the next time it is plugged in.</div><div class="muted small dv-sys" data-dv-sysnote>${sysIgnored.length ? 'System drives are never a card or a backup drive. Ignored now: ' + sysIgnored.map(esc).join(', ') + '.' : 'System drives are never a card or a backup drive. None plugged in.'}</div>`;
+    return `${startBox}${rows ? `<div class="dv-list">${rows}</div>` : '<div class="muted">No drive is remembered yet. A new drive asks you once, then it is listed here.</div>'}<div class="muted small">Forget makes a drive ask again the next time it is plugged in.</div><div class="muted small dv-sys" data-dv-sysnote>${sysIgnored.length ? 'System drives are never a card or a backup drive. Ignored now: ' + sysIgnored.map(esc).join(', ') + '.' : 'System drives are never a card or a backup drive. None plugged in.'}</div>`;
   }
   async function refreshKnown() {
     const p = $('#dv-panel'); if (!p) return;
@@ -147,15 +147,12 @@
     catch (e) { p.innerHTML = `<div class="note bad">The remembered list did not load. <span class="muted">${esc(e.message)}</span></div>`; return; }
     p.innerHTML = knownHtml();
   }
-  const baseSetup = VIEWS.setup;
-  VIEWS.setup = async () => {
-    await baseSetup();
-    if (!ok()) return;
-    const html = '<h2 class="sec">Drives</h2><div class="panel" id="dv-panel"><span class="skel"></span></div>';
-    const at = $$('#main h2.sec').find((h) => /^Cameras/.test(h.textContent));
-    if (at) at.insertAdjacentHTML('beforebegin', html); else $('#main').insertAdjacentHTML('beforeend', html);
+  /* UI round 2: the remembered list moved from Setup to the Drives tab (drives-tab.js renders <div id="dv-panel"> and calls mountKnown). */
+  async function mountKnown() {
+    const p = $('#dv-panel'); if (!p) return;
+    if (!ok()) { p.innerHTML = '<div class="muted">Remembered choices need the updated server.</div>'; return; }
     known = null; await refreshKnown();
-  };
+  }
   document.addEventListener('change', async (e) => {
     if (e.target.name !== 'dv-cs') return;
     const v = e.target.value; await act('/settings', { card_start: v }, 'Saved'); const p = $('#dv-panel'); if (p && known) p.innerHTML = knownHtml();
@@ -171,5 +168,5 @@
       catch (er) { toast(er.message, 5000); }
     }
   });
-  window.DITDrives = { refresh, pending: () => list.slice() };
+  window.DITDrives = { refresh, pending: () => list.slice(), mountKnown, known: () => (known || []).slice() };
 })();

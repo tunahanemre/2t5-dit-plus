@@ -6,7 +6,7 @@ usage: DIT_VENV_PY=<server python> python3 tests/ui_postdeploy.py SHOT_DIR      
 import json, os, subprocess, sys, tempfile, time, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import Imgs, SANDBOX, wait_for, quiet_first_run
-PORT = int(__import__("os").environ.get("DIT_TEST_PORT", 2599))
+PORT = int(os.environ.get("DIT_TEST_PORT", "2599"))
 shots = sys.argv[1] if len(sys.argv) > 1 else None
 if shots:
     os.makedirs(shots, exist_ok=True)
@@ -66,7 +66,7 @@ try:
             ok("no-system-card-tiles-" + theme, not any(n in pg.inner_text("#grid") for n in SYSTEM) if pg.query_selector("#grid") else True)
             if shots:
                 pg.screenshot(path=os.path.join(shots, "offload-%s-1440.png" % theme), full_page=False)
-            pg.evaluate("show('setup')"); pg.wait_for_selector("#dv-panel [data-dv-sysnote]", timeout=15000); pg.wait_for_timeout(500)
+            pg.evaluate("show('drives')"); pg.wait_for_selector("#dv-panel [data-dv-sysnote]", timeout=15000); pg.wait_for_timeout(500)
             note = pg.inner_text("[data-dv-sysnote]")
             ok("setup-quiet-line-" + theme, all(n in note for n in SYSTEM if n != "STUDIO-SYS-02") and "Drive copy (off)" in note and note.startswith("System drives are never a card or a backup drive. Ignored now: "), note)
             ok("setup-no-system-rows-" + theme, pg.locator("#dv-panel .dv-row").count() == 0, pg.locator("#dv-panel .dv-row").count())

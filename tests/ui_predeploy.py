@@ -190,7 +190,7 @@ try:
                 r = pg.evaluate(AUDIT); ok("audit-prompt-" + tag, not r["bad"] and not r["left"], r)
                 M["pending"] = []; sl(3.4)
                 # --- Setup -> Drives
-                pg.evaluate("show('setup')"); pg.wait_for_selector('#dv-panel [data-key="k-sys"]', timeout=9000); sl(.4)
+                pg.evaluate("show('drives')"); pg.wait_for_selector('#dv-panel [data-key="k-sys"]', timeout=9000); sl(.4)
                 tb = pg.locator('#dv-panel [data-dv-set="target"][data-key="k-sys"]'); ob2 = pg.locator('#dv-panel [data-dv-set="target"][data-key="k-ok"]')
                 ok("setup-target-disabled-" + tag, tb.is_disabled() and ob2.is_enabled())
                 a, c2 = tb.bounding_box(), ob2.bounding_box(); ok("setup-same-size-" + tag, abs(a["width"] - c2["width"]) < .5 and abs(a["height"] - c2["height"]) < .5, (a, c2))
@@ -213,7 +213,7 @@ try:
         M["pending"] = [legacy(D_SYS)]; pg.wait_for_selector("#dv-scrim:not([hidden]) .dv", timeout=9000)
         ok("legacy-prompt-enabled", pg.locator('#dv-scrim [data-dv-role="target"]').is_enabled() and pg.locator("#dv-scrim .dv-block").count() == 0)
         M["pending"] = []; sl(3.4)
-        pg.evaluate("show('setup')"); pg.wait_for_selector('#dv-panel [data-key="k-sys"]', timeout=9000)
+        pg.evaluate("show('drives')"); pg.wait_for_selector('#dv-panel [data-key="k-sys"]', timeout=9000)
         ok("legacy-setup-enabled", pg.locator('#dv-panel [data-dv-set="target"][data-key="k-sys"]').is_enabled())
 
         out["errors"] = errs; out["dialogs"] = dialogs; out["checks"] = len(T)
