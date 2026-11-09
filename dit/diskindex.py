@@ -22,12 +22,22 @@ CREATE TABLE IF NOT EXISTS px_drive(slot INTEGER NOT NULL, key TEXT NOT NULL, pe
 CREATE TABLE IF NOT EXISTS px_cur(slot INTEGER NOT NULL, drive_key TEXT NOT NULL, path TEXT NOT NULL, name TEXT NOT NULL, size INTEGER, mtime INTEGER, PRIMARY KEY(slot,drive_key,path)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS px_stage(slot INTEGER NOT NULL, drive_key TEXT NOT NULL, path TEXT NOT NULL, name TEXT NOT NULL, size INTEGER, mtime INTEGER);
 CREATE TABLE IF NOT EXISTS ix_swap_pending(drive_key TEXT PRIMARY KEY, ts TEXT NOT NULL, snap_path TEXT);
+CREATE TABLE IF NOT EXISTS ix_archive(id INTEGER PRIMARY KEY, drive_key TEXT NOT NULL, drive_name TEXT, project TEXT NOT NULL, label TEXT NOT NULL, from_ts TEXT, to_ts TEXT, files INTEGER NOT NULL, bytes INTEGER NOT NULL, created TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS ix_archive_drive ON ix_archive(drive_key, id);
+CREATE TABLE IF NOT EXISTS ix_acur(id INTEGER PRIMARY KEY, archive_id INTEGER NOT NULL, path TEXT NOT NULL, name TEXT NOT NULL, size INTEGER, mtime INTEGER);
+CREATE INDEX IF NOT EXISTS ix_acur_path ON ix_acur(archive_id, path);
+CREATE INDEX IF NOT EXISTS ix_acur_ns ON ix_acur(name, size);
+CREATE VIRTUAL TABLE IF NOT EXISTS ix_afts USING fts5(name, path, content='ix_acur', content_rowid='id', tokenize="unicode61 remove_diacritics 2 tokenchars '-:./_'", prefix='2 3');
+CREATE TRIGGER IF NOT EXISTS ix_acur_ro_u BEFORE UPDATE ON ix_acur BEGIN SELECT RAISE(ABORT,'an archived list is read-only'); END;
+CREATE TRIGGER IF NOT EXISTS ix_acur_ro_d BEFORE DELETE ON ix_acur BEGIN SELECT RAISE(ABORT,'an archived list is read-only'); END;
+CREATE TRIGGER IF NOT EXISTS ix_archive_ro_u BEFORE UPDATE ON ix_archive BEGIN SELECT RAISE(ABORT,'an archived list is read-only'); END;
+CREATE TRIGGER IF NOT EXISTS ix_archive_ro_d BEFORE DELETE ON ix_archive BEGIN SELECT RAISE(ABORT,'an archived list is read-only'); END;
 """
 # a chunked swap (too big for one transaction) leaves ix_swap_pending behind if it dies: the saved snapshot is then put back at the next start
 _NEW_SNAP_COLS = (("moved", "INTEGER"), ("renamed", "INTEGER"), ("snap_path", "TEXT"), ("changes_path", "TEXT"))      # 2026-11-01, from Assets' index_history
 # a soft remove is two stamps on the drive row (removed_at / restored_at, the same shape and the same maximum-merge as a deleted project or report);
 # the file-index rows stay where they are, hidden, so Undo is instant. NOTHING here ever touches a drive or a file on it.
-_DRIVE_COLS = (("removed_at", "TEXT"), ("restored_at", "TEXT"), ("removed_by", "TEXT"))
+_DRIVE_COLS = (("removed_at", "TEXT"), ("restored_at", "TEXT"), ("removed_by", "TEXT"), ("project", "TEXT"))      # project (UI round 2): the project the drive's CURRENT list belongs to, when a person said so
 _PX_COLS = (("removed_at", "TEXT"), ("restored_at", "TEXT"))
 LIVE_D = "(d.removed_at IS NULL OR (d.restored_at IS NOT NULL AND d.restored_at >= d.removed_at))"       # SQL: the drive aliased d is not removed
 KIND_LABELS = ("card", "backup drive", "ignored", "unknown")
@@ -245,8 +255,26 @@ class DiskIndex:
                 r["last"] = dict(s) if s else None
                 r["running"] = r["key"] in self.running
                 r["files"] = c.execute("SELECT COUNT(*) FROM ix_cur WHERE drive_key=?", (r["key"],)).fetchone()[0]
+                r["archives"] = c.execute("SELECT COUNT(*) FROM ix_archive WHERE drive_key=?", (r["key"],)).fetchone()[0]
+                r["project_guessed"] = not r.get("project")
+                if not r.get("project"):
+                    r["project"] = self.guess_project(r)             # prefill for "New project: which project does the old list belong to?"
                 out.append(r)
         return out
+
+    @staticmethod
+    def guess_project(d):
+        """The project a drive most likely holds: the newest offload whose copy went to a volume of this name. Reads DIT+'s own database only; None when unknown."""
+        try:
+            from . import db as _db
+            nm = (d.get("name") or "").strip()
+            if not nm:
+                return None
+            r = _db.one("SELECT p.name FROM job j JOIN job_dest jd ON jd.job_id=j.id JOIN project p ON p.id=j.project_id WHERE jd.root=? OR jd.root LIKE ? ESCAPE '\\' ORDER BY j.id DESC LIMIT 1",
+                        ("/Volumes/" + nm, "%/" + nm.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")))
+            return r["name"] if r else None
+        except Exception:
+            return None
 
     # ---- remove from the index (soft) and Undo -----------------------------------------------------------------------
     def forget(self, keys, busy=lambda mount: False, by="user"):
@@ -297,7 +325,17 @@ class DiskIndex:
         return out
 
     # ---- re-index: stage, then swap ---------------------------------------
-    def reindex(self, key, busy=lambda mount: False, wait=False):
+    MODES = ("refresh", "new_project")
+
+    def reindex(self, key, busy=lambda mount: False, wait=False, mode="refresh", project=None):
+        """Re-index one drive. mode 'refresh' (today's button): same project, the list is read again and replaced, History keeps what changed. mode 'new_project': the drive starts a new project;
+        after a COMPLETE scan the current list is saved as a read-only ARCHIVE of `project` (browsable and searchable, never changed or deleted) and the fresh list starts empty-then-full.
+        Both only read the drive. `project` for refresh just records which project the list belongs to (optional); for new_project it names the project the OLD list belongs to (required)."""
+        if mode not in self.MODES:
+            return {"ok": False, "error": "mode is refresh or new_project"}
+        project = re.sub(r"\s+", " ", str(project)).strip() if project not in (None, "") else None
+        if project is not None and len(project) > 120:
+            return {"ok": False, "error": "the project name is 120 characters at most"}
         with self.lock, self._c() as c:
             d = c.execute("SELECT * FROM ix_drive WHERE key=?", (key,)).fetchone()
             if not d: return {"ok": False, "error": "unknown drive"}
@@ -305,17 +343,57 @@ class DiskIndex:
             if key in self.running: return {"ok": False, "error": "already indexing"}
             if not d["attached"] or not d["mount"] or not os.path.isdir(d["mount"]): return {"ok": False, "error": "drive not attached"}
             if busy(d["mount"]): return {"ok": False, "error": "an offload is running on this drive; the index waits for it"}
+            if mode == "new_project":
+                project = project or d["project"] or self.guess_project(dict(d))
+                if not project:
+                    return {"ok": False, "error": "say which project the old list belongs to: it is kept as an archive of that project"}
+            elif project:
+                c.execute("UPDATE ix_drive SET project=? WHERE key=?", (project, key))
             self.running[key] = {"files": 0}
-        t = threading.Thread(target=self._run, args=(dict(d),), daemon=True)
+        t = threading.Thread(target=self._run, args=(dict(d), mode, project), daemon=True)
         t.start()
         if wait: t.join()
-        return {"ok": True}
+        return {"ok": True, "mode": mode, "project": project}
 
-    def _run(self, d):
-        """Scan into a STAGE database (never the live index), then swap it in with `apply_stage` (rule and SQL after Assets' reindex.py)."""
+    def _archive_current(self, key, d, project):
+        """Save the drive's current list as a read-only archive and empty the current list, in ONE transaction. -> archive id, or None when there is no list. Index data only: nothing on any drive is touched."""
+        c = self._c()
+        c.isolation_level = None
+        try:
+            c.execute("BEGIN IMMEDIATE")
+            n, nb = c.execute("SELECT COUNT(*), COALESCE(SUM(size),0) FROM ix_cur WHERE drive_key=?", (key,)).fetchone()
+            if not n:
+                c.execute("ROLLBACK")
+                return None
+            prev = c.execute("SELECT COALESCE(MAX(created),'') FROM ix_archive WHERE drive_key=?", (key,)).fetchone()[0]
+            frm, to = c.execute("SELECT MIN(started), MAX(finished) FROM ix_snap WHERE drive_key=? AND complete=1 AND finished>?", (key, prev)).fetchone()
+            now = time.strftime("%Y-%m-%dT%H:%M:%S")
+            name = d.get("name") or key
+            label = "%s, as it was for %s, last indexed %s" % (name, project, (to or now)[:10])
+            cur = c.execute("INSERT INTO ix_archive(drive_key,drive_name,project,label,from_ts,to_ts,files,bytes,created) VALUES(?,?,?,?,?,?,?,?,?)", (key, name, project, label, frm, to or now, n, nb, now))
+            aid = cur.lastrowid
+            c.execute("INSERT INTO ix_acur(archive_id,path,name,size,mtime) SELECT ?,path,name,size,mtime FROM ix_cur WHERE drive_key=?", (aid, key))
+            c.execute("INSERT INTO ix_afts(rowid,name,path) SELECT id,name,path FROM ix_acur WHERE archive_id=?", (aid,))
+            c.execute("INSERT INTO ix_fts(ix_fts,rowid,name,path) SELECT 'delete', id, name, path FROM ix_cur WHERE drive_key=?", (key,))
+            c.execute("DELETE FROM ix_cur WHERE drive_key=?", (key,))
+            c.execute("UPDATE ix_drive SET project=NULL WHERE key=?", (key,))
+            c.execute("COMMIT")
+        except BaseException:
+            try: c.execute("ROLLBACK")
+            except sqlite3.Error: pass
+            raise
+        finally:
+            c.close()
+        audit.log("index_archived", drive=d.get("name"), key=key, archive=aid, project=project, files=n, note="the old list was saved as a read-only archive; nothing on the drive was touched")
+        return aid
+
+    def _run(self, d, mode="refresh", project=None):
+        """Scan into a STAGE database (never the live index), then swap it in with `apply_stage` (rule and SQL after Assets' reindex.py).
+        New project: after the scan is complete and the drive's identity proven, the old list is archived first (see _archive_current), then the stage becomes the fresh list."""
         key, mount = d["key"], d["mount"]
         started = time.strftime("%Y-%m-%dT%H:%M:%S")
         errors, complete, nfiles, nbytes = [], True, 0, 0
+        archived = None
         dev0 = os.stat(mount).st_dev
         try:
             os.nice(5)
@@ -367,11 +445,16 @@ class DiskIndex:
                 return
             sc.close(); sc = None
             with self.lock:
-                self.apply_stage(key, started, errors)
+                if mode == "new_project":
+                    archived = self._archive_current(key, d, project)
+                self.apply_stage(key, started, errors, extra={"mode": mode, "project_archived": project, "archive_id": archived} if mode == "new_project" else None)
         except Exception as ex:
+            msg = "%s: %s" % (type(ex).__name__, ex)
+            if archived:
+                msg += " (the old list is safe as archive %d; run Refresh index to fill the new list)" % archived
             with self.lock, self._c() as c:
                 c.execute("INSERT INTO ix_snap(drive_key,started,finished,state,files,bytes,complete,note) VALUES(?,?,?,?,?,?,0,?)",
-                          (key, started, time.strftime("%Y-%m-%dT%H:%M:%S"), "kept old index", nfiles, nbytes, json.dumps({"errors": ["%s: %s" % (type(ex).__name__, ex)]})))
+                          (key, started, time.strftime("%Y-%m-%dT%H:%M:%S"), "kept old index" if not archived else "old list archived", nfiles, nbytes, json.dumps({"errors": [msg]})))
                 c.commit()
         finally:
             if sc is not None:
@@ -392,7 +475,7 @@ class DiskIndex:
         c.execute(STAGE_SCHEMA)
         return c
 
-    def apply_stage(self, key, started, errors):
+    def apply_stage(self, key, started, errors, extra=None):
         """Swap the stage into the live index: save the old index as a compressed snapshot, diff (added / removed / changed / moved / renamed),
         apply as ONE transaction up to ATOMIC_MAX_ROWS (all or nothing), else in chunks behind a swap_pending marker (a crash puts the snapshot back)."""
         ts = time.strftime("%Y%m%d-%H%M%S")
@@ -462,7 +545,7 @@ class DiskIndex:
                     c.execute("UPDATE ix_cur SET size=u.nsz, mtime=u.nmt FROM up u WHERE ix_cur.id=u.id AND u.rowid BETWEEN ? AND ?", (lo, hi)); step()
                 files, nbytes = c.execute("SELECT COUNT(*), COALESCE(SUM(size),0) FROM ix_cur WHERE drive_key=?", (key,)).fetchone()
                 sample = lambda sql: [r[0] for r in c.execute(sql + " LIMIT 50")]
-                note = json.dumps({"added": sample("SELECT path FROM ad"), "removed": sample("SELECT p FROM rm"), "changed": sample("SELECT pp FROM up"), "skipped": errors[:20]})
+                note = json.dumps({"added": sample("SELECT path FROM ad"), "removed": sample("SELECT p FROM rm"), "changed": sample("SELECT pp FROM up"), "skipped": errors[:20], **(extra or {})})
                 c.execute("INSERT INTO ix_snap(drive_key,started,finished,state,files,bytes,complete,added,removed,changed,moved,renamed,snap_path,changes_path,note) VALUES(?,?,?,?,?,?,1,?,?,?,?,?,?,?,?)",
                           (key, started, time.strftime("%Y-%m-%dT%H:%M:%S"), "done", files, nbytes, n_added, n_removed, n_changed, n_moved, n_renamed, snap_rel, changes_rel, note))
                 c.execute("DELETE FROM ix_swap_pending WHERE drive_key=?", (key,))
@@ -503,24 +586,131 @@ class DiskIndex:
         with self._c() as c:
             return [dict(r) for r in c.execute("SELECT * FROM ix_snap WHERE drive_key=? ORDER BY id DESC LIMIT 30", (key,))]
 
-    def browse(self, key, path="", limit=500):
-        path = normalize_path(path); pre = path + "/" if path else ""
+    # ---- archives: read-only lists of a drive's earlier projects --------------------------------------------------------------
+    def archives(self, key):
+        """The drive's archived lists, newest first: [{id, label, project, from, to, files, bytes, created, drive_key, drive}]."""
         with self._c() as c:
-            rows = c.execute("SELECT path,size,mtime FROM ix_cur WHERE drive_key=? AND path>=? AND path<?", (key, pre, pre + "\U0010ffff")).fetchall()
+            return [self._arch_row(r) for r in c.execute("SELECT * FROM ix_archive WHERE drive_key=? ORDER BY id DESC", (key,))]
+
+    @staticmethod
+    def _arch_row(r):
+        return {"id": r["id"], "label": r["label"], "project": r["project"], "from": r["from_ts"], "to": r["to_ts"], "files": r["files"], "bytes": r["bytes"], "created": r["created"],
+                "drive_key": r["drive_key"], "drive": r["drive_name"]}
+
+    def archive(self, aid):
+        with self._c() as c:
+            r = c.execute("SELECT * FROM ix_archive WHERE id=?", (int(aid),)).fetchone()
+        if not r:
+            raise LookupError("no such archive")
+        return self._arch_row(r)
+
+    # ---- facts, icon and where_now on file rows ---------------------------------------------------------------------------------
+    def _decorate(self, rows):
+        """Add icon, facts (only what DIT+ already knows: no drive is read), thumb and where_now to file rows {name,size,path,drive_key,drive,attached,archived}."""
+        from . import mediafacts
+        try:
+            kn = mediafacts.known([(r["name"], r["size"]) for r in rows])
+        except Exception:                                           # no DIT+ database (the index alone): the facts stay empty, the list still works
+            kn = {}
+        with self._c() as c:
+            cache = {}
+            for r in rows:
+                k = (r["name"], r["size"])
+                if k not in cache:
+                    cache[k] = [dict(x) for x in c.execute("SELECT d.key drive_key, d.name drive, d.attached, c.path FROM ix_cur c JOIN ix_drive d ON d.key=c.drive_key WHERE c.name=? AND c.size=? AND " + LIVE_D + " LIMIT 20", k)]
+                known = kn.get(k)
+                r["icon"] = mediafacts.icon_for(r["name"])
+                r["facts"] = known["facts"] if known else None
+                r["thumb"] = known["thumb"] if known else None
+                r["where_now"] = mediafacts.where_now(r, cache[k], known)
+        return rows
+
+    def file_detail(self, key, path, archive=None, probe=False):
+        """One file's row with its facts. probe=True also reads the file's technical facts with ffprobe, but only when the file is on a plugged-in drive (read-only, one file)."""
+        path = normalize_path(path)
+        if not path:
+            raise BadPath("a file path is needed")
+        with self._c() as c:
+            d = c.execute("SELECT * FROM ix_drive WHERE key=?", (key,)).fetchone()
+            if not d:
+                raise LookupError("unknown drive")
+            if archive is not None:
+                r = c.execute("SELECT path,name,size,mtime FROM ix_acur WHERE archive_id=? AND path=?", (int(archive), path)).fetchone()
+            else:
+                r = c.execute("SELECT path,name,size,mtime FROM ix_cur WHERE drive_key=? AND path=?", (key, path)).fetchone()
+        if not r:
+            raise LookupError("no such file in the list")
+        row = {"drive_key": key, "drive": d["name"], "attached": bool(d["attached"]), "path": r["path"], "name": r["name"], "size": r["size"], "mtime": r["mtime"], "archived": archive is not None}
+        if archive is not None:
+            row["archive_id"] = int(archive)
+        self._decorate([row])
+        if probe and d["attached"] and d["mount"] and os.path.isdir(d["mount"]):
+            from . import guard, mediafacts
+            if guard.silent_system(d["name"], os.path.basename(d["mount"].rstrip("/"))):
+                row["probe"] = {"error": "this drive is protected: nothing is read from it here"}
+            else:
+                base = os.path.realpath(d["mount"])
+                p = os.path.realpath(os.path.join(base, r["path"]))
+                row["probe"] = mediafacts.probe(p) if os.path.commonpath([base, p]) == base else {"error": "the file is outside the drive"}
+                if row["probe"] and not row["probe"].get("error"):
+                    row["facts"] = row["probe"]
+        elif probe:
+            row["probe"] = {"error": "the drive is not plugged in"}
+        return row
+
+    # ---- browse and search (live list, one archive, or both) ----------------------------------------------------------------------
+    def browse(self, key, path="", limit=500, archive=None, include_archives=False):
+        path = normalize_path(path); pre = path + "/" if path else ""
+        arch = None
+        with self._c() as c:
+            if archive is not None:
+                a = c.execute("SELECT * FROM ix_archive WHERE id=?", (int(archive),)).fetchone()
+                if not a:
+                    raise LookupError("no such archive")
+                arch = self._arch_row(a)
+                key = a["drive_key"]
+                rows = c.execute("SELECT path,size,mtime FROM ix_acur WHERE archive_id=? AND path>=? AND path<?", (int(archive), pre, pre + "\U0010ffff")).fetchall()
+            else:
+                rows = c.execute("SELECT path,size,mtime FROM ix_cur WHERE drive_key=? AND path>=? AND path<?", (key, pre, pre + "\U0010ffff")).fetchall()
+            d = c.execute("SELECT name, attached FROM ix_drive WHERE key=?", (key,)).fetchone()
         folders, files = {}, []
         for r in rows:
             rest = r["path"][len(pre):]
             if "/" in rest:
                 f = folders.setdefault(rest.split("/")[0], {"name": rest.split("/")[0], "files": 0, "bytes": 0}); f["files"] += 1; f["bytes"] += r["size"]
             else:
-                files.append({"name": rest, "size": r["size"], "mtime": r["mtime"]})
-        return {"path": path, "folders": sorted(folders.values(), key=lambda x: x["name"])[:limit], "files": sorted(files, key=lambda x: x["name"])[:limit]}
+                files.append({"name": rest, "size": r["size"], "mtime": r["mtime"], "path": r["path"], "drive_key": key, "drive": d["name"] if d else None, "attached": bool(d["attached"]) if d else False,
+                              "archived": arch is not None, **({"archive_id": arch["id"]} if arch else {})})
+        files = sorted(files, key=lambda x: x["name"])[:limit]
+        out = {"path": path, "folders": sorted(folders.values(), key=lambda x: x["name"])[:limit], "files": self._decorate(files)}
+        if arch:
+            out["archive"] = arch
+            out["note"] = "%s. Read-only: this is the list as it was, not what is on the drive now." % arch["label"]
+        if include_archives:
+            out["archives"] = self.archives(key)
+        return out
 
-    def search(self, q, limit=100):
+    def search(self, q, limit=100, include_archives=False, archive=None):
+        """Search the live lists; include_archives=True adds archived lists (each hit says it is archived); archive=<id> searches that one archive only."""
         fq = build_fts_query(q)
         if not fq: return []
+        limit = max(1, min(int(limit), 1000))
+        out = []
         with self._c() as c:
-            return [dict(r) for r in c.execute("SELECT c.drive_key, d.name drive, c.path, c.size, c.mtime FROM ix_fts f JOIN ix_cur c ON c.id=f.rowid JOIN ix_drive d ON d.key=c.drive_key WHERE ix_fts MATCH ? AND " + LIVE_D + " LIMIT ?", (fq, limit))]
+            if archive is None:
+                for r in c.execute("SELECT c.drive_key, d.name drive, d.attached, c.name, c.path, c.size, c.mtime FROM ix_fts f JOIN ix_cur c ON c.id=f.rowid JOIN ix_drive d ON d.key=c.drive_key WHERE ix_fts MATCH ? AND " + LIVE_D + " LIMIT ?", (fq, limit)):
+                    out.append({**dict(r), "attached": bool(r["attached"]), "archived": False})
+            if archive is not None or include_archives:
+                args = [fq] + ([int(archive)] if archive is not None else []) + [limit]
+                for r in c.execute("SELECT ar.id archive_id, ar.label archive_label, ar.project archive_project, ar.drive_key, d.name drive, d.attached, ac.name, ac.path, ac.size, ac.mtime FROM ix_afts f "
+                                   "JOIN ix_acur ac ON ac.id=f.rowid JOIN ix_archive ar ON ar.id=ac.archive_id JOIN ix_drive d ON d.key=ar.drive_key WHERE ix_afts MATCH ? AND " + LIVE_D +
+                                   (" AND ar.id=?" if archive is not None else "") + " LIMIT ?", args):
+                    out.append({**dict(r), "attached": bool(r["attached"]), "archived": True})
+        self._decorate(out)
+        for r in out:
+            if r["archived"]:
+                r["note"] = "archived, no longer on the drive" if r["where_now"]["state"] in ("moved", "missing") else "archived (the file is still on the drive)"
+        return out
 
     def holders(self, name, size):
         with self._c() as c:

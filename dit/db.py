@@ -114,6 +114,7 @@ CREATE TABLE IF NOT EXISTS pjob_clip(
   pjob INTEGER NOT NULL, job_id INTEGER NOT NULL, rel TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'queued', out_root TEXT, out_rel TEXT, verify_json TEXT, reason TEXT,
   frames INTEGER, bytes INTEGER, secs REAL, PRIMARY KEY(pjob, job_id, rel));
 CREATE INDEX IF NOT EXISTS ix_pjob_state ON pjob(state, pos);
+CREATE INDEX IF NOT EXISTS ix_job_file_size ON job_file(size);
 CREATE TABLE IF NOT EXISTS collection(
   id INTEGER PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('report','smart','manual')), source_json TEXT NOT NULL DEFAULT '{}', project_id INTEGER, ckey TEXT,
   created TEXT NOT NULL, deleted_at TEXT, restored_at TEXT, deleted_by INTEGER);

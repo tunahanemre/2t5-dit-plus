@@ -6,7 +6,7 @@ import hashlib, json, logging, mimetypes, os, re, socket, subprocess, sys, threa
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from dit import firstrun, player, proxy, dailies, luts, power, decoders, homecopy, config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, logos, reports3, slate, slatereader, slateagent, slateai, export, joblog, wildcards, ale, csvout, clipmeta, choice, door, group, avsync, nle, standalone, clipsets, filmstrip, nleicons, fsbrowse, VERSION
+from dit import firstrun, player, proxy, dailies, luts, power, decoders, homecopy, config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, logos, reports3, slate, slatereader, slateagent, slateai, export, joblog, wildcards, ale, csvout, clipmeta, choice, door, group, avsync, nle, standalone, clipsets, filmstrip, nleicons, fsbrowse, mediafacts, VERSION
 
 PORT = int(os.environ.get("DIT_PORT", "2560"))
 UI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
@@ -641,11 +641,42 @@ def _ixd(q, body, h):
     else: ad = None
     return {"drives": IDX.drives(show=q.get("show") or "live", kind=q.get("kind") or None, away_days=ad)}
 
+def _ix_archive(q):
+    a = q.get("archive")
+    if a in (None, ""): return None
+    if not re.fullmatch(r"\d{1,12}", a): raise ValueError("archive is an archive number")
+    return int(a)
+
+def _ix_flag(q, k): return str(q.get(k) or "").lower() in ("1", "true", "yes")
+
 @route("GET", "/api/index/browse")
-def _ixb(q, body, h): return IDX.browse(q["drive"], q.get("path", ""))
+def _ixb(q, body, h):
+    """?drive=<key>&path= [&archive=<id>] [&include_archives=1]. With archive the read-only archived list is browsed (drive is then optional). include_archives adds `archives` (the drive's archived lists)."""
+    arch = _ix_archive(q)
+    try: return IDX.browse(q["drive"] if arch is None else q.get("drive") or "", q.get("path", ""), archive=arch, include_archives=_ix_flag(q, "include_archives"))
+    except LookupError as e: return 404, {"error": str(e)}
 
 @route("GET", "/api/index/search")
-def _ixs(q, body, h): return {"results": IDX.search(q.get("q", ""))}
+def _ixs(q, body, h):
+    """?q= [&include_archives=1] [&archive=<id>]. Each hit carries name, attached, icon, facts (codec, duration, resolution), thumb, where_now and archived (+ archive_id, archive_label, note)."""
+    arch = _ix_archive(q)
+    try: return {"results": IDX.search(q.get("q", ""), include_archives=_ix_flag(q, "include_archives"), archive=arch)}
+    except LookupError as e: return 404, {"error": str(e)}
+
+@route("GET", "/api/index/file")
+def _ixf(q, body, h):
+    """One file's details: ?drive=<key>&path= [&archive=<id>] [&probe=1]. probe=1 reads the file's own technical facts with ffprobe, only when its drive is plugged in (read-only, one file)."""
+    try: return IDX.file_detail(q["drive"], q.get("path", ""), archive=_ix_archive(q), probe=_ix_flag(q, "probe"))
+    except LookupError as e: return 404, {"error": str(e)}
+
+@route("GET", "/api/index/icon/([A-Za-z0-9_+-]{1,16})\\.png")
+def _ixicon(ext, q, body, h):
+    png = mediafacts.type_icon_png(ext)
+    if not png: return 404, {"error": "no icon for this type (the page draws its own)"}
+    return 200, png, "image/png", [("Cache-Control", "max-age=86400")]
+
+@route("GET", "/api/index/([^/]+)/archives")
+def _ixar(drive, q, body, h): return IDX.archives(urllib.parse.unquote(drive))
 
 @route("GET", "/api/index/snapshots")
 def _ixh(q, body, h): return {"snapshots": IDX.snapshots(q["drive"])}
@@ -849,10 +880,15 @@ def _rv(q, body, h):
     if not isinstance(ids, list): raise ValueError("job_ids is a list of card numbers")
     return HUB.reverify([int(i) for i in ids], True)
 
+def _ix_busy(mount): return any((db.one("SELECT 1 FROM job_dest WHERE job_id=? AND root=?", (jid, mount))) for jid in HUB.running)
+
 @route("POST", "/api/index/reindex")
-def _rx(q, body, h):
-    busy = lambda mount: any((db.one("SELECT 1 FROM job_dest WHERE job_id=? AND root=?", (jid, mount))) for jid in HUB.running)
-    return IDX.reindex(body["drive"], busy)
+def _rx(q, body, h): return IDX.reindex(body["drive"], _ix_busy, mode=body.get("mode") or "refresh", project=body.get("project"))
+
+@route("POST", "/api/index/([^/]+)/reindex")
+def _rx2(drive, q, body, h):
+    """{mode: refresh | new_project, project}. refresh = the same project, read again. new_project = the old list is kept as a read-only archive of `project`, then a fresh list starts. Both only read the drive."""
+    return IDX.reindex(urllib.parse.unquote(drive), _ix_busy, mode=body.get("mode") or "refresh", project=body.get("project"))
 
 @route("POST", "/api/report/build")
 def _rb(q, body, h):
