@@ -323,7 +323,7 @@
     $('.dw-x', $('#fm-dr')).disabled = !!o.xOff; $('.dw-x', $('#fm-dr')).setAttribute('aria-disabled', String(!!o.xOff));
   }
   function paint() {
-    const body = $('#fm-body'), v = F.view; $('#fm-dr').dataset.view = v;
+    const body = $('#fm-body'), v = F.view; $('#fm-dr').dataset.view = v; if (v !== 'confirm') $('#fm-say').textContent = '';       /* the countdown announcement is not left behind */
     if (v === 'review') { setStep(1); body.innerHTML = reviewBody(); const rv = F.rv, ready = rv.state === 'ready' && !(rv.refusals || []).length, refused = rv.state === 'refused' || (rv.refusals || []).length;
       footer({ cancel: refused ? 'Close' : 'Cancel', main: 'Next', disabled: !ready, leftOff: false }); hint(''); }
     else if (v === 'delivery') { setStep(1); body.innerHTML = deliveryBody(); footer({ back: 'Back', main: 'Save', act: 'save', disabled: false }); hint(''); syncDelivery(); }
@@ -382,7 +382,7 @@
   /* ---------- arm, countdown, run ---------- */
   async function arm() {
     const p = confirmProblem(); if (p) return hint(p);
-    err(''); F.reason = ''; F.busy = true; $('#fm-main').disabled = true;
+    err(''); F.reason = ''; F.busy = true; $('#fm-main').disabled = true; hint('Checking the drive…');         /* the server re-checks everything, incl. a test unmount: it can take a few seconds */
     const r = await call('POST', '/drive/format/arm', { session: F.session, token: F.token, name: F.name, fs: F.fs, project: F.project.trim(), typed: F.typed, ticks: tickList().filter((t) => F.ticks[t.id]).map((t) => t.id), who: F.who.trim() });
     F.busy = false;
     if (!r.ok) {
@@ -456,16 +456,18 @@
 
   /* ---------- the Disk Utility row, the eligible list, and a reload ---------- */
   function duHtml() { return F.du.map((e, i) => `<p class="fm-du"${i ? '' : ' id="fm-du-row"'}>${esc(e.text || T.duRow)}</p>`).join(''); }
-  async function refreshDu() {                                             /* drives-tab calls this on every load: which cards get Format..., the Disk Utility rows */
-    if (!on()) return; const s = await call('GET', '/drive/format/eligible?refresh=1'); if (!s.ok) return;
+  /* the Drives page asks for this WITHOUT waiting for it (a view that waits on it would show its skeleton for as long as the server needs: the first answer takes a few seconds, it probes the disks) */
+  async function refreshDu(fresh) {                                        /* which cards get Format..., the Disk Utility rows. Cached on the server for 15 s; fresh=true asks it to look again (after a plug event) */
+    if (!on()) return; const s = await call('GET', '/drive/format/eligible' + (fresh ? '?refresh=1' : '')); if (!s.ok) return;
     F.el = Array.isArray(s.j.drives) ? s.j.drives : []; F.du = Array.isArray(s.j.disk_utility) ? s.j.disk_utility : [];
     const sig = JSON.stringify(F.el); if (sig !== F.elSig) { F.elSig = sig; if (window.DITDrivesTab && DITDrivesTab.paint) DITDrivesTab.paint(); }
     const h = $('#fm-du'); if (h) h.innerHTML = duHtml();
-    if (!F.resumed && !F.open) {                                           /* a reload cannot lose a running format and cannot resume an armed one silently */
-      F.resumed = true; const st = await call('GET', '/drive/format/status'); if (!st.ok) return;
-      if (st.j.state === 'armed') call('POST', '/drive/format/cancel', { session: st.j.session, reason: 'page reloaded' }).then(() => toast(T.canceled, 4000));
-      else if (st.j.state === 'running' || st.j.state === 'unknown') resumeRun(st.j);
-    }
+  }
+  async function resume() {                                                /* a reload cannot lose a running format and cannot resume an armed one silently */
+    if (F.resumed || F.open || !on()) return; F.resumed = true;
+    const st = await call('GET', '/drive/format/status'); if (!st.ok || F.open) return;
+    if (st.j.state === 'armed') call('POST', '/drive/format/cancel', { session: st.j.session, reason: 'page reloaded' }).then(() => toast(T.canceled, 4000));
+    else if (st.j.state === 'running' || st.j.state === 'unknown') resumeRun(st.j);
   }
   function resumeRun(j) {
     const d = { key: '', name: j.drive || 'the drive' };
@@ -529,6 +531,7 @@
   document.addEventListener('mousedown', (e) => { if (menu && !e.target.closest('#fm-menu,.fm-more')) closeMenu(false); });
   addEventListener('resize', placeMenu); addEventListener('scroll', placeMenu, true);
 
-  window.DITFormat = { menuBtn, duHtml, refreshDu, state: F, T, REF };
-  if (document.readyState !== 'loading') setTimeout(refreshDu, 1200); else document.addEventListener('DOMContentLoaded', () => setTimeout(refreshDu, 1200));
+  window.DITFormat = { menuBtn, duHtml, refreshDu, resume, state: F, T, REF };
+  const later = () => setTimeout(function again() { if (!on()) return setTimeout(again, 1500); resume(); }, 1500);       /* the first state answer carries the setting; then ONE cheap status call */
+  if (document.readyState !== 'loading') later(); else document.addEventListener('DOMContentLoaded', later);
 })();

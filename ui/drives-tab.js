@@ -104,8 +104,9 @@
     await loadCards();
     await Promise.all([
       (async () => { try { DX.known = null; if (window.DITDrives && DITDrives.mountKnown) { await DITDrives.mountKnown(); DX.known = DITDrives.known(); } } catch (e) { /* older server */ } paintBackup(); paintCards(); })(),
-      loadArchives(), loadProject(), loadPeer(), window.DITFormat ? DITFormat.refreshDu() : null,
+      loadArchives(), loadProject(), loadPeer(),
     ]);
+    if (window.DITFormat) DITFormat.refreshDu();                      /* FORMAT: not awaited (the first answer probes the disks and takes seconds) */
   }
   async function loadProject() { try { const p = S.st && S.st.project; DX.proj = p ? await get('/project/' + p.id) : null; } catch (e) { DX.proj = null; } paintBackup(); }
 

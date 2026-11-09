@@ -455,16 +455,16 @@ def run_all(rig, pg, vw):
     ck(all(pg.is_disabled(s) for s in ("#fm-typed", ".fm-tick input >> nth=0")), "the fields are locked during the countdown")
     arm = M.n("/drive/format/arm")[0][2]
     ck(arm["session"] == "S1" and arm["token"] == "tok-1" and arm["name"] == "4TEX01" and arm["fs"] == "JHFS+" and arm["typed"] == "T7 Spare" and arm["ticks"] == ["peer_unknown", "unknown_files"] and arm["project"] == "2026-11-XYZ-DEMO" and arm["who"] == "The maintainer", arm)
-    seen, boxes_seen, cb = [], set(), set()
+    seen, boxes_seen, cb, say_n = [], set(), set(), None
     import time
     t0 = time.time()
     shot("06-countdown-5")
     while time.time() - t0 < GO_MS / 1000 + 0.6:
-        rr = pg.evaluate("(()=>{const a=document.querySelector('.fm-cbox'),b=document.querySelector('#fm-cd');if(!a||!b)return null;const f=(e)=>{const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height].join()};return [a.textContent,f(a),f(b)]})()")
+        rr = pg.evaluate("(()=>{const a=document.querySelector('.fm-cbox'),b=document.querySelector('#fm-cd');if(!a||!b)return null;const f=(e)=>{const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height].join()};return [a.textContent,f(a),f(b),window.__say]})()")
         if rr:
             if not seen or seen[-1] != rr[0]:
                 seen.append(rr[0])
-            cb.add(rr[1]); boxes_seen.add(rr[2])
+            cb.add(rr[1]); boxes_seen.add(rr[2]); say_n = rr[3]
         if len(seen) == 3 and not getattr(run_all, "_s3", 0):
             shot("06-countdown-3"); run_all._s3 = 1
         if pg.locator("#fm-s4").count():
@@ -473,7 +473,7 @@ def run_all(rig, pg, vw):
     run_all._s3 = 0
     ck(seen[:5] == ["5", "4", "3", "2", "1"], "digits count down 5..1: " + str(seen))
     ck(len(cb) == 1 and len(boxes_seen) <= 1, "the digit box keeps one size and place (%d) and so does the countdown block (%d)" % (len(cb), len(boxes_seen)))
-    ck(pg.evaluate("window.__say") == 1, "the countdown is announced ONCE, not per second (%s)" % pg.evaluate("window.__say"))
+    ck(say_n == 1, "the countdown is announced ONCE, not per second (%s)" % say_n)
     pg.wait_for_selector("#fm-s4", timeout=4000)
     run = M.n("/drive/format/run")
     ck(len(run) == 1 and run[0][2] == {"session": "S1", "armed_id": arm and "A1"}, "run is called once at zero with the armed id: " + str(run))
