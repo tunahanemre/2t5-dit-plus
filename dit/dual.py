@@ -1197,7 +1197,7 @@ class NodeSync(threading.Thread):
             self._set(state="not_syncing", code="away", reason="the other Mac is not reachable since %s. Working on its own; syncs by itself when it is back" % time.strftime("%H:%M", time.localtime(ff)), first_fail=ff, peer=None)
             return False
         self._reached = (base, ps)
-        self._set(last_ok=time.time(), first_fail=None, peer=ps.get("display_name") or ps.get("name"))
+        self._set(last_ok=time.time(), first_fail=None, peer=(ps.get("display_name") if ps.get("name_at") else None) or ps.get("name"))      # a name the person typed in the app wins; otherwise the stored node name (the status body pins that, tests/test_sec_rel.py)
         from . import live
         live.note_peer(ps.get("live") or [])
         # --- handshake ---
@@ -1545,6 +1545,7 @@ def macs_info():
 def link_info(hub=None):
     """The link state, exactly its old fields (this route is served to every tailnet device). The team list is its own loopback-only route: /api/node/macs."""
     r = _link_info(hub)
+    r.pop("code", None)             # the per-peer state code lives in macs_info() (loopback only); this route answers exactly the pinned fields (tests/test_sec_rel.py)
     return r
 
 

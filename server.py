@@ -2005,10 +2005,7 @@ def _nchoose(q, body, h):
     _need_node(); return {"ok": True, "node": dual.choose(bool(body.get("restore")))}
 
 @route("GET", "/api/node/link")
-def _nlink(q, body, h):
-    r = dual.link_info(HUB)
-    if h.read_only: r.pop("code", None)          # the tailnet listener answers the pinned fields only (tests/test_sec_rel.py); the per-peer state code is for this Mac's own window
-    return r
+def _nlink(q, body, h): return dual.link_info(HUB)
 
 @route("GET", "/api/node/macs")
 def _nmacs(q, body, h):
