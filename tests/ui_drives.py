@@ -140,7 +140,7 @@ try:
 
         def arrive(*items, view="reports"):
             M["mock"] = True; M["pending"] = [dict(x) for x in items]; M["calls"].clear()
-            pg.evaluate("window.DITDrives && 0"); pg.click('.tab[data-v="%s"]' % view) if view in ("reports", "offload") else None
+            pg.evaluate("window.DITDrives && 0"); pg.evaluate("show('%s')" % view) if view in ("reports", "offload") else None      # the phone bar of UI2 keeps Reports under More: navigate by name
             pg.wait_for_selector("#dv-scrim:not([hidden]) .dv", timeout=8000)
 
         def clear():

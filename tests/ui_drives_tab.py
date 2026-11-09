@@ -156,6 +156,7 @@ try:
 
         pg.goto("http://127.0.0.1:%d/" % PORT); pg.wait_for_selector(".tab"); pg.wait_for_timeout(1500)
         pg.evaluate("sessionStorage.setItem('dit-ready-seen','1')")
+        pg.click('.tab[data-v="drives"]'); pg.wait_for_selector(".dx-card"); ck(pg.get_attribute('.tab[data-v="drives"]', "aria-selected") == "true" and pg.locator("#dx-root").count() == 1, "the Drives rail tab opens the Drives page and stays lit")
         go()
 
         # ---- 1. the cards: left-aligned, four actions, plain words

@@ -178,6 +178,8 @@ def forget(key):
 def remembered(hub=None):
     out = []
     for r in db.q("SELECT * FROM drive_choice ORDER BY name, drive_key"):
+        if guard.silent_system(r["name"], uuid=r["volume_uuid"]):      # a system, excluded or Drive-copy volume is never listed, even with a leftover row: it shows only in the quiet "System drives ..." note
+            continue
         att = None
         if hub is not None:
             for m, v in hub.vols.items():

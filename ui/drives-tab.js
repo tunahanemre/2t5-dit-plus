@@ -1,7 +1,7 @@
 'use strict';
 /* The Drives tab (UI round 2, branch feature/ui2-drives). Replaces More -> Disks and the "Drives" part of Setup:
      Find a file on any indexed drive (archived indexes can be included) · Drives (index cards: Browse · History · Re-index · Remove) · Archived indexes · Backup drives · Remembered choices (drives.js, with Forget).
-   Uses $, $$, esc, fb, S, api, act, toast, undoMsg, show, VIEWS, TABOF, MORE (app.js) and DITDrives (drives.js). Nothing here writes to a drive: every action is on the index (the saved lists).
+   Uses $, $$, esc, fb, S, api, act, toast, undoMsg, show, VIEWS, TABOF (app.js) and DITDrives (drives.js). Nothing here writes to a drive: every action is on the index (the saved lists).
    API (feature/ui2-api builds it; until it lands every new route is feature-detected, so an older server still works):
      GET  /api/index/drives                          index cards (kind_label, attached, days_away, last {finished, added, removed, changed}, files, capacity, running, removed ...)
      POST /api/index/<drive>/reindex {mode:'refresh'|'new_project', project}     (older server: POST /api/index/reindex {drive}, refresh only)
@@ -362,8 +362,6 @@
     await loadAll();
   }
   VIEWS.drives = viewDrives; VIEWS.disks = viewDrives;           /* Disks was renamed: old links (alerts, history) still land here */
-  if (!TABOF.drives) TABOF.drives = 'more';
-  MORE.forEach((m) => { if (m[0] === 'disks') { m[0] = 'drives'; m[1] = 'Drives'; m[2] = 'Find files on every drive, backup drives, remembered choices'; } });
 
   /* ---------- events ---------- */
   document.addEventListener('input', (e) => { if (e.target.id === 'dx-q') debounce(find, 250)(); if (e.target.id === 'dx-ff') debounce(() => { if (DX.dr) { DX.dr.sel = null; loadFiles(); } }, 250)(); });
