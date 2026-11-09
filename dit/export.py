@@ -26,7 +26,7 @@ def folder_ok(folder):
     vol_root = config.VOLUMES.rstrip("/") + "/"
     if real.startswith(vol_root):
         top = real[len(vol_root):].split("/")[0]
-        if config.DRIVE_COPY_VOLUME and guard.base_name(top) == config.DRIVE_COPY_VOLUME and not db.get_setting("drive_copy_enabled", False):
+        if guard.is_drive_copy(top) and not db.get_setting("drive_copy_enabled", False):
             return guard.PROTECTED_DRIVE_TEXT
         if guard.excluded_name(top):
             return "%s is excluded (never written to)" % top

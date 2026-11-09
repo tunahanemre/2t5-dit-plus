@@ -260,27 +260,35 @@ def cleanup_seeded_once():
 
 def cleanup_system_prompts_once():
     """Once per Mac (setting newdrive_system_cleanup_1). Builds before 2026-11-09 asked about system drives (STUDIO-SYS-02/03/04, STUDIO-ARCHIVE-A, ARCH05 ...) and left `new_drive` alerts. Resolve (active=0)
-    every ACTIVE new_drive alert whose drive is a system / excluded / Drive-copy volume. The pending rows themselves live in memory and are not rebuilt (classify says "system" now).
+    the ACTIVE new_drive alerts THIS Mac authored (node.slot_of(id) == node.slot(); slot -1 = not a node, every row is its own) whose drive is a system / excluded / Drive-copy volume.
+    Matching is by NAME ONLY (the card_key of the alert, the normalised comparison): a volume that was excluded by UUID alone, or an old `unclass:*` alert, is not caught here.
+    A row the OTHER Mac authored is left alone (it would be re-activated by its next ship anyway): state() and the door hide those at display time (api.hide_silent_new_drive).
 
     NEVER touches drive_choice: an answer the user gave (source 'user', e.g. role ignore) stays, and classifying a system volume does not depend on it. No volume is read or written.
-    No system / excluded volume configured -> nothing can be judged: return 0 and leave the flag unset.
+    The flag is stamped only when BOTH the system and the excluded lists are non-empty (a half-set maintainer env file cannot judge): otherwise return 0 and leave it unset, so the first
+    start with the full lists cleans.
 
-    RESTORE: every resolved alert goes in full to the audit log (action newdrive_system_cleanup, field `row`); `UPDATE alert SET active=1 WHERE id=<row.id>` brings it back."""
+    The UPDATE runs first, then the audit lists only the rows that really changed (field `row`, the whole row). RESTORE: `UPDATE alert SET active=1 WHERE id=<row.id>`."""
+    from . import node
     if db.one("SELECT value FROM setting WHERE key='newdrive_system_cleanup_1'"):
         return 0
-    if not (config.SYSTEM_VOLUMES or config.EXCLUDED_VOLUMES or config.DRIVE_COPY_VOLUME or config.EXCLUDED_UUIDS):
-        log.warning("new_drive alert cleanup skipped: no system or excluded volumes are configured (dit-maintainer.env missing?); it runs at the first start that has them")
+    if not (config.SYSTEM_VOLUMES and config.EXCLUDED_VOLUMES):
+        log.warning("new_drive alert cleanup skipped: the system and excluded volume lists are not both configured (dit-maintainer.env missing or partial?); it runs at the first start that has them")
         return 0
-    n = 0
-    for r in db.q("SELECT * FROM alert WHERE kind='new_drive' AND active=1"):
-        if not guard.silent_system(r["card_key"]):
-            continue
+    me = node.slot()
+    mine = [r for r in db.q("SELECT * FROM alert WHERE kind='new_drive' AND active=1")
+            if guard.silent_system(r["card_key"]) and (me < 0 or node.slot_of(r["id"]) == me)]
+    changed = []
+    for r in mine:
+        db.run("UPDATE alert SET active=0 WHERE id=? AND active=1", (r["id"],))
+        if not (db.one("SELECT active FROM alert WHERE id=?", (r["id"],)) or {"active": 1})["active"]:
+            changed.append(r)
+    for r in changed:
         audit.log("newdrive_system_cleanup", drive=r["card_key"], alert_id=r["id"], row={k: r[k] for k in r.keys()}, why="a system, excluded or Drive-copy volume is never asked about")
-        db.run("UPDATE alert SET active=0 WHERE id=?", (r["id"],))
-        n += 1
     db.set_setting("newdrive_system_cleanup_1", db.now())
-    audit.log("newdrive_system_cleanup_done", resolved=n)
-    return n
+    audit.log("newdrive_system_cleanup_done", resolved=len(changed))
+    log.info("new_drive alert cleanup: %d alert(s) resolved", len(changed))
+    return len(changed)
 
 
 # ---- the macOS notification (an event, never polled) ---------------------------------------------------------------------------------------

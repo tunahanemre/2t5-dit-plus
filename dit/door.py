@@ -10,7 +10,7 @@ Tokens are random, shown once, stored only as a SHA-256 in <data>/door/tokens.js
 """
 from __future__ import annotations
 import hashlib, hmac, json, os, re, secrets, time
-from . import audit, config, db, dual, node, expect, guard, projects, reports, reports2, clipmeta, notify, live, volumes
+from . import audit, config, db, dual, node, expect, guard, projects, reports, reports2, clipmeta, notify, live, volumes, visible
 
 READ_VERBS = {"whoami", "projects", "project", "days", "cameras", "drives", "jobs", "job", "live", "verify", "reports", "checks", "running", "alerts", "audit", "group", "door_log", "drives_pending", "clearance", "clearances", "decode", "gaps", "sync.card", "mc.groups", "names.list"}
 # verb -> (rights needed, privileged). privileged = needs the dit token even though post-agent is also "read": same rule, listed for the page and the tests
@@ -277,6 +277,7 @@ def _do(hub, verb, a, agent=None):
         return {**r, "summary": "group %s given back to the automatic grouping" % a["gid"]}, None
     if verb in ("drive_copy.unlock", "drive_copy.lock", "studio_sys_02.unlock", "studio_sys_02.lock"):
         db.set_setting("drive_copy_enabled", verb.endswith(".unlock"))
+        hub.reattach_drive_copy(verb.endswith(".unlock"))                 # an already plugged STUDIO-SYS-02 follows the switch at once, in both directions
         return {"summary": "Drive copy %s" % ("unlocked" if verb.endswith(".unlock") else "locked")}, ("/api/settings" if verb.endswith(".unlock") else None)
     if verb.startswith("group."):
         from . import group
@@ -295,14 +296,14 @@ def read(hub, what, q):
     if what == "cameras": return {"cameras": db.q("SELECT id,label,brand,model,operator,expected_json FROM camera WHERE project_id=?", (int(q["project"]),))}
     if what == "drives_pending": return {"pending": hub.pending_drives()}      # read only: an agent cannot answer (no write verb exists)
     if what == "drives": return {"cards": [c for c in api.state(hub)["cards"] if c["type"] == "drive"]}
-    if what == "jobs": return {"jobs": [api.job_card(hub, j) for j in db.q("SELECT * FROM job ORDER BY id DESC LIMIT %d" % min(int(q.get("n", 30)), 200))]}
-    if what == "job": return api.job_card(hub, db.one("SELECT * FROM job WHERE id=?", (int(q["id"]),)))
+    if what == "jobs": return {"jobs": visible.tag_jobs([api.job_card(hub, j) for j in db.q("SELECT * FROM job ORDER BY id DESC LIMIT %d" % min(int(q.get("n", 30)), 200))])}      # unfiltered, tagged project_deleted
+    if what == "job": return visible.tag_jobs([api.job_card(hub, db.one("SELECT * FROM job WHERE id=?", (int(q["id"]),)))])[0]
     if what == "live": return live.snapshot(hub)
     if what == "verify": return {"files": db.q("SELECT rel,role,state,error FROM job_file_dest WHERE job_id=? AND state!='verified' LIMIT 500", (int(q["job"]),))}
     if what == "reports": return {"reports": db.q("SELECT id,level,ref,rev,fmt,path,created FROM report ORDER BY id DESC LIMIT 200")}
     if what == "checks": return {"checks": [{"rel": c["rel"], **((json.loads(c["meta_json"] or "{}")).get("checks") or {})} for c in db.q("SELECT rel, meta_json FROM clip WHERE job_id=?", (int(q["job"]),))]}
     if what == "running": return expect.running(int(q["project"]))
-    if what == "alerts": return {"alerts": db.q("SELECT * FROM alert WHERE active=1 ORDER BY id DESC LIMIT 100")}
+    if what == "alerts": return {"alerts": api.hide_silent_new_drive(db.q("SELECT * FROM alert WHERE active=1 ORDER BY id DESC LIMIT 100"))}      # every active alert, deleted project or not; only new_drive rows of a silent system volume are dropped
     if what == "audit": return {"chain": audit.verify_chain(), "tail": audit.tail(int(q.get("n", 50)))}
     if what == "group":
         try:

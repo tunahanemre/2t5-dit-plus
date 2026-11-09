@@ -31,11 +31,11 @@ def base_name(n):
 
 
 def _norm(n):
-    """Comparison form of a volume name (2026-11-09, review sec-3/cd-3): Unicode NFKC, case-folded, trimmed, and every trailing ' N' suffix macOS adds
+    """Comparison form of a volume name (2026-11-09, review sec-3/cd-3, sec-7): Unicode NFKC, case-folded, trimmed, and every trailing macOS duplicate-mount suffix' 1'..' 99'
     removed ('STUDIO-SYS-04 1 2' is still STUDIO-SYS-04). Used ONLY to compare against the configured lists; base_name stays the display form."""
     s = unicodedata.normalize("NFKC", n or "").casefold().strip()
     while True:
-        t = re.sub(r"\s+\d+$", "", s).strip()
+        t = re.sub(r" ([1-9]\d?)$", "", s)
         if t == s:
             return s
         s = t
@@ -66,13 +66,26 @@ def drive_copy_enabled():
         return False
 
 
-DRIVE_COPY_LOCKED_TEXT = "Drive copy (%s) is switched off: this volume is not a backup drive until Drive copy is turned on ('drive_copy_enabled' in the settings). Nothing was written to it."
+DRIVE_COPY_LOCKED_TEXT = "Drive copy (%s) is off, so this is not a backup drive."
+
+
+def silent_why(*names, uuid=None):
+    """Which list silences this volume: 'system_list', 'excluded_list', 'drive_copy' or 'excluded_uuid', else None. Names and a UUID the caller already has: nothing is read from the volume."""
+    if system_volume_name(*names):
+        return "system_list"
+    if excluded_name(*names):
+        return "excluded_list"
+    if any(is_drive_copy(n) for n in names if n):
+        return "drive_copy"
+    if excluded_uuid(uuid):
+        return "excluded_uuid"
+    return None
 
 
 def silent_system(*names, uuid=None):
     """True for a volume the app classifies as a system drive WITHOUT ever asking (2026-11-09, post-deploy): a name on the system list, on the excluded list, the
     Drive-copy volume, or an excluded UUID. Name matching is the normalised one (_norm). Independent of drive_choice rows: an answer given earlier changes nothing here."""
-    return bool(system_volume_name(*names) or excluded_name(*names) or any(is_drive_copy(n) for n in names if n) or excluded_uuid(uuid))
+    return silent_why(*names, uuid=uuid) is not None
 
 
 def system_refusal(root, *names):

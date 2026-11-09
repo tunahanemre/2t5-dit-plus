@@ -43,7 +43,7 @@ try:
     st = call("GET", "/state")
     ok("api-no-pending", st["drives_pending"] == 0 and st["pending_drives"] == [], (st["drives_pending"], st["pending_drives"]))
     ok("api-no-new-drive-alert", not [a for a in st["alerts"] if a["kind"] in ("new_drive", "unclassified")], st["alerts"])
-    ok("api-system-ignored", sorted(st["system_ignored"]) == sorted(SYSTEM), st["system_ignored"])
+    ok("api-system-ignored", sorted(st["system_ignored"]) == sorted(["Drive copy (off)" if n == "STUDIO-SYS-02" else n for n in SYSTEM]), st["system_ignored"])
     ok("api-recent-only-live", len(st["recent_jobs"]) == 1, [(j.get("job_id"), j.get("project_id")) for j in st["recent_jobs"]])
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
@@ -68,7 +68,7 @@ try:
                 pg.screenshot(path=os.path.join(shots, "offload-%s-1440.png" % theme), full_page=False)
             pg.click('.tab[data-v="more"]'); pg.click('[data-go="setup"]'); pg.wait_for_selector("#dv-panel [data-dv-sysnote]", timeout=15000); pg.wait_for_timeout(500)
             note = pg.inner_text("[data-dv-sysnote]")
-            ok("setup-quiet-line-" + theme, all(n in note for n in SYSTEM) and note.startswith("System drives are never a card or a backup drive. Ignored now: "), note)
+            ok("setup-quiet-line-" + theme, all(n in note for n in SYSTEM if n != "STUDIO-SYS-02") and "Drive copy (off)" in note and note.startswith("System drives are never a card or a backup drive. Ignored now: "), note)
             ok("setup-no-system-rows-" + theme, pg.locator("#dv-panel .dv-row").count() == 0, pg.locator("#dv-panel .dv-row").count())
             if shots:
                 pg.screenshot(path=os.path.join(shots, "setup-drives-%s-1440.png" % theme), full_page=False)

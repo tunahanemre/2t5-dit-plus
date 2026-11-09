@@ -151,7 +151,7 @@ def test_a_refused_target_leaves_no_trace(ask):
     m = _vol(w, config.DRIVE_COPY_VOLUME, uuid="U-7")
     v = _plug(w, m)
     assert v["kind"] == "system" and w.hub.pending_drives() == []                            # post-deploy 2026-11-09: the Drive-copy volume is never asked about while it is locked
-    with pytest.raises(ValueError, match="switched off"):
+    with pytest.raises(ValueError, match="is off"):
         w.hub.prepare_drive(m)                                                               # ... and the lock still refuses Prepare
     assert not os.path.exists(os.path.join(m, config.DRIVE_SENTINEL)) and db.q("SELECT * FROM drive_choice") == []
     assert choice.target_blocked({**v, "mount": m}) is not None                              # target_allowed is False BEFORE the click, with a reason
