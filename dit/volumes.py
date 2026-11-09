@@ -176,10 +176,14 @@ def classify(v):
         return "system", "internal disk"
     if v.get("disk_image") and not _disk_images_allowed():
         return "system", "disk image (an installer or a mounted file), not a drive: ignored without asking"
-    if guard.system_volume_name(v.get("name"), v.get("volume_name")):       # STUDIO-SYS-02/03: never a card, and the top level is not scanned; a destination only after an explicit Prepare
-        if guard.sentinel_of(m):
-            return "drive", "system volume with a drive sentinel (written only under its dedicated folder)"
-        return "unclassified", "unknown drive: system volume, never a card; Prepare it as a destination to use it"
+    if guard.system_volume_name(v.get("name"), v.get("volume_name")):       # a system drive is never a card and never a backup drive, sentinel or not (review dp-2, 2026-11-09)
+        if guard.is_drive_copy(v.get("name")) or guard.is_drive_copy(v.get("volume_name")):      # the Drive-copy volume (STUDIO-SYS-02, role D) keeps its own lock and its own behaviour
+            if guard.sentinel_of(m):
+                return "drive", "system volume with a drive sentinel (written only under its dedicated folder)"
+            return "unclassified", "unknown drive: system volume, never a card; Prepare it as a destination to use it"
+        if guard.sentinel_of(m):                                                                  # an old / stray .2t5-dit-drive on a system drive does not make it a destination
+            return "system", "system drive: never a card or a backup drive"
+        return "unclassified", "unknown drive: system volume, never a card or a backup drive (nothing is done to it)"      # still asked once (Ignore); the page offers no Prepare for it (target_allowed)
     if guard.sentinel_of(m):
         return "drive", "has a drive sentinel"
     never = guard.never_card_reason(m, v.get("name"), v.get("volume_name"), os.path.basename(m.rstrip("/")))
@@ -204,11 +208,15 @@ def read_card_id(mount):
 
 def prepare_drive(mount, token):
     """Write the drive sentinel ONCE, on the user's click. Refuses the boot disk."""
-    if guard.system_volume_name(os.path.basename(mount.rstrip("/"))):
-        raise guard.GuardError(guard.SYSTEM_DRIVE_TEXT % guard.base_name(os.path.basename(mount.rstrip("/"))))
+    mount = os.path.realpath(mount)                                          # second lock (review sec-1): never trust the caller's path text
+    if not guard.ismount(mount):
+        raise guard.GuardError("not the root of a mounted drive: nothing written")
+    why = guard.system_refusal(mount, os.path.basename(mount))
+    if why:
+        raise guard.GuardError(why)
     if guard.dev(mount) == guard.dev("/"):
         raise guard.GuardError("refusing the internal disk")
-    if guard.excluded_name(os.path.basename(mount.rstrip("/"))) or guard.excluded_uuid(guard.volume_uuid(mount)):
+    if guard.excluded_name(os.path.basename(mount)) or guard.excluded_uuid(guard.volume_uuid(mount)):
         raise guard.GuardError("refusing an excluded volume")
     p = os.path.join(mount, config.DRIVE_SENTINEL)
     if os.path.exists(p):

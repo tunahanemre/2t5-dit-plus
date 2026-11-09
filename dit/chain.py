@@ -77,8 +77,11 @@ class Hub:
             raise RuntimeError("this machine's role is %r, not primary: it never starts the copier (see dit/role.py)" % rolemod.role())
         db.init()
         config.ensure_dirs()
-        choice.seed_once()                          # database rows only: touches no volume (see dit/choice.py)
-        choice.cleanup_seeded_once()                # once per Mac: drops backup-drive answers that old seeding wrongly invented for system drives
+        for step in (choice.seed_once, choice.cleanup_seeded_once):      # database rows only: touch no volume (see dit/choice.py). A failure here (audit log, a locked DB) must never keep the server down:
+            try:                                                          # the step logs, start goes on, and its once-flag is not stamped, so the next start tries again
+                step()
+            except Exception:
+                log.exception("start-up step %s failed; carrying on", getattr(step, "__name__", step))
         for j in db.q("SELECT id FROM job WHERE state='running'"):
             db.run("UPDATE job SET state='paused', reason='the server restarted; resumes by itself' WHERE id=?", (j["id"],))
         notify.start()
@@ -237,25 +240,38 @@ class Hub:
     def prepare_drive(self, mount, confirm_card_layout=False):
         """Write the drive sentinel once, on the user's click, then classify the volume again. A volume that shows a camera card layout is refused unless the click says so twice."""
         import uuid
-        nm = os.path.basename(mount.rstrip("/"))
-        if guard.system_volume_name(nm):
-            raise ValueError(guard.SYSTEM_DRIVE_TEXT % guard.base_name(nm))
-        if guard.excluded_name(nm) or guard.excluded_uuid(guard.volume_uuid(mount)):
+        # review sec-1/sec-2/cd-4 (2026-11-09): the caller's path is NOT trusted. Resolve it, and only a mounted volume ROOT that this hub knows (attached, or a direct child of
+        # its scan root) is ever written to; the name is read from the resolved path and from the probed volume label, never from the text the caller sent.
+        real = os.path.realpath(mount)
+        if not guard.ismount(real):
+            raise ValueError("%s is not the root of a mounted drive. Nothing was written." % (os.path.basename(real) or "That path"))
+        with self.lock:
+            known = {os.path.realpath(m) for m in self.vols}
+        if real not in known and os.path.dirname(real) != os.path.realpath(self.volumes_dir):
+            raise ValueError("%s is not a drive this app has seen. Nothing was written." % os.path.basename(real))
+        nm = os.path.basename(real)
+        pv = self.vols.get(mount) or self.vols.get(real) or volumes.probe(real)
+        names = (nm, (pv or {}).get("name"), (pv or {}).get("volume_name"))
+        why = guard.system_refusal(real, *names)
+        if why:
+            raise ValueError(why)
+        if guard.excluded_name(*names) or guard.excluded_uuid(guard.volume_uuid(real)) or guard.excluded_uuid((pv or {}).get("volume_uuid")):
             raise ValueError("%s is excluded: it is never a card and never a target" % nm)
-        fam = volumes.camera_family(mount)
-        if (fam or volumes.read_card_id(mount)) and not confirm_card_layout:
+        fam = volumes.camera_family(real)
+        if (fam or volumes.read_card_id(real)) and not confirm_card_layout:
             raise ValueError("%s looks like a camera card (%s). Nothing was written to it. Use it as a backup drive only if you are sure: ask again with confirm_card_layout" % (nm, fam or "it carries a card id file"))
-        if guard.is_drive_copy(nm) and not db.get_setting("drive_copy_enabled", False):
+        if any(guard.is_drive_copy(n) for n in names if n) and not db.get_setting("drive_copy_enabled", False):
             raise ValueError("Drive copy (%s) is switched off: turn on 'drive_copy_enabled' in the settings to use it" % nm)
         tok = "2T5-DRIVE-" + uuid.uuid4().hex[:12]
-        volumes.prepare_drive(mount, tok)
-        audit.log("drive_prepared", mount=mount, token=tok)
-        self.ignore.pop(mount, None)
-        pv = self.vols.get(mount) or volumes.probe(mount)
+        volumes.prepare_drive(real, tok)
+        audit.log("drive_prepared", mount=real, token=tok)
+        key = mount if mount in self.vols else real
+        self.ignore.pop(key, None)
+        pv = self.vols.get(key) or volumes.probe(real)
         if pv:
             choice.remember(pv, "target", "prepared")           # Prepare is the user's own click: that is the answer
-        self.ignore.pop(mount, None)
-        self._attach(mount)
+        self.ignore.pop(key, None)
+        self._attach(key)
 
     def mark_card(self, mount):
         """The user says an unclassified volume is a card."""
@@ -421,8 +437,9 @@ class Hub:
             why = choice.card_blocked(v) if v else choice.name_blocked(row["name"])
             if why:
                 raise ValueError("%s can never be a card: %s" % (row["name"], why))
-        if role == "target" and guard.system_volume_name(row["name"], (v or {}).get("volume_name")):
-            raise ValueError(guard.SYSTEM_DRIVE_TEXT % guard.base_name(row["name"]))       # also for a drive that is not plugged in: it would only be remembered, but never as a backup drive
+        sysmsg = guard.system_refusal(m if v else None, row["name"], (v or {}).get("name"), (v or {}).get("volume_name")) if role == "target" else None
+        if sysmsg:
+            raise ValueError(sysmsg)       # also for a drive that is not plugged in: it would only be remembered, but never as a backup drive
         if role == "target" and v is not None and v.get("kind") != "drive":
             self.prepare_drive(m, confirm_card_layout)             # raises (nothing written) for an excluded volume, a card layout or the locked Drive copy
         choice.set_role(key, role)

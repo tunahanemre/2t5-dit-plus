@@ -40,7 +40,7 @@ def test_ws02_ws03_ws04_are_never_cards_even_when_they_look_like_one(w):
     assert kind == "unclassified"                                                           # its own mount sentinel does NOT make it a drive; Prepare writes .2t5-dit-drive (STUDIO-SYS-04 may be a target, 2026-11-07)
     m = _mkvol(w, "STUDIO-SYS-03", ".2t5-dit-drive")
     kind, _ = volumes.classify({"mount": m, "name": "STUDIO-SYS-03", "internal": False, "disk_image": True})
-    assert kind == "drive"                                                                  # a prepared system volume is a destination candidate, never a card
+    assert kind == "system"                                                                 # review dp-2 (2026-11-09): a system drive is never a destination, even with a stray .2t5-dit-drive; never a card either
 
 
 def test_system_volumes_are_written_only_under_the_dedicated_folder(w):

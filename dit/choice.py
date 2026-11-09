@@ -120,11 +120,17 @@ def suggest(v, kind, why):
     return "ignore", "No camera card files found at the top of this drive. Choose Card only if it is a camera or recorder card."
 
 
+def target_blocked(v):
+    """Why this volume can never be a backup drive (the system-drive text), or None. The UI contract: target_allowed / target_blocked_why (2026-11-09)."""
+    return guard.system_refusal(v.get("mount"), v.get("name"), v.get("volume_name"))
+
+
 def pending_item(v):
     blocked = card_blocked(v)
+    tb = target_blocked(v)
     return {"drive_key": v["drive_key"], "name": v.get("name"), "mount": v.get("mount"), "size": v.get("capacity"), "fs": v.get("fs"),
             "suggestion": v.get("suggestion"), "why": v.get("sug_why"), "card_family": v.get("family"), "seen_at": v.get("seen"),
-            "card_allowed": blocked is None, "card_blocked_why": blocked}
+            "card_allowed": blocked is None, "card_blocked_why": blocked, "target_allowed": tb is None, "target_blocked_why": tb}
 
 
 # ---- remembered ----------------------------------------------------------------------------------------------------------------------------
@@ -177,9 +183,12 @@ def remembered(hub=None):
             for m, v in hub.vols.items():
                 if v.get("drive_key") == r["drive_key"]:
                     att = m
+        av = hub.vols.get(att) if (hub is not None and att) else None
+        tb = target_blocked(av) if av else guard.system_refusal(None, r["name"])
         out.append({"drive_key": r["drive_key"], "name": r["name"], "role": r["role"], "size": r["size"], "fs": r["fs"], "serial": r["serial"], "volume_uuid": r["volume_uuid"],
                     "source": r["source"], "chosen_at": r["chosen_at"], "last_seen": r["last_seen"], "attached": att is not None, "mount": att,
-                    "card_allowed": name_blocked(r["name"]) is None, "card_blocked_why": name_blocked(r["name"])})
+                    "card_allowed": name_blocked(r["name"]) is None, "card_blocked_why": name_blocked(r["name"]),
+                    "target_allowed": tb is None, "target_blocked_why": tb})
     return out
 
 
@@ -221,14 +230,24 @@ def seed_once():
 
 def cleanup_seeded_once():
     """Once per Mac (setting drive_choice_cleanup_1). Before the B1 fix, seeding copied every old `drive` row into drive_choice as a 'target' answer, so system drives
-    (STUDIO-ARCHIVE-A, STUDIO-VAULT-B, STUDIO-SYS-04 ...) were 'remembered as a backup drive'. Remove ONLY rows whose source is 'seed' AND whose name is blocked (system volume, 2T5-*/4TE## name)
-    or excluded. An answer the user gave (any other source) is never touched. Database rows only: no volume is read or written. Each removed row goes in full to the audit
-    log (action drive_choice_cleanup, field row) so it can be restored. drive_choice is local to a Mac (not in repl.TABLES / dual), so each Mac cleans its own."""
+    (STUDIO-ARCHIVE-A, STUDIO-VAULT-B, STUDIO-SYS-04 ...) were 'remembered as a backup drive'. Remove ONLY rows whose source is 'seed' AND which are a configured system volume
+    (guard.system_volume_name) or an excluded volume (guard.excluded_name / excluded_uuid). NOT the card-name regex: a real backup drive named 2T5-xxx or 4TEX01 keeps its answer.
+    An answer the user gave (any other source) is never touched. Database rows only: no volume is read or written. drive_choice is local to a Mac (not in repl.TABLES / dual).
+
+    With no system and no excluded volume configured (the maintainer env file is missing) NOTHING can be judged: return 0 and leave the flag UNSET, so the first start
+    with the lists present cleans.
+
+    RESTORE a removed row: every removed row goes in full to the audit log (action drive_choice_cleanup, field `row`). From that `row` dict run
+        INSERT INTO drive_choice(drive_key,role,name,serial,volume_uuid,size,fs,family,source,chosen_at,last_seen) VALUES(:drive_key,:role,:name,:serial,:volume_uuid,:size,:fs,:family,:source,:chosen_at,:last_seen)
+    (or Setup -> Drives -> choose the role again, which stores a user answer). The full row (serial, volume uuid) stays in the audit line on purpose: it is the only copy."""
     if db.one("SELECT value FROM setting WHERE key='drive_choice_cleanup_1'"):
+        return 0
+    if not config.SYSTEM_VOLUMES and not config.EXCLUDED_VOLUMES:
+        log.warning("drive_choice cleanup skipped: no system or excluded volumes are configured (dit-maintainer.env missing?); it runs at the first start that has them")
         return 0
     n = 0
     for r in db.q("SELECT * FROM drive_choice WHERE source='seed'"):
-        if not (name_blocked(r["name"]) or guard.excluded_name(r["name"])):
+        if not (guard.system_volume_name(r["name"]) or guard.excluded_name(r["name"]) or guard.excluded_uuid(r["volume_uuid"])):
             continue
         row = {k: r[k] for k in r.keys()}
         audit.log("drive_choice_cleanup", drive=r["name"], key=r["drive_key"], row=row, why="seeded as a backup drive by an old build; it is a system or excluded volume")
