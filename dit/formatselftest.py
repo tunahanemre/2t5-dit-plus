@@ -12,6 +12,7 @@ log = logging.getLogger("dit.formatselftest")
 NAME = "format-selftest.json"
 IMG_NAME = "selftest.dmg"
 _lock = threading.Lock()
+EMPTY_LIST_TEXT = "The list of protected drives is empty on this Mac, so Format is off."
 
 
 def enabled():
@@ -43,8 +44,14 @@ def run():
         d = os.path.join(config.STATE_DIR, "selftest")
         config.makedirs(d)
         img = os.path.join(d, IMG_NAME)
-        rec = {"ok": False, "version": VERSION, "ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "error": None}
-        mnt = tempfile.mkdtemp(prefix="ditselftest-")
+        rec = {"ok": False, "version": VERSION, "ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "error": None, "protected_list": "empty" if driveformat.protected_list_empty() else "loaded"}
+        if rec["protected_list"] == "empty":                       # a Mac with no protected-drive list (a public build, a launch file that was not loaded): say so, erase nothing, Format stays off
+            rec["error"] = EMPTY_LIST_TEXT
+            driveformat._write_json(NAME, rec)
+            audit.log("drive_format_selftest", ok=False, error=rec["error"])
+            return rec
+        mnt = os.path.join(tempfile.gettempdir(), "ditselftest-mnt")    # a fixed mount root on the INTERNAL disk (hdiutil refuses one on an external volume); reused, so nothing to clean up
+        os.makedirs(mnt, exist_ok=True)
         whole = None
         try:
             if not os.path.exists(img):
@@ -68,10 +75,6 @@ def run():
         finally:
             if whole:
                 subprocess.run([driveformat.HDIUTIL, "detach", "/dev/" + whole, "-force"], capture_output=True, timeout=60)
-            try:
-                os.rmdir(mnt)
-            except OSError:
-                pass
         driveformat._write_json(NAME, rec)
         audit.log("drive_format_selftest", ok=rec["ok"], error=rec["error"])
         return rec

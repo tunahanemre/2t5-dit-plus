@@ -256,6 +256,7 @@ def test_a_diskutil_that_wipes_then_fails_is_partway_and_quarantines(rig, tmp_pa
     mp = rig.drive(name, fill=lambda m: rig.put(m, "stuff/a.bin", 100))
     j = rig.job(pid)
     rig.copy(j, "A", mp, ["c1.mov"])
+    db.run("UPDATE pjob SET state='done'")                                                                    # the dailies worker may have queued proxies for the new job: not what is under test
     stub_diskutil(tmp_path, monkeypatch, "wipe", mp)
     pub, done, new = rig.format(mp)
     assert done["state"] == "failed" and done["result"]["code"] == "partway" and done["result"]["erased"]

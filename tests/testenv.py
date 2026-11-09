@@ -18,3 +18,9 @@ os.environ.setdefault('DIT_DOOR_VERB_ALIASES', 'studio_sys_02.unlock=drive_copy.
 os.environ.setdefault('DIT_CLOUD_FOLDERS', 'modellibrary')
 os.environ.setdefault('DIT_OFF_LIMITS_VOLUMES', 'A001')       # SYNC+ refuses these drives as a source (empty by default in the product)
 os.environ.setdefault('DIT_SYSTEM_VOLUMES', 'STUDIO-SYS-02,STUDIO-SYS-03,STUDIO-SYS-04,STUDIO-VAULT-A,STUDIO-ARCHIVE-A,STUDIO-ARCHIVE-B,STUDIO-VAULT-B,ARCH05,ARCH09')
+# Format a backup drive: the protected lists of dit/driveformat.py come from the launch file too (deploy/dit-maintainer.env); the suites run with his values
+os.environ.setdefault('DIT_FORMAT_PROTECTED_RE', r'^(STUDIO-.*|STUDIO-ARCHIVE-.*|STUDIO-VAULT-.*|ARCH\d.*|A001.*)$')
+os.environ.setdefault('DIT_FORMAT_PROTECTED_NAMES', 'STUDIO-SYS-01,STUDIO-SYS-02,STUDIO-SYS-03,STUDIO-SYS-04,STUDIO-VAULT-A,STUDIO-VAULT-B,STUDIO-ARCHIVE-A,STUDIO-ARCHIVE-B,ARCH05,ARCH09,A001')
+os.environ.setdefault('DIT_FORMAT_PROTECTED_UUIDS', '00000000-0000-0000-0000-000000000001')
+os.environ.setdefault('DIT_FORMAT_REQUIRED_EXCLUDED', 'STUDIO-SYS-01,A001')
+os.environ.setdefault('DIT_FORMAT_REQUIRED_SYSTEM', 'STUDIO-SYS-03,STUDIO-SYS-04,STUDIO-VAULT-A,STUDIO-ARCHIVE-A,ARCH05,ARCH09')

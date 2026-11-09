@@ -1,7 +1,7 @@
-"""Format a BACKUP DRIVE (never a card). 2T5 DIT+ spec v2, 2026-11-09 (specs/2026-11-09-backend-agent-dit-format-backup-drive-spec.md).
+"""Format a BACKUP DRIVE (never a card). DIT+ spec v2, 2026-11-09 (the Format spec in the engineering specs folder).
 
-Both hold at once: a card is never formatted;
-a backup drive can be, behind every safeguard below. The maintainer, 2026-11-09 (binding): erase only while 2 verified copies of every clip stay on 2 OTHER physical drives (proven by their
+Rule: a card is never formatted; a backup drive can be, with required warnings and safeguards. Both hold at once: a card is never formatted;
+a backup drive can be, behind every safeguard below. The maintainer's binding decisions of 2026-11-09: erase only while 2 verified copies of every clip stay on 2 OTHER physical drives (proven by their
 current index), or the project is marked Delivered/Archived with an attestation; a new drive macOS cannot write goes to Disk Utility (this module never erases a whole disk); only a
 drive with the DIT+ sentinel or a remembered Backup answer is ever eligible.
 
@@ -9,7 +9,7 @@ THE ONE NARROW ALLOWANCE. This is the only file in the tree that may contain the
 call, one file, one function, and nothing else of the erase family anywhere (whole-disk erase, partition, zero, secure erase, raw device writes). It refuses any camera card.
 
 Order of work for every drive (3.0 of the spec):
-  stage 0  facts only (diskutil list / info). A protected drive (A001, STUDIO-SYS-01/02/03/04, WHITE-*, BLACK-*, ARCH05/09, the Drive copy) is recognised here and stopped: it is never opened,
+  stage 0  facts only (diskutil list / info). A protected drive (the studio's own drives and the Drive copy, listed in the launch file) is recognised here and stopped: it is never opened,
            listed, scanned, stat-ed or indexed by this feature, not even to explain a refusal.
   stage 1  the allowlist (one dot-file name at the root; the remembered answer).
   stage 2  everything that reads: card tells, activity, the copy proof, the fresh index.
@@ -17,7 +17,7 @@ Every check is fail closed: an exception, a timeout or an empty read is the refu
 """
 from __future__ import annotations
 import hashlib, hmac, json, logging, os, plistlib, re, secrets, socket, subprocess, threading, time, unicodedata
-from . import audit, choice, config, db, drive_detect, engine, guard, notify, volumes
+from . import atomicfile, audit, choice, config, db, drive_detect, engine, guard, notify, volumes
 
 log = logging.getLogger("dit.driveformat")
 
@@ -28,15 +28,26 @@ PS = "/bin/ps"
 LSOF = "/usr/sbin/lsof"
 VERBS_OK = ("info", "list", "unmount", "mount")           # the diskutil verbs used outside the one erase call (a test pins it; the erase call is in _erase and nowhere else)
 
-# ---- what is protected (hard-coded, next to the env lists: an empty env file must not unprotect anything) -------------------------------------------------
-PROTECTED_NAME_PATTERNS = (r"^STUDIO-.*$", r"^STUDIO-ARCHIVE-.*$", r"^STUDIO-VAULT-.*$", r"^ARCH\d.*$", r"^A001.*$")          # 4TE + digit is protected, 4TEX## (his backup drives) is NOT
-_PROTECTED_RES = [re.compile(p, re.I) for p in PROTECTED_NAME_PATTERNS]
-PROTECTED_NAMES = ("STUDIO-SYS-01", "STUDIO-SYS-02", "STUDIO-SYS-03", "STUDIO-SYS-04", "STUDIO-VAULT-A", "STUDIO-VAULT-B", "STUDIO-ARCHIVE-A", "STUDIO-ARCHIVE-B", "ARCH05", "ARCH09", "A001")
-PROTECTED_UUIDS = frozenset({"00000000-0000-0000-0000-000000000001"})            # STUDIO-SYS-01's volume UUID (the maintainer value already in the repo's test environment). The other drives' UUIDs and serials come from the env lists (open question 1)
-PROTECTED_SERIAL_PREFIXES: tuple = ()
-# what the env lists must contain on a Mac where Format may run (R-24): "non-empty" is not enough, the named entries must be there
-REQUIRED_EXCLUDED = ("STUDIO-SYS-01", "A001")
-REQUIRED_SYSTEM = ("STUDIO-SYS-03", "STUDIO-SYS-04", "STUDIO-VAULT-A", "STUDIO-ARCHIVE-A", "ARCH05", "ARCH09")
+# ---- what is protected: ALL names come from the launch file (deploy/dit-maintainer.env), none are in the code (public build) ------------------------------------
+# DIT_FORMAT_PROTECTED_RE      one regex over drive names (case-insensitive), e.g. the studio families and the archive pattern
+# DIT_FORMAT_PROTECTED_NAMES   exact names, comma separated        DIT_FORMAT_PROTECTED_UUIDS   volume UUIDs, comma separated
+# DIT_FORMAT_PROTECTED_SERIALS serial prefixes, comma separated    DIT_FORMAT_REQUIRED_EXCLUDED / DIT_FORMAT_REQUIRED_SYSTEM  names the env lists of config must hold on a Mac that may format (R-24)
+# They are added to config.EXCLUDED_VOLUMES / SYSTEM_VOLUMES / EXCLUDED_UUIDS / the Drive copy. With ALL of them empty the Mac has no protected list: Format stays OFF (lists_missing)
+# and the generic checks (boot disk, internal disks, cards, eligibility) still refuse everything they always refuse.
+def _env_list(key):
+    return tuple(x.strip() for x in os.environ.get(key, "").split(",") if x.strip())
+
+
+PROTECTED_NAME_RE = os.environ.get("DIT_FORMAT_PROTECTED_RE", "").strip()
+try:
+    _PROTECTED_RES = [re.compile(PROTECTED_NAME_RE, re.I)] if PROTECTED_NAME_RE else []
+except re.error:
+    _PROTECTED_RES = []
+PROTECTED_NAMES = _env_list("DIT_FORMAT_PROTECTED_NAMES")
+PROTECTED_UUIDS = frozenset(x.upper() for x in _env_list("DIT_FORMAT_PROTECTED_UUIDS"))
+PROTECTED_SERIAL_PREFIXES: tuple = _env_list("DIT_FORMAT_PROTECTED_SERIALS")
+REQUIRED_EXCLUDED = _env_list("DIT_FORMAT_REQUIRED_EXCLUDED")
+REQUIRED_SYSTEM = _env_list("DIT_FORMAT_REQUIRED_SYSTEM")
 
 FREE_SLACK_BYTES = 8 * 1024 * 1024            # a GPT disk keeps ~2 MiB for its alignment and backup table; on a tiny sandbox image that is more than 2% of the disk
 CARD_SIZE_TELL = 256 * 10**9                # open question 2: a drive this small is refused as "card-sized", sentinel or not
@@ -138,7 +149,9 @@ def images_only():
 
 
 def sandbox_root():
-    return os.path.realpath(os.environ.get("DIT_FORMAT_SANDBOX_ROOT") or os.environ.get("DIT_TEST_ROOT") or __import__("tempfile").gettempdir() + "/dit-sandbox/_tmp/dit-server")
+    """The folder disk images must live in for images-only mode (tests set DIT_FORMAT_SANDBOX_ROOT). No default: with none, images-only mode accepts no image at all."""
+    r = os.environ.get("DIT_FORMAT_SANDBOX_ROOT") or os.environ.get("DIT_TEST_ROOT")
+    return os.path.realpath(r) if r else ""
 
 
 # ---- diskutil / hdiutil seams (tests replace these with golden plists; nothing here ever erases) ------------------------------------------------------
@@ -251,8 +264,16 @@ def early_protected(names, uuid, serial=None):
     return h
 
 
+def protected_list_empty():
+    """True when this Mac has no protected drive list at all (no format list, no excluded / system / Drive-copy names, no UUIDs)."""
+    return not (PROTECTED_NAMES or _PROTECTED_RES or PROTECTED_UUIDS or PROTECTED_SERIAL_PREFIXES or config.EXCLUDED_VOLUMES or config.SYSTEM_VOLUMES or config.EXCLUDED_UUIDS or config.DRIVE_COPY_VOLUME)
+
+
 def lists_missing():
-    """R-24: the env lists are loaded with the NAMED entries (and the hard-coded UUIDs exist). Reading config only."""
+    """R-24: the protected lists are loaded and hold the NAMED entries the launch file requires. An EMPTY protected list (a public build, a launch file that was not loaded) is 'missing':
+    Format stays off. Reading config only."""
+    if protected_list_empty():
+        return True
     ex = {guard._norm(x) for x in config.EXCLUDED_VOLUMES}
     sy = {guard._norm(x) for x in config.SYSTEM_VOLUMES} | ex
     if not all(guard._norm(n) in ex for n in REQUIRED_EXCLUDED):
@@ -399,7 +420,8 @@ def stage0b(f):
     if not ext:
         h.append(hit("not_external"))
     if images_only():
-        ok = f["disk_image"] and f["image_backing"] and os.path.realpath(f["image_backing"]).startswith(sandbox_root() + os.sep)
+        sr = sandbox_root()
+        ok = bool(sr) and f["disk_image"] and f["image_backing"] and os.path.realpath(f["image_backing"]).startswith(sr + os.sep)
         if not ok:
             h.append(hit("image_mode"))
     elif f["disk_image"]:
@@ -577,15 +599,9 @@ def _read_json(name, default):
 
 
 def _write_json(name, obj):
-    """Atomic: temp file, fsync, replace. A failure raises (the caller stops: no marker, no erase)."""
+    """Atomic: temp file, fsync, rename over the target (dit/atomicfile.py). A failure raises (the caller stops: no marker, no erase)."""
     config.makedirs(config.STATE_DIR)
-    p = _state_file(name)
-    tmp = p + ".tmp-%d" % os.getpid()
-    with open(tmp, "w") as f:
-        json.dump(obj, f, sort_keys=True)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, p)
+    atomicfile.write_json(_state_file(name), obj)
 
 
 def marker():
@@ -1144,7 +1160,7 @@ def choices_for(f, taken):
     pick = next((c for c in en if c["id"] == "JHFS+"), en[0] if en else None)
     if pick:
         pick["default"] = True
-    return {"formats": out, "suggested_name": suggest_name(f, taken), "name_pattern": "letters, numbers, - and _, up to 11 characters", "current_name": nfc(f["volume_name"] or "")}
+    return {"formats": out, "name_protected_re": PROTECTED_NAME_RE or None, "suggested_name": suggest_name(f, taken), "name_pattern": "letters, numbers, - and _, up to 11 characters", "current_name": nfc(f["volume_name"] or "")}
 
 
 # ---- review panel -------------------------------------------------------------------------------------------------------------------------------------------
@@ -1967,7 +1983,8 @@ class Controller:
         """External disks with no mountable, writable volume: one plain row each (facts only; nothing is opened). Images-only mode looks at sandbox images only."""
         out = []
         if images_only():
-            wholes = [w for im in _hdiutil_images() if os.path.realpath(im["image-path"]).startswith(sandbox_root() + os.sep) for w in im["wholes"]]
+            sr = sandbox_root()
+            wholes = [w for im in _hdiutil_images() if sr and os.path.realpath(im["image-path"]).startswith(sr + os.sep) for w in im["wholes"]]
         else:
             r = _dsk("list", "-plist", "external", "physical")
             try:
