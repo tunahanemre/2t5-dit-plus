@@ -89,8 +89,18 @@ def card_doc(job_id):
         ("Camera asset", ((gcam or {}).get("code") or "") + (" / " + gcam["uid"] if gcam else "")), ("Body serial", (cam or {}).get("body_serial") or ""),
         ("Lens", "; ".join(lenses)), ("Operator", j.get("operator") or ""), ("Card", j.get("card_label") or "not resolved"),
         ("Card brand / model", ((card or {}).get("brand") or "") + " " + ((card or {}).get("model") or "")), ("Card asset", (gcard or {}).get("code") or ""),
-        ("Card serial", (card or {}).get("serial") or j.get("source_serial") or ""), ("Volume UUID", j.get("source_uuid") or ""), ("Volume name", j.get("source_name") or ""),
+        ("Card serial (registered)", (card or {}).get("serial") or j.get("source_serial") or ""), ("Volume UUID", j.get("source_uuid") or ""), ("Volume name", j.get("source_name") or ""),
         ("Capacity", _fmt_b((card or {}).get("capacity"))), ("Roll", j.get("roll") or "")]})
+    try:                                                                       # which card this roll was copied from (the maintainer, 2026-11-09); the serial is labeled by where it came from
+        from . import cardinfo
+        ci = cardinfo.for_job(j)
+        if ci:
+            sec.append({"h": "Source card", "kv": [("Volume name", ci.get("volume_name") or ""), ("Brand", ci.get("brand") or ""), ("Model", ci.get("model") or ""),
+                                                   (("Reader serial" if ci.get("serial_kind") == "reader" else "Serial") if ci.get("serial") else "Serial",
+                                                    ci.get("serial") or "No serial could be read from this card or its reader."), ("Volume UUID", ci.get("volume_uuid") or ""),
+                                                   ("Capacity", _fmt_b(ci.get("capacity"))), ("File system", ci.get("filesystem") or "")]})
+    except Exception:
+        pass
     sec.append({"h": "Offload", "kv": [("Started", j.get("started") or ""), ("Finished", j.get("finished") or ""), ("Files", j["total_files"]), ("Takes", ("%d (%d files: split, chaptered and paired files grouped)" % (len(tks), n_files)) if len(tks) != n_files else str(len(tks))), ("Total size", _fmt_b(j["total_bytes"])),
                                        ("Checksum", j["algo"].upper()), ("Source verification", {1: "passed: the card re-read matches", 0: "FAILED: card re-read differs", None: "not performed"}[j["source_verified"]]),
                                        ("Status", status)]})

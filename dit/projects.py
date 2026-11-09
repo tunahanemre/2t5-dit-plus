@@ -17,6 +17,12 @@ def create_project(name, client="", descr="", daily_gb=200):
         raise Refused("that project already exists")
     pid = db.run("INSERT INTO project(name,client,descr,created,daily_gb) VALUES(?,?,?,?,?)", (name, client, descr, db.now(), float(daily_gb or 200)))
     audit.log("project_created", project=name)
+    try:
+        from . import foldertree
+        foldertree.seed_new_project(pid)               # a new project starts from the default folder template (2T5) unless the setting says 'legacy'
+    except Exception:
+        import logging
+        logging.getLogger("dit.projects").exception("seed folder structure")
     return pid
 
 
@@ -53,12 +59,40 @@ def add_camera(pid, label, brand="", model="", body_serial="", gear_uid=None, op
     if gear_uid and not (body_serial or "").strip():             # an Assets unit is a shortcut: it fills in the serial when Assets has one
         g = db.one("SELECT serial FROM gear WHERE uid=?", (gear_uid,))
         body_serial = (g or {}).get("serial") or ""
-    cid = db.run("INSERT INTO camera(project_id,label,brand,model,body_serial,body_match_ok,gear_uid,operator,formats,colour,model_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                 (pid, label, brand, model, (body_serial or "").strip() or None, int(bool(body_match_ok)), gear_uid, operator, formats, colour, model_id or None))
+    from . import foldertree
+    slug = foldertree.slug_of(label)                         # the camera name used in folder names (BMD6K): two cameras of a project never share one
+    if foldertree.camera_slug_taken(pid, slug):
+        raise Refused("Another camera already uses %s in folder names. Pick a different camera name." % slug)
+    cid = db.run("INSERT INTO camera(project_id,label,brand,model,body_serial,body_match_ok,gear_uid,operator,formats,colour,model_id,slug) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                 (pid, label, brand, model, (body_serial or "").strip() or None, int(bool(body_match_ok)), gear_uid, operator, formats, colour, model_id or None, slug))
     for l in lenses:
         db.run("INSERT OR IGNORE INTO camera_lens(camera_id,gear_uid) VALUES(?,?)", (cid, l))
     audit.log("camera_added", project_id=pid, label=label, model_id=model_id)
     return cid
+
+
+def camera_slug_locked(camera_id):
+    """True once a card of this camera has been offloaded: its folder name stays as it is."""
+    return db.one("SELECT 1 FROM job WHERE camera_id=? AND state!='cancelled' LIMIT 1", (camera_id,)) is not None
+
+
+def set_camera_slug(camera_id, slug, confirm=False):
+    """Change the camera name used in folder names. Uppercase A-Z and 0-9 only, unique in the project. After the first offload it needs confirm=True: old folders stay as they are."""
+    from . import foldertree
+    cam = db.one("SELECT * FROM camera WHERE id=?", (camera_id,))
+    if not cam:
+        raise Refused("unknown camera")
+    slug = (slug or "").strip().upper()
+    import re as _re
+    if not _re.match(r"^[A-Z0-9]{1,12}$", slug):
+        raise Refused("Use 1 to 12 letters A-Z and digits 0-9.")
+    if foldertree.camera_slug_taken(cam["project_id"], slug, camera_id):
+        raise Refused("Another camera already uses %s in folder names. Pick a different camera name." % slug)
+    if cam.get("slug") and cam["slug"] != slug and camera_slug_locked(camera_id) and not confirm:
+        raise Refused("%s has offloads. A new name starts a new folder name; old folders stay." % cam["slug"])
+    db.run("UPDATE camera SET slug=? WHERE id=?", (slug, camera_id))
+    audit.log("camera_slug", camera_id=camera_id, slug=slug)
+    return slug
 
 
 def add_card(pid, camera_id, card_label, operator="", serial="", volume_uuid="", volume_name="", brand="", model="", capacity=None, gear_uid=None):
