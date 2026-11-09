@@ -18,6 +18,7 @@ button.dx-res:hover{background:var(--surface2)}
 /* icons (borrowed from Assets, redrawn square) */
 .dx-ic{width:28px;height:28px;flex:none;color:var(--muted)}
 .dx-ic.video{color:var(--accent)}.dx-ic.audio{color:var(--p3)}.dx-ic.image{color:var(--p4)}.dx-ic.folder{color:var(--info)}
+.dx-ti{width:28px;height:28px;object-fit:contain;display:block}
 .dx-th{width:36px;height:24px;object-fit:cover;background:var(--track);display:block}
 
 /* drive cards: left-aligned, fixed rows */

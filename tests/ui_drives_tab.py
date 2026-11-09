@@ -38,8 +38,6 @@ def png(w, h):                                              # a small gradient p
     return b"\x89PNG\r\n\x1a\n" + ch(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + ch(b"IDAT", zlib.compress(raw)) + ch(b"IEND", b"")
 
 
-ARCH = [{"id": "a1", "label": "ARCH05 · 2026-10-OLD", "project": "2026-10-OLD-SPOT", "from": "2026-10-02T09:00:00", "to": "2026-11-02T18:30:00", "files": 12345, "bytes": 1_200_000_000_000},
-        {"id": "a2", "label": "ARCH05 · 2026-09-FIRST", "project": "2026-09-FIRST-FILM", "from": "2026-09-01T09:00:00", "to": "2026-09-28T18:30:00", "files": 804, "bytes": 90_000_000_000}]
 KNOWN = [{"drive_key": "U-ARCH05", "name": "ARCH05", "size": 2_000_000_000_000, "fs": "HFS+", "role": "target", "chosen_at": "2026-11-05T09:02:00", "attached": False},
          {"drive_key": "k-old", "name": "SONY_A000_CARD", "size": 256_000_000_000, "fs": "exFAT", "role": "card", "chosen_at": "2026-11-05T09:00:00", "attached": False},
          {"drive_key": "k-studio_sys_01", "name": "STUDIO-SYS-01", "size": 2_000_000_000_000, "fs": "APFS", "role": "ignore", "chosen_at": "2026-11-05T09:05:00", "attached": True, "card_allowed": False,
@@ -49,13 +47,14 @@ THUMB = png(64, 36)
 
 
 def facts(r):
+    """What the real server sends for a file DIT+ offloaded (dit/mediafacts.known): facts {codec, duration, width, height, resolution, res_label, fps, audio} and a thumb url. The seed has no offload records, so this is laid over the REAL rows."""
     n = r.get("name") or str(r.get("path", "")).split("/")[-1]
     if n.lower().endswith(".mov"):
-        r.update(codec="ProRes 422 HQ", duration=42, width=3840, height=2160, fps=23.976)
+        r["facts"] = {"codec": "ProRes 422 HQ", "duration": 42, "width": 3840, "height": 2160, "resolution": "3840x2160", "res_label": "4K UHD", "fps": 23.976, "audio": None, "timecode": "01:02:03:04", "source": "offload"}
     elif n.lower().endswith(".wav"):
-        r.update(codec="PCM 24-bit", duration=95, a_codec="PCM 24-bit", channels=2)
-    if n.startswith("A001C001") or n == "CLIP1.mov":
-        r.update(thumb_url="/__mock/thumb.png", offloaded="2026-11-08T21:15:00")
+        r["facts"] = {"codec": "PCM 24-bit", "duration": 95, "width": None, "height": None, "resolution": None, "fps": None, "audio": "PCM 24-bit · 2 ch · 48 kHz", "source": "offload"}
+    if n.startswith("A001C001_261108") or n == "CLIP1.mov":
+        r["thumb"] = "/__mock/thumb.png"
     return r
 
 
@@ -69,34 +68,29 @@ def install(pg):
             M["known"] = [x for x in M["known"] if x["drive_key"] != key]
         route.fulfill(json={"ok": True})
 
-    def archives(route):
-        key = route.request.url.split("/api/index/")[1].split("/")[0]
-        route.fulfill(json=ARCH if (M["api"] and key == "U-ARCH05") else ([] if M["api"] else None), status=200 if M["api"] else 404)
+    def archives(route):                                    # the REAL route, except in the "older server" phase
+        if M["api"]:
+            return route.continue_()
+        route.fulfill(json={"error": "not found"}, status=404)
 
-    def browse(route):
-        u = urllib.parse.urlparse(route.request.url); q = urllib.parse.parse_qs(u.query)
-        if "archive" in q:
-            p = q.get("path", [""])[0]
-            if not p:
-                return route.fulfill(json={"path": "", "folders": [{"name": "DAY01", "files": 2, "bytes": 9000}], "files": [facts({"name": "notes.txt", "size": 200, "mtime": 1793000000})]})
-            return route.fulfill(json={"path": p, "folders": [], "files": [facts({"name": "A001C009_261101_R1AB.mov", "size": 5000, "mtime": 1793000000}), facts({"name": "A001C010_261101_R1AB.mov", "size": 4000, "mtime": 1793000100})]})
+    def browse(route):                                      # real browse, with the offload facts laid over its rows
         r = route.fetch(); j = r.json(); j["files"] = [facts(dict(f)) for f in j.get("files", [])]
         route.fulfill(json=j)
 
     def search(route):
-        u = urllib.parse.urlparse(route.request.url); q = urllib.parse.parse_qs(u.query)
-        if "archive" in q:                                  # a search inside one archived index
-            hits = [facts({"drive_key": "U-ARCH05", "drive": "ARCH05", "path": "DAY01/" + n, "size": 5000, "mtime": 1793000000, "archive": "a1", "archived": True}) for n in ("A001C009_261101_R1AB.mov", "A001C010_261101_R1AB.mov")]
-            return route.fulfill(json={"results": [x for x in hits if x["path"].split("/")[-1].lower().startswith(q.get("q", [""])[0].lower())]})
         r = route.fetch(); j = r.json(); j["results"] = [facts(dict(x)) for x in j.get("results", [])]
-        if q.get("include_archives") == ["1"] and q.get("q", [""])[0].lower().startswith("a001"):
-            j["results"].insert(2, facts({"drive_key": "U-ARCH05", "drive": "ARCH05", "path": "DAY01/A001C009_261101_R1AB.mov", "size": 5000, "mtime": 1793000000, "archive": "a1", "archived": True}))
         route.fulfill(json=j)
+
+    def probe(route):                                       # a plugged-in file with no saved facts: the page asks the server to read that one file (mocked: no drive is read)
+        M["calls"].append(("GET", route.request.url.split("/api/")[1], None))
+        r = route.fetch(); j = r.json(); j["facts"] = {"codec": "H.264", "duration": 7, "width": 1920, "height": 1080, "resolution": "1920x1080", "fps": 25, "audio": None, "source": "probe"}
+        j["probe"] = j["facts"]; route.fulfill(json=j)
 
     def reindex(route):
         M["calls"].append(("POST", route.request.url.split("/api/")[1], route.request.post_data)); route.fulfill(json={"ok": True})
 
     pg.route("**/api/drives/**", known); pg.route("**/api/index/*/archives", archives); pg.route("**/api/index/browse*", browse); pg.route("**/api/index/search*", search)
+    pg.route("**/api/index/file*", probe)
     pg.route("**/api/index/*/reindex", reindex); pg.route("**/__mock/thumb.png", lambda r: r.fulfill(body=THUMB, content_type="image/png"))
 
 
@@ -252,11 +246,15 @@ try:
         d0 = pg.evaluate("(()=>{const r=document.querySelector('#dx-det').getBoundingClientRect();const l=document.querySelector('#dx-list').getBoundingClientRect();return [r.y,r.height,l.y,l.height]})()")
         pg.locator('#dx-list [data-dx="pick"]').first.click(); pg.wait_for_timeout(200)
         dt = pg.inner_text("#dx-det")
-        for t in ("Kind", "Video", "Codec", "ProRes 422 HQ", "Length", "0:42", "Picture size", "3840×2160", "Where is it now", "On SONY-CARD-01, plugged in.", "Offloaded by DIT+"):
+        for t in ("Kind", "Video", "Codec", "ProRes 422 HQ", "Length", "0:42", "Picture size", "3840×2160", "Where is it now", "Timecode", "01:02:03:04", "4K UHD", "On SONY-CARD-01. Also on EAGLE-SSD (not plugged in)"):
             ck(t in dt, "detail: " + t + " | " + dt)
         d1 = pg.evaluate("(()=>{const r=document.querySelector('#dx-det').getBoundingClientRect();const l=document.querySelector('#dx-list').getBoundingClientRect();return [r.y,r.height,l.y,l.height]})()")
         ck(d0 == d1, "the detail box and the list keep their size when a file is picked " + str(d0) + str(d1))
         audit("drawer files"); shot("drawer-files-detail")
+        pg.locator('#dx-list [data-dx="pick"]', has_text="A001C004").click(); pg.wait_for_timeout(200)
+        ck("Read details from the drive" in pg.inner_text("#dx-det") and "Reads this one file" in pg.inner_text("#dx-det"), pg.inner_text("#dx-det"))
+        pg.click('[data-dx="probe"]'); pg.wait_for_timeout(500)
+        ck("H.264" in pg.inner_text("#dx-det") and "1920×1080" in pg.inner_text("#dx-det") and any(c[1].startswith("index/file") and "probe=1" in c[1] for c in M["calls"]), pg.inner_text("#dx-det"))
         pg.click('#dx-list [data-path=""], #dx-cr [data-path=""]'); pg.wait_for_timeout(300)
         pg.fill("#dx-ff", "A001C002"); pg.wait_for_timeout(700)
         ck("A001C002" in pg.inner_text("#dx-list") and pg.locator("#dx-list .dx-row").count() == 1, pg.inner_text("#dx-list"))
@@ -272,8 +270,11 @@ try:
         # ---- 5. an offline drive: "on <drive>, not plugged in"; archived indexes browsable
         card("EAGLE-SSD").locator('[data-dx="browse"]').click(); pg.wait_for_selector("#dx-list .dx-row"); pg.click('#dx-list [data-path="A001"]'); pg.wait_for_selector('#dx-list [data-dx="pick"]')
         pg.locator('#dx-list [data-dx="pick"]').first.click(); pg.wait_for_timeout(200)
-        ck("On EAGLE-SSD, not plugged in." in pg.inner_text("#dx-det"), pg.inner_text("#dx-det"))
+        ck("On EAGLE-SSD, not plugged in. Also on SONY-CARD-01" in pg.inner_text("#dx-det"), pg.inner_text("#dx-det"))
         ck("not plugged in" in pg.inner_text("#dx-ban"), pg.inner_text("#dx-ban"))
+        pg.locator('#dx-list [data-dx="pick"]', has_text="A001C004").click(); pg.wait_for_timeout(200)
+        ck("Plug the drive in to read them" in pg.inner_text("#dx-det") and "Read details" not in pg.inner_text("#dx-det"), "an offline file with no saved facts: no read button, a plain reason: " + pg.inner_text("#dx-det"))
+        pg.locator('#dx-list [data-dx="pick"]').first.click(); pg.wait_for_timeout(200)
         shot("drawer-offline-file")
         pg.keyboard.press("Escape"); pg.wait_for_timeout(400)
         card("ARCH05").locator('[data-dx="browse"]').click(); pg.wait_for_selector("#dx-dr.on .dx-row")
@@ -282,11 +283,11 @@ try:
         shot("drawer-archives")
         pg.locator('#dx-arl [data-dx="arch-open"]').first.click(); pg.wait_for_selector("#dx-ban .btn"); pg.wait_for_timeout(300)
         bt = pg.inner_text("#dx-ban")
-        ck("ARCH05, as it was for 2026-10-OLD-SPOT, last indexed Nov 2, 2026" in bt and "Read only" in bt, bt)
-        pg.click('#dx-list [data-path="DAY01"]'); pg.wait_for_selector('#dx-list [data-dx="pick"]'); pg.locator('#dx-list [data-dx="pick"]').first.click(); pg.wait_for_timeout(200)
-        ck("Only in the archived list of 2026-10-OLD-SPOT. Not on ARCH05 any more." in pg.inner_text("#dx-det"), pg.inner_text("#dx-det"))
+        ck("ARCH05, as it was for 2026-10-OLD-SPOT, last indexed today" in bt and "Read only" in bt, bt)
+        pg.click('#dx-list [data-path="2026-10-OLD"]'); pg.wait_for_selector('#dx-list [data-path="2026-10-OLD/DAY01"]'); pg.click('#dx-list [data-path="2026-10-OLD/DAY01"]'); pg.wait_for_selector('#dx-list [data-dx="pick"]'); pg.locator('#dx-list [data-dx="pick"]').first.click(); pg.wait_for_timeout(200)
+        ck("Archived. No longer on ARCH05, and not in any other list." in pg.inner_text("#dx-det"), pg.inner_text("#dx-det"))
         shot("drawer-archive-browse")
-        pg.fill("#dx-ff", "A001C010"); pg.wait_for_timeout(700)
+        pg.fill("#dx-ff", "A001C010"); pg.wait_for_timeout(800)
         ck(pg.locator("#dx-list .dx-row").count() == 1 and "A001C010_261101_R1AB.mov" in pg.inner_text("#dx-list"), "an archived index is searchable: " + pg.inner_text("#dx-list"))
         shot("drawer-archive-search")
         pg.click('#dx-ban [data-dx="live"]'); pg.wait_for_timeout(400)
@@ -296,17 +297,17 @@ try:
         # ---- 6. find a file, with and without archives
         base = boxes()
         pg.evaluate("scrollTo(0,0)"); base = boxes()
-        pg.fill("#dx-q", "a001"); pg.wait_for_selector("#dx-sr .dx-res"); pg.wait_for_timeout(500)
+        pg.fill("#dx-q", "a001c001"); pg.wait_for_selector("#dx-sr .dx-res"); pg.wait_for_timeout(500)
         st = pg.inner_text("#dx-sr")
-        ck("A001C009_261101_R1AB.mov" in st and "archived, no longer on the drive" in st and "not plugged in" in st, st)
+        ck("A001C001_260915_F1ST.mov" in st and "archived, no longer on the drive" in st and "not plugged in" in st and "A001C001_261108_R1AB.mov" in st, st)
         ck("ProRes 422 HQ" in st, "media facts in results")
         same(base, boxes(), "results slide over the page, nothing under them moves")
         shot("search-results")
         pg.uncheck("#dx-inc"); pg.wait_for_timeout(700)
         ck("archived, no longer on the drive" not in pg.inner_text("#dx-sr") and "A001C001" in pg.inner_text("#dx-sr"), "archives skipped")
         pg.check("#dx-inc"); pg.wait_for_timeout(500)
-        pg.locator('#dx-sr [data-dx="found"][data-arch="a1"]').first.click(); pg.wait_for_selector("#dx-dr.on"); pg.wait_for_timeout(500)
-        ck("as it was for 2026-10-OLD-SPOT" in pg.inner_text("#dx-ban"), "an archived result opens its archive: " + pg.inner_text("#dx-ban"))
+        pg.locator('#dx-sr [data-dx="found"][data-arch]:not([data-arch=""])').first.click(); pg.wait_for_selector("#dx-dr.on"); pg.wait_for_timeout(500)
+        ck("as it was for 2026-09-FIRST-FILM" in pg.inner_text("#dx-ban"), "an archived result opens its archive: " + pg.inner_text("#dx-ban"))
         pg.keyboard.press("Escape"); pg.wait_for_timeout(400)
         pg.fill("#dx-q", "")
 
@@ -357,6 +358,11 @@ try:
         same(base, boxes(), "a reload of the data moves nothing")
         audit("page")
 
+        # ---- 8b. one REAL refresh (the route is the server's own, not the mock)
+        pg.unroute("**/api/index/*/reindex")
+        card("SONY-CARD-01").locator('[data-dx="reindex"]').click(); pg.wait_for_selector("#dx-pop.on"); pg.click('[data-dx="pop-refresh"]'); pg.wait_for_timeout(2500)
+        ck(pg.locator(".dx-run.on").count() == 0 and "Last indexed today" in card("SONY-CARD-01").inner_text() and "no changes" in card("SONY-CARD-01").inner_text().lower(), "real refresh: " + card("SONY-CARD-01").inner_text())
+
         # ---- 9. an older server (no archives route): the page still works
         pre = list(errs); M["api"] = False; go()
         ck(pg.locator(".dx-card").count() == 5 and "once the server supports" in pg.inner_text("#dx-arch"), pg.inner_text("#dx-arch"))
@@ -381,7 +387,7 @@ try:
         pg.click('[data-dx="dtab"][data-tab="history"]'); pg.wait_for_selector("#dx-hist .dx-hr"); shot("drawer-history")
         pg.keyboard.press("Escape"); pg.wait_for_timeout(400)
         pg.evaluate("scrollTo(0,0)"); ck(pg.evaluate("(()=>{const r=document.querySelector('.dx-tick').getBoundingClientRect();return r.width>=43.5&&r.height>=43.5})()"), "390 px: tick box target is 44 px")
-        pg.fill("#dx-q", "a001"); pg.wait_for_selector("#dx-sr .dx-res"); pg.wait_for_timeout(500); shot("search-results"); pg.fill("#dx-q", "")
+        pg.fill("#dx-q", "a001c001"); pg.wait_for_selector("#dx-sr .dx-res"); pg.wait_for_timeout(500); shot("search-results"); pg.fill("#dx-q", "")
         audit("phone")
         out["errors"] = errs; out["dialogs"] = dialogs
         ck(not errs and not dialogs, out)

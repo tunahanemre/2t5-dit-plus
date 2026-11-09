@@ -48,15 +48,21 @@
   const KOF = {}; Object.entries(EXT).forEach(([k, v]) => v.split(' ').forEach((x) => { KOF[x] = k; }));
   const PG = '<path d="M5 3h10l4 4v14H5z"/><path d="M15 3v4h4"/>';
   const GL = { folder: '<path d="M3 6h6l2 2h10v11H3z"/>', video: PG + '<path d="M9.5 11v6l5-3z"/>', audio: PG + '<path d="M9 17v-3M12 17v-6M15 17v-4"/>', image: PG + '<path d="M7 19l3-4 2 2 2-3 3 5z"/>', doc: PG + '<path d="M8 12h8M8 15h8M8 18h5"/>', file: PG };
-  const kindKey = (x) => (x.is_dir || x.folder) ? 'folder' : (x.icon && GL[x.icon]) ? x.icon : KOF[String(x.name || '').split('.').pop().toLowerCase()] || 'file';
+  const IK = { video: 'video', raw: 'video', audio: 'audio', image: 'image', doc: 'doc', document: 'doc', project: 'doc', folder: 'folder', archive: 'file', other: 'file' };      /* the server's type classes -> our glyphs */
+  const iconKind = (x) => { const k = x.icon && (x.icon.kind || x.icon); return typeof k === 'string' && IK[k] ? IK[k] : ''; };
+  const kindKey = (x) => (x.is_dir || x.folder) ? 'folder' : iconKind(x) || KOF[String(x.name || '').split('.').pop().toLowerCase()] || 'file';
   const KIND_WORD = { folder: 'Folder', video: 'Video', audio: 'Sound', image: 'Picture', doc: 'Document', file: 'File' };
   const ico = (k) => `<svg class="dx-ic ${k}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">${GL[k] || GL.file}</svg>`;
   const dur = (s) => { if (s == null || s === '') return ''; s = Math.round(+s); const h = (s / 3600) | 0, m = ((s % 3600) / 60) | 0, x = s % 60, p = (v) => String(v).padStart(2, '0'); return h ? `${h}:${p(m)}:${p(x)}` : `${m}:${p(x)}`; };
-  const res = (x) => x.resolution || (x.width && x.height ? x.width + '×' + x.height : '');
-  const fps = (x) => x.fps ? (+x.fps).toFixed(2).replace(/\.?0+$/, '') + ' fps' : '';
-  const facts = (x) => [x.codec || x.v_codec, x.duration != null ? dur(x.duration) : x.duration_s != null ? dur(x.duration_s) : '', res(x)].filter(Boolean);
-  const thumbOf = (x) => x.thumb_url || (x.job_id != null && x.rel ? '/api/thumb/' + encodeURIComponent(x.job_id) + '/' + x.rel.split('/').map(encodeURIComponent).join('/') : '');
-  const picOf = (x, k) => { const t = thumbOf(x); return t ? `<img class="dx-th" alt="" loading="lazy" src="${esc(t)}">` : ico(k); };
+  /* a row's media facts: x.facts = {codec, duration, width, height, resolution, res_label, fps, audio, timecode} (only for files DIT+ offloaded, or after a probe); a flat row is read the same way */
+  const F = (x) => x.facts || (x.codec || x.duration != null || x.width ? x : {});
+  const res = (x) => { const f = F(x); const r = f.resolution || (f.width && f.height ? f.width + 'x' + f.height : ''); return r ? String(r).replace('x', '×') : ''; };
+  const fps = (x) => F(x).fps ? (+F(x).fps).toFixed(2).replace(/\.?0+$/, '') + ' fps' : '';
+  const audio = (x) => { const a = F(x).audio; return !a ? '' : typeof a === 'string' ? a : [a.codec, a.channels ? a.channels + ' ch' : '', a.sample_rate ? (a.sample_rate / 1000) + ' kHz' : ''].filter(Boolean).join(' · '); };
+  const facts = (x) => { const f = F(x); return [f.codec, f.duration != null && f.duration !== '' ? dur(f.duration) : '', res(x)].filter(Boolean); };
+  const thumbOf = (x) => (typeof x.thumb === 'string' && x.thumb) || x.thumb_url || '';
+  const typeImg = (x) => x.icon && x.icon.url ? x.icon.url : '';                          /* the macOS icon of the file type, when the server can ask for it */
+  const picOf = (x, k) => { const t = thumbOf(x), u = typeImg(x); return t ? `<img class="dx-th" alt="" loading="lazy" src="${esc(t)}">` : u && k !== 'folder' ? `<img class="dx-ti" alt="" loading="lazy" src="${esc(u)}">` : ico(k); };
 
   /* ---------- data ---------- */
   async function get(path) { const r = await fetch('/api' + path); if (!r.ok) { const j = await r.json().catch(() => ({})); const e = new Error(j.error || r.statusText); e.status = r.status; throw e; } return r.json(); }
@@ -229,7 +235,7 @@
     if (D.tab === 'files') loadFiles(); else if (D.tab === 'history') loadHistory(); else paintArl();
   }
   function banner() {
-    const D = DX.dr, d = DX.cards.find((x) => x.key === D.key) || {}, a = D.arch && arcs(D.key).find((x) => x.id === D.arch);
+    const D = DX.dr, d = DX.cards.find((x) => x.key === D.key) || {}, a = D.arch && arcs(D.key).find((x) => String(x.id) === String(D.arch));
     if (a) return `<span><b>${esc(d.name)}, as it was for ${esc(a.project || a.label)}</b>, last indexed ${esc(when(a.to, 1))}. Read only: this list is kept, it is no longer on the drive.</span><button type="button" class="btn" data-dx="live" data-key="${esc(D.key)}">Back to the current list</button>`;
     return `<span><b>Current list.</b> ${d.last ? 'Last indexed ' + esc(when(d.last.finished, 1)) + '.' : 'Not indexed yet.'}${d.attached ? '' : ' The drive is not plugged in; this is the saved list.'}</span>`;
   }
@@ -256,18 +262,30 @@
       paintDetail();
     } catch (e) { if (my === D.seq) list.innerHTML = `<p class="note bad dx-none">The list did not load. <span class="muted">${esc(e.message)}</span></p>`; }
   }
-  function whereNow(x, d, a) {
-    if (typeof x.where_now === 'string' && x.where_now) return x.where_now;
-    if (a || x.archive || x.archived) return `Only in the archived list${a && a.project ? ' of ' + a.project : ''}. Not on ${d.name} any more.`;
-    return `On ${d.name}, ${d.attached ? 'plugged in' : 'not plugged in'}.`;
+  function whereNow(x, d, a) {                                                    /* the server's where_now = {state, text, locations}; a plain string or nothing falls back to our own words */
+    const w = x.where_now, t = w && (typeof w === 'string' ? w : w.text);
+    const s = t ? String(t).replace(/\.?\s*$/, '.') : (a || x.archived) ? `Only in the archived list${a && a.project ? ' of ' + a.project : ''}. Not on ${d.name} any more.` : `On ${d.name}, ${d.attached ? 'plugged in' : 'not plugged in'}.`;
+    return s;
+  }
+  async function probe() {                                                         /* reads ONE file on a plugged-in drive, read only (the server refuses protected drives) */
+    const D = DX.dr, x = D && D.sel != null && D.items ? D.items[D.sel] : null; if (!x) return;
+    x.probing = true; paintDetail();
+    try {
+      const p = new URLSearchParams({ drive: D.key, path: x.path, probe: '1' }); if (D.arch) p.set('archive', D.arch);
+      const r = await get('/index/file?' + p); x.facts = r.facts || x.facts; x.probeErr = r.probe && r.probe.error ? r.probe.error : '';
+    } catch (e) { x.probeErr = e.message; }
+    x.probing = false; x.probed = true; if (DX.dr === D) paintDetail();
   }
   function paintDetail() {
     const D = DX.dr, h = $('#dx-det'); if (!D || !h) return;
     const x = D.sel != null && D.items ? D.items[D.sel] : null;
     if (!x) { h.innerHTML = '<p class="muted">Pick a file to see what it is and where it is now.</p>'; return; }
-    const d = DX.cards.find((c) => c.key === D.key) || {}, a = D.arch && arcs(D.key).find((c) => c.id === D.arch), k = kindKey(x);
-    const kv = [['Kind', KIND_WORD[k]], ['Size', x.size != null ? fb(x.size) : ''], ['Changed', x.mtime ? when(x.mtime, 1) : ''], ['Codec', x.codec || x.v_codec], ['Length', x.duration != null ? dur(x.duration) : x.duration_s != null ? dur(x.duration_s) : ''], ['Picture size', res(x)], ['Frame rate', fps(x)], ['Sound', x.a_codec ? x.a_codec + (x.channels ? ' · ' + x.channels + ' ch' : '') : '']].filter((r) => r[1]);
-    h.innerHTML = `<div class="dx-dh2">${picOf(x, k)}<b>${esc(x.name)}</b></div><dl>${kv.map((r) => `<dt>${esc(r[0])}</dt><dd>${esc(r[1])}</dd>`).join('')}</dl><p class="dx-wn"><b>Where is it now</b> ${esc(whereNow(x, d, a))}</p>${x.offloaded ? `<p class="muted small">Offloaded by DIT+ ${esc(when(x.offloaded, 1))}.</p>` : ''}`;
+    const d = DX.cards.find((c) => c.key === D.key) || {}, a = D.arch && arcs(D.key).find((c) => String(c.id) === String(D.arch)), k = kindKey(x);
+    const f = F(x), lab = f.res_label && res(x) ? res(x) + ' (' + f.res_label + ')' : res(x);
+    const kv = [['Kind', KIND_WORD[k]], ['Size', x.size != null ? fb(x.size) : ''], ['Changed', x.mtime ? when(x.mtime, 1) : ''], ['Codec', f.codec], ['Length', f.duration != null && f.duration !== '' ? dur(f.duration) : ''], ['Picture size', lab], ['Frame rate', fps(x)], ['Sound', audio(x)], ['Timecode', f.timecode]].filter((r) => r[1]);
+    const can = d.attached && !x.archived && !f.codec && f.duration == null && ['video', 'audio', 'image'].includes(k) && !x.probed;
+    const note = x.probeErr ? `Could not read it: ${x.probeErr}` : !kv.some((r) => r[0] === 'Codec') && ['video', 'audio', 'image'].includes(k) && !can ? (d.attached ? 'No details for this file.' : 'No details are saved for this file. Plug the drive in to read them.') : '';
+    h.innerHTML = `<div class="dx-dh2">${picOf(x, k)}<b>${esc(x.name)}</b></div><dl>${kv.map((r) => `<dt>${esc(r[0])}</dt><dd>${esc(r[1])}</dd>`).join('')}</dl>${can ? `<p class="dx-pb"><button type="button" class="btn" data-dx="probe" ${x.probing ? 'disabled' : ''}>${x.probing ? 'Reading…' : 'Read details from the drive'}</button><span class="muted small">Reads this one file. Nothing is changed.</span></p>` : note ? `<p class="muted small dx-pb">${esc(note)}</p>` : ''}<p class="dx-wn"><b>Where is it now</b> ${esc(whereNow(x, d, a))}</p>${x.archived && x.note ? `<p class="muted small">${esc(x.note)}.</p>` : ''}`;
   }
   async function loadHistory() {
     const D = DX.dr, h = $('#dx-hist'); if (!D) return; h.innerHTML = '<p class="muted dx-none">Loading…</p>';
@@ -315,11 +333,11 @@
       const [r, pr] = await Promise.all([get('/index/search?' + p), S.st && S.st.dual ? get('/index/peer-search?q=' + encodeURIComponent(q)).catch(() => ({ results: [] })) : { results: [] }]);
       if (my !== DX.sr) return;
       const row = (x, peer) => {
-        const arch = x.archived || x.archive || x.archive_id, k = kindKey({ name: String(x.path || '').split('/').pop(), icon: x.icon }), f = facts(x), nm = String(x.path || '').split('/').pop(), dir = String(x.path || '').split('/').slice(0, -1).join('/');
+        const arch = x.archived === true || x.archive_id != null, k = kindKey({ name: String(x.path || '').split('/').pop(), icon: x.icon }), f = facts(x), nm = String(x.path || '').split('/').pop(), dir = String(x.path || '').split('/').slice(0, -1).join('/');
         const att = x.attached !== undefined ? x.attached : (DX.cards.find((c) => c.key === x.drive_key) || {}).attached;
-        const tags = [peer ? esc(peer) : '', (att === false || att === 0) && !arch ? 'not plugged in' : '', arch ? 'archived, no longer on the drive' : ''].filter(Boolean).map((t) => `<span class="chip${/archived/.test(t) ? ' warn' : ''}">${t}</span>`).join('');
+        const tags = [peer ? esc(peer) : '', (att === false || att === 0) && !arch ? 'not plugged in' : '', arch ? (x.note || 'archived, no longer on the drive') : ''].filter(Boolean).map((t) => `<span class="chip${/archived/.test(t) ? ' warn' : ''}">${t}</span>`).join('');
         const can = !peer && x.drive_key;
-        return `<${can ? 'button type="button" data-dx="found" data-key="' + esc(x.drive_key) + '" data-path="' + esc(dir) + '" data-arch="' + esc(typeof x.archive === 'string' || typeof x.archive === 'number' ? x.archive : x.archive_id || '') + '"' : 'div'} class="dx-res">${picOf(x, k)}<span class="dx-rn"><b>${esc(nm)}</b><small>${esc(x.drive)} / ${esc(dir)}${f.length ? ' · ' + esc(f.join(' · ')) : ''}</small></span><span class="dx-tg">${tags}<span class="dx-sz">${x.size != null ? fb(x.size) : ''}</span></span></${can ? 'button' : 'div'}>`;
+        return `<${can ? 'button type="button" data-dx="found" data-key="' + esc(x.drive_key) + '" data-path="' + esc(dir) + '" data-arch="' + esc(x.archive_id != null ? x.archive_id : '') + '"' : 'div'} class="dx-res">${picOf(x, k)}<span class="dx-rn"><b>${esc(nm)}</b><small>${esc(x.drive)} / ${esc(dir)}${f.length ? ' · ' + esc(f.join(' · ')) : ''}</small></span><span class="dx-tg">${tags}<span class="dx-sz">${x.size != null ? fb(x.size) : ''}</span></span></${can ? 'button' : 'div'}>`;
       };
       const rows = r.results.map((x) => row(x)).concat(pr.results.map((x) => row(x, x.peer || 'other Mac')));
       h.innerHTML = rows.join('') || '<p class="muted">Nothing found in the saved lists' + (DX.inc ? '' : ' (archived indexes are skipped)') + '.</p>';
@@ -382,6 +400,7 @@
       case 'dtab': if (DX.dr) { DX.dr.tab = b.dataset.tab; paintDrawer(); } return;
       case 'enter': if (DX.dr) { DX.dr.path = b.dataset.path; DX.dr.sel = null; $('#dx-ff').value = ''; loadFiles(); } return;
       case 'pick': if (DX.dr) { DX.dr.sel = +b.dataset.i; $$('.dx-row.sel').forEach((r) => { r.classList.remove('sel'); r.setAttribute('aria-pressed', 'false'); }); b.classList.add('sel'); b.setAttribute('aria-pressed', 'true'); paintDetail(); } return;
+      case 'probe': return probe();
       case 'arch-open': return openDrawer(key, 'files', DX.dr ? null : b, b.dataset.id);
       case 'live': if (DX.dr) { DX.dr.arch = null; DX.dr.path = ''; DX.dr.sel = null; loadFiles(); } return;
       case 'found': { const sr = $('#dx-sr'); if (sr) sr.hidden = true; } return openDrawer(key, 'files', b, b.dataset.arch || null, b.dataset.path);
