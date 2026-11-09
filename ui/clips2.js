@@ -290,7 +290,7 @@
         const r = await api('/collections/per', { by }); dlg.close(); await loadCols(); paintColBar();      // {created: [collection...], skipped: n}
         const ids = new Set(((r && r.created) || []).map((x) => String(x.id))), made = C.cols.filter((x) => (ids.size ? ids.has(String(x.id)) : !before.has(String(x.id))));
         if (!made.length) toast(`Nothing new: every ${by === 'day' ? 'shooting day' : by} has its collection already.`, 3500);
-        else KIT.undo(`Made ${made.length} collection${made.length > 1 ? 's' : ''}, one per ${by === 'day' ? 'shooting day' : by}.`, async () => { for (const x of made) await api('/collections/' + encodeURIComponent(x.id) + '/delete', {}); await loadCols(); paintColBar(); });
+        else KIT.undo(`Made ${made.length} collection${made.length > 1 ? 's' : ''}, one per ${by === 'day' ? 'shooting day' : by}.`, async () => { for (const x of made) await api('/collections/' + encodeURIComponent(x.id) + '/hide', {}); await loadCols(); paintColBar(); });
       } catch (er) { b.disabled = false; KIT.say($('#cp-msg', dlg.el), 'Not made: ' + er.message, 'bad'); }
     });
   }
