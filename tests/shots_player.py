@@ -6,7 +6,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import SANDBOX, wait_for
 import player_fixture as FX
 OUT = sys.argv[1]
-PORT = 2598
+PORT = int(os.environ.get("DIT_TEST_PORT", 2598))
 SB = __import__("tempfile").gettempdir() + "/dit-sandbox/dit-server"
 os.makedirs(OUT, exist_ok=True); os.makedirs(SANDBOX, exist_ok=True)
 root = tempfile.mkdtemp(prefix="uishot-", dir=SANDBOX)

@@ -43,7 +43,7 @@ try:
     for theme in ("dark", "light"):
         pg = rig.page(1440, 900, theme, mock=mock)
         for tab, area in (("offload", "offload"), ("library", "clips"), ("dailies", "dailies"), ("lanes", "sync-lanes"), ("match", "sync-match"), ("drives", "drives"), ("reports", "reports"),
-                          ("calc", "calculator"), ("setup", "settings-setup"), ("alerts", "settings-alerts"), ("group", "settings-group"), ("system", "settings-system")):
+                          ("calc", "calculator"), ("setup", "settings-setup"), ("alerts", "settings-alerts"), ("group", "settings-group"), ("agents", "settings-agents"), ("system", "settings-system")):
             go(pg, tab); shot(pg, area, "page", theme, 1440)
         go(pg, "setup", 1600); shot(pg, "settings-setup", "full", theme, 1440, True)
         # header, link states
@@ -85,7 +85,7 @@ try:
         ph = rig.page(390, 844, theme, mock=mock)
         shot(ph, "offload", "page", theme, 390)
         ph.click("#tab-more"); ph.wait_for_timeout(350); shot(ph, "phone-bar", "more-sheet", theme, 390); ph.keyboard.press("Escape")
-        for tab, area in (("library", "clips"), ("dailies", "dailies"), ("lanes", "sync-lanes"), ("drives", "drives"), ("reports", "reports"), ("setup", "settings-setup"), ("alerts", "settings-alerts")):
+        for tab, area in (("library", "clips"), ("dailies", "dailies"), ("lanes", "sync-lanes"), ("drives", "drives"), ("reports", "reports"), ("setup", "settings-setup"), ("alerts", "settings-alerts"), ("group", "settings-group"), ("agents", "settings-agents"), ("system", "settings-system")):
             go(ph, tab); shot(ph, area, "page", theme, 390)
         go(ph, "offload", 1500); ph.click('h2.sec:has-text("Earlier offloads") .cl-t'); ph.wait_for_timeout(300); shot(ph, "offload", "group-collapsed", theme, 390)
         ph.click('h2.sec:has-text("Earlier offloads") .cl-t')
