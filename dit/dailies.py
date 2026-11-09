@@ -1111,7 +1111,7 @@ def _dest_guard(root):
         nm = os.path.basename(root.rstrip("/"))
         if guard.excluded_name(nm):
             return "excluded volume"
-        if config.DRIVE_COPY_VOLUME and guard.base_name(nm) == config.DRIVE_COPY_VOLUME:
+        if guard.is_drive_copy(nm):
             return guard.PROTECTED_DRIVE_TEXT
         if guard.excluded_uuid(guard.volume_uuid(root)):
             return "excluded volume"
@@ -1314,10 +1314,11 @@ def _view(j, with_clips=True):
 
 
 def queue_view(with_clips=True, kinds=("dailies",)):
-    from . import visible                                          # proxy / dailies jobs of a soft-deleted project are not listed (display filter; the rows stay)
+    from . import visible                                          # SETTLED proxy / dailies jobs (done, cancelled) of a soft-deleted project are not listed (display filter; the rows stay)
     js = db.q("SELECT * FROM pjob WHERE kind IN (%s) AND state!='cancelled' AND NOT %s ORDER BY pos, id" % (",".join("?" * len(kinds)), visible.hidden_pjob_sql("pjob")), kinds)
     copying = bool(getattr(WORKER and WORKER.hub, "running", None))
-    return {"jobs": [_view(j, with_clips) for j in js], "hold": bool(db.get_setting("queue_hold", False)), "paused": bool(db.get_setting("queue_paused", False)),
+    dead = {r["id"] for r in db.q("SELECT id FROM pjob WHERE %s" % visible.pjob_project_deleted_sql("pjob"))} if js else set()       # unsettled rows of a deleted project stay, tagged
+    return {"jobs": [{**_view(j, with_clips), "project_deleted": j["id"] in dead} for j in js], "hold": bool(db.get_setting("queue_hold", False)), "paused": bool(db.get_setting("queue_paused", False)),
             "parallel": int(db.get_setting("queue_parallel", 1) or 1), "offload_running": copying, "worker": bool(WORKER and WORKER.is_alive())}
 
 
