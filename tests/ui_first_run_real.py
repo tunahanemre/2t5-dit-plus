@@ -1,11 +1,12 @@
 """The "Get this Mac ready" screen against the REAL first-run API (feature/first-run-api merged with this branch in a sandbox worktree). Nothing is mocked and NOTHING IS INSTALLED:
 the screen only reads this Mac, Re-check and Continue run. One Playwright Chromium, temp profile, closed at the end. Not collected by pytest.
-usage: DIT_VENV_PY=<venv with numpy> python3 tests/ui_first_run_real.py REPO_DIR [SHOT_DIR]     (REPO_DIR = the merged worktree whose server.py and ui/ are used)"""
+usage: DIT_VENV_PY=<venv with numpy> python3 tests/ui_first_run_real.py [REPO_DIR [SHOT_DIR]]     (REPO_DIR = the worktree whose server.py and ui/ are used; default: the checkout this file is in, which has the first-run API merged since the release line.
+SHOT_DIR default: the sandbox, _tmp/ui-first-run-real-shots. No argument is needed any more.)"""
 import json, os, subprocess, sys, tempfile, urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from helpers import SANDBOX, wait_for
-REPO = os.path.abspath(sys.argv[1]); shots = sys.argv[2] if len(sys.argv) > 2 else None
+REPO = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.dirname(HERE); shots = sys.argv[2] if len(sys.argv) > 2 else os.path.join(SANDBOX, "_tmp", "ui-first-run-real-shots")
 if shots:
     os.makedirs(shots, exist_ok=True)
 PORT = int(__import__("os").environ.get("DIT_TEST_PORT", 2579))
@@ -64,10 +65,13 @@ try:
         # Continue (or Continue anyway) writes the marker for this Mac
         ctx = b.new_context(viewport={"width": 1440, "height": 1000}); pg = ctx.new_page(); pg.on("console", lambda m: m.type == "error" and errs.append(m.text))
         pg.goto("http://127.0.0.1:%d/" % PORT); pg.wait_for_selector(".tab", timeout=30000); pg.wait_for_timeout(1200)
+        try: pg.wait_for_selector("[data-rdy-go]", timeout=20000)      # the checks take a few seconds on a real Mac before the screen is drawn
+        except Exception: pass
         if pg.locator("[data-rdy-go]").count():
             pg.locator("[data-rdy-go]").first.click(); pg.wait_for_timeout(2500)
         d2 = call("GET", "/setup/deps")
         out["done_marks_this_mac"] = d2["first_run"] is False
+        out["_debug"] = {"go_buttons": pg.locator("[data-rdy-go]").count(), "first_run": d2["first_run"], "setup_needed": d2["setup_needed"], "h1": pg.inner_text("#main h1") if pg.locator("#main h1").count() else None}
         out["setup_needed_follows_required"] = d2["setup_needed"] == any(i["required"] and i["status"] in ("missing", "broken", "outdated") for i in d2["items"])
         ctx.close()
         out["console_errors"] = errs; out["native_dialogs"] = dialogs

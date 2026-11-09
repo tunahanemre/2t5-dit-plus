@@ -32,18 +32,20 @@ try:
         b = pw.chromium.launch(headless=True)
         errs, dialogs = [], []
         ctx = b.new_context(viewport={"width": 1280, "height": 900}); pg = ctx.new_page()
+        openp = lambda: pg.click("#stat button") if pg.evaluate("document.querySelector('#stp').hidden") else None      # a page redraw closes the link panel: open it again before each step
         pg.on("pageerror", lambda e: errs.append(str(e))); pg.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
-        pg.goto("http://127.0.0.1:%d/" % sp)
-        wait_for(lambda: pg.inner_text("#ltext").startswith("Linked, standby up to date"), 30, what="linked")
+        pg.goto("http://127.0.0.1:%d/" % sp); pg.wait_for_selector("#stat button", timeout=15000)
+        wait_for(lambda: pg.text_content("#ltext").startswith("Linked, standby up to date"), 30, what="linked")
+        time.sleep(1.2); pg.click("#stat button"); pg.wait_for_selector("#stp:not([hidden])")      # the link panel opens from the header icon (it is no longer a bar); after the first page is drawn, which closes it
         out["role_chip"], out["link_text"] = pg.inner_text("#lrole"), pg.inner_text("#ltext")
         out["banner"] = pg.inner_text("#rob")
         out["project_shown"] = "UIREPL" in pg.inner_text("#proj")
         pg.screenshot(path=os.path.join(root, "standby.png"))
         # phone width: no horizontal scroll
-        m = b.new_context(viewport={"width": 390, "height": 800}); mp_ = m.new_page(); mp_.goto("http://127.0.0.1:%d/" % sp); mp_.wait_for_selector("#ltext", timeout=15000); time.sleep(1.5)
+        m = b.new_context(viewport={"width": 390, "height": 800}); mp_ = m.new_page(); mp_.goto("http://127.0.0.1:%d/" % sp); mp_.wait_for_selector("#ltext", state="attached", timeout=15000); time.sleep(1.5)
         out["phone_hscroll"] = mp_.evaluate("document.documentElement.scrollWidth > document.documentElement.clientWidth"); mp_.screenshot(path=os.path.join(root, "phone.png")); m.close()
         # primary alive: the sheet offers a take-over, inline, no dialog
-        pg.click("#lbtn"); pg.wait_for_selector("#lgo", timeout=10000)
+        openp(); pg.click("#lbtn"); pg.wait_for_selector("#lgo", timeout=10000)
         out["sheet_alive"] = pg.inner_text("#lsheet")[:160]; pg.screenshot(path=os.path.join(root, "sheet-alive.png"))
         out["alive_button"] = pg.inner_text("#lgo")
         pg.click("#lcancel"); out["sheet_closed"] = pg.is_hidden("#lsheet")
@@ -51,7 +53,7 @@ try:
         P.send_signal(signal.SIGKILL); P.wait(10)
         wait_for(lambda: pg.inner_text("#ltext").startswith("Standby offline since"), 30, what="offline")
         out["offline_text"] = pg.inner_text("#ltext")
-        pg.click("#lbtn"); pg.wait_for_selector("#lattest", timeout=15000); pg.screenshot(path=os.path.join(root, "sheet-lost.png"))
+        openp(); pg.click("#lbtn"); pg.wait_for_selector("#lattest", timeout=15000); pg.screenshot(path=os.path.join(root, "sheet-lost.png"))
         out["lost_button"] = pg.inner_text("#lgo")
         pg.click("#lgo"); wait_for(lambda: pg.inner_text("#lerr"), 5, what="error text")
         out["untick_error"] = pg.inner_text("#lerr")

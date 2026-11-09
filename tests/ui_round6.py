@@ -41,7 +41,7 @@ try:
     with sync_playwright() as p:
         b = p.chromium.launch(headless=True); errs, dialogs = [], []
         def page(w, h=900, scheme="light"):
-            pg = b.new_context(viewport={"width": w, "height": h}, color_scheme=scheme).new_page()
+            ctx = b.new_context(viewport={"width": w, "height": h}, color_scheme=scheme); ctx.add_init_script("try{sessionStorage.setItem('dit-ready-seen','1')}catch(e){}"); pg = ctx.new_page()      # the first-run screen must not cover the pages under test
             pg.on("console", lambda m: m.type == "error" and errs.append(m.text)); pg.on("pageerror", lambda e: errs.append(str(e)))
             pg.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
             pg.goto("http://127.0.0.1:%d/" % PORT); pg.wait_for_selector(".tab"); return pg
@@ -52,10 +52,13 @@ try:
         # ---- shell ----
         tabs = [t.get_attribute("data-v") for t in pg.query_selector_all(".tab")]
         check("eight_tabs", [t for t in tabs if t] == ["offload", "library", "dailies", "sync", "drives", "reports", "calc", "settings"], tabs)
-        check("header_quiet", pg.locator("#ver").count() == 0 and pg.locator("#tg").count() == 0 and "2026-11-DEMO-SPOT" in pg.inner_text("#proj") and "D01" in pg.inner_text("#proj"))
-        check("status_icon_only", pg.inner_text("#stat").strip() == "" and pg.get_attribute("#stat", "aria-label") in ("Both Macs connected", "Both Macs connected, catching up", "This Mac only", "Primary only", "Other Mac not connected", "Checking the other Mac"), pg.get_attribute("#stat", "aria-label"))
+        wf(pg, "document.querySelector('#proj').textContent.includes('D01')")      # the project chip is filled after the first poll
+        check("header_quiet", pg.locator("#ver").count() == 0 and pg.locator("#tg").count() == 0 and "2026-11-DEMO-SPOT" in pg.inner_text("#proj") and "D01" in pg.inner_text("#proj"), (pg.locator("#ver").count(), pg.locator("#tg").count(), pg.inner_text("#proj")))
+        # the link is ONE icon per Mac now (ui/macs.js): icons only, no words, every icon a button that names its Mac and its state
+        pg.wait_for_selector("#stat button[data-mac]", timeout=15000)
+        check("status_icon_only", pg.inner_text("#stat").strip() == "" and pg.get_attribute("#stat", "aria-label") == "Macs in this team" and all(pg.get_attribute("#stat button[data-mac] >> nth=%d" % i, "aria-label") for i in range(pg.locator("#stat button[data-mac]").count())), pg.get_attribute("#stat", "aria-label"))
         check("no_link_banner", pg.locator("#linkbar").count() == 0)
-        pg.click("#theme"); check("theme_pressed", pg.get_attribute("#theme", "aria-pressed") == "true"); pg.click("#theme")
+        pg.click("#theme"); pg.wait_for_selector("#thememenu"); check("theme_menu", pg.get_attribute("#theme", "aria-expanded") == "true" and pg.locator("#thememenu [data-theme-set]").count() == 3 and pg.locator("#thememenu [aria-checked=true]").count() == 1); pg.keyboard.press("Escape")      # Dark / Light / System menu (it was a pressed toggle)
         # ---- offload idle, then running ----
         pg.wait_for_selector("#livemain"); time.sleep(1.2)
         shot(pg, "offload-idle-1440.png")
@@ -65,7 +68,7 @@ try:
         check("no_dest_boxes", pg.locator(".lv .copies").count() == 0 and pg.locator(".lv .dk").count() >= 4)
         check("disk_folded", "free after" in pg.inner_text(".lv[data-job='7'] .dks"))
         check("clip_bitrate_label", "Clip bitrate" in pg.inner_text(".lv .muteline") and pg.locator(".lv .fg:has-text('Clips')").count() == 0)
-        check("slowest_drive_line", "Slowest drive: Copy B (212 MB/s)" in pg.inner_text(".lv .bn"))
+        check("slowest_drive_line", "slowest drive: copy b (212 mb/s)" in pg.inner_text(".lv .bn").lower(), pg.inner_text(".lv .bn"))      # the line is upper-cased by CSS
         check("fin_one_line", pg.locator(".fin1").count() == 1 and pg.locator(".fin1 [data-live-retry]").count() == 1)
         check("progress_same_screen", pg.locator("#grid").count() == 1 and pg.locator(".lv").count() == 1)
         shot(pg, "offload-running-1440.png")
@@ -99,7 +102,10 @@ try:
         shot(pg, "library-1440.png")
         row = pg.locator('.clr[data-k^="1|CLIPS/A001_C003"]')
         row.locator("[data-open]").click(); row.locator('[data-f="scene"]').fill("44"); row.locator('[data-f="shot"]').click()
-        wf(pg, "document.querySelector('.clr[data-k^=\"1|CLIPS/A001_C003\"] [data-by]').textContent.includes('changed on')")
+        wf(pg, "document.querySelector('.clr[data-k^=\"1|CLIPS/A001_C003\"]').textContent.includes('Scene 44')")
+        def reopen():      # the row closes itself after a save now (it redraws closed): open it again, as a person would, to read the by-line / use its fields
+            if not row.locator("[data-by]").count(): row.locator("[data-open]").click(); pg.wait_for_selector(".clr[data-k^=\"1|CLIPS/A001_C003\"] [data-by]")
+        reopen()
         check("inline_saved", lib()["CLIPS/A001_C003.mov"]["user"]["scene"]["v"] == "44")
         check("undo_message_named", "Scene set to 44 on A001_C003" in pg.inner_text("#undo") and "null" not in pg.inner_text("#undo"), pg.inner_text("#undo"))
         check("by_line_this_mac", "MacBook (this Mac)" in row.locator("[data-by]").inner_text())
@@ -109,15 +115,19 @@ try:
         u = lib()["CLIPS/A001_C003.mov"]["user"]; check("rating_flag", u["rating"]["v"] == 3 and u["flag"]["v"] is True)
         check("one_message_at_a_time", pg.is_visible("#undo") and not pg.evaluate("document.querySelector('#toast').classList.contains('on')"))
         pg.click("#undo-go"); time.sleep(.6); check("inline_undo", lib()["CLIPS/A001_C003.mov"]["user"]["flag"]["v"] is False)
+        reopen()
         row.locator('[data-f="label"]').select_option("Blue"); time.sleep(.5); check("label", lib()["CLIPS/A001_C003.mov"]["user"]["label"]["v"] == "Blue")
         pg.fill("#lq", "zzzz-nothing"); pg.wait_for_selector("[data-lclear]"); check("search_empty_state", "No clips match" in pg.inner_text("#lib")); pg.click("[data-lclear]"); pg.wait_for_selector(".clr")
         pg.click("#lgrid"); time.sleep(.3); check("grid_view", pg.locator("#lib.lib-grid").count() == 1); shot(pg, "library-grid-1440.png"); pg.click("#lgrid")
         pg.locator('.clr[data-k^="1|CLIPS/A001_C004"] [data-sel]').check(); pg.locator('.clr[data-k^="1|CLIPS/A001_C005"] [data-sel]').check(force=True)
-        pg.wait_for_selector(".bulk"); pg.fill('[data-b="scene"]', "99"); pg.select_option('[data-b="rating"]', "5")
+        pg.wait_for_selector("#selbar:not([hidden])"); pg.click("#selbar .btn[data-seldrw]"); pg.wait_for_selector('[data-b="scene"]')      # the bulk form moved into the selection drawer (Set fields...)
+        pg.fill('[data-b="scene"]', "99"); pg.select_option('[data-b="rating"]', "5")
         pg.click("[data-bapply]"); pg.wait_for_selector("#bmsg.ok"); L = lib()
         check("bulk_set", all(L["CLIPS/A001_C00%d.mov" % n]["user"]["scene"]["v"] == "99" for n in (4, 5)))
         pg.click("#undo-go"); time.sleep(1); check("bulk_undo", lib()["CLIPS/A001_C004.mov"]["user"]["scene"]["v"] == "")
         # ---- export full dialog: mixed fps auto-picked ----
+        pg.keyboard.press("Escape"); time.sleep(.5)
+        if pg.locator("#selbar [data-bnone]").is_visible(): pg.click("#selbar [data-bnone]")      # the selection drawer and bar of the bulk step above are closed first
         pg.click("#lexport"); pg.wait_for_selector(".dlg"); pg.fill("#x-folder", exports)
         pg.locator('input[name="x-report"][value="ale"]').check(force=True); pg.locator('input[name="x-scope"][value="card"]').check(force=True)
         pg.select_option("#x-card", str(seed["j1"])); time.sleep(.5)
@@ -132,13 +142,15 @@ try:
         check("models_folded", pg.locator("details:has(summary:has-text('models we know'))").count() == 1)
         check("rotate_switch_kept", pg.locator("#k-rot").count() == 1 and not pg.is_checked("#k-rot"))
         shot(pg, "setup-1440.png")
-        pg.click("#r-wiz"); pg.wait_for_selector(".pcard"); time.sleep(.8)
+        pg.evaluate("DITRules.wizard()");      # the Setup panel now shows the folders summary card (ui/folders.js, tested in ui_folders.py); the wizard dialog stays for agents and this test
+        pg.wait_for_selector(".pcard"); time.sleep(.8)
         check("wizard_presets_first", pg.locator(".pcard").count() == 4 and pg.locator("#w-own").get_attribute("open") is None)
         pg.click('.pcard >> nth=0'); wf(pg, "document.querySelector('#w-prev').textContent.includes('D01')")
         pg.click("#w-own summary"); pg.fill("#w-tpl", "{bogus}"); wf(pg, "document.querySelector('#w-why .note.bad')"); check("wizard_bad_token", "unknown token" in pg.inner_text("#w-why"))
         pg.fill("#w-tpl", "{project}/{day}_{date}/{camera}"); wf(pg, "document.querySelector('#w-prev').textContent.includes('D01')")
         pg.screenshot(path=os.path.join(shots, "wizard-1440.png")); pg.click("#w-save"); pg.wait_for_selector("#wmsg.ok"); time.sleep(.5)
         check("wizard_saved", call("GET", "/state")["settings"]["dest_template"] == "{project}/{day}_{date}/{camera}")
+        if pg.query_selector(".dlg-bg"): pg.keyboard.press("Escape"); time.sleep(.4)      # the Undo bar sits under the dialog scrim
         pg.click("#undo-go"); time.sleep(.8); check("wizard_undo", call("GET", "/state")["settings"]["dest_template"] == "")
         pg.keyboard.press("Escape")
         pg.fill("#r-res", "2.5"); pg.click("#r-save-res"); pg.wait_for_selector("#r-msg.ok"); check("reserve_saved", call("GET", "/state")["settings"]["reserve_gb"] == 2.5)

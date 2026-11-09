@@ -7,7 +7,7 @@
 @media (max-width:760px){.px-batt .pb-rt{display:none}}
 .px-job{display:inline-flex;align-items:center;gap:4px}.px-jb{cursor:pointer;gap:8px}.px-jb .bar.mini{width:46px;height:6px;margin:0}.px-jb .bar.mini i{background:var(--accent)}
 .px-sa{min-height:28px;padding:0 8px;font-size:11px}
-@media (max-width:520px){.px-job .px-sa{display:none}.px-jb .bar.mini{display:none}}
+@media (max-width:520px){.px-job .px-sa{display:none}.px-jb .bar.mini{display:none}.px-job{min-width:0;max-width:104px}.px-jb{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}}      /* the header never scrolls sideways with a job indicator showing (it did by 8 px on a 390 px phone) */
 html.powersaver *,html.powersaver *::before,html.powersaver *::after,html.tab-hidden *,html.tab-hidden *::before,html.tab-hidden *::after{animation-play-state:paused!important}
 html.powersaver .pulse i,html.powersaver .live i,html.powersaver .ph.cur::before,html.powersaver .skel,html.powersaver .boot-mark .mk{animation:none}
 

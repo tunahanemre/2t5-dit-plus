@@ -1,4 +1,4 @@
-"""Headless UI check for "Remove from index" on More -> Disks (ONE Playwright Chromium, temp profile, closed at the end; not collected by pytest).
+"""Headless UI check for "Remove from index" on the Drives tab (it was the retired Disks page) (ONE Playwright Chromium, temp profile, closed at the end; not collected by pytest).
 The REAL server and page run on a private data folder seeded by tests/ui_index_seed.py (plain folders stand in for drives; DIT_VOLUMES is an empty temp folder, so the
 watcher watches nothing; no disk image, no real volume, no role of the live machine). Checks: labels (STUDIO-ARCHIVE-A / ARCH05 never 'card'), the "..." menu -> Remove -> in-page Undo
 (no native dialog) -> Undo, the kind filter and the "not attached for more than N days" filter, Select all shown -> Remove selected (N) -> Removed view -> Restore, 390 px.
@@ -35,7 +35,7 @@ try:
     with sync_playwright() as p:
         b = p.chromium.launch(headless=True)
         errs, dialogs = [], []
-        ctx = b.new_context(viewport={"width": 1440, "height": 900}); pg = ctx.new_page()
+        ctx = b.new_context(viewport={"width": 1440, "height": 900}); ctx.add_init_script("try{sessionStorage.setItem('dit-ready-seen','1')}catch(e){}"); pg = ctx.new_page()      # the first-run screen must not open over the Drives tab
         pg.on("console", lambda m: m.type == "error" and errs.append(m.text)); pg.on("pageerror", lambda e: errs.append(str(getattr(e, "stack", e))[:300]))
         pg.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
 
@@ -46,61 +46,59 @@ try:
                     pg.screenshot(path=os.path.join(shots, "%s-%s-%d.png" % (name, th, pg.viewport_size["width"])))
 
         def cards():
-            return pg.locator(".grid .dc").count()
+            return pg.locator("#dx-grid .dc").count()
 
         def chip(name):
-            return pg.locator(".grid .dc", has_text=name).first.locator("h3 .chip").first.inner_text().strip()
+            return pg.locator("#dx-grid .dc", has_text=name).first.locator(".dx-kind").first.inner_text().strip().lower()
 
         pg.goto("http://127.0.0.1:%d/" % PORT); pg.wait_for_selector(".tab"); pg.wait_for_timeout(1500)
-        pg.evaluate("show('drives')"); pg.wait_for_selector(".grid .dc"); pg.wait_for_timeout(500)
+        pg.evaluate("show('drives')"); pg.wait_for_selector("#dx-grid .dc"); pg.wait_for_timeout(800)
+        for _ in range(60):
+            if cards() == 8: break
+            pg.wait_for_timeout(250)                                  # the Drives tab draws its cards a moment after the page
         assert cards() == 8, cards()
         labels = {n: chip(n) for n in ("STUDIO-ARCHIVE-A", "ARCH05", "SONY-CARD-01", "EAGLE-SSD", "ZZZ-TEST-CARD-1")}
         out["labels"] = labels
         assert labels["STUDIO-ARCHIVE-A"] != "card" and labels["ARCH05"] != "card" and labels["SONY-CARD-01"] == "card" and labels["EAGLE-SSD"] == "backup drive", labels
-        assert pg.locator(".grid .dc", has_text="EAGLE-SSD").first.inner_text().count("not attached") == 1
+        assert pg.locator("#dx-grid .dc", has_text="EAGLE-SSD").first.inner_text().lower().count("not plugged in") == 1
         shot("disks")
 
-        # 1. one card: "..." -> Remove from index -> in-page Undo (no native dialog) -> Undo
-        z1 = pg.locator(".grid .dc", has_text="ZZZ-TEST-CARD-1").first
-        z1.locator("summary").click(); pg.wait_for_selector(".mm[open] .mm-b")
-        if shots:
-            for th in ("dark", "light"):
-                pg.evaluate("t=>DITTheme.set(t)", th); pg.wait_for_timeout(200)
-                z1.screenshot(path=os.path.join(shots, "menu-open-%s-1440.png" % th))
-        z1.locator('[data-a="ixforget"]').click(); pg.wait_for_selector("#undo:not([hidden])"); pg.wait_for_timeout(500)
+        # 1. one card: Remove (Drives tab) -> in-page Undo -> in-page Undo (no native dialog) -> Undo
+        z1 = pg.locator("#dx-grid .dc", has_text="ZZZ-TEST-CARD-1").first
+        z1.locator('[data-dx="remove"]').click(); pg.wait_for_selector("#undo:not([hidden])"); pg.wait_for_timeout(500)
         assert cards() == 7 and "removed from the index" in pg.inner_text("#undo") and "Nothing on the drive was touched" in pg.inner_text("#undo"), pg.inner_text("#undo")
         shot("removed-one-undo")
         pg.click("#undo-go"); pg.wait_for_timeout(900)
         assert cards() == 8, "Undo brings the card back"
 
         # 2. filters: kind and "not attached for more than N days"
-        pg.select_option("#ix-kind", "card"); pg.wait_for_timeout(600)
+        pg.select_option("#dx-kind", "card"); pg.wait_for_timeout(600)
         assert cards() == 5, cards()                                                           # 4 ZZZ + SONY; the two archive drives are 'unknown', EAGLE a backup drive
-        pg.fill("#ix-away", "30"); pg.press("#ix-away", "Tab"); pg.wait_for_timeout(700)
-        assert cards() == 4 and pg.locator(".grid .dc", has_text="SONY-CARD-01").count() == 0, cards()      # attached never counts; 120 days away does
+        pg.fill("#dx-away", "30"); pg.press("#dx-away", "Tab"); pg.wait_for_timeout(700)
+        assert cards() == 4 and pg.locator("#dx-grid .dc", has_text="SONY-CARD-01").count() == 0, cards()      # attached never counts; 120 days away does
         shot("filters")
-        pg.click('[data-a="ixselall"]'); pg.wait_for_timeout(600)
-        assert pg.locator(".ixc:checked").count() == 4 and "Remove selected (4)" in pg.inner_text('[data-a="ixforgetsel"]'), (pg.locator(".ixc:checked").count(), pg.inner_text('[data-a="ixforgetsel"]'))
-        pg.click('[data-a="ixforgetsel"]'); pg.wait_for_selector("#undo:not([hidden])"); pg.wait_for_timeout(600)
+        pg.click('[data-dx="selall"]'); pg.wait_for_timeout(600)
+        assert pg.locator(".dxc:checked").count() == 4 and "4 selected" in pg.inner_text("#dx-seln").lower(), (pg.locator(".dxc:checked").count(), pg.inner_text("#dx-seln"))
+        pg.click('[data-dx="rmsel"]'); pg.wait_for_selector("#dx-sd:not([hidden]) [data-dx=rmgo]"); assert "Remove 4 drives" in pg.inner_text("#dx-sd [data-dx=rmgo]"); pg.click("#dx-sd [data-dx=rmgo]"); pg.wait_for_selector("#undo:not([hidden])"); pg.wait_for_timeout(600)
         assert "4 drives and cards removed" in pg.inner_text("#undo") and cards() == 0, pg.inner_text("#undo")
         shot("removed-four-undo")
-        pg.select_option("#ix-kind", ""); pg.locator(".grid .dc").first.wait_for(timeout=8000)      # the list redraws (and rebuilds the days field) before the next field is touched
-        pg.fill("#ix-away", ""); pg.press("#ix-away", "Tab"); pg.wait_for_timeout(600)
+        pg.select_option("#dx-kind", ""); pg.locator("#dx-grid .dc").first.wait_for(timeout=8000)      # the list redraws (and rebuilds the days field) before the next field is touched
+        pg.fill("#dx-away", ""); pg.press("#dx-away", "Tab"); pg.wait_for_timeout(600)
         assert cards() == 4, cards()                                                           # active list: STUDIO-ARCHIVE-A, ARCH05, SONY, EAGLE
-        pg.select_option("#ix-show", "removed"); pg.wait_for_timeout(700)
-        assert cards() == 4 and pg.locator('.grid .dc [data-a="ixrestore"]').count() == 4 and pg.locator('.grid .dc [data-a="browse"]').count() == 0
+        pg.select_option("#dx-show", "removed"); pg.wait_for_timeout(700)
+        assert cards() == 4 and pg.locator('#dx-grid .dc [data-dx="restore"]').count() == 4 and pg.locator('#dx-grid .dc [data-dx="browse"]').count() == 0
         shot("removed-view")
-        pg.locator('.grid .dc [data-a="ixrestore"]').first.click(); pg.wait_for_timeout(900)
+        pg.locator('#dx-grid .dc [data-dx="restore"]').first.click(); pg.wait_for_timeout(900)
         assert cards() == 3, cards()
-        pg.select_option("#ix-show", "live"); pg.wait_for_timeout(700)
+        pg.select_option("#dx-show", "live"); pg.wait_for_timeout(700)
         assert cards() == 5, cards()
-        # 3. phone width: no sideways scroll, menu reachable
+        # 3. phone width: no sideways scroll, the card buttons reachable
         pg.set_viewport_size({"width": 390, "height": 844}); pg.wait_for_timeout(500)
         assert pg.evaluate("document.documentElement.scrollWidth-document.documentElement.clientWidth") <= 1, "390 px scroll"
-        pg.locator(".grid .dc").first.locator("summary").click(); pg.wait_for_timeout(300)
-        r = pg.evaluate("(()=>{const r=document.querySelector('.mm[open] .mm-b').getBoundingClientRect();return [r.x,r.right,innerWidth]})()")
+        pg.locator("#dx-grid .dc").first.locator(".dx-act .btn").first.focus(); pg.wait_for_timeout(300)
+        r = pg.evaluate("(()=>{const r=document.querySelector('#dx-grid .dc .dx-act').getBoundingClientRect();return [r.x,r.right,innerWidth]})()")      # the card's Remove / Browse buttons are reachable on a phone
         assert r[0] >= 0 and r[1] <= r[2] + 1, r
-        shot("phone-menu")
+        shot("phone-actions")
         out["errors"] = errs; out["dialogs"] = dialogs
         assert not errs and not dialogs, out
         b.close()

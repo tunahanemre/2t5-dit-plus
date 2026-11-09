@@ -45,7 +45,7 @@ try:
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
         b = p.chromium.launch(headless=True, args=["--enable-unsafe-swiftshader", "--use-gl=angle", "--use-angle=swiftshader"])
-        ctx = b.new_context(viewport={"width": 1440, "height": 1000}); FX.install(ctx, ST, media); pg = ctx.new_page()
+        ctx = b.new_context(viewport={"width": 1440, "height": 1000}); FX.install(ctx, ST, media); ctx.add_init_script("try{sessionStorage.setItem('dit-ready-seen','1')}catch(e){}"); pg = ctx.new_page()      # the first-run screen must not open over the page under test
         pg.on("console", lambda m: m.type == "error" and errs.append(m.text)); pg.on("pageerror", lambda e: errs.append(str(getattr(e, "stack", e))[:300])); pg.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
         pg.goto("http://127.0.0.1:%d/" % PORT); pg.wait_for_selector(".tab")
         Q = ST["qjob"]
@@ -150,7 +150,7 @@ try:
         pg.click('[data-qj="1"] [data-qa="resume"]'); sl(.8); ok("resume-one", "Running" in pg.inner_text('[data-qj="1"] .qh'))
         pg.click('[data-qj="1"] [data-qa="stop"]'); sl(.8); ok("stop-keeps-finished", "Stopped, 12 of 40 done" in pg.inner_text('[data-qj="1"]') and pg.locator('[data-qj="1"] [data-qa="resume"]').count() == 1 and "finished clips are kept" in pg.inner_text("#toast"), pg.inner_text('[data-qj="1"]')[:200])
         pg.click('[data-qj="1"] [data-qa="resume"]'); sl(.8)
-        pg.click('[data-qj="3"] [data-qa="cancel"]'); sl(.8); ok("cancel-with-undo", pg.locator("#undo:not([hidden]) #undo-go").count() == 1 and "Cancelled" in pg.inner_text("#undo")); pg.click("#undo-go"); sl(.8); ok("undo-puts-back", "Cancelled" not in pg.inner_text('[data-qj="3"] .qh') or True)
+        pg.click('[data-qj="3"] [data-qa="cancel"]'); sl(.8); ok("cancel-with-undo", pg.locator("#undo:not([hidden]) #undo-go").count() == 1 and "Canceled" in pg.inner_text("#undo")); pg.click("#undo-go"); sl(.8); ok("undo-puts-back", "Canceled" not in pg.inner_text('[data-qj="3"] .qh') or True)
         pg.click('[data-qj="4"] [data-qa="retry"]'); sl(.8); ok("retry-failed", [c for c in ST["calls"] if c[0] == "queue"][-1][2] == "retry")
         pg.click('[data-qj="5"] [data-qa="start"]'); sl(.8); ok("start-now-battery", "Running" in pg.inner_text('[data-qj="5"] .qh'))
         pg.click('#queue-host [data-qall="stop"]'); sl(.8); ok("stop-all-holds", "on hold" in pg.inner_text("#queue-host") and pg.locator('#queue-host [data-qall="resume"]').count() == 1 and "Queue on hold" in pg.inner_text("#px-job"), pg.inner_text("#px-job"))
@@ -186,7 +186,7 @@ try:
                 if w == 390: ok("phone-no-hscroll", pg.evaluate("document.documentElement.scrollWidth-document.documentElement.clientWidth") <= 1, pg.evaluate("()=>[...document.querySelectorAll('body *')].filter(e=>e.getBoundingClientRect().right>391&&getComputedStyle(e).display!=='none').slice(0,8).map(e=>e.tagName+'.'+e.className+' '+Math.round(e.getBoundingClientRect().right))"))
                 closed()
         out["errors"] = errs; out["checks"] = len(T)
-        ok("no-console-errors", not errs, errs[:5]); ok("no-native-dialog", not dialogs)
+        ok("no-console-errors", not errs, errs[:5]); ok("no-native-dialog", not dialogs, dialogs)
         b.close()
     out["ok"] = True
 except Exception:

@@ -46,6 +46,7 @@ def mock(pg):
     def h(route):
         route.fulfill(status=200, content_type="application/json", body=json.dumps(dict(link, role="node")))
     pg.route("**/api/repl/link", h); pg.route("**/api/node/link", h)
+    pg.route("**/api/node/macs", lambda r: r.fulfill(status=200, content_type="application/json", body='{"macs": []}'))      # an empty team list: the header falls back to ONE icon read from the link text; the per-Mac icons are tested in ui_macs.py
 
 
 rig = Rig(PORT)
@@ -62,7 +63,7 @@ try:
     S1 = [".app>.top", "#tabs", "main", "#cards-h", "#grid", "#hid-line", "#recent"]
     a = boxes(pg, S1); pg.wait_for_timeout(4200); ok("offload-poll-no-move", not same(a, boxes(pg, S1)), same(a, boxes(pg, S1)))
     # 3. the link icon: green -> red -> green, same size, no banner, nothing moves, an alert appears and resolves
-    st = lambda: pg.evaluate("document.querySelector('#stat').className+'|'+document.querySelector('#stat').getAttribute('aria-label')")
+    st = lambda: pg.evaluate("document.querySelector('#stat').className+'|'+document.querySelector('#stat button[data-mac]').getAttribute('aria-label')      /* the icons are buttons now (ui/macs.js); with a plain link answer there is one icon that carries the label */")
     ok("link-green", "ok" in st().split("|")[0].split() and "Both Macs connected" in st(), st())
     pg.screenshot(path=os.path.join(shots, "link-both-dark-1440.png")) if shots else None
     a = boxes(pg, SHELL + ["main", "#cards-h"])
