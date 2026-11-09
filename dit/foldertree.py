@@ -42,9 +42,13 @@ class Conflict(ValueError):
 # ======================================================================================================================
 # names
 # ======================================================================================================================
+_TR_FOLD = str.maketrans({"ç": "c", "Ç": "C", "ğ": "g", "Ğ": "G", "ı": "i", "İ": "I", "ö": "o", "Ö": "O", "ş": "s", "Ş": "S", "ü": "u", "Ü": "U"})
+
+
 def slug_of(label):
     """The camera name for folders: NFC, upper case, A-Z and 0-9 only ('BMD 6K' -> BMD6K). Never contains a dash, so a roll name stays parseable."""
-    s = unicodedata.normalize("NFC", str(label or "")).upper()
+    s = str(label or "").translate(_TR_FOLD)                       # Turkish letters first (before upper-casing: i/İ differ), then any other accent
+    s = "".join(ch for ch in unicodedata.normalize("NFKD", s) if not unicodedata.combining(ch)).upper()
     return re.sub(r"[^A-Z0-9]+", "", s) or "CAM"
 
 
@@ -684,19 +688,29 @@ def default_camera_slug(project_id, label, except_id=None):
     return s
 
 
-def ensure_camera_slug(cam):
+def ensure_camera_slug(cam, stamped=True):
     """The camera's slug, created once from its name. Existing cameras are backfilled with a number when two names give the same slug."""
     if cam.get("slug"):
         return cam["slug"]
     s = default_camera_slug(cam["project_id"], cam["label"], cam["id"])
-    db.run("UPDATE camera SET slug=? WHERE id=?", (s, cam["id"]))
+    if stamped:
+        db.run("UPDATE camera SET slug=? WHERE id=?", (s, cam["id"]))          # a slug chosen while pinning a card is a real change: it replicates
+    else:
+        _write_slug_unstamped(cam["id"], s)
     return s
+
+
+def _write_slug_unstamped(cam_id, slug):
+    """A backfilled slug is derived data, not an edit: written under dual.applying() so the row keeps its updated_at / wslot and queues no node_chg (it can never win last-writer-wins over the other Mac's newer edit)."""
+    from . import dual
+    with dual.applying():
+        db.run("UPDATE camera SET slug=? WHERE id=?", (slug, cam_id))
 
 
 def backfill_slugs():
     """Cameras that existed before the builder get their folder name once (a number is added when two names give the same one)."""
     for cam in db.q("SELECT * FROM camera WHERE slug IS NULL OR slug=''"):
-        ensure_camera_slug(cam)
+        ensure_camera_slug(cam, stamped=False)
 
 
 def next_roll_no(project_id, cam_slug, day_n, reset_daily):

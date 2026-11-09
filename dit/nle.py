@@ -782,13 +782,18 @@ def edl(days, title="2T5 DIT+", reelmap=None):
     n, pos = 0, 0
     for dl, items in days.items():
         fps = seq_rate(items)
-        drop = items[0]["drop"]
+        drop = bool(next((i["drop"] for i in items if i["fps"] == fps), items[0]["drop"])) and tcm.nominal(fps) in (30, 60)          # drop frame is the SEQUENCE rate's, never another clip's
         out += ["FCM: %s" % ("DROP FRAME" if drop else "NON-DROP FRAME"), "* DAY: %s" % dl, ""]
         hour = tcm.label_to_frames("01:00:00:00", fps, drop)                                                                       # record side starts at 01:00:00:00
         for i in items:
             d = max(1, int(round(i["dur_frames"] / float(i["fps"]) * fps)))
             rec_in, rec_out = tcm.frames_to_label(hour + pos, fps, drop), tcm.frames_to_label(hour + pos + d, fps, drop)
-            src_in, src_out = tcm.frames_to_label(i["tc_frames"], fps, drop), tcm.frames_to_label(i["tc_frames"] + d, fps, drop)
+            t0 = i["tc_frames"]
+            if i["fps"] != fps or bool(i["drop"] and tcm.nominal(i["fps"]) in (30, 60)) != drop:          # a clip of another rate: its timecode LABEL (own rate, own drop) re-counted at the sequence rate
+                t0 = tcm.label_to_frames(tcm.frames_to_label(t0, i["fps"], i["drop"]), fps, drop)
+                if t0 is None:
+                    t0 = i["tc_frames"]
+            src_in, src_out = tcm.frames_to_label(t0, fps, drop), tcm.frames_to_label(t0 + d, fps, drop)
             reel = _unique_reel(re.sub(r"[^A-Z0-9]", "", (i["reel"] or i["roll"] or i["name"]).upper())[:8] or "AX", "%s|%s|%s" % (i.get("card") or "", i.get("camera") or "", os.path.dirname(i.get("raw_path") or i["path"])), reelmap)      # clips of one card share a reel; the same reel name on ANOTHER card / camera gets a suffix
             n += 1
             out += ["%03d  %-8s V     C        %s %s %s %s" % (n, reel, src_in, src_out, rec_in, rec_out), "* FROM CLIP NAME: %s" % i["file"],
@@ -803,7 +808,7 @@ def edl(days, title="2T5 DIT+", reelmap=None):
                 s_in, s_out = tcm.seconds_to_label(a0, fps, drop), tcm.seconds_to_label(a1, fps, drop)
                 r0, r1 = tcm.frames_to_label(hour + pos + int(round(lo * fps)), fps, drop), tcm.frames_to_label(hour + pos + int(round(hi * fps)), fps, drop)
                 n += 1
-                out += ["%03d  %-8s AA    C        %s %s %s %s" % (n, (re.sub(r"[^A-Z0-9]", "", (lk.get("tape") or lk["name"]).upper())[:8] or "SND"), s_in, s_out, r0, r1),
+                out += ["%03d  %-8s AA    C        %s %s %s %s" % (n, _unique_reel(re.sub(r"[^A-Z0-9]", "", (lk.get("tape") or lk["name"]).upper())[:8] or "SND", "snd|%s" % lk["path"], reelmap), s_in, s_out, r0, r1),
                         "* FROM CLIP NAME: %s" % lk["name"], "* SOUND LANE %d (%s), SYNC %s, OFFSET %.2f FRAMES" % (lk.get("lane", 1), lk.get("recorder", ""), lk.get("method"), lk.get("offset_frames", 0)),
                         "* TRACKS: " + "; ".join("%d %s%s" % (c + 1, nm, "" if (lk["ch_on"][c] if len(lk.get("ch_on") or []) > c else True) else " (off)") for c, nm in enumerate(lk.get("ch_names") or [])), ""]
             pos += d

@@ -63,7 +63,7 @@ def test_day_and_roll_names_dashes_only_sorted_by_date_and_locale_free():
     assert ft.MONTHS[9] == "OCT" and len(ft.MONTHS) == 12
 
 
-@pytest.mark.parametrize("label,slug", [("Cam A", "CAMA"), ("CamA", "CAMA"), ("BMD 6K", "BMD6K"), ("SD688", "SD688"), ("Cam-A", "CAMA"), ("Çekim", "EKIM"), ("", "CAM"), ("--", "CAM"), ("a/b", "AB")])
+@pytest.mark.parametrize("label,slug", [("Cam A", "CAMA"), ("CamA", "CAMA"), ("BMD 6K", "BMD6K"), ("SD688", "SD688"), ("Cam-A", "CAMA"), ("Çekim", "CEKIM"), ("Şehir Çekim", "SEHIRCEKIM"), ("ığöşüçİ", "IGOSUCI"), ("", "CAM"), ("--", "CAM"), ("a/b", "AB")])
 def test_camera_slug_is_uppercase_az09_only(label, slug):
     assert ft.slug_of(label) == slug and "-" not in ft.slug_of(label)
 

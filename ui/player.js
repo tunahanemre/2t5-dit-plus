@@ -39,14 +39,19 @@
   const base = (c) => c.base || `/clips/${c.clip_id || c.job_id + '~' + encodeURIComponent(c.rel)}`;   /* SOLO: the 2T5 DIT+ Player window gives a clip its own route base (ui/solo.js) */       /* the server's clip id: <job id>~<url-encoded rel> (library rows carry it as clip_id) */
   const nameOf = (c) => (c.name || String(c.rel || '').split('/').pop());
   const fmtOff = (smp, sr, fps) => { if (smp == null || !sr) return ''; const s = smp / sr; return `${s >= 0 ? '+' : '-'}${Math.abs(s).toFixed(3)} s (${(s * fps).toFixed(1)} fr)`; };
+  /* drop frame (as dit/tc.py): only 29.97 / 59.94 (nominal 30 / 60), 2 / 4 frame numbers skipped each minute except every tenth */
+  const dfK = (fps) => { const nf = Math.round(fps); return nf === 30 ? 2 : (nf === 60 ? 4 : 0); };
+  const isDF = (t) => /^\d+[:;]\d+[:;]\d+;\d+$/.test(String(t || '').trim());          /* a ';' before the frames = drop frame */
   function tcFrames(t, fps) {
-    const m = /^(\d+)[:;](\d+)[:;](\d+)[:;](\d+)$/.exec(String(t || '').trim()); if (!m) return null;
-    const nf = Math.round(fps); return ((+m[1] * 60 + +m[2]) * 60 + +m[3]) * nf + +m[4];
+    const m = /^(\d+)[:;](\d+)[:;](\d+)([:;])(\d+)$/.exec(String(t || '').trim()); if (!m) return null;
+    const nf = Math.round(fps); let n = ((+m[1] * 60 + +m[2]) * 60 + +m[3]) * nf + +m[5];
+    const k = m[4] === ';' ? dfK(fps) : 0; if (k) { const mins = +m[1] * 60 + +m[2]; n -= k * (mins - Math.floor(mins / 10)); } return n;
   }
-  function tcText(frames, fps) {
-    const nf = Math.round(fps) || 25; let f = Math.max(0, Math.round(frames));
+  function tcText(frames, fps, drop) {
+    const nf = Math.round(fps) || 25; let f = Math.max(0, Math.round(frames)); const k = drop ? dfK(fps) : 0;
+    if (k) { const per10 = nf * 600 - 9 * k, per1 = nf * 60 - k, d = Math.floor(f / per10), r = f % per10; f += 9 * k * d + (r >= k ? k * Math.floor((r - k) / per1) : 0); }
     const ff = f % nf; f = (f - ff) / nf; const s = f % 60; f = (f - s) / 60; const m = f % 60, h = (f - m) / 60;
-    return `${pad(h)}:${pad(m)}:${pad(s)}:${pad(ff)}`;
+    return `${pad(h)}:${pad(m)}:${pad(s)}${k ? ';' : ':'}${pad(ff)}`;
   }
   const dur = (fr, fps) => { const s = fr / fps; return `${Math.floor(s / 60)}:${pad(s % 60)}`; };
 
@@ -169,14 +174,14 @@
   function ticks() {
     const p = P, bar = $('#pl-bar', p.root); if (!bar) return; const W = bar.clientWidth, n = p.n, fps = p.fps || 25, hold = $('#pl-tks', p.root), lab = $('#pl-tl', p.root);
     if (!W || n < 2) { hold.innerHTML = ''; lab.innerHTML = ''; return; }
-    const secs = (n - 1) / fps, pps = W / secs, key = [W, n, fps, p.tc0].join('|'); if (p.tkKey === key) return; p.tkKey = key;
+    const secs = (n - 1) / fps, pps = W / secs, key = [W, n, fps, p.tc0, p.drop].join('|'); if (p.tkKey === key) return; p.tkKey = key;
     const q = pps * 15 >= 6;                                                       /* 15 s ticks drop out when they are closer than ~6 px */
     let mstep = 60; for (const s of [60, 300, 600, 1800, 3600, 7200]) { mstep = s; if (pps * s >= 6) break; }       /* a very long clip: minute ticks thin out to 5 / 10 / 30 min */
     let h = '', hl = '', lastLab = -1e9; const pos = (s) => (s * fps / (n - 1) * 100);
     const every = Math.max(1, Math.ceil(TC_W / Math.max(1, pps * mstep)));        /* label every k-th minute so labels never overlap */
     for (let s = 15, i = 0; s <= secs + 1e-6; s += 15) {
       const m = s % mstep === 0, mn = s % 60 === 0;
-      if (m) { const k = s / mstep; h += `<i class="tk m" style="left:${pos(s).toFixed(3)}%"></i>`; if (k % every === 0) { const x = s * pps, edge = x < TC_W / 2 ? 'l' : (W - x < TC_W / 2 ? 'r' : ''); hl += `<span class="${edge}" style="left:${pos(s).toFixed(3)}%">${tcText(p.tc0 + Math.round(s * fps), fps)}</span>`; } }
+      if (m) { const k = s / mstep; h += `<i class="tk m" style="left:${pos(s).toFixed(3)}%"></i>`; if (k % every === 0) { const x = s * pps, edge = x < TC_W / 2 ? 'l' : (W - x < TC_W / 2 ? 'r' : ''); hl += `<span class="${edge}" style="left:${pos(s).toFixed(3)}%">${tcText(p.tc0 + Math.round(s * fps), fps, p.drop)}</span>`; } }
       else if (q && !mn) h += `<i class="tk q" style="left:${pos(s).toFixed(3)}%"></i>`;
       else if (q && mn && mstep > 60) h += `<i class="tk q" style="left:${pos(s).toFixed(3)}%"></i>`;
     }
@@ -224,7 +229,7 @@
     const p = P, c = p.c, i = p.info || {}, first = !p.applied; p.applied = true;
     p.fps = +i.fps || +c.fps || p.fps; if (i.width) { p.w = +i.width; p.h = +i.height || p.h; }
     p.n = Math.max(1, +i.duration_frames || Math.round((+c.duration || 0) * p.fps) || p.n);
-    p.tc0 = tcFrames(i.tc_start || c.tc, p.fps) || 0; p.curve = G.curveFor(i); p.fileSq = squeezeOf(i, c); setSqueeze();
+    p.drop = isDF(i.tc_start || c.tc); p.tc0 = tcFrames(i.tc_start || c.tc, p.fps) || 0; p.curve = G.curveFor(i); p.fileSq = squeezeOf(i, c); setSqueeze();
     /* a clip that is on the other Mac or on an unplugged drive has no frames here: never ask /frame for it, show the synced poster */
     p.noStill = !!(i.on_other_mac || (i.location && i.location !== 'here') || i.status === 'other_mac' || c.on_peer || c.peer);
     p.audio = (i.audio || []).slice(); p.chapters = i.chapters || [];
@@ -572,12 +577,12 @@
   /* ------------------------------------------------------------ UI state, events */
   function ui() {
     const p = P; if (!p) return; const r = p.root, f = p.frame, n = p.n, pl = p.playing || !!p.rev, set = (s, v) => { $$(s, r).forEach((e) => e.setAttribute('aria-pressed', String(!!v))); };
-    $('#pl-tcv', r).textContent = tcText(p.tc0 + f, p.fps); $('#pl-fr', r).textContent = `frame ${f + 1} / ${n}  ·  ${dur(f, p.fps)} / ${dur(n, p.fps)}`;
+    $('#pl-tcv', r).textContent = tcText(p.tc0 + f, p.fps, p.drop); $('#pl-fr', r).textContent = `frame ${f + 1} / ${n}  ·  ${dur(f, p.fps)} / ${dur(n, p.fps)}`;
     const pp = $('[data-pl="play"]', r); pp.innerHTML = pl ? SVG.pause : SVG.play; pp.setAttribute('aria-label', pl ? 'Pause' : 'Play'); pp.disabled = p.mode !== 'video';
-    $('.pl-ph', r).style.left = (n > 1 ? f / (n - 1) * 100 : 0) + '%'; const bar = $('#pl-bar', r); bar.setAttribute('aria-valuemax', n - 1); bar.setAttribute('aria-valuenow', f); bar.setAttribute('aria-valuetext', tcText(p.tc0 + f, p.fps));
+    $('.pl-ph', r).style.left = (n > 1 ? f / (n - 1) * 100 : 0) + '%'; const bar = $('#pl-bar', r); bar.setAttribute('aria-valuemax', n - 1); bar.setAttribute('aria-valuenow', f); bar.setAttribute('aria-valuetext', tcText(p.tc0 + f, p.fps, p.drop));
     $('.pl-fill', r).style.width = (n > 1 ? f / (n - 1) * 100 : 0) + '%';
     const io = $('.pl-io', r); io.hidden = p.inF == null && p.outF == null; if (!io.hidden) { const a = p.inF == null ? 0 : p.inF, b = p.outF == null ? n - 1 : p.outF; io.style.left = a / Math.max(1, n - 1) * 100 + '%'; io.style.width = Math.max(0, b - a) / Math.max(1, n - 1) * 100 + '%'; }
-    const ioc = $('#pl-ioc', r); ioc.hidden = io.hidden; ioc.textContent = `${p.inF == null ? 'in -' : 'in ' + tcText(p.tc0 + p.inF, p.fps)} · ${p.outF == null ? 'out -' : 'out ' + tcText(p.tc0 + p.outF, p.fps)}`;
+    const ioc = $('#pl-ioc', r); ioc.hidden = io.hidden; ioc.textContent = `${p.inF == null ? 'in -' : 'in ' + tcText(p.tc0 + p.inF, p.fps, p.drop)} · ${p.outF == null ? 'out -' : 'out ' + tcText(p.tc0 + p.outF, p.fps, p.drop)}`;
     const sp = $('#pl-spd', r); sp.hidden = !(p.rate !== 1 || p.rev); sp.textContent = p.rev ? `${Math.abs(p.rev)}x back` : `${p.rate}x`;
     const csig = JSON.stringify(p.chapters || []) + n; if (p.csig !== csig) { p.csig = csig; $('.pl-chs', r).innerHTML = (p.chapters || []).map((c, i) => `<b style="left:${n > 1 ? (+c.start_frame || 0) / (n - 1) * 100 : 0}%" title="Chapter ${i + 1}: ${esc(String(c.file || '').split('/').pop())}"></b>`).join(''); }
     set('[data-pl="loop"]', p.loop); set('[data-pl="false"]', p.tool === 'false'); set('[data-pl="zebra"]', p.tool === 'zebra'); set('[data-pl="peak"]', p.peak); set('[data-pl="fit"]', !p.fit); $$('.pl-tools [data-pl="sq"]', r).forEach((e) => e.setAttribute('aria-pressed', String((p.sq || 1) > 1))); set('[data-pl="split"]', p.split);
@@ -676,7 +681,7 @@
   document.addEventListener('pointermove', (e) => {
     const p = P; if (!p) return; const bar = e.target.closest && e.target.closest('.pl-bar'); const hov = p.root.querySelector('.pl-hov'); if (!hov) return;
     if (!bar || p.noStill) { hov.hidden = true; return; }      /* no frames to preview for a clip that is not on this Mac */
-    const r = bar.getBoundingClientRect(), f = clamp(Math.round((e.clientX - r.left) / r.width * (p.n - 1)), 0, p.n - 1); hov.hidden = false; hov.style.left = clamp(e.clientX - r.left, 62, r.width - 62) + 'px'; $('b', hov).textContent = tcText(p.tc0 + f, p.fps);
+    const r = bar.getBoundingClientRect(), f = clamp(Math.round((e.clientX - r.left) / r.width * (p.n - 1)), 0, p.n - 1); hov.hidden = false; hov.style.left = clamp(e.clientX - r.left, 62, r.width - 62) + 'px'; $('b', hov).textContent = tcText(p.tc0 + f, p.fps, p.drop);
     clearTimeout(p.hovT); p.hovT = setTimeout(() => { $('img', hov).src = `/api${base(p.c)}/frame?f=${f}&w=240`; }, 70);
   });
   function onKey(e) {

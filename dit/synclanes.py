@@ -525,7 +525,7 @@ def track_action(pid, body, ctx="sp"):
         msg, extra = _sort(pid, allc, m0, field_op)
     elif action == "reorder":
         kind, label = _track_id(body.get("track"))
-        lane_op(kind, label, pos=int(body["pos"]), on=True)
+        lane_op(kind, label, pos=int(body["pos"]))                      # position only: never touches whether the track is shown, so Undo cannot hide it
         msg = "Moved track."
     elif action == "rename":
         kind, label = _track_id(body.get("track"))
