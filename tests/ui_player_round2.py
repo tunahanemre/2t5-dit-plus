@@ -216,6 +216,18 @@ try:
         pg.keyboard.press("Escape"); pg.select_option("[data-sqsel]", "1"); sl(.3); fr = R("#pl-frame"); ok("squeeze-override-none", abs(fr["w"] / fr["h"] - 16 / 9) < .04, fr)
         ok("squeeze-remembered", "1" in pg.evaluate("localStorage.getItem('dit-pl-sq')")); pg.select_option("[data-sqsel]", "auto")
         closep(); ST["extra"] = {"duration_frames": 4500}
+        # the backend's fields (feature/ui2-api f2299d9): `squeeze` (width desqueeze factor) and `pixel_aspect` (ffprobe SAR or null) on GET /api/clips/<id>/play: "Auto" uses `squeeze`, the manual select still overrides
+        for sq, sar, label in ((1.3333, "4:3", "1.33x"), (2.0, "2:1", "2x")):
+            ST["extra"] = {"duration_frames": 100, "squeeze": sq, "pixel_aspect": sar}; openp()
+            fr = R("#pl-frame"); ok("api-squeeze-%s-picture" % sq, abs(fr["w"] / fr["h"] - 640 * sq / 360) < .06, fr)
+            ok("api-squeeze-%s-auto-selected" % sq, pg.input_value("[data-sqsel]") == "auto" and ("The file says %sx" % ("%.2f" % sq).rstrip("0").rstrip(".")) in pg.inner_text("#pl-side"), pg.inner_text("#pl-side")[:0])
+            pg.click('.pl-tools [data-pl="ov"]'); pg.click('[data-ovclear]'); pg.click('[data-ovr="2.35:1"]'); pg.click('[data-ovr="16:9"]'); sl(.3)
+            g = pg.eval_on_selector('.ov-fr:has([data-ovdrag="2.35:1"])', "e=>{const r=e.getBoundingClientRect();return [r.width,r.height]}"); ok("api-squeeze-%s-235-line" % sq, abs(g[0] / g[1] - 2.35) < .06, g)
+            ok("api-squeeze-%s-chip" % sq, label + " desqueeze" in pg.inner_text("#pl-badge"), pg.inner_text("#pl-badge"))
+            if sq == 2.0: shot("player-frame-lines-anamorphic-2x", "235-and-169", "dark", 1440)
+            pg.keyboard.press("Escape"); pg.select_option("[data-sqsel]", "1"); sl(.3); fr = R("#pl-frame"); ok("api-squeeze-%s-manual-overrides" % sq, abs(fr["w"] / fr["h"] - 16 / 9) < .04, fr)
+            pg.select_option("[data-sqsel]", "auto"); pg.click('.pl-tools [data-pl="ov"]'); pg.click('[data-ovclear]'); pg.keyboard.press("Escape"); closep()
+        ST["extra"] = {"duration_frames": 4500}
 
         # ---------------- Make proxies / dailies: preview stays visible (i)
         for w, h in ((1440, 760), (390, 844)):
