@@ -324,7 +324,7 @@ class Hub:
             if not guard.system_volume_name(nm0):                  # a system volume is always there; any other excluded name gets ONE alert so a card with that label is not ignored in silence (audit N6)
                 notify.alert("excluded_plugged", "%s was plugged in and is ignored (excluded volume, off limits). If this is a camera card, rename its volume." % guard.base_name(nm0),
                              card_key=nm0, level="warn", dedupe="excluded:%s" % guard.base_name(nm0), telegram=False)
-            with self.lock:                                   # STUDIO-SYS-01 is excluded ALWAYS: not probed, not classified, never read or written
+            with self.lock:                                   # the data volume is excluded ALWAYS: not probed, not classified, never read or written
                 self.vols[mount] = {"name": os.path.basename(mount), "mount": mount, "kind": "system", "why": "excluded volume (never a card, never a target)", "seen": db.now()}
             self._note_silent({"name": nm0, "mount": mount})
             return
@@ -955,7 +955,7 @@ class Hub:
         return out
 
     def dest_prefix(self, v):
-        """STUDIO-SYS-02/03/04 are written only under ONE dedicated folder (setting system_volume_folder), never at the volume root (mount guard first)."""
+        """the system volumes are written only under ONE dedicated folder (setting system_volume_folder), never at the volume root (mount guard first)."""
         if guard.system_volume_name(v.get("name")):
             return (db.get_setting("system_volume_folder", "_DIT-OFFLOADS") or "_DIT-OFFLOADS").strip("/") + "/"
         return ""

@@ -1,4 +1,4 @@
-"""Dual-active: two Macs, both offload, both work offline, rows are synced whenever a link exists. Spec: agent-hub/specs/2026-11-07-backend-agent-dit-dual-active-v2.html
+"""Dual-active: two Macs, both offload, both work offline, rows are synced whenever a link exists. Spec: the maintainer's design notes
 
 The rule: every write adds a row, sync is the union. What can change an existing row:
   * a newer version of a SHARED row (project, day, camera, roster, drive, drive assignment): last write wins on the whole row
@@ -885,7 +885,7 @@ def _report_group(rid):
 
 
 def delete_report(rid):
-    """Hide the revision (all formats) on both Macs and move its local files to reports/_deleted/<date>/. Files on a copy drive (STUDIO-SYS-02 included)
+    """Hide the revision (all formats) on both Macs and move its local files to reports/_deleted/<date>/. Files on a copy drive (the Drive-copy volume included)
     are never touched: they were written once per job and are left alone."""
     for r in _report_group(rid):
         t = stamp(max_stamp(r.get("deleted_at"), r.get("restored_at")))

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the native 2T5 DIT+ app (Wails v2 + Go, same approach as 2T5 DECK+: Go shell + webview). BUILD ONLY: it never installs to /Applications or the Dock
-# and never launches the app. Install happens at the live switch, with the maintainer's go (docs/DUAL-ACTIVE.md).
+# and never launches the app. Install happens at the live switch, with The owner's go (docs/DUAL-ACTIVE.md).
 #   scripts/build-app.sh                -> app/build/bin/2T5 DIT+.app
 # Needs: go, the Wails module in the Go module cache (no internet: GOPROXY=off), Xcode command line tools. The `wails` CLI is NOT required.
 # Env: DIT_APP_SIGN="<identity>" (default ad-hoc "-"), DIT_APP_STAMP=<text> build id.

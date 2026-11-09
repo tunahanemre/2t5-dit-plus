@@ -2,7 +2,7 @@
 
     {"slot": 0 | 1 | ..., "uuid": "...", "name": "...", "hwid": "...", "peer": "http://...", "recovering": bool, "recovery": "none|asked|running|done"}
 
-* `slot` is the id range this Mac owns: id = slot << 40 | counter (see dual.py). The MacBook is slot 0 so its existing ids stay unchanged.
+* `slot` is the id range this Mac owns: id = slot << 40 | counter (see dual.py). The Mac that already holds the history is slot 0 so its existing ids stay unchanged.
 * `recovering` is true from the moment a node file is first written until the first contact with the other Mac settles who this is
   (never seen before = a new slot, or a wiped/reinstalled Mac that restores its rows). While it is true the allocator hands out ids from
   the RECOVERY sub-range (slot << 40 | 2^39 | n), which an earlier install can never have used, so an offload never waits for the other Mac.
@@ -75,8 +75,8 @@ _GENERIC = {"", "mac", "macbook", "localhost", "macbook-pro", "macbook-air", "im
 
 
 def default_name(host=None, model=None):
-    """A name a person can tell apart on the link bar ('Synced with MacBook Pro'). The host name is used when it is specific (a named host); a generic one
-    ('Mac', 'localhost', 'MacBook-Pro') is replaced by the model family when the Mac says it (review sync-9)."""
+    """A name a person can tell apart on the link bar ('Synced with Mac Studio'). The host name is used when it is specific (a named host); a generic one
+    ('Mac', 'localhost', a bare model name) is replaced by the model family when the Mac says it (review sync-9)."""
     h = (host if host is not None else socket.gethostname()).split(".")[0]
     if h.strip().lower() not in _GENERIC:
         return h

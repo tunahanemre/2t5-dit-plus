@@ -125,7 +125,7 @@ function driveCard(c) {
   <div class="foot">${btn.join('')}</div></article>`;
 }
 function otherCard(c) {
-  /* calc-layout: plain words; "This is a camera card" is never offered on 2T5-* / 4TE* / marker drives (neverCard, layout.js; the server refuses it too) */
+  /* calc-layout: plain words; "This is a camera card" is never offered on archive-named / marker drives (neverCard, layout.js; the server refuses it too) */
   const remembered = /not prepared/i.test(c.why || ''), never = c.never_card || neverCard(c);
   const why = remembered ? 'Backup drive, not set up yet.' : (c.why || '') + '.';
   const tgtOff = c.target_allowed === false;

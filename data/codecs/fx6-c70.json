@@ -2,7 +2,7 @@
   "library": "fx6-c70",
   "version": "1",
   "updated": "2026-11-08",
-  "generator": "backend-agent R1 (dit-practice-05)",
+  "generator": "R1 (dit-practice-05)",
   "rank_legend": {"1": "maker official calculator/table", "2": "maker spec sheet/manual/white paper", "3": "reputable third party / search summary of the maker's page"},
   "gaps": [
     "Sony and Canon product pages answered 403 to a direct fetch on 2026-11-08, so every row here is rank 3 (maker figures as quoted by search summaries and spec sheets), verified false: check against the maker page before relying.",

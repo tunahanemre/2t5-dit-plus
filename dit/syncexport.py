@@ -33,7 +33,7 @@ def _top_volume(real):
 
 def folder_check(pid, folder):
     """-> None, or the plain sentence why this export folder is refused. A folder that is the same as, inside, or an ANCESTOR of a source root; SYNC+'s own data folder; iCloud Drive;
-    a camera card; any excluded / system / drive-copy volume (STUDIO-SYS-02 and the Google Drive mirror included) is never written to."""
+    a camera card; any excluded / system / drive-copy volume (the Drive-copy volume and any cloud mirror included) is never written to."""
     if not folder or not isinstance(folder, str) or not os.path.isabs(folder):
         return "Choose a full folder path."
     real = os.path.realpath(folder)
@@ -48,7 +48,7 @@ def folder_check(pid, folder):
             return "Choose a folder that is not one of your media folders."
     if "/Library/Mobile Documents/" in real or real.endswith("/Library/Mobile Documents") or "com~apple~CloudDocs" in real:
         return "Choose a folder that is not in iCloud Drive."
-    if "/CloudStorage/GoogleDriveACCOUNT" in real or os.sep + "GoogleDriveACCOUNT" in real:
+    if config.on_google_drive(real):
         return "Choose a folder that is not on the Google Drive mirror."
     top = _top_volume(real)
     if top is not None:

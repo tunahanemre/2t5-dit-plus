@@ -6,8 +6,8 @@
     `+faststart`, a keyframe every 12 frames so scrubbing and frame stepping are quick
   * RAW goes through the vendor decoder with its own RAW-to-Rec.709 (Blackmagic RAW SDK today; REDline / art-cmd when installed): never Resolve
   * files a browser plays by itself (H.264 8-bit 4:2:0 in mp4 / mov with AAC or no audio, one file) get NO proxy: they are played directly
-  * where: `_DIT-PROXIES/_player/<the copy's folder>/<clip>.mp4` at the root of the job's FIRST destination drive (copy A, else B ...), never STUDIO-SYS-01, never STUDIO-SYS-02, never the boot
-    disk. On a 2T5 system volume (STUDIO-SYS-04 / STUDIO-VAULT-A) it sits under the `_DIT-OFFLOADS` folder like everything else written there.
+  * where: `_DIT-PROXIES/_player/<the copy's folder>/<clip>.mp4` at the root of the job's FIRST destination drive (copy A, else B ...), never an excluded volume, never the Drive-copy volume, never the boot
+    disk. On a configured system volume (a configured system volume) it sits under the `_DIT-OFFLOADS` folder like everything else written there.
   * never in the way of a copy (the queue waits while a card copies, background QoS, battery-aware: see dailies.py / power.py)
   * state lives in the clip's metadata (`meta_json.proxy`), so it syncs between the two Macs like every other clip field; a Mac without the file says "on other Mac"
 Setting `make_proxies` (default ON). Only jobs finished after the setting `proxy_since` are queued by themselves; older clips are built on request."""
@@ -142,7 +142,7 @@ def proxy_file(job_id, rel):
 
 # ---------------------------------------------------------------------------------------------------------------- where it goes
 def _prove(root):
-    """None when `root` may hold proxies: a proven DIT drive (mounted, not the boot disk, sentinel), never a system or protected volume, never STUDIO-SYS-02 (the live Drive mirror)."""
+    """None when `root` may hold proxies: a proven DIT drive (mounted, not the boot disk, sentinel), never a system or protected volume, never the Drive-copy volume (the live Drive mirror)."""
     why = guard.prove(root)
     if why:
         return why

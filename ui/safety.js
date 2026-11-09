@@ -1,5 +1,5 @@
 'use strict';
-/* Card safety screens (spec: agent-hub/specs/2026-11-08-dit-card-safety-spec.md section 7), built on the real routes of this branch:
+/* Card safety screens (spec: the maintainer's design notes section 7), built on the real routes of this branch:
    GET /api/clearance/<job>, POST /api/clearance/(sign|withdraw|<job>/recheck-card), GET /api/job/<id>/decode, POST /api/job/<id>/decode/recheck, GET /api/gaps,
    POST /api/gaps/(explain|reopen), GET /api/day/<id>/closing, POST /api/expect (merge).
    What is here: the clearance row and the two chips on the card tile (patched in place), the clearance drawer (every state), the decode list, gaps (drawer + Reports panel),

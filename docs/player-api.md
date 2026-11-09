@@ -33,7 +33,7 @@ Frame numbers (`f`, `start_frame`) are 0-based from the first frame of the take,
 (`ok` = the vendored tool's SHA-256 equals `vendor/decoders/MANIFEST.json`; `mismatch` = present but different, NOT used).
 
 ### RED R3D and ARRIRAW (measured on official samples, both Macs, 2026-11-08)
-* **Tools**: `REDline` (inside REDCINE-X PRO 65.2.1; x86_64, Rosetta) and `art-cmd` 1.1.1 (universal, Metal). They live in `~/.2t5-dit/vendor/decoders/{redline,art-cmd}` (or `$DIT_DECODERS_DIR`),
+* **Tools**: `REDline` (inside REDCINE-X PRO 65.2.1; x86_64, Rosetta) and `art-cmd` 1.1.1 (universal, Metal). They live in `the decoders folder (DIT_DECODERS_DIR)/{redline,art-cmd}` (or `$DIT_DECODERS_DIR`),
   put there by `bin/fetch-decoders.sh` (no admin rights; checksum-pinned; nothing is fetched at run time; a second Mac gets an rsync of the folder). A tool whose checksum differs is not used.
 * **Probe** (header only, nothing decoded): exact fps, frame count, size, camera, reel, start timecode. RED timecode = `Abs TC` (time of day / external), the one REDCINE-X shows, at the clip's
   PLAYBACK rate (a KOMODO shot at 59.94 and set to 23.976 reads 23.976). ARRIRAW lives in `.mxf`: `family` is `arri` when ffprobe cannot decode the picture; ARRI ProRes MXF stays `ffmpeg`.
@@ -62,7 +62,7 @@ avid: true -> DNxHR in MXF + an ALE per roll          (the older `position/size/
 ```
 `POST /api/proxies {clip_ids:[...] and/or roll: <job id | card label>, preset: "<id>" | {inline preset}, dest: {mode:"default"} | {mode:"custom", path}, name?, top?}` -> `{ok, job, skipped_other_mac}`.
 Outputs: the SAME base name as the source (extension by codec: `.mov`, `.mxf` for Avid), the same folders below `<dest>/<preset>/<roll>/`, same fps, same frame count, same start TC + reel, camera audio layout kept,
-chaptered takes 1:1 per file. Default dest: `_DIT-PROXIES/<preset>/<roll>/` on copy A. Never STUDIO-SYS-01, STUDIO-SYS-02 or the boot disk. Each clip is verified against its source (`verify.checks.name|fps|tc|reel|frames|audio`).
+chaptered takes 1:1 per file. Default dest: `_DIT-PROXIES/<preset>/<roll>/` on copy A. Never the data volume, the Drive-copy volume or the boot disk. Each clip is verified against its source (`verify.checks.name|fps|tc|reel|frames|audio`).
 
 ## Queue
 

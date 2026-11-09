@@ -1,5 +1,5 @@
 /* UI2 SHELL (feature/ui2-shell). Loaded last: it wins over app.css / features.css / alerts.css where they overlap, so the older files only lose the few rules that are dead now.
-   the maintainer's notes, 2026-11-08/09:· "for this, lets use simple icon;
+   Look A: radius 0, no left-edge accents, dark and light from the app tokens. */
 
 
 :root{--hdr-h:60px;--rail-w:96px;--sp-hint:var(--s2);--sp-group:var(--s3);--sp-section:var(--s5)}

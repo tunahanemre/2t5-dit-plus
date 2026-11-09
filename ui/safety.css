@@ -1,5 +1,5 @@
 /* Card safety screens (look A: radius 0, no one-sided accent, dark and light through the tokens). NO JUMPS: every state of a control has the same box,
-   a changing text sits in a reserved slot, selected and unselected differ only in color. Spec: agent-hub/specs/2026-11-08-dit-card-safety-spec.md section 7. */
+   a changing text sits in a reserved slot, selected and unselected differ only in color. Spec: the maintainer's design notes section 7. */
 
 /* ---- card tile: the clearance row and the two chips ---- */
 .sf-row{display:grid;grid-template-columns:minmax(0,1fr) 116px;gap:var(--s2);align-items:center;height:60px;padding:0 var(--s3);border:1px solid var(--line2);background:var(--surface2)}

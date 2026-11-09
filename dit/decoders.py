@@ -10,7 +10,7 @@
            ARRI ProRes MXF and ARRICORE need no extra tool when ffmpeg reads them.
 
 Where the two tools live (checksum-pinned by vendor/decoders/MANIFEST.json, fetched by bin/fetch-decoders.sh, never in git): `$DIT_DECODERS_DIR`, else `<app>/vendor/decoders`,
-else `~/.2t5-dit/vendor/decoders` (outside the app folder, so a redeploy keeps it; this is where both Macs have them). Offline-safe: nothing is fetched at run time.
+else the installer's `decoders` folder in Application Support (outside the app folder, so a redeploy keeps it). Offline-safe: nothing is fetched at run time.
 
 Resolve itself is never used as a decoder (a project is open in it). Nothing here signs up for anything: a missing decoder is reported with the page to get it from."""
 from __future__ import annotations
@@ -22,7 +22,7 @@ SDK_ROOTS = ["/Applications/Blackmagic RAW/Blackmagic RAW SDK/Mac"]
 LIB_CANDIDATES = [r + "/Libraries" for r in SDK_ROOTS] + ["/Applications/Blackmagic RAW/Blackmagic RAW Player.app/Contents/Frameworks",
                                                          "/Library/Application Support/Blackmagic Design/Blackmagic RAW"]
 _APP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DECODER_DIRS = [os.path.join(_APP, "vendor", "decoders"), os.path.join(os.path.expanduser("~"), ".2t5-dit", "vendor", "decoders")]
+DECODER_DIRS = [os.path.join(_APP, "vendor", "decoders"), os.path.join(os.path.expanduser("~"), "Library", "Application Support", "2T5-DIT", "decoders")]      # the second is the installer's own folder (dit/installer.py)
 REDLINE_REL = os.path.join("redline", "REDline")
 ARTCMD_REL = os.path.join("art-cmd", "bin", "art-cmd")
 # a system install is still found (REDCINE-X PRO / ART CMD installed the normal way), but only when no vendored copy exists

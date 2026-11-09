@@ -1,12 +1,12 @@
-"""Stored here (spec 17, item 4): the live database lives on the Mac's INTERNAL disk; STUDIO-SYS-01 only holds a BATCHED home copy.
+"""Stored here (spec 17, item 4): the live database lives on the Mac's INTERNAL disk; the data volume only holds a BATCHED home copy.
 
-* `db_path()` (config.db_path) decides where the live file is. On the mini (DATA on the guarded STUDIO-SYS-01 volume) it is `<STATE_DIR>/dit.db`, internal;
-  everywhere else it stays `<DATA>/dit.db`. `migrate_to_internal()` moves an existing STUDIO-SYS-01 database over ONCE: VACUUM INTO a consistent copy,
+* `db_path()` (config.db_path) decides where the live file is. On a standby Mac (DATA on the guarded volume) it is `<STATE_DIR>/dit.db`, internal;
+  everywhere else it stays `<DATA>/dit.db`. `migrate_to_internal()` moves an existing the data volume database over ONCE: VACUUM INTO a consistent copy,
   integrity check + row counts compared, the old file RENAMED (never deleted) to `dit.db.moved-<stamp>`.
 * `HomeCopy` writes a consistent snapshot (VACUUM INTO a temp file on the internal disk, then copied beside the final name and renamed) to
   `<DATA>/home/dit-home.db`, at most once per `every` seconds (default 600) and only when the database changed since the last copy.
   The previous home copy is kept as `dit-home.prev.db`. Nothing is written per tick; a tick only stats two files.
-* STUDIO-SYS-01 is mirrored to another device: so this is ONE file replaced at most every ten minutes, never a stream of writes.
+* the data volume may be mirrored to another device: so this is ONE file replaced at most every ten minutes, never a stream of writes.
 """
 from __future__ import annotations
 import hashlib, json, logging, os, shutil, sqlite3, threading, time
@@ -73,7 +73,7 @@ QUIET_SETTINGS = ("gear_last_refresh", "last_verify_method", "machine_uuid")    
 def _fp():
     """A cheap change counter, not a scan (audit N5/M2): the highest sequence number of the change log (every shared row, job, file, report, alert and event write
     bumps it through the triggers) plus a hash of the few owner settings. Polled signed requests (grp_member.last_seen), sync cursors (node_meta) and the
-    gear refresh (gear table, setting.gear_last_refresh) change none of it, so STUDIO-SYS-01 gets a copy only when something real changed."""
+    gear refresh (gear table, setting.gear_last_refresh) change none of it, so the data volume gets a copy only when something real changed."""
     import hashlib
     try:
         try:

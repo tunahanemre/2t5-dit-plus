@@ -128,7 +128,7 @@ def _item(id, name, required, needed_for, status, version=None, found_at=None, h
 
 # ---------------------------------------------------------------------------------------------------------------- probes
 def _wheelhouse():
-    for d in (os.path.join(_home(), ".2t5-dit", "wheelhouse"), os.path.join(APP, "wheelhouse")):
+    for d in ([config.WHEELHOUSE] if config.WHEELHOUSE else []) + [os.path.join(APP, "wheelhouse")]:
         if glob.glob(os.path.join(d, "*.whl")):
             return d
     return None
@@ -740,7 +740,7 @@ def _install_ffmpeg(runner, tmp):
 
 
 def _decoders_home():
-    return os.environ.get("DIT_DECODERS_DIR") or os.path.join(_home(), ".2t5-dit", "vendor", "decoders")
+    return os.environ.get("DIT_DECODERS_DIR") or os.path.join(_home(), "Library", "Application Support", "2T5-DIT", "decoders")
 
 
 def _swap_in(newdir, final):

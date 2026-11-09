@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""dit-calc: the camera / codec data-rate calculator for agents (post-agent, dit, ...). Works WITHOUT the server: it reads the bundled
+"""dit-calc: the camera / codec data-rate calculator for agents (the read-only agent, dit, ...). Works WITHOUT the server: it reads the bundled
 library (data/codecs/*.json) directly. Read-only. Add --json for machine output. Exit 0 ok, 2 refused (unknown row, not scalable).
 
   dit-calc library                                     versions and row counts

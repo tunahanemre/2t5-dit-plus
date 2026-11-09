@@ -361,7 +361,7 @@ def refuse_root(path):
 
 def on_drive_mirror(path):
     p = os.path.realpath(path)
-    return "/Library/CloudStorage/GoogleDriveACCOUNT" in p or "/CloudStorage/GoogleDriveACCOUNT" in p or os.sep + "GoogleDriveACCOUNT" in p
+    return config.on_google_drive(p)
 
 
 # ---------------------------------------------------------------------------------------------------------------- the walk

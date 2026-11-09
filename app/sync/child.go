@@ -33,7 +33,7 @@ var (
 	ErrOlder    = errors.New(msgOlder)
 )
 
-// guardVars are copied from the installed launchd plist; an empty list would let an export into STUDIO-SYS-02 through (spec 2.1, cd-4).
+// guardVars are copied from the installed launchd plist; an empty list would let an export into the Drive-copy volume through (spec 2.1, cd-4).
 var guardVars = []string{"DIT_OFF_LIMITS_VOLUMES", "DIT_EXCLUDED_VOLUMES", "DIT_EXCLUDED_UUIDS", "DIT_SYSTEM_VOLUMES", "DIT_DRIVE_COPY_VOLUME"}
 
 func getenvDefault(k, d string) string {
@@ -99,7 +99,7 @@ var listenPort = func() (int, error) {
 	return l.Addr().(*net.TCPAddr).Port, nil
 }
 
-// pickPort: an ephemeral port, never 2560 / 2561 (2561 is the Mac mini's live DIT+ port).
+// pickPort: an ephemeral port, never 2560 / 2561 (2561 can be a standby Mac's live DIT+ port).
 func pickPort() (int, error) {
 	for i := 0; i < 50; i++ {
 		p, err := listenPort()

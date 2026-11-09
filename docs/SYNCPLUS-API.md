@@ -1,6 +1,6 @@
 # 2T5 SYNC+ and DIT+ Sync tab: API contract (v1)
 
-Spec: `agent-hub/specs/2026-11-09-dit-sync-plus-standalone-spec.md` (v2). Branch `feature/syncplus`. This file is what the frontend (`feature/syncplus-ui`) codes against.
+Spec: `the maintainer's design notes` (v2). Branch `feature/syncplus`. This file is what the frontend (`feature/syncplus-ui`) codes against.
 Status words: **built** = in the branch and covered by a test; **structure only** = written, behavior in a real editing app unverified.
 
 Two servers speak almost the same dialect:
@@ -51,7 +51,7 @@ DIT+ (`POST /api/settings`, window only, owner action): `media_mode` (`"raw"|"da
 ### 1.3 Adding files (shell only: the page never sends a path)
 
 `POST /api/sp/add` `{session, paths: [string], target: "auto"|"new-video"|"new-sound"|{track_id}, confirm_drive_mirror?: bool}` -> `{batch: "<id>"}` at once, or
-`{needs_confirm: "drive_mirror", root, message}` (ask once per session, then repeat with `confirm_drive_mirror: true`), or `409 {error}` for a refused root (`/`, `/Volumes`, home: `Choose a folder with media in it, not a whole drive.`; A001: `A001 is off limits and cannot be added.`).
+`{needs_confirm: "drive_mirror", root, message}` (ask once per session, then repeat with `confirm_drive_mirror: true`), or `409 {error}` for a refused root (`/`, `/Volumes`, home: `Choose a folder with media in it, not a whole drive.`; an off-limits drive: `an off-limits drive is off limits and cannot be added.`).
 
 `GET /api/sp/batch/<id>` -> `{id, state: "reading"|"matching"|"done"|"error", read: n, of: n, added: {video, sound}, skipped: [{name, reason}], skipped_n, message, warnings: [..], finished: bool}`; `message` is e.g. `Added 12 video and 4 sound files. 2 skipped.` while reading `Reading 120 of 340 files`.
 Walk limits: depth 8, 3,000 media files and 100,000 entries per drop, 20,000 media files per session, 60 s wall clock; `ffprobe`/`ffmpeg` run with `-protocol_whitelist file`.
@@ -91,7 +91,7 @@ Shell events (Go shell, not HTTP; see `docs/sync-plus-shell.md`): `sync:drop {dr
 {"key": "5|CLIP.mov", "job_id": 5, "rel": "CLIP.mov", "name": "CLIP.mov", "kind": "video", "track": "video|A cam",
  "state": "matched|locked|check_drift|candidates|not_synced|matching|no_match",
  "state_text": "Matched", "reason": null, "note": null,
- "start_s": 36012.36, "dur_s": 4.0, "tc": "10:00:12:09", "fps": 25.0, "folder": "CARD1", "drive": "STUDIO-SYS-04",
+ "start_s": 36012.36, "dur_s": 4.0, "tc": "10:00:12:09", "fps": 25.0, "folder": "CARD1", "drive": "2T5-a system volume",
  "placed_by_hand": false, "bound_to": null, "other_mac": false,
  "offline": false, "changed": false, "scratch_only": false, "not_confirmed": false,
  "link_mode": "raw|dailies|raw (no dailies)|raw (timecode differed)", "dailies": false,
@@ -160,7 +160,7 @@ Warning ids: `no_dailies, mixed_rates, drift, no_track, changed, offline, remova
 
 `POST /api/sp/export` `{session, target, scope?, clips?, folder?, media?: "raw"|"dailies", multicam?: "auto"|"off"|"tracks"|"fcpx", track_attr?: true, omit_camera_sound?: false, one_per_rate?: false, path_prefix?: {from, to}, resolve_flavor?: "xmeml"|"fcpxml", drift?: "segments"|"off", channels_on?: "default"|"all"}` -> `{export: "<id>"}`.
 `GET /api/sp/export/<id>` -> `{id, state: "running"|"done"|"cancelled"|"error", pct, files: [{name, path, bytes}], warnings: [..], recheck: "Sound offsets re-checked to the frame: all match.", relink_note, error?}`; `POST /api/sp/export/<id>/cancel` -> `{ok}`.
-Folder rule: the folder is refused (400, `Choose a folder that is not one of your media folders.`) when it is the same as, inside, or an ancestor of a registered source root, or is the SYNC+ data folder, iCloud Drive, a card volume, or any excluded / system / drive-copy volume (STUDIO-SYS-02 and the Drive mirror included). Default `~/Movies/2T5 SYNC+/Exports/<session>/` with the marker `.2t5-sync-plus-output`.
+Folder rule: the folder is refused (400, `Choose a folder that is not one of your media folders.`) when it is the same as, inside, or an ancestor of a registered source root, or is the SYNC+ data folder, iCloud Drive, a card volume, or any excluded / system / drive-copy volume (the Drive-copy volume and any cloud mirror included). Default `~/Movies/2T5 SYNC+/Exports/<session>/` with the marker `.2t5-sync-plus-output`.
 
 Files (`<stem>` = `export._safe(session name)`; an existing name is never overwritten: `-2`, `-3`): Resolve `.xml` (default) or `.fcpxml` + `Resolve track names.py` + JSON; Premiere `.xml` + JSON; Avid `.ale` + `.aaf` (if pyaaf2) + JSON; Final Cut `.fcpxml` + JSON; EDL `.edl` + JSON.
 

@@ -387,7 +387,7 @@ def issue(doc, drive_roots=()):
             try:
                 nm = os.path.basename(root.rstrip("/"))
                 if guard.is_drive_copy(nm) and lvl in ("day", "project"):
-                    continue                                 # STUDIO-SYS-02 (Drive copy): only the job's own reports, once; no day / project revisions there
+                    continue                                 # the Drive-copy volume (Drive copy): only the job's own reports, once; no day / project revisions there
                 if guard.prove(root): continue
                 pre = ((db.get_setting("system_volume_folder", "_DIT-OFFLOADS") or "_DIT-OFFLOADS").strip("/") + "/") if guard.system_volume_name(nm) else ""
                 d = guard.safe_mkdirs(root, "%s%s/_REPORTS/%s" % (pre, doc["project"], lvl))

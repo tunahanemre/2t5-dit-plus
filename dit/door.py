@@ -1,9 +1,9 @@
-"""The agent door: what an agent (dit, post-agent) may read and do, over loopback only, with a per-agent token, every call audit-logged.
+"""The agent door: what an agent (dit, the read-only agent) may read and do, over loopback only, with a per-agent token, every call audit-logged.
 
 Rights (the maintainer, 2026-11-07; docs/AGENT-DOOR.md):
   read   - anyone on this Mac, no token needed (a token only adds attribution)
-  dit    - token with rights "full": every write verb below, including the privileged ones (report / project delete, eject, unlock STUDIO-SYS-02, group changes)
-  post-agent - token with rights "read": REFUSED on every write verb
+  dit    - token with rights "full": every write verb below, including the privileged ones (report / project delete, eject, unlock the Drive-copy volume, group changes)
+  the read-only agent - token with rights "read": REFUSED on every write verb
   never  - format or erase a volume, delete media on any drive, start an offload without a physically inserted card: no verb exists; asking for one
            is refused and logged.
 Tokens are random, shown once, stored only as a SHA-256 in <data>/door/tokens.json (0600).
@@ -13,15 +13,17 @@ import hashlib, hmac, json, os, re, secrets, time
 from . import audit, config, db, dual, node, expect, guard, projects, reports, reports2, clipmeta, notify, live, volumes, visible
 
 READ_VERBS = {"whoami", "projects", "project", "days", "cameras", "drives", "jobs", "job", "live", "verify", "reports", "checks", "running", "alerts", "audit", "group", "door_log", "drives_pending", "clearance", "clearances", "decode", "gaps", "sync.card", "mc.groups", "names.list"}
-# verb -> (rights needed, privileged). privileged = needs the dit token even though post-agent is also "read": same rule, listed for the page and the tests
+# verb -> (rights needed, privileged). privileged = needs the dit token even though the read-only agent is also "read": same rule, listed for the page and the tests
 WRITE_VERBS = {
     "project.create": 0, "project.rename": 0, "day.create": 0, "day.rename": 0, "camera.expect": 0, "expect.set": 0, "drive.assign": 0, "report.build": 0,
     "job.second_copy": 0, "job.reverify": 0, "clip.poster": 0,
-    "report.delete": 1, "report.restore": 1, "project.delete": 1, "project.restore": 1, "drive.eject": 1, "drive_copy.unlock": 1, "drive_copy.lock": 1, "studio_sys_02.unlock": 1, "studio_sys_02.lock": 1,   # studio_sys_02.* = the old names of drive_copy.* (kept so existing agents keep working; the public docs list only drive_copy.*)
+    "report.delete": 1, "report.restore": 1, "project.delete": 1, "project.restore": 1, "drive.eject": 1, "drive_copy.unlock": 1, "drive_copy.lock": 1,
     "card.clearance": 1, "clearance.withdraw": 1, "gap.explain": 1, "gap.reopen": 1, "group.invite": 1, "group.revoke": 1, "group.rotate": 1,
     "names.set": 0, "mc.regroup": 0, "mc.release": 0,           # track names and multicam groups: rows, audited with via='door:<agent>' (docs/AGENT-DOOR.md)
     "slate.claim": 0, "slate.fill": 0, "slate.skip": 0,        # agents fill unreadable slates (dit/slateagent.py, docs/slate-agents.md); fill never overwrites a value, "unsure" only suggests
 }
+# Old verb names an existing agent may still send, from the launch file only: DIT_DOOR_VERB_ALIASES="old.name=new.name,..." (empty on any other install).
+ALIASES = dict(p.split("=", 1) for p in (x.strip() for x in os.environ.get("DIT_DOOR_VERB_ALIASES", "").split(",")) if "=" in p)
 NEVER = {"volume.format", "volume.erase", "media.delete", "file.delete", "offload.start_without_card", "card.format", "card.erase", "drive.format"}
 RIGHTS = {"full": set(WRITE_VERBS), "read": set()}
 
@@ -87,6 +89,7 @@ def _log(agent, verb, args, outcome, undo=None):
 def act(hub, agent, rights, verb, args):
     """Run one write verb. Raises Denied (refused), ValueError/KeyError (bad arguments). Always logged."""
     args = args or {}
+    verb = ALIASES.get(verb, verb)
     if verb in NEVER or (verb not in WRITE_VERBS):
         _log(agent, verb, args, "refused: no such action; formatting, erasing, deleting media and starting an offload without a card are never available")
         raise Denied("'%s' is not an action any agent can take" % verb)
@@ -275,9 +278,9 @@ def _do(hub, verb, a, agent=None):
             return {**r, "summary": "group %s made" % (r["group"] or {}).get("gid")}, None
         r = multicam.release(a["gid"], agent or "agent", via)
         return {**r, "summary": "group %s given back to the automatic grouping" % a["gid"]}, None
-    if verb in ("drive_copy.unlock", "drive_copy.lock", "studio_sys_02.unlock", "studio_sys_02.lock"):
+    if verb in ("drive_copy.unlock", "drive_copy.lock"):
         db.set_setting("drive_copy_enabled", verb.endswith(".unlock"))
-        hub.reattach_drive_copy(verb.endswith(".unlock"))                 # an already plugged STUDIO-SYS-02 follows the switch at once, in both directions
+        hub.reattach_drive_copy(verb.endswith(".unlock"))                 # an already plugged the Drive-copy volume follows the switch at once, in both directions
         return {"summary": "Drive copy %s" % ("unlocked" if verb.endswith(".unlock") else "locked")}, ("/api/settings" if verb.endswith(".unlock") else None)
     if verb.startswith("group."):
         from . import group

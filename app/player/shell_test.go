@@ -138,18 +138,18 @@ func TestThePageCannotOpenPathsOrHandOverASoundPath(t *testing.T) {
 	if len(f.opens) != 0 {
 		t.Fatal("the service saw an open from the page")
 	}
-	if w := get(h, "POST", "/api/standalone/abcd/sound", `{"path":"/Users/x/secret.wav"}`, nil); w.Code != 403 {
+	if w := get(h, "POST", "/api/standalone/abcd/sound", `{"path":"/home/x/secret.wav"}`, nil); w.Code != 403 {
 		t.Fatalf("page sound path: %d", w.Code)
 	}
 	// a path the user chose in the native dialog is granted ONCE; a second path in the same call that was not chosen refuses the whole call
-	s.Grant("/Volumes/CARD/A001.braw")
-	if w := get(h, "POST", "/api/standalone/open", `{"paths":["/Volumes/CARD/A001.braw","/etc/passwd"]}`, nil); w.Code != 403 {
+	s.Grant("/Volumes/CARD/C001.braw")
+	if w := get(h, "POST", "/api/standalone/open", `{"paths":["/Volumes/CARD/C001.braw","/etc/passwd"]}`, nil); w.Code != 403 {
 		t.Fatalf("mixed open: %d", w.Code)
 	}
-	if w := get(h, "POST", "/api/standalone/open", `{"paths":["/Volumes/CARD/A001.braw"],"play":true}`, nil); w.Code != 200 {
+	if w := get(h, "POST", "/api/standalone/open", `{"paths":["/Volumes/CARD/C001.braw"],"play":true}`, nil); w.Code != 200 {
 		t.Fatalf("granted open: %d", w.Code)
 	}
-	if w := get(h, "POST", "/api/standalone/open", `{"paths":["/Volumes/CARD/A001.braw"]}`, nil); w.Code != 403 {
+	if w := get(h, "POST", "/api/standalone/open", `{"paths":["/Volumes/CARD/C001.braw"]}`, nil); w.Code != 403 {
 		t.Fatalf("a grant is used up: %d", w.Code)
 	}
 	s.Grant("/Volumes/CARD/rec.wav")
@@ -170,7 +170,7 @@ func TestThePageCannotOpenPathsOrHandOverASoundPath(t *testing.T) {
 func TestSeveralFinderOpensBecomeOneOpenCall(t *testing.T) {
 	f := newFake(t, "t")
 	s, _ := newShell(t, f, "t")
-	s.Queue("/Volumes/CARD/A001.braw")
+	s.Queue("/Volumes/CARD/C001.braw")
 	s.Queue("/Volumes/CARD/A002.braw", "/Volumes/CARD/A003.braw")
 	time.Sleep(300 * time.Millisecond)
 	f.mu.Lock()
@@ -332,9 +332,9 @@ func TestThePageCannotHandOverAFolderItDidNotChoose(t *testing.T) {
 	s, _ := newShell(t, f, "t")
 	h := s.Handler()
 	for _, c := range [][2]string{
-		{"/api/standalone/settings", `{"lut_library_dir":"/Users/x/Documents"}`},
-		{"/api/standalone/settings", `{"export_dir":"/Users/x/Library"}`},
-		{"/api/standalone/export", `{"out_dir":"/Users/x/Library"}`},
+		{"/api/standalone/settings", `{"lut_library_dir":"/home/x/Documents"}`},
+		{"/api/standalone/settings", `{"export_dir":"/home/x/Library"}`},
+		{"/api/standalone/export", `{"out_dir":"/home/x/Library"}`},
 	} {
 		if w := get(h, "POST", c[0], c[1], nil); w.Code != 403 {
 			t.Fatalf("%s %s: %d", c[0], c[1], w.Code)
