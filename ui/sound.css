@@ -4,10 +4,14 @@
 /* ---- names panel: a settings row per channel ---- */
 .sn-strip{display:flex;align-items:center;gap:var(--s2);min-height:44px;margin-bottom:var(--s2);padding:0 var(--s3);border:1px solid var(--line);background:var(--surface2);font-size:var(--t1)}.sn-strip>span{flex:1;min-width:0;overflow-wrap:anywhere}
 .sn-strip .btn{min-width:72px;min-height:32px}
+/* "Names changed after your last export": a slot that is always there (same box with or without the sentence), so the first rename never pushes the rows down */
+.sn-stale{height:48px;margin-bottom:var(--s2);padding:var(--s2) var(--s3);border:1px solid transparent;font-size:var(--t1);line-height:1.35;overflow:auto;overflow-wrap:anywhere}
+.sn-stale[data-on]{border-color:color-mix(in srgb,var(--warn) 55%,var(--line));background:color-mix(in srgb,var(--warn) 11%,var(--surface))}
+@media (max-width:760px){.sn-stale{height:66px}}
 .sn-rec{margin-top:var(--s3)}.sn-rec>h3{margin:0 0 var(--s2);font:700 11.5px var(--mono);text-transform:uppercase;letter-spacing:.12em;color:var(--muted);display:flex;gap:var(--s2);align-items:center;flex-wrap:wrap}
 .sn-row{display:grid;grid-template-columns:96px 120px minmax(0,1fr) 136px;gap:var(--s2);align-items:start;padding:var(--s2) 0;border-top:1px solid var(--line);min-height:76px}
 .sn-row.sn-two{grid-template-columns:96px 120px minmax(0,1fr);min-height:64px}
-.sn-l{font:700 11.5px var(--mono);color:var(--muted);padding-top:9px}.sn-d{color:var(--faint);font-size:var(--t1);padding-top:9px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sn-l{font:700 11.5px var(--mono);color:var(--muted);padding-top:9px}.sn-d{color:var(--muted);font-size:var(--t1);padding-top:9px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sn-f{display:flex;flex-direction:column;min-width:0}.sn-f input{width:100%}.sn-f input[data-bad]{border-color:var(--bad)}
 .sn-e{min-height:1.4em;font-size:var(--t1);color:var(--bad);overflow-wrap:anywhere}.sn-h{min-height:1.4em;overflow-wrap:anywhere}
 .sn-pick{min-height:26px;padding:0 var(--s2);font-size:var(--t1);vertical-align:baseline}
@@ -24,7 +28,7 @@
 .sl-row{height:40px}.sl-ruler{height:24px}.sl-ch{height:18px}
 .sl-name{font:700 11.5px var(--mono);color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sl-track{position:relative;height:100%;border:1px solid var(--line);background:var(--wave-bg);min-width:0}
-.sl-ruler .sl-track{border-color:transparent;background:none}.sl-tick{position:absolute;top:0;font:600 10.5px var(--mono);color:var(--faint);white-space:nowrap}.sl-tick:last-child{transform:translateX(-100%)}
+.sl-ruler .sl-track{border-color:transparent;background:none}.sl-tick{position:absolute;top:0;font:600 10.5px var(--mono);color:var(--muted);white-space:nowrap}.sl-tick:last-child{transform:translateX(-100%)}
 .sl-blk{position:absolute;top:3px;bottom:3px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 6px;border:1px solid var(--line2);background:var(--surface2);color:var(--ink);font-size:var(--t1);line-height:30px;text-align:left}
 .sl-blk b{font:700 10.5px var(--mono);text-transform:uppercase;letter-spacing:.06em;margin-right:4px}
 button.sl-blk:hover{border-color:var(--faint)}

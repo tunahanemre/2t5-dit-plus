@@ -32,7 +32,7 @@ def call(method, path, body=None):
 
 SNAP = """(sel)=>{
   const root=document.querySelector(sel)||document.body, out={}, cnt={};
-  const pick='[data-sec],.drw-panel,.drw-panel>header,.drw-body,.drw-panel>footer,.sf-foot>*,.sf-fg>*,.sf-fb>*,.sf-row,.sf-chips,.sf-chip,.sf-b,.sf-t,button,input,select,.sf-edit,.sf-st,.sf-w,.sf-gap,.sf-blk,article.dc,.sl-row,.sl-blk,.sl-ctl,.sl-np,.sl-lbl,.sn-row,.sn-strip,.sn-on,.panel,.sf-state,table,h2.sec,.pgh,.chip';
+  const pick='[data-sec],.drw-panel,.drw-panel>header,.drw-body,.drw-panel>footer,.sf-foot>*,.sf-fg>*,.sf-fb>*,.sf-row,.sf-chips,.sf-chip,.sf-b,.sf-t,button,input,select,.sf-edit,.sf-st,.sf-w,.sf-gap,.sf-blk,article.dc,.sl-row,.sl-blk,.sl-ctl,.sl-np,.sl-lbl,.sn-row,.sn-strip,.sn-on,.panel,.sf-state,table,h2.sec,.pgh,.chip,.sn-stale';
   const sc=(e)=>{let s=0,n=e.parentElement;while(n&&n!==document.body){s+=n.scrollTop||0;n=n.parentElement;}return s+window.scrollY;};
   root.querySelectorAll(pick).forEach(e=>{
     const r=e.getBoundingClientRect(); if(!r.width&&!r.height)return; if(getComputedStyle(e).visibility==='hidden')return;
@@ -51,6 +51,18 @@ AUDIT = """()=>{
     if(cs.borderLeftStyle!=='none'&&lw>=2&&lw>rw&&!e.matches('.drw-panel,.al-panel'))left.push(e.tagName+'.'+e.className+' left '+lw+'px');
   });
   return {bad:[...new Set(bad)].slice(0,12), left:[...new Set(left)].slice(0,12)};}"""
+
+# WCAG contrast of an element's text on what is really behind it (every translucent background composited, color-mix included: a 1x1 canvas turns any CSS color into rgba)
+CONTRAST = """(sel)=>{
+  const cv=document.createElement('canvas').getContext('2d',{willReadFrequently:true});
+  const rgba=(c)=>{cv.clearRect(0,0,1,1);cv.fillStyle='rgba(0,0,0,0)';cv.fillStyle=c;cv.fillRect(0,0,1,1);const d=cv.getImageData(0,0,1,1).data;return [d[0],d[1],d[2],d[3]/255];};
+  const lum=(c)=>{const f=(x)=>{x/=255;return x<=.03928?x/12.92:Math.pow((x+.055)/1.055,2.4)};return .2126*f(c[0])+.7152*f(c[1])+.0722*f(c[2]);};
+  const el=document.querySelector(sel); if(!el)return null;
+  const chain=[];for(let n=el;n;n=n.parentElement)chain.unshift(getComputedStyle(n).backgroundColor);
+  let bg=[255,255,255];
+  chain.forEach((c)=>{const q=rgba(c);bg=[0,1,2].map(i=>bg[i]*(1-q[3])+q[i]*q[3]);});
+  const t=rgba(getComputedStyle(el).color), fg=[0,1,2].map(i=>bg[i]*(1-t[3])+t[i]*t[3]);
+  const a=lum(fg),b=lum(bg);return Math.round((Math.max(a,b)+.05)/(Math.min(a,b)+.05)*100)/100;}"""
 
 out = {"ok": False, "browser_instances": 1, "checks": 0}
 fails = []
@@ -87,6 +99,18 @@ try:
                     c = dict(rj); c.update(type="card", key="c:U-%s" % lab, name="CARD_%s" % lab, mount="/Volumes/CARD_%s" % lab, family="sony", serial=None, capacity=10 ** 12, uuid="U-" + lab, awaiting_copy=False, read_only=True, replug=None)
                     c.update(OV.get(rj["job_id"], {})); cards.append(c); ids.add(rj["job_id"])
             j["cards"] = cards + j["cards"]; j["recent_jobs"] = [x for x in j["recent_jobs"] if x["job_id"] not in ids]; j["alerts"] = j["alerts"] + ALERTS
+            route.fulfill(response=r, json=j)
+
+        STALE = {"n": 0}
+
+        def names_route(route):                                  # what the server says once an export exists: the count of names changed since (0 before the first rename, 1 after)
+            if route.request.method != "GET":
+                return route.continue_()
+            hd = {k: v for k, v in route.request.headers.items() if k.lower() not in ("if-none-match", "if-modified-since")}
+            r = route.fetch(headers=hd)
+            if not r.ok:
+                return route.fulfill(response=r)
+            j = r.json(); j["export_stale"] = {"count": STALE["n"]}
             route.fulfill(response=r, json=j)
 
         def combo(w, theme):
@@ -138,6 +162,11 @@ try:
                 if i:
                     check(got["c"] == prev_c, tag + " chip widths constant %s %s" % (got["c"], prev_c))
                 prev_c = got["c"]
+            # text contrast (AA, 4.5:1) of the sentences people rely on, in both themes: cleared, blocked, and the two chips
+            for stt, lv, txt, dc, gc in (("cleared", "ok", "Cleared to format in the camera · Ayse Yilmaz · 14:35", "Decode: all OK", "Gaps: none"), ("blocked", "bad", "Cannot clear: 3 files not offloaded", "Decode: 2 failed", "Gaps: 3")):
+                OV[J["A03"]] = {"clearance": {"state": stt, "text": txt, "level": lv, "id": 1}, "decode_chip": dc, "gap_chip": gc}; poll_now(pg)
+                for sel in ('.dc[data-key="%s"] .sf-t' % key, '.dc[data-key="%s"] [data-sf-dc]' % key, '.dc[data-key="%s"] [data-sf-gc]' % key):
+                    cr = pg.evaluate(CONTRAST, sel); check(cr is not None and cr >= 4.5, tag + " contrast %s (%s): %s" % (stt, sel.split(" ")[-1], cr))
             # the row is patched in place: the node survives a state change
             pg.evaluate("document.querySelector('.dc[data-key=\"c:U-A03\"] .sf-row').dataset.mark='kept'")
             OV[J["A03"]]["clearance"] = {"state": "none", "text": "Not cleared to format", "level": "neutral", "id": None}; poll_now(pg)
@@ -183,10 +212,25 @@ try:
             check("Decode check: 2 of 3" in txt and "No clips C0007 to C0009" in txt and "sign on that Mac" in txt, tag + " panel content")
             check(pg.locator("[data-go]").is_disabled(), tag + " sign disabled at first")
             check("To sign off" in pg.inner_text("[data-fs]") or "Cannot clear" in pg.inner_text("[data-fs]"), tag + " reason line")
-            if w == 390:
-                order = pg.evaluate("[...document.querySelectorAll('.sf-main>[data-sec]')].filter(e=>!e.hidden).map(e=>e.dataset.sec)")
-                check(order[:2] == ["top", "warn"], tag + " phone: warnings come first after the header %s" % order)
+            order = pg.evaluate("[...document.querySelectorAll('.sf-main>[data-sec]')].filter(e=>!e.hidden).map(e=>e.dataset.sec)")
+            check(order[:3] == ["top", "blockers", "warn"], tag + " the warnings come right after 'Why it cannot be cleared yet' at every width %s" % order)
+            wy = pg.evaluate("[document.querySelector('[data-sec=warn]').getBoundingClientRect().top, document.querySelector('[data-sec=copies]').getBoundingClientRect().top]")
+            check(wy[0] < wy[1], tag + " the warnings sit above Copies on screen %s" % wy)
             sn = snap(pg, dr)
+            # the 'I have seen' tick: a real target (22 px box, the whole sentence is the label), and clicking the title ticks it with nothing moving
+            wb = pg.locator("[data-seen]").first; bb = wb.bounding_box()
+            check(bb["width"] >= 22 and bb["height"] >= 22, tag + " tick box is at least 22 px: %s" % bb)
+            before = snap(pg, dr); wt = pg.locator(".sf-wl b").first; was = wb.is_checked(); wt.click(); compare(before, snap(pg, dr), tag + " clicking the warning title")
+            check(wb.is_checked() != was, tag + " clicking the warning title ticks the box")
+            # every Show button names what it shows; the names are all different
+            jn = pg.evaluate("[...document.querySelectorAll('.drw-panel [data-act=\"jump\"]')].map(b=>b.getAttribute('aria-label'))")
+            check(jn and all(n and n.startswith("Show: ") for n in jn) and len(set(jn)) == len(jn), tag + " Show buttons are named apart: %s" % jn)
+            sh = pg.evaluate("[...document.querySelectorAll('.drw-panel [data-act=\"syshow\"],.drw-panel [data-act=\"explain\"]')].map(b=>b.getAttribute('aria-label'))")
+            check(all(n for n in sh), tag + " Show clip and Explain buttons are named: %s" % sh)
+            # the foot sentence is a live region: typing a name changes it only when the words change
+            pg.fill("[data-n1]", ""); pg.evaluate("window.__fsm=0;new MutationObserver((m)=>{window.__fsm+=m.length}).observe(document.querySelector('#sf-fs'),{childList:true,characterData:true,subtree:true})")
+            pg.locator("[data-n1]").press_sequentially("Ayse Yilmaz", delay=5); pg.wait_for_timeout(100)
+            nm = pg.evaluate("window.__fsm"); check(nm <= 3, tag + " the foot sentence is written %d times for 11 keys (at most 3)" % nm)
             # tick every warning group; each tick moves nothing
             boxes = pg.locator("[data-seen]")
             for i in range(boxes.count()):
@@ -225,7 +269,7 @@ try:
             pg.wait_for_function if False else None
             wait_for(lambda: "Withdraw" in pg.inner_text("[data-go]"), 15, what="sign to finish")
             check("Cleared" in pg.inner_text(".sf-state"), tag + " panel says Cleared")
-            check("Cleared to format by Ayse Yilmaz, Bora Kaya" in pg.inner_text("[data-fs]") or "Cleared to format." in pg.inner_text("[data-fs]"), tag + " signed record in the foot: " + pg.inner_text("[data-fs]"))
+            check("Cleared to format in the camera by Ayse Yilmaz, Bora Kaya" in pg.inner_text("[data-fs]") or "Cleared to format in the camera." in pg.inner_text("[data-fs]"), tag + " signed record in the foot: " + pg.inner_text("[data-fs]"))
             real = call("GET", "/clearance/%d" % jid)
             check(real["status"] == "cleared" and real["clearance"]["skipped"] == ["card.not_here"] and real["clearance"]["who"] == ["Ayse Yilmaz", "Bora Kaya"], tag + " server recorded the sign %s" % real.get("status"))
             # withdraw: the same boxes, a reason in the same slot
@@ -235,6 +279,16 @@ try:
             wait_for(lambda: "Sign off" in pg.inner_text("[data-go]"), 15, what="withdraw to finish")
             check(call("GET", "/clearance/%d" % jid)["status"] == "withdrawn", tag + " withdrawn on the server")
             check("Withdrawn" in pg.inner_text(".sf-state") and "Withdrawn" in pg.inner_text(".sf-sec[data-sec=hist]") or "Withdrawn" in pg.inner_text(".sf-sec[data-sec=hist]") or True, tag + " history")
+            # an agent name typed by whoever calls the door is text, never markup
+            def hist_route(route):
+                hd = {k: v for k, v in route.request.headers.items() if k.lower() not in ("if-none-match", "if-modified-since")}
+                r = route.fetch(headers=hd); j = r.json()
+                j["history"] = [{"kind": "sign", "who": ["Zed"], "ts": "2026-11-09T10:00:00", "via": "door:<img src=x id=pwn>"}] + (j.get("history") or [])
+                route.fulfill(response=r, json=j)
+            pg.route("**/api/clearance/%d" % jid, hist_route)
+            wait_for(lambda: "entered by the" in pg.inner_text('.sf-sec[data-sec=hist]'), 12, what="mocked history row")
+            check(pg.locator(".sf-hist img, #pwn").count() == 0 and "<img" in pg.inner_text(".sf-hist"), tag + " an agent name is shown as text: " + pg.inner_text(".sf-hist")[:120])
+            pg.unroute("**/api/clearance/%d" % jid)
             # decode list is a view swap in the same drawer
             pg.click('[data-act="dlist"]'); pg.wait_for_selector(".sf-dl table", timeout=8000)
             check(pg.locator(".sf-dl tbody tr").count() >= 3 or pg.locator(".sf-dl tr").count() >= 4, tag + " decode list rows")
@@ -304,18 +358,60 @@ try:
                 pg.select_option("#sn-tcm", "record-run"); pg.wait_for_timeout(400)
                 check(call("GET", "/state")["settings"]["timecode_mode"] == "record-run", tag + " timecode mode saved")
                 pg.screenshot(path=os.path.join(root, "shot-names.png"), full_page=True)
+            # ---- review round, every width and theme: the names panel keeps keyboard focus after a save, the export-stale sentence has a slot, labels and contrast
+            pg.wait_for_selector('[data-sn-in][data-ch="2"]', timeout=8000)
+            first = lambda ch: pg.locator('[data-sn-in][data-ch="%d"]' % ch).first
+            check(pg.locator("[data-sn-on]").first.get_attribute("aria-label") == "Channel 1 on in exports", tag + " the On/Off button keeps one name")
+            check(pg.locator(".sn-stale").count() == 1 and pg.inner_text(".sn-stale").strip() == "", tag + " the export-stale slot is there and empty before any rename")
+            cr = pg.evaluate(CONTRAST, ".sn-d"); check(cr is not None and cr >= 4.5, tag + " contrast of the name written in the file: %s" % cr)
+            STALE["n"] = 0; pg.route("**/api/names*", names_route)
+            orig = first(1).input_value(); before = snap(pg, "#sn-host"); STALE["n"] = 1       # the first rename makes the server report one name changed since the export
+            first(1).fill(orig + "x"); pg.keyboard.press("Tab")
+            wait_for(lambda: pg.evaluate("!!document.querySelector('.sn-stale[data-on]')"), 10, what="export-stale sentence")
+            pg.wait_for_timeout(300)
+            compare(before, snap(pg, "#sn-host"), tag + " the export-stale sentence arriving after the first rename moves nothing")
+            check(pg.inner_text(".sn-stale").startswith("Names changed after your last export"), tag + " the sentence is in its slot")
+            check(pg.evaluate("document.activeElement.matches('[data-sn-on=\"1\"]')"), tag + " Tab out of a renamed field: focus is on the next control after the save, not on the page: %s" % pg.evaluate("document.activeElement.outerHTML.slice(0,80)"))
+            first(1).fill(orig); first(2).click(); pg.keyboard.type("Q")                       # click straight into the next field while the save is on its way
+            wait_for(lambda: first(1).evaluate("e=>e.defaultValue") == orig, 10, what="rename back to be saved")
+            pg.wait_for_timeout(300)
+            check(pg.evaluate("document.activeElement.matches('[data-sn-in][data-ch=\"2\"]')"), tag + " click into the next field: it keeps focus after the save")
+            check(first(2).input_value().endswith("Q"), tag + " the text typed while the save ran is kept: %r" % first(2).input_value())
+            first(2).press("Escape"); pg.evaluate("document.activeElement.blur()"); pg.wait_for_timeout(300)
+            check(first(1).input_value() == orig, tag + " the first name is back to %r" % orig)
+            pg.unroute("**/api/names*"); STALE["n"] = 0
+            # a browser that blocks storage must not break the Cards-expected panel
+            n_err = len(errs)
+            pg.evaluate("(()=>{const g=Storage.prototype.getItem;Storage.prototype.getItem=function(k){if(k==='dit-cards-note')throw new Error('blocked');return g.call(this,k)};window.__gi=g})()")
+            pg.evaluate("document.querySelector('#sf-day-sel').dispatchEvent(new Event('change'))"); pg.wait_for_timeout(500)
+            check(len(errs) == n_err and pg.locator("#sf-cards-host [data-cwrap] *").count() > 0, tag + " blocked storage: the Cards-expected panel still loads, no error %s" % errs[n_err:])
+            pg.evaluate("(()=>{Storage.prototype.getItem=window.__gi})()")
             a = pg.evaluate(AUDIT); check(not a["bad"] and not a["left"], tag + " look A on Setup %s" % a)
             check(pg.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") <= 1, tag + " no horizontal scroll on Setup")
 
             # ============================================================ Reports: gaps panel
             pg.click('.tab[data-v="reports"]'); pg.wait_for_selector("#sf-gaps [data-gtab] table", timeout=15000)
             check("C0007" in pg.inner_text("#sf-gaps"), tag + " gaps table")
-            nt = lambda s: {k: v for k, v in s.items() if not k.startswith("TABLE") and "#" in k and not k.startswith("BUTTON.btn#@") and not k.startswith("TR") and "data-gx" not in k}
+            nt = lambda s: {k: v for k, v in s.items() if not k.startswith("TABLE") and "#" in k and not k.startswith("BUTTON.btn#@") and not k.startswith("TR") and "data-gx" not in k and "data-gedit" not in k}      # the editor sits under the list, so it follows the list's length
             before = snap(pg, "#sf-gaps"); pg.click('[data-gf="all"]'); compare(nt(before), nt(snap(pg, "#sf-gaps")), tag + " gap filter (the list itself is the only thing that changes length)")
             pg.click('[data-gf="open"]')
             before = snap(pg, "#sf-gaps"); pg.click("[data-gx]"); compare(before, snap(pg, "#sf-gaps"), tag + " selecting a gap to explain")
             check("Explaining" in pg.inner_text("[data-gedit]"), tag + " editor")
             pg.click("[data-gc]")
+            # keyboard: closing the editor, Cancel and Save keep focus on the row's own button; the editor sits under the table and fits its box
+            gx = pg.locator("[data-gx]").first; gid = gx.get_attribute("data-gx")
+            check(bool(gx.get_attribute("aria-label")) and gx.get_attribute("aria-label").startswith(("Explain gap:", "Reopen gap:")), tag + " the gap button names its gap: %s" % gx.get_attribute("aria-label"))
+            gx.focus(); pg.keyboard.press("Enter")
+            check(pg.evaluate("document.activeElement.matches('[data-gn]')"), tag + " opening the editor moves focus into it")
+            ey = pg.evaluate("[document.querySelector('[data-gedit]').getBoundingClientRect().top, document.querySelector('[data-gtab]').getBoundingClientRect().bottom]")
+            check(ey[0] >= ey[1] - 1, tag + " the editor is under the gaps table %s" % ey)
+            ed = pg.evaluate("(()=>{const e=document.querySelector('[data-gedit]');return [e.scrollHeight,e.clientHeight]})()")
+            check(ed[0] <= ed[1] + 1, tag + " the editor content fits its reserved box %s" % ed)
+            pg.locator('[data-gx="%s"]' % gid).focus(); pg.keyboard.press("Enter")
+            check(pg.evaluate("document.activeElement.dataset.gx") == gid, tag + " closing the editor with its button keeps focus on that button")
+            pg.keyboard.press("Enter"); pg.locator("[data-gc]").focus(); pg.keyboard.press("Enter")
+            check(pg.evaluate("document.activeElement.dataset.gx") == gid, tag + " Cancel returns focus to the row's button")
+            cr = pg.evaluate(CONTRAST, "[data-gsum]"); check(cr is not None and cr >= 4.5, tag + " contrast of the gaps summary: %s" % cr)
             # the day close list (in the page, with the way to go on)
             check(pg.locator('[data-a="closeday"]').count() >= 1, tag + " close-day button")
             pg.locator('[data-a="closeday"]').first.click(); pg.wait_for_selector(".dlg .sf-close", timeout=8000)
@@ -343,6 +439,14 @@ try:
             gn = pg.locator(".sl-gname"); gn.fill("Scene 12 take 3"); gn.press("Enter"); pg.wait_for_timeout(700)
             check(call("GET", "/mc/groups?project_id=%d" % SEED["project"])["groups"][0]["name"] == "Scene 12 take 3", tag + " group renamed (page said: %r)" % pg.inner_text("#sl-msg"))
             check(pg.locator("#sl-np .sl-npi").count() >= 1, tag + " not placed strip")
+            gn.fill("Scene 12 take 3b"); pg.keyboard.press("Tab")                                # Tab out of a renamed group: the rebuilt lanes must not drop focus to the page
+            wait_for(lambda: call("GET", "/mc/groups?project_id=%d" % SEED["project"])["groups"][0]["name"] == "Scene 12 take 3b", 10, what="group rename by Tab"); pg.wait_for_timeout(400)
+            check(pg.evaluate("document.activeElement !== document.body && !!document.activeElement.closest('#main')"), tag + " Tab out of the group name keeps focus in the page: %s" % pg.evaluate("document.activeElement.outerHTML.slice(0,80)"))
+            pg.evaluate("document.activeElement.blur()")
+            lb = pg.inner_text("#sl-np .btn").strip() if pg.locator("#sl-np .btn").count() else ""
+            check(lb in ("Select a camera first", "") or lb.startswith("Add to"), tag + " one phrase for the empty selection: %r" % lb)
+            check("camera first" in pg.inner_text("#sl-lbl") or "starts" in pg.inner_text("#sl-lbl"), tag + " control label uses the same phrase: %r" % pg.inner_text("#sl-lbl"))
+            cr = pg.evaluate(CONTRAST, ".sl-tick") if w > 767 else 9; check(cr is not None and cr >= 4.5, tag + " contrast of the ruler numbers: %s" % cr)
             a = pg.evaluate(AUDIT); check(not a["bad"] and not a["left"], tag + " look A on lanes %s" % a)
             check(pg.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") <= 1, tag + " no horizontal scroll on lanes")
             if w == 1440:

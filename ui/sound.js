@@ -20,7 +20,7 @@
     let d = await api('/names?project_id=' + cur.id);
     const host = document.createElement('div'); host.id = 'sn-host';
     host.innerHTML = `<h2 class="sec">Cameras and sound: names</h2><div class="panel" id="sn-panel"><p class="muted small" style="margin-top:0">These names show on the proxies, the exports and the reports. The sound files keep the recorder's own names. Press Enter or leave the field to save.</p>
-      <div class="sn-strip" role="status" aria-live="polite"><span data-sn-msg></span><button type="button" class="btn ghost" data-sn-undo hidden>Undo</button></div><div data-sn-body></div></div>`;
+      <div class="sn-strip" role="status" aria-live="polite"><span data-sn-msg></span><button type="button" class="btn ghost" data-sn-undo hidden>Undo</button></div><div class="sn-stale" data-sn-stale role="status" aria-live="polite"></div><div data-sn-body></div></div>`;
     $('#main').appendChild(host);
     const msg = (t, undo) => { $('[data-sn-msg]', host).textContent = t || ''; const u = $('[data-sn-undo]', host); u.hidden = !undo; host._undo = undo || null; };
     const pick = {};                                    /* recorder key -> chosen target ("rec", "roll:<n>", "file:<n>") */
@@ -38,9 +38,34 @@
       return `<div class="sn-row" data-ch="${c.ch}"><span class="sn-l">Channel ${c.ch}</span><span class="sn-d" title="The name in the file">${esc(c.default)}</span>
         <div class="sn-f"><input data-sn-in data-rk="${esc(rec.key)}" data-ch="${c.ch}" value="${esc(c.name)}" maxlength="32" aria-label="Your name for channel ${c.ch} (${esc(c.default)})" ${S.ro ? 'disabled' : ''}><span class="sn-e" role="alert"></span>
           <span class="sn-h small muted">${esc(SC[c.scope] || '')}${c.mixer_wrote ? ` · the mixer wrote "${esc(c.mixer_wrote)}" here` : ''}${c.conflict || conf.length ? ' · Two edits: pick one ' + conf.flatMap((x) => x.rows).map((r) => `<button type="button" class="btn ghost sn-pick" data-sn-use="${esc(r.name)}">${esc(r.name || '(default)')}${r.who ? ' (' + esc(r.who) + ')' : ''}</button>`).join('') : ''}</span></div>
-        <button type="button" class="btn sn-on" data-sn-on="${c.ch}" aria-pressed="${!!c.on}" ${S.ro ? 'disabled' : ''} title="Whether this channel is switched on in the exports">${c.on ? 'On in exports' : 'Off in exports'}</button></div>`;
+        <button type="button" class="btn sn-on" data-sn-on="${c.ch}" aria-pressed="${!!c.on}" aria-label="Channel ${c.ch} on in exports" ${S.ro ? 'disabled' : ''} title="Whether this channel is switched on in the exports">${c.on ? 'On in exports' : 'Off in exports'}</button></div>`;
+    }
+    /* A repaint replaces every row, so the field the person is in is found again afterwards by what it is (recorder or angle, channel), focus, the text typed so far
+       and the caret are put back. Without this a save sent a keyboard user back to the top of the page and cost a click into the next field its focus. */
+    const at = (n, v) => (v == null || v === '' ? '' : `[${n}="${CSS.escape(String(v))}"]`);
+    function focusKey() {
+      const ae = document.activeElement, body = $('[data-sn-body]', host); if (!ae || !body.contains(ae)) return null;
+      const D = ae.dataset, rec = ae.closest('.sn-rec'); let sel = null;
+      if (ae.matches('[data-sn-in]')) sel = '[data-sn-in]' + at('data-rk', D.rk) + at('data-scope', D.scope) + at('data-ref', D.ref) + at('data-ch', D.ch);
+      else if (ae.matches('[data-sn-on]')) sel = '[data-sn-on]' + at('data-sn-on', D.snOn);
+      else if (ae.matches('[data-sn-scope]')) sel = '[data-sn-scope]' + at('data-sn-scope', D.snScope);
+      if (!sel || !rec) return null;
+      const isIn = ae.matches('input');
+      return { ri: [...body.querySelectorAll('.sn-rec')].indexOf(rec), sel, v: isIn ? ae.value : null, a: isIn ? ae.selectionStart : null, b: isIn ? ae.selectionEnd : null, was: isIn ? ae.defaultValue : null };
+    }
+    function restoreFocus(k) {
+      if (!k) return; const rec = $$('.sn-rec', $('[data-sn-body]', host))[k.ri]; if (!rec) return;
+      const n = rec.querySelector(k.sel); if (!n) return;
+      if (k.v != null && n.value !== k.v && k.v !== k.was) { n.value = k.v; }                 /* the text typed after the save started stays; an unchanged field takes the saved value */
+      n.focus({ preventScroll: true });
+      if (k.v != null && n.value === k.v) { try { n.setSelectionRange(k.a, k.b); } catch (e) {} }
     }
     function paint() {
+      const fk = focusKey();
+      paintBody();
+      restoreFocus(fk);
+    }
+    function paintBody() {
       const exs = d.export_stale && d.export_stale.count;
       const rec = (d.recorders || []).map((r) => {
         const tg = targetOf(r), files = r.rolls.flatMap((x) => x.files);
@@ -50,7 +75,8 @@
       }).join('');
       const ang = (d.angles || []).map((a) => `<div class="sn-row sn-two"><span class="sn-l">Camera</span><span class="sn-d">${esc(a.default)}</span><div class="sn-f"><input data-sn-in data-scope="angle" data-ref="${esc(a.ref)}" value="${esc(a.name)}" maxlength="32" aria-label="Angle name for ${esc(a.default)}" ${S.ro ? 'disabled' : ''}><span class="sn-e" role="alert"></span></div></div>`).join('');
       const cam = (d.camaudio || []).map((a) => `<div class="sn-row sn-two"><span class="sn-l">${esc(a.camera)} audio ${a.ch}</span><span class="sn-d">${esc(a.default)}</span><div class="sn-f"><input data-sn-in data-scope="camaudio" data-ref="${esc(a.ref)}" data-ch="${a.ch}" value="${esc(a.name)}" maxlength="32" aria-label="Name of camera audio channel ${a.ch}"><span class="sn-e" role="alert"></span></div></div>`).join('');
-      $('[data-sn-body]', host).innerHTML = `${exs ? `<div class="note">Names changed after your last export (${exs}). Export again so the editors get them.</div>` : ''}${rec || '<p class="muted">No sound recorder has been offloaded in this project yet.</p>'}
+      const sl = $('[data-sn-stale]', host); sl.textContent = exs ? `Names changed after your last export (${exs}). Export again so the editors get them.` : ''; if (exs) sl.dataset.on = '1'; else delete sl.dataset.on;
+      $('[data-sn-body]', host).innerHTML = `${rec || '<p class="muted">No sound recorder has been offloaded in this project yet.</p>'}
         <div class="sn-rec"><h3>Camera angles</h3>${ang || '<p class="muted small">No camera yet.</p>'}</div>${cam ? `<div class="sn-rec"><h3>Camera sound</h3>${cam}</div>` : ''}`;
     }
     async function save(inp, name, extra) {
@@ -113,7 +139,7 @@
     m.innerHTML = `<div class="pgh"><h1 style="margin:0;font-size:var(--t4)">Sync lanes</h1></div>
       <div class="row"><label class="f">Shooting day<select id="sl-day">${days.map((x) => `<option value="${x.id}" ${x.id === L.day ? 'selected' : ''}>D${String(x.n).padStart(2, '0')} ${esc(x.date)}</option>`).join('') || '<option value="">none yet</option>'}</select></label><button type="button" class="btn" id="sl-report" ${L.day ? '' : 'disabled'}>Sound report for the day</button></div>
       <div class="sl-health" id="sl-health" aria-label="Timecode health"></div>
-      <div class="sl-ctl panel" id="sl-ctl" role="group" aria-label="Move the selected block"><span class="sl-lbl mono" id="sl-lbl" role="status" aria-live="polite">Select a camera block to move it.</span><span class="sl-btns"><button type="button" class="btn" data-nu="-10" disabled>&minus;10 frames</button><button type="button" class="btn" data-nu="-1" disabled>&minus;1 frame</button><button type="button" class="btn" data-nu="1" disabled>+1 frame</button><button type="button" class="btn" data-nu="10" disabled>+10 frames</button><button type="button" class="btn" id="sl-split" disabled>Split out</button><button type="button" class="btn" id="sl-rel" disabled>Back to automatic</button></span></div>
+      <div class="sl-ctl panel" id="sl-ctl" role="group" aria-label="Move the selected block"><span class="sl-lbl mono" id="sl-lbl" role="status" aria-live="polite">Select a camera first to move it.</span><span class="sl-btns"><button type="button" class="btn" data-nu="-10" disabled>&minus;10 frames</button><button type="button" class="btn" data-nu="-1" disabled>&minus;1 frame</button><button type="button" class="btn" data-nu="1" disabled>+1 frame</button><button type="button" class="btn" data-nu="10" disabled>+10 frames</button><button type="button" class="btn" id="sl-split" disabled>Split out</button><button type="button" class="btn" id="sl-rel" disabled>Back to automatic</button></span></div>
       <div id="sl-groups"></div><h2 class="sec">Not placed</h2><div class="sl-np panel" id="sl-np"></div><div class="sl-msg" id="sl-msg" role="status" aria-live="polite"></div>`;
     $('#sl-day').addEventListener('change', (e) => { L.day = +e.target.value; L.sel = null; load(); });
     $('#sl-report').addEventListener('click', () => { if (window.DITLinks && L.day) DITLinks.openPage('/api/sync/report?day_id=' + L.day + '&fmt=html'); });
@@ -129,14 +155,29 @@
   }
   function findSel() { if (!L.sel || !L.d) return null; const g = L.d.groups.find((x) => x.gid === L.sel.gid); const a = g && g.angles.find((x) => x.vjob === L.sel.vjob && x.vrel === L.sel.vrel); return a ? { g, a } : null; }
   function ticks(span) { const step = span <= 20 ? 5 : span <= 60 ? 10 : span <= 300 ? 30 : 60, out = []; for (let t = 0; t <= span; t += step) out.push(t); return out; }
-  function paint() {
+  /* the lanes are rebuilt on every load: the field or block the person is on is found again afterwards, with the typed text and the caret */
+  const qa = (n, v) => `[${n}="${CSS.escape(String(v))}"]`;
+  function lanesKey() {
+    const ae = document.activeElement; if (!ae || !ae.matches) return null; const D = ae.dataset;
+    if (ae.matches('[data-gname]') && $('#sl-groups').contains(ae)) return { s: '#sl-groups [data-gname]' + qa('data-gid', D.gid), v: ae.value, was: ae.defaultValue, a: ae.selectionStart, b: ae.selectionEnd };
+    if (ae.matches('[data-blk]') && $('#sl-groups').contains(ae)) return { s: '#sl-groups [data-blk]' + qa('data-gid', D.gid) + qa('data-vjob', D.vjob) + qa('data-vrel', D.vrel), vis: true };
+    if (ae.matches('[data-np]') && $('#sl-np').contains(ae)) return { s: '#sl-np [data-np]' + qa('data-np', D.np) };
+    return null;
+  }
+  function lanesRestore(k) {
+    if (!k) return; const n = [...$$(k.s)].find((x) => !k.vis || x.offsetParent !== null) || $(k.s); if (!n) return;
+    if (k.v != null && k.v !== k.was) n.value = k.v;
+    n.focus({ preventScroll: true }); if (k.v != null) { try { n.setSelectionRange(k.a, k.b); } catch (e) {} }
+  }
+  function paint() { const k = lanesKey(); paintLanes(); lanesRestore(k); }
+  function paintLanes() {
     const d = L.d, h = L.h;
     $('#sl-health').innerHTML = h && h.cameras && h.cameras.length ? h.cameras.map((c) => `<span class="chip ${c.level === 'ok' ? 'ok' : c.level === 'bad' ? 'bad' : 'warn'}" title="${esc(c.recorder || '')} · ${c.pairs} pair${c.pairs === 1 ? '' : 's'} · slope ${c.slope_s_per_h} s/h">${esc(c.camera)}: ${esc(c.verdict)}</span>`).join('') + `<span class="muted small"> Timecode mode: ${esc((h.mode || '').replace('-', ' '))}</span>` : '<span class="muted small">No timecode pairs to judge yet.</span>';
     $('#sl-groups').innerHTML = d.groups.length ? d.groups.map((g) => groupHtml(g)).join('') : '<div class="panel muted">No group yet. Two cameras that filmed the same moment are grouped by themselves when their sound matches.</div>';
     const s = findSel(), lbl = $('#sl-lbl');
-    $('#sl-np').innerHTML = d.not_placed.length ? d.not_placed.map((n, i) => `<div class="sl-npi"><span><b class="mono">${esc(n.name)}</b> · ${esc(n.angle)}<span class="muted"> · ${esc(n.reason)}</span></span><button type="button" class="btn" data-np="${i}" ${s && !S.ro ? '' : 'disabled'}>${s ? 'Add to ' + esc(s.g.name) : 'Select a group first'}</button></div>`).join('') : '<span class="muted">None</span>';
+    $('#sl-np').innerHTML = d.not_placed.length ? d.not_placed.map((n, i) => `<div class="sl-npi"><span><b class="mono">${esc(n.name)}</b> · ${esc(n.angle)}<span class="muted"> · ${esc(n.reason)}</span></span><button type="button" class="btn" data-np="${i}" ${s && !S.ro ? '' : 'disabled'}>${s ? 'Add to ' + esc(s.g.name) : 'Select a camera first'}</button></div>`).join('') : '<span class="muted">None</span>';
     $$('[data-nu],#sl-split,#sl-rel').forEach((b) => { b.disabled = !s || S.ro; });
-    lbl.textContent = s ? `${s.a.angle} · starts ${s.a.start_frames} frames (${(s.a.start_samples / RATE).toFixed(2)} s) · ${stOf(s.a)}` : 'Select a camera block to move it.';
+    lbl.textContent = s ? `${s.a.angle} · starts ${s.a.start_frames} frames (${(s.a.start_samples / RATE).toFixed(2)} s) · ${stOf(s.a)}` : 'Select a camera first to move it.';
   }
   function groupHtml(g) {
     /* the time axis is the group length rounded UP to a ruler step (plus one second), so moving one camera by a frame never rescales the other blocks */

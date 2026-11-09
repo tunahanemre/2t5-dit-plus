@@ -43,7 +43,7 @@ def test_good_card_decodes_clean_and_can_be_cleared(w):
     v = w.hub.vols[mp]
     clearance.plug_check(w.hub, v, jid)
     s = clearance.replug(jid, v)
-    assert s and s["text"].startswith("Cleared to format on"), s
+    assert s and s["text"].startswith("Cleared to format in the camera on"), s
 
 
 def test_reddit_case_first_picture_damaged_before_the_copy(w):

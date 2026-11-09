@@ -71,7 +71,7 @@ def test_clean_card_can_sign_and_the_record_is_complete(lite, monkeypatch):
     assert r["ok"] and r["clearance"]["who"] == ["Ayse Yilmaz"]
     row = db.one("SELECT * FROM card_clearance WHERE id=?", (r["id"],))
     assert row["via"] == "page" and row["volume_uuid"] == "U1" and row["basis_hash"] == p["basis_hash"] and json.loads(row["saw_json"]) == []
-    assert clearance.panel(hub, jid)["status"] == "cleared" and clearance.tile(jid)["text"].startswith("Cleared to format · Ayse Yilmaz")
+    assert clearance.panel(hub, jid)["status"] == "cleared" and clearance.tile(jid)["text"].startswith("Cleared to format in the camera · Ayse Yilmaz")
     from dit import audit
     assert any(l for l in audit.tail(20) if l.get("a") == "card_cleared" and l.get("sha256"))               # the audit line carries a digest of the row
     assert db.get_setting("clearance_last_signer") == "Ayse Yilmaz" and not db.q("SELECT 1 FROM alert WHERE kind LIKE 'clearance%' AND active=1")      # no alert for a sign
@@ -276,12 +276,12 @@ def test_door_cannot_sign_can_read_withdraw_and_explain(lite, monkeypatch):
 
 def test_tile_and_replug_sentences(lite, monkeypatch):
     jid, card, hub = make(lite, monkeypatch)
-    assert clearance.tile(jid)["text"] == "Not cleared to format"
-    assert clearance.replug(jid, {})["text"] == "Verified, not cleared to format yet."
+    assert clearance.tile(jid)["text"] == "Not cleared to format in the camera"
+    assert clearance.replug(jid, {})["text"] == "Verified, not cleared to format in the camera yet."
     wait_check(jid, hub)
     clearance.sign(hub, body(jid, clearance.panel(hub, jid)))
     v = {"volume_uuid": "U1", "recheck": {"state": "clean", "uuid_match": "equal", "n_new": 0, "n_changed": 0, "missing_on_card": 0}}
-    assert clearance.replug(jid, v)["text"].startswith("Cleared to format on") and clearance.replug(jid, v)["level"] == "ok"
+    assert clearance.replug(jid, v)["text"].startswith("Cleared to format in the camera on") and clearance.replug(jid, v)["level"] == "ok"
     assert "cannot be proven. Not cleared." in clearance.replug(jid, {"volume_uuid": None, "recheck": {"state": "clean", "uuid_match": "unknown"}})["text"]          # name-only match is never enough
     assert clearance.replug(jid, {"volume_uuid": "OTHER", "recheck": {"state": "clean", "uuid_match": "different"}}) is None
     t = clearance.replug(jid, {"recheck": {"state": "new_files", "uuid_match": "equal", "n_new": 12}})["text"]

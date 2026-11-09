@@ -4,10 +4,10 @@
    Never "format" as something the app does: "Cleared to format" is a state people signed. US spelling. */
 window.SAFE_T = {
   lead: 'This only records that people checked this card. Nothing here formats or erases anything.',
-  help: 'Safe to eject means both copies are verified. Cleared to format means people also checked the card and signed. This app never formats a card.',
+  help: 'Safe to eject means both copies are verified. Cleared to format in the camera means people also checked the card and signed. This app never formats a card.',
   states: { can_sign: 'Not cleared', blocked: 'Cannot clear yet', cleared: 'Cleared', invalid: 'No longer valid', disputed: 'Disputed', withdrawn: 'Withdrawn', legacy: 'Before checks' },
   signHint: 'To sign off: ',
-  signConfirm: 'Confirm: cleared to format',
+  signConfirm: 'Confirm: cleared to format in the camera',
   roSign: 'Sign on the Mac the cards are plugged into.',
   fenced: 'This Mac is fenced. Sign on the active Mac.',
   stale: 'Something changed while you were looking. The list is updated; your names and ticks are kept.',

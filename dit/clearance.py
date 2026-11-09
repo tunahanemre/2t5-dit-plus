@@ -653,7 +653,7 @@ def tile(job_id, job=None):
         if rc and rc["state"] in ("new_files", "changed_files"):
             n = (rc.get("n_new") or 0) + (rc.get("n_changed") or 0)
             return {"state": "blocked", "text": "Cannot clear: %d file%s not offloaded" % (n, "" if n == 1 else "s"), "level": "bad", "id": None}
-        return {"state": "none", "text": "Not cleared to format", "level": "neutral", "id": None}
+        return {"state": "none", "text": "Not cleared to format in the camera", "level": "neutral", "id": None}
     n = eff["newest"]
     who = ", ".join(_js(n["who_json"])) + safetyutil.entered_by(n["via"])
     base = {"id": n["id"], "who": who, "ts": n["ts"], "host": n["host"]}
@@ -663,7 +663,7 @@ def tile(job_id, job=None):
         if rc and rc["state"] in ("new_files", "changed_files"):
             k = (rc.get("n_new") or 0) + (rc.get("n_changed") or 0)
             return {**base, "state": "cleared_but_changed", "text": "Cleared %s, but %d file%s on the card %s. Do not format." % (_short_date(n["ts"]), k, "" if k == 1 else "s", "is new or changed" if k == 1 else "are new or changed"), "level": "bad"}
-        return {**base, "state": "cleared", "text": "Cleared to format · %s · %s%s" % (who, _hhmm(n["ts"]), extra), "level": "warn" if extra else "ok"}
+        return {**base, "state": "cleared", "text": "Cleared to format in the camera · %s · %s%s" % (who, _hhmm(n["ts"]), extra), "level": "warn" if extra else "ok"}
     if st == "withdrawn":
         return {**base, "state": "withdrawn", "text": "Clearance withdrawn · %s · %s" % (who, _hhmm(n["ts"])), "level": "warn"}
     if st == "invalid":
@@ -692,7 +692,7 @@ def replug(job_id, v):
     n = s["eff"]["newest"]
     when = "%s, %s" % (_short_date(n["ts"]), _hhmm(n["ts"])) if n else ""
     if st == "none":
-        return {"text": "Verified, not cleared to format yet.", "level": "neutral"}
+        return {"text": "Verified, not cleared to format in the camera yet.", "level": "neutral"}
     if st == "withdrawn":
         return {"text": "Clearance withdrawn on %s by %s: %s" % (when, ", ".join(_js(n["who_json"])), n["note"]), "level": "warn"}
     if st == "invalid":
@@ -705,13 +705,13 @@ def replug(job_id, v):
     if rc.get("uuid_match") == "different":
         return None
     if rc.get("state") == "new_files":
-        return {"text": "Cleared to format on %s by %s, but this card now holds %d files that were not in that offload. Do not format it." % (when, names, rc.get("n_new", 0)), "level": "bad"}
+        return {"text": "Cleared to format in the camera on %s by %s, but this card now holds %d files that were not in that offload. Do not format it." % (when, names, rc.get("n_new", 0)), "level": "bad"}
     if rc.get("state") == "changed_files":
-        return {"text": "Cleared to format on %s by %s, but %d files on this card differ from the offload (other size or time). Do not format it." % (when, names, rc.get("n_changed", 0)), "level": "bad"}
+        return {"text": "Cleared to format in the camera on %s by %s, but %d files on this card differ from the offload (other size or time). Do not format it." % (when, names, rc.get("n_changed", 0)), "level": "bad"}
     if rc.get("state") == "clean" and rc.get("uuid_match") == "equal" and any(x.get("volume_uuid") and x.get("volume_uuid") == (v or {}).get("volume_uuid") for x in s["eff"]["active"]):
         if (rc.get("missing_on_card") or 0) > 0:
             return {"text": "This card was cleared and has since been formatted or emptied (it holds fewer files than the offload).", "level": "warn"}
-        return {"text": "Cleared to format on %s by %s." % (when, names), "level": "ok"}
+        return {"text": "Cleared to format in the camera on %s by %s." % (when, names), "level": "ok"}
     return {"text": "This looks like card %s, but it cannot be proven. Not cleared." % (job.get("card_label") or "?"), "level": "warn"}
 
 
