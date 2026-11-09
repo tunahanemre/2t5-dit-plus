@@ -118,8 +118,8 @@ const DITLanes = (() => {
     const E = {};                                                          /* the static frame (built once) */
     const say = (t, kind, undoable, link) => {
       st.msg = t || ''; st.msgKind = kind || ''; st.undoOne = !!undoable;
-      E.status.textContent = st.msg; E.status.className = 'ln-st ' + (kind || ''); E.status.title = st.msg;
-      if (link) { const lb = h('button', { type: 'button', class: 'ln-sl', text: link.label }); lb.addEventListener('click', link.fn); E.status.append(lb, link.after || ''); E.status.title = st.msg + link.label + (link.after || ''); }
+      E.status.textContent = link && link.before != null ? link.before : st.msg; E.status.className = 'ln-st ' + (kind || ''); E.status.title = st.msg;
+      if (link) { const lb = h('button', { type: 'button', class: 'ln-sl', text: link.label }); lb.addEventListener('click', link.fn); E.status.append(lb, link.after || ''); }
       E.ulink.style.visibility = undoable && canUndo() ? 'visible' : 'hidden';
       if (cfg.onSay) cfg.onSay(t, kind);
     };
@@ -182,7 +182,8 @@ const DITLanes = (() => {
       st.order = !timed.length;
       if (full || !st.fitted) {
         st.origin = timed.length ? Math.floor(Math.min(...timed.map((x) => x.t))) : 0;
-        st.endS = timed.length ? Math.max(...timed.map((x) => x.t + (+x.c.dur || 0))) : 0; st.fitted = true;
+        st.endS = timed.length ? Math.max(...timed.map((x) => x.t + (+x.c.dur || 0))) : 0; st.fitted = timed.length > 0;           /* the origin freezes with the FIRST clip that has a time: an empty session has nothing to keep still */
+        if (timed.length && d.extent && isFinite(d.extent.start_s) && isFinite(d.extent.end_s)) { st.origin = Math.floor(Math.min(st.origin, d.extent.start_s)); st.endS = Math.max(st.endS, d.extent.end_s); }
       } else if (timed.length) st.endS = Math.max(st.endS, ...timed.map((x) => x.t + (+x.c.dur || 0)));          /* the extent only grows to the right: nothing already placed moves */
     }
     function apply(d) {
@@ -194,6 +195,8 @@ const DITLanes = (() => {
       st.fp = fp; st.d = d;
       if (first) { st.key = sid; st.fitted = false; reset(d); } else { computeExtent(d, false); [...st.sel].forEach((k) => { if (!clip(k)) st.sel.delete(k); }); }
       paint(); toolbar();
+      const w = (d.warnings || []).join(' ');                                  /* a server warning (e.g. cameras that could not be told apart) is said once when it appears */
+      if (w && w !== st.lastWarn) say(w, 'warn'); st.lastWarn = w;
     }
     async function load() {
       let d; try { d = await B.load(); } catch (e) { if (cfg.onError) cfg.onError(e); return null; }
@@ -247,7 +250,8 @@ const DITLanes = (() => {
         c.hand ? h('span', { class: 'bchip', title: 'Placed by hand' }, ico(ICON.lock), 'Placed by hand') : null,
         bound ? h('span', { class: 'bchip', text: 'Bound to ' + bound }) : null,
         st.d.media_mode === 'dailies' && c.no_dailies ? h('span', { class: 'bchip', text: 'RAW' }) : null,
-        c.other_mac ? h('span', { class: 'bchip', text: 'Placed on this Mac only' }) : null);
+        c.other_mac ? h('span', { class: 'bchip', text: 'Placed on this Mac only' }) : null,
+        c.not_confirmed ? h('span', { class: 'bchip', text: 'Not confirmed' }) : null, c.scratch_only ? h('span', { class: 'bchip', text: 'scratch only' }) : null, c.changed ? h('span', { class: 'bchip', text: 'Changed since it was added' }) : null);
       const b = h('div', { class: `blk s-${s} ${c.pair ? pcOf(c.pair) : ''}${st.sel.has(c.key) ? ' sel' : ''}${it && it.early ? ' early' : ''}${it && it.subs > 1 ? ' two' : ''}${compact ? ' cmp' : ''}`, role: 'gridcell', tabindex: '-1', 'data-key': c.key, 'data-rv': 'b:' + c.key,
         'aria-selected': String(st.sel.has(c.key)), 'aria-label': tip(c), title: tip(c), style },
         h('span', { class: 'bn' }, c.pair ? h('i', { class: 'sw', 'aria-hidden': 'true' }) : null, h('span', { class: 'bt', text: cname(c) }), c.hand ? ico(ICON.lock, 'hl') : null), h('span', { class: 'b2' }, state, chips));
@@ -357,6 +361,7 @@ const DITLanes = (() => {
       if (!el) return; $$('[data-rv]', host).forEach((x) => { x.tabIndex = x === el ? 0 : -1; }); st.rv = el.dataset.rv; el.focus({ preventScroll: !scroll });
       if (scroll) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
+    const byRv = (v) => $$('[data-rv]', host).find((x) => x.dataset.rv === v) || null;
     const rowsOf = () => $$('[data-rvrow]', host).map((r) => $$('[data-rv]', r)).filter((a) => a.length);
     function rvMove(e, el) {
       const rows = rowsOf(); let ri = rows.findIndex((r) => r.includes(el)); if (ri < 0) return false; const ci = rows[ri].indexOf(el);
@@ -381,10 +386,13 @@ const DITLanes = (() => {
       let r;
       try { r = await B.op(body); } catch (e) { st.busy--; say(e.message || 'Could not do that.', 'bad'); flush(); return null; }
       if (r && r.error) { st.busy--; say(r.error, 'bad'); flush(); return null; }
-      if (!sp && o.inv) { st.hist.push({ fwd: body, inv: typeof o.inv === 'function' ? o.inv(r) : o.inv, label: o.label || '' }); if (st.hist.length > 50) st.hist.shift(); st.redo = []; }
+      /* DIT+: the answer carries the inverse and redo operations; the page keeps them for this window session (spec 5.4). SYNC+ keeps its Undo on the server (sp_log). */
+      if (!sp && r && r.inverse && r.inverse.length) { st.hist.push({ inv: r.inverse, fwd: r.redo || [], label: o.label || '' }); if (st.hist.length > 50) st.hist.shift(); st.redo = []; }
       st.busy--; st.next = null;
       await load();
-      if (o.msg) say(typeof o.msg === 'function' ? o.msg(r) : o.msg, 'ok', true);
+      const refused = r && r.refused && r.refused.length ? r.refused[0].reason : '';
+      if (refused) say(refused, 'bad', !!(r && r.moved));
+      else if (o.msg || (r && r.message)) say((r && r.message) || (typeof o.msg === 'function' ? o.msg(r) : o.msg), 'ok', true);       /* the server's own sentence wins (spec 13 wording is applied there) */
       return r || {};
     }
     function flush() { if (!st.busy && st.next) { const n = st.next; st.next = null; apply(n); } }
@@ -394,7 +402,7 @@ const DITLanes = (() => {
       st.busy++;
       try {
         if (sp) { const r = await B.undo(dir); if (r && r.error) { say(r.error, 'bad'); st.busy--; return; } }
-        else { const from = dir === 'undo' ? st.hist : st.redo, to = dir === 'undo' ? st.redo : st.hist, x = from.pop(); const bodies = dir === 'undo' ? x.inv : [x.fwd]; for (const b of [].concat(bodies)) { const r = await B.op(b); if (r && r.error) throw new Error(r.error); } to.push(x); }
+        else { const from = dir === 'undo' ? st.hist : st.redo, to = dir === 'undo' ? st.redo : st.hist, x = from.pop(); const r = await B.replay(dir === 'undo' ? x.inv : x.fwd); if (r && r.error) { from.push(x); throw new Error(r.error); } to.push(x); }
       } catch (e) { st.busy--; say(e.message || 'Could not undo that.', 'bad'); return; }
       st.busy--; st.next = null; await load(); say(dir === 'undo' ? 'Undone.' : 'Redone.', 'ok', false); toolbar();
     }
@@ -403,7 +411,7 @@ const DITLanes = (() => {
     async function addTrack(kind) {
       const nm = NEXTNAME(kind);
       const r = await act({ op: 'add', kind, name: nm }, { msg: 'Added ' + nm + '.', inv: (res) => [{ op: 'hide', track: res.track }], label: 'Added ' + nm });
-      if (r) { const t = (st.d.tracks.find((x) => x.id === r.track) || st.d.tracks.find((x) => x.name === nm)); if (t) { const el = $('[data-rv="h:' + t.id + '"]', host); if (el) rvFocus(el, true); } }
+      if (r) { const tid = r.track && r.track.id ? r.track.id : r.track; const t = (st.d.tracks.find((x) => x.id === tid) || st.d.tracks.find((x) => x.name === nm)); if (t) { const el = byRv('h:' + t.id); if (el) rvFocus(el, true); } }
     }
     async function removeTrack(id) {
       const t = trk(id); if (!t) return;
@@ -423,12 +431,12 @@ const DITLanes = (() => {
       return true;
     }
     function startRename(id) {
-      const hd = $('[data-rv="h:' + id + '"]', host), t = trk(id); if (!hd || !t) return;
+      const hd = byRv('h:' + id), t = trk(id); if (!hd || !t) return;
       const tn = $('.tn', hd); const inp = h('input', { class: 'ln-ri', value: t.name, 'aria-label': 'Track name', maxlength: '32', spellcheck: 'false', autocomplete: 'off' });
       tn.replaceWith(inp); st.busy++; inp.focus(); inp.select(); let done = false;
       const end = (commit) => {
         if (done) return; done = true;
-        const finish = () => { st.busy--; const f = st.next; st.next = null; if (f) apply(f); else paint(); const again = $('[data-rv="h:' + id + '"]', host); if (again) rvFocus(again, false); };
+        const finish = () => { st.busy--; const f = st.next; st.next = null; if (f) apply(f); else paint(); const again = byRv('h:' + id); if (again) rvFocus(again, false); };
         if (!commit) { finish(); return; }
         renameTrack(id, inp.value, inp).then((ok) => { if (ok) finish(); else { done = false; inp.focus(); } });
       };
@@ -514,7 +522,7 @@ const DITLanes = (() => {
       if (c.hand) hold.append(h('button', { type: 'button', class: 'btn', 'data-rel': c.key, text: 'Release to automatic' }));
       if (c.bound) hold.append(h('button', { type: 'button', class: 'btn', 'data-unbind': c.key, text: 'Unbind' }));
       if (c.is_dailies) hold.append(h('button', { type: 'button', class: 'btn', 'data-picture': c.key, text: 'Treat as picture' }));
-      if ((c.dailies_candidates || []).length) hold.append(h('button', { type: 'button', class: 'btn', 'data-dly': c.key, text: 'Treat as dailies of...' }));
+      if (sp && c.kind === 'video' && st.d.clips.some((x) => x.kind === 'video' && x.key !== c.key)) hold.append(h('button', { type: 'button', class: 'btn', 'data-dly': c.key, text: 'Treat as dailies of...' }));
       if (c.group) hold.append(h('button', { type: 'button', class: 'btn', 'data-split': c.key, text: 'Split out of group' }), h('button', { type: 'button', class: 'btn', 'data-grel': c.group, text: 'Release to automatic' }));
       if (hold.children.length) bd.append(sect('Placement', c.hand ? h('p', { class: 'dwr-n' }, ico(ICON.lock), 'Placed by hand') : null, c.bound ? h('p', { class: 'dwr-n', text: 'Bound to ' + ((trk(c.bound) || {}).name || '') }) : null, hold));
       if (c.kind === 'video' && c.link) {
@@ -527,7 +535,8 @@ const DITLanes = (() => {
             h('input', { 'data-chn': i, value: ch.name || '', maxlength: '32', 'aria-label': 'Name of channel ' + (ch.ch != null ? ch.ch : i + 1), spellcheck: 'false' }),
             h('button', { type: 'button', class: 'subnav-b ln-on', 'data-chon': i, 'aria-pressed': String(ch.on !== false), text: 'On in exports' })));
         });
-        const ap = h('label', { class: 'ln-ap' }, 'Applies to ', h('select', { 'data-ap': '' }, [['file', 'This file'], ['roll', 'This roll'], ['recorder', 'This recorder']].map(([v, tx]) => h('option', { value: v, text: tx }))));
+        const scopes = [['file', 'This file']].concat(c.roll_ref ? [['roll', 'This roll']] : [], c.recorder_ref ? [['recorder', 'This recorder']] : []);      /* roll / recorder only when the server sent their refs */
+        const ap = h('label', { class: 'ln-ap' }, 'Applies to ', h('select', { 'data-ap': '' }, scopes.map(([v, tx]) => h('option', { value: v, text: tx }))));
         bd.append(sect('Channel names', rows, ap));
       }
       bd.addEventListener('click', async (e) => {
@@ -535,7 +544,7 @@ const DITLanes = (() => {
         if (b.dataset.rel) { await act({ op: 'release', clips: [b.dataset.rel] }, { msg: 'Released to automatic.', inv: [{ op: 'assign', clips: [b.dataset.rel], track: c.track }], label: 'Released' }); dr.close(true); }
         else if (b.dataset.unbind) { await act({ op: 'unbind', clips: [b.dataset.unbind] }, { msg: 'Unbound.', inv: [{ op: 'bind', clips: [b.dataset.unbind], track: c.bound }], label: 'Unbound' }); dr.close(true); }
         else if (b.dataset.picture) { await act({ op: 'dailies', clip: c.key, as: 'picture' }, { msg: 'Treated as picture.' }); dr.close(true); }
-        else if (b.dataset.dly) { const opts = c.dailies_candidates; menu(b, opts.map((o) => ({ label: o.name || o.key, act: async () => { await act({ op: 'dailies', clip: c.key, as: 'dailies', of: o.key }, { msg: 'Treated as dailies of ' + (o.name || o.key) + '.' }); dr.close(true); } })), { label: 'Dailies of' }); }
+        else if (b.dataset.dly) { const opts = st.d.clips.filter((x) => x.kind === 'video' && x.key !== c.key); menu(b, opts.map((o) => ({ label: o.name || o.key, act: async () => { await act({ op: 'dailies', clip: c.key, as: 'dailies', of: o.key }, { msg: 'Treated as dailies of ' + (o.name || o.key) + '.' }); dr.close(true); } })), { label: 'Dailies of' }); }
         else if (b.dataset.split) { await act({ op: 'split', clip: c.key }, { msg: cname(c) + ' is out of the group.' }); dr.close(true); }
         else if (b.dataset.grel) { await act({ op: 'group-release', group: b.dataset.grel }, { msg: 'The group is automatic again.' }); dr.close(true); }
         else if (b.dataset.nudge) { const n = +b.dataset.nudge; const r = await act({ op: 'nudge', clip: c.key, frames: n }, { msg: 'Offset set by hand: locked against the automatic matching' }); if (r) { const nc = clip(c.key); if (nc && nc.link) { const p = $('.dwr-sec p.dwr-n', bd); void p; } } }
@@ -669,7 +678,7 @@ const DITLanes = (() => {
     };
     /* Cmd-Z / Shift-Cmd-Z: the session Undo; a focused text field (a rename, a path) keeps the key for its own text (spec 3) */
     const kz = (e) => {
-      if (!host.isConnected || !(e.metaKey || e.ctrlKey) || e.altKey || e.key.toLowerCase() !== 'z') return;
+      if (cfg.undoKeys === false || !host.isConnected || !(e.metaKey || e.ctrlKey) || e.altKey || e.key.toLowerCase() !== 'z') return;
       if (isText(document.activeElement) || document.querySelector('.dlg-bg')) return;
       e.preventDefault(); doUndo(e.shiftKey ? 'redo' : 'undo');
     };

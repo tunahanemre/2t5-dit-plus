@@ -1,139 +1,163 @@
-"""Page-level mock of the SYNC+ service (/api/sp/*) and of the Go shell (window.__spShell), for tests/ui_syncplus.py and the screenshots. The wire shapes are the ones ui/sync-plus.js (table SPW) and
-ui/lanes.js speak: when the service's docs/SYNCPLUS-API.md differs, change the page's table and this file together. Not collected by pytest. Sandbox only: no real media, no app, no PluralEyes."""
+"""Page-level mock of the SYNC+ service (/api/sp/*) in the dialect of docs/SYNCPLUS-API.md (feature/syncplus b5a5db4) and of the Go shell (window.__spShell, docs/sync-plus-shell.md), for tests/ui_syncplus.py and the
+screenshots. Not collected by pytest. Sandbox only: no real media, no app, no PluralEyes.
+send_messages=True: the service answers with its own sentences (the page must show them verbatim); False: the page composes the spec wording itself (the fallback), which is what the wording checks run against."""
 import copy, json, re, urllib.parse
 
-CAM = "video"
-SND = "sound"
+CAM, SND = "video", "sound"
 
 
-def clip(key, name, kind, track, t, dur, state="matched", **kw):
-    c = {"key": key, "name": name, "kind": kind, "track": track, "t": t, "t_own": kw.pop("t_own", t), "dur": dur, "state": state, "hand": False, "bound": None, "group": None, "pair": None, "no_dailies": True,
-         "other_mac": False, "reason": None, "channels": [], "dailies_candidates": [], "is_dailies": False, "link": None, "tc": None}
+def blk(name, kind, track, t, dur, state="matched", **kw):
+    key = ("1|" if kind == CAM else "2|") + name
+    c = {"key": key, "job_id": 1 if kind == CAM else 2, "rel": name, "name": name, "kind": kind, "track": track, "t": t, "dur": dur, "state": state, "hand": False, "bound": None, "group": None, "pair": None,
+         "dailies": False, "other_mac": False, "reason": None, "channels": [], "links": [], "tc": None, "offline": False}
     c.update(kw)
     return c
 
 
 class Service:
-    def __init__(self, empty=False):
-        self.calls = []                    # every (method, path, body) the page made
-        self.n = 10
+    def __init__(self, empty=False, send_messages=False):
+        self.calls = []
+        self.send_messages = send_messages
+        self.n = 2
         self.undo, self.redo = [], []
         self.media, self.mc = "raw", "auto"
-        self.dailies_count = 0
-        self.session = {"id": "s1", "name": "Session 1"}
-        self.sessions = [{"id": "s1", "name": "Session 1", "clips": 0}]
+        self.dailies_available = False
+        self.session = {"id": 3, "name": "Session 1"}
+        self.sessions = [{"id": 3, "name": "Session 1", "clips": 0, "video": 0, "sound": 0, "updated": "", "removed": False}]
         self.removed = {}
         self.batch_polls = 0
         self.exp_polls = 0
         self.exp_cancel = False
         self.deleted = {}
         self.tracks, self.clips, self.groups = [], [], []
-        if not empty:
-            self.fill()
+        self.names = []
+        self.ask = False
+        self.confirmed = False
+        self.not_set_up = False
+        if not empty: self.fill()
+
+    @staticmethod
+    def tid(kind, label): return "%s|%s" % (kind, label)
 
     def fill(self):
-        self.tracks = [{"id": "t1", "kind": CAM, "name": "A cam", "pos": 0}, {"id": "t2", "kind": CAM, "name": "B cam", "pos": 1}, {"id": "t3", "kind": SND, "name": "Rec 1", "pos": 0}]
-        link = {"name": "R0001.wav", "method": "timecode + waveform", "offset_frames": 3}
+        self.tracks = [{"id": "video|A cam", "kind": CAM, "label": "A cam", "name": "A cam", "added": False}, {"id": "video|B cam", "kind": CAM, "label": "B cam", "name": "B cam", "added": False},
+                       {"id": "sound|Rec 1", "kind": SND, "label": "Rec 1", "name": "Rec 1", "added": False}]
+        A, B, R = "video|A cam", "video|B cam", "sound|Rec 1"
+        link = [{"key": "2|R0001.wav", "name": "R0001.wav", "method": "timecode + waveform", "confidence": .93, "offset_frames": 3, "pair": "p1", "lane": 1}]
         self.clips = [
-            clip("A001C001", "A001C001", CAM, "t1", 0, 40, group="g1", pair="p1", link=link, tc="10:00:00:00", channels=[]),
-            clip("A001C002", "A001C002", CAM, "t1", 60, 45, "locked", hand=True, pair="p1"),
-            clip("A001C003", "A001C003", CAM, "t1", 130, 30, "candidates"),
-            clip("B001C001", "B001C001", CAM, "t2", 2, 40, group="g1", pair="p1"),
-            clip("B001C002", "B001C002", CAM, "t2", 62, 44, "drift", reason="drift 1.4 fr"),
-            clip("B001C009", "B001C009", CAM, "t2", None, 20, "nomatch", reason="weak match (best 0.31, needs 0.50)", t_own=None),
-            clip("R0001.wav", "R0001.wav", SND, "t3", 0, 100, pair="p1", channels=[{"ch": 1, "name": "Boom", "on": True}, {"ch": 2, "name": "Lav 1", "on": True}]),
-            clip("R0002.wav", "R0002.wav", SND, "t3", 120, 60, "notsynced", t_own=120),
-            clip("C0099", "C0099", CAM, None, None, 25, "notsynced", t_own=200),
+            blk("A001C001", CAM, A, 36000, 40, group="g1", links=link, tc="10:00:00:00"),
+            blk("A001C002", CAM, A, 36060, 45, "locked", hand=True, links=[dict(link[0], key="2|R0001.wav")]),
+            blk("A001C003", CAM, A, 36130, 30, "candidates"),
+            blk("B001C001", CAM, B, 36002, 40, group="g1", links=link),
+            blk("B001C002", CAM, B, 36062, 44, "check_drift", reason="drift 1.4 fr"),
+            blk("B001C009", CAM, B, None, 20, "no_match", reason="weak match (best 0.31, needs 0.50)"),
+            blk("R0001.wav", SND, R, 36000, 100, links=[dict(link[0], key="1|A001C001", name="A001C001")], channels=[{"ch": 1, "name": "Boom", "on": True}, {"ch": 2, "name": "Lav 1", "on": True}]),
+            blk("R0002.wav", SND, R, 36120, 60, "not_synced"),
+            blk("C0099", CAM, None, 36200, 25, "not_synced"),
         ]
-        self.groups = [{"gid": "g1", "name": "Scene 4 take 2"}]
-        self.sessions[0]["clips"] = len(self.clips)
+        self.groups = [{"gid": "g1", "name": "Scene 4 take 2", "members": ["1|A001C001", "1|B001C001"], "span_s": 40, "locked": False}]
+        self.sessions[0].update(clips=len(self.clips), video=7, sound=2)
 
     # ----- helpers
-    def snap(self):
-        return copy.deepcopy((self.tracks, self.clips, self.groups, self.media, self.mc))
+    def snap(self): return copy.deepcopy((self.tracks, self.clips, self.groups, self.media, self.mc, self.names))
 
-    def restore(self, s):
-        self.tracks, self.clips, self.groups, self.media, self.mc = copy.deepcopy(s)
+    def restore(self, s): self.tracks, self.clips, self.groups, self.media, self.mc, self.names = copy.deepcopy(s)
 
-    def push(self, label):
-        self.undo.append((label, self.snap())); self.redo = []
+    def push(self, label): self.undo.append((label, self.snap())); self.redo = []
+
+    def c(self, k): return next((x for x in self.clips if x["key"] == k or x["name"] == k), None)
+
+    def tr(self, i): return next((x for x in self.tracks if x["id"] == i), None)
+
+    def msg(self, text, r):
+        if self.send_messages: r["message"] = text
+        return r
+
+    def block(self, c):
+        return {"key": c["key"], "job_id": c["job_id"], "rel": c["rel"], "name": c["name"], "kind": c["kind"], "track": c["track"], "state": c["state"],
+                "state_text": {"matched": "Matched", "locked": "Locked", "check_drift": "Check drift", "candidates": "Candidates", "not_synced": "Not synced", "matching": "Matching", "no_match": "No match"}[c["state"]],
+                "reason": c["reason"], "note": None, "start_s": c["t"], "dur_s": c["dur"], "tc": c["tc"], "placed_by_hand": c["hand"], "bound_to": c["bound"], "other_mac": c["other_mac"], "offline": c["offline"],
+                "changed": False, "scratch_only": False, "not_confirmed": False, "dailies": c["dailies"], "links": c["links"], "group": c["group"], "channels": c["channels"]}
 
     def payload(self):
-        return {"session": self.session, "media_mode": self.media, "multicam": self.mc, "dailies_count": self.dailies_count, "time_base": 36000,
-                "tracks": self.tracks, "clips": self.clips, "groups": self.groups,
-                "undo": {"can_undo": bool(self.undo), "can_redo": bool(self.redo), "label": self.undo[-1][0] if self.undo else ""}}
+        tracks = {CAM: [], SND: []}
+        for kind in (CAM, SND):
+            for i, t in enumerate([x for x in self.tracks if x["kind"] == kind]):
+                cs = [self.block(c) for c in self.clips if c["track"] == t["id"] and c["state"] != "no_match"]
+                tracks[kind].append(dict(t, auto=not t["added"], pos=i, n=len(cs), locked_n=sum(1 for c in cs if c["placed_by_hand"]), clips=cs))
+        timed = [c["t"] for c in self.clips if c["t"] is not None]
+        return {"session": self.session["id"], "names_version": 1, "media_mode": self.media, "multicam": self.mc, "media": {"dailies_available": self.dailies_available},
+                "extent": {"start_s": min(timed) if timed else None, "end_s": max(c["t"] + c["dur"] for c in self.clips if c["t"] is not None) if timed else None},
+                "tracks": tracks, "no_track": [self.block(c) for c in self.clips if c["track"] is None and c["state"] != "no_match"], "no_match": [self.block(c) for c in self.clips if c["state"] == "no_match"],
+                "groups": self.groups, "warnings": getattr(self, "warnings", []), "counts": {}, "status": ""}
 
-    def c(self, k):
-        return next((x for x in self.clips if x["key"] == k), None)
+    def new_track(self, kind):
+        n = len([x for x in self.tracks if x["kind"] == kind]) + 1
+        while any(x["label"] == ("Camera %d" % n if kind == CAM else "Sound %d" % n) for x in self.tracks): n += 1
+        label = "Camera %d" % n if kind == CAM else "Sound %d" % n
+        t = {"id": self.tid(kind, label), "kind": kind, "label": label, "name": label, "added": True}
+        self.tracks.append(t); return t
 
-    def new_track(self, kind, name):
-        self.n += 1
-        t = {"id": "t%d" % self.n, "kind": kind, "name": name, "pos": len([x for x in self.tracks if x["kind"] == kind])}
-        self.tracks.append(t)
-        return t
-
-    # ----- ops
-    def op(self, b):
-        o = b.get("op")
-        if o in ("add",):
-            self.push("Added " + b.get("name", "")); t = self.new_track(b["kind"], b.get("name") or ("Camera" if b["kind"] == CAM else "Sound")); return {"ok": True, "track": t["id"]}
-        if o in ("remove", "hide"):
-            t = next((x for x in self.tracks if x["id"] == b["track"]), None)
+    # ----- /track
+    def track(self, b):
+        a = b.get("action")
+        if a == "add":
+            self.push("Added track"); t = self.new_track(b["kind"]); return self.msg("Added %s." % t["name"], {"ok": True, "track": t})
+        if a == "remove":
+            t = self.tr(b["track"])
             if not t: return {"error": "No such track."}
-            self.push("Removed track " + t["name"])
+            self.push("Removed track " + t["name"]); n = len([c for c in self.clips if c["track"] == t["id"]])
             self.deleted[t["id"]] = t; self.tracks = [x for x in self.tracks if x["id"] != t["id"]]
             for c in self.clips:
                 if c["track"] == t["id"]: c["track"] = None; c["hand"] = False
-            return {"ok": True}
-        if o == "show":
-            t = self.deleted.get(b["track"])
-            if t: self.tracks.append(t)
-            return {"ok": True}
-        if o == "rename":
-            t = next((x for x in self.tracks if x["id"] == b["track"]), None)
-            self.push("Renamed " + t["name"]); t["name"] = b["name"]; return {"ok": True}
-        if o == "assign":
-            self.push("Moved clips")
-            tid = b["track"]
-            if tid in ("new-video", "new-sound"):
-                tid = self.new_track(CAM if tid == "new-video" else SND, b.get("name") or "Track")["id"]
+            return self.msg("Removed track %s. Its %d clips now have no track. Your files are not touched." % (t["name"], n), {"ok": True, "n": n})
+        if a == "assign":
+            self.push("Moved clips"); tid = b["track"]; ks = [c0["job_id"] for c0 in b["clips"]]
+            if tid in ("new-video", "new-sound"): tid = self.new_track(CAM if tid == "new-video" else SND)["id"]
+            names = []
             for k in b["clips"]:
-                c = self.c(k)
-                if c: c["track"] = tid; c["hand"] = True
-            return {"ok": True, "track": tid}
-        if o == "release":
+                c = next((x for x in self.clips if x["job_id"] == k["job_id"] and x["rel"] == k["rel"]), None)
+                if not c: continue
+                names.append(c["name"])
+                if b.get("whole_drop_sound"): c["bound"] = tid
+                else: c["track"] = tid; c["hand"] = True
+            t = self.tr(tid)
+            return self.msg("Sound bound to camera %s." % t["name"] if b.get("whole_drop_sound") else "Moved %s to %s." % (names[0] if len(names) == 1 else "%d clips" % len(names), t["name"]), {"ok": True, "moved": len(names), "track": tid})
+        if a == "release":
             self.push("Released")
             for k in b["clips"]:
-                c = self.c(k)
+                c = next((x for x in self.clips if x["job_id"] == k["job_id"] and x["rel"] == k["rel"]), None)
                 if c: c["hand"] = False
             return {"ok": True}
-        if o == "bind":
-            self.push("Bound")
+        if a == "unbind":
             for k in b["clips"]:
-                c = self.c(k)
-                if c: c["bound"] = b["track"]
-            return {"ok": True}
-        if o == "unbind":
-            for k in b["clips"]:
-                c = self.c(k)
+                c = next((x for x in self.clips if x["job_id"] == k["job_id"] and x["rel"] == k["rel"]), None)
                 if c: c["bound"] = None
             return {"ok": True}
-        if o == "media": self.media = b["value"]; return {"ok": True}
-        if o == "multicam": self.mc = b["value"]; return {"ok": True}
-        if o == "group-rename":
-            for g in self.groups:
-                if g["gid"] == b["group"]: g["name"] = b["name"]
-            return {"ok": True}
-        if o == "nudge":
-            c = self.c(b["clip"]); c["link"]["offset_frames"] += b["frames"]; return {"ok": True}
-        if o in ("channel", "refresh", "sort", "group", "split", "group-release", "dailies"):
-            return {"ok": True, "changed": 2}
-        return {"error": "Unknown op " + str(o)}
+        if a == "sort": return {"ok": True, "moved": 0}
+        return {"error": "Unknown action " + str(a)}
 
-    def undo_do(self, d):
-        a, b = (self.undo, self.redo) if d == "undo" else (self.redo, self.undo)
+    def names_post(self, b):
+        sc, ref = b["scope"], b["ref"]
+        if sc == "angle":
+            t = next((x for x in self.tracks if x["kind"] == CAM and json.dumps({"label": x["label"].casefold()}, separators=(",", ":"), sort_keys=True) == ref), None)
+        elif sc == "recorder_label": t = next((x for x in self.tracks if x["kind"] == SND and x["label"] == ref), None)
+        elif sc == "lane": t = self.tr(ref)
+        else: t = None
+        if sc in ("angle", "recorder_label", "lane"):
+            if not t: return {"error": "No such track."}
+            self.push("Renamed " + t["name"]); t["name"] = b["name"]; return {"ok": True}
+        if sc == "file":
+            f = json.loads(ref); c = next((x for x in self.clips if x["job_id"] == f["job"] and x["rel"] == f["rel"]), None); ch = next((x for x in c["channels"] if x["ch"] == b["ch"]), None)
+            if "name" in b: ch["name"] = b["name"]
+            if "on" in b: ch["on"] = b["on"]
+            return {"ok": True}
+        return {"error": "bad scope"}
+
+    def undo_do(self, redo):
+        a, b = (self.redo, self.undo) if redo else (self.undo, self.redo)
         if not a: return {"error": "Nothing to undo."}
-        label, s = a.pop(); b.append((label, self.snap())); self.restore(s); return {"ok": True}
+        label, s = a.pop(); b.append((label, self.snap())); self.restore(s); return {"ok": True, "message": "Undone." if not redo else "Redone.", "lanes_changed": True}
 
     # ----- route handler
     def handler(self, route):
@@ -141,16 +165,16 @@ class Service:
         body = json.loads(req.post_data or "{}") if req.method == "POST" else None
         self.calls.append((req.method, path, body))
         def ok(j, status=200): route.fulfill(status=status, content_type="application/json", body=json.dumps(j))
-        if getattr(self, "not_set_up", False): return ok({"error": "not_set_up", "not_set_up": True}, 503)
-        if path == "/sessions" and req.method == "GET": return ok({"sessions": self.sessions, "current": self.session["id"]})
+        if self.not_set_up: return ok({"error": "not_set_up", "not_set_up": True}, 503)
+        if path == "/sessions" and req.method == "GET": return ok({"sessions": self.sessions, "last": self.session["id"]})
         if path == "/sessions":
-            self.sessions.append({"id": "s2", "name": body["name"], "clips": 0}); return ok({"id": "s2", "name": body["name"]})
+            nid = max([s["id"] for s in self.sessions] + [self.session["id"]]) + 1; self.sessions.append({"id": nid, "name": body["name"], "clips": 0, "video": 0, "sound": 0, "updated": "", "removed": False}); return ok({"id": nid, "name": body["name"]})
         m = re.match(r"/sessions/([^/]+)/(\w+)$", path)
         if m:
-            sid, what = m.groups()
+            sid, what = int(m.group(1)), m.group(2)
             if what == "open":
-                s = next((x for x in self.sessions if x["id"] == sid), None); self.session = {"id": sid, "name": s["name"]}
-                if sid == "s2": self.tracks, self.clips, self.groups = [], [], []
+                s = next(x for x in self.sessions if x["id"] == sid); self.session = {"id": sid, "name": s["name"]}
+                if sid != 3: self.tracks, self.clips, self.groups = [], [], []
             if what == "rename":
                 for s in self.sessions:
                     if s["id"] == sid: s["name"] = body["name"]
@@ -158,34 +182,51 @@ class Service:
             if what == "remove":
                 self.removed[sid] = [s for s in self.sessions if s["id"] == sid][0]; self.sessions = [s for s in self.sessions if s["id"] != sid]
                 if self.session["id"] == sid and self.sessions: self.session = {"id": self.sessions[0]["id"], "name": self.sessions[0]["name"]}
+                return ok({"ok": True, "message": "Removed from SYNC+ only. Your files are not touched."})
             if what == "restore": self.sessions.insert(0, self.removed.pop(sid))
             return ok({"ok": True})
         if path == "/lanes": return ok(self.payload())
-        if path == "/track": return ok(self.op(body))
-        if path == "/undo": return ok(self.undo_do(body["dir"]))
+        if path == "/undo" and req.method == "GET": return ok({"can_undo": bool(self.undo), "can_redo": bool(self.redo), "undo_label": self.undo[-1][0] if self.undo else "", "redo_label": "", "depth": len(self.undo)})
+        if path == "/undo": return ok(self.undo_do(bool(body.get("redo"))))
+        if path == "/track": return ok(self.track(body))
+        if path == "/names": return ok(self.names_post(body))
+        if path == "/media-mode": self.media = body["mode"]; return ok({"ok": True, "mode": self.media})
+        if path == "/settings" and req.method == "POST":
+            if "multicam" in body: self.mc = body["multicam"]
+            return ok({"export_folder": "", "media_mode": self.media, "multicam": self.mc})
+        if path == "/settings": return ok({"export_folder": "", "media_mode": self.media, "multicam": self.mc, "data_dir": "/x"})
+        if path == "/mc/rename":
+            for g in self.groups:
+                if g["gid"] == body["gid"]: g["name"] = body["name"]
+            return ok({"ok": True})
+        if path in ("/mc/release", "/mc/split", "/mc/regroup", "/dailies/treat"): return ok({"ok": True})
+        if path == "/sync/nudge":
+            c = next(x for x in self.clips if x["job_id"] == body["vjob"] and x["rel"] == body["vrel"]); c["links"][0]["offset_frames"] += body["delta_frames"]; return ok({"ok": True})
+        if path == "/refresh": self.batch_polls = 0; return ok({"batch": "b1"})
         if path == "/add":
+            if self.ask and not body.get("confirm_drive_mirror"): return ok({"needs_confirm": "drive_mirror", "root": "/x", "message": "This folder is on Google Drive. Reading it may download its files first. Read it anyway?"})
             self.batch_polls = 0; return ok({"batch": "b1"})
-        if path == "/batch/b1/answer":
-            self.answered = body["read"]; return ok({"ok": True})
         if path == "/batch/b1":
-            if getattr(self, "ask", False) and not hasattr(self, "answered"): return ok({"state": "asking", "ask": "drive_mirror"})
             self.batch_polls += 1
-            if self.batch_polls < 3: return ok({"state": "running", "done": 120 * self.batch_polls, "total": 340})
-            return ok({"state": "done", "added_video": 12, "added_sound": 4, "skipped": [{"name": "notes.txt", "reason": "not a media file"}, {"name": "C0004.mov", "reason": "already in this session"}], "dailies_matched": 0})
+            if self.batch_polls < 3: return ok({"id": "b1", "state": "reading", "read": 120 * self.batch_polls, "of": 340, "added": {"video": 0, "sound": 0}, "skipped": [], "skipped_n": 0, "message": "Reading %d of 340 files" % (120 * self.batch_polls), "warnings": [], "finished": False})
+            return ok({"id": "b1", "state": "done", "read": 340, "of": 340, "added": {"video": 12, "sound": 4}, "skipped": [{"name": "notes.txt", "reason": "not a media file"}, {"name": "C0004.mov", "reason": "already in this session"}], "skipped_n": 2,
+                       "message": "Added 12 video and 4 sound files. 2 skipped.", "warnings": [], "finished": True})
         if path == "/export/preview":
-            return ok({"warnings": [{"id": "dly", "text": "3 clips have no dailies: playing RAW."}, {"id": "drift", "text": "Drift over a frame was corrected as separate pieces of sound: B001C002. Delete the cuts to undo it."}], "names_stale": 2, "mixed_rates": True, "default_folder": "~/Movies/2T5 SYNC+/Exports/Session 1"})
+            return ok({"target": q.get("target", ["resolve"])[0], "files": ["Session 1 - Resolve.xml", "Session 1 - Resolve track names.py", "Session 1 - names and angles.json"], "link_to": self.media,
+                       "warnings": [{"id": "no_dailies", "text": "3 clips have no dailies: playing RAW.", "n": 3}, {"id": "drift", "text": "Drift over a frame was corrected as separate pieces of sound: B001C002. Delete the cuts to undo it.", "n": 1}],
+                       "rates": [{"fps": 25.0, "n": 6}, {"fps": 23.976, "n": 1}], "sequence_fps": 25.0, "can_split_by_rate": True, "folder": "~/Movies/2T5 SYNC+/Exports/Session 1",
+                       "track_names": "Track names are in the file. Whether your editing software shows them on the track header is checked on first import.", "stale_names": 2})
         if path == "/export" and req.method == "POST":
             self.exp_polls = 0; self.exp_cancel = False
-            if body.get("folder", "").startswith("/Volumes/SRC"): return ok({"error": "x", "code": "folder_is_source"}, 400)
-            self.last_export = body; return ok({"id": "x1"})
+            if body.get("folder", "").startswith("/Volumes/SRC"): return ok({"error": "Choose a folder that is not one of your media folders."}, 400)
+            self.last_export = body; return ok({"export": "x1"})
         if path == "/export/x1":
             self.exp_polls += 1
-            if self.exp_cancel: return ok({"state": "cancelled"})
-            if self.exp_polls < 3: return ok({"state": "running", "pct": 40 * self.exp_polls, "step": "Writing"})
-            return ok({"state": "done", "pct": 100, "files": [{"name": "Session 1 - Resolve.xml", "path": "/tmp/x/Session 1 - Resolve.xml"}, {"name": "Session 1 - names and angles.json", "path": "/tmp/x/n.json"}], "offsets": {"ok": True}})
+            if self.exp_cancel: return ok({"id": "x1", "state": "cancelled"})
+            if self.exp_polls < 3: return ok({"id": "x1", "state": "running", "pct": 40 * self.exp_polls})
+            return ok({"id": "x1", "state": "done", "pct": 100, "files": [{"name": "Session 1 - Resolve.xml", "path": "/tmp/x/Session 1 - Resolve.xml", "bytes": 10}, {"name": "Session 1 - names and angles.json", "path": "/tmp/x/n.json", "bytes": 5}],
+                       "warnings": [], "recheck": "Sound offsets re-checked to the frame: all match.", "relink_note": "The project file points at your media where it is now. If you move the media, relink it in Resolve, Premiere or Avid."})
         if path == "/export/x1/cancel": self.exp_cancel = True; return ok({"ok": True})
-        if path == "/settings": return ok({"export_folder": ""})
-        if path == "/data/remove": return ok({"removed": ["sessions", "cache"]})
         if path.startswith("/clip/") and path.endswith("/thumb"):
             route.fulfill(status=200, content_type="image/svg+xml", body='<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="#334"/><circle cx="160" cy="90" r="40" fill="#68a"/></svg>'); return
         return ok({"error": "unmocked " + path}, 404)
@@ -199,6 +240,9 @@ window.__spShell = {
   PickExportFolder: async (d) => { window.__spCalls.push(['PickExportFolder', d]); return '/sandbox/out'; },
   Reveal: (p) => { window.__spCalls.push(['Reveal', p]); },
   PlaceDrop: async (id, t) => { window.__spCalls.push(['PlaceDrop', id, t]); return window.__spBatch ? {batch: 'b1'} : {ok: true}; },
+  SetSession: (id) => { window.__spCalls.push(['SetSession', id]); },
+  TextFocus: (b) => { window.__spText = !!b; },
+  RemoveData: async () => { window.__spCalls.push(['RemoveData']); return ['sessions', 'cache']; },
   Quit: () => {}
 };
 try { localStorage.setItem('dit-fs-mode', 'native'); } catch (e) {}

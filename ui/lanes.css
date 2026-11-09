@@ -92,7 +92,8 @@ body.ln-dragging,body.ln-dragging *{cursor:grabbing!important}
 .ln-sc .blk.sb .br{font:600 10px var(--mono);color:var(--bad-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* status line */
 .ln-sbar{flex:none;height:24px;display:flex;align-items:center;gap:var(--s2);padding:0 var(--s3);border-top:1px solid var(--line);background:var(--surface2);font:600 11px var(--mono);overflow:hidden;white-space:nowrap}
-.ln-st{min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--ink)}.ln-st.bad{color:var(--bad-text)}.ln-st.ok{color:var(--ink)}
+.ln-st{min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--ink)}.ln-st.bad{color:var(--bad-text)}.ln-st.ok{color:var(--ink)}.ln-st.warn{color:var(--warn)}
+.blk .hl{flex:none;color:var(--muted);display:inline-flex}
 .ln-ulink{flex:none;height:20px;padding:0 6px;border:1px solid var(--line2);background:var(--surface);color:var(--accent);font:700 10px var(--mono);text-transform:uppercase}
 .ln-uhint{color:var(--muted)}
 .ln-sr{display:inline-flex;align-items:center;gap:var(--s2);flex:none}
