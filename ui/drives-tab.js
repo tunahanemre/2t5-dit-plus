@@ -16,6 +16,7 @@
   const keep = () => { try { localStorage.setItem(LS, JSON.stringify({ inc: DX.inc })); } catch (e) { /* storage blocked */ } };
   const N = (n) => Number(n || 0).toLocaleString('en-US');
   const KINDS = [['card', 'Camera card'], ['backup drive', 'Backup drive'], ['ignored', 'Ignored'], ['unknown', 'Unknown']];
+  const mc = (n) => { n = String(n); if (n.length <= 16) return `<span class="mc-a">${esc(n)}</span>`; return `<span class="mc-a">${esc(n.slice(0, -10))}</span><span class="mc-b">${esc(n.slice(-10))}</span>`; };      /* one line, cut in the MIDDLE: the start and the extension stay */
   const debounce = (f, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => f(...a), ms); }; };
 
   /* ---------- plain dates and plain words ---------- */
@@ -135,8 +136,9 @@
     clearTimeout(DX.pt); if (DX.cards.some((d) => d.running) && $('#dx-grid')) DX.pt = setTimeout(() => { if ($('#dx-grid')) loadCards().catch(() => {}); }, 2500);
   }
   function syncSel() {
-    const b = $('[data-dx="rmsel"]'); if (!b) return;
-    const n = DX.sel.size; b.disabled = !n || S.ro; b.textContent = 'Remove selected (' + n + ')';
+    const bar = $('#dx-sel'); if (!bar) return; const n = DX.sel.size;
+    $('#dx-seln').textContent = n + ' selected'; if (n) bar.setAttribute('data-on', '1'); else bar.removeAttribute('data-on');
+    $$('button', bar).forEach((x) => { x.disabled = !n || (S.ro && x.dataset.dx === 'rmsel'); });
   }
   async function remove(keys) {
     if (!keys.length) return;
@@ -204,40 +206,75 @@
     await loadAll();
   }
 
-  /* ---------- the drive drawer: Files · History · Archived indexes ---------- */
-  function drawer() {
-    let r = $('#dx-dr'); if (r) return r;
-    r = document.createElement('aside'); r.id = 'dx-dr'; r.className = 'dx-dr'; r.setAttribute('role', 'dialog'); r.setAttribute('aria-modal', 'false'); r.setAttribute('aria-labelledby', 'dx-dr-h'); r.hidden = true;
-    r.innerHTML = `<header class="dx-dh"><h2 id="dx-dr-h"></h2><button type="button" class="btn ghost dx-dx" data-dx="dclose" aria-label="Close">&times;</button></header>
-      <div class="dx-tabs" role="tablist" aria-label="Drive"><button type="button" role="tab" data-dx="dtab" data-tab="files">Files</button><button type="button" role="tab" data-dx="dtab" data-tab="history">History</button><button type="button" role="tab" data-dx="dtab" data-tab="archives">Archived indexes</button></div>
-      <section class="dx-pane" data-pane="files"><div class="dx-ban" id="dx-ban" role="status"></div><div class="dx-ff"><input id="dx-ff" type="search" placeholder="Find in this list" aria-label="Find in this list" autocomplete="off"></div><div class="dx-cr" id="dx-cr"></div><div class="dx-list" id="dx-list"></div><div class="dx-det" id="dx-det" aria-live="polite"></div></section>
-      <section class="dx-pane" data-pane="history" hidden><div class="dx-list dx-hist" id="dx-hist"></div></section>
-      <section class="dx-pane" data-pane="archives" hidden><div class="dx-list dx-arl" id="dx-arl"></div></section>`;
+  /* ---------- the drive drawer (ui/drawer.css family): Files · History · Archives. Two levels in Files: the list, then one file's detail with "← Files" ---------- */
+  const OPEN = { 'dx-dr': 0, 'dx-sd': 0 };
+  function mkDrawer(id, closeAct, inner) {
+    let r = document.getElementById(id); if (r) return r;
+    r = document.createElement('div'); r.id = id; r.className = 'dwr'; r.hidden = true;
+    r.innerHTML = `<div class="dw-scrim" data-dx="${closeAct}"></div><aside class="dw-panel" role="dialog" aria-modal="true" aria-labelledby="${id}-h">${inner}</aside>`;
     document.body.appendChild(r); return r;
   }
+  function showDrawer(r) { r.hidden = false; document.body.classList.add('dx-open'); requestAnimationFrame(() => r.classList.add('on')); }
+  function hideDrawer(r) { r.classList.remove('on'); setTimeout(() => { if (!r.classList.contains('on')) { r.hidden = true; if (!$('.dwr.on')) document.body.classList.remove('dx-open'); } }, 280); }
+  function drawer() {
+    return mkDrawer('dx-dr', 'dclose', `<header class="dw-head"><h2 id="dx-dr-h"></h2><button type="button" class="dw-x" data-dx="dclose" aria-label="Close">&times;</button></header>
+      <div class="dw-tabs"><div class="dw-tabrow" role="tablist" aria-label="Drive"><button type="button" role="tab" data-dx="dtab" data-tab="files">Files</button><button type="button" role="tab" data-dx="dtab" data-tab="history">History</button><button type="button" role="tab" data-dx="dtab" data-tab="archives">Archives</button></div></div>
+      <div class="dw-body" id="dx-body">
+        <section class="dx-pane" data-pane="files"><div id="dx-l1"><div class="dx-ban" id="dx-ban" role="status"></div><div class="dx-ff"><input id="dx-ff" type="search" placeholder="Find in this list" aria-label="Find in this list" autocomplete="off"></div><div class="dx-cr" id="dx-cr"></div><div class="dx-list" id="dx-list"></div></div><div id="dx-det" class="dx-l2" aria-live="polite" hidden></div></section>
+        <section class="dx-pane" data-pane="history" hidden><div class="dx-list dx-hist" id="dx-hist"></div></section>
+        <section class="dx-pane" data-pane="archives" hidden><div class="dx-list dx-arl" id="dx-arl"></div></section>
+      </div>`);
+  }
   function openDrawer(key, tab, opener, arch, path) {
-    closePop(false);
+    closePop(false); closeSel(false);
     const d = DX.cards.find((x) => x.key === key); if (!d) return;
-    const was = DX.dr; DX.dr = { key, tab: tab || 'files', path: path || '', arch: arch || null, sel: null, q: '', items: null, opener: (was && was.opener) || opener || document.activeElement, seq: 0 };
-    const r = drawer(); r.hidden = false; $('#dx-dr-h').textContent = d.name; $('#dx-ff').value = '';
-    document.body.classList.add('dx-open'); requestAnimationFrame(() => r.classList.add('on'));
+    const was = DX.dr; DX.dr = { key, tab: tab || 'files', path: path || '', arch: arch || null, sel: null, lvl: 1, scroll: 0, q: '', items: null, opener: (was && was.opener) || opener || document.activeElement, seq: 0 };
+    const r = drawer(); $('#dx-dr-h').textContent = d.name; $('#dx-ff').value = ''; showDrawer(r);
     paintDrawer(); const t = $(`[data-tab="${DX.dr.tab}"]`, r); if (t) t.focus({ preventScroll: true });
   }
   function closeDrawer() {
-    const r = $('#dx-dr'); if (!r || r.hidden) return; const o = DX.dr && DX.dr.opener; DX.dr = null;
-    r.classList.remove('on'); document.body.classList.remove('dx-open'); setTimeout(() => { if (!DX.dr) r.hidden = true; }, 220);
+    const r = $('#dx-dr'); if (!r || r.hidden || !DX.dr) return; const o = DX.dr.opener; DX.dr = null; hideDrawer(r);
     if (o && document.contains(o)) o.focus({ preventScroll: true });
+  }
+  function level(l2) {                                             /* Files has two levels in ONE scroll area; the list's scroll position is kept */
+    const D = DX.dr; if (!D) return; const body = $('#dx-body'), two = !!l2 && D.sel != null;
+    if (two && D.lvl !== 2) D.scroll = body.scrollTop;
+    D.lvl = two ? 2 : 1; $('#dx-l1').hidden = two; $('#dx-det').hidden = !two;
+    if (two) { paintDetail(); body.scrollTop = 0; const b = $('[data-dx="back"]'); if (b) b.focus({ preventScroll: true }); }
+    else { body.scrollTop = D.scroll || 0; const p = D.sel != null && $(`#dx-list [data-i="${D.sel}"]`); if (p) p.focus({ preventScroll: true }); }
   }
   function paintDrawer() {
     const D = DX.dr; if (!D) return; const r = drawer();
-    $$('[data-dx="dtab"]', r).forEach((b) => { const on = b.dataset.tab === D.tab; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; if (b.dataset.tab === 'archives') b.textContent = 'Archived indexes' + (arcs(D.key).length ? ' (' + arcs(D.key).length + ')' : ''); });
+    $$('[data-dx="dtab"]', r).forEach((b) => { const on = b.dataset.tab === D.tab; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; if (b.dataset.tab === 'archives') b.textContent = 'Archives' + (arcs(D.key).length ? ' (' + arcs(D.key).length + ')' : ''); });
     $$('.dx-pane', r).forEach((p) => { p.hidden = p.dataset.pane !== D.tab; });
+    $('#dx-body').scrollTop = 0; D.lvl = 1; D.scroll = 0; $('#dx-l1').hidden = false; $('#dx-det').hidden = true;
     if (D.tab === 'files') loadFiles(); else if (D.tab === 'history') loadHistory(); else paintArl();
   }
-  function banner() {
+
+  /* ---------- the selection drawer: Remove... ---------- */
+  function sdrawer() {
+    return mkDrawer('dx-sd', 'sclose', `<header class="dw-head"><h2 id="dx-sd-h"></h2><button type="button" class="dw-x" data-dx="sclose" aria-label="Close">&times;</button></header>
+      <div class="dw-body"><p class="dx-sx">Removes these drives' saved lists from DIT+. Nothing on the drives is changed.</p><div id="dx-sl"></div></div>
+      <footer class="dw-foot"><button type="button" class="btn pri" data-dx="rmgo"></button><button type="button" class="btn" data-dx="sclose">Cancel</button></footer>`);
+  }
+  function openSel(opener) {
+    const rows = [...DX.sel].map((k) => DX.cards.find((c) => c.key === k)).filter(Boolean); if (!rows.length) return;
+    closePop(false); closeDrawer(); const r = sdrawer(), n = rows.length;
+    DX.sd = { keys: rows.map((c) => c.key), opener };
+    $('#dx-sd-h').textContent = 'Remove ' + n + (n === 1 ? ' drive' : ' drives');
+    $('[data-dx="rmgo"]', r).textContent = 'Remove ' + n + (n === 1 ? ' drive' : ' drives');
+    $('#dx-sl').innerHTML = rows.map((c) => `<div class="dx-slr"><b class="dx-nmc" title="${esc(c.name)}">${mc(c.name)}</b><span class="chip dx-kind">${esc(kindOf(c))}</span><span class="dx-sz">${files(c.files)}</span></div>`).join('');
+    showDrawer(r); const g = $('[data-dx="rmgo"]', r); if (g) g.focus({ preventScroll: true });
+  }
+  function closeSel(focus) {
+    const r = $('#dx-sd'); if (!r || r.hidden || !DX.sd) return; const o = DX.sd.opener; DX.sd = null; hideDrawer(r);
+    if (focus && o && document.contains(o)) o.focus({ preventScroll: true });
+  }
+  const dayOnly = (t) => { const d = pd(t); return d ? d.toLocaleDateString('en-US', DT) : ''; };
+  function banner() {                                                              /* compact chips, left on the 24 px edge; equal space above and below */
     const D = DX.dr, d = DX.cards.find((x) => x.key === D.key) || {}, a = D.arch && arcs(D.key).find((x) => String(x.id) === String(D.arch));
-    if (a) return `<span><b>${esc(d.name)}, as it was for ${esc(a.project || a.label)}</b>, last indexed ${esc(when(a.to, 1))}. Read only: this list is kept, it is no longer on the drive.</span><button type="button" class="btn" data-dx="live" data-key="${esc(D.key)}">Back to the current list</button>`;
-    return `<span><b>Current list.</b> ${d.last ? 'Last indexed ' + esc(when(d.last.finished, 1)) + '.' : 'Not indexed yet.'}${d.attached ? '' : ' The drive is not plugged in; this is the saved list.'}</span>`;
+    if (a) return `<span class="dx-bchip" title="Read only: this list is kept, it is no longer on the drive."><b>Archive</b> · ${esc(a.project || a.label)} · as it was on ${esc(dayOnly(a.to))}</span><button type="button" class="btn" data-dx="live" data-key="${esc(D.key)}">Back to the current list</button>`;
+    return `<span class="dx-bchip"><b>Current list</b> · ${d.last ? 'indexed ' + esc(when(d.last.finished, 1)) : 'not indexed yet'}${d.attached ? '' : ' · drive not plugged in'}</span>`;
   }
   async function loadFiles() {
     const D = DX.dr; if (!D) return; const my = ++D.seq, ban = $('#dx-ban'), list = $('#dx-list'), q = $('#dx-ff').value.trim();
@@ -256,8 +293,8 @@
         $('#dx-cr').innerHTML = `<button type="button" class="dx-cb" data-dx="enter" data-path="">${esc((DX.cards.find((x) => x.key === D.key) || {}).name || 'Drive')}</button>` + parts.map((s, i) => `<span aria-hidden="true">/</span><button type="button" class="dx-cb" data-dx="enter" data-path="${esc(parts.slice(0, i + 1).join('/'))}">${esc(s)}</button>`).join('');
       }
       if (my !== D.seq) return;
-      const dirs = (D.folders || []).map((f) => `<button type="button" class="dx-row dir" data-dx="enter" data-path="${esc((D.path ? D.path + '/' : '') + f.name)}">${ico('folder')}<span class="dx-rn"><b>${esc(f.name)}</b><small>${files(f.files)} · ${fb(f.bytes)}</small></span><span class="dx-sz"></span></button>`).join('');
-      const fl = D.items.map((x, i) => { const k = kindKey(x), f = facts(x); return `<button type="button" class="dx-row${D.sel === i ? ' sel' : ''}" data-dx="pick" data-i="${i}" aria-pressed="${D.sel === i}">${picOf(x, k)}<span class="dx-rn"><b>${esc(x.name)}</b><small>${esc(q ? x.path : f.length ? f.join(' · ') : KIND_WORD[k])}</small></span><span class="dx-sz">${x.size != null ? fb(x.size) : ''}</span></button>`; }).join('');
+      const dirs = (D.folders || []).map((f) => `<button type="button" class="dx-row dir" data-dx="enter" data-path="${esc((D.path ? D.path + '/' : '') + f.name)}">${ico('folder')}<span class="dx-rn"><b class="dx-nmc" title="${esc(f.name)}">${mc(f.name)}</b><small>${files(f.files)} · ${fb(f.bytes)}</small></span><span class="dx-sz"></span></button>`).join('');
+      const fl = D.items.map((x, i) => { const k = kindKey(x), f = facts(x); return `<button type="button" class="dx-row${D.sel === i ? ' sel' : ''}" data-dx="pick" data-i="${i}" aria-pressed="${D.sel === i}">${picOf(x, k)}<span class="dx-rn"><b class="dx-nmc" title="${esc(x.name)}">${mc(x.name)}</b><small>${esc(q ? x.path : f.length ? f.join(' · ') : KIND_WORD[k])}</small></span><span class="dx-sz">${x.size != null ? fb(x.size) : ''}</span></button>`; }).join('');
       list.innerHTML = dirs + fl || `<p class="muted dx-none">${q ? 'Nothing matches in this list.' : 'This folder is empty.'}</p>`;
       paintDetail();
     } catch (e) { if (my === D.seq) list.innerHTML = `<p class="note bad dx-none">The list did not load. <span class="muted">${esc(e.message)}</span></p>`; }
@@ -279,13 +316,17 @@
   function paintDetail() {
     const D = DX.dr, h = $('#dx-det'); if (!D || !h) return;
     const x = D.sel != null && D.items ? D.items[D.sel] : null;
-    if (!x) { h.innerHTML = '<p class="muted">Pick a file to see what it is and where it is now.</p>'; return; }
+    if (!x) { h.innerHTML = ''; return; }
     const d = DX.cards.find((c) => c.key === D.key) || {}, a = D.arch && arcs(D.key).find((c) => String(c.id) === String(D.arch)), k = kindKey(x);
     const f = F(x), lab = f.res_label && res(x) ? res(x) + ' (' + f.res_label + ')' : res(x);
     const kv = [['Kind', KIND_WORD[k]], ['Size', x.size != null ? fb(x.size) : ''], ['Changed', x.mtime ? when(x.mtime, 1) : ''], ['Codec', f.codec], ['Length', f.duration != null && f.duration !== '' ? dur(f.duration) : ''], ['Picture size', lab], ['Frame rate', fps(x)], ['Sound', audio(x)], ['Timecode', f.timecode]].filter((r) => r[1]);
     const can = d.attached && !x.archived && !f.codec && f.duration == null && ['video', 'audio', 'image'].includes(k) && !x.probed;
     const note = x.probeErr ? `Could not read it: ${x.probeErr}` : !kv.some((r) => r[0] === 'Codec') && ['video', 'audio', 'image'].includes(k) && !can ? (d.attached ? 'No details for this file.' : 'No details are saved for this file. Plug the drive in to read them.') : '';
-    h.innerHTML = `<div class="dx-dh2">${picOf(x, k)}<b>${esc(x.name)}</b></div><dl>${kv.map((r) => `<dt>${esc(r[0])}</dt><dd>${esc(r[1])}</dd>`).join('')}</dl>${can ? `<p class="dx-pb"><button type="button" class="btn" data-dx="probe" ${x.probing ? 'disabled' : ''}>${x.probing ? 'Reading…' : 'Read details from the drive'}</button><span class="muted small">Reads this one file. Nothing is changed.</span></p>` : note ? `<p class="muted small dx-pb">${esc(note)}</p>` : ''}<p class="dx-wn"><b>Where is it now</b> ${esc(whereNow(x, d, a))}</p>${x.archived && x.note ? `<p class="muted small">${esc(x.note)}.</p>` : ''}`;
+    const t = thumbOf(x), big = t ? `<img alt="" src="${esc(t)}">` : ico(k);
+    h.innerHTML = `<div class="dx-bk2"><button type="button" class="btn" data-dx="back">&larr; Files</button></div><div class="dx-l2in"><div class="dx-big">${big}</div><h3 class="dx-title">${esc(x.name)}</h3>
+      <dl class="dx-kv">${kv.map((r) => `<dt>${esc(r[0])}</dt><dd>${esc(r[1])}</dd>`).join('')}</dl>
+      ${can ? `<p class="dx-pb"><button type="button" class="btn" data-dx="probe" ${x.probing ? 'disabled' : ''}>${x.probing ? 'Reading…' : 'Read details from the drive'}</button><span class="muted small">Reads this one file. Nothing is changed.</span></p>` : note ? `<p class="muted small dx-pb">${esc(note)}</p>` : ''}
+      <div class="dx-wn"><b>Where is it now</b><p>${esc(whereNow(x, d, a))}</p>${x.archived && x.note ? `<p class="muted small">${esc(x.note)}.</p>` : ''}</div></div>`;
   }
   async function loadHistory() {
     const D = DX.dr, h = $('#dx-hist'); if (!D) return; h.innerHTML = '<p class="muted dx-none">Loading…</p>';
@@ -337,7 +378,7 @@
         const att = x.attached !== undefined ? x.attached : (DX.cards.find((c) => c.key === x.drive_key) || {}).attached;
         const tags = [peer ? esc(peer) : '', (att === false || att === 0) && !arch ? 'not plugged in' : '', arch ? (x.note || 'archived, no longer on the drive') : ''].filter(Boolean).map((t) => `<span class="chip${/archived/.test(t) ? ' warn' : ''}">${t}</span>`).join('');
         const can = !peer && x.drive_key;
-        return `<${can ? 'button type="button" data-dx="found" data-key="' + esc(x.drive_key) + '" data-path="' + esc(dir) + '" data-arch="' + esc(x.archive_id != null ? x.archive_id : '') + '"' : 'div'} class="dx-res">${picOf(x, k)}<span class="dx-rn"><b>${esc(nm)}</b><small>${esc(x.drive)} / ${esc(dir)}${f.length ? ' · ' + esc(f.join(' · ')) : ''}</small></span><span class="dx-tg">${tags}<span class="dx-sz">${x.size != null ? fb(x.size) : ''}</span></span></${can ? 'button' : 'div'}>`;
+        return `<${can ? 'button type="button" data-dx="found" data-key="' + esc(x.drive_key) + '" data-path="' + esc(dir) + '" data-arch="' + esc(x.archive_id != null ? x.archive_id : '') + '"' : 'div'} class="dx-res">${picOf(x, k)}<span class="dx-rn"><b class="dx-nmc" title="${esc(nm)}">${mc(nm)}</b><small>${esc(x.drive)} / ${esc(dir)}${f.length ? ' · ' + esc(f.join(' · ')) : ''}</small></span><span class="dx-tg">${tags}<span class="dx-sz">${x.size != null ? fb(x.size) : ''}</span></span></${can ? 'button' : 'div'}>`;
       };
       const rows = r.results.map((x) => row(x)).concat(pr.results.map((x) => row(x, x.peer || 'other Mac')));
       h.innerHTML = rows.join('') || '<p class="muted">Nothing found in the saved lists' + (DX.inc ? '' : ' (archived indexes are skipped)') + '.</p>';
@@ -353,7 +394,7 @@
       <div class="dx-fd"><input id="dx-q" type="search" placeholder="Search every indexed drive and card" aria-label="Search every indexed drive and card" autocomplete="off"><label class="chk"><input type="checkbox" id="dx-inc"${DX.inc ? ' checked' : ''}> Include archived indexes</label><div id="dx-sr" class="dx-sr" aria-live="polite" hidden></div></div>
       <p class="muted small dx-hint">Searches the saved lists. The drives do not need to be plugged in.</p>
             <h2 class="sec">Drives</h2>
-      <div class="row ixbar"><label class="f">Show<select id="dx-show">${opt('live', 'Active', DX.show)}${opt('removed', 'Removed', DX.show)}${opt('all', 'All', DX.show)}</select></label><label class="f">Kind<select id="dx-kind"><option value="">All kinds</option>${KINDS.map(([v, l]) => opt(v, l, DX.kind)).join('')}</select></label><label class="f">Not plugged in for more than<input id="dx-away" type="number" min="0" max="3650" placeholder="days" value="${esc(DX.away)}" size="5"></label>${S.ro ? '' : '<button type="button" class="btn" data-dx="selall">Select all shown</button><button type="button" class="btn pri" data-dx="rmsel" disabled>Remove selected (0)</button>'}</div>
+      <div class="row ixbar"><label class="f">Show<select id="dx-show">${opt('live', 'Active', DX.show)}${opt('removed', 'Removed', DX.show)}${opt('all', 'All', DX.show)}</select></label><label class="f">Kind<select id="dx-kind"><option value="">All kinds</option>${KINDS.map(([v, l]) => opt(v, l, DX.kind)).join('')}</select></label><label class="f">Not plugged in for more than<input id="dx-away" type="number" min="0" max="3650" placeholder="days" value="${esc(DX.away)}" size="5"></label>${S.ro ? '' : '<button type="button" class="btn" data-dx="selall">Select all shown</button><span class="dx-sel" id="dx-sel"><b id="dx-seln">0 selected</b><button type="button" class="btn pri" data-dx="rmsel" disabled>Remove…</button><button type="button" class="btn" data-dx="selclear" disabled>Clear</button></span>'}</div>
       <div class="grid dx-grid" id="dx-grid"><span class="skel"></span></div>
       <h2 class="sec">Archived indexes</h2><div class="panel dx-slot" id="dx-arch"><span class="skel"></span></div>
       <h2 class="sec">Backup drives</h2><div class="panel dx-slot" id="dx-bk"><span class="skel"></span></div>
@@ -379,7 +420,11 @@
     const a = b.dataset.dx, key = b.dataset.key, d = DX.cards.find((x) => x.key === key);
     switch (a) {
       case 'selall': $$('.dxc').forEach((c) => { DX.sel.add(c.dataset.key); c.checked = true; }); return syncSel();
-      case 'rmsel': return remove([...DX.sel]);
+      case 'rmsel': return openSel(b);
+      case 'selclear': DX.sel.clear(); $$('.dxc').forEach((c) => { c.checked = false; }); return syncSel();
+      case 'rmgo': { const k = DX.sd && DX.sd.keys; closeSel(false); return k && remove(k); }
+      case 'sclose': return closeSel(true);
+      case 'back': return level(false);
       case 'remove': return remove([key]);
       case 'restore': try { await post('/index/restore', { drives: [key] }); toast('Restored'); } catch (er) { toast(er.message, 5000); } return loadAll();
       case 'browse': return openDrawer(key, 'files', b);
@@ -397,7 +442,7 @@
       case 'dclose': return closeDrawer();
       case 'dtab': if (DX.dr) { DX.dr.tab = b.dataset.tab; paintDrawer(); } return;
       case 'enter': if (DX.dr) { DX.dr.path = b.dataset.path; DX.dr.sel = null; $('#dx-ff').value = ''; loadFiles(); } return;
-      case 'pick': if (DX.dr) { DX.dr.sel = +b.dataset.i; $$('.dx-row.sel').forEach((r) => { r.classList.remove('sel'); r.setAttribute('aria-pressed', 'false'); }); b.classList.add('sel'); b.setAttribute('aria-pressed', 'true'); paintDetail(); } return;
+      case 'pick': if (DX.dr) { DX.dr.sel = +b.dataset.i; level(true); } return;
       case 'probe': return probe();
       case 'arch-open': return openDrawer(key, 'files', DX.dr ? null : b, b.dataset.id);
       case 'live': if (DX.dr) { DX.dr.arch = null; DX.dr.path = ''; DX.dr.sel = null; loadFiles(); } return;
@@ -408,7 +453,13 @@
     if (e.key === 'Escape') {
       const sr = $('#dx-sr'); if (sr && !sr.hidden && !DX.pop && !DX.dr) { e.preventDefault(); e.stopPropagation(); sr.hidden = true; const q = $('#dx-q'); if (q) q.focus({ preventScroll: true }); return; }
       if (DX.pop) { e.preventDefault(); e.stopPropagation(); closePop(true); return; }
+      if (DX.sd) { e.preventDefault(); e.stopPropagation(); closeSel(true); return; }
       if (DX.dr) { e.preventDefault(); e.stopPropagation(); closeDrawer(); return; }
+    }
+    if (e.key === 'Tab' && (DX.dr || DX.sd) && !DX.pop) {
+      const r = $('.dwr.on'); const f = r ? $$('button:not([disabled]),input,[tabindex="0"]', r).filter((x) => x.offsetParent !== null) : []; if (f.length) {
+        const i = f.indexOf(document.activeElement);
+        if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); } else if (!e.shiftKey && (i === f.length - 1 || i < 0)) { e.preventDefault(); f[0].focus(); } }
     }
     if (e.key === 'Tab' && DX.pop) {
       const f = $$('button:not([disabled]),input', DX.pop.el).filter((x) => !x.closest('[inert]')); if (!f.length) return;

@@ -138,12 +138,12 @@ try:
                     bx = pg.evaluate("(()=>{const r=document.querySelector('.dx-tick').getBoundingClientRect();return [r.width,r.height]})()"); check(bx[0] >= 43.5 and bx[1] >= 43.5, ("UX-10 tick box target", bx))
                     check(pg.evaluate("document.documentElement.scrollWidth-document.documentElement.clientWidth") <= 1, "no sideways scroll at 390")
                 wbtn = lambda: pg.evaluate("document.querySelector('[data-dx=rmsel]').getBoundingClientRect().width")
-                w0 = wbtn(); other0 = boxes(".dx-card")
+                pg.locator(".dxc").first.scroll_into_view_if_needed(); pg.wait_for_timeout(100); w0 = wbtn(); other0 = boxes(".dx-card")
                 pg.evaluate("document.querySelector('#main').firstElementChild.__keep=1")
-                pg.focus(".dxc"); pg.keyboard.press("Space"); pg.wait_for_timeout(300)
+                pg.evaluate("document.querySelector('.dxc').focus({preventScroll:true})"); pg.keyboard.press("Space"); pg.wait_for_timeout(300)
                 check(pg.evaluate("document.activeElement.classList.contains('dxc')") and pg.evaluate("document.querySelector('#main').firstElementChild.__keep===1"), "UX-5 tick box keeps focus, page not redrawn " + tag)
                 check(abs(wbtn() - w0) < .6, ("UX-7 Remove selected width", w0, wbtn()))
-                pg.locator(".dxc").nth(1).focus(); pg.keyboard.press("Space"); pg.wait_for_timeout(200)             # a second box from the keyboard, still in place
+                pg.evaluate("document.querySelectorAll('.dxc')[1].focus({preventScroll:true})"); pg.keyboard.press("Space"); pg.wait_for_timeout(200)             # a second box from the keyboard, still in place
                 check(pg.evaluate("DITDrivesTab.state.sel.size") >= 1 and abs(wbtn() - w0) < .6, "UX-5/7 second tick")
                 moved(other0, boxes(".dx-card"), "UX-7 ticking moves no card " + tag)
                 pg.focus("#dx-kind"); pg.select_option("#dx-kind", "card"); pg.wait_for_timeout(900)

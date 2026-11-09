@@ -58,6 +58,9 @@ def facts(r):
     return r
 
 
+HALF = """()=>{const bad=[];document.querySelectorAll('.dwr *').forEach(e=>{const cs=getComputedStyle(e);if(cs.display==='none')return;const K=['Top','Right','Bottom','Left'];const w=K.map(k=>cs['border'+k+'Style']==='none'?0:parseFloat(cs['border'+k+'Width']));const n=w.filter(x=>x>0).length;if(n&&n<4){const pc=getComputedStyle(e.parentElement);const full=K.every(k=>pc['border'+k+'Style']!=='none'&&parseFloat(pc['border'+k+'Width'])>0);if(!(full&&n===1&&w[2]>0)&&!e.matches('.dw-panel'))bad.push(e.tagName+'.'+e.className+' '+w)}});return bad.slice(0,8)}"""
+
+
 def install(pg):
     def known(route):
         req = route.request; url = req.url.split("/api/drives/")[1]; M["calls"].append((req.method, url, req.post_data))
@@ -96,12 +99,12 @@ def install(pg):
 
 AUDIT = """()=>{
   const bad=[], left=[]; const rad=(cs)=>['borderTopLeftRadius','borderTopRightRadius','borderBottomLeftRadius','borderBottomRightRadius'].some(k=>parseFloat(cs[k])>0);
-  const mine=document.querySelectorAll('#dx-root *, #dx-pop *, #dx-pop, #dx-dr *, #dx-dr, #dv-panel *');
+  const mine=document.querySelectorAll('#dx-root *, #dx-pop *, #dx-pop, #dx-dr *, #dx-dr, #dx-sd *, #dx-sd, #dv-panel *');
   mine.forEach(e=>{ const cs=getComputedStyle(e); if(cs.display==='none')return;
     if(rad(cs)&&!e.matches('i.dot'))bad.push(e.tagName+'.'+e.className+' '+cs.borderTopLeftRadius);
     ['::before','::after'].forEach(p=>{const c2=getComputedStyle(e,p); if(c2.content&&c2.content!=='none'&&rad(c2))bad.push(e.tagName+'.'+e.className+p)});
     const lw=parseFloat(cs.borderLeftWidth), rw=parseFloat(cs.borderRightWidth);
-    if(cs.borderLeftStyle!=='none'&&lw>=2&&lw>rw&&!e.matches('#dx-dr'))left.push(e.tagName+'.'+e.className+' left '+lw);
+    if(cs.borderLeftStyle!=='none'&&lw>=2&&lw>rw&&!e.matches('.dw-panel'))left.push(e.tagName+'.'+e.className+' left '+lw);
     if(/inset\\s+-?[1-9]\\d*px\\s+0(px)?\\s+0/.test(cs.boxShadow))left.push(e.tagName+'.'+e.className+' inset shadow');
   }); return {bad:[...new Set(bad)].slice(0,10), left:[...new Set(left)].slice(0,10)};}"""
 # every structural box of the page, keyed by tag + class + data attrs; y includes the scroll of the page only
@@ -137,6 +140,7 @@ try:
 
         def audit(tag):
             r = pg.evaluate(AUDIT); ck(not r["bad"] and not r["left"], "look A " + tag + " " + str(r))
+            h = pg.evaluate(HALF); ck(not h, "drawer borders are complete boxes or none, never half: " + tag + " " + str(h))
 
         def boxes(sel=SEL):
             return pg.evaluate(BOXES, sel)
@@ -168,6 +172,7 @@ try:
         ck(max(left) - min(left) <= 1 and max(left) <= 20, "texts share the left edge " + str(left))
         w = pg.evaluate("el=>[...el.querySelectorAll('.dx-act .btn')].map(b=>Math.round(b.getBoundingClientRect().width))", sony.element_handle())
         ck(max(w) - min(w) <= 1, "four equal buttons " + str(w))
+        hh = pg.evaluate("[...document.querySelectorAll('.dx-card .dx-act .btn')].map(b=>Math.round(b.getBoundingClientRect().height))"); ck(len(set(hh)) == 1, "card buttons: one height " + str(hh))
         txt = pg.inner_text("#dx-grid")
         ck("(+" not in txt and "/ -" not in txt and "~" not in txt, "no (+n / -n / ~n) left")
         ck("files added" in txt, "plain words for what changed")
@@ -237,28 +242,47 @@ try:
         same(base, boxes(), "the drawer slides over the page, nothing under it moves")
         rows = pg.locator("#dx-list .dx-row"); ck(rows.count() == 2 + 0 or rows.count() >= 2, rows.count())
         ck("A001" in pg.inner_text("#dx-list") and "MEDIA" in pg.inner_text("#dx-list"), pg.inner_text("#dx-list"))
-        ck("Current list." in pg.inner_text("#dx-ban"), pg.inner_text("#dx-ban"))
+        ck("current list" in pg.inner_text("#dx-ban").lower(), pg.inner_text("#dx-ban"))
         pg.click('#dx-list [data-path="A001"]'); pg.wait_for_selector('#dx-list [data-dx="pick"]'); pg.wait_for_timeout(300)
-        lt = pg.inner_text("#dx-list")
+        lt = pg.inner_text("#dx-list").replace("\n", " ")
         ck("ProRes 422 HQ · 0:42 · 3840×2160" in lt, lt[:400])
         ck(pg.locator("#dx-list .dx-th").count() >= 1, "a thumbnail for a file DIT+ offloaded")
         ck(pg.locator("#dx-list svg.dx-ic.video").count() >= 1 and pg.locator("#dx-list svg.dx-ic.doc").count() >= 1 and pg.locator("#dx-list svg.dx-ic.folder").count() >= 1, "kind icons")
-        ck("Pick a file" in pg.inner_text("#dx-det"), "detail slot has its hint")
-        d0 = pg.evaluate("(()=>{const r=document.querySelector('#dx-det').getBoundingClientRect();const l=document.querySelector('#dx-list').getBoundingClientRect();return [r.y,r.height,l.y,l.height]})()")
-        pg.locator('#dx-list [data-dx="pick"]').first.click(); pg.wait_for_timeout(200)
+        LEFT = "(()=>{const pn=document.querySelector('#dx-dr .dw-panel').getBoundingClientRect().left;const q=(s)=>{const e=document.querySelector(s);return e?Math.round(e.getBoundingClientRect().left-pn):null};return [q('#dx-dr-h'),q('#dx-dr .dw-tabrow'),q('#dx-ban .dx-bchip'),q('input#dx-ff'),q('#dx-cr button'),q('#dx-list'),q('#dx-list .dx-row svg, #dx-list .dx-row img'),q('#dx-list .dx-row .dx-nmc')]})()"
+        le = pg.evaluate(LEFT); ck(all(x in (24, 25) for x in le[:6]) and le[6] in (37, 38) and le[7] in (77, 78), "one left edge (24 px) for every element of the list level: " + str(le))
+        tb = pg.evaluate("[...document.querySelectorAll('#dx-dr .dw-tabrow button')].map(b=>{const r=b.getBoundingClientRect(),c=getComputedStyle(b);return [Math.round(r.width),Math.round(r.height),c.borderTopWidth+c.borderRightWidth+c.borderBottomWidth+c.borderLeftWidth,c.backgroundColor,c.textTransform,c.fontWeight]})")
+        ck(len(tb) == 3 and max(t[0] for t in tb) - min(t[0] for t in tb) <= 1 and len({t[1] for t in tb}) == 1 and all(t[2] == '1px1px1px1px' for t in tb) and all(t[4] == 'uppercase' and t[5] in ('700', 'bold') for t in tb) and tb[0][3] != tb[1][3] and tb[1][3] == tb[2][3], 'tabs: equal boxes, complete 4-side borders, uppercase bold, only the selected one filled ' + str(tb))
+        gap = pg.evaluate("(()=>{const r=document.querySelector('#dx-dr .dw-tabrow').getBoundingClientRect(), t=document.querySelector('#dx-dr .dw-tabs').getBoundingClientRect(); return Math.round(t.bottom-r.bottom)})()"); ck(gap >= 12, 'a gap under the tab row: ' + str(gap))
+        pw = pg.evaluate("Math.round(document.querySelector('#dx-dr .dw-panel').getBoundingClientRect().width)")
+        ck(pw == 560, "drawer width " + str(pw))
+        ck(pg.evaluate("getComputedStyle(document.querySelector('#dx-dr .dw-scrim')).opacity") == "1" and pg.evaluate("getComputedStyle(document.querySelector('#dx-dr .dw-scrim')).backgroundColor") != "rgba(0, 0, 0, 0)", "the page behind is dimmed by a scrim")
+        rh = pg.evaluate("[...document.querySelectorAll('#dx-list .dx-row')].map(r=>Math.round(r.getBoundingClientRect().height))"); ck(set(rh) == {52}, "fixed row height " + str(rh))
+        ck(pg.evaluate("[...document.querySelectorAll('#dx-list .dx-sz')].filter(e=>e.textContent).every(e=>getComputedStyle(e).textAlign==='right')"), "sizes right aligned")
+        ck("current list" in pg.inner_text("#dx-ban").lower() and pg.evaluate("document.querySelector('#dx-det').hidden"), "level 1 shows the list, not the detail")
+        audit("drawer files"); shot("drawer-files-detail")
+        # the list keeps its scroll position when a file is opened and closed again
+        pg.evaluate("document.querySelector('#dx-list').style.paddingBottom='1800px'"); pg.evaluate("document.querySelector('#dx-body').scrollTop=240"); pg.wait_for_timeout(100)
+        pg.evaluate("document.querySelector('#dx-list [data-dx=pick]').click()"); pg.wait_for_timeout(250)
+        ck(pg.evaluate("document.querySelector('#dx-l1').hidden") and not pg.evaluate("document.querySelector('#dx-det').hidden") and "← Files" in pg.inner_text("#dx-det"), "a file replaces the list with its detail and a back button")
         dt = pg.inner_text("#dx-det")
         for t in ("Kind", "Video", "Codec", "ProRes 422 HQ", "Length", "0:42", "Picture size", "3840×2160", "Where is it now", "Timecode", "01:02:03:04", "4K UHD", "On SONY-CARD-01. Also on EAGLE-SSD (not plugged in)"):
             ck(t in dt, "detail: " + t + " | " + dt)
-        d1 = pg.evaluate("(()=>{const r=document.querySelector('#dx-det').getBoundingClientRect();const l=document.querySelector('#dx-list').getBoundingClientRect();return [r.y,r.height,l.y,l.height]})()")
-        ck(d0 == d1, "the detail box and the list keep their size when a file is picked " + str(d0) + str(d1))
-        audit("drawer files"); shot("drawer-files-detail")
+        xs = pg.evaluate("[...document.querySelectorAll('#dx-det dd')].map(e=>Math.round(e.getBoundingClientRect().left))"); ck(len(set(xs)) == 1, "all values share one column " + str(xs))
+        pg.evaluate("document.querySelector('#dx-body').scrollTop=99999"); pg.wait_for_timeout(100)
+        cut = pg.evaluate("(()=>{const b=document.querySelector('#dx-body').getBoundingClientRect(), w=document.querySelector('#dx-det .dx-wn').getBoundingClientRect(); return [Math.round(w.bottom), Math.round(b.bottom)]})()")
+        ck(cut[0] <= cut[1] + 1, "nothing is cut off: the last block can be scrolled fully into view " + str(cut))
+        pg.evaluate("document.querySelector('#dx-body').scrollTop=0"); shot("drawer-file-level2"); audit("drawer level 2")
+        pg.click('[data-dx="back"]'); pg.wait_for_timeout(250)
+        ck(pg.evaluate("document.querySelector('#dx-body').scrollTop") == pg.evaluate("DITDrivesTab.state.dr.scroll") > 100, "the list scroll position is kept: " + str(pg.evaluate("document.querySelector('#dx-body').scrollTop")))
+        pg.evaluate("document.querySelector('#dx-list').style.paddingBottom=''")
         pg.locator('#dx-list [data-dx="pick"]', has_text="A001C004").click(); pg.wait_for_timeout(200)
         ck("Read details from the drive" in pg.inner_text("#dx-det") and "Reads this one file" in pg.inner_text("#dx-det"), pg.inner_text("#dx-det"))
         pg.click('[data-dx="probe"]'); pg.wait_for_timeout(500)
         ck("H.264" in pg.inner_text("#dx-det") and "1920×1080" in pg.inner_text("#dx-det") and any(c[1].startswith("index/file") and "probe=1" in c[1] for c in M["calls"]), pg.inner_text("#dx-det"))
+        pg.click('[data-dx="back"]'); pg.wait_for_timeout(200)
         pg.click('#dx-list [data-path=""], #dx-cr [data-path=""]'); pg.wait_for_timeout(300)
         pg.fill("#dx-ff", "A001C002"); pg.wait_for_timeout(700)
-        ck("A001C002" in pg.inner_text("#dx-list") and pg.locator("#dx-list .dx-row").count() == 1, pg.inner_text("#dx-list"))
+        ck("A001C002" in pg.inner_text("#dx-list").replace("\n", "") and pg.locator("#dx-list .dx-row").count() == 1, pg.inner_text("#dx-list"))
         pg.fill("#dx-ff", ""); pg.wait_for_timeout(500)
         # History in words
         pg.click('[data-dx="dtab"][data-tab="history"]'); pg.wait_for_selector("#dx-hist .dx-hr"); ht = pg.inner_text("#dx-hist")
@@ -272,9 +296,11 @@ try:
         card("EAGLE-SSD").locator('[data-dx="browse"]').click(); pg.wait_for_selector("#dx-list .dx-row"); pg.click('#dx-list [data-path="A001"]'); pg.wait_for_selector('#dx-list [data-dx="pick"]')
         pg.locator('#dx-list [data-dx="pick"]').first.click(); pg.wait_for_timeout(200)
         ck("On EAGLE-SSD, not plugged in. Also on SONY-CARD-01" in pg.inner_text("#dx-det"), pg.inner_text("#dx-det"))
-        ck("not plugged in" in pg.inner_text("#dx-ban"), pg.inner_text("#dx-ban"))
+        ck("not plugged in" in pg.inner_text("#dx-ban").lower(), pg.inner_text("#dx-ban"))
+        pg.click('[data-dx="back"]'); pg.wait_for_timeout(200)
         pg.locator('#dx-list [data-dx="pick"]', has_text="A001C004").click(); pg.wait_for_timeout(200)
         ck("Plug the drive in to read them" in pg.inner_text("#dx-det") and "Read details" not in pg.inner_text("#dx-det"), "an offline file with no saved facts: no read button, a plain reason: " + pg.inner_text("#dx-det"))
+        pg.click('[data-dx="back"]'); pg.wait_for_timeout(200)
         pg.locator('#dx-list [data-dx="pick"]').first.click(); pg.wait_for_timeout(200)
         shot("drawer-offline-file")
         pg.keyboard.press("Escape"); pg.wait_for_timeout(400)
@@ -284,22 +310,25 @@ try:
         shot("drawer-archives")
         pg.locator('#dx-arl [data-dx="arch-open"]').first.click(); pg.wait_for_selector("#dx-ban .btn"); pg.wait_for_timeout(300)
         bt = pg.inner_text("#dx-ban")
-        ck("ARCH05, as it was for 2026-10-OLD-SPOT, last indexed today" in bt and "Read only" in bt, bt)
+        ck("archive · 2026-10-old-spot · as it was on" in bt.lower().replace("\n", " ") and "Back to the current list" in bt, bt)
+        ch = pg.evaluate("[...document.querySelectorAll('#dx-ban .dx-bchip, #dx-ban .btn')].map(e=>Math.round(e.getBoundingClientRect().height))"); ck(ch == [26, 26], "the archive chip and its button are small boxes of chip height " + str(ch))
+        ck(pg.evaluate("(()=>{const b=document.querySelector('#dx-ban').getBoundingClientRect(),c=document.querySelector('#dx-ban .dx-bchip').getBoundingClientRect();return Math.round(c.top-b.top)===Math.round(b.bottom-c.bottom)})()"), "equal space above and below the chip")
         pg.click('#dx-list [data-path="2026-10-OLD"]'); pg.wait_for_selector('#dx-list [data-path="2026-10-OLD/DAY01"]'); pg.click('#dx-list [data-path="2026-10-OLD/DAY01"]'); pg.wait_for_selector('#dx-list [data-dx="pick"]'); pg.locator('#dx-list [data-dx="pick"]').first.click(); pg.wait_for_timeout(200)
         ck("Archived. No longer on ARCH05, and not in any other list." in pg.inner_text("#dx-det"), pg.inner_text("#dx-det"))
         shot("drawer-archive-browse")
+        pg.click('[data-dx="back"]'); pg.wait_for_timeout(200)
         pg.fill("#dx-ff", "A001C010"); pg.wait_for_timeout(800)
-        ck(pg.locator("#dx-list .dx-row").count() == 1 and "A001C010_261101_R1AB.mov" in pg.inner_text("#dx-list"), "an archived index is searchable: " + pg.inner_text("#dx-list"))
+        ck(pg.locator("#dx-list .dx-row").count() == 1 and "A001C010_261101_R1AB.mov" in pg.inner_text("#dx-list").replace("\n", ""), "an archived index is searchable: " + pg.inner_text("#dx-list"))
         shot("drawer-archive-search")
         pg.click('#dx-ban [data-dx="live"]'); pg.wait_for_timeout(400)
-        ck("Current list." in pg.inner_text("#dx-ban"), "back to the current list")
+        ck("current list" in pg.inner_text("#dx-ban").lower(), "back to the current list")
         pg.keyboard.press("Escape"); pg.wait_for_timeout(400)
 
         # ---- 6. find a file, with and without archives
         base = boxes()
         pg.evaluate("scrollTo(0,0)"); base = boxes()
         pg.fill("#dx-q", "a001c001"); pg.wait_for_selector("#dx-sr .dx-res"); pg.wait_for_timeout(500)
-        st = pg.inner_text("#dx-sr")
+        st = pg.inner_text("#dx-sr").replace("\n", "")
         ck("A001C001_260915_F1ST.mov" in st and "archived, no longer on the drive" in st and "not plugged in" in st and "A001C001_261108_R1AB.mov" in st, st)
         ck("ProRes 422 HQ" in st, "media facts in results")
         same(base, boxes(), "results slide over the page, nothing under them moves")
@@ -308,7 +337,7 @@ try:
         ck("archived, no longer on the drive" not in pg.inner_text("#dx-sr") and "A001C001" in pg.inner_text("#dx-sr"), "archives skipped")
         pg.check("#dx-inc"); pg.wait_for_timeout(500)
         pg.locator('#dx-sr [data-dx="found"][data-arch]:not([data-arch=""])').first.click(); pg.wait_for_selector("#dx-dr.on"); pg.wait_for_timeout(500)
-        ck("as it was for 2026-09-FIRST-FILM" in pg.inner_text("#dx-ban"), "an archived result opens its archive: " + pg.inner_text("#dx-ban"))
+        ck("2026-09-first-film" in pg.inner_text("#dx-ban").lower(), "an archived result opens its archive: " + pg.inner_text("#dx-ban"))
         pg.keyboard.press("Escape"); pg.wait_for_timeout(400)
         pg.fill("#dx-q", "")
 
@@ -320,9 +349,25 @@ try:
         pg.click("#undo-go"); pg.wait_for_timeout(900)
         ck(pg.locator(".dx-card").count() == 5, "Undo brings it back")
         pg.locator(".dx-card .dxc").nth(1).check(); pg.locator(".dx-card .dxc").nth(2).check(); pg.wait_for_timeout(200)
-        ck("Remove selected (2)" in pg.inner_text('[data-dx="rmsel"]'), "selection count")
-        same(base, boxes(), "ticking boxes moves nothing", skip=("BUTTON.btn|rmsel",))
-        pg.click('[data-dx="rmsel"]'); pg.wait_for_selector("#undo:not([hidden])"); pg.wait_for_timeout(600)
+        ck("2 selected" in pg.inner_text("#dx-sel").lower() and pg.evaluate("getComputedStyle(document.querySelector('#dx-sel')).visibility") == "visible" and "Remove…" in pg.inner_text("#dx-sel") and "Clear" in pg.inner_text("#dx-sel"), "selection bar: " + pg.inner_text("#dx-sel"))
+        same(base, boxes(), "ticking boxes (the selection bar appears in its reserved slot) moves nothing")
+        pg.click('[data-dx="selclear"]'); pg.wait_for_timeout(150)
+        ck(pg.locator(".dxc:checked").count() == 0 and pg.evaluate("getComputedStyle(document.querySelector('#dx-sel')).visibility") == "hidden", "Clear unticks everything")
+        same(base, boxes(), "clearing moves nothing")
+        pg.click('[data-dx="selall"]'); pg.wait_for_timeout(150); ck(pg.locator(".dxc:checked").count() == 5 and "5 selected" in pg.inner_text("#dx-sel").lower(), "Select all shown")
+        pg.click('[data-dx="selclear"]'); pg.locator(".dx-card .dxc").nth(1).check(); pg.locator(".dx-card .dxc").nth(2).check(); pg.wait_for_timeout(150)
+        pg.evaluate("scrollTo(0,0)"); base = boxes()
+        shot("drives-selection-bar")
+        pg.click('[data-dx="rmsel"]'); pg.wait_for_selector("#dx-sd.on"); pg.wait_for_timeout(450)
+        sd = pg.inner_text("#dx-sd")
+        for t in ("Remove 2 drives", "Removes these drives' saved lists from DIT+. Nothing on the drives is changed.", "files", "Cancel"):
+            ck(t in sd, "remove drawer: " + t + " | " + sd)
+        ck(pg.locator("#dx-sl .dx-slr").count() == 2 and pg.locator('#dx-sd [data-dx="rmgo"]').inner_text().strip() == "Remove 2 drives", "the selected drives are listed with the boxed primary button")
+        same(base, boxes(), "the Remove drawer slides over the page")
+        audit("selection drawer"); shot("drives-selected-drawer")
+        pg.keyboard.press("Escape"); pg.wait_for_timeout(350); ck(pg.locator("#dx-sd.on").count() == 0 and pg.locator(".dxc:checked").count() == 2, "Esc closes it, the selection stays")
+        pg.click('[data-dx="rmsel"]'); pg.wait_for_selector("#dx-sd.on"); pg.wait_for_timeout(300); pg.mouse.click(20, 400); pg.wait_for_timeout(350); ck(pg.locator("#dx-sd.on").count() == 0, "a click on the dimmed page closes it")
+        pg.click('[data-dx="rmsel"]'); pg.wait_for_selector("#dx-sd.on"); pg.wait_for_timeout(300); pg.click('#dx-sd [data-dx="rmgo"]'); pg.wait_for_selector("#undo:not([hidden])"); pg.wait_for_timeout(600)
         ck(pg.locator(".dx-card").count() == 3, pg.locator(".dx-card").count()); pg.click("#undo-go"); pg.wait_for_timeout(900)
         pg.select_option("#dx-show", "removed"); pg.wait_for_timeout(500); ck(pg.locator(".dx-card").count() == 0 and "Nothing removed" in pg.inner_text("#dx-grid"), "removed view is empty after Undo")
         pg.select_option("#dx-show", "live"); pg.wait_for_timeout(500)
@@ -367,7 +412,7 @@ try:
         # ---- 9. an older server (no archives route): the page still works
         pre = list(errs); M["api"] = False; go()
         ck(pg.locator(".dx-card").count() == 5 and "once the server supports" in pg.inner_text("#dx-arch"), pg.inner_text("#dx-arch"))
-        M["api"] = True; extra = errs[len(pre):]; errs[:] = pre; ck(all("404" in e for e in extra), "only the mocked 404 of the older-server phase: " + str(extra)); go()
+        M["api"] = True; pg.evaluate("DITDrivesTab.state.archOff=false"); extra = errs[len(pre):]; errs[:] = pre; ck(all("404" in e for e in extra), "only the mocked 404 of the older-server phase: " + str(extra)); go()
 
         # ---- 10. phone width
         pg.set_viewport_size({"width": 390, "height": 844}); pg.wait_for_timeout(500); go()
@@ -382,13 +427,27 @@ try:
         pg.click('[data-dx="pop-new"]'); pg.wait_for_timeout(200); shot("reindex-popover-new-project")
         pg.keyboard.press("Escape"); pg.wait_for_timeout(200)
         card("SONY-CARD-01").locator('[data-dx="browse"]').click(); pg.wait_for_selector("#dx-dr.on .dx-row"); pg.wait_for_timeout(400)
-        pg.click('#dx-list [data-path="A001"]'); pg.wait_for_selector('#dx-list [data-dx="pick"]'); pg.locator('#dx-list [data-dx="pick"]').first.click(); pg.wait_for_timeout(300)
+        pg.click('#dx-list [data-path="A001"]'); pg.wait_for_selector('#dx-list [data-dx="pick"]'); pg.wait_for_timeout(300)
         ck(pg.evaluate("document.documentElement.scrollWidth-document.documentElement.clientWidth") <= 1, "390 px drawer: no sideways scroll")
+        le = pg.evaluate(LEFT); ck(all(x in (24, 25) for x in le[:6]), "390 px: one left edge " + str(le))
+        ck(pg.evaluate("Math.round(document.querySelector('#dx-dr .dw-panel').getBoundingClientRect().width)") == 390, "the drawer is full width on a phone")
         shot("drawer-files-detail")
+        pg.locator('#dx-list [data-dx="pick"]').first.click(); pg.wait_for_timeout(300)
+        pg.evaluate("document.querySelector('#dx-body').scrollTop=99999"); cut = pg.evaluate("(()=>{const b=document.querySelector('#dx-body').getBoundingClientRect(), w=document.querySelector('#dx-det .dx-wn').getBoundingClientRect(); return [Math.round(w.bottom), Math.round(b.bottom)]})()")
+        ck(cut[0] <= cut[1] + 1, "390 px: the detail can be scrolled fully into view " + str(cut)); pg.evaluate("document.querySelector('#dx-body').scrollTop=0")
+        shot("drawer-file-level2")
         pg.click('[data-dx="dtab"][data-tab="history"]'); pg.wait_for_selector("#dx-hist .dx-hr"); shot("drawer-history")
+        pg.keyboard.press("Escape"); pg.wait_for_timeout(400)
+        card("EAGLE-SSD").locator('[data-dx="browse"]').click(); pg.wait_for_selector("#dx-list .dx-row"); pg.click('#dx-list [data-path="A001"]'); pg.wait_for_selector('#dx-list [data-dx="pick"]'); pg.locator('#dx-list [data-dx="pick"]').first.click(); pg.wait_for_timeout(300); shot("drawer-offline-file")
+        pg.keyboard.press("Escape"); pg.wait_for_timeout(400)
+        card("ARCH05").locator('[data-dx="browse"]').click(); pg.wait_for_selector("#dx-dr.on .dx-row"); pg.click('[data-dx="dtab"][data-tab="archives"]'); pg.wait_for_selector("#dx-arl .dx-ar"); shot("drawer-archives")
         pg.keyboard.press("Escape"); pg.wait_for_timeout(400)
         pg.evaluate("scrollTo(0,0)"); ck(pg.evaluate("(()=>{const r=document.querySelector('.dx-tick').getBoundingClientRect();return r.width>=43.5&&r.height>=43.5})()"), "390 px: tick box target is 44 px")
         pg.fill("#dx-q", "a001c001"); pg.wait_for_selector("#dx-sr .dx-res"); pg.wait_for_timeout(500); shot("search-results"); pg.fill("#dx-q", "")
+        pg.evaluate("scrollTo(0,0)"); pg.wait_for_timeout(100); base = boxes(); pg.locator(".dx-card .dxc").nth(1).check(); pg.wait_for_timeout(150); same(base, boxes(), "390 px: ticking a box moves nothing"); pg.locator(".dx-card .dxc").nth(1).uncheck()
+        pg.evaluate("scrollTo(0,0)"); pg.locator(".dx-card .dxc").nth(1).check(); pg.locator(".dx-card .dxc").nth(2).check(); pg.wait_for_timeout(150)
+        pg.click('[data-dx="rmsel"]'); pg.wait_for_selector("#dx-sd.on"); pg.wait_for_timeout(400); shot("drives-selected-drawer"); pg.keyboard.press("Escape"); pg.wait_for_timeout(350)
+        pg.evaluate("scrollTo(0,0)"); pg.wait_for_timeout(100); shot("drives-selection-bar"); pg.click('[data-dx="selclear"]')
         audit("phone")
         out["errors"] = errs; out["dialogs"] = dialogs
         ck(not errs and not dialogs, out)
