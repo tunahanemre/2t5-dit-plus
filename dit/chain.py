@@ -158,6 +158,11 @@ class Hub:
                     gaps.raise_alerts()                    # an unexplained gap that stayed open long enough: one info alert, resolved by itself
                 except Exception:
                     log.exception("gap alerts")
+                try:
+                    from . import syncstatus
+                    syncstatus.raise_sound_card_alerts()   # a shooting day with pictures waiting for a sound card that never came: one info alert, resolved by itself
+                except Exception:
+                    log.exception("sound card alerts")
                 if gear.enabled() and time.time() - last_gear > float(db.get_setting("gear_refresh_min", 30)) * 60:
                     last_gear = time.time()
                     gear.refresh()                 # offline: the cached list stays; new gear added on set is pushed to Assets when it can be reached

@@ -245,7 +245,7 @@ def _md(parent, key, value):
 
 
 def _role(name):
-    return "dialogue." + (re.sub(r"[^\w -]", "", str(name or "")).strip() or "track")
+    return "dialogue." + (re.sub(r"[^\w '-]", "", str(name or "")).strip() or "track")      # a role path: "." splits sub-roles and "," separates roles, so those two are dropped here (the full name is on the clip and the angle)
 
 
 def fcpxml(days, title="2T5 DIT+", groups=None):
@@ -682,7 +682,7 @@ def edl(days, title="2T5 DIT+"):
                 n += 1
                 out += ["%03d  %-8s AA    C        %s %s %s %s" % (n, (re.sub(r"[^A-Z0-9]", "", (lk.get("tape") or lk["name"]).upper())[:8] or "SND"), s_in, s_out, r0, r1),
                         "* FROM CLIP NAME: %s" % lk["name"], "* SOUND LANE %d (%s), SYNC %s, OFFSET %.2f FRAMES" % (lk.get("lane", 1), lk.get("recorder", ""), lk.get("method"), lk.get("offset_frames", 0)),
-                        "* TRACKS: " + ", ".join("%d %s%s" % (c + 1, nm, "" if (lk["ch_on"][c] if len(lk.get("ch_on") or []) > c else True) else " (off)") for c, nm in enumerate(lk.get("ch_names") or [])), ""]
+                        "* TRACKS: " + "; ".join("%d %s%s" % (c + 1, nm, "" if (lk["ch_on"][c] if len(lk.get("ch_on") or []) > c else True) else " (off)") for c, nm in enumerate(lk.get("ch_names") or [])), ""]
             pos += d
     return ("\n".join(out) + "\n").encode("utf-8")
 

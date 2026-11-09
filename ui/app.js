@@ -83,7 +83,7 @@ function cardCard(c) {
   if (c.detected && c.detected.line) notes += detectedHtml(c.detected, c.family);
   if (c.identity === 'unresolved') notes += `<div class="note"><b>Copied, identity needs you.</b> ${esc(c.identity_reason || '')} Filed under _UNRESOLVED on both drives until you choose.</div>`;
   /* the card-safety and sound-sync alert kinds live in the alerts drawer and in the tile's fixed row and chips: never as a note block (the tile must not grow or shrink when one is raised) */
-  const TILE_QUIET = ['one_copy', 'unresolved_identity', 'safe', 'decode_failed', 'decode_warn', 'clearance_withdrawn', 'clearance_invalid', 'gaps_open', 'gaps_at_close', 'sync_unmatched_picture', 'sync_unmatched_sound', 'sync_waiting', 'sync_drift', 'sync_tc_jam', 'sync_not_placed'];
+  const TILE_QUIET = ['one_copy', 'unresolved_identity', 'safe', 'decode_failed', 'decode_warn', 'clearance_withdrawn', 'clearance_invalid', 'gaps_open', 'gaps_at_close', 'sync_unmatched_picture', 'sync_unmatched_sound', 'sync_waiting', 'sync_sound_card', 'sync_drift', 'sync_tc_jam', 'sync_not_placed'];
   (c.alerts || []).filter((a) => !TILE_QUIET.includes(a.kind)).forEach((a) => { notes += `<div class="note ${a.level === 'bad' ? 'bad' : ''}">${esc(a.text)}</div>`; });
   if (window.DITSafety) notes += DITSafety.replug(c);
   const decodePending = !!(c.decode && c.decode.pending > 0);

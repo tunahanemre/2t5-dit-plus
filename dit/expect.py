@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from . import calc, config, db, meta
 
-KEYS = ("cards", "card_labels", "counter", "fps", "w", "h", "codec", "audio_ch", "timecode", "entry", "mbps", "transfer", "bit_depth", "make", "cfr", "setting")
+KEYS = ("cards", "card_labels", "counter", "fps", "w", "h", "codec", "audio_ch", "timecode", "entry", "mbps", "transfer", "bit_depth", "make", "cfr", "setting", "sound_recorder")
 LEVEL = {"project": "project", "day": "shoot_day", "camera": "camera"}
 CARD_SIZES = (64, 128, 256, 512, 1024, 2048)
 
@@ -36,6 +36,10 @@ def _clean(d):
             if str(v) not in ("auto", "per_card", "continuous"):
                 raise ValueError("counter must be auto, per_card or continuous")
             v = str(v)
+        elif k == "sound_recorder":                  # "Separate sound recorder?": yes / no; not set = decided by whether a sound roll exists
+            if str(v).strip().lower() not in ("yes", "no"):
+                raise ValueError("sound_recorder must be yes or no (or empty for not set)")
+            v = str(v).strip().lower()
         elif k in ("timecode", "cfr"):
             v = bool(v)
         else:

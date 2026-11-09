@@ -20,7 +20,8 @@
       <div class="row"><label class="f">Level<select id="ex-scope"><option value="project">Whole project</option><option value="day">One shooting day</option><option value="camera">One camera</option></select></label>
       <label class="f">Which<select id="ex-ref"></select></label></div>
       <div class="row" id="ex-fields">${FIELDS.map(([k, l, t, ph]) => `<label class="f">${l}<input id="ex-${k}" type="${t === 'number' ? 'text' : t}" inputmode="${t === 'number' ? 'decimal' : 'text'}" placeholder="${ph}" size="${k === 'cards' || k === 'codec' ? 16 : 9}"></label>`).join('')}
-        <label class="chk"><input type="checkbox" id="ex-timecode"> timecode expected</label><label class="chk"><input type="checkbox" id="ex-cfr"> constant frame rate expected</label></div>
+        <label class="chk"><input type="checkbox" id="ex-timecode"> timecode expected</label><label class="chk"><input type="checkbox" id="ex-cfr"> constant frame rate expected</label>
+        <label class="f">Separate sound recorder<select id="ex-sound_recorder"><option value="">Not set</option><option value="yes">Yes</option><option value="no">No</option></select></label></div>
       <div class="row"><button class="btn pri" id="ex-save" ${S.ro ? 'disabled' : ''}>Save for this level</button><button class="btn" id="ex-clear" ${S.ro ? 'disabled' : ''}>Clear this level</button></div>
       <div class="muted" id="ex-eff"></div></div>`;
     main.appendChild(host);
@@ -35,6 +36,7 @@
       const j = await api(`/expect?scope=${sc}&id=${sel.value}`); const mine = j.set_here || {}; curMine = mine;
       FIELDS.forEach(([k]) => { const v = mine[k]; $('#ex-' + k).value = v == null ? '' : Array.isArray(v) ? v.join(', ') : v; });
       $('#ex-timecode').checked = !!mine.timecode; $('#ex-cfr').checked = !!mine.cfr;
+      $('#ex-sound_recorder').value = mine.sound_recorder || ''; $('#ex-sound_recorder').disabled = sc === 'camera';      /* a recorder is a project / day fact, not a camera's */
       const e = j.effective || {}; const pr = j.predicted;
       $('#ex-eff').textContent = 'In force here (project, then day, then camera): ' + (Object.entries(e).map(([k, v]) => k + ' ' + (Array.isArray(v) ? v.join('/') : v)).join(' · ') || 'studio default 25 fps') + (pr && pr.gb_min ? ' · predicted ' + (+pr.gb_min).toFixed(2) + ' GB/min' : '');
     };
@@ -42,6 +44,7 @@
     $('#ex-save').addEventListener('click', async () => {
       const s = {}; FIELDS.forEach(([k]) => { const v = val($('#ex-' + k)); if (v) s[k] = v; });
       if ($('#ex-timecode').checked) s.timecode = true; if ($('#ex-cfr').checked) s.cfr = true;
+      if (val($('#ex-sound_recorder'))) s.sound_recorder = val($('#ex-sound_recorder'));
       ['card_labels', 'counter'].forEach((k) => { if (curMine[k] != null && s[k] == null) s[k] = curMine[k]; });      /* saving the camera settings keeps the cards-expected list and the counter (they live at the same level; the server replaces the whole level) */
       try { await api('/expect', { scope: $('#ex-scope').value, id: +$('#ex-ref').value, settings: s }); say('exp-msg', 'Saved. New clips are checked against it.'); await load(); } catch (e) { say('exp-msg', e.message, true); }
     });
