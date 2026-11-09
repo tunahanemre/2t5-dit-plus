@@ -81,7 +81,7 @@ else
 fi
 mkdir -p "$RT/site-packages"
 # Tests and test fixtures are never shipped: a wheel may install a TOP-LEVEL tests/ (ascmhl does, with sample card names in it), which '*/tests/' does not match.
-rsync -a --exclude '__pycache__/' --exclude 'bin/' --exclude '/tests/' --exclude '/test/' --exclude '*/tests/' --exclude '*/test/' --exclude 'numpy/_core/tests/' --exclude 'numpy/*/tests/' --exclude 'numpy/f2py/' \
+rsync -a --exclude '__pycache__/' --exclude 'bin/' --exclude '/tests/' --exclude '/test/' --exclude 'conftest.py' --exclude '*/tests/' --exclude '*/test/' --exclude 'numpy/_core/tests/' --exclude 'numpy/*/tests/' --exclude 'numpy/f2py/' \
   --exclude 'numpy/typing/tests/' --exclude 'PIL/*.pyi' --exclude '*.dist-info/RECORD' "$SCRATCH/sp-raw/" "$RT/site-packages/"
 if find "$RT" \( -type d \( -name tests -o -name test \) -o -name 'conftest.py' -o -name 'test_*.py' -o -name '*_test.py' \) -not -path "$RT/python/*" | grep -q .; then
   find "$RT" \( -type d \( -name tests -o -name test \) -o -name 'conftest.py' -o -name 'test_*.py' -o -name '*_test.py' \) -not -path "$RT/python/*" >&2
