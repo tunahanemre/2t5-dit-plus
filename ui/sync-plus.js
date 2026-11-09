@@ -263,7 +263,7 @@
           pv.stale_names ? h('p', { class: 'dwr-n bad', text: `Names changed after this export: re-export (${pv.stale_names})` }) : null),
         sec('Before you export', h('ul', { class: 'ex-w', 'data-w': '' }, pv.warnings.length ? pv.warnings.map((w) => h('li', { text: w.text || String(w) })) : [h('li', { class: 'ok', text: 'Nothing to warn about.' })])));
       $('.ex-f', bd).innerHTML = DITFieldRow.html({ id: 'ex-folder', label: 'Folder', value: X.folder, placeholder: pv.folder || '~/Movies/2T5 SYNC+/Exports', browse: { label: 'Browse…' }, keep: true, hint: '', mono: true });      // label and values are escaped by fieldrow.js
-      $('.ex-f2', bd).innerHTML = DITFieldRow.html({ id: 'ex-from', label: 'Path prefix: replace', value: X.from, placeholder: '/Volumes/STUDIO-SYS-04', keep: true, mono: true, hint: '' }) + DITFieldRow.html({ id: 'ex-to', label: 'with', value: X.to, placeholder: '/Volumes/Shared', keep: true, mono: true, hint: '' });
+      $('.ex-f2', bd).innerHTML = DITFieldRow.html({ id: 'ex-from', label: 'Path prefix: replace', value: X.from, placeholder: '/Volumes/STUDIO-SYS-04', mono: true }) + DITFieldRow.html({ id: 'ex-to', label: 'with', value: X.to, placeholder: '/Volumes/Shared', mono: true });
       ui = { folder: $('#ex-folder', bd), from: $('#ex-from', bd), to: $('#ex-to', bd), hint: $('#ex-folder-h', bd) };
       ['input', 'change'].forEach((ev) => { ui.folder.addEventListener(ev, () => { X.folder = ui.folder.value; ui.hint.textContent = ''; }); ui.from.addEventListener(ev, () => { X.from = ui.from.value; }); ui.to.addEventListener(ev, () => { X.to = ui.to.value; }); });
       radioKeys(bd); foot('idle');

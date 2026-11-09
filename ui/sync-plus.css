@@ -52,5 +52,6 @@ body.sp-page::before{display:none}
 .ex-files{list-style:none;margin:0;padding:0}.ex-files li{display:flex;align-items:center;justify-content:space-between;gap:var(--s3);padding:6px 0;border-bottom:1px solid var(--line);font-size:var(--t1)}
 .ex-files .nm,.ex-tn .nm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dwr-n.bad{color:var(--bad-text)}
+.ex-fl{list-style:none;margin:var(--s3) 0 0;padding:0;font:600 11px var(--mono);color:var(--muted)}.ex-fl li{padding:2px 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sp-ex .fr{margin:var(--s2) 0}
 @media (max-width:760px){.ln-sr{width:150px}.sp-pbar{width:60px}.sp-pbar.wide{width:90px}}

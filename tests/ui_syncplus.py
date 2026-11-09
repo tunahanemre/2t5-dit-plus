@@ -87,15 +87,15 @@ try:
     h = pg.evaluate("[...document.querySelectorAll('.ln-lane')].map(r => [r.className.includes('k-video') ? 'v' : 's', Math.round(r.getBoundingClientRect().height)])")
     ok("camera-rows-56-sound-44", h == [["v", 56], ["v", 56], ["s", 44]], h)
     ok("dashed-rows-40", pg.evaluate("[...document.querySelectorAll('.ln-new')].map(r => Math.round(r.getBoundingClientRect().height))") == [40, 40])
-    ok("dashed-row-texts", pg.locator(".ln-new .tn").all_inner_texts() == ["Drop here for a new camera track", "Drop here for a new sound track"], pg.locator(".ln-new .tn").all_inner_texts())
-    ok("dashed-text-not-clipped", pg.evaluate("[...document.querySelectorAll('.ln-new .nh')].every(h => h.scrollHeight <= h.clientHeight + 1 && h.querySelector('.tn').getBoundingClientRect().right <= h.getBoundingClientRect().right + 1)"))
+    ok("dashed-row-texts", pg.locator(".ln-new .ln-tn").all_inner_texts() == ["Drop here for a new camera track", "Drop here for a new sound track"], pg.locator(".ln-new .ln-tn").all_inner_texts())
+    ok("dashed-text-not-clipped", pg.evaluate("[...document.querySelectorAll('.ln-new .ln-nh')].every(h => h.scrollHeight <= h.clientHeight + 1 && h.querySelector('.ln-tn').getBoundingClientRect().right <= h.getBoundingClientRect().right + 1)"))
     ok("section-labels", pg.locator(".ln-sec").all_inner_texts() == ["CAMERAS", "SOUND"])
     ok("two-cameras-one-recorder", pg.locator(".k-video").count() == 2 and pg.locator(".k-sound").count() == 1)
     ok("ruler-time-of-day", re.match(r"^\d\d:\d\d:\d\d$", pg.locator(".ln-ruler .tick").first.inner_text()) is not None, pg.locator(".ln-ruler .tick").first.inner_text())
     ok("strips-hold-clips", pg.locator("[data-strip=notrack] .blk").count() == 1 and pg.locator("[data-strip=nomatch] .blk").count() == 1)
     ok("nomatch-reason-shown", "weak match (best 0.31, needs 0.50)" in pg.locator("[data-strip=nomatch]").inner_text())
     ok("strip-labels", pg.locator(".ln-sh h3").all_inner_texts() == ["No track", "No match"])
-    ok("group-box-named", pg.locator(".ln-grp .gn").inner_text() == "Scene 4 take 2")
+    ok("group-box-named", pg.locator(".ln-grp .ln-gn").inner_text() == "Scene 4 take 2")
     ok("states-have-text", all(t in pg.locator(".ln-inner").inner_text() for t in ("Matched", "Locked", "Check drift", "Candidates", "Not synced")))
     ok("hand-lock-mark", "Placed by hand" in pg.locator("[data-key='1|A001C002']").inner_text())
     ok("grid-semantics", pg.locator("[role=grid]").count() == 1 and pg.locator("[role=rowheader]").count() >= 5 and pg.locator("[role=gridcell]").count() >= 9)
@@ -152,7 +152,7 @@ try:
     o = ops(svc)[n0:]
     ok("drag-video-to-camera-track", o and o[0]["action"] == "assign" and o[0]["clips"] == [{"job_id": 1, "rel": "B001C001"}] and o[0]["track"] == T1, o)
     ok("drag-message", status(pg) == "Moved B001C001 to A cam.", status(pg))
-    ok("drag-marks-hand-lock", "Placed by hand" in pg.locator("[data-key='1|B001C001']").get_attribute("aria-label") and pg.locator("[data-key='1|B001C001'] .bn .hl").count() == 1)
+    ok("drag-marks-hand-lock", "Placed by hand" in pg.locator("[data-key='1|B001C001']").get_attribute("aria-label") and pg.locator("[data-key='1|B001C001'] .ln-bn .ln-hl").count() == 1)
     ok("drop-onto-own-track-does-nothing", (lambda n: (drag(pg, "[data-key='1|B001C001']", 1300, r1["y"] + r1["height"] / 2), len(ops(svc)) == n)[1])(len(ops(svc))))
     n0 = len(ops(svc))
     drag(pg, "[data-key='2|R0001.wav']", 1300, r1["y"] + r1["height"] / 2)
@@ -167,7 +167,7 @@ try:
     ok("drag-escape-cancels", len(ops(svc)) == n0, ops(svc)[n0:])
     nv = bb(pg, '[data-new="new-video"]')
     drag(pg, "[data-key='1|A001C003']", 700, nv["y"] + 20)
-    ok("drag-to-dashed-row-makes-camera-3", status(pg) == "Moved A001C003 to Camera 3." and pg.locator('[data-lane] .tn', has_text="Camera 3").count() == 1, status(pg))
+    ok("drag-to-dashed-row-makes-camera-3", status(pg) == "Moved A001C003 to Camera 3." and pg.locator('[data-lane] .ln-tn', has_text="Camera 3").count() == 1, status(pg))
     ok("lane-gap-drop-ok", True)
     pg.close() if False else None
 
@@ -349,7 +349,7 @@ try:
     ok("dailies-enabled-when-some", sw_state(pg, "media") == [["Dailies", "false", False], ["RAW", "true", False]], sw_state(pg, "media"))
     pg.locator("[data-sw=media] button[data-v=dailies]").click(); pg.wait_for_timeout(350)
     ok("dailies-switch-op-and-message", svc.media == "dailies" and status(pg) == "6 clips have no dailies: playing RAW.", (svc.media, status(pg)))
-    ok("raw-mark-on-clips-without-dailies", "RAW" in pg.locator("[data-key='1|A001C003']").inner_text() and "RAW" not in pg.locator("[data-key='1|A001C001'] .bc").inner_text())
+    ok("raw-mark-on-clips-without-dailies", "RAW" in pg.locator("[data-key='1|A001C003']").inner_text() and "RAW" not in pg.locator("[data-key='1|A001C001'] .ln-bc").inner_text())
     ok("dailies-selected-solid-cyan", pg.evaluate("getComputedStyle(document.querySelector('[data-sw=media] button[data-v=dailies]')).backgroundColor") == ACC)
     pg.locator("[data-sw=media] button[data-v=dailies]").focus(); pg.keyboard.press("ArrowRight"); pg.wait_for_timeout(300)
     ok("radio-arrow-keys-switch", svc.media == "raw", svc.media)
@@ -441,9 +441,16 @@ try:
     pg.keyboard.press("Escape"); pg.wait_for_timeout(400)
     ok("export-esc-closes-focus-back", pg.locator(".dwr").count() == 0 and pg.evaluate("document.activeElement.dataset.act") == "export")
 
+    # ---------------------------------------------------------------- 13b. the service's own sentence wins (spec 13 wording is applied server side)
+    svc = Service(send_messages=True); svc.custom = "The service says this."; pg = env.sp(svc)
+    focus_rv(pg, "h:" + T2); pg.keyboard.press("Delete"); pg.wait_for_timeout(400)
+    ok("server-sentence-shown-verbatim", status(pg) == "The service says this.", status(pg))
+    svc.custom = None; svc.warnings = ["12 clips could not be told apart by camera and are on one track. Drop each camera's files on its own track."]; reload(pg)
+    ok("server-warning-said-once", status(pg).startswith("12 clips could not be told apart by camera") and pg.locator(".ln-st").get_attribute("class").endswith("warn"), status(pg))
+
     # ---------------------------------------------------------------- 14. hostile names are text, never markup
     svc = Service(); svc.tracks[0]["name"] = "<img src=x onerror=alert(1)>"; svc.c("A001C001")["name"] = "<b>bold</b>.mov"; pg = env.sp(svc)
-    ok("names-are-text-only", pg.locator(".ln-inner img").count() == 0 and pg.locator(".ln-inner b").count() == 0 and "<b>bold</b>.mov" in pg.locator("[data-key='1|A001C001'] .bt").text_content() and not pg.evaluate("window.__dialogs.length"),
+    ok("names-are-text-only", pg.locator(".ln-inner img").count() == 0 and pg.locator(".ln-inner b").count() == 0 and "<b>bold</b>.mov" in pg.locator("[data-key='1|A001C001'] .ln-bt").text_content() and not pg.evaluate("window.__dialogs.length"),
        (pg.locator(".ln-inner img").count(), pg.locator(".ln-inner b").count(), pg.locator("[data-key='1|A001C001']").inner_text()))
     pg.locator("[data-act=export]").click(); pg.wait_for_timeout(450)
     ok("export-names-are-text-only", pg.locator(".dwr img").count() == 0 and "<img src=x onerror=alert(1)>" in pg.locator(".ex-tn").inner_text())
@@ -498,7 +505,7 @@ try:
         ok("no-native-dialogs-" + theme, not pg.evaluate("window.__dialogs.length") and not pg.evaluate("window.__opened.length"))
     # a11y contrast of the state text on blocks (WCAG AA 4.5 for text), composited on the block background
     CONTRAST = """() => { const lum = (c) => { let m = c.match(/[\\d.]+/g).map(Number); if (c.startsWith('color(srgb')) m = m.map(v => v * 255); const f = (v) => { v /= 255; return v <= .03928 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4); }; return .2126 * f(m[0]) + .7152 * f(m[1]) + .0722 * f(m[2]); };
-      const out = []; for (const e of document.querySelectorAll('.blk .bs, .blk .bt, .ln-gl, .ln-st, .ln-h .tn, .ln-none')) { const fg = getComputedStyle(e).color; let p = e, bg = 'rgba(0, 0, 0, 0)'; while (p) { const b = getComputedStyle(p).backgroundColor; if (!/rgba\\(.*, 0\\)/.test(b) && b !== 'transparent') { bg = b; break; } p = p.parentElement; }
+      const out = []; for (const e of document.querySelectorAll('.blk .ln-bs, .blk .ln-bt, .ln-gl, .ln-st, .ln-h .ln-tn, .ln-none')) { const fg = getComputedStyle(e).color; let p = e, bg = 'rgba(0, 0, 0, 0)'; while (p) { const b = getComputedStyle(p).backgroundColor; if (!/rgba\\(.*, 0\\)/.test(b) && b !== 'transparent') { bg = b; break; } p = p.parentElement; }
         const a = lum(fg), b = lum(bg), r = (Math.max(a, b) + .05) / (Math.min(a, b) + .05); if (r < 4.5) out.push([e.className, fg, bg, Math.round(r * 100) / 100]); } return out.slice(0, 8); }"""
     for theme in ("dark", "light"):
         pg = env.sp(Service(), theme=theme); bad = pg.evaluate(CONTRAST); ok("contrast-aa-" + theme, not bad, bad)

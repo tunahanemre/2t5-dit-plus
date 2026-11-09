@@ -70,7 +70,7 @@ class Service:
     def tr(self, i): return next((x for x in self.tracks if x["id"] == i), None)
 
     def msg(self, text, r):
-        if self.send_messages: r["message"] = text
+        if self.send_messages: r["message"] = getattr(self, "custom", None) or text
         return r
 
     def block(self, c):
@@ -230,6 +230,67 @@ class Service:
         if path.startswith("/clip/") and path.endswith("/thumb"):
             route.fulfill(status=200, content_type="image/svg+xml", body='<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="#334"/><circle cx="160" cy="90" r="40" fill="#68a"/></svg>'); return
         return ok({"error": "unmocked " + path}, 404)
+
+
+class DitService(Service):
+    """The DIT+ Sync tab's dialect (docs/SYNCPLUS-API.md section 2): /api/sync/lanes, /api/sync/track (the answer carries inverse and redo ops), /api/sync/ops, /api/sync/browse, plus the Clips tab's /api/collections.
+    Install with pg.route on **/api/sync/**, **/api/collections**, **/api/names, **/api/mc/**, **/api/thumb/** and POST /api/settings; everything else is the real server."""
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.snaps = []
+        self.no_collections = False
+        self.collections = [{"id": "c1", "name": "Scene 4", "count": 4}, {"id": "c2", "name": "Cam A, day 1", "count": 3}]
+
+    def track(self, b):
+        if b.get("action") in ("add", "remove", "assign", "release", "unbind", "sort"):
+            self.snaps.append(self.snap()); i0 = len(self.snaps) - 1
+            r = super().track(b)
+            if "error" in r: return r
+            self.snaps.append(self.snap()); r["inverse"] = [{"op": "restore", "snap": i0}]; r["redo"] = [{"op": "restore", "snap": i0 + 1}]; return r
+        return super().track(b)
+
+    def rows(self, q):
+        out = []
+        for c in self.clips:
+            t = self.tr(c["track"]) if c["track"] else None
+            syn = "synced" if c["state"] in ("matched", "locked", "check_drift") else "candidates" if c["state"] == "candidates" else "not_synced"
+            out.append({"key": c["key"], "job_id": c["job_id"], "rel": c["rel"], "name": c["name"], "kind": c["kind"], "camera": (t or {}).get("name", "") if c["kind"] == CAM else "", "card": c["name"][:4], "day": "Day 1",
+                        "scene": "4" if "C00" in c["name"] else "", "take": "2", "rating": 3, "label": "", "flag": False, "dur_s": c["dur"], "tc": c["tc"], "synced": syn, "state_text": {"matched": "Matched", "locked": "Locked", "check_drift": "Check drift", "candidates": "Candidates", "not_synced": "Not synced", "no_match": "No match"}.get(c["state"], ""), "track": c["track"], "thumb": None})
+        g = lambda k: (q.get(k) or [""])[0]
+        if g("kind"): out = [r for r in out if r["kind"] == g("kind")]
+        if g("q"): out = [r for r in out if g("q").lower() in r["name"].lower()]
+        if g("synced"): out = [r for r in out if r["synced"] == g("synced")]
+        if g("camera"): out = [r for r in out if r["camera"] == g("camera")]
+        if g("collection") == "c1": out = out[:4]
+        return out
+
+    def dh(self, route):
+        req = route.request; u = urllib.parse.urlparse(req.url); path = u.path[len("/api"):]; q = urllib.parse.parse_qs(u.query)
+        body = json.loads(req.post_data or "{}") if req.method == "POST" else None
+        if path == "/settings" and req.method != "POST": return route.fallback()
+        self.calls.append((req.method, path, body))
+        def ok(j, status=200): route.fulfill(status=status, content_type="application/json", body=json.dumps(j))
+        if path == "/sync/lanes": return ok(self.payload())
+        if path == "/sync/track": return ok(self.track(body))
+        if path == "/sync/ops":
+            for o in body["ops"]: self.restore(self.snaps[o["snap"]])
+            return ok({"ok": True, "message": "Done."})
+        if path == "/sync/browse":
+            rows = self.rows(q); return ok({"total": len(rows), "rows": rows})
+        if path == "/collections": return ok({"error": "no"}, 404) if self.no_collections else ok({"collections": self.collections})
+        if path.startswith("/thumb/"):
+            route.fulfill(status=200, content_type="image/svg+xml", body='<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="#334"/></svg>'); return
+        if path == "/names": return ok(self.names_post(body))
+        if path == "/settings":
+            if "media_mode" in body: self.media = body["media_mode"]
+            if "sync_multicam" in body: self.mc = body["sync_multicam"]
+            return ok({"ok": True})
+        if path in ("/mc/rename",):
+            for g in self.groups:
+                if g["gid"] == body["gid"]: g["name"] = body["name"]
+            return ok({"ok": True})
+        if path.startswith("/mc/") or path == "/sync/nudge": return ok({"ok": True})
+        return route.fallback()
 
 
 SHELL_JS = """

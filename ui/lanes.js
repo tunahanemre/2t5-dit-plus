@@ -195,6 +195,7 @@ const DITLanes = (() => {
       st.fp = fp; st.d = d;
       if (first) { st.key = sid; st.fitted = false; reset(d); } else { computeExtent(d, false); [...st.sel].forEach((k) => { if (!clip(k)) st.sel.delete(k); }); }
       paint(); toolbar();
+      if (cfg.onData) cfg.onData(d);
       const w = (d.warnings || []).join(' ');                                  /* a server warning (e.g. cameras that could not be told apart) is said once when it appears */
       if (w && w !== st.lastWarn) say(w, 'warn'); st.lastWarn = w;
     }
@@ -205,7 +206,7 @@ const DITLanes = (() => {
     function schedule() {
       clearTimeout(st.timer); if (!cfg.poll) return;
       const pend = st.d && st.d.clips.some((c) => stateOf(c) === 'pending');
-      st.timer = setTimeout(() => { if (document.hidden || st.busy) { schedule(); return; } load(); }, pend ? Math.min(1500, cfg.poll) : cfg.poll);
+      st.timer = setTimeout(() => { if (!host.isConnected) return; if (document.hidden || st.busy) { schedule(); return; } load(); }, pend ? Math.min(1500, cfg.poll) : cfg.poll);
     }
 
     /* ----- the toolbar (updated in place, never rebuilt, so nothing moves) ----- */
@@ -245,16 +246,16 @@ const DITLanes = (() => {
     function blockEl(c, it, hgt, compact) {
       const s = stateOf(c), style = it ? `left:${it.x}px;width:${it.w}px;top:${it.subs > 1 ? (it.sub ? Math.round(hgt / 2) + 2 : 3) : 0}px;height:${it.subs > 1 ? Math.round(hgt / 2) - 4 : hgt}px` : '';
       const bound = c.bound ? (trk(c.bound) || {}).name : '';
-      const state = h('span', { class: 'bs' }, s === 'locked' ? ico(ICON.lock) : s === 'drift' ? ico(ICON.warn) : null, STATE[s]);
-      const chips = h('span', { class: 'bc' },
-        c.hand ? h('span', { class: 'bchip', title: 'Placed by hand' }, ico(ICON.lock), 'Placed by hand') : null,
-        bound ? h('span', { class: 'bchip', text: 'Bound to ' + bound }) : null,
-        st.d.media_mode === 'dailies' && c.no_dailies ? h('span', { class: 'bchip', text: 'RAW' }) : null,
-        c.other_mac ? h('span', { class: 'bchip', text: 'Placed on this Mac only' }) : null,
-        c.not_confirmed ? h('span', { class: 'bchip', text: 'Not confirmed' }) : null, c.scratch_only ? h('span', { class: 'bchip', text: 'scratch only' }) : null, c.changed ? h('span', { class: 'bchip', text: 'Changed since it was added' }) : null);
+      const state = h('span', { class: 'ln-bs' }, s === 'locked' ? ico(ICON.lock) : s === 'drift' ? ico(ICON.warn) : null, STATE[s]);
+      const chips = h('span', { class: 'ln-bc' },
+        c.hand ? h('span', { class: 'ln-bchip', title: 'Placed by hand' }, ico(ICON.lock), 'Placed by hand') : null,
+        bound ? h('span', { class: 'ln-bchip', text: 'Bound to ' + bound }) : null,
+        st.d.media_mode === 'dailies' && c.no_dailies ? h('span', { class: 'ln-bchip', text: 'RAW' }) : null,
+        c.other_mac ? h('span', { class: 'ln-bchip', text: 'Placed on this Mac only' }) : null,
+        c.not_confirmed ? h('span', { class: 'ln-bchip', text: 'Not confirmed' }) : null, c.scratch_only ? h('span', { class: 'ln-bchip', text: 'scratch only' }) : null, c.changed ? h('span', { class: 'ln-bchip', text: 'Changed since it was added' }) : null);
       const b = h('div', { class: `blk s-${s} ${c.pair ? pcOf(c.pair) : ''}${st.sel.has(c.key) ? ' sel' : ''}${it && it.early ? ' early' : ''}${it && it.subs > 1 ? ' two' : ''}${compact ? ' cmp' : ''}`, role: 'gridcell', tabindex: '-1', 'data-key': c.key, 'data-rv': 'b:' + c.key,
         'aria-selected': String(st.sel.has(c.key)), 'aria-label': tip(c), title: tip(c), style },
-        h('span', { class: 'bn' }, c.pair ? h('i', { class: 'sw', 'aria-hidden': 'true' }) : null, h('span', { class: 'bt', text: cname(c) }), c.hand ? ico(ICON.lock, 'hl') : null), h('span', { class: 'b2' }, state, chips));
+        h('span', { class: 'ln-bn' }, c.pair ? h('i', { class: 'sw', 'aria-hidden': 'true' }) : null, h('span', { class: 'ln-bt', text: cname(c) }), c.hand ? ico(ICON.lock, 'ln-hl') : null), h('span', { class: 'ln-b2' }, state, chips));
       return b;
     }
 
@@ -282,14 +283,14 @@ const DITLanes = (() => {
     function headerEl(t, rowKey) {
       const ro = (sp ? 'Remove' : 'Hide') + ' track';
       const hd = h('div', { class: 'ln-h', role: 'rowheader', tabindex: '-1', 'data-rv': 'h:' + t.id, 'data-track': t.id, 'aria-label': (t.kind === 'video' ? 'Camera track ' : 'Sound track ') + t.name },
-        ico(t.kind === 'video' ? ICON.cam : ICON.mic, 'k'), h('span', { class: 'tn', text: t.name, title: t.name }),
-        h('button', { type: 'button', class: 'hm', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': 'Track options for ' + t.name, 'data-hm': t.id, tabindex: '-1' }, ico(ICON.dots)));
+        ico(t.kind === 'video' ? ICON.cam : ICON.mic, 'ln-k'), h('span', { class: 'ln-tn', text: t.name, title: t.name }),
+        h('button', { type: 'button', class: 'ln-hm', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': 'Track options for ' + t.name, 'data-hm': t.id, tabindex: '-1' }, ico(ICON.dots)));
       hd.title = t.name + '. F2 renames, Delete removes the track.' + ' ' + ro;
       return hd;
     }
     function paintWide(cams, snds, info, W) {
       const base = st.d.time_base;
-      const ruler = h('div', { class: 'ln-row ln-ruler', role: 'row' }, h('div', { class: 'ln-h rh', role: 'columnheader' }, st.order ? 'Clip order' : 'Session time'), h('div', { class: 'ln-t', style: `width:${W}px`, role: 'presentation' }));
+      const ruler = h('div', { class: 'ln-row ln-ruler', role: 'row' }, h('div', { class: 'ln-h ln-rh', role: 'columnheader' }, st.order ? 'Clip order' : 'Session time'), h('div', { class: 'ln-t', style: `width:${W}px`, role: 'presentation' }));
       if (!st.order) {
         const steps = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200], step = steps.find((s) => s * st.scale >= 96) || 7200, rt = $('.ln-t', ruler);
         for (let s = Math.ceil(st.origin / step) * step; (s - st.origin) * st.scale < W; s += step) rt.append(h('span', { class: 'tick', style: `left:${Math.round((s - st.origin) * st.scale)}px`, text: fmtT(s, base) }));
@@ -306,7 +307,7 @@ const DITLanes = (() => {
       const nrow = (k) => {
         const id = k === 'video' ? 'new-video' : 'new-sound';
         return h('div', { class: 'ln-row ln-new', role: 'row', 'data-new': id, 'data-rvrow': id, style: `height:${ROWH.new}px` },
-          h('div', { class: 'ln-h nh', role: 'rowheader', tabindex: '-1', 'data-rv': 'n:' + id, 'aria-label': k === 'video' ? T.newCam : T.newSnd }, h('span', { class: 'tn', text: k === 'video' ? T.newCam : T.newSnd })), h('div', { class: 'ln-t', style: `width:${W}px`, role: 'presentation' }));
+          h('div', { class: 'ln-h ln-nh', role: 'rowheader', tabindex: '-1', 'data-rv': 'n:' + id, 'aria-label': k === 'video' ? T.newCam : T.newSnd }, h('span', { class: 'ln-tn', text: k === 'video' ? T.newCam : T.newSnd })), h('div', { class: 'ln-t', style: `width:${W}px`, role: 'presentation' }));
       };
       E.inner.append(sec('CAMERAS')); top += 0;
       let y = ROWH.sec;
@@ -321,7 +322,7 @@ const DITLanes = (() => {
       gro.forEach((g, gid) => {
         const meta = (st.d.groups || []).find((x) => x.gid === gid) || { gid, name: gid };
         const bx = h('div', { class: 'ln-grp', style: `left:${g.x0 - 3}px;top:${g.y0 + 1}px;width:${g.x1 - g.x0 + 6}px;height:${g.y1 - g.y0 - 2}px` },
-          h('button', { type: 'button', class: 'gn', 'data-gname': gid, title: 'Rename the group', text: meta.name || gid, tabindex: '-1' }));
+          h('button', { type: 'button', class: 'ln-gn', 'data-gname': gid, title: 'Rename the group', text: meta.name || gid, tabindex: '-1' }));
         gl.append(bx);
       });
       E.inner.append(gl);
@@ -347,7 +348,7 @@ const DITLanes = (() => {
       [['notrack', nt], ['nomatch', nm]].forEach(([id, cs]) => {
         const s = E.sl[id]; s.list.textContent = ''; s.cnt.textContent = cs.length ? String(cs.length) : '';
         if (!cs.length) s.list.append(h('span', { class: 'ln-none', text: T.none }));
-        cs.forEach((c) => { const b = blockEl(c, null, 34, true); b.classList.add('sb'); if (id === 'nomatch' && c.reason) b.append(h('span', { class: 'br', text: c.reason })); s.list.append(b); });
+        cs.forEach((c) => { const b = blockEl(c, null, 34, true); b.classList.add('sb'); if (id === 'nomatch' && c.reason) b.append(h('span', { class: 'ln-br', text: c.reason })); s.list.append(b); });
       });
     }
 
@@ -432,7 +433,7 @@ const DITLanes = (() => {
     }
     function startRename(id) {
       const hd = byRv('h:' + id), t = trk(id); if (!hd || !t) return;
-      const tn = $('.tn', hd); const inp = h('input', { class: 'ln-ri', value: t.name, 'aria-label': 'Track name', maxlength: '32', spellcheck: 'false', autocomplete: 'off' });
+      const tn = $('.ln-tn', hd); const inp = h('input', { class: 'ln-ri', value: t.name, 'aria-label': 'Track name', maxlength: '32', spellcheck: 'false', autocomplete: 'off' });
       tn.replaceWith(inp); st.busy++; inp.focus(); inp.select(); let done = false;
       const end = (commit) => {
         if (done) return; done = true;
