@@ -24,3 +24,4 @@ os.environ.setdefault('DIT_FORMAT_PROTECTED_NAMES', 'STUDIO-SYS-01,STUDIO-SYS-02
 os.environ.setdefault('DIT_FORMAT_PROTECTED_UUIDS', '00000000-0000-0000-0000-000000000001')
 os.environ.setdefault('DIT_FORMAT_REQUIRED_EXCLUDED', 'STUDIO-SYS-01,A001')
 os.environ.setdefault('DIT_FORMAT_REQUIRED_SYSTEM', 'STUDIO-SYS-03,STUDIO-SYS-04,STUDIO-VAULT-A,STUDIO-ARCHIVE-A,ARCH05,ARCH09')
+os.environ.setdefault('DIT_FORMAT_SELFTEST', '0')      # the format self-test attaches a real image at every server start: tests that need it switch it on themselves (two nodes at once fought over its mount root)
