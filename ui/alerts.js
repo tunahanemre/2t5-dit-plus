@@ -19,6 +19,7 @@
     ro_failed: ['Card not locked', 'offload'], card_waiting: ['Card waiting', 'offload'], not_primary: ['Not the primary Mac', 'system'], no_project: ['No project', 'setup'],
     verify_method_changed: ['Verification method changed', 'setup'], settings_check: ['Settings check', 'setup'], meta_failed: ['Metadata not written', 'offload'],
     report_failed: ['Report not built', 'reports'], safe: ['Safe to eject', 'offload'], day_summary: ['Day closed', 'reports'], door: ['Agent action', 'agents'],
+    link_away: ['Other Mac away', ''], link_paused: ['Sync paused', ''],       /* UI2: raised here from the link state (see "link alert" below), not by the server */
     /* card safety (spec 3.5) and sound sync (D7): titles; "Show" opens the clearance drawer for the first group */
     decode_failed: ['Decode check failed', 'offload'], decode_warn: ['Decode check warning', 'offload'], clearance_withdrawn: ['Clearance withdrawn', 'offload'], clearance_invalid: ['Clearance no longer valid', 'offload'],
     gaps_open: ['Missing clips', 'reports'], gaps_at_close: ['Gaps at day close', 'reports'],
@@ -67,6 +68,7 @@
   /* ---------- where "Show" goes ---------- */
   const cardKeyOf = (c) => [c.camera, c.card_label, c.roll && 'roll ' + c.roll].filter(Boolean).join(' · ') || c.source_name || 'card';
   function locate(a) {
+    if (a.virtual) return null;                                                   /* the link alert has its own Details button */
     if (a.job_id != null && SAFETY_KINDS.has(a.kind) && window.DITSafety) return { clearance: a.job_id, label: 'clearance' };
     const cards = (typeof S !== 'undefined' && S.st && S.st.cards) || [];
     let c = a.job_id != null ? cards.find((x) => x.job_id == a.job_id) : null;
@@ -95,7 +97,8 @@
   function markRead(ids) { ids.forEach((i) => readIds.add(i)); saveRead(); refresh(); }
   function markAllRead() { markRead(items.map((a) => a.id)); }
   async function dismissMany(list) {
-    list = list.flatMap((a) => a.members || [a]);                                   /* a folded sound-sync row dismisses every alert it holds */
+    list = list.filter((a) => !a.virtual).flatMap((a) => a.members || [a]);          /* a folded sound-sync row dismisses every alert it holds; the link alert is never dismissed, it ends when the Mac is back */
+    if (!list.length) return;
     const res = await Promise.allSettled(list.map((a) => api(`/alert/${a.id}/dismiss`, {})));
     const ok = list.filter((_, i) => res[i].status === 'fulfilled');
     ok.forEach((a) => { readIds.add(a.id); gone = gone.filter((g) => g.a.id !== a.id); gone.unshift({ a, at: Date.now() }); });
@@ -131,7 +134,7 @@
       <div class="al-main">
         <div class="al-top"><b class="al-src">${esc(src)}</b>${a.card_key ? `<span class="al-kind">${esc(kindTitle(a.kind))}</span>` : ''}${window.delChip ? window.delChip(a) : ''}<span class="al-new">New</span><time class="al-t" datetime="${esc(a.created || '')}" title="${esc(a.created || '')}">${esc(ago(a.created))}</time></div>
         <p class="al-msg">${esc(a.text)}</p>
-        <div class="al-act">${t ? `<button type="button" class="al-b" data-al="show" data-id="${a.id}" aria-label="Show ${esc(src)}">Show</button>` : ''}${isRo() ? '' : `<button type="button" class="al-b" data-al="dismiss" data-id="${a.id}" aria-label="Dismiss: ${esc(src)}">Dismiss</button>`}</div>
+        <div class="al-act">${t ? `<button type="button" class="al-b" data-al="show" data-id="${a.id}" aria-label="Show ${esc(src)}">Show</button>` : ''}${a.virtual ? `<button type="button" class="al-b" data-al="linkdetails" data-id="${a.id}">Details</button>` : isRo() ? '' : `<button type="button" class="al-b" data-al="dismiss" data-id="${a.id}" aria-label="Dismiss: ${esc(src)}">Dismiss</button>`}</div>
       </div></li>`;
   }
   function goneHtml() {
@@ -156,7 +159,7 @@
     p.querySelector('[data-al-sub]').textContent = sub;
     const none = !items.length, ro = isRo();
     const mr = p.querySelector('[data-al="markall"]'), da = p.querySelector('[data-al="dismissall"]');
-    mr.disabled = !items.some((a) => !readIds.has(a.id)); da.disabled = none; da.hidden = ro;
+    mr.disabled = !items.some((a) => !readIds.has(a.id)); da.disabled = none || items.every((a) => a.virtual); da.hidden = ro;
     if (html === lastHtml) return; lastHtml = html;
     const ae = document.activeElement, keep = ae && body.contains(ae) ? { al: ae.dataset.al, id: ae.dataset.id } : null, top = body.scrollTop;
     body.innerHTML = html; body.scrollTop = top;
@@ -198,6 +201,7 @@
     const b = e.target.closest('[data-al]'); if (!b) return;
     const id = +b.dataset.id, a = items.find((x) => x.id === id), g = gone.find((x) => x.a.id === id);
     switch (b.dataset.al) {
+      case 'linkdetails': close(true); if (typeof openStatus === 'function') openStatus(true); { const s = document.getElementById('stat'); if (s) s.focus(); } return;
       case 'markall': return markAllRead();
       case 'dismissall': return dismissMany(items.slice());
       case 'dismiss': return a && dismissMany([a]);
@@ -233,11 +237,36 @@
     arm();
   }
 
+  /* ---------- the link alert (UI2) ----------
+     The banner is gone; the header icon turns red (repl.js) and THIS alert
+     says why. It is raised when the other Mac goes away (after 8 s of being away, so a blip is not an alert), kept out of Dismiss (nothing to dismiss), and resolves by itself when the Mac
+     is back (an unread one disappears, a read one is forgotten, so the next time is new again). "Details" opens the same link panel the icon opens. Same for "sync paused: different versions". */
+  const VID = 2147483000, AWAY_MS = 8000;
+  let base = [], linkAlert = null, awayTimer = 0;
+  const vrow = () => ({ id: VID, kind: linkAlert.kind, level: linkAlert.level, text: linkAlert.text, created: linkAlert.created, card_key: '', virtual: true });
+  function merge() { items = linkAlert ? [vrow(), ...base] : base.slice(); }
+  function onLink(info) {
+    clearTimeout(awayTimer);
+    const set = () => {
+      linkAlert = { kind: info.state === 'away' ? 'link_away' : 'link_paused', level: info.state === 'paused' && /superseded|no role|role yet/i.test(info.line) ? 'bad' : 'warn', text: info.line, created: new Date().toISOString().slice(0, 19) };
+      merge(); const fresh = linkAlert.level === 'bad' ? [vrow()] : []; if (seen && fresh.length && !seen.has(VID)) { seen.add(VID); showToast(fresh); } refresh();
+      if (typeof S !== 'undefined' && S.view === 'alerts' && typeof show === 'function') show('alerts');
+    };
+    if (!info.line || (info.state !== 'away' && info.state !== 'paused')) {
+      if (linkAlert) { linkAlert = null; readIds.delete(VID); saveRead(); if (seen) seen.delete(VID); merge(); refresh(); if (typeof S !== 'undefined' && S.view === 'alerts' && typeof show === 'function') show('alerts'); }
+      return;
+    }
+    if (linkAlert) { if (linkAlert.text === info.line) return; return set(); }
+    if (info.state === 'away') awayTimer = setTimeout(set, AWAY_MS); else set();
+  }
+  document.addEventListener('dit-link', (e) => onLink(e.detail));
+  if (window.__link) onLink(window.__link);
+
   /* ---------- state in ---------- */
   function onState() {
     const st = typeof S !== 'undefined' ? S.st : null; if (!st || !Array.isArray(st.alerts)) return;
     const hide = goneIds(); gone = gone.filter((g) => Date.now() - g.at < UNDO_MS);
-    items = foldSync(st.alerts.filter((a) => !hide.has(a.id))).sort((p, q) => q.id - p.id);
+    base = foldSync(st.alerts.filter((a) => !hide.has(a.id))).sort((p, q) => q.id - p.id); merge();
     const fresh = items.filter((a) => seen && !seen.has(a.id));
     if (!seen) seen = new Set();                                                   /* the first state after load only seeds: nothing that was already there is "new" */
     items.forEach((a) => seen.add(a.id));
@@ -257,6 +286,6 @@
   /* poll(): every state refresh feeds the drawer. banner(): the old inline banners are gone; this removes the host element the Offload page still creates. */
   if (typeof poll === 'function') { const p0 = window.poll; window.poll = async function () { const r = await p0.apply(this, arguments); try { onState(); } catch (e) { console.error(e); } return r; }; }
   window.banner = function () { const b = document.getElementById('banner'); if (b) b.remove(); };
-  window.DITAlerts = { open: () => open(document.getElementById('alerts-btn')), close, items: () => items.slice(), unread: () => items.filter((a) => !readIds.has(a.id)).length };
+  window.DITAlerts = { open: () => open(document.getElementById('alerts-btn')), close, items: () => items.slice(), virtual: () => (linkAlert ? [vrow()] : []), unread: () => items.filter((a) => !readIds.has(a.id)).length };
   paintBell();
 })();

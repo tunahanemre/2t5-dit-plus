@@ -1,0 +1,118 @@
+/* UI2 SHELL (feature/ui2-shell). Loaded last: it wins over app.css / features.css / alerts.css where they overlap, so the older files only lose the few rules that are dead now.
+   the maintainer's notes, 2026-11-08/09:· "for this, lets use simple icon;
+
+
+:root{--hdr-h:60px;--rail-w:96px;--sp-hint:var(--s2);--sp-group:var(--s3);--sp-section:var(--s5)}
+
+/* ---------- one full-width header, fixed while the page scrolls ---------- */
+.app>.top{position:sticky;top:0;z-index:66;height:var(--hdr-h);padding:0 14px 0 8px}
+.top .brand{padding:0 10px 0 4px}
+/* the Mac app window: if the title bar is ever drawn over the page (hidden inset), keep the brand clear of the traffic-light buttons */
+html.tl-inset .app>.top{padding-left:84px}
+.stp{position:fixed;top:calc(var(--hdr-h) + 4px);right:var(--s4);z-index:70}
+.lib-bar{top:var(--hdr-h)}
+.calc .out{top:calc(var(--hdr-h) + var(--s3))}
+html{scroll-padding-top:calc(var(--hdr-h) + var(--s3))}
+
+/* banners (connection lost, drive question) float under the header: they appear and go without moving the page */
+.bars{position:fixed;top:var(--hdr-h);left:var(--rail-w);right:0;z-index:64;display:flex;flex-direction:column;pointer-events:none}
+.bars>*{pointer-events:auto;border-top:0}
+
+/* ---------- the link icon: two Macs, green when both are connected, red when one is not ---------- */
+.top .ibtn.stat{width:44px;height:44px;min-width:44px;padding:0;gap:0;justify-content:center;color:var(--faint);letter-spacing:0;text-transform:none}
+.top .ibtn.stat .lkic{width:30px;height:20px;overflow:visible}
+.top .ibtn.stat.ok{color:var(--ok-text)}
+.top .ibtn.stat.bad{color:var(--bad-text)}
+.stat .lk-mid{stroke-width:2.2}
+.stat.bad .lk-mid{stroke-dasharray:1.2 3.4;stroke-width:2.4}
+.stat.neutral .lk-mid{stroke-dasharray:1.2 3.4}
+.stat.ok .lkic{filter:drop-shadow(0 0 5px var(--glow-ok))}
+.stat.bad .lkic{filter:drop-shadow(0 0 5px var(--glow-bad))}
+
+/* ---------- the rail: 8 tabs, no logo tile, fits a 13-inch screen without scrolling ---------- */
+.tab .tl{display:block;white-space:nowrap}
+.tab-more,.msheet{display:none}
+@media (min-width:761px){
+  .app{grid-template-columns:var(--rail-w) minmax(0,1fr)}
+  .app>.top{grid-column:1/-1;grid-row:1}
+  .app>.tabs{grid-column:1;grid-row:2/span 24;top:var(--hdr-h);height:calc(100dvh - var(--hdr-h));gap:4px;padding:10px 8px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none}
+  .app>.tabs::-webkit-scrollbar{display:none}
+  .tab{flex:none;height:56px;padding:0 2px;gap:4px;font:700 10px var(--mono);letter-spacing:.05em}
+  .tab .ic{width:22px;height:22px}
+}
+
+/* ---------- phone: bottom bar with five slots (Offload, Clips, Dailies, Sync, More); the rest sit in the More sheet ---------- */
+@media (max-width:760px){
+  .tab[data-ov]{display:none}
+  .tab-more{display:flex}
+  .tab{flex:1 1 0;min-width:0;height:58px;padding:0 2px;gap:3px;font:700 10px var(--mono);letter-spacing:.04em;overflow:hidden}
+  .tab .tl{max-width:100%;overflow:hidden;text-overflow:clip}
+  .bars{left:0}
+  .msheet{display:flex;position:fixed;right:var(--s2);bottom:calc(64px + env(safe-area-inset-bottom));z-index:61;min-width:220px;flex-direction:column;background:var(--surface);border:1px solid var(--line2);box-shadow:var(--shadow)}
+  .stp{left:var(--s2);right:var(--s2);width:auto}
+  .app>.top{padding:0 10px}
+}
+.ms-i{display:flex;align-items:center;gap:var(--s3);height:52px;padding:0 var(--s4);border:0;border-bottom:1px solid var(--line);background:none;color:var(--ink);font:700 12px var(--mono);letter-spacing:.06em;text-transform:uppercase;text-align:left}
+.ms-i:last-child{border-bottom:0}.ms-i:hover,.ms-i:focus-visible{background:var(--surface2)}
+.ms-i svg{width:22px;height:22px;flex:none;color:var(--muted)}
+.tab-more[aria-selected="true"]{color:var(--accent);background:var(--accent-soft);border-color:var(--accent)}
+
+/* ---------- collapsible groups ---------- */
+h2.sec{cursor:pointer;user-select:none}
+h2.sec .cl-t{display:inline-flex;align-items:center;justify-content:center;flex:none;width:28px;height:28px;margin:0 6px 0 -4px;padding:0;border:0;background:none;color:var(--muted)}
+h2.sec .cl-t:hover,h2.sec .cl-t:focus-visible{color:var(--ink);background:var(--surface2)}
+h2.sec .cl-t svg{width:16px;height:16px;transition:transform .16s var(--ease)}
+h2.sec .cl-t[aria-expanded="false"] svg{transform:rotate(-90deg)}
+.sx[data-collapsed]>:not(h2.sec){display:none!important}
+[data-cl-hid]{display:none!important}
+@media (pointer:coarse){h2.sec .cl-t{width:44px;height:44px;margin:-8px 2px -8px -10px}}
+/* equal-height sections: two sections side by side end on the same line (the panel inside stretches) */
+.sx[data-sec]{display:flex;flex-direction:column}
+.sx[data-sec]>.panel:last-child{flex:1 1 auto;margin-bottom:0}
+.sx[data-sec]>.panel:first-of-type{margin-top:0}
+
+/* ---------- Earlier offloads (and the hidden ones): every cell on the same center line as the Report button ---------- */
+table.off td{vertical-align:middle}
+table.off td:last-child{white-space:nowrap;text-align:right}
+table.off td:last-child .btn+.btn{margin-left:var(--s2)}
+table.off td .btn{height:32px;min-height:32px}
+@media (max-width:640px){table.off.rt td{align-items:center}}
+
+/* ---------- ONE spacing scale (4 / 8 / 12 / 16 / 24): hint and help text sit 8 px from the controls above and below, 12 px between control groups, 24 px between sections ---------- */
+.row{margin:var(--sp-hint) 0}
+.panel .row+.row,.dlg-body .row+.row{margin-top:var(--sp-group)}
+.panel>.muted,.panel>.small,.panel>.hint,.panel>.expl,.dlg-body>.muted,.dlg-body>.small{margin:var(--sp-hint) 0 0}
+.panel>.row+.muted,.panel>.row+.small,.panel>.btn+.muted,.dlg-body>.row+.muted,.dlg-body>.row+.small{margin-top:var(--sp-hint)}
+.panel>.muted+.row,.panel>.small+.row,.panel>.muted+.btn{margin-top:var(--sp-group)}
+.panel>.row:last-child{margin-bottom:0}
+.panel .chk+.muted,.panel .chk+.small{display:block;margin-top:2px;padding-left:22px}
+h2.sec{margin:var(--sp-section) 0 var(--s3)}
+.dlg fieldset>.muted,.dlg fieldset>.small,.dlg fieldset .row+.muted,.dlg fieldset .row+.small{display:block;margin-top:var(--sp-hint)}
+.dlg fieldset>.row,.dlg fieldset>.seg{margin-top:var(--s2);margin-bottom:0}
+.dlg fieldset{padding-bottom:var(--s3)}
+.dlg-foot{margin-top:var(--s4);padding-top:var(--s3)}
+/* a settings row: a switch or field with its title and its help text, one under the other, the same distance every time */
+.srow{display:flex;flex-direction:column;gap:var(--s1);padding:var(--s3) 0;border-bottom:1px solid var(--line)}
+.srow:last-child{border-bottom:0}
+.srow>.t{font-weight:700}.srow>.d{color:var(--muted);font-size:var(--t1)}
+
+/* ---------- dialogs: only the × stays put while the form scrolls; the title scrolls with the page of the dialog ---------- */
+.dlg>header{position:static;padding:var(--s3) 56px var(--s3) var(--s4)}
+.dlg-pin{position:sticky;top:0;height:0;z-index:3;display:flex;justify-content:flex-end;pointer-events:none}
+.dlg-pin .btn{pointer-events:auto;margin:var(--s2) var(--s2) 0 0;width:40px;min-width:40px;height:40px;min-height:40px;padding:0;font-size:24px;line-height:1;background:var(--surface);border-color:var(--line2)}
+.dlg-pin .btn:hover{background:var(--surface2)}
+
+/* ---------- the dialog's LUT row: toggle, select and hint on the same lines of one column, never at different heights ---------- */
+.px-lutrow{display:grid;grid-template-columns:auto minmax(0,1fr);gap:var(--s2) var(--s3);align-items:center;margin:var(--s2) 0 0}
+.px-lutrow>.btn{height:var(--tap);min-height:var(--tap);min-width:104px}
+.px-lutrow>select{width:100%;min-width:0;height:var(--tap)}
+.px-lutrow>.px-luth{grid-column:1/-1;margin:0;min-height:16px;line-height:16px}
+.px-lutrow>input[type=file]{grid-column:1/-1;height:auto;padding:var(--s1) 0;border:0;background:none}
+.px-lutset .px-lutrow>select[disabled]{opacity:.5}
+
+/* the Dailies page has no heading above the first section; the section label is the page title */
+body[data-view="dailies"] #main>h2.sec:first-child,body[data-view="dailies"] #main>#queue-host>h2.sec:first-child{margin-top:var(--s2)}
+
+/* Clips shows Video / Sound / All, Match lives on the Sync tab as its own page (the Sync tab has its own switch) */
+body[data-view="library"] #lkind [data-kind="match"]{display:none}
+body[data-view="match"] #lkind{display:none}

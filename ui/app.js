@@ -208,7 +208,7 @@ function recent(st) {
   const skip = window.__live ? window.__live.shownIds() : [];
   const rows = st.recent_jobs.filter((c) => !skip.includes(c.job_id));
   const sg = JSON.stringify(rows) + sf + S.ro; if (r.dataset.sig === sg) return; r.dataset.sig = sg;
-  r.innerHTML = sf + (rows.length ? `<table>${OFF_HEAD}${rows.map((c) => offRow(c)).join('')}</table>` : '<div class="muted">No other offloads yet.</div>');
+  r.innerHTML = sf + (rows.length ? `<table class="off">${OFF_HEAD}${rows.map((c) => offRow(c)).join('')}</table>` : '<div class="muted">No other offloads yet.</div>');
 }
 /* the small "Deleted project" chip: one fixed size, plain, on every unfinished or failed row of a deleted project (Offload, alerts, dailies, clearance) */
 const delChip = (r) => (r && r.project_deleted ? '<span class="chip del-chip" data-del-chip title="This project was deleted. Restore it in Setup to bring its offloads back.">Deleted project</span>' : '');
@@ -237,7 +237,7 @@ async function hidRows() {
   if (!S.showHidden) { host.innerHTML = ''; host.dataset.sig = ''; return; }
   try { S.hiddenJobs = (await api('/hidden_offloads')).jobs || []; } catch (e) { toast('Could not load the hidden offloads: ' + e.message, 5000); S.showHidden = false; hidLine(S.st); return; }
   if (!S.showHidden) return;
-  host.innerHTML = S.hiddenJobs.length ? `<table class="hid-tab">${OFF_HEAD}${S.hiddenJobs.map((c) => offRow(c, true)).join('')}</table>` : '<div class="muted small">Nothing is hidden.</div>';
+  host.innerHTML = S.hiddenJobs.length ? `<table class="off hid-tab">${OFF_HEAD}${S.hiddenJobs.map((c) => offRow(c, true)).join('')}</table>` : '<div class="muted small">Nothing is hidden.</div>';
 }
 function hidToggle() { S.showHidden = !S.showHidden; hidLine(S.st); hidRows(); }
 function banner(st) {
@@ -247,7 +247,7 @@ function banner(st) {
   st.alerts.filter((a) => a.level === 'bad' || a.level === 'warn').forEach((a) => { const k = (a.card_key || a.kind) + '|' + a.text; if (g.has(k)) { const e = g.get(k); e.ids.push(a.id); } else g.set(k, { a, ids: [a.id] }); });
   const w = [...g.values()].slice(0, 3);
   const sig = JSON.stringify(w.map((e) => e.ids)) + S.ro; if (b.dataset.sig === sig) return; b.dataset.sig = sig;
-  b.innerHTML = w.map(({ a, ids }) => `<div class="note ${a.level === 'bad' ? 'bad' : ''}" style="margin-bottom:8px"><b>${esc(a.card_key || a.kind)}</b> ${esc(a.text)}${ids.length > 1 ? ` <span class="chip">x${ids.length}</span>` : ''} ${S.ro ? '' : `<button class="btn ghost" data-a="dismiss" data-id="${ids.join(',')}">Dismiss</button>`}</div>`).join('') + (g.size > w.length ? `<div class="muted small" style="margin-bottom:8px">and ${g.size - w.length} more in More, Alerts</div>` : '');
+  b.innerHTML = w.map(({ a, ids }) => `<div class="note ${a.level === 'bad' ? 'bad' : ''}" style="margin-bottom:8px"><b>${esc(a.card_key || a.kind)}</b> ${esc(a.text)}${ids.length > 1 ? ` <span class="chip">x${ids.length}</span>` : ''} ${S.ro ? '' : `<button class="btn ghost" data-a="dismiss" data-id="${ids.join(',')}">Dismiss</button>`}</div>`).join('') + (g.size > w.length ? `<div class="muted small" style="margin-bottom:8px">and ${g.size - w.length} more in Settings, Alerts</div>` : '');
 }
 /* "2026-11-08T18:19:14" -> "8 Nov, 18:19" (local time; the raw text stays in the tooltip) */
 function madeAt(iso) { const t = Date.parse(iso); return t ? new Date(t).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false }) : String(iso || ''); }
@@ -301,15 +301,18 @@ async function viewDisks() {
   $('#iq').addEventListener('input', debounce(async () => { const q = $('#iq').value; if (!q) { $('#isr').innerHTML = ''; return; } const [r, pr] = await Promise.all([api('/index/search?q=' + encodeURIComponent(q)), S.st.dual ? api('/index/peer-search?q=' + encodeURIComponent(q)).catch(() => ({ results: [] })) : { results: [] }]); $('#isr').innerHTML = `<table><tr><th>Drive</th><th>Path</th><th>Size</th></tr>${r.results.map((x) => `<tr><td>${esc(x.drive)}</td><td>${esc(x.path)}</td><td>${fb(x.size)}</td></tr>`).join('')}${pr.results.map((x) => `<tr><td>${esc(x.drive)} <span class="chip">${esc(x.peer || 'other Mac')}${x.attached ? '' : ' · not plugged in'}</span></td><td>${esc(x.path)}</td><td>${fb(x.size)}</td></tr>`).join('')}</table>`; }, 250));
 }
 
-async function viewMore() {
-  const n = S.st ? S.st.alerts.length : 0;
-  $('#main').innerHTML = `<div class="pgh"><h1 style="margin:0;font-size:var(--t4)">More</h1></div><div class="mlist">${MORE.map(([v, l, d]) => `<button class="mitem" data-go="${v}"><b>${l}</b><span class="d">${d}</span>${v === 'alerts' ? `<span class="badge">${n || ''}</span>` : ''}<span class="chev" aria-hidden="true">&rsaquo;</span></button>`).join('')}</div>`;
-}
+/* Settings is a rail tab with five pages (Setup, Alerts, Group, Agents, System); Sync is a rail tab with two (Lanes, Match). "settings" / "sync" alone open the page this viewer used last. */
+const SUBS = { settings: ['setup', 'alerts', 'group', 'agents', 'system'], sync: ['lanes', 'match'] };
+const SUBLABEL = { setup: 'Setup', alerts: 'Alerts', group: 'Group', agents: 'Agents', system: 'System', lanes: 'Lanes', match: 'Match' };
+const subTab = (v) => (TABOF[v] === 'settings' && SUBS.settings.includes(v)) ? 'settings' : (TABOF[v] === 'sync' && SUBS.sync.includes(v)) ? 'sync' : '';
+function subLast(tab) { let p = ''; try { p = localStorage.getItem('dit-sub-' + tab) || ''; } catch (e) {} return SUBS[tab].includes(p) ? p : SUBS[tab][0]; }
 async function viewAlerts() {
   const a = await api('/alerts'); const act1 = a.alerts.filter((x) => x.active), old = a.alerts.filter((x) => !x.active);
+  const vir = (window.DITAlerts && DITAlerts.virtual) ? DITAlerts.virtual() : [];                /* the link alert ("The other Mac is away") is raised here, not by the server */
   const row = (x, live) => `<tr><td>${esc(x.created)}</td><td>${esc(x.card_key || '')}</td><td>${esc(x.text)}</td><td>${live && !S.ro ? `<button class="btn" data-a="dismissa" data-id="${x.id}">Dismiss</button>` : ''}</td></tr>`;
+  const vrow = (x) => `<tr data-virtual="${esc(x.kind)}"><td>${esc(x.created || 'now')}</td><td>${esc(x.card_key || 'Link')}</td><td>${esc(x.text)}</td><td><button class="btn" data-a="linkdetails">Details</button></td></tr>`;
   $('#main').innerHTML = `<div class="muted small" style="margin-bottom:8px">${a.telegram.configured ? `Telegram: on · ${a.telegram.queued} queued · last sent ${esc(a.telegram.last_ok || 'never')}${a.telegram.last_error ? ' · last error ' + esc(a.telegram.last_error) : ''}` : 'Alerts also appear in macOS Notification Center. Telegram is optional and not set up.'}</div>
-  ${act1.length ? `<table><tr><th>When</th><th>Card</th><th>Alert</th><th></th></tr>${act1.map((x) => row(x, true)).join('')}</table>` : '<div class="panel list-empty">Nothing needs attention.</div>'}
+  ${act1.length || vir.length ? `<table><tr><th>When</th><th>Card</th><th>Alert</th><th></th></tr>${vir.map(vrow).join('')}${act1.map((x) => row(x, true)).join('')}</table>` : '<div class="panel list-empty">Nothing needs attention.</div>'}
   ${old.length ? `<details class="panel sec2" style="margin-top:12px"><summary>Earlier alerts (${old.length})</summary><table><tr><th>When</th><th>Card</th><th>Alert</th><th></th></tr>${old.map((x) => row(x, false)).join('')}</table></details>` : ''}`;
 }
 async function viewSystem() {
@@ -324,20 +327,23 @@ async function viewSystem() {
   <details class="panel sec2"><summary>How a card is matched to a camera (per format)</summary><table><tr><th>Format</th><th>What it looks for</th><th>Yields</th><th>File systems (HFS+?)</th><th>Evidence per claim</th></tr>${r.rules.map((x) => `<tr><td>${esc(x.name)}</td><td>${esc(x.records)}</td><td>${esc(x.yields)}</td><td>${esc(x.fs)}</td><td>${esc(x.verified)}</td></tr>`).join('')}</table></details>`;
 }
 const debounce = (f, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => f(...a), ms); }; };
-const VIEWS = { offload: viewOffload, reports: viewReports, more: viewMore, setup: viewSetup, disks: viewDisks, alerts: viewAlerts, system: viewSystem };
-const TABOF = { offload: 'offload', live: 'offload', reports: 'reports', library: 'reports', calc: 'calc', more: 'more', setup: 'more', disks: 'more', alerts: 'more', group: 'more', agents: 'more', system: 'more' };
-const MORE = [['setup', 'Setup', 'Project, shooting days, drives, cameras, folder rules'], ['disks', 'Disks', 'Index and search every drive and card'], ['alerts', 'Alerts', 'What needs attention'], ['group', 'Group', 'Link your Macs together'], ['agents', 'Agents', 'What agents did through the door'], ['system', 'System', 'Health, switches, audit log']];
+/* The rail (8 tabs): Offload, Clips, Dailies, Sync, Drives, Reports, Calculator, Settings. TABOF maps every page to the tab that stays lit. Other scripts register their page in VIEWS (dailies: proxies.js, drives: the Drives branch). */
+const VIEWS = { offload: viewOffload, reports: viewReports, setup: viewSetup, disks: viewDisks, drives: viewDisks, alerts: viewAlerts, system: viewSystem };
+const TABOF = { offload: 'offload', live: 'offload', library: 'library', dailies: 'dailies', sync: 'sync', lanes: 'sync', match: 'sync', drives: 'drives', disks: 'drives', reports: 'reports', calc: 'calc', settings: 'settings', more: 'settings', setup: 'settings', alerts: 'settings', group: 'settings', agents: 'settings', system: 'settings', ready: 'settings' };
 function pageHead(v) {
-  const h = $('#phead');
-  if (v === 'reports' || v === 'library' || v === 'lanes') h.innerHTML = `<div class="pgh" style="margin:0"><div class="subnav" role="group" aria-label="Reports, clips or sync lanes"><button data-go="reports" ${v === 'reports' ? 'aria-current="page"' : ''}>Reports</button><button data-go="library" ${v === 'library' ? 'aria-current="page"' : ''}>Clips</button><button data-go="lanes" ${v === 'lanes' ? 'aria-current="page"' : ''}>Sync lanes</button></div></div>`;
-  else if (TABOF[v] === 'more' && v !== 'more') h.innerHTML = '<button class="back" data-go="more">&lsaquo; More</button>';
+  const h = $('#phead'), t = subTab(v);
+  if (t) h.innerHTML = `<div class="pgh" style="margin:0"><div class="subnav" role="group" aria-label="${t === 'settings' ? 'Settings pages' : 'Sync pages'}">${SUBS[t].map((p) => `<button type="button" data-go="${p}" ${v === p ? 'aria-current="page"' : ''}>${SUBLABEL[p]}</button>`).join('')}</div></div>`;
   else h.innerHTML = '';
 }
 let navId = 0;
 async function show(v) {
+  if (v === 'more') v = 'settings';
+  if (SUBS[v]) v = subLast(v);                                                                  /* "settings" / "sync" = the page this viewer used last */
   if (!VIEWS[v]) v = 'offload';
+  { const t = subTab(v); if (t) { try { localStorage.setItem('dit-sub-' + t, v); } catch (e) {} } }
   const my = ++navId; S.view = v; save(); closeStatus();
   $$('.tab').forEach((t) => t.setAttribute('aria-selected', String(t.dataset.v === TABOF[v]))); pageHead(v);
+  document.body.dataset.view = v; document.body.dataset.tab = TABOF[v] || ''; document.dispatchEvent(new CustomEvent('dit-view', { detail: { view: v, tab: TABOF[v] } }));      /* shell.js: phone More button, collapsible groups; CSS hooks */
   const m = $('#main'); let done = false;
   const sk = setTimeout(() => { if (!done && my === navId) m.innerHTML = '<span class="skel"></span><span class="skel"></span><span class="skel"></span>'; }, 180);
   try { await VIEWS[v](); }
@@ -396,7 +402,6 @@ async function poll() {
     const set = (id, t, c) => { const e = $(id); if (e) { e.textContent = t; if (c != null) e.className = 'chip ' + c; } };
     set('#ver', 'v' + st.version); set('#tg', st.telegram.configured ? `Telegram on${st.telegram.queued ? ' · ' + st.telegram.queued + ' queued' : ''}` : 'Alerts on this Mac', !st.telegram.configured || !st.telegram.queued ? 'ok' : 'warn');
     set('#free', `internal ${fb(st.internal.free)} free`, st.internal.free < 15e9 ? 'warn' : '');
-    $('#nal').textContent = st.alerts.length ? st.alerts.length : ''; const mn = $('.mitem .badge'); if (mn) mn.textContent = st.alerts.length || '';
     if (S.view === 'offload') { if (!$('#grid')) await viewOffload(); else { patchCards(st.cards); recent(st); banner(st); } }
   } catch (e) { setDown(true); }
 }
@@ -470,7 +475,7 @@ document.addEventListener('click', async (e) => {
   if (b.id === 'proj') return show('setup');
   if (b.id === 'theme' || b.dataset.themeSet) return;
   if (b.id === 'stat' || b.id === 'cbmore') { return openStatus($('#stp').hidden); }
-  if (b.classList.contains('tab')) return show(b.dataset.v);
+  if (b.classList.contains('tab')) return b.dataset.v ? show(b.dataset.v) : undefined;      /* the phone's More button has no page: shell.js opens its sheet */
   if (b.dataset.go) return show(b.dataset.go);
   if (!a) return;
   const v = (s) => ($(s) || {}).value;
@@ -500,6 +505,7 @@ document.addEventListener('click', async (e) => {
     case 'dismiss': { for (const one of String(id).split(',')) { try { await api(`/alert/${one}/dismiss`, {}); } catch (e) { toast(e.message, 5000); } } return poll(); }
     case 'dismissa': { await act(`/alert/${id}/dismiss`, {}, 'Dismissed'); return show('alerts'); }
     case 'retryview': return show(S.view);
+    case 'linkdetails': { openStatus(true); const st = $('#stat'); if (st) st.focus(); return; }                  /* the link alert's Details: the same panel the header icon opens */
     case 'makereport': return window.DITExport && window.DITExport.make().catch((e) => toast(e.message, 5000));
     case 'joblog': DITLinks.openPage('/api/job/' + id + '/log'); return;   /* REPORT-LINKS */
     case 'jobreport': { const j = await api('/reports'); const r = j.reports.filter((x) => x.ref === 'job' + id && x.fmt === 'html').sort((p, q) => q.rev - p.rev)[0]; if (r) DITLinks.openReport(r.id, 'html', r.name); else toast('No report yet');   /* REPORT-LINKS */ return; }
@@ -533,6 +539,12 @@ document.addEventListener('click', async (e) => {
     case 'snaps': { const j = await api('/index/snapshots?drive=' + encodeURIComponent(b.dataset.key)); $('#ibrowse').innerHTML = `<h2 class="sec">Index history</h2><table><tr><th>Finished</th><th>Result</th><th>Files</th><th>Added</th><th>Removed</th><th>Changed</th><th>Moved</th><th>Renamed</th></tr>${j.snapshots.map((s) => `<tr><td>${esc(s.finished)}</td><td>${esc(s.state)}${s.complete ? '' : ' (old index kept)'}</td><td>${s.files}</td><td>${s.added ?? ''}</td><td>${s.removed ?? ''}</td><td>${s.changed ?? ''}</td><td>${s.moved ?? ''}</td><td>${s.renamed ?? ''}</td></tr>`).join('')}</table>`; return; }
   }
 });
-$('#tabs').addEventListener('keydown', (e) => { if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { const t = $$('.tab'), i = t.findIndex((x) => x.getAttribute('aria-selected') === 'true'); const n = t[(i + (e.key === 'ArrowRight' ? 1 : t.length - 1)) % t.length]; n.focus(); n.click(); } });
+/* the rail: Up / Down on a desktop (it is a column), Left / Right on a phone (it is a row); only the tabs that are on screen */
+$('#tabs').addEventListener('keydown', (e) => {
+  const fwd = ['ArrowRight', 'ArrowDown'].includes(e.key), back = ['ArrowLeft', 'ArrowUp'].includes(e.key); if (!fwd && !back) return;
+  const t = $$('.tab:not(.tab-more)').filter((x) => x.offsetParent !== null); if (!t.length) return;
+  const i = Math.max(0, t.indexOf(document.activeElement) < 0 ? t.findIndex((x) => x.getAttribute('aria-selected') === 'true') : t.indexOf(document.activeElement));
+  e.preventDefault(); const n = t[(i + (fwd ? 1 : t.length - 1)) % t.length]; n.focus(); n.click();
+});
 document.addEventListener('mousedown', (e) => { if (!$('#stp').hidden && !e.target.closest('#stp,#stat,#cbmore')) closeStatus(); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#stp').hidden) { closeStatus(); $('#stat').focus(); } });

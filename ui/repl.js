@@ -3,7 +3,7 @@
    No native dialogs: the confirmation is an inline sheet. Promotion is one deliberate button on the standby's own address. */
 (() => {
   const q = (s) => document.querySelector(s);
-  const bar = q('#linkbar'), role = q('#lrole'), text = q('#ltext'), btn = q('#lbtn'), sheet = q('#lsheet');
+  const role = q('#lrole'), text = q('#ltext'), btn = q('#lbtn'), sheet = q('#lsheet');
   let L = null, plan = null, busy = false, open = false;
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const call = async (path, body) => {
@@ -13,33 +13,40 @@
     return j;
   };
   const NAMES = { primary: 'PRIMARY', standby: 'STANDBY', fenced: 'FENCED', unconfigured: 'NO ROLE' };
-  const stat = q('#stat'), statT = q('#stat-t'), cbt = q('#cbtext');
-  /* [tone, short header words, banner line or '' (the banner shows only when something is wrong)] */
-  function headline() {
-    if (!L) return ['', 'Checking', '', ''];
-    const peer = L.peer || 'The other Mac';
+  const stat = q('#stat');
+  /* UI2:
+     the header shows ONE icon, no words; the sentence that used to be a full-width banner is an ALERT now (alerts.js raises it from the 'dit-link' event, resolves it by itself).
+     state: both (green) | away / paused (red) | single (this Mac only, neutral) | checking (neutral).
+     Returns { state, label, line } - line is the alert text ('' = nothing to raise). */
+  function linkInfo() {
+    if (!L) return { state: 'checking', label: 'Checking the other Mac', line: '' };
+    const peer = L.peer || 'The other Mac', t = (L.text || '') + ' ' + (L.reason || '');
+    const AWAY = peer + ' is away. Offload continues here, and the two Macs catch up when it returns.';
     if (L.role === 'node') {
-      if (L.state === 'single') return ['', 'This Mac only', '', ''];          /* no other Mac set up: neutral, never a warning */
-      if (L.tone === 'ok') return ['ok', 'Both Macs linked', '', 'ok'];
-      if (L.state === 'catching_up') return ['warn', 'Syncing', L.text, 'calm'];
-      if (/not running on this Mac/i.test(L.text || '')) return ['bad', 'Not syncing', L.text, 'bad'];
-      if (L.state === 'starting') return ['warn', 'Looking for the other Mac', '', 'calm'];
-      return ['warn', 'Other Mac away', peer + ' is away. Offload continues here, and the two Macs catch up when it returns.', 'calm'];
+      if (L.state === 'single') return { state: 'single', label: 'This Mac only', line: '' };          /* no other Mac set up: neutral, never a warning */
+      if (/different version/i.test(t)) return { state: 'paused', label: 'Sync paused: different versions', line: L.text || 'The other Mac is on a different version, so sync is paused. Both keep working.' };
+      if (/not running on this Mac/i.test(t)) return { state: 'paused', label: 'Sync is not running on this Mac', line: L.text };
+      if (L.tone === 'ok') return { state: 'both', label: 'Both Macs connected', line: '' };
+      if (L.state === 'catching_up') return { state: 'both', label: 'Both Macs connected, catching up', line: '' };
+      if (L.state === 'starting') return { state: 'away', label: 'Other Mac not connected', line: 'Looking for the other Mac.' };
+      return { state: 'away', label: 'Other Mac not connected', line: AWAY };
     }
-    if (L.role === 'fenced') return ['bad', 'Needs attention', L.text || 'This machine was superseded.', 'bad'];
-    if (L.role === 'unconfigured') return ['bad', 'No role', L.text || 'This machine has no role yet.', 'bad'];
-    if (L.role === 'standby') return ['', 'Standby', '', 'calm'];
-    if (/^Linked/i.test(L.text || '')) return ['ok', 'Both Macs linked', '', 'ok'];
-    return ['', 'Primary only', /offline|lost|away|cannot/i.test(L.text || '') ? 'The other Mac is away. Offload continues here.' : '', 'calm'];
+    if (L.role === 'fenced') return { state: 'paused', label: 'Needs attention', line: L.text || 'This machine was superseded.' };
+    if (L.role === 'unconfigured') return { state: 'paused', label: 'No role', line: L.text || 'This machine has no role yet.' };
+    if (L.role === 'standby') return { state: 'single', label: 'Standby', line: '' };
+    if (/^Linked/i.test(L.text || '')) return { state: 'both', label: 'Both Macs connected', line: '' };
+    return /offline|lost|away|cannot/i.test(L.text || '') ? { state: 'away', label: 'Other Mac not connected', line: 'The other Mac is away. Offload continues here.' } : { state: 'single', label: 'Primary only', line: '' };
   }
+  let lastKey = '';
   function chrome() {
-    const [tone, words, line, kind] = headline();
-    stat.className = 'stat ' + tone; statT.textContent = words; stat.setAttribute('aria-label', 'Connection: ' + words);
-    const down = window.S && S.down;
-    cbt.textContent = line; bar.hidden = !line || down;
-    bar.className = 'cbar linkbar ' + (L && L.role === 'node' ? 'node ' + (L.tone || 'bad') : (L ? (L.role === 'unconfigured' ? 'norole' : L.role) : '')) + ' ' + (kind === 'bad' ? 'bad' : kind === 'calm' ? 'calm' : '');
+    const i = linkInfo();
+    stat.className = 'ibtn stat ' + (i.state === 'both' ? 'ok' : i.state === 'away' || i.state === 'paused' ? 'bad' : 'neutral'); stat.dataset.link = i.state;
+    stat.setAttribute('aria-label', i.label); stat.title = i.label;
+    const key = i.state + '|' + i.line;
+    if (key !== lastKey) { lastKey = key; window.__link = i; document.dispatchEvent(new CustomEvent('dit-link', { detail: i })); }
   }
   window.__banner = chrome;
+  window.__link = linkInfo();
   /* dual-active node: the bar has THREE states (synced / catching up / not syncing) and a home-copy note; no promote button, nobody is "the primary" */
   function paintNode() {
     role.textContent = L.state === 'single' ? 'THIS MAC ONLY' : L.tone === 'ok' ? 'SYNCED' : L.tone === 'warn' ? 'CATCHING UP' : 'NOT SYNCING';

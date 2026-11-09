@@ -129,7 +129,7 @@ const DITQueue = (() => {
     if (!act.length && !Q.pausedAll) { if (w) w.hidden = true; return; }
     if (!w) { w = document.createElement('span'); w.id = 'px-job'; w.className = 'px-job'; top.insertBefore(w, document.getElementById('px-batt') || document.getElementById('stat')); }
     w.hidden = false; const tot = act.reduce((n, j) => n + (j.total || 0), 0), dn = act.reduce((n, j) => n + (j.done || 0), 0), f = tot ? dn / tot : 0, cur = run[0] && run[0].frac != null ? run[0].frac : f;
-    w.innerHTML = `<button type="button" class="chip px-jb" id="px-jb" title="Proxy jobs. Opens the queue on the Offload page.">${Q.pausedAll ? 'Queue on hold' : run.length ? `Proxies ${dn}/${tot} · ${pct(cur)}%` : 'Proxies queued'}<span class="bar mini" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct(f)}" aria-label="All proxy jobs progress"><i style="width:${pct(f)}%"></i></span></button><button type="button" class="btn ghost px-sa" data-qall="${Q.pausedAll ? 'resume' : 'stop'}" ${S.ro ? 'disabled' : ''}>${Q.pausedAll ? 'Resume all' : 'Stop all'}</button>`;
+    w.innerHTML = `<button type="button" class="chip px-jb" id="px-jb" title="Proxy jobs. Opens Dailies.">${Q.pausedAll ? 'Queue on hold' : run.length ? `Proxies ${dn}/${tot} · ${pct(cur)}%` : 'Proxies queued'}<span class="bar mini" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct(f)}" aria-label="All proxy jobs progress"><i style="width:${pct(f)}%"></i></span></button><button type="button" class="btn ghost px-sa" data-qall="${Q.pausedAll ? 'resume' : 'stop'}" ${S.ro ? 'disabled' : ''}>${Q.pausedAll ? 'Resume all' : 'Stop all'}</button>`;
   }
   const delay = () => { const run = Q.jobs.some((j) => j.state === 'running'); return (run ? 3000 : 30000) * (DITPower.on() ? 3 : 1); };
   async function load(force) {
@@ -174,7 +174,7 @@ const DITQueue = (() => {
     const t = e.target; if (!t.closest) return;
     const qa = t.closest('[data-qa]'); if (qa) { e.preventDefault(); return doAction(qa.dataset.qa, qa.dataset.id); }
     const all = t.closest('[data-qall]'); if (all) { const a = all.dataset.qall; await post(`/queue/${a}-all`); toast({ pause: 'Queue paused', resume: 'Queue resumed', stop: 'Everything stopped. The finished clips are kept. Press Resume all to carry on.' }[a], 3500); return; }
-    if (t.closest('#px-jb')) { if (S.view !== 'offload') await show('offload'); const h = document.getElementById('queue-host'); if (h) h.scrollIntoView({ block: 'start' }); return; }
+    if (t.closest('#px-jb')) { if (S.view !== 'dailies') await show('dailies'); return; }
     if (t.closest('[data-px-open]')) { DITProxies.open({}); }
   });
   document.addEventListener('toggle', (e) => { const d = e.target; if (d.matches && d.matches('details[data-qdet]')) { d.open ? Q.open.add(+d.dataset.qdet) : Q.open.delete(+d.dataset.qdet); } }, true);
@@ -192,7 +192,7 @@ const DITQueue = (() => {
   document.addEventListener('keydown', async (e) => { const g = e.target.closest && e.target.closest('[data-qgrip]'); if (!g || !['ArrowUp', 'ArrowDown'].includes(e.key)) return; e.preventDefault(); const card = g.closest('[data-qj]'), i = Q.jobs.findIndex((j) => String(j.id) === card.dataset.qj), to = i + (e.key === 'ArrowUp' ? -1 : 1); if (to < 0 || to >= Q.jobs.length) return; await post(`/queue/${card.dataset.qj}/move`, { to }); toast('Moved to place ' + (to + 1), 1500); });
 
   function mount() { const m = $('#main'); if (!m || document.getElementById('queue-host')) return; const h = document.createElement('div'); h.id = 'queue-host'; m.appendChild(h); h.innerHTML = panelHtml(); h.dataset.sig = ''; load(true); }
-  if (typeof VIEWS !== 'undefined') { const o0 = VIEWS.offload; VIEWS.offload = async () => { await o0(); mount(); }; }
+  if (typeof VIEWS !== 'undefined') VIEWS.dailies = async () => { $('#main').innerHTML = ''; mount(); };      /* UI2: the Proxies and dailies section is the Dailies tab (it was the bottom of Offload) */
   loop();
   return { live, jobs: () => Q.jobs, jobHtml, state: Q, load, apply, norm };
 })();
@@ -284,15 +284,16 @@ const DITProxies = (() => {
     const lut = o.lut, lk = o.lockTc;
     return `<p class="nle-lead"><b>Same names, same frame rate and timecode as the source.</b> Only the picture size, codec, sound, LUT and what is burned in change.</p>
       <div class="pcards px-tiles">${D.presets.map(tile).join('')}</div>
-      <div class="px-tgt small muted">For <b>${esc(T.label)}</b>${T.all ? ' (nothing is ticked on the Clips page)' : ''}${T.clips.length ? '' : '. No video clips were found yet. Offload a card first, or open Reports, then Clips, and tick the clips you want.'}</div>
+      <div class="px-tgt small muted">For <b>${esc(T.label)}</b>${T.all ? ' (nothing is ticked on the Clips page)' : ''}${T.clips.length ? '' : '. No video clips were found yet. Offload a card first, or open Clips and tick the clips you want.'}</div>
       <fieldset><legend>${T.hook ? 'Format, size and sound' : 'Options'}</legend><div class="row">
         <label class="f">Resolution<select data-pxo="res">${RES.map(([v, l]) => `<option value="${v}" ${o.res === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         <label class="f">Codec<select data-pxo="codec">${CODECS.map(([v, l]) => `<option value="${v}" ${o.codec === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         <div class="f"><span>Sound</span><span class="seg" role="radiogroup" aria-label="Sound">${AUDIO.map(([v, l]) => `<label><input type="radio" name="px-au" value="${v}" data-pxo="audio" ${o.audio === v ? 'checked' : ''}><span>${l}</span></label>`).join('')}</span></div></div>
         ${T.hook ? '' : '<div class="small muted">Saved next to the clips on backup drive A, in the proxy folder, by preset and card. Never on the Mac\'s own disk or the Drive-sync folder.</div>'}</fieldset>
-      <fieldset><legend>LUT</legend><div class="row"><button type="button" class="btn" data-pxlut aria-pressed="${lut.on}">${lut.on ? 'LUT on' : 'No LUT'}</button>
-        <span class="small muted">${lut.on ? 'The picture is baked with the LUT.' : 'The picture stays as recorded (log / flat).'}</span>
-        ${lut.on ? `<label class="f">LUT<select data-pxlm>${lutChoices(o)}</select></label>${lut.mode === 'upload' ? `<label class="f">.cube file<input type="file" accept=".cube" data-pxup></label><span class="small muted">${esc(lut.upname || 'none chosen')}</span>` : ''}` : ''}</div></fieldset>
+      <fieldset class="px-lutset"><legend>LUT</legend><div class="px-lutrow"><button type="button" class="btn" data-pxlut aria-pressed="${lut.on}">${lut.on ? 'LUT on' : 'No LUT'}</button>
+        <select data-pxlm aria-label="LUT" ${lut.on ? '' : 'disabled'}>${lutChoices(o)}</select>
+        <span class="small muted px-luth">${lut.on ? 'The picture is baked with the LUT.' : 'The picture stays as recorded (log / flat).'}</span>
+        ${lut.on && lut.mode === 'upload' ? `<input type="file" accept=".cube" data-pxup aria-label=".cube file"><span class="small muted px-luth">${esc(lut.upname || 'none chosen')}</span>` : ''}</div></fieldset>
       <div class="px-two"><fieldset><legend>Timecode in file</legend><div class="seg" role="radiogroup" aria-label="Timecode in file">${[['source', 'Source'], ['zero', 'Start at 00:00:00:00'], ['custom', 'Custom start']].map(([v, l]) => `<label><input type="radio" name="px-tf" value="${v}" data-pxo="tcfile" ${o.tcfile === v ? 'checked' : ''} ${lk && v !== 'source' ? 'disabled' : ''}><span>${l}</span></label>`).join('')}</div>${o.tcfile === 'custom' ? `<label class="f">Start<input data-pxo="tcstart" value="${esc(o.tcstart)}" size="12" placeholder="01:00:00:00"></label>` : ''}<div class="small muted">for relinking in your editor${lk ? '. Edit and Avid proxies keep the source timecode so they relink to the originals.' : ''}</div></fieldset>
       <fieldset><legend>Burned-in timecode</legend><div class="seg" role="radiogroup" aria-label="Burned-in timecode">${[['off', 'Off'], ['source', 'Source TC'], ['file', 'File TC'], ['frames', 'Frame count']].map(([v, l]) => `<label><input type="radio" name="px-bn" value="${v}" data-pxo="burn" ${o.burn === v ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div><div class="small muted">visible on the picture. Position, size and opacity are the Timecode item below.</div></fieldset></div>
       <fieldset><legend>Watermark and burn-in</legend><div class="row"><button type="button" class="btn" data-pxwm aria-pressed="${o.wm.on}">${o.wm.on ? 'Watermark on' : 'Watermark off'}</button><label class="chk"><input type="checkbox" data-pxlink ${o.link ? 'checked' : ''}> Link timecode and clip name (they move together)</label>

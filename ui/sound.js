@@ -215,7 +215,7 @@
     const s0 = VIEWS.setup;
     VIEWS.setup = async () => { await s0(); await tcPanel().catch(console.error); await namesPanel().catch(console.error); };
     VIEWS.lanes = viewLanes;
-    if (typeof TABOF !== 'undefined') TABOF.lanes = 'reports';
+    if (typeof TABOF !== 'undefined') TABOF.lanes = 'sync';
   }
   window.DITSound = { viewLanes, namesPanel };
 })();

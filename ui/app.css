@@ -37,9 +37,7 @@ button.chip:hover{background:var(--surface);border-color:var(--faint)}
 .chip.ok{color:var(--ok-text);border-color:color-mix(in srgb,var(--ok) 55%,transparent)}.chip.warn{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 60%,transparent)}.chip.bad{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 60%,transparent)}
 #proj{max-width:42vw;overflow:hidden;text-overflow:ellipsis;display:inline-block;line-height:24px;height:30px;color:var(--ink)}
 @media (max-width:520px){.top #proj{max-width:none;flex:1 1 0;min-width:0;text-align:left}.top>.grow{display:none}#proj .pj-d{display:none}}
-.stat{display:inline-flex;align-items:center;gap:8px;height:var(--tap);padding:0 var(--s3);border:1px solid transparent;background:none;font:700 12px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--ink);white-space:nowrap}
-.stat:hover,.stat[aria-expanded=true]{background:var(--surface2);border-color:var(--line)}
-.sdot{width:11px;height:11px;border-radius:50%;background:var(--faint);flex:none}.stat.ok .sdot,.stat:not(.warn):not(.bad) .sdot{background:var(--ok);box-shadow:0 0 12px var(--glow-ok)}.stat.warn .sdot{background:var(--warn);box-shadow:0 0 12px var(--glow-warn)}.stat.bad .sdot{background:var(--bad);box-shadow:0 0 12px var(--glow-bad)}
+/* the link state is ONE icon (.stat, see shell.css): green both Macs connected, red when one is not */
 .ibtn{display:inline-flex;align-items:center;justify-content:center;width:var(--tap);height:var(--tap);border:1px solid transparent;background:none;color:var(--muted)}.ibtn:hover,.ibtn[aria-expanded=true]{background:var(--surface2);border-color:var(--line);color:var(--ink)}.ibtn svg{width:18px;height:18px}
 #theme .ti{display:none}#theme[data-pref=dark] .ti.d,#theme[data-pref=light] .ti.l,#theme[data-pref=system] .ti.s{display:block}
 .stp{position:absolute;right:var(--s4);top:64px;z-index:70;width:min(440px,calc(100vw - 24px));background:var(--surface);border:1px solid var(--line2);box-shadow:var(--shadow);padding:var(--s3) var(--s4);display:flex;flex-direction:column;gap:var(--s2);font-size:var(--t2)}
@@ -58,7 +56,6 @@ button.chip:hover{background:var(--surface);border-color:var(--faint)}
   .app{display:grid;grid-template-columns:92px minmax(0,1fr);grid-auto-rows:min-content}
   .app>*{grid-column:2;min-width:0}.app>main{align-self:start}
   .app>.tabs{grid-column:1;grid-row:1/span 14;height:100dvh;position:sticky;top:0;align-self:start;flex-direction:column;align-items:stretch;gap:6px;padding:12px 10px;border:0;border-right:1px solid var(--line)}
-  .tabs::before{content:"2T5";display:grid;place-items:center;height:48px;margin:0 0 14px;font:800 18px var(--mono);letter-spacing:.06em;color:var(--accent-ink);background:linear-gradient(135deg,var(--accent),color-mix(in srgb,var(--accent) 55%,#7A5CFF))}
   .tab{flex-direction:column;justify-content:center;gap:5px;height:68px;padding:0;font:700 10.5px var(--mono);letter-spacing:.1em;text-transform:uppercase}
   .tab .ic{display:block;width:24px;height:24px}
   .tab:hover{background:var(--surface2)}.tab[aria-selected="true"]:hover{background:var(--accent-soft)}
@@ -248,11 +245,6 @@ th .u{text-transform:none}
 .mklist{display:flex;flex-direction:column;gap:var(--s2);margin-top:var(--s3)}
 .mkrow{display:flex;gap:var(--s3);align-items:center;flex-wrap:wrap;background:var(--surface);border:1px solid color-mix(in srgb,var(--ok) 60%,var(--line));padding:var(--s3) var(--s4)}.mkrow .mono{overflow-wrap:anywhere}
 
-/* ---------- more ---------- */
-.mlist{display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--line)}
-.mitem{display:flex;align-items:center;gap:var(--s3);width:100%;min-height:56px;padding:var(--s2) var(--s4);border:0;border-bottom:1px solid var(--line);background:none;text-align:left}.mitem:last-child{border-bottom:0}.mitem:hover{background:var(--surface2)}
-.mitem b{font:800 16px var(--sans);min-width:84px}.mitem span.d{color:var(--muted);font-size:var(--t2);flex:1}.mitem .badge{min-width:22px;height:22px;background:var(--bad);color:var(--on-bad);font:700 12px/22px var(--mono);text-align:center;padding:0 6px}.mitem .badge:empty{display:none}.mitem .chev{color:var(--faint)}
-
 /* ---------- calculator ---------- */
 .calc{display:grid;grid-template-columns:minmax(0,1fr) minmax(320px,420px);gap:var(--s4);align-items:start}
 .calc .out{position:sticky;top:var(--s3)}
@@ -291,20 +283,15 @@ th .u{text-transform:none}
   .dlg-bg{padding:0}.dlg,.dlg.wide{width:100%;min-height:100dvh}
   .dlg-foot .btn{flex:1}
   .calc .span2{grid-column:1/-1}
-  .mitem{min-height:60px}
   .pgh h1{font-size:22px}
 }
-@media (max-width:520px){.stat .st-t{display:none}.stat{padding:0 var(--s2)}}
 /* 44 px touch targets on a phone and on any touch screen (the maintainer: one finger on a DIT cart) */
 @media (max-width:760px),(pointer:coarse){:root{--tap:44px}td .btn,.undo button,.linkbtn{min-height:44px}#proj{height:44px;line-height:42px}.stars button{min-height:44px}button.chip{min-height:44px}}
 @media (max-width:600px){.row>div.grow{flex:1 1 100%}}
-@media (pointer:coarse){.btn,select,input:not([type=checkbox]):not([type=radio]),.tab{min-height:44px}.stars button{min-width:36px;min-height:40px}.seg span{min-height:40px}.flagb{height:44px}.stars{height:44px}.ibtn,.stat{height:44px;width:auto;min-width:44px}.sel0 input{width:22px;height:22px}}
+@media (pointer:coarse){.btn,select,input:not([type=checkbox]):not([type=radio]),.tab{min-height:44px}.stars button{min-width:36px;min-height:40px}.seg span{min-height:40px}.flagb{height:44px}.stars{height:44px}.ibtn{height:44px;width:auto;min-width:44px}.sel0 input{width:22px;height:22px}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
 
-/* link banner (only shown when something is wrong) and the promote / re-join sheet inside the status panel */
-.linkbar.node.ok,.linkbar.standby{background:var(--accent-soft)}
-.linkbar.node.warn{background:color-mix(in srgb,var(--warn) 11%,var(--surface2))}
-.linkbar.node.bad,.linkbar.fenced,.linkbar.norole{background:color-mix(in srgb,var(--bad) 11%,var(--surface2))}
+/* the promote / re-join sheet inside the status panel (the link banner is gone: its sentence is an alert now) */
 .sheet{padding:var(--s3) 0 0;border-top:1px solid var(--line);font-size:var(--t2);display:flex;flex-direction:column;gap:var(--s2)}
 .sheet label{display:flex;gap:var(--s2);align-items:flex-start}.sheet .btn.dng{background:var(--bad);border-color:var(--bad);color:var(--on-bad)}
 .linkbtn{border:0;background:none;color:var(--accent);font-weight:600;padding:0;min-height:32px;text-align:left;text-decoration:underline}
