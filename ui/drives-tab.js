@@ -174,7 +174,7 @@
     if (DX.pop && DX.pop.key === d.key) return closePop(true);
     closePop(false);
     if (!d.last) return reindex(d, 'refresh');                   /* never indexed: nothing to archive, so no choice to make */
-    const el = document.createElement('div'); el.id = 'dx-pop'; el.className = 'dx-pop'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-labelledby', 'dx-pop-h'); el.setAttribute('aria-modal', 'false');
+    const el = document.createElement('div'); el.id = 'dx-pop'; el.className = 'dx-pop'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-labelledby', 'dx-pop-h'); el.setAttribute('aria-modal', 'true');
     el.innerHTML = popHtml(d); document.body.appendChild(el);
     const sc = document.createElement('div'); sc.className = 'dx-scrim'; sc.id = 'dx-pop-sc'; document.body.appendChild(sc);
     DX.pop = { key: d.key, el, sc, opener: btn, step: 1 }; btn.setAttribute('aria-expanded', 'true'); place();
@@ -183,11 +183,7 @@
   function place() {
     const p = DX.pop; if (!p) return;
     const btn = $(`[data-dx="reindex"][data-key="${CSS.escape(p.key)}"]`); if (btn) p.opener = btn;
-    if (matchMedia('(max-width:760px)').matches) { p.el.style.left = p.el.style.top = p.el.style.width = ''; return; }
-    const r = p.opener.getBoundingClientRect(), vw = innerWidth, vh = innerHeight, w = Math.min(460, vw - 16);
-    p.el.style.width = w + 'px'; const h = p.el.offsetHeight;
-    p.el.style.left = Math.max(8, Math.min(vw - w - 8, r.right - w)) + 'px';
-    let t = r.bottom + 6; if (t + h > vh - 8) t = r.top - h - 6; p.el.style.top = Math.max(8, t) + 'px';
+    /* the popup is centered at the shared size by CSS; only the opener reference is refreshed */
   }
   function closePop(focus) {
     const p = DX.pop; if (!p) return; DX.pop = null;
@@ -453,6 +449,7 @@
     }
   });
   document.addEventListener('keydown', (e) => {
+    if (document.querySelector('.dlg-bg')) return;      /* a KIT dialog is on top: it owns Esc and Tab */
     if (e.key === 'Escape') {
       const sr = $('#dx-sr'); if (sr && !sr.hidden && !DX.pop && !DX.dr) { e.preventDefault(); e.stopPropagation(); sr.hidden = true; const q = $('#dx-q'); if (q) q.focus({ preventScroll: true }); return; }
       if (DX.pop) { e.preventDefault(); e.stopPropagation(); closePop(true); return; }

@@ -66,7 +66,7 @@
   function paintNode() {
     role.textContent = L.state === 'single' ? 'THIS MAC ONLY' : L.tone === 'ok' ? 'SYNCED' : L.tone === 'warn' ? 'CATCHING UP' : 'NOT SYNCING';
     role.className = 'chip ' + (L.state === 'single' ? '' : (L.tone || 'bad'));
-    const home = L.home ? ' · Spare copy of the database: ' + (L.home.last_at ? new Date(L.home.last_at * 1000).toTimeString().slice(0, 5) : 'not yet') + (L.home.error ? ' (' + L.home.error + ')' : '') : '';
+    const home = L.home ? ' · Spare copy of the database: ' + (L.home.last_at ? new Date(L.home.last_at * 1000).toTimeString().slice(0, 5) : 'not yet') + (L.home.error ? ' (not saved this time)' : '') : '';
     text.textContent = (L.text || '') + home;
     btn.hidden = true; if (!open) sheet.hidden = true;
   }
@@ -74,7 +74,7 @@
     if (!L) return;
     if (L.role === 'node') { paintNode(); return chrome(); }
     const r = L.role || 'unconfigured';
-    role.textContent = NAMES[r] || r; role.className = 'chip ' + (r === 'primary' ? 'ok' : r === 'standby' ? '' : 'bad');
+    role.textContent = NAMES[r] || 'NO ROLE'; role.className = 'chip ' + (r === 'primary' ? 'ok' : r === 'standby' ? '' : 'bad');
     text.textContent = L.text || '';
     const ro = q('#rob');
     if (r === 'standby' && ro) ro.textContent = 'This is the standby. It is read-only while the other Mac is the main one; browse projects, library, reports and disks any time.';
@@ -97,7 +97,7 @@
     if (!open) return;
     const r = L.role;
     if (r === 'fenced') {
-      sheet.innerHTML = `<div><b>Re-join as standby.</b> This machine was superseded (${esc((L.fenced_by || {}).reason || '')}, epoch ${esc((L.fenced_by || {}).epoch)}). Its database is archived (renamed, never deleted) and it starts again as a standby that copies the new primary. Anything offloaded here after the other machine took over is NOT merged; it stays in the archived database.</div>
+      sheet.innerHTML = `<div data-fenced-reason="${esc((L.fenced_by || {}).reason || '')}" data-fenced-epoch="${esc((L.fenced_by || {}).epoch == null ? '' : (L.fenced_by || {}).epoch)}"><b>Re-join as standby.</b> Another Mac has taken over from this one, so this Mac needs to join again. Its database is archived (renamed, never deleted) and it starts again as a standby that copies the new primary. Anything offloaded here after the other machine took over is NOT merged; it stays in the archived database.</div>
       <div class="row"><button class="btn dng" id="lgo">Re-join as standby</button><button class="btn ghost" id="lcancel">Cancel</button></div><div class="muted" id="lerr"></div>`;
     } else if (plan) {
       sheet.innerHTML = `<div><b>${esc(plan.button || 'Promote')}</b></div><div>${esc(plan.text || plan.why || '')}</div>

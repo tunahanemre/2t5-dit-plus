@@ -106,7 +106,7 @@
     ROWS.forEach(([h, rows]) => {
       if (h) dl.appendChild(mk('h3', 'mx-h', h));
       rows.forEach(([key, label, copy]) => {
-        const r = mk('div', 'mx-r' + (key === 'st' || key === 'path' ? ' mx-2' : '')), dt = mk('dt', '', label), dd = mk('dd'), v = mk('span', 'mx-v', LOADING);
+        const r = mk('div', 'mx-r' + (key === 'st' || key === 'path' || key === 'dit' ? ' mx-2' : '')), dt = mk('dt', '', label), dd = mk('dd'), v = mk('span', 'mx-v', LOADING);
         dd.appendChild(v); cells[key] = v;
         if (copy) { const c = mk('button', 'btn mx-copy', 'Copy'); c.type = 'button'; c.disabled = true; c.dataset.mxCopy = key; c.setAttribute('aria-label', 'Copy ' + label.toLowerCase()); dd.appendChild(c); cells[key + '_c'] = c; }
         if (key === 'nm') { const b = mk('button', 'btn mx-ren', 'Rename'); b.type = 'button'; b.dataset.mxRename = '1'; b.hidden = true; dd.appendChild(b); cells.ren = b; }
@@ -114,12 +114,12 @@
       });
     });
     sc.appendChild(dl);
-    const foot = mk('div', 'dlg-foot mx-foot'), close = mk('button', 'btn', 'Close'); close.type = 'button'; close.dataset.mxClose = '1'; foot.appendChild(close);
+    const foot = mk('div', 'dlg-foot mx-foot'), close = mk('button', 'btn', 'Close'), err = mk('p', 'mx-err'); close.type = 'button'; close.dataset.mxClose = '1'; err.setAttribute('role', 'alert'); cells.err = err; foot.append(err, close);
     wrap.append(sc, foot);
     return { wrap, cells };
   }
   /* set one cell in place; an empty value is a dash, never a gap */
-  const put = (c, v, dim) => { if (!c) return; const t = v == null || v === '' ? DASH : String(v); if (c.textContent !== t) c.textContent = t; c.classList.toggle('muted', !!dim || t === DASH); };
+  const put = (c, v, dim) => { if (!c) return; const t = v == null || v === '' ? DASH : String(v); if (c.textContent !== t) c.textContent = t; if (c.title !== t) c.title = t; c.classList.toggle('muted', !!dim || t === DASH); };
   function fillAll(U, d, state) {
     const m = d.mac, ts = d.tailscale || {}, dev = ts.device, dit = d.dit || {}, sy = d.sync, c = U.cells;
     /* ONE status line, with the cause in plain words when something is wrong */
@@ -146,10 +146,10 @@
     if (dlgOpen) return;
     const m0 = items.find((m) => String(m.id) === String(id)) || {};
     const U = build(), state = { editing: false, pending: '' };
-    let data = null, timer = 0;
+    let data = null, timer = 0, closed = false;
     const d = KIT.dialog({ title: m0.name || 'Mac', html: '', wide: false,
       onesc: () => { if (state.editing) { cancelEdit(); return true; } return false; },
-      onclose: () => { clearInterval(timer); dlgOpen = null; const b = $$('button[data-mac]', host).find((x) => x.dataset.mac === String(id)); if (b) b.focus(); } });
+      onclose: () => { closed = true; clearInterval(timer); dlgOpen = null; const b = $$('button[data-mac]', host).find((x) => x.dataset.mac === String(id)); if (b) b.focus(); } });
     dlgOpen = d; d.el.classList.add('mx'); d.body.appendChild(U.wrap);
     const title = $('h2', d.el);
     const load = async () => {
@@ -157,7 +157,7 @@
         data = await api('/node/mac?id=' + encodeURIComponent(m0.self ? 'self' : id));
         state.pending = (data.mac.pending_for || []).join(', ');
         fillAll(U, data, state); if (title) title.textContent = data.mac.name;
-      } catch (e) { put(U.cells.st, e.message); }
+      U.cells.err.textContent = ''; } catch (e) { U.cells.err.textContent = e.message; }
     };
     function startEdit() {
       state.editing = true; const dd = U.cells.nm.parentNode; U.cells.nm.hidden = true; U.cells.ren.hidden = true;
@@ -170,7 +170,7 @@
     async function save() {
       const inp = $('.mx-in', U.box), v = inp.value.trim().replace(/\s+/g, ' ');
       try { await api('/node/name', { name: v }); toast('Saved'); state.editing = false; U.box.remove(); U.box = null; U.cells.nm.hidden = false; await load(); if (window.__linkRefresh) window.__linkRefresh(); U.cells.ren.focus(); }
-      catch (e) { put(U.cells.st, e.message); inp.focus(); }
+      catch (e) { U.cells.err.textContent = e.message; inp.focus(); }
     }
     d.el.addEventListener('click', async (e) => {
       const b = e.target.closest('button'); if (!b) return;
@@ -186,6 +186,7 @@
     });
     d.el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.classList && e.target.classList.contains('mx-in')) { e.preventDefault(); save(); } });
     await load();
+    if (closed) return d;                                          /* closed while the first answer was on its way: no poll, no focus on a removed button */
     timer = setInterval(() => { if (!document.hidden && !state.editing) load(); }, 5000);          /* values change in place; nothing is rebuilt */
     const f = $('[data-mx-close]', d.el); if (f) f.focus();
     return d;

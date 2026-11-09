@@ -4,7 +4,7 @@
 
 /* ---------- the block: fixed width, whatever the number of Macs ---------- */
 .top .macs{--mx-w:34px;display:flex;align-items:center;justify-content:flex-start;gap:2px;flex:none;width:calc(var(--mx-w)*3 + 4px);height:44px;min-width:0}
-.top .macs>.mac-ic{position:relative;flex:0 1 var(--mx-w);width:var(--mx-w);min-width:18px;height:44px;padding:0;border:1px solid transparent;background:none;color:var(--faint);display:inline-flex;align-items:center;justify-content:center;letter-spacing:0;text-transform:none}
+.top .macs>.mac-ic{position:relative;flex:0 1 var(--mx-w);width:var(--mx-w);min-width:24px;height:44px;padding:0;border:1px solid transparent;background:none;color:var(--faint);display:inline-flex;align-items:center;justify-content:center;letter-spacing:0;text-transform:none}
 .top .macs>.mac-ic:hover{background:var(--surface2);border-color:var(--line)}
 .top .macs>.mac-ic:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .mac-ic .mx-svg{width:24px;height:20px;overflow:visible;display:block}
@@ -18,13 +18,15 @@
 /* "this Mac": a filled screen (shape) and a short bar under the icon, on top of the neutral color */
 .mac-ic.self::after{content:"";position:absolute;left:50%;bottom:6px;width:12px;height:2px;margin-left:-6px;background:currentColor}
 /* phone: the header has 4 px to spare with a job indicator showing, so the block is no wider than the old single icon (46 px): room for two Macs, more of them shrink to share it */
-@media (max-width:520px){.top .macs{--mx-w:22px;width:calc(var(--mx-w)*2 + 2px)}.top .macs>.mac-ic{min-width:12px}.mac-ic .mx-svg{width:18px;height:15px}}
+/* a fourth or fifth Mac widens the block by one icon (the project name gives way), so no icon ever shrinks under 24 px or overlaps its neighbor */
+.top .macs[data-count="4"]{width:calc(var(--mx-w)*4 + 6px)}.top .macs[data-count="5"]{width:calc(var(--mx-w)*5 + 8px)}
+@media (max-width:520px){.top .macs{--mx-w:24px;gap:0;width:calc(var(--mx-w)*3)}.top .macs[data-count="4"]{width:calc(var(--mx-w)*4)}.top .macs[data-count="5"]{width:calc(var(--mx-w)*5)}.top .macs>.mac-ic{flex:none;min-width:24px}.mac-ic .mx-svg{width:18px;height:15px}}
 
 /* ---------- the popup (a KIT.dialog; its size is the app-wide dialog size). Every row is drawn from the start, so nothing moves when the values arrive ---------- */
 .dlg.mx .dlg-body{display:flex;flex-direction:column;overflow:hidden;padding:0 var(--s4)}
 .mx-wrap{display:flex;flex-direction:column;flex:1 1 auto;min-height:0}
 .mx-scroll{flex:1 1 auto;min-height:0;overflow:auto;padding-bottom:var(--s2)}
-.mx-foot{flex:none;margin:0;padding:6px 0 8px}.mx-foot .btn{min-height:28px;height:28px}
+.mx-foot{flex:none;margin:0;padding:0;height:42px;box-sizing:border-box;display:flex;align-items:center;gap:var(--s3)}.mx-err{flex:1 1 auto;min-width:0;margin:0;font-size:12px;line-height:1.25;color:var(--bad-text);overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}.mx-foot .btn{flex:none;min-height:28px;height:28px}.mx-foot .btn{min-height:28px;height:28px}
 .mx-dl{margin:0}
 .mx-h{margin:var(--s1) 0 0;height:22px;line-height:22px;box-sizing:border-box;border-bottom:1px solid var(--line);font:700 11px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
 .mx-dl{padding-top:var(--s1)}
