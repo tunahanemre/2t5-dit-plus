@@ -1043,6 +1043,9 @@ class Hub:
                 if not v:
                     notes[role] = "Copy %s drive (%s) is not connected" % (role, row["name"])
                     continue
+                if self.format_held(v["mount"], v):                  # a drive under Format (reviewed, probed or erasing) never receives a copy
+                    notes[role] = "Copy %s drive %s is being formatted" % (role, row["name"])
+                    continue
                 why = guard.prove(v["mount"])
                 if why:
                     notes[role] = "Copy %s drive %s: %s" % (role, row["name"], why)
@@ -1063,7 +1066,7 @@ class Hub:
             dconn = None                       # the Drive copy (role D): opt-in, locked by default, cascaded from a verified copy, never counted as copy A or B
             if db.get_setting("drive_copy_enabled", False) and assign.get("D"):
                 drow = assign["D"]; dv = self.vol_of_drive(drow)
-                if dv and guard.is_drive_copy(dv.get("name")) and not guard.prove(dv["mount"]):
+                if dv and guard.is_drive_copy(dv.get("name")) and not self.format_held(dv["mount"], dv) and not guard.prove(dv["mount"]):
                     dconn = (drow, dv)
             d_need = bool(dconn) and existing.get("D", {}).get("state") != "complete"
             need_roles = [r for r in ("A", "B") if existing.get(r, {}).get("state") != "complete" and r in conn]
