@@ -151,7 +151,7 @@ def _gzip(data):
 _pt = os.environ.get("DIT_PAGE_TOKEN")
 PAGE_TOKEN = None if _pt == "off" else (_pt or __import__("secrets").token_urlsafe(24))
 # Settings that decide where data goes or who may act: loopback owner only, even when 'remote actions' is on.
-OWNER_SETTINGS = {"tailnet_media", "slate_ai_provider", "slate_ai_mode", "slate_ai_base_url", "slate_ai_model", "slate_agent_fill", "drive_copy_enabled", "remote_actions", "export_folder",
+OWNER_SETTINGS = {"nudge_on", "nudge_state", "tailnet_media", "slate_ai_provider", "slate_ai_mode", "slate_ai_base_url", "slate_ai_model", "slate_agent_fill", "drive_copy_enabled", "remote_actions", "export_folder",
                   "assets_url", "group_rotate", "group_rotate_days",
                   "clearance_verify_max_hours", "day_close_requires_clearance", "decode_budget_min", "gap_alert_after_min", "timecode_mode", "sync_multicam"}      # card-safety knobs and the ones that change deliverables: this Mac's own window only
 _PAGE_PATH = re.compile(r"^/api/((project|report)/\d+/(delete|restore)|collections/\d+/(hide|restore))$")
@@ -1239,6 +1239,8 @@ def _set(q, body, h):
             if k == "slate_ai_mode" and v not in slateai.MODES: raise ValueError("slate_ai_mode is cli or api_key")
             if k == "slate_ai_model" and (not isinstance(v, str) or len(v) > 80 or not re.fullmatch(r"[A-Za-z0-9._:/\-]*", v)): raise ValueError("slate_ai_model is a model name")
             if k == "slate_ai_base_url" and (not isinstance(v, str) or (v and not re.fullmatch(r"https?://[A-Za-z0-9._:\-/\[\]]+", v))): raise ValueError("slate_ai_base_url is an http(s) address")
+            if k == "nudge_on" and not isinstance(v, bool): raise ValueError("nudge_on is on or off")
+            if k == "nudge_state" and (not isinstance(v, dict) or len(json.dumps(v)) > 2000 or not isinstance(v.get("days", []), list)): raise ValueError("nudge_state is a small object {days, shown, snooze}")
             if k == "ui_order" and (not isinstance(v, dict) or len(json.dumps(v)) > 20000): raise ValueError("ui_order is a small object {page: [section ids]}")
             if k in ("reserve_gb",) and (not isinstance(v, (int, float)) or v < 0): raise ValueError("reserve_gb must be a number of GB, 0 or more")
             if k == "reserve_gb_by_role" and (not isinstance(v, dict) or any(r not in ("A", "B", "D") or not isinstance(g, (int, float)) or g < 0 for r, g in v.items())): raise ValueError("reserve_gb_by_role is {\"A\": GB, \"B\": GB}")

@@ -1,0 +1,9 @@
+/* The occasional website / support message: a centered dialog of the app's own family (KIT.dialog). Fixed size, so the page behind never moves; radius 0 and no left accent (look A). */
+.dlg-bg.nd{align-items:center;padding:var(--s3);z-index:90}
+.dlg.nd{box-sizing:border-box;width:min(440px,100%);min-height:0}
+.dlg.nd .dlg-body{padding-top:var(--s3)}
+.nd-p{margin:0;font-size:var(--t4,15px);line-height:1.5;min-height:4.5em;color:var(--ink)}
+.nd-foot{min-height:48px;align-items:center}
+.nd-foot a.btn{display:inline-flex;align-items:center;justify-content:center;text-decoration:none}
+.nd-foot a.btn:not(.pri){color:var(--ink)}
+@media (max-width:760px){.dlg-bg.nd{padding:var(--s3)}.dlg.nd{width:100%;min-height:0}.nd-foot .btn{flex:1 1 auto}}
