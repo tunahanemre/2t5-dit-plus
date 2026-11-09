@@ -55,7 +55,7 @@
     not_mounted: 'The drive is not mounted, or it is read-only or locked. Mount it, then try again.',
     in_use_job: 'A copy is using this drive. Wait for it to finish.',
     in_use_index: 'The drive is being read for its file list. Wait for it to finish.',
-    peer_using: 'The MacBook is using this drive. Eject it there first.',
+    peer_using: 'The other Mac is using this drive. Eject it there first.',
     index_fresh: 'DIT+ could not read the whole drive, so it cannot show what is on it. Try again.',
     lists_missing: 'Format is off on this Mac: the list of protected drives is not loaded. Ask the person who maintains DIT+.',
     setting_off: 'Format is turned off in Settings.',
