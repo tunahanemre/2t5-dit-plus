@@ -252,7 +252,10 @@ def test_settings_route_clears_and_sets_the_active_project(w):
 
 
 # ---- data-safety-01 --------------------------------------------------------------------------------------------------------------------------
-def test_suffixed_system_volume_names_keep_their_rules(w):
+def test_suffixed_system_volume_names_keep_their_rules(w, monkeypatch):
+    from dit import guard as _g
+    monkeypatch.setattr(w.hub, "volumes_dir", w.root)                               # the fake volume is a plain folder directly under the test root = this hub's scan root, counted as a mounted root
+    monkeypatch.setattr(_g, "ismount", lambda p: os.path.dirname(os.path.realpath(p)) == os.path.realpath(w.root))
     new_project(w)
     assert guard.is_drive_copy("STUDIO-SYS-02") and guard.is_drive_copy("STUDIO-SYS-02 1") and not guard.is_drive_copy("STUDIO-SYS-020")
     assert w.hub.dest_prefix({"name": "STUDIO-SYS-03"}) == "_DIT-OFFLOADS/"
