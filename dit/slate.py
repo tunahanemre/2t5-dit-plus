@@ -5,7 +5,8 @@ from __future__ import annotations
 import json, re
 from . import db, dual, node
 
-FIELDS = ("scene", "shot", "take", "roll", "camera", "episode", "flag", "circled", "label", "rating", "caption", "comment", "wild", "roomtone", "falsestart", "tc", "mos")
+FIELDS = ("scene", "shot", "take", "roll", "camera", "episode", "flag", "circled", "label", "rating", "caption", "comment", "wild", "roomtone", "falsestart", "tc", "mos", "angle", "lane", "bound_angle")
+PLACEMENT_FIELDS = ("angle", "lane", "bound_angle")     # a HAND placement on a track (SYNC+ / DIT+ Sync lanes): present = locked against automatic sorting, cleared = automatic. Never mirrored to a linked clip.
 BOOL_FIELDS = ("flag", "circled", "wild", "roomtone", "falsestart", "mos")
 SHARED_WITH_PAIR = ("scene", "shot", "take", "episode", "flag", "circled", "label", "rating", "caption", "comment", "wild", "roomtone", "falsestart")   # an edit on a sound clip also lands on its linked video clips, and back
 LABELS = ["Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Pink", "Grey"]
@@ -63,6 +64,11 @@ def clean(field, value):
         v = str(value or "").strip()
         if v and not re.fullmatch(r"\d{1,2}[:;]\d{2}[:;]\d{2}[:;]\d{2,3}", v):
             raise ValueError("timecode looks like 01:02:03:04")
+        return v
+    if field in PLACEMENT_FIELDS:
+        v = re.sub(r"\s+", " ", str(value if value is not None else "")).strip()
+        if len(v) > 120 or any(ord(c) < 32 for c in v):
+            raise ValueError("a track name is at most 120 characters, without control characters")
         return v
     if field == "rating":
         if value in (None, ""):

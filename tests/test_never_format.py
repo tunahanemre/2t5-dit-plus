@@ -106,6 +106,8 @@ def walk(root=None):
         for d in sorted(dns):
             if d in SKIP_ANY or (top and d in SKIP_TOP):
                 continue
+            if d == "build" and os.path.basename(dp) == "app":
+                continue                                          # the git-ignored output of scripts/build-*.sh (compiled binaries): not shipped source; the Go source beside it is scanned
             if os.path.islink(os.path.join(dp, d)):
                 yield os.path.join(dp, d)                         # a symlinked folder: reported by scan(), never followed
                 continue

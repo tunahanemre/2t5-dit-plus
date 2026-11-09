@@ -16,7 +16,7 @@ mkdir -p "$OUT"
 echo "==> go test"
 ( cd "$REPO/app" && CGO_LDFLAGS="-framework UniformTypeIdentifiers" GOFLAGS=-mod=mod GOPROXY=off go test ./player )
 echo "==> go build"
-( cd "$REPO/app" && CGO_LDFLAGS="-framework UniformTypeIdentifiers -mmacosx-version-min=11.0" GOFLAGS=-mod=mod GOPROXY=off go build -tags production -ldflags "-X main.buildStamp=${BUILD_ID}" -o "$OUT/2T5DITPlayer" ./player )
+( cd "$REPO/app" && CGO_LDFLAGS="-framework UniformTypeIdentifiers -mmacosx-version-min=11.0" GOFLAGS=-mod=mod GOPROXY=off go build -tags production -trimpath -ldflags "-X main.buildStamp=${BUILD_ID}" -o "$OUT/2T5DITPlayer" ./player )
 echo "==> bundle"
 if [ -e "$APP.tmp" ]; then mv "$APP.tmp" "$APP.tmp.stale-$(date +%Y%m%d-%H%M%S)"; fi   # never deletes: a leftover is renamed
 mkdir -p "$APP.tmp/Contents/MacOS" "$APP.tmp/Contents/Resources"

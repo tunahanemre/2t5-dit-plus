@@ -133,6 +133,15 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 git -C "$REPO" show "HEAD:launcher/2T5 DIT.app/Contents/Resources/AppIcon.icns" > "$APP/Contents/Resources/AppIcon.icns"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
+# ---- 7b. the two small companion apps, side by side in Contents/Resources: "2T5 DIT+ Player.app" and "2T5 SYNC+.app" -----------------------
+# dit/installer.py places them in ~/Applications at install; dit/filetypes.player_app() finds the Player here too. Built by their own scripts (each runs its Go tests).
+say "companion apps (Player, SYNC+)"
+for s in build-player.sh build-sync.sh; do DIT_APP_STAMP="$BUILD_ID" DIT_APP_VERSION="$VERSION" "$REPO/scripts/$s"; done
+for A in "2T5 DIT+ Player.app" "2T5 SYNC+.app"; do
+  [ -d "$REPO/app/build/bin/$A" ] || die "$A was not built"
+  ditto "$REPO/app/build/bin/$A" "$APP/Contents/Resources/$A"
+done
+
 # ---- 8. manifest, macOS floor, Info.plist -----------------------------------------------------------------------------------------
 say "manifest and macOS floor"
 TOOLS="$REPO/packaging/bundle_tools.py"
@@ -165,8 +174,10 @@ fi
 # ---- 10. sign every Mach-O ad hoc, then the app -------------------------------------------------------------------------------------
 say "codesign (ad hoc)"
 "$RT/python/bin/python3.12" -I "$TOOLS" machos "$APP" | while read -r f; do codesign --force --timestamp=none -s - "$f" >/dev/null 2>&1 || { echo "codesign failed: $f" >&2; exit 1; }; done
+for A in "2T5 DIT+ Player.app" "2T5 SYNC+.app"; do codesign --force --timestamp=none -s - "$APP/Contents/Resources/$A" >/dev/null; done      # inside-out: the companions first
 codesign --force --timestamp=none -s - "$APP" >/dev/null
 codesign --verify --deep --strict "$APP" && echo "signature ok"
+for A in "2T5 DIT+ Player.app" "2T5 SYNC+.app"; do codesign --verify --deep --strict "$APP/Contents/Resources/$A" && echo "$A signature ok"; done
 
 # ---- 11. dmg + zip + checksums -----------------------------------------------------------------------------------------------------
 say "dmg and zip"

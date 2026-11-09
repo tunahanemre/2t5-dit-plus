@@ -1,0 +1,289 @@
+"""SYNC+ E1 (exports), R1 (Dailies / RAW), N1 (names). Structure only: no editing app is opened; the files are parsed back."""
+import hashlib, json, os, re, shutil, time
+import xml.etree.ElementTree as ET
+import numpy as np
+import pytest
+import avsynth as S
+from sp_rig import sp, add, make_set, sweep, tree, wait_batch, R, mic  # noqa: F401
+from dit import db, syncplus, synclanes, syncexport, avsync, nle, nle_check, names, guard, syncroutes
+
+
+@pytest.fixture
+def loaded(sp):
+    m = make_set(sp)
+    add(sp, sp.media)
+    sweep(sp.session)
+    return sp, m
+
+
+def run_export(sp_, target="resolve", **kw):
+    r = syncexport.start(sp_.session, {"target": target, "folder": sp_.out, **kw})
+    for _ in range(600):
+        st = syncexport.status(r["export"])
+        if st["state"] != "running":
+            return st
+        time.sleep(0.2)
+    raise AssertionError("export did not finish")
+
+
+def xml_of(st, suffix=".xml"):
+    p = next(f["path"] for f in st["files"] if f["path"].endswith(suffix))
+    return ET.parse(p).getroot(), p
+
+
+def md5s(path):
+    out = {}
+    for dp, dn, fn in os.walk(path):
+        for n in fn:
+            out[os.path.join(dp, n)] = hashlib.md5(open(os.path.join(dp, n), "rb").read()).hexdigest()
+    return out
+
+
+def test_resolve_export_files_track_names_start_tc_and_markers(loaded):
+    sp, m = loaded
+    before = md5s(sp.media)
+    st = run_export(sp, "resolve")
+    assert st["state"] == "done", st
+    names_ = sorted(f["name"] for f in st["files"])
+    stem = "Test session"
+    assert names_ == sorted(["%s - Resolve.xml" % stem, "%s - Resolve track names.py" % stem, "%s - names and angles.json" % stem]), names_
+    root, p = xml_of(st)
+    seqs = root.findall(".//sequence")
+    assert len(seqs) >= 2                                                  # a day sequence and a group sequence
+    for sq in seqs:
+        assert sq.findtext("./timecode/string") == "01:00:00:00" and sq.findtext("./timecode/frame") == str(25 * 3600)
+    # a track name on EVERY track, video AND audio
+    vt = root.findall(".//sequence/media/video/track")
+    at = root.findall(".//sequence/media/audio/track")
+    assert vt and at and all(t.get("MZ.TrackName") for t in vt + at), [t.attrib for t in vt + at]
+    grp = next(sq for sq in seqs if "(multicam)" in sq.findtext("name"))
+    assert sorted(t.get("MZ.TrackName") for t in grp.findall("./media/video/track")) == ["A cam", "B cam"]
+    assert {t.get("MZ.TrackName") for t in grp.findall("./media/audio/track")} >= {"Boom", "Lav1", "Lav2", "Mix"}
+    # the SYNC marker: on every angle clip and on the sequence
+    for ci in grp.findall("./media/video/track/clipitem"):
+        mk = ci.find("marker")
+        assert mk is not None and mk.findtext("name") == "SYNC"
+    assert any(mk.findtext("name") == "SYNC" for mk in grp.findall("./marker"))
+    # the originals are untouched and nothing else was made beside them
+    assert md5s(sp.media) == before
+    # the Resolve script extra: SetTrackName for every named track, never run
+    py = open(next(f["path"] for f in st["files"] if f["path"].endswith(".py"))).read()
+    assert "SetTrackName" in py and "A cam" in py and "Boom" in py
+    compile(py, "x.py", "exec")
+    # an existing name is never overwritten
+    st2 = run_export(sp, "resolve")
+    assert all(re.search(r" - \d\.|-2", f["name"]) or f["name"].endswith("-2.xml") or "-2" in f["name"] for f in st2["files"]), [f["name"] for f in st2["files"]]
+    assert md5s(sp.media) == before
+
+
+def test_premiere_edl_avid_fcpxml_file_names_and_start_tc(loaded):
+    sp, m = loaded
+    out = {}
+    for t in ("premiere", "edl", "avid", "fcpx"):
+        st = run_export(sp, t)
+        assert st["state"] == "done", (t, st)
+        out[t] = sorted(f["name"] for f in st["files"])
+    s = "Test session"
+    assert out["premiere"] == sorted(["%s - Premiere.xml" % s, "%s - names and angles.json" % s]) or any(n.endswith("Premiere.xml") for n in out["premiere"])
+    assert any(n.endswith(".edl") for n in out["edl"]) and any(n.endswith(".ale") for n in out["avid"]) and any(n.endswith("Final Cut Pro.fcpxml") for n in out["fcpx"])
+    # the EDL record side starts at 01:00:00:00
+    edl = open(os.path.join(sp.out, next(n for n in out["edl"] if n.endswith(".edl")))).read()
+    assert re.search(r"V\s+C\s+\d\d:\d\d:\d\d:\d\d \d\d:\d\d:\d\d:\d\d 01:00:00:00 ", edl)
+    fx = ET.parse(os.path.join(sp.out, next(n for n in out["fcpx"] if n.endswith(".fcpxml")))).getroot()
+    assert fx.find(".//sequence").get("tcStart") in ("3600s",)
+
+
+def test_nle_check_passes_and_fails_on_a_corrupted_offset(loaded):
+    sp, m = loaded
+    st = run_export(sp, "premiere")
+    assert st["recheck"] == "Sound offsets re-checked to the frame: all match."
+    days, _s, _i = nle.collect({"kind": "project", "id": sp.session}, nle.clean_options({}))
+    root, p = xml_of(st)
+    good = nle_check.run("premiere", [p], days)
+    assert good["ok"], good
+    bad = p.replace(".xml", "-corrupt.xml")
+    txt = open(p).read()
+    # shift every audio clip start by 7 frames in a COPY
+    txt2 = re.sub(r"(<audio>.*?</audio>)", lambda mm: re.sub(r"<start>(\d+)</start>", lambda s: "<start>%d</start>" % (int(s.group(1)) + 7), mm.group(1), flags=re.S), txt, flags=re.S)
+    assert txt2 != txt
+    open(bad, "w").write(txt2)
+    chk = nle_check.run("premiere", [bad], days)
+    assert not chk["ok"] and chk["problems"]
+
+
+def test_mixed_frame_rates_warn_default_to_most_common_and_split_per_rate(sp):
+    x = S.speech(8, R, 2)
+    for nm_, fps, tc in (("A001C001.mov", 25, "10:00:00:00"), ("A001C002.mov", 25, "10:01:00:00"), ("A001C003.mov", 24, "10:02:00:00")):
+        S.make_video(os.path.join(sp.media, "CARD_A", nm_), mic(x), R, fps, tc, "2026-11-07T10:00:00Z")
+    add(sp, sp.media)
+    pv = syncexport.preview(sp.session, {"target": "resolve"})
+    assert pv["sequence_fps"] == 25 and pv["can_split_by_rate"] and any(w["id"] == "mixed_rates" for w in pv["warnings"])
+    assert sorted((r["fps"], r["n"]) for r in pv["rates"]) == [(24.0, 1), (25.0, 2)]
+    st = run_export(sp, "resolve", multicam="off")
+    root, p = xml_of(st)
+    day = [s for s in root.findall(".//sequence")][0]
+    assert day.findtext("./rate/timebase") == "25"                          # the most common rate, not the first clip's (24 would sort first by name only if it came first)
+    assert any("different frame rates" in w and "One sequence per frame rate" in w for w in st["warnings"])
+    st2 = run_export(sp, "resolve", multicam="off", one_per_rate=True)
+    root2, _p = xml_of(st2)
+    seqs = root2.findall(".//sequence")
+    assert sorted(s.findtext("./rate/timebase") for s in seqs) == ["24", "25"] and len(seqs) == 2
+
+
+def test_path_prefix_and_edl_reels_map(sp):
+    x = S.speech(8, R, 2)
+    # two cards with the SAME reel name on two cameras: the EDL reel is made unique and the JSON carries the map
+    for card in ("CARD_X", "CARD_Y"):
+        S.make_video(os.path.join(sp.media, card, "A001C001.mov"), mic(x), R, 25, "10:00:00:00", "2026-11-07T10:00:00Z")
+    add(sp, sp.media)
+    st = run_export(sp, "edl")
+    jd = json.load(open(next(f["path"] for f in st["files"] if f["path"].endswith(".json"))))
+    assert len(jd["reel_map"]) == 2 and len(set(jd["reel_map"])) == 2
+    st = run_export(sp, "resolve", multicam="off", path_prefix={"from": os.path.realpath(sp.media), "to": "/Volumes/Shared/media"})
+    txt = open(next(f["path"] for f in st["files"] if f["path"].endswith(".xml"))).read()
+    assert "/Volumes/Shared/media/" in txt and os.path.realpath(sp.media) not in txt
+
+
+def test_export_folder_guard(loaded, monkeypatch):
+    sp, m = loaded
+    src = os.path.realpath(os.path.join(sp.media, "CARD_A"))
+    inside = os.path.join(src, "out")
+    os.makedirs(inside)
+    for bad in (src, inside, os.path.realpath(sp.media), os.path.dirname(os.path.realpath(sp.media))):
+        with pytest.raises(ValueError) as e:
+            syncexport.start(sp.session, {"target": "resolve", "folder": bad})
+        assert str(e.value) == "Choose a folder that is not one of your media folders.", bad
+    # SYNC+'s own data folder, iCloud, Drive mirror
+    assert "data folder" in syncexport.folder_check(sp.session, os.path.join(sp.data, "x"))
+    assert "iCloud" in syncexport.folder_check(sp.session, "/Users/x/Library/Mobile Documents/com~apple~CloudDocs/x")
+    assert "Google Drive" in syncexport.folder_check(sp.session, "/Users/x/Library/CloudStorage/GoogleDriveACCOUNT/My Drive/y")
+    # excluded / system / drive-copy volumes, whether or not they are mounted
+    for v in ("STUDIO-SYS-02", "STUDIO-SYS-01", "STUDIO-VAULT-A", "ARCH05"):
+        assert "excluded" in (syncexport.folder_check(sp.session, "/Volumes/%s/out" % v) or ""), v
+    # a camera card
+    card = os.path.join(sp.root, "vols", "CARD1")
+    os.makedirs(os.path.join(card, "DCIM"))
+    monkeypatch.setattr(syncexport.config, "VOLUMES", os.path.join(sp.root, "vols"))
+    assert "camera card" in syncexport.folder_check(sp.session, os.path.join(card, "out"))
+    # low free space
+    monkeypatch.setattr(guard, "free_bytes", lambda p: 1000)
+    with pytest.raises(ValueError):
+        syncexport.start(sp.session, {"target": "resolve", "folder": sp.out})
+    monkeypatch.undo()
+
+
+def test_default_export_folder_is_marked_and_skipped_when_its_parent_is_dropped(loaded, monkeypatch):
+    sp, m = loaded
+    root = os.path.join(sp.out, "Exports")                                 # internal disk: STUDIO-SYS-01 is an excluded volume, never an export target
+    monkeypatch.setenv("DIT_SYNC_EXPORT_ROOT", root)
+    r = syncexport.start(sp.session, {"target": "resolve"})
+    for _ in range(300):
+        if syncexport.status(r["export"])["state"] != "running":
+            break
+        time.sleep(0.2)
+    assert syncexport.status(r["export"])["state"] == "done"
+    folder = syncexport.default_folder(sp.session)
+    assert os.path.exists(os.path.join(folder, ".2t5-sync-plus-output"))
+    os.makedirs(os.path.join(root, "x"), exist_ok=True)
+    real = os.path.realpath(root)
+    fl, sk, _n = syncplus.walk_root(real, os.stat(real).st_dev, time.time() + 30, 100)
+    assert not [f for f in fl if "Test session" in f[0]]                   # its own output folder is skipped as a source
+
+
+def test_preview_warnings_changed_offline_and_unverified_names(loaded):
+    sp, m = loaded
+    pv = syncexport.preview(sp.session, {"target": "resolve"})
+    ids = {w["id"] for w in pv["warnings"]}
+    assert "track_names_unverified" in ids and pv["track_names"].startswith("Track names are in the file.")
+    f = db.one("SELECT d.root, f.rel FROM job_file f JOIN job_dest d ON d.job_id=f.job_id AND d.role='A' WHERE f.rel LIKE '%B001C001.mov'")
+    p = os.path.join(f["root"], f["rel"])
+    os.utime(p, (time.time() + 5, time.time() + 5))
+    assert "changed" in {w["id"] for w in syncexport.preview(sp.session, {"target": "resolve"})["warnings"]}
+    os.rename(p, p + ".gone")
+    try:
+        assert "offline" in {w["id"] for w in syncexport.preview(sp.session, {"target": "resolve"})["warnings"]}
+    finally:
+        os.rename(p + ".gone", p)
+
+
+def test_names_reach_xml_ale_json_and_the_originals_stay_untouched(loaded):
+    sp, m = loaded
+    before = md5s(sp.media)
+    synclanes.track_action(sp.session, {"action": "rename", "track": "video|A cam", "name": "Wide"}, "sp")
+    snd_track = synclanes.lanes(sp.session)["tracks"]["sound"][0]["id"]
+    synclanes.track_action(sp.session, {"action": "rename", "track": snd_track, "name": "Rig"}, "sp")
+    j = next(c for c in avsync.load_clips(sp.session) if c["kind"] == "sound")
+    names.set_name(sp.session, "file", names.file_ref(j["job_id"], j["rel"]), 1, "Dialog")
+    st = run_export(sp, "resolve")
+    root, p = xml_of(st)
+    got = {t.get("MZ.TrackName") for t in root.iter("track")}
+    assert {"Wide", "Dialog"} <= got and "A cam" not in got
+    jd = json.load(open(next(f["path"] for f in st["files"] if f["path"].endswith(".json"))))
+    assert any(a["angle"] == "Wide" for g in jd["groups"] for a in g["angles"])
+    assert any(c["name"] == "Dialog" for ch in jd["channels"] for c in ch["channels"])
+    ale = run_export(sp, "avid")
+    txt = open(next(f["path"] for f in ale["files"] if f["path"].endswith(".ale"))).read()
+    assert "Dialog" in txt
+    assert md5s(sp.media) == before and not [n for dp, dn, fn in os.walk(sp.media) for n in fn if "Dialog" in n or "Wide" in n]
+
+
+# ------------------------------------------------------------------------------------------------------------ R1: Dailies / RAW
+def test_dailies_are_recognized_attached_and_export_falls_back_on_a_timecode_difference(loaded):
+    sp, m = loaded
+    dd = os.path.join(sp.root, "dailies")
+    x = m["x"]
+    # same stem, same timecode, same length as A001C001.mov -> its dailies
+    S.make_video(os.path.join(dd, "A001C001_proxy.mov"), mic(x[:R * 6], 5), R, 25, "10:00:12:00", "2026-11-07T10:00:12Z")
+    # same stem but a DIFFERENT timecode -> not used
+    S.make_video(os.path.join(dd, "B001C001_proxy.mov"), mic(x[R * 3:R * 9], 6), R, 25, "10:00:16:00", "2026-11-07T10:00:15Z")
+    d = add(sp, dd)
+    assert any(w == "Matched 1 file as dailies of existing clips." for w in d["warnings"]), d["warnings"]
+    assert any(w.startswith("Not used as dailies of B001C001: its timecode is 10:00:16:00, the original's is 10:00:15:00.") for w in d["warnings"]), d["warnings"]
+    assert db.one("SELECT COUNT(*) n FROM sp_dailies")["n"] == 1
+    lan = synclanes.lanes(sp.session)
+    assert lan["media_mode"] == "raw" and lan["media"]["dailies_available"] and lan["media"]["dailies_label"] == "Dailies"
+    # default is RAW
+    st = run_export(sp, "resolve", multicam="off")
+    assert st["state"] == "done"
+    jd = json.load(open(next(f["path"] for f in st["files"] if f["path"].endswith(".json"))))
+    assert {c["link_mode"] for c in jd["clips"]} == {"raw"}
+    # Dailies mode: A links the dailies (RAW reel / name / timecode kept, dailies audio disabled), B has none and falls back
+    st = run_export(sp, "resolve", multicam="off", media="dailies")
+    assert st["state"] == "done", st
+    jd = json.load(open(next(f["path"] for f in st["files"] if f["path"].endswith(".json"))))
+    modes = {c["file"]: c["link_mode"] for c in jd["clips"]}
+    assert modes["A001C001.mov"] == "dailies" and modes["B001C001.mov"] == "raw (no dailies)", modes
+    assert modes["B001C001_proxy.mov"] == "raw (no dailies)"                 # the file with the wrong timecode stayed a picture clip, as the warning said
+    root, p = xml_of(st)
+    fa = next(f for f in root.iter("file") if f.findtext("name") == "A001C001.mov" and f.find("pathurl") is not None)
+    assert "A001C001_proxy.mov" in fa.findtext("pathurl")                    # the link is the dailies file
+    assert fa.findtext("./timecode/string") == "10:00:12:00"                  # the RAW's timecode
+    assert fa.findtext("./timecode/reel/name") == "A001"                      # the RAW's reel
+    scratch = [ci for ci in root.iter("clipitem") if "(camera scratch)" in (ci.findtext("name") or "") and "A001C001" in ci.findtext("name")]
+    assert scratch and all(ci.findtext("enabled") == "FALSE" for ci in scratch)
+    assert any("no dailies" in w for w in st["warnings"])
+    pv = syncexport.preview(sp.session, {"target": "resolve", "media": "dailies"})
+    assert any(w["id"] == "no_dailies" and w["text"] == "2 clips have no dailies: playing RAW." for w in pv["warnings"])
+
+
+def test_dailies_with_a_wrong_timecode_at_export_time_fall_back(loaded):
+    sp, m = loaded
+    va = next(c for c in avsync.load_clips(sp.session) if c["name"] == "A001C001.mov")
+    bad = S.make_video(os.path.join(sp.root, "dail", "A001C001_proxy.mov"), mic(m["x"][:R * 6], 5), R, 25, "10:00:20:00", "2026-11-07T10:00:12Z")
+    db.run("INSERT OR REPLACE INTO sp_dailies(project_id,job_id,rel,path,size,state) VALUES(?,?,?,?,?,'attached')", (sp.session, va["job_id"], va["rel"], bad, os.path.getsize(bad)))
+    st = run_export(sp, "resolve", multicam="off", media="dailies")
+    jd = json.load(open(next(f["path"] for f in st["files"] if f["path"].endswith(".json"))))
+    assert {c["file"]: c["link_mode"] for c in jd["clips"]}["A001C001.mov"] == "raw (timecode differed)"
+    assert any("timecode or length differed" in w for w in st["warnings"])
+
+
+def test_dailies_none_yet_and_there_is_no_dailies_maker(loaded):
+    sp, m = loaded
+    lan = synclanes.lanes(sp.session)
+    assert lan["media"] == {"mode": "raw", "dailies_available": False, "dailies_label": "Dailies (none yet)"}
+    syncplus.settings_set({"media_mode": "dailies"})
+    assert synclanes.lanes(sp.session)["media_mode"] == "raw"             # no dailies at all: the choice is disabled and RAW plays
+    paths = [rx.pattern for _m, rx, _f in syncroutes.ROUTES]
+    assert not [p for p in paths if "dailies" in p and "treat" not in p]  # the only dailies route attaches a file; nothing makes one
+    import inspect
+    assert "make_dailies" not in inspect.getsource(syncroutes) and "proxy.request" not in inspect.getsource(syncroutes)
