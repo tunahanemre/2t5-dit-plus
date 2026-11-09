@@ -68,10 +68,10 @@ def test_every_recorder_channel_is_its_own_mono_stream_with_its_name_and_in_sync
     st = ffprobe_audio(path)
     assert [s["channels"] for s in st] == [1, 1, 1, 1]
     # a MOV stores the stream title as its 'name' atom (ffprobe shows it as tag "name"); handler_name carries the same text
-    assert [s["tags"].get("title") or s["tags"].get("name") for s in st] == ["Host", "Lav1", "Lav2", "Mix"] and [s["tags"]["handler_name"] for s in st] == ["Host", "Lav1", "Lav2", "Mix"]
+    assert [s["tags"].get("title") or s["tags"].get("name") for s in st] == ["Mix", "Host", "Lav1", "Lav2"] and [s["tags"]["handler_name"] for s in st] == ["Mix", "Host", "Lav1", "Lav2"]    # the mix comes first (review fix: it is the default stream)
     for n in range(4):                                                                       # decoded stream N is source channel N, at the expected offset
         got = decode(path, n)
-        want = chans[n][2 * R:2 * R + len(got)]
+        want = chans[(3, 0, 1, 2)[n]][2 * R:2 * R + len(got)]                               # stream order is Mix, Host, Lav1, Lav2
         m = min(len(got), len(want), R * 5)
         assert abs(lag_frames(want[:m], got[:m])) <= 0.5, (n, lag_frames(want[:m], got[:m]))
         assert float(np.corrcoef(want[:m], got[:m])[0, 1]) > 0.99

@@ -302,6 +302,7 @@ def report(job_id=None, day_id=None):
         s0 = avsync._snd(first)
         rec = s0.get("recorder") or {}
         rows, matched, unmatched, explained = [], 0, 0, 0
+        plots, heads = [], []
         for a in files:
             s = avsync._snd(a)
             info = idx["sound"].get(a["key"]) or {"state": "unmatched", "links": []}
@@ -313,14 +314,25 @@ def report(job_id=None, day_id=None):
             fl = sound_flags(a["m"])
             rows.append({"name": a["name"], "rel": a["rel"], "tc_in": s.get("tc_label"), "tc_out": (a["m"].get("technical") or {}).get("tc_out"), "dur": s.get("duration"),
                          "state": state, "reason": ex[1] if ex else None, "linked": [l["other"]["name"] for l in info.get("links", [])], "flags": [EXPLAINED_SOUND[k] for k in EXPLAINED_SOUND if fl[k]],
-                         "chips": [c["text"] for c in (s.get("chips") or [])], "scene": (s.get("ixml") or {}).get("scene"), "take": (s.get("ixml") or {}).get("take")})
-        tracks = [{"ch": c["ch"], "name": c["name"], "default": c["default"], "on_in_exports": names.channel_on(book, first, c["ch"])} for c in names.channel_names(book, first)]
+                         "chips": [c["text"] for c in (s.get("chips") or [])], "scene": (s.get("ixml") or {}).get("scene"), "take": (s.get("ixml") or {}).get("take"),
+                         "circled": bool(slatem.circled(a["m"], (s.get("ixml") or {}).get("circled"))), "note": (s.get("ixml") or {}).get("note") or ""})
+            plots.append([{"ch": c["ch"], "name": c["name"], "default": c["default"], "on_in_exports": names.channel_on(book, a, c["ch"])} for c in names.channel_names(book, a)])
+            rows[-1]["tracks"] = plots[-1]
+            rc = s.get("recorder") or {}
+            heads.append({"recorder": " ".join(str(x) for x in (rc.get("make"), rc.get("model")) if x) or "unknown", "sample_rate": s.get("rate"), "bit_depth": s.get("bits")})
+        tracks = plots[0]
+        plot_changes = any(json.dumps(p, sort_keys=True) != json.dumps(tracks, sort_keys=True) for p in plots[1:])        # a mixer re-plots tracks from scene to scene: then every file shows its own
+        head_warn = []
+        for key, label in (("recorder", "recorder"), ("sample_rate", "sample rate"), ("bit_depth", "bit depth")):
+            vals = list(dict.fromkeys(str(h[key]) for h in heads if h[key] is not None))
+            if len(vals) > 1:
+                head_warn.append("The files of this roll do not share one %s (%s); the header shows the first file's." % (label, ", ".join(vals)))
         tcs = [r["tc_in"] for r in rows if r["tc_in"]]
         rolls.append({"job_id": j["id"], "roll": j.get("card_label") or j.get("source_name"),
                       "header": {"production": hd.get("production") or (proj or {}).get("name"), "date": (day or {}).get("date"), "mixer": ri.get("Sound Mixer") or "",
                                  "recorder": " ".join(str(x) for x in (rec.get("make"), rec.get("model")) if x) or "unknown", "serial": rec.get("serial"),
                                  "sample_rate": s0.get("rate"), "bit_depth": s0.get("bits"), "timecode_rate": s0.get("tc_fps"), "timecode_rate_source": s0.get("tc_fps_source", "unknown"), "timecode_mode": mode},
-                      "tracks": tracks, "files": rows, "matched": matched, "unmatched": unmatched, "explained": explained, "tc_range": [min(tcs), max(tcs)] if tcs else None})
+                      "tracks": tracks, "plot_changes": plot_changes, "header_warnings": head_warn, "files": rows, "matched": matched, "unmatched": unmatched, "explained": explained, "tc_range": [min(tcs), max(tcs)] if tcs else None})
     return {"rolls": rolls, "names_version": book.max_id()}
 
 
@@ -333,13 +345,20 @@ def render(rep, fmt="json"):
         b = io.StringIO()
         w = csv.writer(b)
         for r in rep["rolls"]:
-            w.writerow(["Roll", r["roll"], "Recorder", r["header"]["recorder"], "Date", r["header"]["date"], "Mixer", r["header"]["mixer"]])
-            w.writerow(["Track", "Name", "On in exports"])
-            for t in r["tracks"]:
-                w.writerow([t["ch"], _csv(t["name"]), "yes" if t["on_in_exports"] else "no"])
-            w.writerow(["File", "Scene", "Take", "TC in", "TC out", "State", "Linked clips", "Flags", "Notes"])
+            w.writerow(_csv_row(["Roll", r["roll"], "Recorder", r["header"]["recorder"], "Date", r["header"]["date"], "Mixer", r["header"]["mixer"]]))
+            for hw in r.get("header_warnings") or []:
+                w.writerow(_csv_row(["Note", hw]))
+            if r.get("plot_changes"):
+                w.writerow(_csv_row(["Track plot changes during this roll: the tracks of each file are listed below it."]))
+            else:
+                w.writerow(["Track", "Name", "On in exports"])
+                for t in r["tracks"]:
+                    w.writerow(_csv_row([t["ch"], t["name"], "yes" if t["on_in_exports"] else "no"]))
+            w.writerow(["File", "Scene", "Take", "Circled", "TC in", "TC out", "State", "Linked clips", "Flags", "Sync reason", "Note from the mixer"])
             for f in r["files"]:
-                w.writerow([_csv(f["name"]), f["scene"] or "", f["take"] or "", f["tc_in"] or "", f["tc_out"] or "", f["state"], _csv(" + ".join(f["linked"])), _csv(", ".join(f["flags"])), _csv(f["reason"] or "")])
+                w.writerow(_csv_row([f["name"], f["scene"] or "", f["take"] or "", "yes" if f.get("circled") else "", f["tc_in"] or "", f["tc_out"] or "", f["state"], " + ".join(f["linked"]), ", ".join(f["flags"]), f["reason"] or "", f.get("note") or ""]))
+                if r.get("plot_changes"):
+                    w.writerow(_csv_row(["", "Tracks: " + "; ".join("%s %s%s" % (t["ch"], t["name"], "" if t["on_in_exports"] else " (off)") for t in f.get("tracks") or [])]))
             w.writerow([])
         return b.getvalue().encode("utf-8"), "text/csv"
     if fmt == "html":
@@ -348,17 +367,30 @@ def render(rep, fmt="json"):
         for r in rep["rolls"]:
             hd = r["header"]
             out.append("<h2>Roll %s</h2><p>%s</p>" % (e(str(r["roll"])), e(" · ".join(str(x) for x in (hd["production"], hd["date"], "Mixer: " + str(hd["mixer"]) if hd["mixer"] else "", hd["recorder"], "%s Hz" % hd["sample_rate"], "%s fps timecode (%s)" % (hd["timecode_rate"], hd["timecode_rate_source"]), hd["timecode_mode"]) if x))))
-            out.append("<table><tr><th>Track</th><th>Name</th><th>On in exports</th></tr>" + "".join("<tr><td>%d</td><td>%s</td><td>%s</td></tr>" % (t["ch"], e(t["name"]), "yes" if t["on_in_exports"] else "no") for t in r["tracks"]) + "</table>")
-            out.append("<table><tr><th>File</th><th>Scene</th><th>Take</th><th>TC in</th><th>TC out</th><th>State</th><th>Linked clips</th><th>Flags</th></tr>" + "".join(
-                "<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (e(f["name"]), e(f["scene"] or ""), e(f["take"] or ""), e(f["tc_in"] or ""), e(f["tc_out"] or ""), e(f["state"]), e(" + ".join(f["linked"])), e(", ".join(f["flags"]))) for f in r["files"]) + "</table>")
+            for hw in r.get("header_warnings") or []:
+                out.append("<p><b>Note:</b> %s</p>" % e(hw))
+            if r.get("plot_changes"):
+                out.append("<p>The track plot changes during this roll: each file lists its own tracks.</p>")
+            else:
+                out.append("<table><tr><th>Track</th><th>Name</th><th>On in exports</th></tr>" + "".join("<tr><td>%d</td><td>%s</td><td>%s</td></tr>" % (t["ch"], e(t["name"]), "yes" if t["on_in_exports"] else "no") for t in r["tracks"]) + "</table>")
+            out.append("<table><tr><th>File</th><th>Scene</th><th>Take</th><th>Circled</th><th>TC in</th><th>TC out</th><th>State</th><th>Linked clips</th><th>Flags</th><th>Note from the mixer</th>" + ("<th>Tracks</th>" if r.get("plot_changes") else "") + "</tr>" + "".join(
+                "<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td>%s</tr>" % (
+                    e(f["name"]), e(f["scene"] or ""), e(f["take"] or ""), "yes" if f.get("circled") else "", e(f["tc_in"] or ""), e(f["tc_out"] or ""), e(f["state"]), e(" + ".join(f["linked"])), e(", ".join(f["flags"])), e(f.get("note") or ""),
+                    ("<td>%s</td>" % e("; ".join("%s %s%s" % (t["ch"], t["name"], "" if t["on_in_exports"] else " (off)") for t in f.get("tracks") or [])) if r.get("plot_changes") else ""))
+                for f in r["files"]) + "</table>")
         return "".join(out).encode("utf-8"), "text/html; charset=utf-8"
     raise ValueError("format must be json, csv or html")
 
 
 def _csv(s):
-    """Spreadsheet formula injection: a cell that starts with = + - @ is made text."""
-    s = str(s or "")
-    return ("'" + s) if s[:1] in ("=", "+", "-", "@") else s
+    """Spreadsheet formula injection: a cell that starts with = + - @ (or a tab or carriage return, which some spreadsheets skip before reading a formula) is made text."""
+    s = str(s if s is not None else "")
+    return ("'" + s) if s[:1] in ("=", "+", "-", "@", "\t", "\r") else s
+
+
+def _csv_row(cells):
+    """Every cell of a row goes through _csv: the recorder, mixer, scene, take and timecode all come from files on the card."""
+    return [_csv(c) if isinstance(c, str) else c for c in cells]
 
 
 # ------------------------------------------------------------------------------------------------------------------------------ alerts (D7)

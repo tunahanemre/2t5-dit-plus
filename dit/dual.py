@@ -640,6 +640,7 @@ def apply_items(items, peer_slot, peer_now, recovering_rows=False):
             _renumber_all(c)
         return touched
 
+    prior_final = _prior_final_jobs(items)                    # jobs of this batch that were already in a final state (a job that LEAVES a final state changes the gap report too)
     with db._wlock:
         with applying():
             res = cnt, db.tx(f)
@@ -648,13 +649,52 @@ def apply_items(items, peer_slot, peer_now, recovering_rows=False):
             audit.log("applied_from_peer", tbl=tbl, peer_slot=peer_slot, n=len(items_), rows=[[i, d] for i, d in items_[:200]])
         except Exception:
             log.exception("audit line for rows applied from the peer")
-    if any(i["tbl"] in ("job", "job_file", "gap_note") for i in items):
-        try:
+    try:
+        if _changes_gap_report(items, prior_final):
             from . import gaps
-            gaps.bump()                                      # the gap report is built from both Macs' jobs and notes
-        except Exception:
-            log.exception("gap cache")
+            gaps.bump()                                      # the gap report is built from both Macs' finished jobs, files, notes and camera / day settings
+    except Exception:
+        log.exception("gap cache")
     return res
+
+
+GAP_TABLES = ("gap_note", "camera", "shoot_day", "project", "clip")      # rows that always change what the gap report says (notes, camera / day settings, clip dates)
+
+
+def _final_states():
+    from . import gaps
+    return gaps.FINAL_STATES
+
+
+def _prior_final_jobs(items):
+    ids = [i["row"].get("id") for i in items if i["tbl"] == "job" and i["row"].get("id") is not None]
+    if not ids:
+        return set()
+    try:
+        fs = _final_states()
+        return {r["id"] for r in db.q("SELECT id FROM job WHERE id IN (%s) AND state IN (%s)" % (",".join("?" * len(ids)), ",".join("?" * len(fs))), list(ids) + list(fs))}
+    except Exception:
+        return set(ids)                                      # cannot tell: treat them all as final (bump)
+
+
+def _changes_gap_report(items, prior_final):
+    """Only a batch that can change the report clears it: a job reaching or leaving a final state, files of a job that is already final, a gap note, or a camera / day / project / clip row.
+    The file rows of a card that is still being copied on the other Mac arrive in batches of 400 and change nothing the report reads."""
+    fs = _final_states()
+    file_jobs = set()
+    for i in items:
+        t, row = i["tbl"], i["row"]
+        if t in GAP_TABLES:
+            return True
+        if t == "job" and (row.get("state") in fs or row.get("id") in prior_final):
+            return True
+        if t == "job_file" and row.get("job_id") is not None:
+            file_jobs.add(row["job_id"])
+    if file_jobs:
+        ids = list(file_jobs)[:900]
+        if db.one("SELECT 1 x FROM job WHERE id IN (%s) AND state IN (%s) LIMIT 1" % (",".join("?" * len(ids)), ",".join("?" * len(fs))), ids + list(fs)):
+            return True
+    return False
 
 
 def _apply_stamps(c, t, row, cur):

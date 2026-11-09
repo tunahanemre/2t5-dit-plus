@@ -254,7 +254,7 @@ def decide(ev, cameras, card_camera_id=None):
 # ---------------------------------------------------------------------------------------------------------------------------------------
 _N = r"(?P<%s>%s)"
 CLIPNAMES = [
-    {"id": "arri", "name": "ARRI Alexa Mini / LF / 35, Amira", "rules": [r"^(?P<cam>[A-Z])(?P<reel>\d{3})C(?P<clip>\d{3})_(?P<date>\d{6})_(?P<id>[0-9A-Z]{3,5})$"],
+    {"id": "arri", "name": "ARRI Alexa Mini / LF / 35, Amira", "rules": [r"^(?P<cam>[A-Z])(?P<reel>\d{3})C(?P<clip>\d{3})_(?P<date>\d{6})_(?P<id>[0-9A-Z]{3,5})(?:_(?P<frame>\d{6}))?$"],
      "unit": "file (ARRIRAW frame files in one clip folder are one clip)", "counter": "per_reel", "reel_counted": True, "shares_stills": False,
      "evidence": {"naming": UNV, "counter": UNV}, "src": "knowledge; no ARRI manual or sample file read yet", "gap_default": True},
     {"id": "red", "name": "RED DSMC2 / DSMC3 / Komodo", "rules": [r"^(?P<cam>[A-Z])(?P<reel>\d{3})_C(?P<clip>\d{3})_(?P<stamp>\d{4})(?P<id>[A-Z0-9]{2})(?:_(?P<seg>\d{3}))?$"],
@@ -263,7 +263,7 @@ CLIPNAMES = [
     {"id": "bmd", "name": "Blackmagic Pocket / URSA (BRAW)", "rules": [r"^(?P<cam>[A-Z])(?P<reel>\d{3})_(?P<stamp>\d{8})_C(?P<clip>\d{3})$"],
      "unit": "file", "counter": "per_reel", "reel_counted": True, "shares_stills": False,
      "evidence": {"naming": UNV, "counter": UNV}, "src": "knowledge (the existing rule's own text says naming=unverified)", "gap_default": True},
-    {"id": "sony", "name": "Sony XAVC / XDCAM (FX3, FX30, FX6, FX9, A7)", "rules": [r"^C(?P<clip>\d{4})$"],
+    {"id": "sony", "name": "Sony XAVC / XDCAM (FX3, FX30, FX6, FX9, A7)", "rules": [r"^C(?P<clip>\d{4})(?:S\d{2})?$"],
      "unit": "file (a 4 GB FAT32 split continues in the next number)", "counter": "continuous", "reel_counted": False, "shares_stills": False,
      "evidence": {"naming": UNV, "counter": UNV}, "src": "split: official doc (FX3 help guide, cameras._SONY_A); naming and counter: unverified. The File Number menu (Series / Reset) is always decided by the data", "gap_default": True},
     {"id": "venice", "name": "Sony Venice / Venice 2", "rules": [r"^(?P<cam>[A-Z])(?P<reel>\d{3})C(?P<clip>\d{3})_(?P<date>\d{6})_(?P<id>[0-9A-Z]{3,5})$"],

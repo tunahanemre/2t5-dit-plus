@@ -73,14 +73,23 @@ def _valid(job, eff):
     from . import clipmeta
     cnt = clipmeta.job_counts(job["id"]) or {}
     now_failed = int(cnt.get("failed") or 0) + int((cnt.get("sound") or {}).get("truncated") or 0) + int((cnt.get("sound") or {}).get("unreadable") or 0)
-    base = 0
+    base, signed = 0, []
     mine = [s for s in eff["active"] if s["via"] != "legacy"]
     if mine:
         b = _js(max(mine, key=lambda r: (r["ts_utc"] or "", r["id"]))["basis_json"], {})
         base = int(b.get("failed_count") or 0)
+        signed = [str(x) for x in (b.get("failed_rels") or [])]
     if now_failed > base:
         n = now_failed - base
         return False, "%d clip%s failed the decode check since" % (n, "" if n == 1 else "s")
+    # The same NUMBER of failures is not the same clips: one ticked clip re-decoded fine while another began to fail. Compare the clips when both lists are complete
+    # (the signed list is cut at 50, and dropped when the basis was over 64 KB; the stored current list is cut at 50 too: then only the count can be compared).
+    cur = [str(x) for x in (cnt.get("failed_rels") or [])]
+    if len(signed) == base and len(cur) == now_failed:
+        new = [r for r in cur if r not in set(signed)]
+        if new:
+            names = ", ".join(os.path.basename(r) for r in new[:3]) + (" and %d more" % (len(new) - 3) if len(new) > 3 else "")
+            return False, "%s failed the decode check since (not among the clips checked when this was signed)" % names
     return True, None
 
 
@@ -268,19 +277,22 @@ def compute(hub, job_id):
         B("card.changed_files", rc["text"])
     elif rc["state"] in ("unfinished", "error", "not_here"):
         B("card.recheck_unfinished", rc["text"])
-    cnt = clipmeta.counts_of(clipmeta._recs_of(job["id"]))
+    recs = clipmeta._recs_of(job["id"])                       # the clip table is parsed once per panel, not once per use
+    cnt = clipmeta.counts_of(recs)
     if cnt["pending"]:
         B("decode.pending", "The decode check is still running on %d clip%s." % (cnt["pending"], "" if cnt["pending"] == 1 else "s"))
     if not job.get("meta_done"):
         B("meta.pending", "The clip details are still being read.")
     # ---- warnings
-    recs = clipmeta._recs_of(job["id"])
-    bad, warn, nc = [], [], []
+    bad, warn, nc, holes = [], [], [], []
     for r in recs:
         k = clipmeta.clip_kind(r)
         if k in ("seq", "still"):
             continue
         st, txt = clipmeta.clip_state(r)
+        if st == "warn" and (r.get("decode") or {}).get("seq_holes"):
+            holes.append((r.get("file"), txt))
+            continue
         (bad if st == "failed" else warn if st == "warn" else nc if st == "not_checked" else []).append((r.get("file"), txt))
     sound_bad = [x for x in bad if clipmeta.clip_kind(next(r for r in recs if r.get("file") == x[0])) == "sound"]
     vid_bad = [x for x in bad if x not in sound_bad]
@@ -291,13 +303,17 @@ def compute(hub, job_id):
                               [x[0] for x in vid_bad], "decode"))
     if warn:
         warnings.append(_warn("decode.warn", "decode", "warn", "%d clip%s decoded with errors" % (len(warn), "" if len(warn) == 1 else "s"), "%d clip%s decoded with errors: %s." % (len(warn), "" if len(warn) == 1 else "s", ", ".join(os.path.basename(x[0]) for x in warn[:5])), [x[0] for x in warn], "decode"))
+    if holes:
+        warnings.append(_warn("decode.seq_holes", "decode", "bad", "%d picture sequence%s with missing frames" % (len(holes), "" if len(holes) == 1 else "s"),
+                              "%s. The copies match the card, so the frames were never written or were lost on the card. Check the camera's own clip list before the card is formatted." % "; ".join(x[1] for x in holes[:3]),
+                              [x[0] for x in holes], "decode"))
     if nc:
         whys = sorted({x[1] or "" for x in nc})
         warnings.append(_warn("decode.not_checked", "decode", "warn", "%d clip%s could not be checked" % (len(nc), "" if len(nc) == 1 else "s"),
                               "%d clip%s could not be checked: %s." % (len(nc), "" if len(nc) == 1 else "s", "; ".join(w for w in whys if w)[:240] or "no reason given"), [x[0] for x in nc], "decode"))
     if sound_bad:
         warnings.append(_warn("sound.bad", "sound", "bad", "%d sound file%s damaged" % (len(sound_bad), "" if len(sound_bad) == 1 else "s"), "%d sound file%s: %s." % (len(sound_bad), "" if len(sound_bad) == 1 else "s", "; ".join("%s (%s)" % (os.path.basename(x[0]), x[1]) for x in sound_bad[:3])), [x[0] for x in sound_bad], "sound"))
-    max_h = float(db.get_setting("clearance_verify_max_hours", 24))
+    max_h = db.num_setting("clearance_verify_max_hours", 24)
     for c in copies:
         if c["state"] == "complete" and not c["connected"]:
             warnings.append(_warn("copy.not_connected:%s" % c["role"], "copies", "warn", "Copy %s is not connected" % c["role"],
@@ -324,11 +340,14 @@ def compute(hub, job_id):
             warnings.append(_warn("gap.unparsed", "gaps", "info", "%d file name%s not understood" % (cg["unparsed"], "" if cg["unparsed"] == 1 else "s"),
                                   "%d file name%s on this card %s not understood, so %s not checked for gaps." % (cg["unparsed"], "" if cg["unparsed"] == 1 else "s", "was" if cg["unparsed"] == 1 else "were", "it was" if cg["unparsed"] == 1 else "they were"), [str(cg["unparsed"])], "gaps"))
         gap_info["summary"] = "%d clip gap%s and %d reel gap%s touch this card" % (len(cg["clip"]), "" if len(cg["clip"]) == 1 else "s", len(cg["reel"]), "" if len(cg["reel"]) == 1 else "s")
+        if cg.get("not_checked"):                          # the check did not run for this card: say so, never "no gaps"
+            why = "; ".join(sorted({x["reason"] for x in cg["not_checked"]}))
+            gap_info["not_checked"] = cg["not_checked"]
+            gap_info["summary"] = "The gap check did not run for this card (%s)." % why if not (cg["clip"] or cg["reel"]) else gap_info["summary"] + ". The gap check did not run for some of its files (%s)" % why
     res = gaps.compute(job["project_id"])
-    for c in res["cameras"][:1]:
-        for x in c.get("expected_all", []):
-            if x["day_id"] == job["day_id"] and x["missing"]:
-                gap_info["day_info"].append({"text": "Expected cards not offloaded yet today: %s." % ", ".join(x["missing"])})
+    for x in res.get("expected_all", []):
+        if x["day_id"] == job["day_id"] and x["missing"]:
+            gap_info["day_info"].append({"text": "Expected cards not offloaded yet today: %s." % ", ".join(x["missing"])})
     if job["identity"] == "unresolved":
         warnings.append(_warn("identity.unresolved", "identity", "warn", "The camera was never chosen", "The camera for this card was never chosen.", ["unresolved"], "identity"))
     authored = clipmeta.authored_here(job["id"])
@@ -350,7 +369,7 @@ def compute(hub, job_id):
             sync["summary"] = _sync_summary(sync)
     except Exception:
         pass
-    return {"job": job, "copies": copies, "blockers": blockers, "warnings": warnings, "recheck": rc, "counts": cnt, "gap_info": gap_info, "sync": sync, "data_age": age, "here": here,
+    return {"job": job, "recs": recs, "copies": copies, "blockers": blockers, "warnings": warnings, "recheck": rc, "counts": cnt, "gap_info": gap_info, "sync": sync, "data_age": age, "here": here,
             "failed_count": len(vid_bad) + len(sound_bad)}
 
 
@@ -407,12 +426,16 @@ def _sync_summary(s):
             expl = sum((v.get("explained") or {}).values())
             want = max(0, v["clips"] - expl)
             left = max(0, want - v.get("matched", 0) - v.get("waiting", 0))
-            p = "%d of %d clips matched to sound" % (v.get("matched", 0), want)
-            if v.get("waiting"):
-                p += "; %d still waiting" % v["waiting"]
-            if left:
-                p += "; %d not matched yet" % left
-            parts.append(p)
+            nos = (v.get("explained") or {}).get("nosound", 0)
+            if want == 0 and nos:                           # "0 of 0 matched" reads as done; the truth is that no sound has arrived to match against
+                parts.append("%d clip%s with no camera audio; no sound card has been offloaded for %s yet" % (nos, "" if nos == 1 else "s", "it" if nos == 1 else "them"))
+            else:
+                p = "%d of %d clips matched to sound" % (v.get("matched", 0), want)
+                if v.get("waiting"):
+                    p += "; %d still waiting" % v["waiting"]
+                if left:
+                    p += "; %d not matched yet" % left
+                parts.append(p)
         if a.get("files"):
             expl = sum((a.get("explained") or {}).values())
             want = max(0, a["files"] - expl)
@@ -456,7 +479,7 @@ def panel(hub, job_id):
          "gaps": c["gap_info"], "sync": c["sync"], "warnings": c["warnings"], "skippable": [{"id": b["id"], "reason_required": True} for b in blockers if b["skippable"]],
          "signers": _signer_suggestions(job), "clearance": clr, "history": _history(job["id"]), "data_age": c["data_age"], "basis_hash": basis_hash(c),
          "note": "This only records that people checked this card. Nothing here formats or erases anything."}
-    for r in clipmeta._recs_of(job["id"]):
+    for r in c["recs"]:
         st, txt = clipmeta.clip_state(r)
         if st == "failed" and len(p["decode"]["worst"]) < 20:
             d = r.get("decode") or {}
@@ -486,7 +509,7 @@ def _write(row, action, **audit_kw):
         return _insert(row)
     except Exception as e:
         try:
-            audit.log("card_clearance_failed", action=action, error=str(e)[:200])
+            audit.log("card_clearance_failed", for_action=action, **{k: v for k, v in audit_kw.items() if k in ("job", "card")}, error=str(e)[:200])
         except Exception:
             pass
         raise
@@ -496,6 +519,9 @@ def sign(hub, body, via="page"):
     """POST /api/clearance/sign. Raises ValueError (400), Conflict (409), KeyError (404)."""
     if safetyutil.is_fenced():
         raise Conflict("This Mac is fenced; sign on the active Mac.")
+    ro = safetyutil.read_only_reason()
+    if ro:
+        raise Conflict(ro)
     if via != "page":
         raise Conflict("A person signs a card off in the 2T5 DIT+ window; read the warnings with the clearance read verb and ask them to sign there.")
     job_id = int(body["job_id"])
@@ -564,8 +590,9 @@ def sign(hub, body, via="page"):
 
 def withdraw(hub, body, via="page"):
     """POST /api/clearance/withdraw: ONE row listing every active sign of the job. `all` also resolves a disputed set."""
-    if safetyutil.is_fenced():
-        raise Conflict("This Mac is fenced; do it on the active Mac.")
+    ro = safetyutil.read_only_reason()
+    if ro:
+        raise Conflict(ro)
     job_id = int(body["job_id"])
     job = db.one("SELECT * FROM job WHERE id=?", (job_id,))
     if not job:
@@ -726,10 +753,9 @@ def closing(day_id):
     if d:
         res = gaps.compute(d["project_id"], day_id=day_id)
         open_n = res["totals"]["open"]
-        for c in res["cameras"][:1]:
-            for x in c.get("expected_all", []):
-                if x["day_id"] == int(day_id):
-                    cards += [m for m in x["missing"] if m not in x["explained"]]
+        for x in res.get("expected_all", []):             # read per day, not per camera: a day where no card has finished yet still names its missing cards
+            if x["day_id"] == int(day_id):
+                cards += [m for m in x["missing"] if m not in x["explained"]]
     verified = sum(1 for j in jobs if j["state"] == "done")
     return {"unfinished": unfinished, "not_cleared": not_cleared, "decode_failed": dfail, "gaps_open": open_n, "gaps_unexplained_cards": cards, "verified": verified, "cleared": verified - len([x for x in not_cleared if True]),
             "cards": len(jobs)}

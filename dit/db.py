@@ -262,6 +262,20 @@ def save_meta(job_id, rel, m):
     return update_meta(job_id, rel, lambda cur: _three_way(base, m, cur))
 
 
+def num_setting(key, default):
+    """A numeric setting; a stored value that is not a number (a hand-edited database, an older build) falls back to the default instead of raising."""
+    v = get_setting(key, default)
+    try:
+        if isinstance(v, bool):
+            raise ValueError
+        f = float(v)
+        if f != f or f in (float("inf"), float("-inf")):
+            raise ValueError
+        return f
+    except (TypeError, ValueError):
+        return float(default)
+
+
 def get_setting(key, default=None):
     r = one("SELECT value FROM setting WHERE key=?", (key,))
     if r is None:

@@ -212,7 +212,7 @@ def test_sound_sync_worker_defers_the_waveform_work_below_the_floor(low_battery,
     calls = []
     stop = threading.Event()
 
-    def fake_sweep(project_id=None, audio_ok=True, limit=50):
+    def fake_sweep(project_id=None, audio_ok=True, limit=50, clips=None):
         calls.append(audio_ok)
         w.stop()
         return 0

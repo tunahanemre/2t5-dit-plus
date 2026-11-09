@@ -59,6 +59,11 @@ def set_(scope, ref_id, settings):
     if not db.one("SELECT 1 FROM %s WHERE id=?" % t, (int(ref_id),)):
         raise KeyError("no such %s: %s" % (scope, ref_id))
     db.run("UPDATE %s SET expected_json=? WHERE id=?" % t, (json.dumps(clean) if clean else None, int(ref_id)))
+    try:
+        from . import gaps
+        gaps.bump()                      # the camera's counter setting is read by the gap report
+    except Exception:
+        pass
     return clean
 
 

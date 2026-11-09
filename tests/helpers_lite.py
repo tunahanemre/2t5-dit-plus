@@ -16,7 +16,7 @@ def lite():
     db._path = None; db._local = threading.local()
     db.init(os.path.join(config.DATA, "dit.db"))
     from dit import gaps
-    gaps.bump()          # a fresh database starts at project 1 again: the last test's cached gap report must not answer for it
+    gaps.reset()         # a fresh database starts at project 1 again: the last test's cached gap report must not answer for it
     class L: pass
     l = L(); l.root = root
     yield l

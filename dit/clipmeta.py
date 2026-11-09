@@ -28,7 +28,8 @@ def build(job_id, read_root_dir, tele=None):
     mode = db.get_setting("thumb_mode", "fpl")
     cap = float(db.get_setting("thumb_cap_gb", 5)) * 1e9
     seq_skip = _sequence_middles(media)                    # frame files in the middle of a sequence folder: one clip, first and last frame decoded
-    clock = {"start": time.time(), "budget": float(db.get_setting("decode_budget_min", 10)) * 60.0, "from": next((r for r, d in dests.items()
+    seq_holes = sequence_holes(media)                      # ...and the frame numbers are checked for holes (name-only)
+    clock = {"start": time.time(), "budget": db.num_setting("decode_budget_min", 10) * 60.0, "from": next((r for r, d in dests.items()
              if d.get("root") and os.path.join(d["root"], d.get("rel_dir") or "") == read_root_dir), None)}
 
     def one(f):
@@ -49,6 +50,10 @@ def build(job_id, read_root_dir, tele=None):
             dec = _decode_one(f, p, m, tdir, "%s/%s" % (job_id, f["rel"]), mode, prev, _thumb_bytes() < cap, seq_skip.get(f["rel"]), clock)
             th = dec.pop("_thumbs")
             dec = dec["rec"]
+            if dec is not None:
+                dec = {k: v for k, v in dec.items() if k != "seq_holes"}      # a reused result must not carry an old hole report
+                if f["rel"] in seq_holes:
+                    dec["seq_holes"] = seq_holes[f["rel"]]
         m["_decode"] = dec
         m["_prev"] = {k: prev.get(k) for k in ("mark_in", "mark_out", "poster_override", "user", "slate_read")}      # typed fields and the slate reading survive a new probe (also over the thumbnail cap)
         if tele:
@@ -252,6 +257,42 @@ def _sequence_middles(media):
     return out
 
 
+def sequence_holes(media):
+    """Frames missing inside a sequence folder (.ari / .dpx / .exr): the frame counter is in the file name, so a dropped or unwritten frame shows as a hole in the numbers.
+    Name-only and cheap. -> {rel of the clip's first frame: "clip A001C003: frames 120-121 missing"}. A folder whose names have no trailing number is skipped."""
+    import re
+    groups = {}
+    for f in media:
+        rel = f["rel"]
+        ext = os.path.splitext(rel)[1].lower()
+        if ext not in thumbs_mod.SEQ_EXT:
+            continue
+        m = re.search(r"(\d+)$", os.path.splitext(os.path.basename(rel))[0])
+        if m:
+            groups.setdefault((os.path.dirname(rel), ext), []).append((int(m.group(1)), rel))
+    out = {}
+    for (d, _ext), fr in groups.items():
+        if len(fr) < 2:
+            continue
+        fr.sort()
+        have = {n for n, _r in fr}
+        runs, a = [], None
+        for n in range(fr[0][0], fr[-1][0] + 1) if fr[-1][0] - fr[0][0] < 2_000_000 else []:
+            if n not in have:
+                a = n if a is None else a
+                last = n
+            elif a is not None:
+                runs.append((a, last)); a = None
+        if a is not None:
+            runs.append((a, last))
+        if not runs:
+            continue
+        n_missing = sum(b - a + 1 for a, b in runs)
+        txt = ", ".join(("%d" % a) if a == b else "%d-%d" % (a, b) for a, b in runs[:3]) + (" and %d more gap%s" % (len(runs) - 3, "" if len(runs) == 4 else "s") if len(runs) > 3 else "")
+        out[fr[0][1]] = "clip %s: frame%s %s missing (%d in all)" % (os.path.basename(d) or os.path.splitext(os.path.basename(fr[0][1]))[0], "" if n_missing == 1 and len(runs) == 1 else "s", txt, n_missing)
+    return out
+
+
 def _decode_key(f):
     return "%s:%s:%s:%s" % (f.get("src_hash"), f.get("size"), f.get("mtime_ns"), thumbs_mod.DECODE_V)
 
@@ -320,6 +361,8 @@ def clip_state(rec):
     if d is None:
         return "not_checked", "checked before the decode check existed"
     st = d.get("state")
+    if d.get("seq_holes") and st in ("ok", "warn"):
+        return "warn", d["seq_holes"]
     if st == "seq":
         return "ok", None
     if st in ("failed", "warn"):
@@ -580,6 +623,12 @@ class DecodeWorker:
                 pass
         self.q.put((job_id, rels, override))
 
+    def stop(self):
+        """End the thread now (it would otherwise sleep on the empty queue)."""
+        self.stop_ev.set()
+        self.wake.set()
+        self.q.put(None)
+
     def idle(self, timeout=60):
         end = time.time() + timeout
         while time.time() < end:
@@ -592,9 +641,13 @@ class DecodeWorker:
         from . import power
         while not self.stop_ev.is_set():
             try:
-                job_id, rels, override = self.q.get(timeout=1)
+                item = self.q.get(timeout=300)           # nothing to do: sleep until work (or stop()) arrives; a 5 minute wake-up only re-checks the stop flag
             except queue.Empty:
                 continue
+            if item is None:                             # stop() sentinel
+                self.q.task_done()
+                continue
+            job_id, rels, override = item
             try:
                 while _busy() and not self.stop_ev.is_set():
                     time.sleep(2)

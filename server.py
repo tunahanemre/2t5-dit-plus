@@ -152,7 +152,8 @@ _pt = os.environ.get("DIT_PAGE_TOKEN")
 PAGE_TOKEN = None if _pt == "off" else (_pt or __import__("secrets").token_urlsafe(24))
 # Settings that decide where data goes or who may act: loopback owner only, even when 'remote actions' is on.
 OWNER_SETTINGS = {"tailnet_media", "slate_ai_provider", "slate_ai_mode", "slate_ai_base_url", "slate_ai_model", "slate_agent_fill", "drive_copy_enabled", "remote_actions", "export_folder",
-                  "assets_url", "group_rotate", "group_rotate_days"}
+                  "assets_url", "group_rotate", "group_rotate_days",
+                  "clearance_verify_max_hours", "day_close_requires_clearance", "decode_budget_min", "gap_alert_after_min", "timecode_mode", "sync_multicam"}      # card-safety knobs and the ones that change deliverables: this Mac's own window only
 _PAGE_PATH = re.compile(r"^/api/(project|report)/\d+/(delete|restore)$")
 # What goes into client deliverables (track names, multicam groups, hand sync): window-only on this Mac's own address, never over the tailnet even with remote actions on,
 # refused on a fenced machine (not an owner path, so the fence check below still applies).
@@ -308,7 +309,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 if self.read_only and not db.get_setting("remote_actions", False):
                     return self._send(403, {"error": "this address is read-only; do it on the Mac the cards are plugged into (or switch 'remote actions' on there)"})
-                if not live and not _owner_path(path):
+                if not live and (not _owner_path(path) or path in CARD_SAFETY_POST or CARD_SAFETY_POST_RX.match(path)):     # a card-safety record is never written on a standby, fenced or unconfigured Mac
                     return self._send(409, {"error": "this machine is not the primary (role: %s): it is read-only and starts no offload" % role.role()})
         for m, rx, fn in ROUTES:
             if m == method:
@@ -672,7 +673,7 @@ def _dayclose(q, body, h):
     if open_cards and not body.get("force"):                  # the handover goes to post: not while a card is still copying or not safe (send force to close anyway)
         raise NeedsForce("%d card(s) of this day are not finished and safe yet (%s). Finish or cancel them first, or close the day anyway." % (len(open_cards), ", ".join(sorted({c["state"] for c in open_cards}))))
     cl = clearance.closing(did)
-    if cl["not_cleared"] and db.get_setting("day_close_requires_clearance", False) and not body.get("force"):
+    if cl["not_cleared"] and db.get_setting("day_close_requires_clearance", False) is True and not body.get("force"):
         raise NeedsForce("%d verified card(s) of this day are not cleared to format yet (%s). Clear them first, or close the day anyway." % (len(cl["not_cleared"]), ", ".join(str(x["card"] or x["job"]) for x in cl["not_cleared"][:6])))
     db.run("UPDATE shoot_day SET status='closed', closed=? WHERE id=?", (db.now(), did))
     reports.build_day_reports(did); folders = reports.handover(did)
@@ -983,6 +984,8 @@ def _write_call(fn):
     except (ValueError, KeyError) as e:
         a = e.args[0] if e.args else ""
         return 400, {"ok": False, "error": str(a or e)}
+    except (TypeError, AttributeError):
+        return 400, {"ok": False, "error": "One of the values has the wrong shape (a list where a number or a name belongs, or the other way round). Nothing was changed."}
 
 @route("GET", "/api/sync/card")
 def _sync_card(q, body, h):
@@ -1177,6 +1180,10 @@ def _set(q, body, h):
             if k == "algo" and v not in chain.engine.ALGOS: raise ValueError("checksum type is one of: %s" % ", ".join(chain.engine.ALGOS))
             if k == "timecode_mode" and v not in ("jammed", "record-run", "hour-per-roll", "none"): raise ValueError("timecode_mode is jammed, record-run, hour-per-roll or none")
             if k == "sync_multicam" and not isinstance(v, bool): raise ValueError("sync_multicam is on or off")
+            if k == "day_close_requires_clearance" and not isinstance(v, bool): raise ValueError("day_close_requires_clearance is on or off")
+            for nk, lo, hi, what in (("clearance_verify_max_hours", 0.5, 720, "hours, 0.5 to 720"), ("gap_alert_after_min", 1, 1440, "minutes, 1 to 1440"), ("decode_budget_min", 0, 240, "minutes, 0 to 240 (0 leaves the whole decode check to the idle worker)")):
+                if k == nk and (isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or not lo <= v <= hi): raise ValueError("%s is a number of %s" % (nk, what))
+            if k == "clearance_last_signer" and (not isinstance(v, str) or len(v) > 80): raise ValueError("clearance_last_signer is a name of up to 80 characters")
             if k == "card_start" and v not in ("auto", "ask"): raise ValueError("card_start is 'auto' (a remembered card starts copying when inserted) or 'ask' (it waits for Copy this card)")
             if k in ("make_proxies", "queue_hold", "queue_paused") and not isinstance(v, bool): raise ValueError("%s is on or off" % k)
             if k == "dest_template" and v:

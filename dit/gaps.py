@@ -7,21 +7,32 @@ and lets a named person mark a gap explained (append-only gap_note). Information
 from __future__ import annotations
 import hashlib, json, os, re, threading
 from . import db, ident, meta, takes, expect, safetyutil, audit
+from .categories import PROXY_DIRS
 
 SIDE_EXT = {".xml", ".srt", ".lrf", ".lrv", ".thm", ".aae", ".mhl", ".txt", ".json", ".cif", ".bim", ".rmd", ".mif", ".ale", ".sidecar", ".csv", ".xmp", ".pdf", ".html", ".log"}
 AUDIO_EXT = {".wav", ".mp3", ".aac", ".m4a", ".bwf"}
 FINAL_STATES = ("done", "one_copy", "attention")          # a failed, cancelled or queued job never counts as arrived
 GEN = 0                                                   # bumped when a job reaches a final state, a gap_note is written, or the peer's job_file / gap_note rows are applied
 _CACHE = {}
+_LAST = {}                                                # project_id -> the newest report built, kept after bump() so the tile chip can show it while a new one is built
+_WARMING = set()                                          # projects a background rebuild is running for (one at a time per project)
 _LOCK = threading.Lock()
 MAX_KEYS = 500
 
 
 def bump():
+    """Drop the cached reports (the last one stays as the tile chip's stand-in until the new one is built)."""
     global GEN
     with _LOCK:
         GEN += 1
         _CACHE.clear()
+
+
+def reset():
+    """A different database (tests): forget everything, including the stand-in reports."""
+    bump()
+    with _LOCK:
+        _LAST.clear()
 
 
 def norm_label(s):
@@ -67,20 +78,32 @@ def number_of(family_id, p):
     return n
 
 
-def detect_family(stems, brand_hint=""):
-    """Pick the family whose rules match the most file names (a camera brand hint adds half a point); ties go to the table order. -> row or None."""
-    best, best_s = None, 0.0
+def detect_family(stems, brand_hint="", exts=None):
+    """Pick the family whose rules match the most file names (a camera brand hint adds half a point). -> row or None.
+    `exts` (one per stem) keeps picture files out of the sound-recorder families and sound files out of the picture families.
+    A tie that the brand hint cannot break (phone and Canon photo names are the same) is NOT guessed: the row comes back with the gap check off and the reason in words."""
+    scored = []
     hint = (brand_hint or "").lower()
     for row in ident.CLIPNAMES:
         if row.get("auto") is False:
             continue
-        n = sum(1 for s in stems if parse(row["id"], s))
+        n = 0
+        for i, s in enumerate(stems):
+            if exts is not None and (exts[i] in AUDIO_EXT) != bool(row.get("sound")):
+                continue
+            if parse(row["id"], s):
+                n += 1
         if n == 0:
             continue
-        s = n + (0.5 if any(b in hint for b in row.get("brands", ())) else 0.0)
-        if s > best_s:
-            best, best_s = row, s
-    return best
+        scored.append((n + (0.5 if any(b in hint for b in row.get("brands", ())) else 0.0), row))
+    if not scored:
+        return None
+    top = max(s for s, _ in scored)
+    tied = [r for s, r in scored if s == top]
+    if len(tied) > 1:
+        names = " or ".join(r["name"] for r in tied[:3])
+        return {**tied[0], "gap_default": False, "ambiguous": True, "why_off": "the file names fit more than one kind of camera (%s) and the camera brand is not set, so no gap is reported. Set the camera brand to turn the check on" % names}
+    return tied[0]
 
 
 def fmt(family_id, p, n=None):
@@ -184,9 +207,12 @@ def _unit_report(project_id, norm, u, day_id=None):
             ext = os.path.splitext(f["rel"])[1].lower()
             if ext in SIDE_EXT:
                 continue
+            if any(p in PROXY_DIRS for p in f["rel"].lower().replace("\\", "/").split("/")[:-1]):
+                continue                          # camera proxies (Sony SUB, Proxy folders) are copies of clips, not clips
             files.append((j["id"], f["rel"], f["size"] or 0, ext))
             stems.append(os.path.splitext(os.path.basename(f["rel"]))[0])
-    row = detect_family([s for s, (_, _, _, e) in zip(stems, files) if e in meta.MEDIA_EXT or e in meta.STILL_EXT], u["brand"])
+    cand = [(s, e) for s, (_, _, _, e) in zip(stems, files) if e in meta.MEDIA_EXT or e in meta.STILL_EXT]
+    row = detect_family([s for s, _ in cand], u["brand"], exts=[e for _, e in cand])
     cam_exp = {}
     for cid in sorted(u["camera_ids"]):
         try:
@@ -194,7 +220,7 @@ def _unit_report(project_id, norm, u, day_id=None):
             break
         except Exception:
             pass
-    rep = {"camera_id": min(u["camera_ids"]) if u["camera_ids"] else None, "label": u["label"] or "camera not chosen", "unit": norm, "family": row["id"] if row else None,
+    rep = {"camera_id": min(u["camera_ids"]) if u["camera_ids"] else None, "label": u["label"] or "camera not chosen", "unit": norm, "job_ids": [j["id"] for j in jobs], "family": row["id"] if row else None,
            "naming": {"rule": row["id"], "evidence": row["evidence"]["naming"]} if row else None, "counter": None, "cards": [], "clips": 0,
            "clip_gaps": [], "reel_gaps": [], "restarts": [], "unparsed": {"count": 0, "examples": [], "explained": 0, "items": []}, "off": None, "order_guessed": guessed}
     for j in sorted(jobs, key=lambda j: (infos[j["id"]]["time"], j["id"])):
@@ -424,8 +450,14 @@ def compute(project_id, camera_id=None, day_id=None):
             cams.append(_unit_report(project_id, norm, u))
         hit = {"project_id": project_id, "computed_at": db.now(), "cameras": cams}
         with _LOCK:
+            _LAST[project_id] = hit
             if gen == GEN:
                 _CACHE[project_id] = hit
+    return _assemble(project_id, hit, camera_id, day_id)
+
+
+def _assemble(project_id, hit, camera_id=None, day_id=None):
+    """The cached per-camera reports plus the expected cards of each day (read fresh, they are cheap and do not depend on any camera)."""
     cams = hit["cameras"]
     if camera_id:
         cams = [c for c in cams if c["camera_id"] == int(camera_id) or int(camera_id) in (c.get("camera_ids") or [])]
@@ -437,27 +469,60 @@ def compute(project_id, camera_id=None, day_id=None):
         c["expected_cards"] = ex[-1] if ex else None
         c["expected_all"] = ex
         out.append(c)
-    open_ = sum(1 for c in out for g in c["clip_gaps"] + c["reel_gaps"] if g["open_keys"]) + sum(len(x["missing"]) - len(x["explained"]) for c in out[:1] for x in c["expected_all"])
+    open_ = sum(1 for c in out for g in c["clip_gaps"] + c["reel_gaps"] if g["open_keys"]) + sum(len(x["missing"]) - len(x["explained"]) for x in ex)
     expl = sum(1 for c in out for g in c["clip_gaps"] + c["reel_gaps"] if not g["open_keys"])
-    return {"project_id": project_id, "computed_at": hit["computed_at"], "cameras": out, "totals": {"open": open_, "explained": expl, "unparsed": sum(c["unparsed"]["count"] for c in out)}}
+    return {"project_id": project_id, "computed_at": hit["computed_at"], "cameras": out, "expected_all": ex,
+            "totals": {"open": open_, "explained": expl, "unparsed": sum(c["unparsed"]["count"] for c in out)}}
+
+
+def warm(project_id):
+    """Build the report for a project in a background thread (one at a time per project), so a tile whose report is cold fills in by itself."""
+    with _LOCK:
+        if project_id in _WARMING or project_id in _CACHE:
+            return False
+        _WARMING.add(project_id)
+
+    def run():
+        try:
+            compute(project_id)
+        except Exception:
+            pass
+        finally:
+            with _LOCK:
+                _WARMING.discard(project_id)
+    threading.Thread(target=run, name="dit-gaps-warm", daemon=True).start()
+    return True
 
 
 def card_gaps(job_id, warm_only=False):
-    """Open gaps that touch THIS card (its own clips border them). -> {"clip": [...], "reel": [...], "unparsed": n, "count": n} or None when warm_only and the cache is cold."""
-    j = db.one("SELECT project_id, camera_id FROM job WHERE id=?", (job_id,))
-    if not j:
+    """Open gaps that touch THIS card (its own clips border them). -> {"clip": [...], "reel": [...], "unparsed": n, "count": n, "not_checked": [...]} or None when warm_only and no report exists yet.
+    warm_only never builds a report on the caller's thread: it answers from the cache, or from the last report while a new one is built in the background."""
+    jr = db.one("SELECT * FROM job WHERE id=?", (job_id,))
+    if not jr:
         return None
-    if warm_only and j["project_id"] not in _CACHE:
-        return None
-    ck = takes.card_key(db.one("SELECT * FROM job WHERE id=?", (job_id,)))
-    res = compute(j["project_id"])
-    out = {"clip": [], "reel": [], "unparsed": 0}
+    pid = jr["project_id"]
+    if warm_only:
+        with _LOCK:
+            hit = _CACHE.get(pid)
+            stale = hit is None
+            hit = hit or _LAST.get(pid)
+        if stale:
+            warm(pid)
+        if hit is None:
+            return None
+        res = _assemble(pid, hit)
+    else:
+        res = compute(pid)
+    ck = takes.card_key(jr)
+    out = {"clip": [], "reel": [], "unparsed": 0, "not_checked": []}
     for c in res["cameras"]:
         for kind in ("clip", "reel"):
             for g in c[kind + "_gaps"]:
                 if g["open_keys"] and ck in g.get("touches_keys", ()):
                     out[kind].append({**g, "camera": c["label"]})
         out["unparsed"] += sum(1 for x in c["unparsed"]["items"] if x["job"] == job_id and c.get("family") and not c.get("off"))
+        if job_id in (c.get("job_ids") or ()) and (not c.get("family") or c.get("off")):
+            out["not_checked"].append({"camera": c["label"], "reason": c.get("off") or c.get("summary") or "no clip file names were recognized"})
     out["count"] = len(out["clip"]) + len(out["reel"])
     return out
 
@@ -473,7 +538,7 @@ def legacy_sentences(job_id):
         for g in c["clip_gaps"] + c["reel_gaps"]:
             if g["open_keys"]:
                 out.append(g["text"])
-    for x in (res["cameras"][0]["expected_all"] if res["cameras"] else []):
+    for x in res.get("expected_all", []):
         if x["day_id"] == j["day_id"] and x["missing"]:
             out.append("expected cards not offloaded yet today: %s" % ", ".join(sorted(x["missing"])))
     return out
@@ -484,7 +549,7 @@ def raise_alerts():
     The alert resolves by itself when the clips arrive or the gap is explained. An out-of-order offload is normal, hence the wait. Cheap while the cached report is warm."""
     import time as _t
     from . import notify
-    after = float(db.get_setting("gap_alert_after_min", 20)) * 60
+    after = db.num_setting("gap_alert_after_min", 20) * 60
     now = _t.time()
     for p in db.q("SELECT DISTINCT project_id FROM job WHERE state IN ('done','one_copy','attention') AND finished IS NOT NULL AND finished > ?", (_t.strftime("%Y-%m-%dT%H:%M:%S", _t.localtime(now - 3 * 86400)),)):
         pid = p["project_id"]
@@ -522,7 +587,7 @@ def _gap_keys(project_id, label_norm):
             for g in c["clip_gaps"] + c["reel_gaps"]:
                 ok.update(g["keys"])
             ok.update(_key("unparsed", label_norm, x["rel"]) for x in c["unparsed"]["items"])
-    for x in (res["cameras"][0]["expected_all"] if res["cameras"] else []):
+    for x in res.get("expected_all", []):
         ok.update(_key("card", x["day_id"], m.casefold()) for m in x["missing"])
     prev, _ = _explanations(project_id, label_norm)
     ok.update(prev)
@@ -531,6 +596,7 @@ def _gap_keys(project_id, label_norm):
 
 def explain(project_id, camera_label, scope, keys, title, who, note, via="page"):
     """Mark gaps explained (append-only gap_note row). Name and note required. -> {"ok", "id"}."""
+    _writable()
     if scope not in ("clip", "reel", "card", "unparsed"):
         raise ValueError("unknown scope")
     if not db.one("SELECT 1 FROM project WHERE id=?", (int(project_id),)):
@@ -555,7 +621,16 @@ def explain(project_id, camera_label, scope, keys, title, who, note, via="page")
     return {"ok": True, "id": gid}
 
 
+def _writable():
+    """A gap note is a safety record: only a Mac that may offload writes one (not a standby, fenced or unconfigured Mac)."""
+    ro = safetyutil.read_only_reason()
+    if ro:
+        from .clearance import Conflict
+        raise Conflict(ro)
+
+
 def reopen(ref_id, who, note, via="page"):
+    _writable()
     r = db.one("SELECT * FROM gap_note WHERE id=?", (int(ref_id),))
     if not r or r["kind"] != "explain":
         raise KeyError("no such explanation")

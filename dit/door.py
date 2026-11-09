@@ -9,7 +9,7 @@ Rights (the maintainer, 2026-11-07; docs/AGENT-DOOR.md):
 Tokens are random, shown once, stored only as a SHA-256 in <data>/door/tokens.json (0600).
 """
 from __future__ import annotations
-import hashlib, hmac, json, os, secrets, time
+import hashlib, hmac, json, os, re, secrets, time
 from . import audit, config, db, dual, node, expect, guard, projects, reports, reports2, clipmeta, notify, live, volumes
 
 READ_VERBS = {"whoami", "projects", "project", "days", "cameras", "drives", "jobs", "job", "live", "verify", "reports", "checks", "running", "alerts", "audit", "group", "door_log", "drives_pending", "clearance", "clearances", "decode", "gaps", "sync.card", "mc.groups", "names.list"}
@@ -46,6 +46,8 @@ def issue(agent, rights):
     """Create (or replace) the token of an agent. Returns the token ONCE. rights: 'full' | 'read'."""
     if rights not in RIGHTS:
         raise ValueError("rights must be 'full' or 'read'")
+    if not isinstance(agent, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", agent):
+        raise ValueError("an agent name is 1 to 40 letters, digits, dots, dashes or underscores")      # it is shown in the history lines of every clearance it touches
     tok = secrets.token_urlsafe(32)
     t = _load()
     t[agent] = {"sha": hashlib.sha256(tok.encode()).hexdigest(), "rights": rights, "issued": time.strftime("%Y-%m-%dT%H:%M:%S")}
@@ -241,10 +243,14 @@ def _do(hub, verb, a, agent=None):
     if verb in ("gap.explain", "gap.reopen"):
         from . import gaps
         via = "door:" + (agent or "agent")
-        if verb == "gap.explain":
-            r = gaps.explain(int(a["project_id"]), a.get("camera_label", ""), a.get("scope", "clip"), a.get("keys"), a.get("title"), a.get("who"), a.get("note"), via=via)
-        else:
-            r = gaps.reopen(int(a["id"]), a.get("who"), a.get("note"), via=via)
+        from . import clearance
+        try:
+            if verb == "gap.explain":
+                r = gaps.explain(int(a["project_id"]), a.get("camera_label", ""), a.get("scope", "clip"), a.get("keys"), a.get("title"), a.get("who"), a.get("note"), via=via)
+            else:
+                r = gaps.reopen(int(a["id"]), a.get("who"), a.get("note"), via=via)
+        except clearance.Conflict as e:
+            raise Denied(str(e), 409)
         return {"summary": "%s (entered by the %s agent)" % (verb, agent), **r}, None
     if verb == "names.set":
         from . import names

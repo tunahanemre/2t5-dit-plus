@@ -78,7 +78,7 @@ def w():
     db._local = threading.local()
     db.init(os.path.join(config.DATA, "dit.db"))
     from dit import gaps
-    gaps.bump()          # same project ids in every fresh database: drop the last test's cached gap report
+    gaps.reset()         # same project ids in every fresh database: drop the last test's cached gap report
     db.set_setting('warn_free_gb', 0)
     db.set_setting('reserve_gb', 0)        # the test drives are tiny images; the 1 GB reserve has its own tests
     db.set_setting('read_slates', False)     # the slate reader (ON by default in the app) has its own tests; the other e2e clips are testsrc patterns, not boards

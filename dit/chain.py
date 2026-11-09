@@ -13,6 +13,15 @@ import json, logging, os, re, subprocess, threading, time
 from . import config, db, guard, volumes, engine, ident, notify, audit, mhl, clipmeta, meta, gear, live, wildcards, slatereader, choice, role as rolemod
 
 log = logging.getLogger("dit.chain")
+
+
+def _gap_bump():
+    """Something the gap report reads changed (camera of a card, clip dates): drop the cached report. Never raises."""
+    try:
+        from . import gaps
+        gaps.bump()
+    except Exception:
+        log.exception("gap cache")
 TERMINAL = ("done",)
 OPEN_STATES = ("queued", "waiting", "running", "paused", "blocked", "one_copy", "attention", "mhl_error", "failed")
 WAIT_CARD = "waiting for the card: "          # a job paused because the card went away; only the card coming back (or Retry) wakes it
@@ -537,13 +546,15 @@ class Hub:
         if not job or not self.source_is_job_card(job):
             return []
         try:
-            out = engine.card_unseen_files(job["id"], job["source_path"])
             if job.get("state") in ("done", "one_copy", "attention", "mhl_error") or job.get("finished"):      # a settled job: a file with the SAME NAME but another size or time is just as unsafe as a new one (a card formatted and shot again)
                 try:
-                    out = out + [r for r in engine.card_changes(job["id"], job["source_path"])["changed"] if r not in out]
+                    ch = engine.card_changes(job["id"], job["source_path"], with_files=True)           # ONE walk of the card gives both lists (a slow reader or 100k files made two walks hurt)
                 except (engine.ListUnfinished, engine.SourceLost):
-                    pass
-            return out
+                    ch = None                                                                          # too big or lost mid-walk: names only, as before
+                if ch is not None:
+                    out = engine.card_unseen_files(job["id"], job["source_path"], files=ch["files"])
+                    return out + [r for r in ch["changed"] if r not in out]
+            return engine.card_unseen_files(job["id"], job["source_path"])
         except OSError:
             return []
 
@@ -1163,6 +1174,7 @@ class Hub:
                         clipmeta.write_to_drive(job_id, d["role"], recs)
                     self._camera_agreement(job_id, recs)
                     db.run("UPDATE job SET meta_done=1, mhl_json=? WHERE id=?", (json.dumps([d["role"] for d in comp]), job_id))
+                    _gap_bump()                    # the clip dates the gap order reads are in now
                     try:                           # look for a clapperboard in the verified copy, in the background (own low-priority thread; waits while a copy runs)
                         slatereader.schedule(job_id, os.path.join(first["root"], first["rel_dir"]))
                     except Exception:
@@ -1243,6 +1255,7 @@ class Hub:
         db.run("UPDATE job SET camera_id=?, operator=?, card_id=?, card_label=?, identity='resolved', identity_reason=?, roll=?, meta_done=0 WHERE id=?",
                (cam["id"], operator, card["id"], label, "resolved by you: %s" % cam["label"], roll, job_id))
         audit.log("resolve", job=job_id, camera=cam["label"], operator=operator, card=label)
+        _gap_bump()                                        # the card now belongs to a camera: the gap report groups by camera
         notify.resolve("unres:%s" % job_id)
         db.run("UPDATE alert SET level='ok', text=substr(text,1,instr(text,' Identity needs you')-1) WHERE job_id=? AND kind='safe' AND active=1 AND instr(text,' Identity needs you')>0", (job_id,))    # the banner no longer says the identity is open (review ux-shoot-day-07)
         self.sync_layout(job_id)
@@ -1284,6 +1297,7 @@ class Hub:
                 for c in comp:
                     clipmeta.write_to_drive(job_id, c["role"], recs)
                 db.run("UPDATE job SET meta_done=1 WHERE id=?", (job_id,))
+                _gap_bump()
                 try:
                     slatereader.schedule(job_id, os.path.join(comp[0]["root"], comp[0]["rel_dir"]))
                 except Exception:

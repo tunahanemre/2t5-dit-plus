@@ -69,6 +69,20 @@ def is_fenced():
         return False
 
 
+def read_only_reason():
+    """None when this Mac may write card-safety records (primary, or a dual-active node); else the plain sentence for why not. A "cleared to format" signature
+    must never be written on a standby, fenced or unconfigured Mac: it is the record that tells someone a card can be wiped."""
+    try:
+        r = role.role()
+        if role.may_offload():
+            return None
+    except Exception:
+        return None
+    if r == "fenced":
+        return "This Mac is fenced; do it on the active Mac."
+    return "This Mac is not the primary (role: %s): it is read-only. Do it on the active Mac." % r
+
+
 def entered_by(via):
     """' (entered by the dit agent)' for a row an agent wrote through the door, else ''."""
     if str(via or "").startswith("door:"):

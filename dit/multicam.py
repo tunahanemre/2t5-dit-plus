@@ -13,7 +13,8 @@ from . import avsync, db, names, syncstatus, tc as tcm, audit
 
 log = logging.getLogger("dit.multicam")
 G_RATE = 48000
-VERSION = 1                       # bump when the alignment method changes (invalidates cached pair results)
+VERSION = 2                       # bump when the alignment method changes (invalidates cached pair results)
+TC_ONLY_CAP = 0.45                # a timecode-only link the sound or the clip dates disagree with stays below avsync.MATCH_MIN (0.5): it is not grouped
 MAX_PER_CLIP = 4                  # candidate partners per clip
 MAX_PAIRS_PER_PROJECT = 400       # hard cap of audio comparisons per sweep of a project
 _pair_cache: dict = {}
@@ -113,10 +114,23 @@ def _span(v):
     return s, fps, d
 
 
+def _dates_apart(a, b, da, db_):
+    """'5 hours' when both clips carry a creation date and the two recordings are more than an hour apart by those dates, else None. A camera with its clock unset is
+    only judged on timecode-only links, where the waveform has not confirmed anything."""
+    ma, mb = avsync._local_dt((a["m"].get("technical") or {}).get("date")), avsync._local_dt((b["m"].get("technical") or {}).get("date"))
+    if not (ma and mb and da and db_):
+        return None
+    dt = (mb - ma).total_seconds()
+    gap = max(-db_ - dt, dt - da, 0.0)                         # seconds between the end of one recording and the start of the other
+    if gap > 3600:
+        return "%.1f hours" % (gap / 3600.0)
+    return None
+
+
 def edge(a, b, la, lb, audio_ok=True, budget=None):
     """Evidence that cameras a and b shot the same time: {d (start(b) - start(a), samples at 48000), conf, method, notes, wave: ran|skipped|none, reason?} or None when there is no
     evidence at all. Strongest first: shared recorder link, timecode (checked against the waveform), waveform alone."""
-    key = (a["m"].get("checksum", {}).get("value") or a["key"], b["m"].get("checksum", {}).get("value") or b["key"], VERSION)
+    key = (a["m"].get("checksum", {}).get("value") or a["key"], b["m"].get("checksum", {}).get("value") or b["key"], VERSION, _tc_trusted())
     with _lock:
         if key in _pair_cache and _pair_cache[key].get("wave") != "skipped":
             return _pair_cache[key]
@@ -165,9 +179,22 @@ def edge(a, b, la, lb, audio_ok=True, budget=None):
                 res = {"d": wd, "conf": wv["conf"], "method": "waveform", "notes": (["timecode was off by %.2f s; the waveform won" % ((tcd - wd) / G_RATE)] if tcd is not None else []), "wave": wave}
         elif tcd is not None:
             res = {"d": tcd, "conf": tcconf, "method": "timecode", "notes": [], "wave": wave}
-            if wave == "ran":
-                res["notes"].append("timecode not confirmed by the waveform (weak peak)")
+            why = None
+            if wave == "ran" and wv is not None:                  # the sound had something to compare and found no match: it speaks against the timecode
+                why = "the sound of the two clips did not match, so timecode alone is not enough to call them one take"
+            elif wave == "ran" and _tc_trusted():                 # silent or too short to compare: no evidence either way, the timecode stands (as before)
+                res["notes"].append("timecode not confirmed by the waveform (no usable sound)")
                 res["conf"] = min(res["conf"], 0.7)
+            elif not _tc_trusted():
+                why = "timecode on this production restarts on every clip or roll, so it cannot show that the two clips were shot at the same moment"
+            if why is None:
+                gap = _dates_apart(a, b, da, db_)
+                if gap:
+                    why = "the clips were recorded %s apart by their own dates, so they cannot be one take" % gap
+            if why:                                              # below MATCH_MIN: kept as a note on the clip, never grouped on its own
+                res["notes"].append(why)
+                res["conf"] = min(res["conf"], TC_ONLY_CAP)
+                res["tc_only_rejected"] = True
         elif wv:
             res = {"d": wd, "conf": wv["conf"], "method": "waveform", "notes": [], "wave": wave, "weak": True}
         elif wave in ("skipped", "deferred"):
@@ -205,25 +232,49 @@ def _same_window(a, b, dates):
     return False
 
 
-def _cheap(a, b):
+_EPOCH = None
+
+
+def _facts(v):
+    """Everything the cheap test needs from a clip, read once per sweep instead of once per pair."""
+    import datetime
+    global _EPOCH
+    _EPOCH = _EPOCH or datetime.datetime(1970, 1, 1)
+    s, fps, d = _span(v)
+    t = v["m"].get("technical") or {}
+    m = avsync._local_dt(t.get("date"))
+    sl = avsync.video_slate(v["m"])
+    sid = (avsync._norm_id(sl["scene"]), avsync._norm_id(sl["take"])) if sl["scene"] and sl["take"] else None
+    return {"v": v, "lab": _norm_label(angle_of(v)), "s": s, "fps": fps, "d": d, "e": (m - _EPOCH).total_seconds() if m else None, "slate": sid, "audio": bool(t.get("audio")), "day": v["day_id"]}
+
+
+def _tc_trusted():
+    """Does timecode say anything about WHEN a camera rolled on this production? Only a jammed (free-run) timecode does. Record-run timecode starts again at 00:00:00:00 on every clip,
+    hour-per-roll restarts per card, and `none` means there is none: two cameras then 'overlap' on timecode without having shot the same moment."""
+    try:
+        return str(db.get_setting("timecode_mode", "jammed") or "jammed") == "jammed"
+    except Exception:
+        return True
+
+
+def _cheap_f(fa, fb, tc_trust=True):
     """Cheap evidence score that the two overlap in real time (0 = none): timecode span, the clip dates and lengths, a shared slate."""
-    sa, fa, da = _span(a)
-    sb, fb, db_ = _span(b)
-    if sa is not None and sb is not None and da and db_:
-        diff = sb - sa
+    da, db_ = fa["d"], fb["d"]
+    if fa["s"] is not None and fb["s"] is not None and da and db_:
+        diff = fb["s"] - fa["s"]
         diff = diff - 86400 if diff > 43200 else (diff + 86400 if diff < -43200 else diff)
-        if min(da, diff + db_) - max(0.0, diff) >= 1.0 / (fa or 25):
-            return 3
-    ta, tb = a["m"].get("technical") or {}, b["m"].get("technical") or {}
-    ma, mb = avsync._local_dt(ta.get("date")), avsync._local_dt(tb.get("date"))
-    if ma and mb and da and db_:
-        dt = (mb - ma).total_seconds()
-        if -db_ <= dt <= da:
+        if min(da, diff + db_) - max(0.0, diff) >= 1.0 / (fa["fps"] or 25):
+            return 3 if tc_trust else 1                      # record-run timecode overlaps by accident: only a hint, the waveform decides
+    if fa["e"] is not None and fb["e"] is not None and da and db_:
+        if -db_ <= fb["e"] - fa["e"] <= da:
             return 2
-    sl, sm = avsync.video_slate(a["m"]), avsync.video_slate(b["m"])
-    if sl["scene"] and sl["take"] and avsync._norm_id(sl["scene"]) == avsync._norm_id(sm["scene"]) and avsync._norm_id(sl["take"]) == avsync._norm_id(sm["take"]):
+    if fa["slate"] and fa["slate"] == fb["slate"]:
         return 2
     return 0
+
+
+def _cheap(a, b):
+    return _cheap_f(_facts(a), _facts(b))
 
 
 def angle_of(v):
@@ -236,22 +287,57 @@ def _norm_label(s):
 
 def candidates(vids, dates):
     """{vkey: [(score, other)]} the top partners per clip: different angle, inside the shoot-day window, and cheap evidence of overlapping in time."""
+    import bisect
     out = {}
     by_proj = {}
     for v in vids:
         by_proj.setdefault(v["project_id"], []).append(v)
+    tc_trust = _tc_trusted()
     for lst in by_proj.values():
-        for i, a in enumerate(lst):
+        facts = [_facts(v) for v in lst]
+        days = sorted({f["day"] for f in facts}, key=str)
+        near_days = {d: [x for x in days if x == d or _same_window({"project_id": 0, "day_id": d}, {"project_id": 0, "day_id": x}, dates)] for d in days}
+        pools = {}                                               # per shoot day: the clips of that day and the adjacent ones, with an index for each kind of evidence (not every pair is looked at)
+
+        def pool_of(d):
+            if d not in pools:
+                items = [f for f in facts if f["day"] in near_days[d]]
+                tcs = sorted((f["s"], i) for i, f in enumerate(items) if f["s"] is not None and f["d"])
+                ets = sorted((f["e"], i) for i, f in enumerate(items) if f["e"] is not None and f["d"])
+                slates = {}
+                for i, f in enumerate(items):
+                    if f["slate"]:
+                        slates.setdefault(f["slate"], []).append(i)
+                pools[d] = {"items": items, "tc": tcs, "tc_max": max((f["d"] for f in items if f["s"] is not None and f["d"]), default=0), "e": ets,
+                            "e_max": max((f["d"] for f in items if f["e"] is not None and f["d"]), default=0), "slate": slates,
+                            "same_day_audio": [f for f in items if f["day"] == d and f["audio"]]}
+            return pools[d]
+        for fa in facts:
+            a = fa["v"]
+            pl = pool_of(fa["day"])
+            items = pl["items"]
+            hit = set()
+            if fa["s"] is not None and fa["d"] and pl["tc"]:
+                for j in (-86400, 0, 86400):                       # start(b) + j inside [start(a) - longest clip, start(a) + len(a)]: the same wrap-around the pair test uses
+                    lo = bisect.bisect_left(pl["tc"], (fa["s"] - pl["tc_max"] - j, -1))
+                    hi = bisect.bisect_right(pl["tc"], (fa["s"] + fa["d"] - j, 10 ** 9))
+                    hit.update(i for _s, i in pl["tc"][lo:hi])
+            if fa["e"] is not None and fa["d"] and pl["e"]:
+                lo = bisect.bisect_left(pl["e"], (fa["e"] - pl["e_max"], -1))
+                hi = bisect.bisect_right(pl["e"], (fa["e"] + fa["d"], 10 ** 9))
+                hit.update(i for _s, i in pl["e"][lo:hi])
+            if fa["slate"]:
+                hit.update(pl["slate"].get(fa["slate"], ()))
             sc = []
-            for b in lst:
-                if a is b or _norm_label(angle_of(a)) == _norm_label(angle_of(b)) or not _same_window(a, b, dates):
+            for i in sorted(hit):
+                fb = items[i]
+                if fb is fa or fb["lab"] == fa["lab"]:
                     continue
-                c = _cheap(a, b)
+                c = _cheap_f(fa, fb, tc_trust)
                 if c:
-                    sc.append((c, b))
-            if not sc:                                           # nothing cheap to go on: the closest clips of the same day that have audio, a few only
-                near = [b for b in lst if b is not a and _norm_label(angle_of(a)) != _norm_label(angle_of(b)) and a["day_id"] == b["day_id"] and (b["m"].get("technical") or {}).get("audio")]
-                sc = [(1, b) for b in near[:3]] if (a["m"].get("technical") or {}).get("audio") else []
+                    sc.append((c, fb["v"]))
+            if not sc and fa["audio"]:                           # nothing cheap to go on: the closest clips of the same day that have audio, a few only
+                sc = [(1, fb["v"]) for fb in [f for f in pl["same_day_audio"] if f is not fa and f["lab"] != fa["lab"]][:3]]
             sc.sort(key=lambda t: (-t[0], t[1]["job_id"], t[1]["rel"]))
             out[a["key"]] = sc[:MAX_PER_CLIP]
     return out
@@ -443,11 +529,11 @@ def _not_placed_reason(v, best_conf, wave, others_exist):
     return "no other camera overlaps it"
 
 
-def sweep(project_id=None, audio_ok=True, force=False):
-    """Re-group every project (or one) whose evidence changed. -> number of rows written."""
+def sweep(project_id=None, audio_ok=True, force=False, clips=None):
+    """Re-group every project (or one) whose evidence changed. -> number of rows written. `clips` is a load_clips() result the caller already holds."""
     if not db.get_setting("sync_sound", True) or not db.get_setting("sync_multicam", True):
         return 0
-    clips = avsync.load_clips(project_id)
+    clips = avsync.load_clips(project_id) if clips is None else clips
     wrote = 0
     for pid in sorted({c["project_id"] for c in clips}):
         wrote += _sweep_project(pid, [c for c in clips if c["project_id"] == pid], audio_ok, force)
@@ -485,7 +571,7 @@ def _sweep_project(pid, clips, audio_ok, force=False):
     links_of = {v["key"]: [l for l in (eff_av.get(v["key"]) or {}).get("links", [])] for v in vids}
     fp = hashlib.sha1(json.dumps([[v["key"], (v["m"].get("technical") or {}).get("timecode"), (v["m"].get("technical") or {}).get("date"), (v["m"].get("technical") or {}).get("duration"),
                                    avsync.user_val(v["m"], "tc"), (v["m"].get("checksum") or {}).get("value"), [(l["ajob"], l["arel"], l["a_at_v0"]) for l in links_of[v["key"]]],
-                                   avsync.video_slate(v["m"]), angle_of(v)] for v in vids] + [sorted(locked), audio_ok], default=str, sort_keys=True).encode()).hexdigest()
+                                   avsync.video_slate(v["m"]), angle_of(v)] for v in vids] + [sorted(locked), audio_ok, _tc_trusted()], default=str, sort_keys=True).encode()).hexdigest()
     # the media being on this Mac is part of the fingerprint only for clips that need the waveform (so a skipped result is re-made when the file turns up)
     fp2 = hashlib.sha1((fp + json.dumps([bool(avsync.media_path(*v["key"])) for v in vids if (v["m"].get("technical") or {}).get("audio")])).encode()).hexdigest()[:16]
     with _lock:

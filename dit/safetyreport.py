@@ -59,9 +59,8 @@ def gap_line(job_id):
     res = gaps.compute(j["project_id"])
     expl = sum(1 for c in res["cameras"] for g in c["clip_gaps"] + c["reel_gaps"] if not g["open_keys"])
     miss = 0
-    for c in res["cameras"][:1]:
-        for x in c.get("expected_all", []):
-            miss += len([m for m in x["missing"] if m not in x["explained"]])
+    for x in res.get("expected_all", []):
+        miss += len([m for m in x["missing"] if m not in x["explained"]])
     return "%d clip gap%s, %d reel gap%s, %d expected card%s missing (open); %d explained" % (len(cg["clip"]), "" if len(cg["clip"]) == 1 else "s", len(cg["reel"]), "" if len(cg["reel"]) == 1 else "s", miss, "" if miss == 1 else "s", expl)
 
 

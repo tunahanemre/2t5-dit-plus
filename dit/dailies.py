@@ -431,7 +431,8 @@ def synced_audio(links, idx0, player, ratio, n_prev, max_streams=16):
                 lab = "n%d_%d" % (k, ch)
                 fc.append("[%d:a]pan=mono|c0=c%d[%sx]" % (k, ch - 1, lab))
                 fc.append(place(lab + "x", lo) + "[%s]" % lab)
-                chans.setdefault((lk["lane"], lk["fam_idx"], ch), []).append((lab, lk["ch_names"][ch - 1] if len(lk["ch_names"]) >= ch else "Tr%d" % ch))
+                chans.setdefault((lk["lane"], lk["fam_idx"], ch), []).append((lab, lk["ch_names"][ch - 1] if len(lk["ch_names"]) >= ch else "Tr%d" % ch,
+                                                                              bool(lk["ch_on"][ch - 1]) if len(lk.get("ch_on") or []) >= ch else True, ch in (lk.get("mix") or [])))
         k += 1
     if player:
         if not mixl:
@@ -439,20 +440,28 @@ def synced_audio(links, idx0, player, ratio, n_prev, max_streams=16):
         out = "pmix"
         fc.append(("".join("[%s]" % m for m in mixl) + "amix=inputs=%d:normalize=0:duration=longest[%s]" % (len(mixl), out)) if len(mixl) > 1 else "[%s]anull[%s]" % (mixl[0], out))
         return inputs, fc, ["-map", "[%s]" % out], [], "stereo from the mix channels"
-    keys = sorted(chans)
+    # the production's choice, as in the XML: the mix channels come FIRST and are the default stream, an isolated channel that is not "on in exports" is not (disposition 0), so an editor
+    # who imports the proxy does not get Boom + Lav1 + Lav2 + Mix all live and the dialogue summed two to four times.
+    keys = sorted(chans, key=lambda k: (not chans[k][0][3], k))
     extra = keys[max_streams:] if len(keys) > max_streams else []
+    default_given = False
     for j, key in enumerate(keys[:max_streams if not extra else max_streams - 1]):
         labs = chans[key]
         out = "o%d" % j
-        fc.append(("".join("[%s]" % l for l, _n in labs) + "amix=inputs=%d:normalize=0:duration=longest[%s]" % (len(labs), out)) if len(labs) > 1 else "[%s]anull[%s]" % (labs[0][0], out))
+        fc.append(("".join("[%s]" % x[0] for x in labs) + "amix=inputs=%d:normalize=0:duration=longest[%s]" % (len(labs), out)) if len(labs) > 1 else "[%s]anull[%s]" % (labs[0][0], out))
         nm = re.sub(r"[^\w .+-]", "", labs[0][1]) or "Tr%d" % key[2]
         maps += ["-map", "[%s]" % out]
-        md += ["-metadata:s:a:%d" % (n_prev + len(maps) // 2 - 1), "title=%s" % nm, "-metadata:s:a:%d" % (n_prev + len(maps) // 2 - 1), "handler_name=%s" % nm]
+        si = n_prev + len(maps) // 2 - 1
+        md += ["-metadata:s:a:%d" % si, "title=%s" % nm, "-metadata:s:a:%d" % si, "handler_name=%s" % nm]
+        on = labs[0][2]
+        md += ["-disposition:a:%d" % si, "default" if (on and not default_given) else "0"]
+        default_given = default_given or on
     if extra:
-        labs = [l for key in extra for l, _n in chans[key]]
+        labs = [x[0] for key in extra for x in chans[key]]
         fc.append("".join("[%s]" % l for l in labs) + "amix=inputs=%d:normalize=0:duration=longest[omix]" % len(labs) if len(labs) > 1 else "[%s]anull[omix]" % labs[0])
         maps += ["-map", "[omix]"]
-        md += ["-metadata:s:a:%d" % (n_prev + len(maps) // 2 - 1), "title=mix", "-metadata:s:a:%d" % (n_prev + len(maps) // 2 - 1), "handler_name=mix"]
+        si = n_prev + len(maps) // 2 - 1
+        md += ["-metadata:s:a:%d" % si, "title=mix", "-metadata:s:a:%d" % si, "handler_name=mix", "-disposition:a:%d" % si, "0"]
     return inputs, fc, maps, md, "%d named mono streams" % (len(maps) // 2)
 
 

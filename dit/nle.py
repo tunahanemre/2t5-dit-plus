@@ -140,6 +140,8 @@ def collect(scope, opts=None):
                 "notes": "; ".join(x for x in (slatem.get(m, "caption"), slatem.get(m, "comment"), ix.get("note")) if x), "circled": slatem.circled(m, ix.get("circled")),
                 "camera": (m.get("camera") or {}).get("label") or "", "roll": m.get("roll") or "", "reel": t.get("reel") or "", "tape": ix.get("tape") or "", "links": links,
                 "card": c["card"], "day": c["day_date"]}
+        item["angle_renamed"] = item["angle"] != names.camera_label(m, c["card"])           # a person gave this camera an angle name: it shows wherever the camera is named (the plain day sequence too, not only multicam groups)
+        item["shown_as"] = ("%s | %s" % (item["angle"], item["file"])) if item["angle_renamed"] else item["file"]
         d = db.one("SELECT sd.n, sd.date FROM job j JOIN shoot_day sd ON sd.id=j.day_id WHERE j.id=?", (c["job_id"],))
         item["day_label"] = "D%02d %s" % (d["n"], d["date"]) if d else "Day"
         days.setdefault(item["day_label"], []).append(item)
@@ -287,17 +289,17 @@ def fcpxml(days, title="2T5 DIT+", groups=None):
         _md(mdp, "com.apple.proapps.studio.scene", i["scene"])
         _md(mdp, "com.apple.proapps.studio.shot", i["shot"])
         _md(mdp, "com.apple.proapps.studio.reel", i["roll"] or i["reel"])
-        _md(mdp, "com.apple.proapps.studio.cameraName", i["camera"])
+        _md(mdp, "com.apple.proapps.studio.cameraName", i["angle"] if i.get("angle_renamed") else i["camera"])
         _md(mdp, "com.apple.proapps.studio.take", i["take"])
         _md(mdp, "com.apple.proapps.studio.circled", "1" if i["circled"] else None)
 
     def note_of(i):
-        return " · ".join(x for x in (("Scene " + i["scene"]) if i["scene"] else "", ("Shot " + i["shot"]) if i["shot"] else "", ("Take " + i["take"]) if i["take"] else "", "CIRCLED" if i["circled"] else "", i["notes"]) if x)
+        return " · ".join(x for x in (("Angle " + i["angle"]) if i.get("angle_renamed") else "", ("Scene " + i["scene"]) if i["scene"] else "", ("Shot " + i["shot"]) if i["shot"] else "", ("Take " + i["take"]) if i["take"] else "", "CIRCLED" if i["circled"] else "", i["notes"]) if x)
 
     def sync_clip(parent, i, offset_fr):
         fd = _fd(i["fps"])
         start = Fraction(i["tc_frames"]) * fd
-        sc = ET.SubElement(parent, "sync-clip", name=i["name"], offset=_t(Fraction(offset_fr) * fd), start=_t(start), duration=_t(Fraction(i["dur_frames"]) * fd), tcStart=_t(start),
+        sc = ET.SubElement(parent, "sync-clip", name=("%s | %s" % (i["angle"], i["name"])) if i.get("angle_renamed") else i["name"], offset=_t(Fraction(offset_fr) * fd), start=_t(start), duration=_t(Fraction(i["dur_frames"]) * fd), tcStart=_t(start),
                            tcFormat="DF" if i["drop"] else "NDF")
         nt = note_of(i)
         if nt:
@@ -462,7 +464,7 @@ def xmeml(days, title="2T5 DIT+", groups=None, track_attr=False):
         ET.SubElement(li, "lognote").text = i["notes"]
         ET.SubElement(li, "good").text = "TRUE" if i["circled"] else "FALSE"
         cm = ET.SubElement(ci, "comments")
-        ET.SubElement(cm, "mastercomment1").text = i["camera"]
+        ET.SubElement(cm, "mastercomment1").text = i["angle"] if i.get("angle_renamed") else i["camera"]
         ET.SubElement(cm, "mastercomment2").text = "Scene %s Take %s" % (i["scene"], i["take"])
 
     for dl, items in days.items():
@@ -510,7 +512,7 @@ def xmeml(days, title="2T5 DIT+", groups=None, track_attr=False):
             d = i["dur_frames"]
             cid[0] += 1
             vclip = ET.SubElement(vtr, "clipitem", id="clipitem-%d" % cid[0])
-            ET.SubElement(vclip, "name").text = i["file"]
+            ET.SubElement(vclip, "name").text = i.get("shown_as") or i["file"]
             ET.SubElement(vclip, "enabled").text = "TRUE"
             ET.SubElement(vclip, "duration").text = str(d)
             _rate(vclip, i["fps"])

@@ -893,11 +893,12 @@ def _sig(v, pool, have=None):
     return hashlib.sha1(json.dumps([base, sorted(ps, key=str)], default=str, sort_keys=True).encode()).hexdigest()[:16]
 
 
-def sweep(project_id=None, audio_ok=True, limit=50):
-    """Re-evaluate every video clip whose evidence changed (or whose last result was deferred). Returns the number of clips evaluated. Safe to call at any time, from any thread."""
+def sweep(project_id=None, audio_ok=True, limit=50, clips=None):
+    """Re-evaluate every video clip whose evidence changed (or whose last result was deferred). Returns the number of clips evaluated. Safe to call at any time, from any thread.
+    `clips` is a load_clips() result the caller already holds (the worker shares one parse of the clip table between this sweep and the multicam sweep)."""
     if not db.get_setting("sync_sound", True):
         return 0
-    clips = load_clips(project_id)
+    clips = load_clips(project_id) if clips is None else clips
     vids = [c for c in clips if c["kind"] == "video"]
     pool = [c for c in clips if c["kind"] == "sound" and (c["m"].get("sound") or {}).get("rate")]
     eff = effective_all()
@@ -958,9 +959,10 @@ class Worker(threading.Thread):
                 # pending and are finished when the battery is back above the floor or the Mac is plugged in.
                 from . import power
                 light_ok, _why = power.gate(light=True)
-                sweep(audio_ok=not busy and light_ok)
+                clips = load_clips()                        # ONE parse of the clip table for both sweeps
+                sweep(audio_ok=not busy and light_ok, clips=clips)
                 from . import multicam                      # camera to camera work is optional heavy work: it never runs at the light floor (paused below 30 % in Power saver)
-                multicam.sweep(audio_ok=not busy and power.gate(light=False)[0])
+                multicam.sweep(audio_ok=not busy and power.gate(light=False)[0], clips=clips)
             except Exception:
                 log.exception("sound sync sweep")
 
