@@ -60,10 +60,7 @@ body.solo-page{margin:0;overflow:hidden}
 .sl-hello b{color:var(--ink);font:800 18px var(--sans)}
 
 /* export drawer: the dailies / proxies dialog (proxies.js) as a panel from the right edge */
-.dlg-bg:has(.px-solo){justify-content:flex-end;align-items:stretch;padding:0}
-.dlg.px-solo{width:min(760px,100%);height:100dvh;overflow:auto;border-width:0 0 0 1px;animation:sl-in .22s var(--ease)}
 @keyframes sl-in{from{transform:translateX(24px);opacity:.4}}
-@media (prefers-reduced-motion:reduce){.dlg.px-solo{animation:none}.sl-drawer,.plyr.solo{transition:none}}
 .sx-g{margin:var(--s3) 0 0}
 .sx-g .row{display:flex;gap:var(--s3);flex-wrap:wrap;align-items:flex-end}
 .sx-g .grow{flex:1;min-width:200px}.sx-g input[type=text],.sx-g input:not([type]){width:100%}

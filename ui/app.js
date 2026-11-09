@@ -352,7 +352,7 @@ function renderConn() {
 }
 function setDown(d) { if (S.down === d) return; S.down = d; document.body.classList.toggle('offline', d); renderConn(); }
 setInterval(() => { if (S.down) renderConn(); }, 1000);
-function openStatus(o) { const p = $('#stp'), b = $('#stat'); p.hidden = !o; b.setAttribute('aria-expanded', String(!!o)); }
+function openStatus(o) { const p = $('#stp'), b = $('#stat'); p.hidden = !o; if (b.tagName === 'BUTTON') b.setAttribute('aria-expanded', String(!!o)); }
 function closeStatus() { openStatus(false); }
 /* theme: Dark / Light / System is theme.js (the header menu, loaded in <head> so the theme is set before first paint) */
 
@@ -438,7 +438,8 @@ document.addEventListener('click', async (e) => {
   const b = e.target.closest('button'); if (!b) return; const a = b.dataset.a, id = b.dataset.id;
   if (b.id === 'proj') return show('setup');
   if (b.id === 'theme' || b.dataset.themeSet) return;
-  if (b.id === 'stat' || b.id === 'cbmore') { return openStatus($('#stp').hidden); }
+  if (b.closest('#stat') && window.DITMacs && DITMacs.click(b)) return;                                  /* a Mac icon: the popup with its Tailscale details (macs.js) */
+  if (b.closest('#stat') || b.id === 'cbmore') { return openStatus($('#stp').hidden); }
   if (b.classList.contains('tab')) return b.dataset.v ? show(b.dataset.v) : undefined;      /* the phone's More button has no page: shell.js opens its sheet */
   if (b.dataset.go) return show(b.dataset.go);
   if (!a) return;
@@ -469,7 +470,7 @@ document.addEventListener('click', async (e) => {
     case 'dismiss': { for (const one of String(id).split(',')) { try { await api(`/alert/${one}/dismiss`, {}); } catch (e) { toast(e.message, 5000); } } return poll(); }
     case 'dismissa': { await act(`/alert/${id}/dismiss`, {}, 'Dismissed'); return show('alerts'); }
     case 'retryview': return show(S.view);
-    case 'linkdetails': { openStatus(true); const st = $('#stat'); if (st) st.focus(); return; }                  /* the link alert's Details: the same panel the header icon opens */
+    case 'linkdetails': { if (window.DITMacs && DITMacs.openFor()) return; openStatus(true); const st = $('#stat'); const f = st && (st.querySelector('button') || st); if (f) f.focus(); return; }                  /* the link alert's Details: the same panel the header icon opens */
     case 'makereport': return window.DITExport && window.DITExport.make().catch((e) => toast(e.message, 5000));
     case 'joblog': DITLinks.openPage('/api/job/' + id + '/log'); return;   /* REPORT-LINKS */
     case 'jobreport': { const j = await api('/reports'); const r = j.reports.filter((x) => x.ref === 'job' + id && x.fmt === 'html').sort((p, q) => q.rev - p.rev)[0]; if (r) DITLinks.openReport(r.id, 'html', r.name); else toast('No report yet');   /* REPORT-LINKS */ return; }
@@ -504,4 +505,4 @@ $('#tabs').addEventListener('keydown', (e) => {
   e.preventDefault(); const n = t[(i + (fwd ? 1 : t.length - 1)) % t.length]; n.focus(); n.click();
 });
 document.addEventListener('mousedown', (e) => { if (!$('#stp').hidden && !e.target.closest('#stp,#stat,#cbmore')) closeStatus(); });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#stp').hidden) { closeStatus(); $('#stat').focus(); } });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#stp').hidden) { closeStatus(); { const s = $('#stat'); (s.querySelector('button') || s).focus(); } } });

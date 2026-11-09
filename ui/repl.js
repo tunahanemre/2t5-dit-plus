@@ -12,6 +12,7 @@
     if (!r.ok) throw new Error(j.error || r.statusText);
     return j;
   };
+  const AWAY_AFTER_S = 60;                    // the "Mac is away" alert needs the Mac to be gone this long (server: away_s)
   const NAMES = { primary: 'PRIMARY', standby: 'STANDBY', fenced: 'FENCED', unconfigured: 'NO ROLE' };
   const stat = q('#stat');
   /* UI2:
@@ -22,6 +23,19 @@
     if (!L) return { state: 'checking', label: 'Checking the other Mac', line: '' };
     const peer = L.peer || 'The other Mac', t = (L.text || '') + ' ' + (L.reason || '');
     const AWAY = peer + ' is away. Offload continues here, and the two Macs catch up when it returns.';
+    const peers = L.role === 'node' && Array.isArray(L.macs) ? L.macs.filter((m) => !m.self && m.code) : [];
+    if (peers.length) {
+      /* the per-Mac state CODE from the loopback roster (/api/node/macs): ok | catching_up | away | paused_version | clock | held | paused. Nothing here reads the text. */
+      const bad = (c) => peers.find((m) => m.code === c);
+      const w = bad('away') || bad('paused_version') || bad('clock') || bad('held') || bad('paused');
+      if (!w) return { state: 'both', label: peers.some((m) => m.code === 'catching_up') ? 'Both Macs connected, catching up' : 'Both Macs connected', line: '' };
+      const nm = w.name || 'The other Mac';
+      if (w.code === 'away') return { state: 'away', label: 'Not reachable from this Mac', waited: true, line: (w.away_s || 0) >= AWAY_AFTER_S ? nm + ' is away. Offload continues here, and the two Macs catch up when it returns.' : '' };     /* a blip is no alert: one minute first */
+      if (w.code === 'paused_version') return { state: 'paused', label: 'Different version, sync paused', line: nm + ' is on a different version, so sync is paused. Both keep working.' };
+      if (w.code === 'clock') return { state: 'paused', label: 'Clocks differ', line: 'The clocks of the two Macs differ, so the newest edit may be wrong. Set both Macs to set the time automatically.' };
+      if (w.code === 'held') return { state: 'paused', label: 'Some changes held', line: 'Some changes from ' + nm + ' are held back because they are stamped in its future. Set both Macs to set the time automatically.' };
+      return { state: 'paused', label: w.cause || 'Sync paused', line: w.cause || 'Sync is paused.' };
+    }
     if (L.role === 'node') {
       if (L.state === 'single') return { state: 'single', label: 'This Mac only', line: '' };          /* no other Mac set up: neutral, never a warning */
       if (/different version/i.test(t)) return { state: 'paused', label: 'Sync paused: different versions', line: L.text || 'The other Mac is on a different version, so sync is paused. Both keep working.' };
@@ -40,12 +54,13 @@
   let lastKey = '';
   function chrome() {
     const i = linkInfo();
-    stat.className = 'ibtn stat ' + (i.state === 'both' ? 'ok' : i.state === 'away' || i.state === 'paused' ? 'bad' : 'neutral'); stat.dataset.link = i.state;
-    stat.setAttribute('aria-label', i.label); stat.title = i.label;
+    stat.className = 'macs stat ' + (i.state === 'both' ? 'ok' : i.state === 'away' || i.state === 'paused' ? 'bad' : 'neutral'); stat.dataset.link = i.state;
+    if (window.DITMacs) DITMacs.render(L, i);
     const key = i.state + '|' + i.line;
     if (key !== lastKey) { lastKey = key; window.__link = i; document.dispatchEvent(new CustomEvent('dit-link', { detail: i })); }
   }
   window.__banner = chrome;
+  window.__linkRefresh = () => poll();
   window.__link = linkInfo();
   /* dual-active node: the bar has THREE states (synced / catching up / not syncing) and a home-copy note; no promote button, nobody is "the primary" */
   function paintNode() {
@@ -73,7 +88,7 @@
   async function poll() {
     try {
       L = await call('/link');
-      if (L.role === 'node') { const r = await fetch('/api/node/link'); if (r.ok) L = await r.json(); }
+      if (L.role === 'node') { const r = await fetch('/api/node/link'); if (r.ok) L = await r.json(); try { const mr = await fetch('/api/node/macs'); if (mr.ok) L.macs = (await mr.json()).macs; } catch (e) { /* the icons fall back to one */ } }
     } catch (e) { L = L || { role: 'unconfigured', text: 'Cannot reach the server' }; L = { ...L, text: 'Cannot reach the server: ' + e.message }; }
     paint();
   }

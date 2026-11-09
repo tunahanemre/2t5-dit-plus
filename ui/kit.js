@@ -22,7 +22,7 @@ const KIT = (() => {
     if (e.shiftKey && (document.activeElement === first || !el.contains(document.activeElement))) { e.preventDefault(); last.focus(); }
     else if (!e.shiftKey && (document.activeElement === last || !el.contains(document.activeElement))) { e.preventDefault(); first.focus(); }
   }
-  /* dialog({title, html, wide, onclose}) -> {el, body, close}. Esc and the backdrop close it; Tab stays inside; focus returns to what opened it. */
+  /* dialog({title, html, wide, onclose, onesc}) -> {el, body, close}. Esc and the backdrop close it; Tab stays inside; focus returns to what opened it. */
   function dialog(o) {
     const back = document.activeElement, tid = 'dlg-t' + (++uid);
     const bg = document.createElement('div'); bg.className = 'dlg-bg';
@@ -32,7 +32,7 @@ const KIT = (() => {
     const close = () => { const i = layers.indexOf(me); if (i < 0) return; layers.splice(i, 1); document.removeEventListener('keydown', key, true); bg.remove(); if (o.onclose) o.onclose(); if (back && back.focus && document.contains(back)) back.focus(); };
     const key = (e) => {
       if (layers[layers.length - 1] !== me) return;
-      if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); close(); return; }
+      if (e.key === 'Escape') { if (o.onesc && o.onesc(e)) { e.stopPropagation(); e.preventDefault(); return; } e.stopPropagation(); e.preventDefault(); close(); return; }      /* onesc: the dialog may use Esc itself first (cancel an inline edit) */
       if (e.key === 'Tab') trap(el, e);
     };
     layers.push(me); document.addEventListener('keydown', key, true);

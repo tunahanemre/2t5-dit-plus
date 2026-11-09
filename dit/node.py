@@ -112,6 +112,37 @@ def update(**kw):
         return get()
 
 
+_cname = {"v": None, "done": False}
+
+
+def computer_name():
+    """The macOS Computer Name (System Settings > General > Sharing), read once with `scutil --get ComputerName` and kept for the life of the process.
+    Never written: the app only reads it. None when it cannot be read (not a Mac, no scutil)."""
+    with _lock:
+        if not _cname["done"]:
+            _cname["done"] = True
+            try:
+                out = __import__("subprocess").run(["/usr/sbin/scutil", "--get", "ComputerName"], capture_output=True, text=True, timeout=3, stdin=__import__("subprocess").DEVNULL).stdout.strip()
+                _cname["v"] = out or None
+            except Exception:
+                _cname["v"] = None
+        return _cname["v"]
+
+
+def display_name():
+    """The name shown for THIS Mac: the one the person typed in the app, else the macOS Computer Name, else the stored node name."""
+    n = get()
+    return (n.get("display_name") or "").strip() or computer_name() or n.get("name") or "This Mac"
+
+
+def set_display_name(name):
+    """The app's own name for this Mac (never the macOS Computer Name). Empty resets to the Computer Name. Returns the name now shown.
+    name_at is the time of the edit: another Mac that sees two answers for the same Mac keeps the newer one."""
+    s = " ".join(str(name or "").split())[:32]
+    update(display_name=s or None, name_at=time.time())
+    return display_name()
+
+
 def new_uuid():
     """The one-time 'this is a new install of this slot' choice: a fresh uuid, same slot, recovery sub-range again."""
     return update(uuid=uuid.uuid4().hex, recovering=True, recovery="none", hwid=hwid())

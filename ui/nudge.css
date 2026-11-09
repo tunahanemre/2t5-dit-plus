@@ -1,9 +1,9 @@
 /* The occasional website / support message: a centered dialog of the app's own family (KIT.dialog). Look A: radius 0, no left stripe, no glow, no drop shadow (the scrim is the only depth).
    Fixed size: the logo, headline, text and a fixed-height button row are always the same, so nothing moves when Donate is hidden (the row reflows inside the fixed footer). */
-.dlg-bg.nd{align-items:center;padding:var(--s4);z-index:90}
-.dlg.nd{box-sizing:border-box;width:min(580px,100%);min-height:0;box-shadow:none;border:1px solid var(--line2);background:var(--surface)}
+.dlg-bg.nd{z-index:90}
+.dlg.nd{box-shadow:none;border:1px solid var(--line2);background:var(--surface)}
 .dlg.nd>header{display:none}                                 /* the headline below names the dialog (aria-labelledby) */
-.dlg.nd .dlg-body{padding:40px 32px 32px;display:flex;flex-direction:column;align-items:center;text-align:center}
+.dlg.nd .dlg-body{padding:32px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
 .dlg.nd .dlg-pin .btn{box-shadow:none}
 .nd-logo{display:flex;flex-direction:column;align-items:center;gap:10px}
 .nd-logo .mk{width:98px;height:76px}                         /* the same 2T5 mark as the header, About and first run (CSS mask of the real PNG, color = --ink: both themes) */
@@ -17,8 +17,6 @@
 .nd-foot .btn.ghost{background:transparent;border-color:var(--line2);color:var(--muted)}
 .nd-foot .btn.ghost:hover{background:var(--surface2);color:var(--ink)}
 @media (max-width:760px){
-  .dlg-bg.nd{padding:var(--s4)}
-  .dlg.nd{width:100%;min-height:0}
   .dlg.nd .dlg-body{padding:40px 24px 24px}
   .nd-h{font-size:24px}
   .nd-foot{grid-auto-flow:row;grid-template-columns:1fr 1fr;grid-auto-columns:auto;height:108px}       /* two rows in both states: Visit across the top; Donate + Not now below (Not now alone = full width) */
