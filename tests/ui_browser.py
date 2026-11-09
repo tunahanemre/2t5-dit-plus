@@ -89,6 +89,15 @@ NAMES = "()=>[...document.querySelectorAll('#bw-lb .bw-r[data-i] .bw-nm')].map(n
 st = lambda pg: pg.evaluate("()=>{const s=DITBrowser.state;return {src:s.src,path:s.path,q:s.q,view:s.view,total:s.total,rows:s.rows.filter(r=>r.e).length,sel:[...s.sel],cur:s.cur,flat:!!(s.q.trim()||s.flt.kind||s.flt.ext||s.flt.smin||s.flt.smax||s.flt.from||s.flt.to),fp:s.fp,pv:s.pv}}")
 
 
+def shotp(p, name):
+    """Dark + light picture of page p at its own width."""
+    if not shots: return
+    for th in ("dark", "light"):
+        p.evaluate("t=>DITTheme.set(t)", th); p.wait_for_timeout(250)
+        p.screenshot(path=os.path.join(shots, "%s-%s-%d.png" % (name, th, p.viewport_size["width"])))
+    p.evaluate("t=>DITTheme.set(t)", "dark"); p.wait_for_timeout(120)
+
+
 def rowp(name, p):
     """The row whose entry is called `name` (exact) on page p: the list is virtual, so it is scrolled into view first."""
     i = p.evaluate("n=>{const s=DITBrowser.state, sc=document.querySelector('#bw-ls');const i=s.rows.findIndex(r=>r.e&&r.e.name===n);if(i>=0&&!sc.classList.contains('grid'))sc.scrollTop=Math.max(0,i*(innerWidth<900?52:30)-150);return i}", name)
@@ -423,7 +432,7 @@ try:
     tb = ph.evaluate("document.querySelector('.bw-tools').getBoundingClientRect().height"); ck(tb <= 230, "the toolbar takes at most 230 px on a phone: " + str(tb))
     ck(not ph.is_visible("#bw-side") or ph.evaluate("document.querySelector('#bw-side').getBoundingClientRect().right<=0"), "places are tucked away until asked")
     ph.click('.bw-places'); ph.wait_for_timeout(400); ck(ph.evaluate("document.querySelector('#bw-side').getBoundingClientRect().left>=0"), "Places slide over the list")
-    ph.screenshot(path=os.path.join(shots, "places-dark-390.png")) if shots else None
+    shotp(ph, "places")
     ph.locator("#bw-side").get_by_role("button", name="EAGLE-SSD").first.click(); ph.wait_for_timeout(700)
     ck(not ph.evaluate("document.querySelector('.bw-main').classList.contains('side-open')"), "picking a place closes the sheet")
     rowp("_exports", ph).click(); ph.wait_for_timeout(600)
@@ -432,19 +441,17 @@ try:
     ck(ph.is_visible("#bw-pv") and "final-v1.mov" in ph.inner_text("#bw-pv"), "one tap on a file shows its details over the list")
     ck(ph.evaluate("document.documentElement.scrollWidth<=innerWidth+1"), "no sideways scroll with the details")
     if shots:
-        for th in ("dark", "light"):
-            ph.evaluate("t=>DITTheme.set(t)", th); ph.wait_for_timeout(250); ph.screenshot(path=os.path.join(shots, "details-%s-390.png" % th))
+        shotp(ph, "details")
     ph.click('[data-bw="pvx"]'); ph.wait_for_timeout(300); ck(not ph.is_visible("#bw-pv"), "'← Files' goes back to the list")
     if shots:
-        for th in ("dark", "light"):
-            ph.evaluate("t=>DITTheme.set(t)", th); ph.wait_for_timeout(250); ph.screenshot(path=os.path.join(shots, "list-%s-390.png" % th))
+        shotp(ph, "list")
     ph.click('[data-bw="view"][data-v="grid"]'); ph.wait_for_timeout(500)
     if shots:
-        ph.evaluate("t=>DITTheme.set(t)", "light"); ph.wait_for_timeout(250); ph.screenshot(path=os.path.join(shots, "grid-light-390.png")); ph.evaluate("t=>DITTheme.set(t)", "dark")
+        shotp(ph, "grid")
     ph.click('[data-bw="filter"]'); ph.wait_for_timeout(500)
     ck(ph.evaluate("(()=>{const r=document.querySelector('#bw-fp').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth+1})()"), "filter panel fits 390")
     if shots:
-        ph.screenshot(path=os.path.join(shots, "filters-dark-390.png"))
+        shotp(ph, "filters")
     ck(ph.evaluate("document.documentElement.scrollWidth<=innerWidth+1"), "no sideways scroll with filters")
     a = ph.evaluate(AUDIT); ck(not a["bad"] and not a["left"], "look A at 390 " + str(a))
     ck(not ph.errs, "console errors at 390: " + str(ph.errs[:4]))
