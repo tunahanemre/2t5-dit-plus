@@ -216,6 +216,15 @@ html.pl-open{overscroll-behavior:none}
 .pl-tools .btn{min-width:0;height:var(--tap);min-height:var(--tap);padding:0 9px;font:700 11.5px var(--mono);text-transform:uppercase;letter-spacing:.04em}
 .pl-menu{right:calc(var(--pl-dw) + 24px);bottom:92px}
 .plyr.dock-off .pl-menu{right:24px}
+/* the Squeeze menu: a small fixed-size popover above the toolbar (it slides over the picture, nothing moves) */
+.pl-sqm{position:absolute;right:calc(var(--pl-dw) + 24px);bottom:92px;z-index:30;width:230px;background:var(--surface);border:1px solid var(--line2);box-shadow:var(--shadow);padding:6px 12px 12px;overscroll-behavior:contain}
+.plyr.dock-off .pl-sqm{right:24px}
+.pl-sqm h4{margin:10px 0 8px;font:700 11px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}.pl-sqm h4 small{text-transform:none;letter-spacing:0;font-weight:500}
+.pl-sqs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
+.pl-sqo{min-height:34px;border:1px solid var(--line2);background:var(--surface2);font:700 12px var(--mono)}
+.pl-sqo[aria-checked=true]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.pl-tools [data-pl=sq][aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+@media (max-width:760px){.pl-sqm{position:fixed;left:8px;right:8px;bottom:8px;top:auto;width:auto;z-index:120}.pl-sqs{grid-template-columns:repeat(4,minmax(0,1fr))}.pl-sqo{min-height:44px}.pl-tools{grid-template-columns:repeat(4,1fr)!important}.pl-tools .btn{font-size:10.5px;padding:0 2px}}
 .pl-menu .fr{margin:6px 0}
 @media (max-width:1100px){.plyr{--pl-dw:300px}}
 

@@ -27,7 +27,7 @@
   const DOCK = { min: 280, max: 560, def: 340 };       /* the tools drawer: width range in px, default width */
   const KEYS = [['Space', 'Play / pause'], ['J K Shift+L', 'Shuttle'], ['&larr; &rarr;', 'One frame'], ['Shift+&larr; &rarr;', 'One second'], ['I &nbsp;O', 'Marks (Shift+O = out)'], ['R &nbsp;X', 'Loop &nbsp;/ clear marks'],
     ['A', 'Sound source'], ['L', 'LUT'], ['F &nbsp;Z &nbsp;P', 'False color &nbsp;/ zebra &nbsp;/ peaking'], ['O', 'Overlay sets'], ['T', 'Tools panel'], ['Esc', 'Close']];
-  const SQUEEZES = [['auto', 'Auto'], ['1', 'None (1x)'], ['1.25', '1.25x'], ['1.33', '1.33x'], ['1.5', '1.5x'], ['1.8', '1.8x'], ['2', '2x']];
+  const SQUEEZES = [['auto', 'Auto'], ['1', 'None (1x)'], ['1.25', '1.25x'], ['1.33', '1.33x'], ['1.5', '1.5x'], ['1.66', '1.66x'], ['1.8', '1.8x'], ['2', '2x']];
   const PEAK = { red: [1, .1, .1], green: [.1, 1, .25], white: [1, 1, 1] }, PSENS = [.30, .18, .10];
   const defCfg = () => ({ r: [], custom: '', active: '', off: {}, cross: false, thirds: false, safe: 'off', op: { mask: 60, lines: 100, grid: 100, fc: 100, zebra: 100, peak: 100 } });
   const ratioOf = (s) => { const f = RATIOS.find((x) => x[0] === s); if (f) return f[1]; const m = /^\s*([\d.]+)\s*[:x/]\s*([\d.]+)\s*$/.exec(s || ''); return m && +m[2] ? +m[1] / +m[2] : 0; };
@@ -89,6 +89,7 @@
               <button type="button" class="btn" data-pl="zebra" aria-pressed="false" title="Zebra (Z)">Zebra</button>
               <button type="button" class="btn" data-pl="peak" aria-pressed="false" title="Focus peaking (P)">Peaking</button>
               <button type="button" class="btn" data-pl="ov" aria-pressed="false" aria-haspopup="true" aria-expanded="false" title="Overlays: frame lines, masks, grids (O cycles saved sets)">Overlays</button>
+              <button type="button" class="btn" data-pl="sq" aria-pressed="false" aria-haspopup="true" aria-expanded="false" title="Anamorphic squeeze: desqueeze the picture and the frame lines">Squeeze</button>
               <button type="button" class="btn" data-pl="fit" aria-pressed="false" title="Fit the window or show at 100%">Fit</button></div></div></div>
         </div>
         <span class="pl-rz" id="pl-rz" role="separator" aria-orientation="vertical" aria-label="Resize the tools panel" aria-valuemin="${DOCK.min}" aria-valuemax="${DOCK.max}" tabindex="0" title="Drag to resize the tools panel"></span>
@@ -516,8 +517,18 @@
       ${DITFieldRow.html({ id: 'ov-nm', label: 'Name', placeholder: 'Social 9:16', buttons: [{ label: 'Save this set', cls: 'pri', attrs: 'data-ovsave' }, { label: 'Clear all', attrs: 'data-ovclear' }] })}</div>`;
   }
   function renderMenu() { const m = P.menu; if (!m) return; const keepName = ($('#ov-nm', m) || {}).value; m.innerHTML = menuHtml(); if (keepName) $('#ov-nm', m).value = keepName; }
+  /* the Squeeze menu (one click from the toolbar): the same choice as the Anamorphic squeeze select in the tools drawer; one SQUEEZES list for both, the Player window and the dailies preview */
+  function setSqSel(v) { const p = P; if (!p) return; p.sqSel = v; const m = ls('dit-pl-sq', {}); m[p.camName] = v; lsSet('dit-pl-sq', m); setSqueeze(); layout(); drawStatic(); ui(); }
+  function toggleSq(force) {
+    const p = P; if (!p) return; const btn = $('.pl-tools [data-pl="sq"]', p.root);
+    if (p.sqm && force !== true) { p.sqm.remove(); p.sqm = null; btn.setAttribute('aria-expanded', 'false'); return; }
+    if (p.menu) toggleMenu();
+    const m = document.createElement('div'); m.className = 'pl-sqm'; m.setAttribute('role', 'dialog'); m.setAttribute('aria-label', 'Anamorphic squeeze'); p.sqm = m;
+    m.innerHTML = `<h4>Squeeze <small>${p.fileSq > 1 ? 'file says ' + +p.fileSq.toFixed(2) + 'x' : 'file does not say'}</small></h4><div class="pl-sqs" role="radiogroup" aria-label="Squeeze">${SQUEEZES.map(([v, l]) => `<button type="button" role="radio" class="pl-sqo" data-sqopt="${v}" aria-checked="${p.sqSel === v}">${l}</button>`).join('')}</div>`;
+    $('.pl-win', p.root).appendChild(m); btn.setAttribute('aria-expanded', 'true'); const f = $('[aria-checked="true"]', m) || $('button', m); if (f) f.focus();
+  }
   function toggleMenu(force) {
-    const p = P; if (p.menu && force !== true) { p.menu.remove(); p.menu = null; $('[data-pl="ov"]', p.root).setAttribute('aria-expanded', 'false'); $('[data-pl="ov"]', p.root).setAttribute('aria-pressed', String(ovOn())); return; }
+    const p = P; if (p.sqm) toggleSq(); if (p.menu && force !== true) { p.menu.remove(); p.menu = null; $('[data-pl="ov"]', p.root).setAttribute('aria-expanded', 'false'); $('[data-pl="ov"]', p.root).setAttribute('aria-pressed', String(ovOn())); return; }
     const m = document.createElement('div'); m.className = 'pl-menu'; m.setAttribute('role', 'dialog'); m.setAttribute('aria-label', 'Overlays'); p.menu = m; $('.pl-win', p.root).appendChild(m); renderMenu();
     $('[data-pl="ov"]', p.root).setAttribute('aria-expanded', 'true'); const f = $('button,input,select', m); if (f) f.focus();
   }
@@ -569,7 +580,7 @@
     const ioc = $('#pl-ioc', r); ioc.hidden = io.hidden; ioc.textContent = `${p.inF == null ? 'in -' : 'in ' + tcText(p.tc0 + p.inF, p.fps)} · ${p.outF == null ? 'out -' : 'out ' + tcText(p.tc0 + p.outF, p.fps)}`;
     const sp = $('#pl-spd', r); sp.hidden = !(p.rate !== 1 || p.rev); sp.textContent = p.rev ? `${Math.abs(p.rev)}x back` : `${p.rate}x`;
     const csig = JSON.stringify(p.chapters || []) + n; if (p.csig !== csig) { p.csig = csig; $('.pl-chs', r).innerHTML = (p.chapters || []).map((c, i) => `<b style="left:${n > 1 ? (+c.start_frame || 0) / (n - 1) * 100 : 0}%" title="Chapter ${i + 1}: ${esc(String(c.file || '').split('/').pop())}"></b>`).join(''); }
-    set('[data-pl="loop"]', p.loop); set('[data-pl="false"]', p.tool === 'false'); set('[data-pl="zebra"]', p.tool === 'zebra'); set('[data-pl="peak"]', p.peak); set('[data-pl="fit"]', !p.fit); set('[data-pl="split"]', p.split);
+    set('[data-pl="loop"]', p.loop); set('[data-pl="false"]', p.tool === 'false'); set('[data-pl="zebra"]', p.tool === 'zebra'); set('[data-pl="peak"]', p.peak); set('[data-pl="fit"]', !p.fit); $$('.pl-tools [data-pl="sq"]', r).forEach((e) => e.setAttribute('aria-pressed', String((p.sq || 1) > 1))); set('[data-pl="split"]', p.split);
     set('[data-pl="lut"]', lutActive() || (p.lutOn && !!p.lutName)); const lb = $('.pl-tools [data-pl="lut"]', r); lb.textContent = p.lutOn && p.lutName ? 'LUT on' : 'No LUT'; lb.title = p.lutName ? `LUT: ${p.lutName} (L)` : 'No LUT for this clip (L)'; $$('[data-pl="lut"]', r).forEach((e) => { e.disabled = !p.gl; });
     const fsm = $('#pl-fsum', r); if (fsm) fsm.textContent = frames().map((x) => x[0]).join(', ') || 'Off';
     ['false', 'zebra', 'peak'].forEach((k) => $$(`[data-pl="${k}"]`, r).forEach((b) => { b.disabled = !p.gl; }));
@@ -590,6 +601,8 @@
     const p = P; if (!p) return; const t = e.target;
     if (t.closest('[data-pl-x]')) { if (p.menu) toggleMenu(); close(); return; }
     if (p.menu && !t.closest('.pl-menu') && !t.closest('[data-pl="ov"]')) toggleMenu();
+    if (p.sqm && !t.closest('.pl-sqm') && !t.closest('[data-pl="sq"]')) toggleSq();
+    { const so = t.closest('[data-sqopt]'); if (so) { setSqSel(so.dataset.sqopt); toggleSq(); const sb = $('.pl-tools [data-pl="sq"]', p.root); if (sb) sb.focus(); return; } }
     const b = t.closest('button'); if (!b) return;
     const a = b.dataset.pl;
     if (a) { act(a, b); return; }
@@ -619,6 +632,7 @@
       case 'split': p.split = !p.split; if (p.split && !p.lutOn) setLut(true); ui(); paint(); return drawStatic();
       case 'fit': p.fit = !p.fit; saveView(); return layout() || ui();
       case 'ov': return toggleMenu();
+      case 'sq': return toggleSq();
       case 'max': return toggleMax();
       case 'tools': return setDock({ open: !p.dock.open });
       case 'build': { b.disabled = true; return api(base(p.c) + '/proxy', {}).then(() => { toast('Building the proxy', 2000); loadInfo(); }).catch((e) => { b.disabled = false; toast(e.message, 5000); }); }
@@ -634,7 +648,7 @@
     if (t.dataset.zn !== undefined) { p.z1 = clamp((+t.value || 95), 50, 100) / 100; saveView(); drawStatic(); return paint(); }
     if (t.dataset.z2 !== undefined) { p.z2 = t.checked; saveView(); return paint(); }
     if (t.dataset.pcol) { p.pcol = t.dataset.pcol; saveView(); return paint(); } if (t.dataset.psens) { p.psens = +t.dataset.psens; saveView(); return paint(); }
-    if (t.dataset.sqsel !== undefined) { p.sqSel = t.value; const m = ls('dit-pl-sq', {}); m[p.camName] = t.value; lsSet('dit-pl-sq', m); setSqueeze(); layout(); drawStatic(); return; }
+    if (t.dataset.sqsel !== undefined) return setSqSel(t.value);
     if (t.dataset.stills !== undefined) { p.wantStills = t.checked; saveView(); p.exact = false; if (!p.playing) seek(p.frame); return; }
     if (t.dataset.ovx) return setCfg((c) => { c[t.dataset.ovx] = t.checked; }); if (t.dataset.ovsafe !== undefined) return setCfg((c) => { c.safe = t.value; }); if (t.dataset.ovact !== undefined) return setCfg((c) => { c.active = t.value; });
     if (t.dataset.f) { const v = t.value.trim(); return fieldSet(t.dataset.f, v); }
@@ -668,7 +682,7 @@
   function onKey(e) {
     const p = P; if (!p || KIT.layers[KIT.layers.length - 1] !== p.me) return;
     const t = e.target, typing = (t.matches && t.matches('input:not([type=range]):not([type=radio]):not([type=checkbox]),textarea,select')) || (t.closest && t.closest('[data-own-keys]'));   /* SOLO: the playlist keeps its own keys */
-    if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); if (p.menu) { toggleMenu(); $('[data-pl="ov"]', p.root).focus(); } else close(); return; }
+    if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); if (p.sqm) { toggleSq(); $('.pl-tools [data-pl="sq"]', p.root).focus(); } else if (p.menu) { toggleMenu(); $('[data-pl="ov"]', p.root).focus(); } else close(); return; }
     if (e.key === 'Tab') { const f = $$('button:not([disabled]),input:not([disabled]),select:not([disabled]),[tabindex="0"]', p.root).filter((x) => x.offsetParent !== null); if (!f.length) return; const a = f[0], z = f[f.length - 1]; if (e.shiftKey && (document.activeElement === a || !p.root.contains(document.activeElement))) { e.preventDefault(); z.focus(); } else if (!e.shiftKey && (document.activeElement === z || !p.root.contains(document.activeElement))) { e.preventDefault(); a.focus(); } return; }
     if (t.matches && t.matches('input[type=range]') && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {      /* square sliders: arrow = 5%, Shift+arrow = 1% */
       e.preventDefault(); e.stopPropagation(); const d = (e.key === 'ArrowRight' || e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 1 : 5); t.value = clamp(+t.value + d, 0, 100); t.dispatchEvent(new Event('input', { bubbles: true })); return;
@@ -709,5 +723,7 @@
   function addAudio(a) { const p = P; if (!p) return; p.audio.push(Object.assign({ kind: 'recorder' }, a)); const keep = p.rec.filter((t) => t.buf); audioSetup(); p.rec.forEach((t) => { const k = keep.find((x) => x.src === t.src); if (k) Object.assign(t, { buf: k.buf, gain: k.gain, an: k.an, st: 'ready' }); }); if (p.A) loadRecorders(); renderSound(); }
   /* SOLO: the marks, the clip's fps and the sound the window would use, for the Export panel */
   const solo = () => P && ({ audio: P.audio, inF: P.inF, outF: P.outF, n: P.n, fps: P.fps, tc0: P.tc0, src: effSrc(), lut: lutActive() && P.lutName, info: P.info });
-  window.DITPlayer = { open, close: (s) => close(s), refresh, addAudio, solo, state: () => P && ({ frame: P.frame, playing: P.playing, mode: P.mode, src: effSrc(), tool: P.tool, peak: P.peak, lut: lutActive(), cfg: P.cfg, curve: P.curve.label, n: P.n, fps: P.fps, exact: P.exact, rate: P.rate, loop: P.loop, inF: P.inF, outF: P.outF, ctx: P.A ? P.A.ctx.state : null, gl: !!P.gl, gains: P.A ? { cam: P.cam.gain ? P.cam.gain.gain.value : 0, rec: Math.max(0, ...P.rec.map((t) => (t.gain ? t.gain.gain.value : 0))) } : null }) };
+  /* the dailies preview shares the squeeze choice: the file's squeeze, or the viewer's manual choice for that camera */
+  const squeezeFor = (info, c) => { const s = (ls('dit-pl-sq', {})[(c && c.camera) || '-']) || 'auto'; return s === 'auto' ? squeezeOf(info || {}, c || {}) : (+s || 1); };
+  window.DITPlayer = { SQUEEZES, squeezeFor, open, close: (s) => close(s), refresh, addAudio, solo, state: () => P && ({ frame: P.frame, playing: P.playing, mode: P.mode, src: effSrc(), tool: P.tool, peak: P.peak, lut: lutActive(), cfg: P.cfg, curve: P.curve.label, n: P.n, fps: P.fps, exact: P.exact, rate: P.rate, loop: P.loop, inF: P.inF, outF: P.outF, ctx: P.A ? P.A.ctx.state : null, gl: !!P.gl, gains: P.A ? { cam: P.cam.gain ? P.cam.gain.gain.value : 0, rec: Math.max(0, ...P.rec.map((t) => (t.gain ? t.gain.gain.value : 0))) } : null }) };
 })();
