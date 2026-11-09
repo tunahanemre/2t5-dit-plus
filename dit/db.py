@@ -100,6 +100,19 @@ CREATE TABLE IF NOT EXISTS gap_note(
 CREATE INDEX IF NOT EXISTS ix_gap_note ON gap_note(project_id, camera_label);
 CREATE TRIGGER IF NOT EXISTS gap_note_no_update BEFORE UPDATE ON gap_note WHEN dit_applying()=0 BEGIN SELECT RAISE(ABORT,'gap_note is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS gap_note_no_delete BEFORE DELETE ON gap_note WHEN dit_applying()=0 BEGIN SELECT RAISE(ABORT,'gap_note is append-only'); END;
+CREATE TABLE IF NOT EXISTS copy_erased(
+  id INTEGER PRIMARY KEY, job_id INTEGER NOT NULL, role TEXT NOT NULL, drive_uuid TEXT, drive_serial TEXT, drive_name TEXT,
+  reason TEXT NOT NULL, by_who TEXT, host TEXT, ts TEXT NOT NULL, ts_utc TEXT NOT NULL, audit_ref TEXT);
+CREATE INDEX IF NOT EXISTS ix_ce_job ON copy_erased(job_id, role);
+CREATE TRIGGER IF NOT EXISTS copy_erased_no_update BEFORE UPDATE ON copy_erased WHEN dit_applying()=0 BEGIN SELECT RAISE(ABORT,'copy_erased is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS copy_erased_no_delete BEFORE DELETE ON copy_erased WHEN dit_applying()=0 BEGIN SELECT RAISE(ABORT,'copy_erased is append-only'); END;
+CREATE TABLE IF NOT EXISTS project_delivery(
+  id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('set','withdraw')), project_id INTEGER NOT NULL,
+  state TEXT CHECK(state IN ('delivered','archived')), where_kind TEXT CHECK(where_kind IN ('lto','cloud','post_house','other')),
+  ref TEXT, note TEXT, who TEXT NOT NULL, on_date TEXT, ref_id INTEGER, host TEXT, ts TEXT NOT NULL, ts_utc TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS ix_pd_project ON project_delivery(project_id, id);
+CREATE TRIGGER IF NOT EXISTS project_delivery_no_update BEFORE UPDATE ON project_delivery WHEN dit_applying()=0 BEGIN SELECT RAISE(ABORT,'project_delivery is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS project_delivery_no_delete BEFORE DELETE ON project_delivery WHEN dit_applying()=0 BEGIN SELECT RAISE(ABORT,'project_delivery is append-only'); END;
 CREATE TABLE IF NOT EXISTS track_name(
   id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, scope TEXT NOT NULL, ref TEXT NOT NULL, ch INTEGER NOT NULL DEFAULT 0, field TEXT NOT NULL DEFAULT 'name',
   name TEXT NOT NULL DEFAULT '', from_name TEXT, supersedes INTEGER, who TEXT, via TEXT, created TEXT NOT NULL);
@@ -167,8 +180,8 @@ def one(sql, args=()):
     r = conn().execute(sql, args).fetchone()
     return dict(r) if r else None
 
-_ID_TABLES = ("project", "shoot_day", "camera", "card", "drive", "job", "report", "alert", "event", "av_sync", "card_clearance", "gap_note", "track_name", "collection")
-_INS = re.compile(r"^\s*INSERT\s+INTO\s+(\w+)\s*\(([^)]*)\)\s*VALUES\s*\(", re.I)
+_ID_TABLES = ("project", "shoot_day", "camera", "card", "drive", "job", "report", "alert", "event", "av_sync", "card_clearance", "gap_note", "copy_erased", "project_delivery", "track_name", "collection")
+_INS =re.compile(r"^\s*INSERT\s+INTO\s+(\w+)\s*\(([^)]*)\)\s*VALUES\s*\(", re.I)
 
 
 def _with_id(sql):

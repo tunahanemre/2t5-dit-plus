@@ -1,0 +1,152 @@
+{
+ "container_list": null,
+ "info": {
+  "Bootable": false,
+  "BusProtocol": "Disk Image",
+  "CanBeMadeBootable": false,
+  "CanBeMadeBootableRequiresDestroy": false,
+  "Content": "Windows_NTFS",
+  "DeviceBlockSize": 512,
+  "DeviceIdentifier": "disk17s1",
+  "DeviceNode": "/dev/disk17s1",
+  "DeviceTreePath": "IODeviceTree:/",
+  "Ejectable": true,
+  "EjectableMediaAutomaticUnderSoftwareControl": true,
+  "EjectableOnly": true,
+  "FilesystemName": "ExFAT",
+  "FilesystemType": "exfat",
+  "FilesystemUserVisibleName": "ExFAT",
+  "FreeSpace": 100446208,
+  "GlobalPermissionsEnabled": false,
+  "IOKitSize": 100662784,
+  "IORegistryEntryName": "Untitled 1",
+  "Internal": false,
+  "MediaName": "",
+  "MediaType": "Generic",
+  "MountPoint": "/private/var/folders/xx/yyyyyyyy/T/ditvols-tcu44sb7/EXFAT-MBR",
+  "OSInternalMedia": false,
+  "ParentWholeDisk": "disk17",
+  "PartitionMapPartition": true,
+  "PartitionMapPartitionOffset": 512,
+  "RAIDMaster": false,
+  "RAIDSlice": false,
+  "Removable": true,
+  "RemovableMedia": true,
+  "RemovableMediaOrExternalDevice": true,
+  "SMARTDeviceSpecificKeysMayVaryNotGuaranteed": {},
+  "SMARTStatus": "Not Supported",
+  "Size": 100662784,
+  "SupportsGlobalPermissionsDisable": false,
+  "SystemImage": false,
+  "TotalSize": 100466688,
+  "VolumeAllocationBlockSize": 4096,
+  "VolumeName": "EXFAT-MBR",
+  "VolumeSize": 100466688,
+  "VolumeUUID": "196075CA-6FD0-3D3F-A3DB-C1F7A69B308E",
+  "WholeDisk": false,
+  "Writable": true,
+  "WritableMedia": true,
+  "WritableVolume": true
+ },
+ "lists": {
+  "disk17": {
+   "AllDisks": [
+    "disk17",
+    "disk17s1"
+   ],
+   "AllDisksAndPartitions": [
+    {
+     "Content": "FDisk_partition_scheme",
+     "DeviceIdentifier": "disk17",
+     "OSInternal": false,
+     "Partitions": [
+      {
+       "Content": "Windows_NTFS",
+       "DeviceIdentifier": "disk17s1",
+       "MountPoint": "/private/var/folders/xx/yyyyyyyy/T/ditvols-tcu44sb7/EXFAT-MBR",
+       "Size": 100662784,
+       "VolumeName": "EXFAT-MBR",
+       "VolumeUUID": "196075CA-6FD0-3D3F-A3DB-C1F7A69B308E"
+      }
+     ],
+     "Size": 100663296
+    }
+   ],
+   "VolumesFromDisks": [
+    "EXFAT-MBR"
+   ],
+   "WholeDisks": [
+    "disk17"
+   ]
+  }
+ },
+ "name": "exfat_mbr",
+ "v": {
+  "bus": "Disk Image",
+  "capacity": 100466688,
+  "device": "disk17s1",
+  "disk_image": true,
+  "ejectable": true,
+  "free": 100446208,
+  "fs": "ExFAT",
+  "hw_serial": null,
+  "internal": false,
+  "model": "Disk Image",
+  "mount": "/private/var/folders/xx/yyyyyyyy/T/ditvols-tcu44sb7/EXFAT-MBR",
+  "name": "EXFAT-MBR",
+  "readonly_mount": false,
+  "removable": true,
+  "serial_alt": null,
+  "volume_name": "EXFAT-MBR",
+  "volume_uuid": "196075CA-6FD0-3D3F-A3DB-C1F7A69B308E",
+  "whole_disk": "disk17",
+  "writable": true
+ },
+ "winfos": {
+  "disk17": {
+   "Bootable": false,
+   "BusProtocol": "Disk Image",
+   "CanBeMadeBootable": false,
+   "CanBeMadeBootableRequiresDestroy": false,
+   "Content": "FDisk_partition_scheme",
+   "DeviceBlockSize": 512,
+   "DeviceIdentifier": "disk17",
+   "DeviceNode": "/dev/disk17",
+   "DeviceTreePath": "IODeviceTree:/",
+   "Ejectable": true,
+   "EjectableMediaAutomaticUnderSoftwareControl": true,
+   "EjectableOnly": true,
+   "FreeSpace": 0,
+   "GlobalPermissionsEnabled": false,
+   "IOKitSize": 100663296,
+   "IORegistryEntryName": "Apple read/write Media",
+   "Internal": false,
+   "LowLevelFormatSupported": false,
+   "MediaName": "Disk Image",
+   "MediaType": "Generic",
+   "MountPoint": "",
+   "OS9DriversInstalled": false,
+   "OSInternalMedia": false,
+   "ParentWholeDisk": "disk17",
+   "PartitionMapPartition": false,
+   "RAIDMaster": false,
+   "RAIDSlice": false,
+   "Removable": true,
+   "RemovableMedia": true,
+   "RemovableMediaOrExternalDevice": true,
+   "SMARTDeviceSpecificKeysMayVaryNotGuaranteed": {},
+   "SMARTStatus": "Not Supported",
+   "Size": 100663296,
+   "SupportsGlobalPermissionsDisable": false,
+   "SystemImage": false,
+   "TotalSize": 100663296,
+   "VirtualOrPhysical": "Virtual",
+   "VolumeName": "",
+   "VolumeSize": 0,
+   "WholeDisk": true,
+   "Writable": true,
+   "WritableMedia": true,
+   "WritableVolume": false
+  }
+ }
+}

@@ -135,7 +135,7 @@ def _collection_items():
 
 def test_the_table_is_registered_the_way_reports_are():
     assert "collection" in dual.OWNED and "collection" in dual.ID_TABLES and "collection" in dual.RECOVERY_ORDER and dual.CLS["collection"] == 1 and dual.OWNER_COL["collection"] == "id"
-    assert "collection" in dual.FK_PROJECT and "collection" in dual.STAMP_ONLY and dual.PROTOCOL == 4
+    assert "collection" in dual.FK_PROJECT and "collection" in dual.STAMP_ONLY and dual.PROTOCOL == 5
 
 
 def test_a_collection_made_on_one_mac_appears_on_the_other_and_a_delete_travels_back(macs):
