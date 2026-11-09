@@ -91,7 +91,7 @@ def card_doc(job_id):
         ("Card brand / model", ((card or {}).get("brand") or "") + " " + ((card or {}).get("model") or "")), ("Card asset", (gcard or {}).get("code") or ""),
         ("Card serial (registered)", (card or {}).get("serial") or j.get("source_serial") or ""), ("Volume UUID", j.get("source_uuid") or ""), ("Volume name", j.get("source_name") or ""),
         ("Capacity", _fmt_b((card or {}).get("capacity"))), ("Roll", j.get("roll") or "")]})
-    try:                                                                       # which card this roll was copied from (the maintainer, 2026-11-09); the serial is labeled by where it came from
+    try:                                                                       # which card this roll was copied from (2026-11-09); the serial is labeled by where it came from
         from . import cardinfo
         ci = cardinfo.for_job(j)
         if ci:

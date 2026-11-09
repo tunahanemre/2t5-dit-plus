@@ -1095,7 +1095,7 @@ def _ft_preview(q, body, h):
         if cam and day:
             from dit import cardinfo
             ctx = ft.make_ctx(proj, day["n"], day["date"], ft.slug_of(cam["label"]) if not cam.get("slug") else cam["slug"], j.get("kind") or "RV", int(j.get("roll_no") or 1), camera=chain.slug(cam["label"]),
-                              operator=chain.slug(j.get("operator") or "NoOperator"), roll=j.get("roll") or "A001", card=j.get("card_label") or "", volume=j.get("source_name") or "")
+                              operator=chain.slug(j.get("operator") or "NoOperator"), roll=j.get("roll") or "R001", card=j.get("card_label") or "", volume=j.get("source_name") or "")
     for r, lab in (("footage", "Camera cards"), ("sound", "Sound cards"), ("stills", "Photos")):
         kind = ft.KIND_OF_ROLE[r]
         c2 = dict(ctx, kind=kind, roll_dir=ft.roll_dir(int(ctx.get("day") or 1), kind, ctx.get("cam_slug") or "CAM", int(ctx.get("roll_no") or 1)))

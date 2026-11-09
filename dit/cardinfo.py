@@ -1,4 +1,4 @@
-"""Which card a roll was copied from.
+"""Which card a roll was copied from (the director, 2026-11-09: which card it was copied from, its name, brand and serial number).
 
 One record per job, taken when the job is created (so a later re-read, or another reader, cannot change history):
   volume name, brand (maker), model (media name), serial + serial_kind, volume UUID, capacity, filesystem.

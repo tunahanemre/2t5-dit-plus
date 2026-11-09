@@ -1,6 +1,6 @@
 'use strict';
 /* THE FILE BROWSER (feature/browser). One browser for every indexed drive and card (plugged in or not), every archived list and every copied card.
-   Borrowed from 2T5 Assets (01-APPS/assets/code/ui/browse.js, nothing there was changed; see docs/BORROWED.md): the Finder-style layout (sidebar of places, toolbar, path bar, status bar), virtualised rows with
+   Borrowed from the Assets app (its browse.js, nothing there was changed; see docs/BORROWED.md): the Finder-style layout (sidebar of places, toolbar, path bar, status bar), virtualised rows with
    inline disclosure triangles, history Back / Forward, scope of a search (this folder / this drive / everything), the filter bar (kind, extension, size, date), sort menu, column menu, type-to-select, multi-select,
    the preview pane (Quick Look / Get Info), the right-click menu, favourites. Added here (Assets has the List only): a Grid with thumbnails, and offline reading from the saved lists.
    WHAT IT IS: a wide RIGHT-SIDE DRAWER over the page (the ui/drawer.css family 'dwr', exactly as Assets opens Browse as a large right-side overlay over its Disks tab). Reason: the Drives tab stays where it is

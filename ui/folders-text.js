@@ -40,9 +40,9 @@ const FO_T = {
 const FO_TOKENS = {
   main: [
     ['day_dir', 'Day folder', 'D01-10-15OCT'], ['roll_dir', 'Roll folder', 'D01-RV-BMD6K-R01'], ['date', 'Date', '2026-10-15'], ['cam_slug', 'Camera slug', 'BMD6K'],
-    ['card', 'Card', 'A001'], ['kind', 'Kind', 'RV'], ['operator', 'Operator', 'Ayse'], ['project', 'Project', '2026-10-MERZIGO']
+    ['card', 'Card', 'R001'], ['kind', 'Kind', 'RV'], ['operator', 'Operator', 'Ayse'], ['project', 'Project', '2026-10-MERZIGO']
   ],
   parts: [['day_nn', 'Day number', '01'], ['month_nn', 'Month number', '10'], ['dom', 'Day of month', '15'], ['mon', 'Month name', 'OCT'], ['roll_no', 'Roll number', '01'], ['clip_type', 'Clip type', 'VIDEO']],
   more: [['scene', 'Scene', 'no-scene'], ['shot', 'Shot', 'no-shot'], ['take', 'Take', 'no-take'], ['reel', 'Reel', 'no-reel'], ['codec', 'Codec', 'BRAW'],
-    ['day', 'Day', 'D01'], ['camera', 'Camera', 'Cam A'], ['roll', 'Roll', 'R01'], ['bin', 'Bin', 'A001'], ['volume', 'Volume', 'EOS_DIGITAL'], ['source_folder', 'Source folder', 'CLIP']]
+    ['day', 'Day', 'D01'], ['camera', 'Camera', 'Cam A'], ['roll', 'Roll', 'R01'], ['bin', 'Bin', 'R001'], ['volume', 'Volume', 'EOS_DIGITAL'], ['source_folder', 'Source folder', 'CLIP']]
 };

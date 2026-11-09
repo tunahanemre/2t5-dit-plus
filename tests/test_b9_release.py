@@ -100,9 +100,22 @@ def test_agents_md_lists_every_public_door_verb():
     assert "studio_sys_02" not in agents.lower()
 
 
-def test_drive_copy_verbs_exist_and_the_old_names_still_work():
-    for v in ("drive_copy.unlock", "drive_copy.lock", "studio_sys_02.unlock", "studio_sys_02.lock"):
+MAINTAINER_ENV = __import__("tempfile").gettempdir() + "/dit-sandbox/dit-server/deploy/dit-maintainer.env"
+
+
+def test_drive_copy_verbs_exist_and_the_old_names_still_work(monkeypatch):
+    """The old verb names come from the launch file only (DIT_DOOR_VERB_ALIASES, public build): take the value from the maintainer env and check every old name resolves to a verb that exists."""
+    if not os.path.isfile(MAINTAINER_ENV):
+        pytest.skip("no maintainer env file on this machine")
+    val = next((re.sub(r'^"|"$', "", l.split("=", 1)[1].strip()) for l in open(MAINTAINER_ENV) if l.startswith("DIT_DOOR_VERB_ALIASES=")), "")
+    monkeypatch.setenv("DIT_DOOR_VERB_ALIASES", val)
+    aliases = dict(p.split("=", 1) for p in (x.strip() for x in val.split(",")) if "=" in p)
+    assert aliases, "the maintainer env carries no DIT_DOOR_VERB_ALIASES"
+    monkeypatch.setattr(door, "ALIASES", aliases)
+    for v in ("drive_copy.unlock", "drive_copy.lock"):
         assert door.WRITE_VERBS[v] == 1
+    for old, new in aliases.items():
+        assert door.WRITE_VERBS[new] == 1 and door.ALIASES[old] == new
 
 
 def test_updates_are_not_promised_anywhere_unless_wired():

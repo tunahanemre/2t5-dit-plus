@@ -6,7 +6,7 @@
 .dlg.nd .dlg-body{padding:40px 32px 32px;display:flex;flex-direction:column;align-items:center;text-align:center}
 .dlg.nd .dlg-pin .btn{box-shadow:none}
 .nd-logo{display:flex;flex-direction:column;align-items:center;gap:10px}
-.nd-logo .mk{width:98px;height:76px}                         /* the same 2T5 mark as the header, About and first run (CSS mask of the real PNG, colour = --ink: both themes) */
+.nd-logo .mk{width:98px;height:76px}                         /* the same 2T5 mark as the header, About and first run (CSS mask of the real PNG, color = --ink: both themes) */
 .nd-name{font:700 12px var(--mono);letter-spacing:.2em;text-transform:uppercase;color:var(--muted);padding-left:.2em}
 .nd-h{margin:24px 0 0;font:800 28px/1.15 var(--sans);letter-spacing:-.01em;color:var(--ink)}
 .nd-p{margin:12px 0 0;max-width:36ch;font-size:16px;line-height:1.5;min-height:3em;color:var(--muted)}

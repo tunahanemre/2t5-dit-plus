@@ -1,4 +1,4 @@
-"""Project folder structure builder (spec 2026-11-09-backend-agent-dit-folder-structure-builder-spec.md, v2).
+"""Project folder structure builder (spec 2026-11-09 dit-folder-structure-builder, v2).
 
 A project owns a TREE of folders. Fixed folders (no per-card piece in the name) are created on every backup drive (copy A and B) before the first byte; the day folder and the roll
 folder of a card are created with the card. The Drive copy gets the landing path only. Nothing here moves, renames, empties or deletes a folder, and nothing is ever created on a camera card.
@@ -27,7 +27,7 @@ CAMERA_PIECES = {"cam_slug", "roll_dir", "camera"}
 STATIC_PIECES = {"project"}
 CARD_MARKERS = ("DCIM", "PRIVATE", "CONTENTS", "XDROOT", "BPAV")
 ALL_PIECES = set(wildcards.JOB_TOKENS) | set(wildcards.CLIP_TOKENS) | set(wildcards.TREE_TOKENS)
-SAMPLE = {"project": "2026-11-ACME-COMMERCIAL", "day": 3, "date": "2026-11-09", "camera": "CamA", "operator": "Ayse", "roll": "A001", "card": "B02", "volume": "NO NAME",
+SAMPLE = {"project": "2026-11-ACME-COMMERCIAL", "day": 3, "date": "2026-11-09", "camera": "CamA", "operator": "Ayse", "roll": "R001", "card": "B02", "volume": "NO NAME",
           "source_folder": "NO NAME", "day_n": 3, "day_date": "2026-11-09", "cam_slug": "BMD6K", "roll_no": 1, "kind": "RV", "clip_type": "VIDEO"}
 
 
