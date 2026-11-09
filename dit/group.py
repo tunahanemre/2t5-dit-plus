@@ -253,7 +253,7 @@ SLOT_LIMIT = 2 ** 22                                                           #
 
 def member_url_ok(url):
     """A member address a PEER hands us is stored only when it is plain http to a tailnet (100.64.0.0/10), private / local address or a name from DIT_HOST_SUFFIXES
-    (.local, .ts.net ...), with a numeric port. Scheme-less 'host:port' (how members register themselves) is read as http."""
+    (.local, a VPN host suffix ...), with a numeric port. Scheme-less 'host:port' (how members register themselves) is read as http."""
     import ipaddress, urllib.parse
     if not isinstance(url, str) or not url.strip() or len(url) > 300:
         return False
