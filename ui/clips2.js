@@ -374,5 +374,6 @@
   const redraw = (c, i, row) => (row.hasAttribute('data-cs') ? sndB(c, i) : card(c, i));
   window.DITClips2 = { linkSection, reset, redraw, card, body, patch, bar: barHtml, syncBar, syncSel, wire, loadCols, paintCols, paintColBar, collectionClips, active: () => C.col, drawerFields, afterDrawer, closeSd, state: C, nle: NLE, nameHtml, sstat };
   window.DITNle = NLE;
+  try { matchMedia('(max-width:1099px)').addEventListener('change', (e) => { if (e.matches && C.colOn) { C.colOn = false; paintCols(); } }); } catch (e) { /* no matchMedia events: the panel is closed on the next pick */ }      // docked panel open on a wide window, window made narrow: it would stay as a fixed overlay over the clip list and the bottom bar
   NLE.load();
 })();
