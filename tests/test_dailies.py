@@ -372,6 +372,24 @@ def _wait(cond, secs=40):
     return False
 
 
+def _wait_encoding(cond, pids, floor, idle=90, cap=1800):
+    """Wait for `cond` like _wait(floor), but while the encode is still MAKING PROGRESS (frames of the running clip, or clips finished) keep waiting, up to `cap` s; give up after `floor` s once nothing
+    has moved for `idle` s. The app encodes on the media engine (VideoToolbox); these two tests force software x265 only to catch a clip mid-encode, and a fixed 90 / 120 s wait timed out when the Mac
+    was busy (a Resolve render, another test run) although stop / remove-partial / keep-finished / hold / resume had all worked. A stuck resume still fails after `idle`."""
+    t0 = last_t = time.time()
+    last = None
+    while True:
+        if cond():
+            return True
+        now = time.time()
+        prog = [dailies.LIVE.get(p, {}).get("frames_done", 0) for p in pids] + [sum(1 for c in outs(p) if c["state"] == "done") for p in pids]
+        if prog != last:
+            last, last_t = prog, now
+        if (now - t0 >= floor and now - last_t > idle) or now - t0 > cap:
+            return False
+        time.sleep(0.1)
+
+
 def test_stop_mid_clip_removes_the_partial_keeps_finished_and_resumes(pj, monkeypatch):
     monkeypatch.setattr(dailies, "HW", False)                                         # software x265: slow enough to catch mid-clip
     jid = pj.add("CARDS2", {"S0.mov": dict(fps=25, dur=0.5), "S1.mov": dict(fps=25, dur=25.0, size=(1920, 1080))})
@@ -392,7 +410,7 @@ def test_stop_mid_clip_removes_the_partial_keeps_finished_and_resumes(pj, monkey
     j = db.one("SELECT state FROM pjob WHERE id=?", (pid,))
     assert j["state"] == "stopped" and {c["rel"]: c["state"] for c in outs(pid)} == {"S0.mov": "done", "S1.mov": "queued"}
     dailies.op(pid, "resume")
-    assert _wait(lambda: db.one("SELECT state FROM pjob WHERE id=?", (pid,))["state"] == "done", 90)
+    assert _wait_encoding(lambda: db.one("SELECT state FROM pjob WHERE id=?", (pid,))["state"] == "done", [pid], 90)
     assert os.path.isfile(os.path.join(folder, "S1.mov")) and glob.glob(os.path.join(folder, "*.part-*")) == []
     wk.stop()
 
@@ -413,7 +431,7 @@ def test_stop_all_holds_the_queue_until_resume(pj, monkeypatch):
     assert db.one("SELECT state FROM pjob WHERE id=?", (a,))["state"] == "stopped"
     dailies.set_all(False)                                                                                      # Resume
     dailies.op(a, "resume")
-    assert _wait(lambda: all(db.one("SELECT state FROM pjob WHERE id=?", (x,))["state"] == "done" for x in (a, b)), 120)
+    assert _wait_encoding(lambda: all(db.one("SELECT state FROM pjob WHERE id=?", (x,))["state"] == "done" for x in (a, b)), [a, b], 120)
     wk.stop()
 
 
