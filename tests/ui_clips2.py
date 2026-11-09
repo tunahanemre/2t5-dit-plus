@@ -255,16 +255,16 @@ def run_checks_desktop(r, pg):
     pg.click("#colp [data-colper]"); pg.wait_for_selector(".dlg"); shot(pg, "collection-per-dialog")
     pg.click(".dlg >> text=Make them"); settle(pg, 900)
     ck("'one per scene' posts /collections/per {by: scene}", any(c[1] == "/collections/per" and c[2] == {"by": "scene"} for c in r.mock.calls))
-    ck("one new collection per scene value appears in the list", all(c["name"] in pg.inner_text("#colp") for c in M.cols if c["id"].startswith("n")) and any(c["id"].startswith("n") for c in M.cols) and pg.locator("#colp .col-it").count() == 1 + len(M.cols), "%s vs %d" % (pg.locator("#colp .col-it").count(), 1 + len(M.cols)))
+    ck("one new collection per scene value appears in the list", all(c["name"] in pg.inner_text("#colp") for c in M.cols if c["id"] > 100) and any(c["id"] > 100 for c in M.cols) and pg.locator("#colp .col-it").count() == 1 + len(M.cols), "%s vs %d" % (pg.locator("#colp .col-it").count(), 1 + len(M.cols)))
     import re as _re
     ck("message with Undo", bool(_re.search(r"Made \d+ collections, one per scene", pg.inner_text("#undo"))), pg.inner_text("#undo"))
     pg.click("#undo button"); settle(pg, 900); ck("Undo removes what was just made", pg.locator("#colp .col-it").count() == 8, str(pg.locator("#colp .col-it").count()))
-    pg.click("#colp [data-colnew]"); pg.wait_for_selector(".dlg"); pg.fill("[data-cf=scene]", "15"); pg.select_option("[data-cf=rating_min]", "3"); shot(pg, "collection-new-dialog"); pg.click(".dlg >> text=Make collection"); settle(pg, 900)
+    pg.click("#colp [data-colnew]"); pg.wait_for_selector(".dlg"); pg.fill("[data-cf=scene]", "15"); pg.select_option("[data-cf=rating]", "3"); shot(pg, "collection-new-dialog"); pg.click(".dlg >> text=Make collection"); settle(pg, 900)
     pc = [c for c in r.mock.calls if c[0] == "POST" and c[1] == "/collections" and c[2].get("filter")]
-    ck("a smart collection posts name + filter {scene, rating_min}", pc and pc[-1][2]["filter"] == {"scene": "15", "rating_min": 3} and pc[-1][2]["name"], str(pc[-1:]))
+    ck("a smart collection posts name + filter {scene, rating}", pc and pc[-1][2]["filter"] == {"scene": "15", "rating": 3} and pc[-1][2]["name"], str(pc[-1:]))
     ck("the new collection opens by itself and filled itself (scene 15, 3+ stars = 1 clip)", pg.locator(".cc").count() == 1 and pg.locator("#colbar.on").count() == 1 and "1 clip" in pg.inner_text("#colbar"), "%d | %s" % (pg.locator(".cc").count(), pg.inner_text("#colbar")))
     pg.click("#colbar >> text=Show all clips"); settle(pg, 600)
-    cnt = pg.locator("#colp .col-it").count(); pg.click("#colp [data-coldel='s2']"); settle(pg, 700)
+    cnt = pg.locator("#colp .col-it").count(); pg.click("#colp [data-coldel='5']"); settle(pg, 700)
     ck("delete = soft, list shrinks, Undo offered", pg.locator("#colp .col-it").count() == cnt - 1 and "Scene 14" not in pg.inner_text("#colp") and "deleted" in pg.inner_text("#undo"), pg.inner_text("#undo"))
     pg.click("#undo button"); settle(pg, 800); ck("Undo restores it (POST restore)", "Scene 14" in pg.inner_text("#colp") and any(c[1].endswith("/restore") for c in r.mock.calls))
     pg.click("#lcol"); settle(pg, 400); ck("Collections button hides the panel", not pg.evaluate("document.getElementById('libwrap').classList.contains('col-on')")); pg.click("#lcol"); settle(pg, 400)
@@ -320,9 +320,10 @@ def phone_checks(r, pg):
 
 def scene_shots(r, pg):
     """the same screens in every theme and width"""
+    pg.evaluate("(() => { scrollTo(0, 0); document.getElementById('undo').hidden = true; document.getElementById('toast').classList.remove('on'); })()")
     for snd in ("a", "b"):
         pg.click("[data-snd=%s]" % snd); settle(pg, 500)
-        shot(pg, "cards-grid" if snd == "a" else "sound-optionB-folded")
+        pg.evaluate("scrollTo(0, 0)"); shot(pg, "cards-grid" if snd == "a" else "sound-optionB-folded")
         if snd == "a":
             shot(pg, "sound-optionA")
         else:
@@ -342,7 +343,7 @@ def side_by_side():
                 continue
             ims = [Image.open(p).convert("RGB") for p in (fa, fb, fo)]; labels = ["A: sound cards are cards", "B: under the video, folded", "B: under the video, open"]
             if w == 1440:
-                ims = [im.crop((100, 270, 1440, 900)) for im in ims]
+                ims = [im.crop((385, 110, 1420, 700)) for im in ims]
             gap, hh = 16, 34; W = sum(i.width for i in ims) + gap * (len(ims) - 1); H = max(i.height for i in ims) + hh
             out = Image.new("RGB", (W, H), (20, 22, 28) if t == "dark" else (225, 229, 236)); d = ImageDraw.Draw(out); x = 0
             for im, lb in zip(ims, labels):
@@ -365,7 +366,7 @@ def main():
         shot(pg, "collections-panel"); pg.click("#colp >> text=Report: Card B001"); settle(pg, 700); shot(pg, "collection-open")
         pg.click("#colbar >> text=Show all clips"); settle(pg, 500)
         pg.click("#colp [data-colper]"); pg.wait_for_selector(".dlg"); shot(pg, "collection-per-dialog"); pg.keyboard.press("Escape"); settle(pg, 300)
-        pg.click("#colp [data-colnew]"); pg.wait_for_selector(".dlg"); pg.fill("[data-cf=scene]", "15"); pg.select_option("[data-cf=rating_min]", "3"); shot(pg, "collection-new-dialog"); pg.keyboard.press("Escape"); settle(pg, 300)
+        pg.click("#colp [data-colnew]"); pg.wait_for_selector(".dlg"); pg.fill("[data-cf=scene]", "15"); pg.select_option("[data-cf=rating]", "3"); shot(pg, "collection-new-dialog"); pg.keyboard.press("Escape"); settle(pg, 300)
         pg.click('.tab[data-v="reports"]'); pg.wait_for_selector("#nle-open"); shot(pg, "nle-button"); pg.click("#nle-open"); pg.wait_for_selector(".nle-tiles"); settle(pg, 500); shot(pg, "nle-icons"); pg.keyboard.press("Escape"); pg.context.close()
         # phone, dark and light
         for th in ("dark", "light"):

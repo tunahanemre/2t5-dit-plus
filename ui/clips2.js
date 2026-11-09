@@ -8,7 +8,7 @@
    4. Details / Edit of a grid card open the clip drawer (a card never stretches its neighbours).
    5. Collections: a list beside the clips (one per report, smart ones that fill themselves, one click for "a collection per scene / camera / day / card").
       API (contract, feature/ui2-api): GET /api/collections, GET /api/collections/<id>/clips, POST /api/collections {name, filter}, POST /api/collections/per {by},
-      POST /api/collections/<id>/delete and /restore. Smart filter keys sent: scene, take, camera, day, card, rating_min, label, synced. A server without the route hides the panel.
+      POST /api/collections/<id>/delete and /restore. Smart filter keys sent: scene, take, camera, day, card, rating, label, synced. A server without the route hides the panel.
    6. The real NLE app icons (GET /api/nle/icons -> {resolve, premiere, avid, fcp}: PNG url or null) on the export tiles; a null keeps the glyph.
    In-page messages and Undo only - no native dialog. Uses $, $$, esc, api, fb, KIT, S, toast, camLetter, DITSlate, DITSync. */
 (() => {
@@ -218,10 +218,9 @@
       ${grp('report', 'Reports')}${grp('smart', 'Smart')}${C.cols.length ? '' : '<p class="muted small col-empty">No collections yet. Every report makes one by itself.</p>'}</div>`;
   }
   async function collectionClips(Lx) {
-    const j = await api('/collections/' + encodeURIComponent(C.col) + '/clips'), all = Array.isArray(j) ? j : (j.clips || []);
-    const toks = String(Lx.q || '').toLowerCase().split(/\s+/).filter((t) => t && t.indexOf(':') < 0);
-    const clips = toks.length ? all.filter((c) => { const h = JSON.stringify([c.name, c.rel, c.camera, c.card, c.user]).toLowerCase(); return toks.every((t) => h.includes(t)); }) : all;
-    return { clips, total: clips.length };
+    const j = await api('/collections/' + encodeURIComponent(C.col) + '/clips?q=' + encodeURIComponent(Lx.q || '') + '&limit=' + Lx.limit);   // the server's own library search decides, the collection keeps its members
+    const clips = Array.isArray(j) ? j : (j.clips || []);
+    return { clips, total: j.total == null ? clips.length : j.total };
   }
   const colById = (id) => (C.cols || []).find((x) => String(x.id) === String(id));
   function paintColBar() {
@@ -256,7 +255,7 @@
         <label class="f">Camera<select data-cf="camera">${opts(uniq((c) => camLetter(c.camera) || c.camera))}</select></label>
         <label class="f">Shooting day<select data-cf="day">${opts(uniq((c) => c.day))}</select></label>
         <label class="f">Card<select data-cf="card">${opts(uniq((c) => c.card))}</select></label>
-        <label class="f">Rating, at least<select data-cf="rating_min"><option value="">Any</option>${[1, 2, 3, 4, 5].map((n) => `<option value="${n}">${n} star${n > 1 ? 's' : ''}</option>`).join('')}</select></label>
+        <label class="f">Rating, at least<select data-cf="rating"><option value="">Any</option>${[1, 2, 3, 4, 5].map((n) => `<option value="${n}">${n} star${n > 1 ? 's' : ''}</option>`).join('')}</select></label>
         <label class="f">Label<select data-cf="label"><option value="">Any</option>${LABELS.map((x) => `<option value="${x}">${SHOWN(x)}</option>`).join('')}</select></label>
         <label class="f">Sound<select data-cf="synced"><option value="">Any</option><option value="1">Synced</option><option value="0">Not synced</option></select></label></div>
       <div class="dlg-foot"><span class="why"></span><button type="button" class="btn" data-dlg-x2>Cancel</button><button type="button" class="btn pri" id="cn-go">Make collection</button></div>` });
@@ -264,10 +263,10 @@
       const b = e.target.closest('button'); if (!b) return;
       if (b.dataset.dlgX2 !== undefined) { dlg.close(); return; }
       if (b.id !== 'cn-go') return;
-      const f = {}; $$('[data-cf]', dlg.el).forEach((x) => { const v = x.value.trim(); if (v === '') return; const k = x.dataset.cf; f[k] = k === 'rating_min' ? +v : k === 'synced' ? v === '1' : k === 'day' && /^\d+$/.test(v) ? +v : v; });
+      const f = {}; $$('[data-cf]', dlg.el).forEach((x) => { const v = x.value.trim(); if (v === '') return; const k = x.dataset.cf; f[k] = k === 'rating' ? +v : k === 'synced' ? v === '1' : v; });
       const msg = $('#cn-msg', dlg.el);
       if (!Object.keys(f).length) return KIT.say(msg, 'Fill in at least one box first.', 'bad');
-      const nm = $('#cn-name', dlg.el).value.trim() || Object.entries(f).map(([k, v]) => (k === 'synced' ? (v ? 'Synced' : 'Not synced') : k === 'rating_min' ? v + '+ stars' : k + ' ' + v)).join(', ');
+      const nm = $('#cn-name', dlg.el).value.trim() || Object.entries(f).map(([k, v]) => (k === 'synced' ? (v ? 'Synced' : 'Not synced') : k === 'rating' ? v + '+ stars' : k + ' ' + v)).join(', ');
       b.disabled = true;
       try { const r = await api('/collections', { name: nm, filter: f }); dlg.close(); await refreshCols(r && (r.id != null ? r.id : r.collection && r.collection.id)); toast(`Collection "${nm}" made.`, 3000); } catch (er) { b.disabled = false; KIT.say(msg, 'Not made: ' + er.message, 'bad'); }
     });
@@ -283,8 +282,8 @@
       if (b.id !== 'cp-go') return;
       const by = ($('input[name="cp"]:checked', dlg.el) || {}).value, before = new Set((C.cols || []).map((x) => String(x.id))); b.disabled = true;
       try {
-        await api('/collections/per', { by }); dlg.close(); await loadCols(); paintColBar();
-        const made = C.cols.filter((x) => !before.has(String(x.id)));
+        const r = await api('/collections/per', { by }); dlg.close(); await loadCols(); paintColBar();      // {created: [collection...], skipped: n}
+        const ids = new Set(((r && r.created) || []).map((x) => String(x.id))), made = C.cols.filter((x) => (ids.size ? ids.has(String(x.id)) : !before.has(String(x.id))));
         if (!made.length) toast(`Nothing new: every ${by === 'day' ? 'shooting day' : by} has its collection already.`, 3500);
         else KIT.undo(`Made ${made.length} collection${made.length > 1 ? 's' : ''}, one per ${by === 'day' ? 'shooting day' : by}.`, async () => { for (const x of made) await api('/collections/' + encodeURIComponent(x.id) + '/delete', {}); await loadCols(); paintColBar(); });
       } catch (er) { b.disabled = false; KIT.say($('#cp-msg', dlg.el), 'Not made: ' + er.message, 'bad'); }

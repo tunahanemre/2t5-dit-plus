@@ -92,13 +92,13 @@ class Mock:
         self.vids, self.snds = build()
         self.calls = []
         self.cols = [
-            {"id": "r1", "name": "Report: D03 Clips 2026-11-08", "kind": "report", "source": {"report_id": 11}, "created_at": TS},
-            {"id": "r2", "name": "Report: Card A001", "kind": "report", "source": {"report_id": 12}, "created_at": TS},
-            {"id": "r3", "name": "Report: Card B001", "kind": "report", "source": {"report_id": 13}, "created_at": TS},
-            {"id": "s1", "name": "Scene 12A", "kind": "smart", "source": {"filter": {"scene": "12A"}}, "created_at": TS},
-            {"id": "s2", "name": "Scene 14", "kind": "smart", "source": {"filter": {"scene": "14"}}, "created_at": TS},
-            {"id": "s3", "name": "Camera A", "kind": "smart", "source": {"filter": {"camera": "A"}}, "created_at": TS},
-            {"id": "s4", "name": "4 stars and up", "kind": "smart", "source": {"filter": {"rating_min": 4}}, "created_at": TS},
+            {"id": 1, "name": "Report: D03 Clips 2026-11-08", "kind": "report", "source": {"report_id": 11}, "created_at": TS},
+            {"id": 2, "name": "Report: Card A001", "kind": "report", "source": {"report_id": 12}, "created_at": TS},
+            {"id": 3, "name": "Report: Card B001", "kind": "report", "source": {"report_id": 13}, "created_at": TS},
+            {"id": 4, "name": "Scene 12A", "kind": "smart", "source": {"filter": {"scene": "12A"}}, "created_at": TS},
+            {"id": 5, "name": "Scene 14", "kind": "smart", "source": {"filter": {"scene": "14"}}, "created_at": TS},
+            {"id": 6, "name": "Camera A", "kind": "smart", "source": {"filter": {"camera": "A"}}, "created_at": TS},
+            {"id": 7, "name": "4 stars and up", "kind": "smart", "source": {"filter": {"rating": 4}}, "created_at": TS},
         ]
         self.deleted = {}
         self.next = 100
@@ -122,7 +122,7 @@ class Mock:
             if "camera" in f: ok = ok and (c["camera"] or "").endswith(f["camera"])
             if "card" in f: ok = ok and c["card"] == f["card"]
             if "day" in f: ok = ok and str(c["day"]) == str(f["day"])
-            if "rating_min" in f: ok = ok and (u("rating") or 0) >= f["rating_min"]
+            if "rating" in f: ok = ok and (u("rating") or 0) >= f["rating"]
             if "synced" in f: ok = ok and bool(c["link"]["links"]) == bool(f["synced"])
             if "label" in f: ok = ok and u("label") == f["label"]
             if ok:
@@ -179,23 +179,23 @@ class Mock:
             if path in ("", "/") and m == "GET":
                 return jr(route, [self.col_view(c) for c in self.cols])
             if path in ("", "/") and m == "POST":
-                self.next += 1; col = {"id": "n%d" % self.next, "name": body["name"], "kind": "smart", "source": {"filter": body["filter"]}, "created_at": TS}; self.cols.append(col); return jr(route, self.col_view(col))
+                self.next += 1; col = {"id": self.next, "name": body["name"], "kind": "smart", "source": {"filter": body["filter"]}, "created_at": TS}; self.cols.append(col); return jr(route, self.col_view(col))
             if path == "/per":
-                by = body["by"]; vals = []
+                by = body["by"]; made = []
                 key = {"scene": lambda c: (c["user"].get("scene") or {}).get("v"), "camera": lambda c: (c["camera"] or "").split()[-1], "day": lambda c: c["day"], "card": lambda c: c["card"]}[by]
                 for v in sorted({key(c) for c in self.vids if key(c)}, key=str):
                     f = {by: v}
                     if any((x.get("source") or {}).get("filter") == f for x in self.cols):
                         continue
-                    self.next += 1; self.cols.append({"id": "n%d" % self.next, "name": "%s %s" % (by.capitalize(), v), "kind": "smart", "source": {"filter": f}, "created_at": TS})
-                return jr(route, {"ok": True})
+                    self.next += 1; nc = {"id": self.next, "name": "%s %s" % (by.capitalize(), v), "kind": "smart", "source": {"filter": f}, "created_at": TS}; self.cols.append(nc); made.append(self.col_view(nc))
+                return jr(route, {"created": made, "skipped": 0})
             mm = re.match(r"/([^/]+)/(clips|delete|restore)$", path)
             if mm:
-                cid, act = mm.groups(); col = next((c for c in self.cols if c["id"] == cid), None)
+                cid, act = mm.groups(); cid = int(cid); col = next((c for c in self.cols if c["id"] == cid), None)
                 if act == "clips":
-                    return jr(route, {"clips": self.match(col)})
+                    qs = urllib.parse.parse_qs(urllib.parse.urlparse(req.url).query); q = (qs.get("q") or [""])[0].lower(); sel = [c for c in self.match(col) if all(t in json.dumps([c["name"], c["camera"], c["card"], c["user"]]).lower() for t in q.split())]; return jr(route, {"collection": self.col_view(col), "clips": sel, "total": len(sel), "offset": 0, "limit": 300})
                 if act == "delete":
-                    self.cols.remove(col); self.deleted[cid] = col; return jr(route, {"ok": True})
+                    self.cols.remove(col); self.deleted[cid] = col; return jr(route, {"ok": True, "undo": "/api/collections/%d/restore" % cid})
                 if act == "restore":
                     self.cols.append(self.deleted.pop(cid)); return jr(route, {"ok": True})
             jr(route, {"error": "x"}, 404)

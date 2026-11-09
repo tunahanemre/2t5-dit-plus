@@ -11,13 +11,16 @@ ICONS = __import__("tempfile").gettempdir() + "/dit-sandbox/_tmp/ui-round2-shots
 
 
 class Rig:
-    def __init__(self):
+    def __init__(self, real=False):
         os.makedirs(SANDBOX, exist_ok=True)
+        self.real = real
         self.root = tempfile.mkdtemp(prefix="uic2-", dir=SANDBOX)
         self.py = os.environ.get("DIT_VENV_PY", SB + "/av-venv/bin/python")
-        base_env = dict(os.environ, HOME=self.root, DIT_RESERVE_GB="0", DIT_NO_GUI_OPEN="1", DIT_NO_MACOS_NOTIFY="1")
+        base_env = dict(os.environ, HOME=self.root, DIT_RESERVE_GB="0", DIT_NO_GUI_OPEN="1", DIT_NO_MACOS_NOTIFY="1", DIT_NLE_APP_DIRS="/Applications" + os.pathsep + "/Volumes/STUDIO-SYS-01/05-APPLICATIONs")
+        if real:      # a REAL synced take + a loose WAV in the private data folder: no mock at all (ui_clips2_real.py)
+            subprocess.run([self.py, os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui_avsync_seed.py"), self.root], check=True, env=base_env, capture_output=True)
         vols = tempfile.mkdtemp(prefix="uic2vols-")
-        env = dict(base_env, DIT_ROLE="node", DIT_SLOT="0", DIT_NODE_RECOVERING="0", DIT_REPL_TOKEN="t" * 40, DIT_PEER="http://127.0.0.1:9", DIT_STATE_DIR=os.path.join(self.root, "state"), DIT_DATA=os.path.join(self.root, "data"), DIT_VOLUMES=vols, DIT_PORT=str(PORT), DIT_BIND_TAILNET="0",
+        env = dict(base_env, **({} if real else dict(DIT_ROLE="node", DIT_SLOT="0", DIT_NODE_RECOVERING="0", DIT_REPL_TOKEN="t" * 40, DIT_PEER="http://127.0.0.1:9")), DIT_STATE_DIR=os.path.join(self.root, "state"), DIT_DATA=os.path.join(self.root, "data"), DIT_VOLUMES=vols, DIT_PORT=str(PORT), DIT_BIND_TAILNET="0",
                    DIT_TELEGRAM_ENV=os.path.join(self.root, "none.env"))
         quiet_first_run(env["DIT_STATE_DIR"])
         self.srv = subprocess.Popen([self.py, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "server.py")], env=env, stdout=open(os.path.join(self.root, "srv.log"), "w"), stderr=subprocess.STDOUT)
@@ -44,7 +47,8 @@ class Rig:
         pg.on("console", lambda m: m.type == "error" and self.errs.append(m.text))
         pg.on("pageerror", lambda e: self.errs.append("pageerror: " + str(e)))
         pg.on("dialog", lambda d: (self.dialogs.append(d.message), d.dismiss()))
-        self.mock.install(pg, ICONS)
+        if not self.real:
+            self.mock.install(pg, ICONS)
         pg.add_init_script("try{sessionStorage.setItem('dit-ready-seen','1');localStorage.setItem('dit-libgrid','1');localStorage.setItem('dit-theme','%s')}catch(e){}" % theme)
         pg.goto("http://127.0.0.1:%d/" % PORT)
         pg.wait_for_selector(".tab", timeout=20000)
@@ -61,8 +65,7 @@ class Rig:
         time.sleep(0.5)
 
     def open_clips(self, pg):
-        pg.click('.tab[data-v="reports"]')
-        pg.click('#phead [data-go="library"]')
+        pg.click(".tab[data-v=\"library\"]")
         pg.wait_for_selector(".clr", timeout=15000)
 
     def close(self):
