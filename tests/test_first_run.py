@@ -192,7 +192,7 @@ def test_gates_slate_agents_and_group_sync(fx):
 def test_continue_anyway_is_remembered_on_the_server(fx, monkeypatch):
     """The 'Continue anyway' click (POST /api/setup/done with a required item missing) leaves a marker: /api/state.setup_needed stays quiet for exactly those items."""
     from dit import api
-    hub = types.SimpleNamespace(active_project=lambda: None, vols={}, keep=types.SimpleNamespace(active=False), last_wake=None, live=True, pending_drives=lambda: [])
+    hub = types.SimpleNamespace(active_project=lambda: None, vols={}, keep=types.SimpleNamespace(active=False), last_wake=None, live=True, pending_drives=lambda: [], system_ignored=lambda: [])
     monkeypatch.setattr(api, "fmt_free", lambda: {}); monkeypatch.setattr(api.notify, "status", lambda: {}); monkeypatch.setattr(api.node, "configured", lambda: False)
     monkeypatch.setattr(api.repl, "link_info", lambda h: {})
     fx.specs -= {"reportlab"}; fr.invalidate()
@@ -215,7 +215,7 @@ def test_done_with_nothing_missing_is_not_a_skip(fx):
 def test_state_carries_the_slate_ai_names(fx, monkeypatch):
     from dit import api, slateai
     monkeypatch.setattr(slateai, "KEYSTORE", {"claude": "sk-ant-x"})
-    hub = types.SimpleNamespace(active_project=lambda: None, vols={}, keep=types.SimpleNamespace(active=False), last_wake=None, live=True, pending_drives=lambda: [])
+    hub = types.SimpleNamespace(active_project=lambda: None, vols={}, keep=types.SimpleNamespace(active=False), last_wake=None, live=True, pending_drives=lambda: [], system_ignored=lambda: [])
     monkeypatch.setattr(api, "fmt_free", lambda: {}); monkeypatch.setattr(api.notify, "status", lambda: {}); monkeypatch.setattr(api.node, "configured", lambda: False)
     monkeypatch.setattr(api.repl, "link_info", lambda h: {})
     db.set_setting("slate_ai_provider", "claude"); db.set_setting("slate_ai_mode", "cli"); db.set_setting("slate_ai_model", "sonnet")
@@ -256,7 +256,7 @@ def test_mark_done_with_a_required_item_missing_keeps_setup_needed(fx):
 
 def test_state_carries_setup_needed(fx, monkeypatch):
     from dit import api
-    hub = types.SimpleNamespace(active_project=lambda: None, vols={}, keep=types.SimpleNamespace(active=False), last_wake=None, live=True, pending_drives=lambda: [])
+    hub = types.SimpleNamespace(active_project=lambda: None, vols={}, keep=types.SimpleNamespace(active=False), last_wake=None, live=True, pending_drives=lambda: [], system_ignored=lambda: [])
     monkeypatch.setattr(api, "fmt_free", lambda: {}); monkeypatch.setattr(api.notify, "status", lambda: {}); monkeypatch.setattr(api.node, "configured", lambda: False)
     monkeypatch.setattr(api.repl, "link_info", lambda h: {})
     assert api.state(hub)["setup_needed"] is True
