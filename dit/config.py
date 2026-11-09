@@ -34,7 +34,7 @@ CLOUD_FOLDER_NAMES = tuple(x.strip().lower() for x in os.environ.get("DIT_CLOUD_
 # A folder holding pinned wheels on a developer Mac (first-run probes look there before the app's own wheelhouse).
 WHEELHOUSE = os.environ.get("DIT_WHEELHOUSE", "").strip()
 def on_google_drive(path):
-    """True when any folder of the path is a Google Drive mirror mount (Google names them 'GoogleDriveACCOUNT<account>' under ~/Library/CloudStorage, or a symlink to one). Such a path is never written to or read in bulk."""
+    """True when any folder of the path is a Google Drive mirror mount (Google names them after the account, under ~/Library/CloudStorage, or a symlink to one). Such a path is never written to or read in bulk."""
     return any(c.startswith("GoogleDrive") for c in str(path).split(os.sep))
 def host_name_ok(h):
     """The tail of a host-name check shared by the page and the keeper address: localhost, a single-label name (MagicDNS short / Bonjour), or a configured ending (.local always)."""

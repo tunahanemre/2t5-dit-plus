@@ -50,7 +50,7 @@ A drive is the same drive when either holds: the **volume UUID** is the same, or
 
 ## Safety nets (unchanged, and they hide the Card option)
 
-Names `2T5-*`, `4TE##`/`4TEX##`, the configured system volumes (the system volumes, BLACK/STUDIO-ARCHIVE-A/B, ARCH05/09), any `.2t5-*` marker file and a DIT drive sentinel are never cards: `card_allowed:false`, `choose card` is refused, `role card` is refused, and a remembered card whose volume later carries such a marker is shown as unclassified, not copied. The suggestion for them is ignore.
+Names matching the launch-file archive pattern (DIT_NEVER_CARD_NAME_RE), the configured system volumes, any `.2t5-*` marker file and a DIT drive sentinel are never cards: `card_allowed:false`, `choose card` is refused, `role card` is refused, and a remembered card whose volume later carries such a marker is shown as unclassified, not copied. The suggestion for them is ignore.
 
 ## Deploy seeding (one time per Mac, database rows only)
 

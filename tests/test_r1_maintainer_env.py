@@ -22,6 +22,7 @@ OLD = {
     "NEVER_CARD_NAME_RE": r"^(STUDIO-.*|4TEX?\d+.*)$",
     "HOST_SUFFIXES": [".local", ".ts.net"],
     "CLOUD_FOLDER_NAMES": ["modellibrary"],
+    "ALIASES": {"studio_sys_02.unlock": "drive_copy.unlock", "studio_sys_02.lock": "drive_copy.lock"},
     "SECRETS": os.path.join(HOME, ".private-config", "dit-telegram.env"),
     "REPL_TOKEN_FILE": os.path.join(HOME, ".private-config", "dit-repl.env"),
     "WHEELHOUSE": os.path.join(HOME, ".2t5-dit", "wheelhouse"),
@@ -50,14 +51,14 @@ def test_loading_the_env_file_gives_exactly_the_old_defaults():
     dit_env = _sourced_env()
     assert dit_env, "the file sets nothing"
     got = _run_with(dit_env,
-                    "from dit import config, reports2, drive_detect, guard, decoders\n"
+                    "from dit import config, reports2, drive_detect, guard, decoders, door\n"
                     "print(json.dumps({'EXCLUDED_UUIDS': config.EXCLUDED_UUIDS, 'EXCLUDED_VOLUMES': config.EXCLUDED_VOLUMES, 'DRIVE_COPY_VOLUME': config.DRIVE_COPY_VOLUME,"
                     " 'SYSTEM_VOLUMES': config.SYSTEM_VOLUMES, 'OFF_LIMITS_VOLUMES': config.OFF_LIMITS_VOLUMES, 'OTHER_SENTINELS': config.OTHER_SENTINELS,"
                     " 'NEVER_CARD_NAME_RE': config.NEVER_CARD_NAME_RE, 'HOST_SUFFIXES': config.HOST_SUFFIXES, 'CLOUD_FOLDER_NAMES': config.CLOUD_FOLDER_NAMES,"
                     " 'SECRETS': config.SECRETS, 'REPL_TOKEN_FILE': config.REPL_TOKEN_FILE, 'WHEELHOUSE': config.WHEELHOUSE,"
                     " 'assets_url': config.DEFAULTS['assets_url'], 'legacy': config.LEGACY_ASSETS_URL,"
                     " 'company': reports2.HEADER_DEFAULT['company'], 'fps': config.flag_fps(), 'extra': drive_detect.DEFAULT_EXTRA_PATHS,"
-                    " 'a001': guard.excluded_name('A001'), 'decoders0': decoders.decoder_dirs()[0]}))")
+                    " 'ALIASES': door.ALIASES, 'a001': guard.excluded_name('A001'), 'decoders0': decoders.decoder_dirs()[0]}))")
     for k, v in OLD.items():
         if k == "assets_url":
             assert got["assets_url"] == v and got["legacy"] == v

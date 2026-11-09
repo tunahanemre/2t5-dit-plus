@@ -233,7 +233,7 @@ def seed_once():
 def cleanup_seeded_once():
     """Once per Mac (setting drive_choice_cleanup_1). Before the B1 fix, seeding copied every old `drive` row into drive_choice as a 'target' answer, so system drives
     (system drives ...) were 'remembered as a backup drive'. Remove ONLY rows whose source is 'seed' AND which are a configured system volume
-    (guard.system_volume_name) or an excluded volume (guard.excluded_name / excluded_uuid). NOT the card-name regex: a real backup drive named 2T5-xxx or 4TEX01 keeps its answer.
+    (guard.system_volume_name) or an excluded volume (guard.excluded_name / excluded_uuid). NOT the card-name regex: a real backup drive that only matches the name rule keeps its answer.
     An answer the user gave (any other source) is never touched. Database rows only: no volume is read or written. drive_choice is local to a Mac (not in repl.TABLES / dual).
 
     With no system and no excluded volume configured (the maintainer env file is missing) NOTHING can be judged: return 0 and leave the flag UNSET, so the first start
