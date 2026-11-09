@@ -4,8 +4,11 @@ EVERYTHING under the repo root is scanned, except tests/ (not shipped), .git, .p
 wheels). vendor/, build/ and dist/ ARE scanned. A file the scanner cannot read as text (unreadable, symlink, oversized, binary) is a FAILURE, not a skip, unless it is a known binary
 listed below by path. A new top-level folder fails a test until it is added to SCANNED_TOP (it is scanned either way) or to NOT_SHIPPED.
 
-NO FILE IS EXEMPT from the erase patterns. A future backup-drive format module (NOT built) will be the only allowed place, and it must itself refuse any camera card; when it exists it gets a
-named, narrow allowance here, never a blanket one. The only allowances today are two `rsync --delete` lines of the installers (ALLOW_LINES), each matched by file AND exact text.
+NO FILE IS EXEMPT from the erase patterns. "Format a backup drive"
+is the ONE narrow allowance: the tuple FORMAT_ALLOW = (file, the pattern names, the exact token). It lets ONE source line pass: the argv line of the volume erase in `def _erase` of dit/driveformat.py, whose
+only hits are the two patterns "diskutil erase*" and "diskutil as list items" and which holds the token exactly once in the file. The same line in any other file, a second token in that file, a hit
+of any OTHER pattern on that line, or any other erase shape inside that module (whole-disk erase, partition, zero, secure erase, raw device writes, rsync --delete ...) still fails. The module
+refuses any camera card (tests/test_format_drive.py). The only other allowances are two `rsync --delete` lines of the installers (ALLOW_LINES), each matched by file AND exact text.
 
 The patterns look for the way a disk is erased (a command name followed by its erasing verb, `dd` writing to a device, a write-mode open of /dev/disk*), not for the English words, so the
 safety text that says "never format" does not trip it. Tests (tests/) are not shipped and are not scanned."""
@@ -145,6 +148,30 @@ def _variants(s):
         yield j
 
 
+# "Format a backup drive": (file, pattern names the argv line may hit, the exact token). Narrow on purpose, see the module docstring.
+FORMAT_ALLOW = ("dit/driveformat.py", {"diskutil erase*", "diskutil as list items"}, '"eraseVolume"')
+
+
+def _in_def(text, fname, ln):
+    """True when line `ln` lies inside `def fname` of this source text."""
+    import ast
+    try:
+        for n in ast.walk(ast.parse(text)):
+            if isinstance(n, ast.FunctionDef) and n.name == fname and n.lineno <= ln <= n.end_lineno:
+                return True
+    except SyntaxError:
+        return False
+    return False
+
+
+def _format_allowed(name, rel, text, ln, line):
+    f, names, token = FORMAT_ALLOW
+    if not (rel == f and name in names and token in line and text.count(token) == 1 and _in_def(text, "_erase", ln)):
+        return False
+    rest = line.replace(token, "")                                  # nothing else of the erase family may sit on that line (a second verb, a whole-disk erase ...)
+    return not re.search(r"\b(?:%s|deleteContainer)\b" % _ERASE_VERBS, rest, re.I)
+
+
 def scan_text(text, rel="<text>"):
     hits = []
     for ln, line in logical_lines(text):
@@ -155,6 +182,8 @@ def scan_text(text, rel="<text>"):
                     continue
                 if (rx(v) if callable(rx) else rx.search(v)):
                     if name == "rsync --delete" and any(rel == f and frag in line for f, frag in ALLOW_LINES):
+                        continue
+                    if _format_allowed(name, rel, text, ln, line):
                         continue
                     done.add(name)
                     hits.append((ln, name, line.strip()[:160]))
@@ -372,3 +401,141 @@ def test_a_symlink_named_like_the_bundled_binary_fails(tmp_path):
     link = tmp_path / "vendor" / "ffmpeg" / "ffmpeg"
     link.parent.mkdir(parents=True); link.symlink_to(real)
     assert scan([str(link)], root=str(tmp_path))
+
+
+# ---- "Format a backup drive": the one narrow allowance (spec 10.1) ------------------------------------------------------------------------------------
+FORMAT_FILE = os.path.join(ROOT, "dit", "driveformat.py")
+FORMAT_LINE = 'argv = [CAFFEINATE, "-i", "--", DISKUTIL, "eraseVolume", fmt, new_name, dev]'
+FORMAT_SRC = "def _erase(reviewed, fmt, new_name):\n    dev = 1\n    " + FORMAT_LINE + "\n    return argv\n"
+
+
+def _driveformat_ast():
+    import ast
+    return ast.parse(open(FORMAT_FILE).read())
+
+
+def test_the_allowance_is_one_call_in_one_file():
+    """The real module: its erase line passes, the token occurs exactly once, inside `def _erase`, and nothing else in the tree is allowed."""
+    src = open(FORMAT_FILE).read()
+    assert src.count(FORMAT_ALLOW[2]) == 1
+    ln = next(i for i, l in enumerate(src.splitlines(), 1) if FORMAT_ALLOW[2] in l)
+    assert _in_def(src, "_erase", ln)
+    assert scan_text(FORMAT_SRC, "dit/driveformat.py") == []                                    # the allowance, on a copy of the exact shape
+    assert scan([FORMAT_FILE]) == []                                                           # and the real file
+    f, names, token = FORMAT_ALLOW
+    assert names == {"diskutil erase*", "diskutil as list items"} and f == "dit/driveformat.py"
+
+
+def test_the_same_line_anywhere_else_fails():
+    for rel in ("dit/other.py", "server.py", "ui/format.js", "app/format.go", "bin/format.sh", "dit/driveformat2.py", "tests/x.py", "<text>"):
+        assert scan_text(FORMAT_SRC, rel) != [], rel
+    # outside def _erase, or a second token in the module, or any other pattern on the line: all fail even in the right file
+    assert scan_text("def other():\n    " + FORMAT_LINE + "\n", "dit/driveformat.py") != []
+    assert scan_text(FORMAT_SRC + "def x():\n    y = [DISKUTIL, \"eraseVolume\", a, b, c]\n", "dit/driveformat.py") != []
+    assert scan_text("def _erase(a):\n    argv = [DISKUTIL, \"eraseVolume\", f, n, d, \"eraseDisk\"]\n", "dit/driveformat.py") != []
+    assert scan_text("def _erase(a):\n    subprocess.run('diskutil eraseDisk ExFAT X disk4')\n", "dit/driveformat.py") != []
+
+
+@pytest.mark.parametrize("line", ['subprocess.run([DISKUTIL, "eraseDisk", "ExFAT", n, d])', 'x = ["diskutil", "partitionDisk", d]', "diskutil zeroDisk disk4", "diskutil secureErase 0 disk4", "diskutil apfs deleteContainer disk5",
+                                  "newfs_exfat /dev/rdisk4s1", "mkfs.ext4 /dev/sdb1", "dd if=/dev/zero of=/dev/disk4", 'open("/dev/rdisk4", "wb")', "rsync -a --delete /Volumes/A/ /Volumes/B/",
+                                  "shutil.rmtree(mount)", "hdiutil erase x", "asr restore --source a.dmg --target /Volumes/X --erase", "gpt destroy disk4"])
+def test_every_other_erase_shape_still_fails_inside_the_module(line):
+    assert scan_text("def _erase(a):\n    " + line + "\n", "dit/driveformat.py") != []
+    assert scan_text("def helper(a):\n    " + line + "\n", "dit/driveformat.py") != []
+
+
+def test_the_module_cannot_delete_rename_kill_or_use_a_shell():
+    """AST over dit/driveformat.py: no remove / unlink / rmtree / rmdir / rename, no shell=True, no os.system, no kill, no force flag; the diskutil verbs outside _erase are info, list, unmount, mount;
+    hdiutil is used for `info` only."""
+    import ast
+    tree = _driveformat_ast()
+    bad_attr = {"remove", "unlink", "rmtree", "rmdir", "removedirs", "rename", "renames", "system", "kill", "killpg", "terminate", "send_signal", "popen", "execv", "execvp", "chmod", "chown", "truncate", "symlink", "link"}
+    found = []
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Call):
+            fn = n.func
+            name = fn.attr if isinstance(fn, ast.Attribute) else (fn.id if isinstance(fn, ast.Name) else "")
+            if name in bad_attr:
+                found.append((n.lineno, name))
+            for kw in n.keywords:
+                if kw.arg == "shell" and not (isinstance(kw.value, ast.Constant) and kw.value.value is False):
+                    found.append((n.lineno, "shell"))
+        if isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value in ("-f", "-force", "force", "--force", "forceUnmount", "force-unmount"):
+            found.append((n.lineno, "force flag " + n.value))
+    assert not found, found
+    src = open(FORMAT_FILE).read()
+    for verb in ("eraseDisk", "partitionDisk", "zeroDisk", "randomDisk", "secureErase", "deleteContainer", "deleteVolume", "reformat", "resetFusion", "newfs", "mkfs"):
+        assert verb not in src, verb
+    # every diskutil call outside _erase uses a verb from VERBS_OK; the only literal verb of the erase family is the one in _erase
+    from dit import driveformat
+    assert set(driveformat.VERBS_OK) == {"info", "list", "unmount", "mount"}
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in ("_dsk", "_plist") and n.lineno != 0:
+            first = n.args[0] if n.args else None
+            if isinstance(first, ast.Name):
+                assert first.id == "verb", n.lineno                                  # only the pass-through inside _plist
+            else:
+                assert isinstance(first, ast.Constant) and first.value in (driveformat.VERBS_OK if n.func.id == "_dsk" else ("info", "list")), n.lineno
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in ("run", "Popen", "check_output", "call"):
+            first = n.args[0] if n.args else None
+            if isinstance(first, ast.List):
+                els = first.elts
+                if any(isinstance(e, ast.Name) and e.id == "HDIUTIL" for e in els):
+                    assert isinstance(els[1], ast.Constant) and els[1].value == "info", n.lineno
+                if any(isinstance(e, ast.Name) and e.id == "DISKUTIL" for e in els):
+                    i = [k for k, e in enumerate(els) if isinstance(e, ast.Name) and e.id == "DISKUTIL"][0]
+                    nxt = els[i + 1]
+                    assert (isinstance(nxt, ast.Constant) and nxt.value in driveformat.VERBS_OK + ("eraseVolume",)) or (isinstance(nxt, ast.Name) and nxt.id == "verb"), n.lineno      # "verb" = the pass-through of _dsk, whose callers are checked above
+
+
+def test_only_run_can_reach_erase():
+    """_erase is called only from _execute (and the self-test, which erases its own tiny image); _execute only from run; the module is imported only by server.py, the self-test and tests."""
+    import ast
+    tree = _driveformat_ast()
+    callers = {}
+    refs = {}
+    for fn in [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef,))]:
+        for n in ast.walk(fn):
+            if isinstance(n, ast.Call):
+                c = n.func.id if isinstance(n.func, ast.Name) else (n.func.attr if isinstance(n.func, ast.Attribute) else None)
+                if c in ("_erase", "_execute"):
+                    callers.setdefault(c, set()).add(fn.name)
+            if isinstance(n, ast.Attribute) and n.attr == "_execute":
+                refs.setdefault("_execute", set()).add(fn.name)
+    assert callers.get("_erase") == {"_execute"}, callers
+    assert refs.get("_execute") == {"run"}, refs
+    assert not callers.get("_execute")
+    importers = set()
+    for fp in shipped_files():
+        rel = os.path.relpath(fp, ROOT).replace(os.sep, "/")
+        if rel.endswith(".py") and rel != "dit/driveformat.py":
+            t = open(fp, encoding="utf-8", errors="replace").read()
+            if re.search(r"^\s*(?:from\s+dit\s+import\s+[^\n#]*\bdriveformat\b|from\s+dit\.driveformat\b|import\s+dit\.driveformat\b|from\s+\.\s+import\s+[^\n#]*\bdriveformat\b|from\s+\.driveformat\b)", t, re.M):
+                importers.add(rel)
+    assert importers == {"server.py", "dit/formatselftest.py"}, importers
+    st = open(os.path.join(ROOT, "dit", "formatselftest.py")).read()
+    assert len(re.findall(r"driveformat\._erase\(", st)) == 1
+
+
+def test_door_and_ui_cannot_format():
+    from dit import door
+    for verb in ("volume.format", "drive.format", "card.format", "volume.erase", "media.delete"):
+        assert verb in door.NEVER, verb
+    assert not [k for k in getattr(door, "VERBS", {}) if "format" in k or "erase" in k]
+    for sub in ("ui", "app"):
+        for dp, dn, fn in os.walk(os.path.join(ROOT, sub)):
+            dn[:] = [d for d in dn if d not in SKIP_ANY]
+            for f in fn:
+                p = os.path.join(dp, f)
+                try:
+                    t = open(p, encoding="utf-8").read()
+                except (OSError, UnicodeDecodeError):
+                    continue
+                assert "eraseVolume" not in t and "eraseDisk" not in t, p
+    srv = open(os.path.join(ROOT, "server.py")).read()
+    assert "eraseVolume" not in srv and "/api/drive/format/" in srv
+
+
+BAD += ['subprocess.run(["diskutil", "eraseVolume", fmt, name, dev])', "diskutil eraseVolume JHFS+ NAME disk4s1", 'exec.Command("diskutil", "eraseVolume", "ExFAT", "X", "disk4s1")', "diskutil eraseVolume ExFAT X $DEV"]
+FINE += ['subprocess.run([DISKUTIL, "list", "-plist", whole])', "diskutil list -plist disk4", "diskutil info -plist disk4s1", 'subprocess.run([DISKUTIL, "unmount", device])', "diskutil unmount disk4s1", "diskutil mount disk4s1",
+         "the format button never runs a card", "# eraseVolume is called in one place only"]

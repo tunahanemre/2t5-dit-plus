@@ -1,0 +1,152 @@
+{
+ "container_list": null,
+ "info": {
+  "Bootable": false,
+  "BusProtocol": "Disk Image",
+  "CanBeMadeBootable": false,
+  "CanBeMadeBootableRequiresDestroy": false,
+  "Content": "DOS_FAT_32",
+  "DeviceBlockSize": 512,
+  "DeviceIdentifier": "disk20s1",
+  "DeviceNode": "/dev/disk20s1",
+  "DeviceTreePath": "IODeviceTree:/",
+  "Ejectable": true,
+  "EjectableMediaAutomaticUnderSoftwareControl": true,
+  "EjectableOnly": true,
+  "FilesystemName": "MS-DOS FAT32",
+  "FilesystemType": "msdos",
+  "FilesystemUserVisibleName": "MS-DOS (FAT32)",
+  "FreeSpace": 99096576,
+  "GlobalPermissionsEnabled": false,
+  "IOKitSize": 100662784,
+  "IORegistryEntryName": "Untitled 1",
+  "Internal": false,
+  "MediaName": "",
+  "MediaType": "Generic",
+  "MountPoint": "/private/var/folders/xx/yyyyyyyy/T/ditvols-tcu44sb7/FAT32-MBR",
+  "OSInternalMedia": false,
+  "ParentWholeDisk": "disk20",
+  "PartitionMapPartition": true,
+  "PartitionMapPartitionOffset": 512,
+  "RAIDMaster": false,
+  "RAIDSlice": false,
+  "Removable": true,
+  "RemovableMedia": true,
+  "RemovableMediaOrExternalDevice": true,
+  "SMARTDeviceSpecificKeysMayVaryNotGuaranteed": {},
+  "SMARTStatus": "Not Supported",
+  "Size": 100662784,
+  "SupportsGlobalPermissionsDisable": false,
+  "SystemImage": false,
+  "TotalSize": 99097600,
+  "VolumeAllocationBlockSize": 512,
+  "VolumeName": "FAT32-MBR",
+  "VolumeSize": 99097600,
+  "VolumeUUID": "63DFEBCB-046B-3FD9-B316-83A2D3975259",
+  "WholeDisk": false,
+  "Writable": true,
+  "WritableMedia": true,
+  "WritableVolume": true
+ },
+ "lists": {
+  "disk20": {
+   "AllDisks": [
+    "disk20",
+    "disk20s1"
+   ],
+   "AllDisksAndPartitions": [
+    {
+     "Content": "FDisk_partition_scheme",
+     "DeviceIdentifier": "disk20",
+     "OSInternal": false,
+     "Partitions": [
+      {
+       "Content": "DOS_FAT_32",
+       "DeviceIdentifier": "disk20s1",
+       "MountPoint": "/private/var/folders/xx/yyyyyyyy/T/ditvols-tcu44sb7/FAT32-MBR",
+       "Size": 100662784,
+       "VolumeName": "FAT32-MBR",
+       "VolumeUUID": "63DFEBCB-046B-3FD9-B316-83A2D3975259"
+      }
+     ],
+     "Size": 100663296
+    }
+   ],
+   "VolumesFromDisks": [
+    "FAT32-MBR"
+   ],
+   "WholeDisks": [
+    "disk20"
+   ]
+  }
+ },
+ "name": "fat32_mbr",
+ "v": {
+  "bus": "Disk Image",
+  "capacity": 99097600,
+  "device": "disk20s1",
+  "disk_image": true,
+  "ejectable": true,
+  "free": 99096576,
+  "fs": "MS-DOS FAT32",
+  "hw_serial": null,
+  "internal": false,
+  "model": "Disk Image",
+  "mount": "/private/var/folders/xx/yyyyyyyy/T/ditvols-tcu44sb7/FAT32-MBR",
+  "name": "FAT32-MBR",
+  "readonly_mount": false,
+  "removable": true,
+  "serial_alt": null,
+  "volume_name": "FAT32-MBR",
+  "volume_uuid": "63DFEBCB-046B-3FD9-B316-83A2D3975259",
+  "whole_disk": "disk20",
+  "writable": true
+ },
+ "winfos": {
+  "disk20": {
+   "Bootable": false,
+   "BusProtocol": "Disk Image",
+   "CanBeMadeBootable": false,
+   "CanBeMadeBootableRequiresDestroy": false,
+   "Content": "FDisk_partition_scheme",
+   "DeviceBlockSize": 512,
+   "DeviceIdentifier": "disk20",
+   "DeviceNode": "/dev/disk20",
+   "DeviceTreePath": "IODeviceTree:/",
+   "Ejectable": true,
+   "EjectableMediaAutomaticUnderSoftwareControl": true,
+   "EjectableOnly": true,
+   "FreeSpace": 0,
+   "GlobalPermissionsEnabled": false,
+   "IOKitSize": 100663296,
+   "IORegistryEntryName": "Apple read/write Media",
+   "Internal": false,
+   "LowLevelFormatSupported": false,
+   "MediaName": "Disk Image",
+   "MediaType": "Generic",
+   "MountPoint": "",
+   "OS9DriversInstalled": false,
+   "OSInternalMedia": false,
+   "ParentWholeDisk": "disk20",
+   "PartitionMapPartition": false,
+   "RAIDMaster": false,
+   "RAIDSlice": false,
+   "Removable": true,
+   "RemovableMedia": true,
+   "RemovableMediaOrExternalDevice": true,
+   "SMARTDeviceSpecificKeysMayVaryNotGuaranteed": {},
+   "SMARTStatus": "Not Supported",
+   "Size": 100663296,
+   "SupportsGlobalPermissionsDisable": false,
+   "SystemImage": false,
+   "TotalSize": 100663296,
+   "VirtualOrPhysical": "Virtual",
+   "VolumeName": "",
+   "VolumeSize": 0,
+   "WholeDisk": true,
+   "Writable": true,
+   "WritableMedia": true,
+   "WritableVolume": false
+  }
+ }
+}

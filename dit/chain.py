@@ -79,7 +79,33 @@ class Hub:
         self.last_wake = None
         self.tasks = {}                       # reverify / index tasks
         self.indexer = None
+        self.format_notes = {}               # volume name (lower case) -> "Formatted by DIT+ today": shown with the ask-once prompt of a drive this app just formatted
+        self.format_holds = []               # drive format (dit/driveformat.py): {mounts, wholes, until}; while a hold is live no attach / detach event for that drive is acted on (no ask-once, no card detection, no re-index)
         self._stop = threading.Event()
+
+    # ---- drive format hold -----------------------------------------------
+    def hold_format(self, mounts=(), wholes=()):
+        """Hold a drive's mount events while it is probed or formatted. -> a token for release_format."""
+        h = {"mounts": {m for m in mounts if m}, "wholes": {w for w in wholes if w}, "until": None}
+        with self.lock:
+            self.format_holds.append(h)
+        return h
+
+    def release_format(self, h, grace=6.0):
+        """The hold ends `grace` seconds from now (the watcher's late events for the same drive are still swallowed), then it is dropped."""
+        with self.lock:
+            h["until"] = time.time() + grace
+
+    def format_held(self, mount=None, v=None):
+        now = time.time()
+        with self.lock:
+            self.format_holds[:] = [h for h in self.format_holds if h["until"] is None or h["until"] > now]
+            for h in self.format_holds:
+                if mount and mount in h["mounts"]:
+                    return True
+                if v and v.get("whole_disk") and v["whole_disk"] in h["wholes"]:
+                    return True
+        return False
 
     # ---- lifecycle -------------------------------------------------------
     def start(self):
@@ -314,6 +340,8 @@ class Hub:
     def _attach(self, mount):
         if self.ignore.get(mount, 0) > time.time():
             return
+        if self.format_held(mount):
+            return
         if guard.excluded_name(os.path.basename(mount.rstrip("/"))):
             nm0 = os.path.basename(mount.rstrip("/"))
             if not guard.system_volume_name(nm0):                  # a system volume is always there; any other excluded name gets ONE alert so a card with that label is not ignored in silence (audit N6)
@@ -325,6 +353,8 @@ class Hub:
             return
         v = volumes.probe(mount)
         if not v:
+            return
+        if self.format_held(mount, v):                              # the new volume of a drive that was just formatted: the format code attaches it itself, after its checks
             return
         kind, why = volumes.classify(v)
         prev = self.vols.get(mount) or {}
@@ -404,6 +434,9 @@ class Hub:
         v["drive_key"] = row["drive_key"] if row else choice.make_key(v)
         if row is None:
             sug, sw = choice.suggest(v, kind, why)
+            note = self.format_notes.pop((v.get("volume_name") or v.get("name") or "").lower(), None)
+            if note:
+                sug, sw = None, "%s. It is empty: choose Backup drive to use it again, or Ignore. %s" % (note, sw or "")       # never silently asked about as a card
             v.update(kind="needs_choice", suggestion=sug, sug_why=sw, was_kind=kind)
             audit.log("drive_needs_choice", name=v["name"], key=v["drive_key"], suggestion=sug, mount=mount)
             aid = notify.alert("new_drive", "New drive: %s. Choose what it is: camera card, backup drive, or ignore. Nothing has been done to it." % v["name"],
@@ -551,6 +584,8 @@ class Hub:
 
     def _detach(self, mount):
         if self.ignore.get(mount, 0) > time.time():
+            return
+        if self.format_held(mount):                                 # a drive that is being formatted (or probed for it) is not "unplugged"
             return
         v = self.vols.pop(mount, None)
         if not v:

@@ -1,0 +1,160 @@
+{
+ "container_list": null,
+ "info": {
+  "Bootable": false,
+  "BusProtocol": "Disk Image",
+  "CanBeMadeBootable": false,
+  "CanBeMadeBootableRequiresDestroy": false,
+  "Content": "Apple_HFS",
+  "DeviceBlockSize": 512,
+  "DeviceIdentifier": "disk20s2",
+  "DeviceNode": "/dev/disk20s2",
+  "DeviceTreePath": "IODeviceTree:/",
+  "Ejectable": true,
+  "EjectableMediaAutomaticUnderSoftwareControl": true,
+  "EjectableOnly": true,
+  "FilesystemName": "Journaled HFS+",
+  "FilesystemType": "hfs",
+  "FilesystemUserVisibleName": "Mac OS Extended (Journaled)",
+  "FreeSpace": 97746944,
+  "GlobalPermissionsEnabled": false,
+  "IOKitSize": 100630528,
+  "IORegistryEntryName": "disk image",
+  "Internal": false,
+  "JournalOffset": 12288,
+  "JournalSize": 524288,
+  "MediaName": "",
+  "MediaType": "Generic",
+  "MountPoint": "/private/var/folders/xx/yyyyyyyy/T/ditvols-tcu44sb7/HFS-APM",
+  "OSInternalMedia": false,
+  "ParentWholeDisk": "disk20",
+  "PartitionMapPartition": true,
+  "PartitionMapPartitionOffset": 32768,
+  "RAIDMaster": false,
+  "RAIDSlice": false,
+  "Removable": true,
+  "RemovableMedia": true,
+  "RemovableMediaOrExternalDevice": true,
+  "SMARTDeviceSpecificKeysMayVaryNotGuaranteed": {},
+  "SMARTStatus": "Not Supported",
+  "Size": 100630528,
+  "SupportsGlobalPermissionsDisable": true,
+  "SystemImage": false,
+  "TotalSize": 100630528,
+  "VolumeAllocationBlockSize": 4096,
+  "VolumeName": "HFS-APM",
+  "VolumeSize": 100630528,
+  "VolumeUUID": "CB67D9A5-4CB3-3711-A11D-6AD6FE78D0B8",
+  "WholeDisk": false,
+  "Writable": true,
+  "WritableMedia": true,
+  "WritableVolume": true
+ },
+ "lists": {
+  "disk20": {
+   "AllDisks": [
+    "disk20",
+    "disk20s1",
+    "disk20s2"
+   ],
+   "AllDisksAndPartitions": [
+    {
+     "Content": "Apple_partition_scheme",
+     "DeviceIdentifier": "disk20",
+     "OSInternal": false,
+     "Partitions": [
+      {
+       "Content": "Apple_partition_map",
+       "DeviceIdentifier": "disk20s1",
+       "Size": 32256
+      },
+      {
+       "Content": "Apple_HFS",
+       "DeviceIdentifier": "disk20s2",
+       "MountPoint": "/private/var/folders/xx/yyyyyyyy/T/ditvols-tcu44sb7/HFS-APM",
+       "Size": 100630528,
+       "VolumeName": "HFS-APM",
+       "VolumeUUID": "CB67D9A5-4CB3-3711-A11D-6AD6FE78D0B8"
+      }
+     ],
+     "Size": 100663296
+    }
+   ],
+   "VolumesFromDisks": [
+    "HFS-APM"
+   ],
+   "WholeDisks": [
+    "disk20"
+   ]
+  }
+ },
+ "name": "hfs_apm",
+ "v": {
+  "bus": "Disk Image",
+  "capacity": 100630528,
+  "device": "disk20s2",
+  "disk_image": true,
+  "ejectable": true,
+  "free": 97746944,
+  "fs": "Journaled HFS+",
+  "hw_serial": null,
+  "internal": false,
+  "model": "Disk Image",
+  "mount": "/private/var/folders/xx/yyyyyyyy/T/ditvols-tcu44sb7/HFS-APM",
+  "name": "HFS-APM",
+  "readonly_mount": false,
+  "removable": true,
+  "serial_alt": null,
+  "volume_name": "HFS-APM",
+  "volume_uuid": "CB67D9A5-4CB3-3711-A11D-6AD6FE78D0B8",
+  "whole_disk": "disk20",
+  "writable": true
+ },
+ "winfos": {
+  "disk20": {
+   "Bootable": false,
+   "BusProtocol": "Disk Image",
+   "CanBeMadeBootable": false,
+   "CanBeMadeBootableRequiresDestroy": false,
+   "Content": "Apple_partition_scheme",
+   "DeviceBlockSize": 512,
+   "DeviceIdentifier": "disk20",
+   "DeviceNode": "/dev/disk20",
+   "DeviceTreePath": "IODeviceTree:/",
+   "Ejectable": true,
+   "EjectableMediaAutomaticUnderSoftwareControl": true,
+   "EjectableOnly": true,
+   "FreeSpace": 0,
+   "GlobalPermissionsEnabled": false,
+   "IOKitSize": 100663296,
+   "IORegistryEntryName": "Apple read/write Media",
+   "Internal": false,
+   "LowLevelFormatSupported": false,
+   "MediaName": "Disk Image",
+   "MediaType": "Generic",
+   "MountPoint": "",
+   "OS9DriversInstalled": false,
+   "OSInternalMedia": false,
+   "ParentWholeDisk": "disk20",
+   "PartitionMapPartition": false,
+   "RAIDMaster": false,
+   "RAIDSlice": false,
+   "Removable": true,
+   "RemovableMedia": true,
+   "RemovableMediaOrExternalDevice": true,
+   "SMARTDeviceSpecificKeysMayVaryNotGuaranteed": {},
+   "SMARTStatus": "Not Supported",
+   "Size": 100663296,
+   "SupportsGlobalPermissionsDisable": false,
+   "SystemImage": false,
+   "TotalSize": 100663296,
+   "VirtualOrPhysical": "Virtual",
+   "VolumeName": "",
+   "VolumeSize": 0,
+   "WholeDisk": true,
+   "Writable": true,
+   "WritableMedia": true,
+   "WritableVolume": false
+  }
+ }
+}
