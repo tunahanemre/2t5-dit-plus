@@ -20,8 +20,8 @@
     next: '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M8 5v14l9-7zM17 5h2v14h-2z"/></svg>',
     max: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
   };
-  /* aspect presets: label, ratio, palette color of the frame line. 2.35:1 is ALWAYS first; 2.39:1 stays. 2.35 shares 2.39's color: they are one family. */
-  const RATIOS = [['2.35:1', 2.35, 'p2'], ['16:9', 16 / 9, 'p1'], ['9:16', 9 / 16, 'p0'], ['4:3', 4 / 3, 'p4'], ['1:1', 1, 'p3'], ['4:5', .8, 'p5'], ['2.39:1', 2.39, 'p2'], ['1.85:1', 1.85, 'p6'], ['2:1', 2, 'p7']];
+  /* aspect presets: label, ratio, palette color of the frame line. 2.35:1 is ALWAYS first; 2.39:1 stays. 2.35 has its own color (p8) so it never reads as 2.39. */
+  const RATIOS = [['2.35:1', 2.35, 'p8'], ['16:9', 16 / 9, 'p1'], ['9:16', 9 / 16, 'p0'], ['4:3', 4 / 3, 'p4'], ['1:1', 1, 'p3'], ['4:5', .8, 'p5'], ['2.39:1', 2.39, 'p2'], ['1.85:1', 1.85, 'p6'], ['2:1', 2, 'p7']];
   const OPS = [['mask', 'Outside the frame'], ['lines', 'Frame lines and labels'], ['grid', 'Grid, centre and safe areas'], ['fc', 'False color'], ['zebra', 'Zebra'], ['peak', 'Focus peaking']];
   const PEAK = { red: [1, .1, .1], green: [.1, 1, .25], white: [1, 1, 1] }, PSENS = [.30, .18, .10];
   const defCfg = () => ({ r: [], custom: '', active: '', off: {}, cross: false, thirds: false, safe: 'off', op: { mask: 60, lines: 100, grid: 100, fc: 100, zebra: 100, peak: 100 } });
@@ -388,11 +388,12 @@
   function guides() {
     const p = P; if (!p) return; const g = $('#pl-guides', p.root), fr = $('#pl-frame', p.root), W = fr.clientWidth, H = fr.clientHeight, a = W / H, cfg = p.cfg, F = frames();
     if (!W || !H) return; const rects = F.map(([s, r]) => { let w, h, x, y; if (r >= a) { w = W; h = W / r; x = 0; y = (H - h) / 2; } else { h = H; w = H * r; y = 0; x = (W - w) / 2 + ((cfg.off && cfg.off[s]) || 0) * (W - w) / 2; } return { s, x, y, w, h }; });
+    rects.forEach((q, i) => { q.r = rects.slice(0, i).some((o) => Math.abs(o.y - q.y) < 24 && Math.abs(o.x - q.x) < 80); });   /* two label tabs closer than a tab: the later one hangs on the right */
     const act = rects.find((q) => q.s === cfg.active) || rects[0] || { x: 0, y: 0, w: W, h: H };
     const px = (q) => `left:${q.x.toFixed(1)}px;top:${q.y.toFixed(1)}px;width:${q.w.toFixed(1)}px;height:${q.h.toFixed(1)}px`;
     let h = '';
     if (rects.length && cfg.op.mask > 0) h += `<div class="ov-mask" style="${px(act)};--ma:${cfg.op.mask / 100}"></div>`;
-    h += `<div class="ov-lines" style="--lo:${cfg.op.lines / 100}">${rects.map((q) => { const drag = q.w < W - 1; return `<div class="ov-fr ${colOf(q.s)}" style="${px(q)}"><button type="button" class="ov-lab${drag ? ' drag' : ''}" data-ovdrag="${esc(q.s)}" ${drag ? `title="Drag left or right (or Left / Right keys) to check a reframe"` : 'tabindex="-1"'} aria-label="${esc(q.s)} frame${drag ? ', adjustable' : ''}">${esc(q.s)}${drag ? ' &#8596;' : ''}</button></div>`; }).join('')}</div>`;
+    h += `<div class="ov-lines" style="--lo:${cfg.op.lines / 100}">${rects.map((q) => { const drag = q.w < W - 1; return `<div class="ov-fr ${colOf(q.s)}" style="${px(q)}"><button type="button" class="ov-lab${drag ? ' drag' : ''}${q.r ? ' r' : ''}" data-ovdrag="${esc(q.s)}" ${drag ? `title="Drag left or right (or Left / Right keys) to check a reframe"` : 'tabindex="-1"'} aria-label="${esc(q.s)} frame${drag ? ', adjustable' : ''}">${esc(q.s)}${drag ? ' &#8596;' : ''}</button></div>`; }).join('')}</div>`;
     let gr = ''; const L = (cls, st) => `<i class="${cls}" style="${st}"></i>`;
     if (cfg.thirds) for (let k = 1; k < 3; k++) { gr += L('gv', `left:${(act.x + act.w * k / 3).toFixed(1)}px;top:${act.y}px;height:${act.h}px`); gr += L('gh', `top:${(act.y + act.h * k / 3).toFixed(1)}px;left:${act.x}px;width:${act.w}px`); }
     if (cfg.cross) { const cx = act.x + act.w / 2, cy = act.y + act.h / 2; gr += L('gh cr', `left:${(cx - 14).toFixed(1)}px;top:${cy.toFixed(1)}px;width:28px`) + L('gv cr', `left:${cx.toFixed(1)}px;top:${(cy - 14).toFixed(1)}px;height:28px`); }

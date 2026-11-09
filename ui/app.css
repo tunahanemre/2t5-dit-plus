@@ -6,16 +6,16 @@
    Tokens, grip and arrange rules follow 01-APPS/assets/code/ui/app.css (copy, not a link). Feature components (links, sound rows, Match, drawers, tiles): features.css. */
 :root,:root[data-theme="dark"]{--bg:#06070A;--surface:#0F1115;--surface2:#151820;--ink:#EEF1F6;--muted:#A3ACBA;--faint:#6E7788;--line:#222733;--line2:#323947;--accent:#35D0FF;--accent-soft:rgba(53,208,255,.11);--accent-ink:#04141B;
   --ok:#2EF08A;--warn:#FFB224;--bad:#FF5242;--ok-text:#2EF08A;--bad-text:#FF5242;--info:#62AEFF;--grey:#8a8e97;--track:#1B2029;--on-bad:#fff;
-  --p0:#FF7A45;--p1:#35C2FF;--p2:#B98BFF;--p3:#3DDC97;--p4:#FFCF4A;--p5:#FF5D8F;--p6:#7AA2FF;--p7:#9AA5B5;--on-pc:#07080B;--wave-bg:#0A0C10;
+  --p0:#FF7A45;--p1:#35C2FF;--p2:#B98BFF;--p3:#3DDC97;--p4:#FFCF4A;--p5:#FF5D8F;--p6:#7AA2FF;--p7:#9AA5B5;--p8:#B8E639;--on-pc:#07080B;--wave-bg:#0A0C10;
   --glow-a:color-mix(in srgb,var(--accent) 55%,transparent);--glow-ok:color-mix(in srgb,var(--ok) 60%,transparent);--glow-warn:color-mix(in srgb,var(--warn) 55%,transparent);--glow-bad:color-mix(in srgb,var(--bad) 55%,transparent);
   --shadow:0 18px 50px rgba(0,0,0,.6);--scrim:rgba(2,3,5,.7);--hi:color-mix(in srgb,#fff 4%,transparent);color-scheme:dark}
 :root[data-theme="light"]{--bg:#E7EAEF;--surface:#FFFFFF;--surface2:#F3F5F8;--ink:#0A0C10;--muted:#4A5362;--faint:#6F798A;--line:#D5DAE2;--line2:#BCC3CE;--accent:#006FA0;--accent-soft:rgba(0,111,160,.09);--accent-ink:#FFFFFF;
   --ok:#087A40;--warn:#9A5200;--bad:#CF2A1B;--ok-text:#07713B;--bad-text:#B5251A;--info:#1F62C9;--grey:#6F798A;--track:#DDE2E9;--on-bad:#fff;
-  --p0:#D9480F;--p1:#0A83C4;--p2:#7C3FD1;--p3:#0E8C5E;--p4:#B88600;--p5:#C2255C;--p6:#3B5BDB;--p7:#5F6B7C;--on-pc:#FFFFFF;--wave-bg:#EEF1F5;
+  --p0:#D9480F;--p1:#0A83C4;--p2:#7C3FD1;--p3:#0E8C5E;--p4:#B88600;--p5:#C2255C;--p6:#3B5BDB;--p7:#5F6B7C;--p8:#587400;--on-pc:#FFFFFF;--wave-bg:#EEF1F5;
   --glow-a:transparent;--glow-ok:transparent;--glow-warn:transparent;--glow-bad:transparent;
   --shadow:0 14px 40px rgba(20,30,50,.22);--scrim:rgba(20,26,38,.45);--hi:transparent;color-scheme:light}
 @media (prefers-color-scheme:light){:root:not([data-theme]){--bg:#E7EAEF;--surface:#FFFFFF;--surface2:#F3F5F8;--ink:#0A0C10;--muted:#4A5362;--faint:#6F798A;--line:#D5DAE2;--line2:#BCC3CE;--accent:#006FA0;--accent-soft:rgba(0,111,160,.09);--accent-ink:#FFFFFF;
-  --ok:#087A40;--warn:#9A5200;--bad:#CF2A1B;--ok-text:#07713B;--bad-text:#B5251A;--info:#1F62C9;--grey:#6F798A;--track:#DDE2E9;--p0:#D9480F;--p1:#0A83C4;--p2:#7C3FD1;--p3:#0E8C5E;--p4:#B88600;--p5:#C2255C;--p6:#3B5BDB;--p7:#5F6B7C;--on-pc:#FFFFFF;--wave-bg:#EEF1F5;
+  --ok:#087A40;--warn:#9A5200;--bad:#CF2A1B;--ok-text:#07713B;--bad-text:#B5251A;--info:#1F62C9;--grey:#6F798A;--track:#DDE2E9;--p0:#D9480F;--p1:#0A83C4;--p2:#7C3FD1;--p3:#0E8C5E;--p4:#B88600;--p5:#C2255C;--p6:#3B5BDB;--p7:#5F6B7C;--p8:#587400;--on-pc:#FFFFFF;--wave-bg:#EEF1F5;
   --glow-a:transparent;--glow-ok:transparent;--glow-warn:transparent;--glow-bad:transparent;--shadow:0 14px 40px rgba(20,30,50,.22);--scrim:rgba(20,26,38,.45);--hi:transparent;color-scheme:light}}
 :root{--r:0;--rc:0;--rad:0;--rad-s:0;--t1:12px;--t2:14px;--t3:16px;--t4:20px;--t5:28px;--hero:32px;--s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:24px;--tap:36px;--gap:16px;
   --mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace;--sans:system-ui,-apple-system,"SF Pro Display","Segoe UI",Roboto,sans-serif;--font-num:var(--mono);--font-disp:var(--sans);
