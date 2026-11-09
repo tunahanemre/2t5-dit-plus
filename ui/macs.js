@@ -133,7 +133,7 @@
     /* Path says what is wrong when Tailscale is missing, signed out or does not see that Mac (the plain sentence from the server) */
     put(c.path, ts.state !== 'running' ? ts.message || 'Tailscale is not available' : !dev ? ts.message || 'Not seen on the Tailscale network'
       : !dev.online ? 'Offline on the Tailscale network' : dev.direct ? 'Direct' : dev.relay ? 'Through a relay (' + (RELAY[String(dev.relay).toLowerCase()] || String(dev.relay).toUpperCase()) + '): slower' : 'Not connected yet');
-    put(c.lat, dev && dev.latency_ms != null ? Math.round(dev.latency_ms) + ' ms' : dev ? 'Not reported by Tailscale' : '');
+    put(c.lat, m.self ? '' : m.state !== 'away' && m.rtt_ms != null ? 'Round trip: ' + m.rtt_ms + ' ms' : '');      /* the timed status call sync already makes; away or this Mac: a dash */
     put(c.ip4, dev && dev.ipv4); put(c.ip6, dev && dev.ipv6);
     put(c.dn, dev && (dev.dns || dev.host)); put(c.os, dev && dev.os);
     put(c.seen, dev ? (dev.online ? 'Online now' : dev.last_seen ? fmtTime(dev.last_seen) : 'Not seen') : '');

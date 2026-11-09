@@ -1071,7 +1071,7 @@ class NodeSync(threading.Thread):
         last = None
         for base in order:
             try:
-                code, j, _ = _call(base, "/api/node/status", timeout=3)
+                t0 = time.monotonic(); code, j, _ = _call(base, "/api/node/status", timeout=3); self._rtt_ms = round((time.monotonic() - t0) * 1000)      # the status call sync already makes, timed: no extra probe
             except PeerDown as e:
                 last = e; continue
             if code == 200:
@@ -1117,11 +1117,11 @@ class NodeSync(threading.Thread):
         was = (e.get("up"), e.get("display_name"), e.get("state"))
         if self._reached:
             ps = self._reached[1]
-            e.update(up=True, last_seen=time.time(), uuid=ps.get("uuid"), slot=ps.get("slot"), name=ps.get("name"), computer_name=ps.get("computer_name"), display_name=ps.get("display_name"),
+            e.update(up=True, rtt_ms=getattr(self, "_rtt_ms", None), last_seen=time.time(), uuid=ps.get("uuid"), slot=ps.get("slot"), name=ps.get("name"), computer_name=ps.get("computer_name"), display_name=ps.get("display_name"),
                      name_at=ps.get("name_at"), version=ps.get("version"), protocol=ps.get("protocol"))
             e.pop("down_since", None)
         else:
-            e["up"] = False
+            e["up"] = False; e["rtt_ms"] = None
             e.setdefault("down_since", time.time())        # the page raises the "Mac is away" alert only after this has lasted a minute (a one-poll blip is not an alert)
         e.update(base=base, state=st.get("state"), code=st.get("code") or {"synced": "ok", "catching_up": "catching_up", "starting": "catching_up"}.get(st.get("state"), "paused"), reason=st.get("reason"), left=st.get("left"), files_pending=st.get("files_pending"), synced_at=st.get("synced_at"))
         self.pinfo[base] = e
@@ -1457,7 +1457,7 @@ def mac_entry(e):
     nm = e.get("display_name") or e.get("computer_name") or e.get("name") or "Other Mac"
     return {"id": e.get("uuid") or e.get("base"), "self": False, "name": nm, "computer_name": e.get("computer_name") or e.get("name"), "state": state, "cause": cause,
             "note": "Catching up" if state == "connected" and code == "catching_up" else None, "peer_slot": e.get("slot"), "code": ("ok" if code in (None, "paused") and state == "connected" else code),
-            "away_s": int(max(0, time.time() - e["down_since"])) if state == "away" and e.get("down_since") else 0,
+            "away_s": int(max(0, time.time() - e["down_since"])) if state == "away" and e.get("down_since") else 0, "rtt_ms": e.get("rtt_ms") if up else None,
             "last_seen": e.get("last_seen"), "url": e.get("base"), "slot": e.get("slot"), "version": e.get("version"), "protocol": e.get("protocol"), "sync_state": stt,
             "synced_at": e.get("synced_at"), "rows_waiting": e.get("left"), "files_waiting": e.get("files_pending")}
 

@@ -21,7 +21,7 @@ NOW = time.time()
 ME = {"id": "u-me", "self": True, "name": "Edit Suite", "computer_name": "Edit Suite", "state": "self", "cause": None, "note": None, "last_seen": None, "url": None, "slot": 0,
       "version": "2.0.0", "protocol": 5, "custom": False, "pending_for": []}
 PEER = {"id": "u-b", "self": False, "name": "DIT Cart", "computer_name": "DIT Cart", "state": "connected", "cause": None, "note": None, "last_seen": NOW, "url": "http://100.64.0.2:2560",
-        "slot": 1, "code": "ok", "away_s": 0, "version": "2.0.0", "protocol": 5, "sync_state": "synced", "synced_at": NOW - 30, "rows_waiting": 0, "files_waiting": 0}
+        "slot": 1, "code": "ok", "away_s": 0, "rtt_ms": 42, "version": "2.0.0", "protocol": 5, "sync_state": "synced", "synced_at": NOW - 30, "rows_waiting": 0, "files_waiting": 0}
 STATE = {"macs": [dict(ME), dict(PEER)], "ts": "running", "delay": 0}
 LINK = {"role": "node", "state": "synced", "tone": "ok", "text": "Synced with DIT Cart (3 s ago)", "peer": "DIT Cart"}
 DEV = {"host": "dit-cart", "dns": "dit-cart.tailnet-example.ts.net", "ipv4": "100.64.0.2", "ipv6": "fd7a:115c:a1e0::2", "online": True, "last_seen": NOW, "os": "macOS", "direct": True, "relay": None, "latency_ms": None}
@@ -174,6 +174,7 @@ try:
         pos = [txt.upper().find(h) for h in order]
         ok("popup-order-%s" % tag, pos == sorted(pos) and min(pos) >= 0, pos)
         ok("popup-words-%s" % tag, "Sync version" in txt and "changes" in txt.lower() and "PROTOCOL" not in txt.replace("Protocol", "") and "dit-cart.tailnet-example.ts.net" in txt and "100.64.0.2" in txt, txt[:400])
+        ok("popup-round-trip-%s" % tag, "Round trip: 42 ms" in txt and "Not reported" not in txt, txt[:300])
         box0 = pg.evaluate("(()=>{const r=document.querySelector('.dlg.mx').getBoundingClientRect();return[r.width,r.height]})()")
         rows0 = pg.evaluate("[...document.querySelectorAll('.dlg.mx .mx-r')].map(r=>Math.round(r.getBoundingClientRect().top))")
         exp_w = min(640, width - 32); exp_h = min(560, 900 - 32)
@@ -191,9 +192,10 @@ try:
         pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
         ok("popup-esc-focus-%s" % tag, not pg.query_selector(".dlg.mx") and pg.evaluate("document.activeElement.dataset.mac")=="u-b", pg.evaluate("document.activeElement.outerHTML.slice(0,80)"))
         # relay + away popup
-        STATE.update(direct=False); STATE["macs"][1].update(state="away", code="away", cause="Not reachable from this Mac", last_seen=NOW - 7200); poll_wait(pg)
+        STATE.update(direct=False); STATE["macs"][1].update(state="away", code="away", rtt_ms=None, cause="Not reachable from this Mac", last_seen=NOW - 7200); poll_wait(pg)
         ic()[1].click(); pg.wait_for_selector(".dlg.mx .mx-r"); pg.wait_for_timeout(400)
         t2 = pg.inner_text(".dlg.mx")
+        ok("popup-away-latency-dash-%s" % tag, "Round trip" not in t2 and pg.evaluate("(()=>{const r=[...document.querySelectorAll('.dlg.mx .mx-r')].find(x=>x.querySelector('dt').textContent==='Latency');return r.querySelector('.mx-v').textContent})()") == "—", t2[:300])
         ok("popup-away-%s" % tag, "Not reachable from this Mac" in t2 and "Through a relay (Frankfurt): slower" in t2, t2[:300])
         sh(pg, "popups", "popup-away-%s.png" % tag)
         pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
