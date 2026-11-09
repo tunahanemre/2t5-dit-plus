@@ -126,6 +126,32 @@ def test_fetch_file_a_legitimate_report_still_syncs_and_is_checked(macs, monkeyp
     assert not os.path.exists(os.path.join(data, "reports", "c.pdf"))
 
 
+def test_legitimate_layouts_still_sync_symlinked_data_root_and_linked_report_folder(macs, monkeypatch):
+    """A DATA folder reached through a symlink (as /tmp -> /private/tmp or a moved volume), and reports/ itself linked to another disk, are the OWNER's layout: files still arrive.
+    The hostile cases stay refused in the same layouts."""
+    real = os.path.join(macs.root, "realdata"); os.makedirs(os.path.join(real, "reports")); os.makedirs(os.path.join(real, "thumbs"))
+    elsewhere = os.path.join(macs.root, "bigdisk-reports"); os.makedirs(elsewhere)
+    os.rmdir(os.path.join(real, "reports")); os.symlink(elsewhere, os.path.join(real, "reports"))
+    link = os.path.join(macs.root, "datalink"); os.symlink(real, link)
+    macs.a.use()
+    monkeypatch.setattr(config, "DATA", link)
+    payload = b"report body\n" * 20
+    _fake_peer(monkeypatch, payload)
+    rel = "reports/2026-11-TEST-DIT/card/A01_r1.html"                              # the shape reports.py writes: reports/<project>/<level>/<ref>_r<rev>.<fmt>
+    dual.NodeSync.fetch_file(None, "http://peer", rel, hashlib.sha256(payload).hexdigest())
+    assert open(os.path.join(elsewhere, "2026-11-TEST-DIT", "card", "A01_r1.html"), "rb").read() == payload
+    dual.NodeSync.fetch_file(None, "http://peer", "thumbs/1099511627777/C0001.jpg", None)
+    assert os.path.isfile(os.path.join(real, "thumbs", "1099511627777", "C0001.jpg"))
+    assert dual._peer_dest(rel, {"refused": 0}) == os.path.join(link, rel)         # stored the way the page and sync_files read it back
+    assert os.path.relpath(dual._peer_dest(rel, {"refused": 0}), link) == rel
+    for bad in ("../x", "reports/../x"):
+        with pytest.raises(ValueError):
+            dual._safe_dest(bad)
+    os.symlink(macs.root, os.path.join(elsewhere, "esc"))
+    with pytest.raises(ValueError):
+        dual._safe_dest("reports/esc/x.pdf")                                      # a link below reports/ that leaves it is still refused
+
+
 def _peer_report_item(macs, ext_rel):
     """A report row as Mac B serves it, with its _rel replaced."""
     macs.b.use()

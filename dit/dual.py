@@ -412,7 +412,7 @@ def _safe_dest(rel):
     if any(p in ("", ".", "..") for p in parts) or len(parts) < 2 or parts[0] not in ("reports", "thumbs") or "_deleted" in parts:
         raise ValueError("not a replicable file")
     base = os.path.realpath(config.DATA)
-    top = os.path.join(base, parts[0])
+    top = os.path.realpath(os.path.join(base, parts[0]))          # reports/ or thumbs/ may itself be a link to another volume (that is the owner's choice); anything below it may not leave it
     dest = os.path.join(base, *parts)
     real_dir = os.path.realpath(os.path.dirname(dest))
     if real_dir != top and not real_dir.startswith(top + os.sep):
