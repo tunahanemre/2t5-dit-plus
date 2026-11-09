@@ -6,6 +6,7 @@ import hashlib, json, logging, mimetypes, os, re, socket, subprocess, sys, threa
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from dit import syncplus, synclanes, syncroutes, syncexport, names
 from dit import firstrun, player, proxy, dailies, luts, power, decoders, homecopy, config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, logos, reports3, slate, slatereader, slateagent, slateai, export, joblog, wildcards, ale, csvout, clipmeta, choice, door, group, avsync, nle, standalone, clipsets, filmstrip, nleicons, fsbrowse, mediafacts, VERSION
 
 PORT = int(os.environ.get("DIT_PORT", "2560"))
@@ -29,7 +30,10 @@ def _owner_path(path):
 
 
 def _live():
-    """True only for a process that may act: a real Hub AND the primary role (a fenced machine is read-only from the moment it is fenced)."""
+    """True only for a process that may act: a real Hub AND the primary role (a fenced machine is read-only from the moment it is fenced).
+    SYNC+'s private service (DIT_SYNC_ONLY) has no role at all: it is always live, and its only credential is the shell token."""
+    if config.SYNC_ONLY:
+        return True
     return bool(getattr(HUB, "live", True)) and role.may_offload()
 
 
@@ -157,11 +161,18 @@ OWNER_SETTINGS = {"tailnet_media", "slate_ai_provider", "slate_ai_mode", "slate_
 _PAGE_PATH = re.compile(r"^/api/((project|report)|collections)/\d+/(delete|restore)$")
 # What goes into client deliverables (track names, multicam groups, hand sync): window-only on this Mac's own address, never over the tailnet even with remote actions on,
 # refused on a fenced machine (not an owner path, so the fence check below still applies).
-_LOCAL_WRITE = re.compile(r"^/api/(names|mc/(regroup|split|nudge|rename|release)|sync/(pair|unpair|nudge|release))$")
+_LOCAL_WRITE = re.compile(r"^/api/(names|mc/(regroup|split|nudge|rename|release)|sync/(pair|unpair|nudge|release|track|ops))$")
 _DECODE = threading.BoundedSemaphore(2)                    # at most two footage decodes at once for the GET routes (frames, audio previews, slate images)
 
 
 _PAGE_EXACT = {"/api/settings", "/api/volume/eject", "/api/index/forget", "/api/index/restore", "/api/report/logo", "/api/report/logo/drop", "/api/fs/choose"}      # index forget/restore and the logo store are the person's clicks, not an agent's: they need the page cookie too (sec-2). eject = door verb drive.eject (privileged). The other privileged verbs: report/project delete+restore (_PAGE_PATH), group.* (OWNER_POST), drive_copy.lock/unlock (a setting, so /api/settings); card.clearance has no page route (door only)
+
+
+_SP_STATIC_NO = {"index.html", "calc.html", "standalone.html"}          # DIT+'s own pages are not served by SYNC+'s private service
+
+
+def _sp_static_ok(path):
+    return os.path.basename(path) not in _SP_STATIC_NO
 
 
 def _page_path(path):
@@ -285,6 +296,10 @@ class Handler(BaseHTTPRequestHandler):
         path, qs = u.path, {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
         if not _host_ok(self.headers.get("Host")):               # DNS rebinding: a page on evil.example that resolves to this Mac sends Host: evil.example (audit H3)
             return self._send(403, {"error": "this address is not one of this machine's own names"})
+        if config.SYNC_ONLY and path.startswith("/api/") and not path.startswith("/api/sp/") and path != "/api/health":
+            return self._send(404, {"error": "not found"})                    # SYNC+'s private service answers its own routes only (X1b walks the whole route table)
+        if config.SYNC_ONLY and method == "GET" and not path.startswith("/api/") and path.rstrip("/") not in ("",) and not _sp_static_ok(path):
+            return self._send(404, {"error": "not found"})
         if not READY and path != "/api/health":
             return self._send(503, {"error": "starting: %s" % (BOOT["why"] or "please wait")}) if path.startswith("/api/") else self._static(path)
         if method == "GET" and path == "/_native/shell":     # the page asks once whether the Mac app's shell is in front (ui/links.js). Only the app answers 'yes' (X-DIT-Shell: 1); a browser gets an empty 'no' instead of a 404 in its console
@@ -300,7 +315,7 @@ class Handler(BaseHTTPRequestHandler):
             if origin and urllib.parse.urlparse(origin).netloc != self.headers.get("Host"):
                 return self._send(403, {"error": "cross-origin request refused"})
             live = _live() or (role.role() == "fenced" and bool(re.match(r"^/api/job/\d+/pause$", path)))      # a fenced machine may still PAUSE a running copy, nothing else
-            if path in TOKEN_POST or path.startswith("/api/standalone/"):       # finder-open: /api/standalone/* checks loopback + its own token inside dit/standalone.py
+            if path in TOKEN_POST or path.startswith("/api/standalone/") or path.startswith("/api/sp/"):       # finder-open: /api/standalone/* checks loopback + its own token inside dit/standalone.py; /api/sp/* the same, in dit/syncplus.py (no 409 "not live", no page cookie: the shell token is the credential)
                 pass
             elif (_owner_path(path) or _LOCAL_WRITE.match(path)) and self.read_only:
                 return self._send(403, {"error": "this is an owner action: do it on this machine itself (its own address), not over the tailnet"})
@@ -373,7 +388,7 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
     def _static(self, path):
-        if path in ("/", ""): path = "/index.html"
+        if path in ("/", ""): path = "/sync-plus.html" if config.SYNC_ONLY else "/index.html"
         p = os.path.normpath(os.path.join(UI, path.lstrip("/")))
         if not (p == UI or p.startswith(UI.rstrip(os.sep) + os.sep)) or not os.path.isfile(p):
             return self._send(404, {"error": "not found"})
@@ -409,6 +424,8 @@ class RO(Handler):
 # ---------------- read routes ------------------------------------------------
 @route("GET", "/api/health")
 def _health(q, body, h):
+    if config.SYNC_ONLY:
+        return {"ok": bool(READY), "version": VERSION, **syncplus.health()}         # nothing else: no role, no volumes, no jobs
     if not READY: return {"ok": False, "starting": BOOT["why"] or True, "version": VERSION, "role": role.role()}
     return {"ok": True, "version": VERSION, "role": role.role(), "live": bool(getattr(HUB, "live", True)), "epoch": role.get().get("epoch"), "now": db.now(), "watcher": HUB.watcher.is_alive(), "ascmhl": __import__("dit.mhl", fromlist=["x"]).available(), "volumes": len(HUB.vols), "running": list(HUB.running)}
 
@@ -492,6 +509,14 @@ def _frame(cid, q, body, h):
 def _clip_proxy(cid, q, body, h):
     jid, rel = proxy.parse_id(cid)
     return {"ok": True, "proxy": proxy.request(jid, rel, now=True)}
+
+# ---- 2T5 SYNC+: /api/sp/* (all logic, token and loopback check in dit/syncroutes.py + dit/syncplus.py). Only reachable in DIT_SYNC_ONLY mode ----
+@route("GET", "/api/sp/(.+)")
+def _sp_get(rest, q, body, h): return syncroutes.dispatch("GET", rest, q, body, h) if config.SYNC_ONLY else (404, {"error": "not found"})
+
+@route("POST", "/api/sp/(.+)")
+def _sp_post(rest, q, body, h): return syncroutes.dispatch("POST", rest, q, body, h) if config.SYNC_ONLY else (404, {"error": "not found"})
+# ---- end SYNC+ ----
 
 # ---- finder-open: the Player app's standalone routes (all logic, token and loopback check in dit/standalone.py) ----
 @route("GET", "/api/standalone/(.+)")
@@ -1056,6 +1081,34 @@ def _sync_health(q, body, h):
     from dit import syncstatus
     try: return syncstatus.health(_int(q, "day_id", False), _int(q, "project_id", False))
     except ValueError as e: return 400, {"error": str(e)}
+
+# ---------------- DIT+ Sync tab: lanes, track edits, clip browser (dit/synclanes.py; docs/SYNCPLUS-API.md section 2) ----------------
+def _lane_call(fn):
+    try:
+        return fn()
+    except synclanes.Refused as e:
+        return e.code, {"error": str(e)}
+    except names.NameError_ as e:
+        return e.code, {"ok": False, "error": str(e)}
+
+@route("GET", "/api/sync/lanes")
+def _sync_lanes(q, body, h):
+    return _lane_call(lambda: synclanes.lanes(_int(q, "project_id"), _int(q, "day_id", False), roster=True))
+
+@route("POST", "/api/sync/track")
+def _sync_track(q, body, h):
+    return _lane_call(lambda: synclanes.track_action(int(body["project_id"]), body, "dit"))
+
+@route("POST", "/api/sync/ops")
+def _sync_ops(q, body, h):
+    def go():
+        synclanes.apply_ops(int(body["project_id"]), body.get("ops"))
+        return {"ok": True}
+    return _lane_call(go)
+
+@route("GET", "/api/sync/browse")
+def _sync_browse(q, body, h):
+    return _lane_call(lambda: synclanes.browse(_int(q, "project_id"), q))
 
 @route("GET", "/api/names")
 def _names_get(q, body, h):
@@ -1850,9 +1903,30 @@ def tailnet_loop():
         time.sleep(30)
 
 
+def boot_sync_only():
+    """2T5 SYNC+'s private service (DIT_SYNC_ONLY=1): the database and the sync worker, NOTHING else. No chain.Hub (volume watcher, offload), no diskindex, no dual, no repl (so no change-log
+    triggers on this database), no role (none is seeded), no slate agent, no tailnet listener, no first-run check, no group, no home copy, no clearance."""
+    global HUB, READY
+    from logging.handlers import RotatingFileHandler
+    syncplus.assert_fenced()                                 # every state path inside the SYNC+ folder, or the service does not start
+    config.ensure_dirs()
+    logging.getLogger().addHandler(RotatingFileHandler(config.path("logs", "server.log"), maxBytes=5_000_000, backupCount=3))
+    syncplus.install_guards()                                # ffmpeg / ffprobe only ever open a file path
+    db.init()
+    syncplus.init_schema()
+    syncexport.install()
+    HUB = syncplus.StubHub()                                 # live=True, running={}: all the sync worker asks of a hub
+    live.HUB = None
+    syncplus.start_worker()
+    READY = True
+    log.info("ready: SYNC+ service, data=%s", config.DATA)
+
+
 def boot():
     """Everything that needs the data volume and the role. Runs after the listeners are up; READY flips when it is done."""
     global HUB, IDX, READY
+    if config.SYNC_ONLY:
+        return boot_sync_only()
     from logging.handlers import RotatingFileHandler
     while True:                                           # a guarded data volume that is not mounted: wait, never create anything
         try:
@@ -1934,9 +2008,32 @@ def boot():
     log.info("ready: role=%s epoch=%s data=%s", mode, r.get("epoch"), config.DATA)
 
 
+def main_sync_only():
+    """SYNC+'s service: the port comes from the shell (an EPHEMERAL one, never 2560 or 2561: those are the DIT+ servers), loopback only, no tailnet, no role, no Player token."""
+    global READY, PORT
+    if int(os.environ.get("DIT_PORT", "-1")) in (2560, 2561, -1):
+        raise SystemExit("DIT_SYNC_ONLY needs an ephemeral DIT_PORT from the shell (not 2560 or 2561)")
+    syncplus.assert_fenced()
+    READY = False
+    BOOT["why"] = "starting"
+    srv = serve("127.0.0.1", PORT, Handler)
+    PORT = srv.server_address[1]
+    syncplus.start(PORT)                                     # token, nonce, own port / pid files, parent watcher
+    try:
+        boot()
+    except Exception:
+        log.exception("SYNC+ service could not start")
+        syncplus.cleanup()
+        raise SystemExit(2)
+    while True:
+        time.sleep(3600)
+
+
 def main():
     global READY
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", handlers=[logging.StreamHandler()])
+    if config.SYNC_ONLY:
+        return main_sync_only()
     if role.role() == "unconfigured" and os.environ.get("DIT_ROLE") in ("primary", "standby", "node"):
         role.seed(os.environ["DIT_ROLE"], config.PEER)    # first start only; the role FILE wins from then on
     READY = False

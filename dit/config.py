@@ -4,6 +4,7 @@ import os, json, threading
 
 HOME = os.path.expanduser("~")
 DATA = os.environ.get("DIT_DATA") or os.path.join(HOME, "Library", "Application Support", "2T5-DIT")
+SYNC_ONLY = os.environ.get("DIT_SYNC_ONLY") == "1"          # 2T5 SYNC+'s private service: only /api/sp/*, no hub, no replication, no tailnet (dit/syncplus.py)
 VOLUMES = os.environ.get("DIT_VOLUMES", "/Volumes")
 STATE_DIR = os.environ.get("DIT_STATE_DIR") or os.path.join(HOME, "Library", "Application Support", "2T5-DIT-state")   # role.json: INTERNAL disk on every machine
 DATA_GUARD = os.environ.get("DIT_DATA_GUARD") or None      # mount root that must be proven (device != / AND sentinel) before DATA is touched (the mini: the data volume)
