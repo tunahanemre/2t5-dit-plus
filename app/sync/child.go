@@ -58,6 +58,8 @@ type Child struct {
 	Server string
 	Plist  string
 	Parent int // the pid the child watches (default: this process)
+	// Runtime is the bundled runtime folder (python/, app/, site-packages/) when the installed layout is used; "" = the dev tree (~/.2t5-dit).
+	Runtime string
 
 	// injectable for tests
 	ListenerPIDs func(port int) ([]int, error)
@@ -72,12 +74,40 @@ type Child struct {
 	done  chan struct{}
 }
 
+func isFile(p string) bool { st, err := os.Stat(p); return err == nil && st.Mode().IsRegular() }
+
+// findRuntime looks for the bundled runtime in the real layouts, in order: the one the installer copied (~/Library/Application Support/2T5 DIT+/runtime, dit/installer.py),
+// then the one inside the app bundle this SYNC+ sits in (<DIT+>.app/Contents/Resources/<SYNC+>.app/Contents/MacOS/x -> Contents/Resources/runtime, scripts/build-bundle.sh).
+// -> the runtime folder, or "" (then the dev tree ~/.2t5-dit is used).
+func findRuntime(home, exe string) string {
+	cands := []string{filepath.Join(home, "Library", "Application Support", "2T5 DIT+", "runtime")}
+	if exe != "" {
+		cands = append(cands, filepath.Join(filepath.Dir(exe), "..", "..", "..", "runtime"))
+	}
+	for _, rt := range cands {
+		rt = filepath.Clean(rt)
+		if isFile(filepath.Join(rt, "python", "bin", "python3.12")) && isFile(filepath.Join(rt, "app", "server.py")) {
+			return rt
+		}
+	}
+	return ""
+}
+
 func NewChild() *Child {
 	home := os.Getenv("HOME")
+	exe, _ := os.Executable()
+	rt := ""
+	pyDef, srvDef := filepath.Join(home, ".2t5-dit", "venv", "bin", "python"), filepath.Join(home, ".2t5-dit", "app", "server.py")
+	if os.Getenv("SYNCPLUS_PYTHON") == "" && os.Getenv("SYNCPLUS_SERVER") == "" {
+		if rt = findRuntime(home, exe); rt != "" {
+			pyDef, srvDef = filepath.Join(rt, "python", "bin", "python3.12"), filepath.Join(rt, "app", "server.py")
+		}
+	}
 	return &Child{
 		Dir:          dataDir(),
-		Python:       getenvDefault("SYNCPLUS_PYTHON", filepath.Join(home, ".2t5-dit", "venv", "bin", "python")),
-		Server:       getenvDefault("SYNCPLUS_SERVER", filepath.Join(home, ".2t5-dit", "app", "server.py")),
+		Runtime:      rt,
+		Python:       getenvDefault("SYNCPLUS_PYTHON", pyDef),
+		Server:       getenvDefault("SYNCPLUS_SERVER", srvDef),
 		Plist:        getenvDefault("SYNCPLUS_PLIST", filepath.Join(home, "Library", "LaunchAgents", "com.2t5.dit-server.plist")),
 		ListenerPIDs: lsofListeners,
 		StopWait:     10 * time.Second,
@@ -156,6 +186,9 @@ func (c *Child) BuildEnv(port int) []string {
 		"DIT_BIND_TAILNET=0",
 		"DIT_PARENT_PID=" + strconv.Itoa(parent),
 	}
+	if c.Runtime != "" { // the bundled interpreter finds its code and wheels only through these (the installer's plist sets the same two)
+		e = append(e, "PYTHONNOUSERSITE=1", "PYTHONPATH="+filepath.Join(c.Runtime, "app")+string(os.PathListSeparator)+filepath.Join(c.Runtime, "site-packages"))
+	}
 	for _, k := range []string{"DIT_NO_GUI_OPEN", "DIT_NO_MACOS_NOTIFY"} {
 		if v := os.Getenv(k); v != "" {
 			e = append(e, k+"="+v)
@@ -203,8 +236,48 @@ func (c *Child) readPidFile() (pidInfo, bool) {
 	return p, true
 }
 
+func lstartOf(pid int) string {
+	b, err := exec.Command("/bin/ps", "-o", "lstart=", "-p", strconv.Itoa(pid)).Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+// procFile is what only the shell that started the child writes: its pid, process start time and exact command line. ReapStale signals a pid only if all three still match.
+func (c *Child) ProcFile() string { return c.file("sync-plus.proc") }
+
+type procInfo struct {
+	Pid     int    `json:"pid"`
+	Lstart  string `json:"lstart"`
+	Command string `json:"command"`
+}
+
+func (c *Child) recordProc(pid int) {
+	pi := procInfo{Pid: pid, Lstart: lstartOf(pid), Command: commandOf(pid)}
+	if pi.Lstart == "" || pi.Command == "" {
+		return // cannot prove it later: never signalled later either
+	}
+	if b, err := json.Marshal(pi); err == nil {
+		_ = os.WriteFile(c.ProcFile(), b, 0o600)
+	}
+}
+
+// provenChild: the pid is alive and is the very process this shell family started (same start time, same exact command line "python server.py").
+func (c *Child) provenChild(pid int) bool {
+	b, err := os.ReadFile(c.ProcFile())
+	if err != nil {
+		return false
+	}
+	var pi procInfo
+	if json.Unmarshal(b, &pi) != nil || pi.Pid != pid || pi.Lstart == "" || pi.Command == "" {
+		return false
+	}
+	return lstartOf(pid) == pi.Lstart && commandOf(pid) == pi.Command && strings.Contains(pi.Command, filepath.Base(c.Server))
+}
+
 func (c *Child) removeFiles() {
-	for _, f := range []string{c.TokenFile(), c.PortFile(), c.PidFile()} {
+	for _, f := range []string{c.TokenFile(), c.PortFile(), c.PidFile(), c.ProcFile()} {
 		_ = os.Remove(f)
 	}
 }
@@ -241,7 +314,7 @@ func (c *Child) ReapStale() bool {
 		return false
 	}
 	reaped := false
-	if pidAlive(p.Pid) && !isZombie(p.Pid) && strings.Contains(commandOf(p.Pid), filepath.Base(c.Server)) && !pidAlive(p.Ppid) {
+	if pidAlive(p.Pid) && !isZombie(p.Pid) && !pidAlive(p.Ppid) && c.provenChild(p.Pid) { // identity proven (start time + exact argv), never a bare pid or a script name
 		terminate(p.Pid, c.StopWait)
 		reaped = true
 	}
@@ -355,6 +428,7 @@ func (c *Child) Start(wait time.Duration) error {
 					c.Stop()
 					return errors.New("another program is listening on the SYNC+ port, so the token was not sent")
 				}
+				c.recordProc(c.pid) // identity is proven and the exec is long done: this is the process image ReapStale must see again
 				c.mu.Lock()
 				c.Nonce = h.Nonce
 				c.mu.Unlock()
