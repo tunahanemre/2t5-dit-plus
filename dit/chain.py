@@ -357,9 +357,16 @@ class Hub:
             self._note_silent({"name": nm0, "mount": mount})
             return
         v = volumes.probe(mount)
+        for _ in range(20):                                        # a volume that has JUST mounted shows in the volumes folder before `diskutil info` knows it (a FAT32 / MBR card, a loaded Mac): probe says nothing, and the watcher
+            if v or not os.path.isdir(mount):                      # never offers the same mount again, so a silent return here left the card unseen until it was replugged. Ask again for up to 10 s.
+                break
+            time.sleep(0.5)
+            if self.ignore.get(mount, 0) > time.time() or self.format_held(mount):
+                return
+            v = volumes.probe(mount)
         if not v:
             return
-        if self.format_held(mount, v):                              # the new volume of a drive that was just formatted: the format code attaches it itself, after its checks
+        if self.format_held(mount, v):                            # the new volume of a drive that was just formatted: the format code attaches it itself, after its checks
             return
         kind, why = volumes.classify(v)
         prev = self.vols.get(mount) or {}
