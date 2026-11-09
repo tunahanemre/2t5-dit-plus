@@ -45,7 +45,7 @@ Codes and their exact texts are in `dit/driveformat.py` (`TEXT`) and spec sectio
   "header": { "name": "T7 Spare", "capacity": 2000398934016, "format": "Journaled HFS+", "bus": "USB", "scheme": "GPT", "serial": "AB12CD" | null, "mounted_at": "/Volumes/T7 Spare" },
   "on_drive": { "files": 12480, "bytes": 1820000000000, "top_folders": [ { "name": "2026-11-X", "files": 900, "bytes": 1000 } ], "show_all_cap": 50 },
   "offloads": [ { "job": 12, "project": "…", "day": "2026-11-02", "camera": "Cam A", "card_label": "A001", "role": "A", "files": 12, "bytes": 3400, "finished": "…", "state": "done" } ],
-  "projects": [ { "project": "…", "jobs": 3, "delivery": "DIT+ cannot check this copy. Delivered 2026-11-02. LTO tape ID LT-0412. Entered by Ayse Yilmaz on 2026-11-03." | null } ],
+  "projects": [ { "project_id": 3, "project": "…", "jobs": 3, "delivery": "DIT+ cannot check this copy. Delivered 2026-11-02. LTO tape ID LT-0412. Entered by Ayse Yilmaz on 2026-11-03." | null } ],
   "other_copies": [ { "job": 12, "role": "B", "drive": "LaCie 2", "plugged_in": true, "checked_just_now": true, "counted": true, "text": "Copy on LaCie 2. Plugged in. Checked just now." } ],
   "unknown": { "files": 1204, "bytes": 214000000000, "samples": ["…"] } | null,
   "ending": [ { "project": "…", "role": "B", "text": "It will stop being Copy B for …." } ],
@@ -56,6 +56,8 @@ Codes and their exact texts are in `dit/driveformat.py` (`TEXT`) and spec sectio
 
 ```json
 { "formats": [ { "id": "JHFS+" | "APFS" | "ExFAT", "label": "HFS+ Journaled", "help": "…", "enabled": true, "why_disabled": null | "…", "default": true, "warning": null | "…" } ],
+  "project_guess": "2026-11-X" | null,                         // prefill for "This drive was used for:" (newest job on the drive, else its assignment)
+  "taken_names": ["4tex02", "lacie 2"],                          // normalized (case-folded) names of mounted and known drives, NOT this drive: flag a clash while typing
   "suggested_name": "4TEX01" | null, "name_pattern": "letters, numbers, - and _, up to 11 characters", "current_name": "T7 Spare" }
 ```
 

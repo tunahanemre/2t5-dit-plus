@@ -38,7 +38,8 @@ PROTECTED_SERIAL_PREFIXES: tuple = ()
 REQUIRED_EXCLUDED = ("STUDIO-SYS-01", "A001")
 REQUIRED_SYSTEM = ("STUDIO-SYS-03", "STUDIO-SYS-04", "STUDIO-VAULT-A", "STUDIO-ARCHIVE-A", "ARCH05", "ARCH09")
 
-CARD_SIZE_TELL = 256 * 10**9                 # open question 2: a drive this small is refused as "card-sized", sentinel or not
+FREE_SLACK_BYTES = 8 * 1024 * 1024            # a GPT disk keeps ~2 MiB for its alignment and backup table; on a tiny sandbox image that is more than 2% of the disk
+CARD_SIZE_TELL = 256 * 10**9                # open question 2: a drive this small is refused as "card-sized", sentinel or not
 EXFAT_MAX_BYTES = 10 * 10**12                # exFAT is offered up to the size the sandbox runs proved (a 9.9 TB sparse image, B-2)
 EXTERNAL_BUSES = ("USB", "Thunderbolt", "FireWire", "PCI-Express")
 HELPER_CONTENT = ("EFI", "Apple_partition_map")
@@ -117,7 +118,10 @@ def hit(code, arg=None, **extra):
     if code.startswith("check_failed:"):
         t = TEXT["check_failed"] % code.split(":", 1)[1].replace("_", " ")
     elif "%" in t and arg is not None:
-        t = t % arg
+        try:
+            t = t % arg
+        except (TypeError, ValueError):
+            t = t.replace("%s", str(arg)).replace("%d", str(arg))
     elif "%" in t:
         t = t.replace("%s", "Something").replace("%d", "Some")
     return {"code": code, "text": t, "clears_by_waiting": code in WAITING, **extra}
@@ -167,10 +171,15 @@ def _diskutil_list(whole):
 
 def _hdiutil_images():
     """[{image-path, wholes}] of every attached disk image (hdiutil info). Only used to tell which file stands behind an image disk."""
-    try:
-        r = subprocess.run([HDIUTIL, "info", "-plist"], capture_output=True, timeout=30)
-        p = plistlib.loads(r.stdout)
-    except Exception:
+    p = None
+    for _ in range(3):                                           # hdiutil can be slow when many images are attached: ask again before giving up (giving up refuses, it never allows)
+        try:
+            r = subprocess.run([HDIUTIL, "info", "-plist"], capture_output=True, timeout=60)
+            p = plistlib.loads(r.stdout)
+            break
+        except Exception:
+            time.sleep(1)
+    if p is None:
         return []
     out = []
     for im in p.get("images", []):
@@ -404,7 +413,7 @@ def _partition_hits(f):
             bad = p["content"] != "Apple_APFS" or len(users) != 1 or len(f["wholes"]) != 1 or (users and users[0]["id"] != f["device"])
         else:
             bad = p["id"] != f["device"] or p["content"] in ("Apple_CoreStorage", "Apple_RAID", "Apple_RAID_Offline", "Apple_APFS")
-    if f["scheme"] is None or f["capacity"] <= 0 or f["free_beyond"] > 0.02 * f["capacity"]:
+    if f["scheme"] is None or f["capacity"] <= 0 or f["free_beyond"] > max(0.02 * f["capacity"], FREE_SLACK_BYTES):      # more than 2% of the disk left over (the GPT's own alignment and backup table, a few MiB, is not "left over")
         bad = True
     return [hit("partition_model")] if bad else []
 
@@ -429,9 +438,31 @@ class Reads:
         """Strict scan, no size escape: a camera folder at the root (one level deeper too when `deep`), a camera-roll name, or a field recorder's WAVs."""
         names = [n for n in os.listdir(mount) if n not in config.SKIP_NAMES and not n.startswith(".")]
         low = {n.lower(): n for n in names}
-        for rel, fam in volumes.CAMERA_MARKERS:
-            if "/" not in rel and rel.lower() in low:
-                return low[rel.lower()]
+        subs = {}
+
+        def sub(path_key, path):
+            if path_key not in subs:
+                try:
+                    subs[path_key] = {s.lower(): s for s in os.listdir(path)}
+                except OSError:
+                    subs[path_key] = {}
+            return subs[path_key]
+
+        def marker_at(base_names, base_path):
+            for rel, fam in volumes.CAMERA_MARKERS:
+                parts = rel.split("/")
+                if parts[0].lower() not in base_names:
+                    continue
+                if len(parts) == 1:
+                    return base_names[parts[0].lower()]
+                first = base_names[parts[0].lower()]
+                inner = sub(os.path.join(base_path, first), os.path.join(base_path, first))
+                if parts[1].lower() in inner:
+                    return first + "/" + inner[parts[1].lower()]
+            return None
+        m = marker_at(low, mount)                              # no size escape: a camera folder at the root is a card layout whatever the drive's size
+        if m:
+            return m
         for n in names:
             if volumes.CAMERA_NAME_RE.search(n):
                 return n
@@ -439,14 +470,9 @@ class Reads:
             for n in names:
                 p = os.path.join(mount, n)
                 if os.path.isdir(p):
-                    try:
-                        sub = os.listdir(p)
-                    except OSError:
-                        continue
-                    sl = {s.lower(): s for s in sub}
-                    for rel, fam in volumes.CAMERA_MARKERS:
-                        if "/" not in rel and rel.lower() in sl:
-                            return n + "/" + sl[rel.lower()]
+                    m = marker_at(sub(p, p), p)
+                    if m:
+                        return n + "/" + m
         fam = volumes.sound_family(mount, depth=config.SOUND_CARD_DEPTH)
         return "recorder files" if fam else None
 
@@ -496,6 +522,7 @@ class Reads:
         """A fresh walk, stat only, the way the indexer walks (same skips, same device rule). -> (files, bytes, errors)."""
         dev0 = os.stat(mount).st_dev
         n = nb = 0
+        self.last_paths = []
         errs = []
         stack = [mount]
         while stack:
@@ -518,6 +545,7 @@ class Reads:
                             stack.append(e.path)
                     else:
                         n += 1
+                        self.last_paths.append(os.path.relpath(e.path, mount))
                         nb += st.st_size
                 except OSError as ex:
                     errs.append("%s: %s" % (e.path, ex.strerror))
@@ -722,12 +750,15 @@ def keep_two(ctx, f, cands):
             out["projects"].append(entry)
             continue
         for r in jobs:
+            # the ledger's own opinion of the OTHER copies of this job: a copy that is erased, skipped, pending or failed is not one, even if its drive is plugged in and holds a file of that name
+            roles = {c["key"]: _role_of(r["job"], c) for c in cands}
+            states = {role: {x["rel"]: x["state"] for x in db.q("SELECT rel, state FROM job_file_dest WHERE job_id=? AND role=?", (r["job"], role))} for role in set(roles.values()) if role}
             for (rel, size, mt_ns, st) in r["files"]:
                 if effective_state(r["job"], r["role"], st) != "verified":
                     continue
                 entry["files"] += 1
                 path_rel = rel
-                cs = [c for c in cands if (r["job"], _role_of(r["job"], c)) not in erased]
+                cs = [c for c in cands if not roles[c["key"]] or (effective_state(r["job"], roles[c["key"]], states[roles[c["key"]]].get(rel)) == "verified")]
                 have = find_copies(ctx, f, cs, r["rel_dir"], path_rel, size, mt_ns, r["job"], erased)
                 for w, nm in have.items():
                     out["copies"][nm] = out["copies"].get(nm, 0) + 1
@@ -756,8 +787,9 @@ def unknown_files(ctx, f, key):
     n = nb = 0
     samples = []
     for (path, name, sz, mt) in ctx.idx.current_files(key):
-        if any(path == d or path.startswith(d + "/") for d in dirs if d):
-            continue
+        base = path.rsplit("/", 1)[-1]
+        if base == config.DRIVE_SENTINEL or base in HOUSEKEEPING or base.startswith(HOUSEKEEPING_PREFIX) or path.split("/", 1)[0] in HOUSEKEEPING or any(path == d or path.startswith(d + "/") for d in dirs if d):
+            continue                                   # DIT+'s own drive marker is not footage
         n += 1
         nb += sz or 0
         if len(samples) < 10:
@@ -1001,7 +1033,9 @@ def evaluate(ctx, v, rd=None, *, probe_busy=False, since=None, exempt_index=Fals
         un = _step(wait, "unknown_files", lambda: unknown_files(ctx, f, key))
         if un and un[0]:
             out["unknown"] = {"files": un[0], "bytes": un[1], "samples": un[2]}
-            ticks.append({"id": "unknown_files", "n": 2, "text": "%s files here (%s) have no backup in DIT+. I know they will be gone." % (format(un[0], ","), human_bytes(un[1])), "files": un[0], "bytes": un[1]})
+            txt = ("%s files here (%s) have no backup in DIT+. I know they will be gone." % (format(un[0], ","), human_bytes(un[1]))) if un[0] != 1 else \
+                  ("1 file here (%s) has no backup in DIT+. I know it will be gone." % human_bytes(un[1]))
+            ticks.append({"id": "unknown_files", "n": 2, "text": txt, "files": un[0], "bytes": un[1]})
     out["ticks"] = ticks
     perm.sort(key=lambda h: ORDER.index(h["code"]) if h["code"] in ORDER else 0)
     out["hits"] = perm + wait
@@ -1030,6 +1064,24 @@ def taken_names(ctx, own=None):
         names |= {n for n in vol_names(v) if n}
     own_n = guard._norm(own) if own else None
     return {guard._norm(n) for n in names if n} - ({own_n} if own_n else set())
+
+
+def project_guess(ctx, f):
+    """Prefill for "This drive was used for:": the project of the newest job rooted on this drive, else the project it is assigned to, else the index's own guess (a copy that went to a volume of this name)."""
+    led = ledger(f)
+    if led:
+        r = db.one("SELECT name FROM project WHERE id=?", (led[-1]["project_id"],))
+        if r:
+            return r["name"]
+    ids = [d["id"] for d in drive_rows(f)]
+    if ids:
+        r = db.one("SELECT p.name FROM drive_assign a JOIN project p ON p.id=a.project_id WHERE a.drive_id IN (%s) ORDER BY a.created DESC LIMIT 1" % ",".join("?" * len(ids)), ids)
+        if r:
+            return r["name"]
+    try:
+        return ctx.idx.guess_project({"name": f["volume_name"] or f["name"]})
+    except Exception:
+        return None
 
 
 def suggest_name(f, taken):
@@ -1100,7 +1152,7 @@ def build_panel(ctx, f, res, since=None):
     jobs, others = [], []
     for r in led:
         j = db.one("SELECT j.*, p.name pname, d.date dday, c.label clabel FROM job j LEFT JOIN project p ON p.id=j.project_id LEFT JOIN shoot_day d ON d.id=j.day_id LEFT JOIN camera c ON c.id=j.camera_id WHERE j.id=?", (r["job"],)) or {}
-        jobs.append({"job": r["job"], "project": j.get("pname"), "day": j.get("dday"), "camera": j.get("clabel"), "card_label": r["card_label"], "role": r["role"], "files": j.get("total_files"), "bytes": j.get("total_bytes"), "finished": j.get("finished"), "state": r["state"]})
+        jobs.append({"job": r["job"], "project_id": r["project_id"], "project": j.get("pname"), "day": j.get("dday"), "camera": j.get("clabel"), "card_label": r["card_label"], "role": r["role"], "files": j.get("total_files"), "bytes": j.get("total_bytes"), "finished": j.get("finished"), "state": r["state"]})
         for d in db.q("SELECT jd.role, dr.name, dr.volume_uuid, dr.hw_serial FROM job_dest jd LEFT JOIN drive dr ON dr.id=jd.drive_id WHERE jd.job_id=? AND jd.role!=?", (r["job"], r["role"])):
             plugged = next((c for c in res.get("cands") or [] if (c["uuid"] and c["uuid"] == d["volume_uuid"]) or (c["serial"] and choice.usable_serial(c["serial"]) and c["serial"] == d["hw_serial"])), None)
             counted = bool(plugged) and d["role"] != "D" and (r["job"], d["role"]) not in erased
@@ -1108,7 +1160,7 @@ def build_panel(ctx, f, res, since=None):
             others.append({"job": r["job"], "role": d["role"], "drive": d["name"], "plugged_in": bool(plugged), "checked_just_now": bool(plugged), "counted": counted, "text": txt})
     projects = {}
     for jb in jobs:
-        p = projects.setdefault(jb["project"], {"project": jb["project"], "jobs": 0, "delivery": None})
+        p = projects.setdefault(jb["project"], {"project_id": jb["project_id"], "project": jb["project"], "jobs": 0, "delivery": None})
         p["jobs"] += 1
     for e in (res.get("keep") or {}).get("projects", []):
         if e["project"] in projects:
@@ -1437,11 +1489,11 @@ class Controller:
         return s
 
     def public(self, s):
-        arm = None
-        if s.armed:
+        arm, a = None, s.armed
+        if a:
             now = time.monotonic()
-            arm = {"go_after_ms": max(0, int((s.armed["at"] + s.armed["countdown"] - now) * 1000)), "expires_ms": max(0, int((s.armed["at"] + s.armed["countdown"] + RUN_WINDOW_S - now) * 1000)),
-                   "countdown_s": s.armed["countdown"], "name": s.armed["name"], "fs": s.armed["fs"]}
+            arm = {"go_after_ms": max(0, int((a["at"] + a["countdown"] - now) * 1000)), "expires_ms": max(0, int((a["at"] + a["countdown"] + RUN_WINDOW_S - now) * 1000)),
+                   "countdown_s": a["countdown"], "name": a["name"], "fs": a["fs"]}
         return {"session": s.id, "state": s.state, "drive": s.drive_name, "mount": s.mount, "counter": dict(s.counter), "step": s.step, "message": s.message,
                 "token": s.token if s.state == "ready" else None, "refusals": s.hits, "review": s.panel, "choices": s.choices, "ticks": s.ticks,
                 "armed": arm, "result": s.result, "new_mount": s.new_mount}
@@ -1519,7 +1571,10 @@ class Controller:
             f = res2["facts"]
             s.identity = identity_of(f)
             s.panel = build_panel(self, f, res2, s.t0_iso)
-            s.choices = choices_for(f, taken_names(self, own=f["volume_name"]))
+            taken = taken_names(self, own=f["volume_name"])
+            s.choices = choices_for(f, taken)
+            s.choices["taken_names"] = sorted(taken)
+            s.choices["project_guess"] = project_guess(self, f)
             s.ticks = res2["ticks"]
             s.token = make_token(f, s.id)
             s.state = "ready"
@@ -1705,6 +1760,8 @@ class Controller:
                     used = 0
                 if errs or sn != an or sb != ab or used < ab:
                     ctx["fail"] = "archive_failed"
+                    ctx["detail"] = {"list_files": an, "list_bytes": ab, "scan_files": sn, "scan_bytes": sb, "used_bytes": used, "scan_errors": errs[:5],
+                                     "only_in_scan": sorted(set(self.rd.last_paths) - {x[0] for x in files})[:8], "only_in_list": sorted({x[0] for x in files} - set(self.rd.last_paths))[:8]}
                     raise Changed("archive_failed")
                 ctx.update(aid=aid, files=an, bytes=ab)
             ctx["old_top"] = {nfc(x).casefold() for x in os.listdir(f1["mount"]) if x not in HOUSEKEEPING and not x.startswith(HOUSEKEEPING_PREFIX)}
@@ -1768,8 +1825,8 @@ class Controller:
     def _fail_before(self, s, ctx, text, code, hits):
         """Nothing was erased (the failure came before diskutil started)."""
         s.state, s.message, s.step = "failed", text + (" Nothing was erased." if "Nothing was erased" not in text else ""), None
-        s.result = {"erased": False, "code": code, "text": s.message, "saved_list": ctx.get("aid")}
-        audit.log("drive_format_failed", drive=s.drive_name, session=s.id, code=code, erased=False, refusals=[h["code"] for h in hits], text=text)
+        s.result = {"erased": False, "code": code, "text": s.message, "saved_list": ctx.get("aid"), "detail": ctx.get("detail")}
+        audit.log("drive_format_failed", drive=s.drive_name, session=s.id, code=code, erased=False, refusals=[h["code"] for h in hits], text=text, detail=ctx.get("detail"))
         self._cleanup(s, ctx)
 
     def _judge(self, s, ctx, kind=None):
@@ -1887,8 +1944,8 @@ class Controller:
             except Exception:
                 continue
             codes = [h["code"] for h in res["hits"]]
-            if res["stage"] == 0 and any(c in self.HIDE for c in codes) or any(c in self.HIDE for c in codes):
-                continue
+            if any(c in self.HIDE for c in codes):
+                continue                                                  # a card, a system or protected drive, an ignored / unclassified drive, a look-alike: no Format item at all
             q = is_quarantined(v.get("volume_uuid"), v.get("hw_serial"))
             out.append({"drive": v.get("drive_key") or m, "mount": m, "name": v.get("name"), "format": "show" if not codes else "disabled", "reason": res["hits"][0]["text"] if codes else None,
                         "code": codes[0] if codes else None, "quarantined": q, "quarantine_note": "A format on this drive was interrupted. Do not trust it. Format it again, or use Disk Utility." if q else None})

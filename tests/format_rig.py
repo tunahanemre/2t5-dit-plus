@@ -25,7 +25,9 @@ class Rig:
         monkeypatch.setattr(driveformat, "_boot_disks", lambda: {"disk0", "disk1", "disk2", "disk3"})
         monkeypatch.setattr(driveformat, "_serial_of", lambda m: None)
         monkeypatch.setattr(driveformat, "COUNTDOWN_FLOOR_S", countdown)
+        db.set_setting("format_countdown_s", countdown)
         self.mp = monkeypatch
+        w.hub._stop.set()                                  # the Hub house thread writes reports onto drives that hold jobs: a report written between the review and the run is a safe archive_failed (Try again); the tests keep it quiet
         self.idx = diskindex.DiskIndex(os.path.join(w.root, "idx", "index.db"))
         w.hub.indexer = self.idx
         self.fmt = driveformat.Controller(w.hub, self.idx)
@@ -69,7 +71,8 @@ class Rig:
                     st = os.stat(p)
                 except OSError:
                     continue
-                out[os.path.relpath(p, mp)] = (st.st_size, st.st_mtime_ns)
+                if not os.path.relpath(p, mp).startswith((".fseventsd", ".Spotlight", ".Trashes", ".TemporaryItems", ".DocumentRevisions")):
+                    out[os.path.relpath(p, mp)] = (st.st_size, st.st_mtime_ns)
         return out
 
     def device_of(self, mp):

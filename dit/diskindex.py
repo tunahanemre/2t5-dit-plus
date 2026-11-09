@@ -817,7 +817,7 @@ class DiskIndex:
             if archive is not None or include_archives:
                 args = [fq] + ([int(archive)] if archive is not None else []) + [limit]
                 for r in c.execute("SELECT ar.id archive_id, ar.label archive_label, ar.project archive_project, ar.drive_key, d.name drive, d.attached, ac.name, ac.path, ac.size, ac.mtime FROM ix_afts f "
-                                   "JOIN ix_acur ac ON ac.id=f.rowid JOIN ix_archive ar ON ar.id=ac.archive_id JOIN ix_drive d ON d.key=ar.drive_key WHERE ix_afts MATCH ? AND " + LIVE_D +
+                                   "JOIN ix_acur ac ON ac.id=f.rowid JOIN ix_archive ar ON ar.id=ac.archive_id JOIN ix_drive d ON d.key=ar.drive_key WHERE ix_afts MATCH ? AND (" + LIVE_D + " OR d.removed_by='format')" +
                                    (" AND ar.id=?" if archive is not None else "") + " LIMIT ?", args):
                     out.append({**dict(r), "attached": bool(r["attached"]), "archived": True})
         self._decorate(out)
