@@ -212,8 +212,87 @@ def free_bytes(p):
         return 0
 
 
-def safe_mkdirs(root, rel):
-    """Create rel (posix, no '..') below root, one level at a time. Refuses when root is not the mount root it was proven as."""
+_DIRFLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+
+
+def friendly_oserror(e, shown):
+    """The reason a folder could not be made, in the words the page shows."""
+    import errno
+    if e.errno == errno.EROFS:
+        return "that drive is read-only"
+    if e.errno == errno.ENOSPC:
+        return "the drive is full"
+    if e.errno in (errno.EACCES, errno.EPERM):
+        return "this Mac is not allowed to write there"
+    return "%s (%s)" % (shown, e.strerror or "error")
+
+
+def strict_walk(fd, names, base_dev, shown, created=None):
+    """Open (and make where missing) each name below the directory `fd`, one level at a time, with O_NOFOLLOW + O_DIRECTORY and mkdir(dir_fd=): a symlink or a plain file in the
+    way is refused, never followed (no check-then-use gap). Existing folders are used as they are (no rename, no re-case). -> the fd of the last folder (the caller closes it)."""
+    import errno
+    cur = fd
+    own = False
+    try:
+        for n in names:
+            try:
+                os.mkdir(n, 0o777, dir_fd=cur)
+                if created is not None:
+                    created.append("/".join(shown + [n]))
+            except FileExistsError:
+                pass
+            except OSError as e:
+                raise GuardError(friendly_oserror(e, "/".join(shown + [n])))
+            try:
+                nfd = os.open(n, _DIRFLAGS, dir_fd=cur)
+            except OSError as e:
+                try:
+                    st = os.lstat(n, dir_fd=cur)
+                    import stat as _st
+                    if _st.S_ISLNK(st.st_mode):
+                        raise GuardError("%s is a shortcut, not a folder" % "/".join(shown + [n]))
+                    if not _st.S_ISDIR(st.st_mode):
+                        raise GuardError("%s is a file, not a folder" % "/".join(shown + [n]))
+                except OSError:
+                    pass
+                raise GuardError(friendly_oserror(e, "/".join(shown + [n])))
+            if os.fstat(nfd).st_dev != base_dev:
+                os.close(nfd)
+                raise GuardError("%s is another volume, not a folder of this drive" % "/".join(shown + [n]))
+            if own:
+                os.close(cur)
+            cur, own = nfd, True
+            shown = shown + [n]
+        return cur
+    except BaseException:
+        if own:
+            os.close(cur)
+        raise
+
+
+def strict_mkdirs(root, rel):
+    """safe_mkdirs for the folder structure builder: every component is checked without following links, root included. -> (path, [folders newly made])."""
+    parts = [s for s in rel.split("/") if s not in ("", ".")]
+    if any(s == ".." or "\\" in s or "\x00" in s for s in parts):
+        raise GuardError("'..' or a separator in the path")
+    try:
+        fd = os.open(root, _DIRFLAGS)
+    except OSError as e:
+        raise GuardError("%s is not a folder this program may use (%s)" % (root, e.strerror))
+    created = []
+    try:
+        last = strict_walk(fd, parts, os.fstat(fd).st_dev, [], created)
+        if last != fd:
+            os.close(last)
+    finally:
+        os.close(fd)
+    return os.path.join(root, *parts), created
+
+
+def safe_mkdirs(root, rel, strict=False):
+    """Create rel (posix, no '..') below root, one level at a time. Refuses when root is not the mount root it was proven as. strict=True: no link is ever followed (see strict_mkdirs)."""
+    if strict:
+        return strict_mkdirs(root, rel)[0]
     parts = [s for s in rel.split("/") if s not in ("", ".")]
     if any(s == ".." for s in parts):
         raise GuardError("'..' in path")

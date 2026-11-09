@@ -15,7 +15,7 @@ from . import config, db, node, role, audit, group, VERSION
 
 log = logging.getLogger("dit.dual")
 
-PROTOCOL = 4                                   # bump when the wire format or the replicated column set changes meaning
+PROTOCOL = 5                                   # bump when the wire format or the replicated column set changes meaning
 SEP = "\x1f"
 SKEW_LIMIT_S = 300                             # a peer row stamped more than this after the peer's own clock is quarantined
 BATCH = 400
@@ -38,15 +38,15 @@ def _on_battery():
 SHARED = {"project": ["id"], "shoot_day": ["id"], "camera": ["id"], "camera_lens": ["camera_id", "gear_uid"], "card": ["id"],
           "drive": ["id"], "drive_assign": ["project_id", "role"]}
 OWNED = {"job": ["id"], "job_dest": ["job_id", "role"], "job_file": ["job_id", "rel"], "job_file_dest": ["job_id", "rel", "role"],
-         "clip": ["job_id", "rel"], "report": ["id"], "alert": ["id"], "event": ["id"], "av_sync": ["id"], "card_clearance": ["id"], "gap_note": ["id"], "track_name": ["id"], "collection": ["id"]}
+         "clip": ["job_id", "rel"], "report": ["id"], "alert": ["id"], "event": ["id"], "av_sync": ["id"], "card_clearance": ["id"], "gap_note": ["id"], "track_name": ["id"], "collection": ["id"], "project_tree": ["id"], "folder_tpl": ["id"]}
 PK = {**SHARED, **OWNED}
-OWNER_COL = {"job": "id", "job_dest": "job_id", "job_file": "job_id", "job_file_dest": "job_id", "clip": "job_id", "report": "id", "alert": "id", "event": "id", "av_sync": "id", "card_clearance": "id", "gap_note": "id", "track_name": "id", "collection": "id"}
-CLS = {**{t: 0 for t in SHARED}, "job": 1, "report": 1, "alert": 1, "event": 1, "av_sync": 1, "card_clearance": 1, "gap_note": 1, "track_name": 1, "collection": 1, "job_dest": 2, "job_file": 2, "job_file_dest": 2, "clip": 2}
-ID_TABLES = ("project", "shoot_day", "camera", "card", "drive", "job", "report", "alert", "event", "av_sync", "card_clearance", "gap_note", "track_name", "collection")
+OWNER_COL = {"job": "id", "job_dest": "job_id", "job_file": "job_id", "job_file_dest": "job_id", "clip": "job_id", "report": "id", "alert": "id", "event": "id", "av_sync": "id", "card_clearance": "id", "gap_note": "id", "track_name": "id", "collection": "id", "project_tree": "id", "folder_tpl": "id"}
+CLS = {**{t: 0 for t in SHARED}, "job": 1, "report": 1, "alert": 1, "event": 1, "av_sync": 1, "card_clearance": 1, "gap_note": 1, "track_name": 1, "collection": 1, "project_tree": 1, "folder_tpl": 1, "job_dest": 2, "job_file": 2, "job_file_dest": 2, "clip": 2}
+ID_TABLES = ("project", "shoot_day", "camera", "card", "drive", "job", "report", "alert", "event", "av_sync", "card_clearance", "gap_note", "track_name", "collection", "project_tree", "folder_tpl")
 APPEND_ONLY = ("card_clearance", "gap_note")      # applied insert-or-ignore: a row that exists is never rewritten
 STAMPED = ("project", "shoot_day", "camera", "camera_lens", "card", "drive", "drive_assign")
 DELETABLE = ("project", "report")
-FK_PROJECT = ("shoot_day", "camera", "card", "job", "report", "alert", "drive_assign", "gap_note", "track_name", "collection")
+FK_PROJECT = ("shoot_day", "camera", "card", "job", "report", "alert", "drive_assign", "gap_note", "track_name", "collection", "project_tree")
 STAMP_ONLY = ("report", "collection")          # owned rows whose only change after creation is the two delete stamps; the other Mac may stamp them (it sends the row back, stamps are merged)
 LIVE = "(deleted_at IS NULL OR (restored_at IS NOT NULL AND restored_at >= deleted_at))"
 
@@ -355,7 +355,7 @@ def changes(cls, after, limit=BATCH):
     return repl.serve_guard(go)
 
 
-RECOVERY_ORDER = ["project", "shoot_day", "camera", "camera_lens", "card", "drive", "drive_assign", "job", "report", "alert", "event", "job_dest", "job_file", "job_file_dest", "clip", "av_sync", "card_clearance", "gap_note", "track_name", "collection"]
+RECOVERY_ORDER = ["project", "shoot_day", "camera", "camera_lens", "card", "drive", "drive_assign", "job", "report", "alert", "event", "job_dest", "job_file", "job_file_dest", "clip", "av_sync", "card_clearance", "gap_note", "track_name", "collection", "project_tree", "folder_tpl"]
 
 
 def recovery_rows(t, after_rowid, slot, limit=BATCH):
@@ -604,6 +604,11 @@ def apply_items(items, peer_slot, peer_now, recovering_rows=False):
             elif t == "alert" and row.get("tg_state") == "pending":
                 row["tg_state"] = "replica"             # a peer's alert is sent by its author only
             _fix_fk(c, t, row)
+            if t in ("project_tree", "folder_tpl"):               # a folder structure arrives only if it passes the same checks as a local save (a hostile or damaged one is refused)
+                from . import foldertree
+                if not foldertree.row_ok(t, row):
+                    cnt["refused"] += 1
+                    continue
             if t in OWNED:
                 owner = node.slot_of(row[OWNER_COL[t]])
                 if t in STAMP_ONLY and owner != peer_slot and not (recovering_rows and owner == me):     # a delete stamp on someone else's report / collection: stamps only (but a wiped Mac gets ITS OWN rows back whole)
