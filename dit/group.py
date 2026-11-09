@@ -10,8 +10,10 @@ free slots; rows authored under a slot the group already gave to someone else ar
 never merged silently).
 """
 from __future__ import annotations
-import base64, hashlib, hmac, json, os, secrets, threading, time
-from . import db, node, audit
+import base64, hashlib, hmac, json, logging, os, secrets, threading, time
+from . import config, db, node, audit
+
+log = logging.getLogger("dit.group")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS grp_meta(k TEXT PRIMARY KEY, v TEXT);
@@ -246,6 +248,31 @@ def unwrap(blob, code):
     return bytes(x ^ y for x, y in zip(b, _stream(wrap_key_of(code), len(b)))).hex()
 
 
+SLOT_LIMIT = 2 ** 22                                                           # the id range per node is slot << 40 (dual.py): a slot beyond this would overflow it
+
+
+def member_url_ok(url):
+    """A member address a PEER hands us is stored only when it is plain http to a tailnet (100.64.0.0/10), private / local address or a name from DIT_HOST_SUFFIXES
+    (.local, .ts.net ...), with a numeric port. Scheme-less 'host:port' (how members register themselves) is read as http."""
+    import ipaddress, urllib.parse
+    if not isinstance(url, str) or not url.strip() or len(url) > 300:
+        return False
+    u = url.strip()
+    try:
+        p = urllib.parse.urlparse(u if "://" in u else "http://" + u)
+        port = p.port
+        host = p.hostname or ""
+    except ValueError:
+        return False
+    if p.scheme != "http" or not host or port is None or not 0 < port < 65536 or p.username is not None or p.password is not None or p.path not in ("", "/") or p.query or p.fragment:
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+        return ip.is_private or ip.is_loopback or ip.is_link_local or ip in ipaddress.ip_network("100.64.0.0/10")
+    except ValueError:
+        return config.host_name_ok(host)
+
+
 def join_request(code, uuid, name, url=None, now=None, want_slot=None, code_id=None, proof=None):
     """Runs on the keeper. Accepts a valid unused unexpired code exactly once (claimed in ONE transaction: concurrent redeemers cannot both win); assigns the
     next free slot. -> what the joiner needs: its pair keys with every current member, carried under the code."""
@@ -255,6 +282,8 @@ def join_request(code, uuid, name, url=None, now=None, want_slot=None, code_id=N
     code = (code or "").strip().upper()
     if not code and not code_id:
         raise Refused("that code is not valid")
+    if want_slot is not None and (type(want_slot) is not int or not 0 <= want_slot < SLOT_LIMIT):
+        raise Refused("the slot asked for is not valid")                      # before the code is claimed: a bad request must not burn a good code
     row = db.one("SELECT * FROM grp_code WHERE code_hash=?", (_h(code) if code else str(code_id),))
     if not row:
         audit.log("group_join_refused", reason="unknown code", name=name); raise Refused("that code is not valid")
@@ -532,6 +561,9 @@ def merge_members(p, from_slot):
     keeper = int(p.get("keeper_slot", 0))
     n = 0
     for m in p.get("members") or []:
+        if m.get("url") is not None and not member_url_ok(m["url"]):
+            log.warning("member %s: address from slot %s dropped (not a tailnet / LAN http address with a port)", m.get("slot"), from_slot)
+            m = {**m, "url": None}                            # the member is kept, the address is not
         ex = db.one("SELECT * FROM grp_member WHERE slot=?", (int(m["slot"]),))
         if not ex:
             db.run("INSERT INTO grp_member(slot,uuid,name,url,joined,revoked_at) VALUES(?,?,?,?,?,?)",
