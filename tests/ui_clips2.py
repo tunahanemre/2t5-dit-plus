@@ -293,6 +293,25 @@ def run_checks_desktop(r, pg):
     bad = look_a(pg, "#libwrap") + look_a(pg, "#seldrw") + look_a(pg, "#selbar"); ck("look A: radius 0 and no one-sided colored edge on cards, panel, bar, drawer", not bad, str(bad))
     pg.keyboard.press("Escape"); settle(pg, 300); pg.click("#selbar >> text=Clear")
     pg.click("#colp [data-colnew]"); pg.wait_for_selector(".dlg"); bad = look_a(pg, ".dlg"); ck("look A in the new-collection dialog", not bad, str(bad)); pg.keyboard.press("Escape"); settle(pg, 300)
+    # ---------------------------------------------------------------- 9. link an unlinked sound to a video by hand; camera audio from has_audio
+    open_clips(r, pg); un = ".cc[data-k$='260226_0042.WAV']"
+    ck("has_audio: a video with camera audio and no link says 'Camera audio only', one without says 'No sound'", st["DW0001C023_251020_133522_c5N2P.mxf"] == "Camera audio only" and st["DW0001C024_251020_134107_d7Q4R.mxf"] == "No sound")
+    pg.click(un + " >> text=Details"); pg.wait_for_selector(".drw.on"); settle(pg, 500)
+    ck("the unlinked sound's Details drawer offers 'Link to a video...'", pg.locator("#dk-link [data-lkopen]").count() == 1)
+    pg.click("#dk-link [data-lkopen]"); pg.wait_for_selector(".lk-it", timeout=5000); settle(pg, 300)
+    names = pg.evaluate("[...document.querySelectorAll('.lk-it .lk-n')].map(e => e.textContent)")
+    ck("picker lists the project's video clips (12), nearest timecode first", len(names) == 12 and names[0] == "DW0001C024_251020_134107_d7Q4R.mxf", str(names[:3]))
+    lh = rect(pg, "#lk-list")["h"]; shot(pg, "sound-link-picker")
+    pg.fill("#lk-q", "A007"); settle(pg, 300); ck("the picker is searchable", pg.locator(".lk-it").count() == 2 and abs(rect(pg, "#lk-list")["h"] - lh) < .1, str(pg.locator(".lk-it").count())); pg.fill("#lk-q", ""); settle(pg, 300)
+    before = snap(pg, ".cc.vid")
+    pg.click(".lk-it >> nth=0"); settle(pg, 900)
+    pc = [c for c in r.mock.calls if c[1] == "/sync/pair"]
+    ck("one click pairs through the existing POST /api/sync/pair {vjob, vrel, ajob, arel}", pc and set(pc[-1][2]) == {"vjob", "vrel", "ajob", "arel"} and pc[-1][2]["arel"] == "SOUND/260226_0042.WAV" and pc[-1][2]["vrel"].endswith("d7Q4R.mxf"), str(pc[-1:]))
+    ck("the drawer closed and the card moved under its video, folded", pg.locator(".drw").count() == 0 and pg.evaluate("(() => { const c = document.querySelector(\"[data-k$='260226_0042.WAV']\"); return !!c.closest('.cc-stack') && c.classList.contains('cs') && !c.classList.contains('open') && !!c.closest('.cc-stack').querySelector(\".vid[data-k$='d7Q4R.mxf']\"); })()"))
+    ck("in-page message with Undo (no native dialog)", "linked to" in pg.inner_text("#undo") and not r.dialogs, pg.inner_text("#undo"))
+    ck("NO JUMPS: the other video cards did not move (the grid reflows only in the stack that took the sound)", len([k for k in moved(before, snap(pg, ".cc.vid")) if "d7Q4R" not in k and before[k][1] == snap(pg, ".cc.vid").get(k, before[k])[1] and abs(before[k][0] - snap(pg, ".cc.vid")[k][0]) > .6]) == 0)
+    pg.click("#undo button"); settle(pg, 900)
+    ck("Undo = POST /api/sync/unpair, the sound is its own card again", any(c[1] == "/sync/unpair" for c in r.mock.calls) and pg.evaluate("!document.querySelector(\"[data-k$='260226_0042.WAV']\").closest('.cc-stack')"))
     ck("no native dialog during the whole run", not r.dialogs, str(r.dialogs))
 
 
@@ -330,7 +349,9 @@ def scene_shots(r, pg):
     pg.evaluate("scrollTo(0, 0)"); shot(pg, "cards-grid"); shot(pg, "sound-optionB-folded")
     pg.click("[data-fold='0']"); settle(pg, 700); shot(pg, "sound-optionB-open")
     un = ".cc[data-k$='260226_0042.WAV']"; pg.locator(un).scroll_into_view_if_needed(); settle(pg, 300); pg.locator(un).screenshot(path=os.path.join(SHOTS, "sound-unlinked-%s-%d.png" % (CUR["t"], CUR["w"]))) if SHOTS else None
-    pg.click("[data-fold='1']"); settle(pg, 600); pg.evaluate("scrollTo(0, 0)")
+    pg.click("[data-fold='1']"); settle(pg, 600)
+    pg.click(un + " >> text=Details"); pg.wait_for_selector(".drw.on"); settle(pg, 500); pg.click("#dk-link [data-lkopen]"); pg.wait_for_selector(".lk-it"); settle(pg, 300)
+    pg.locator("#dk-link").scroll_into_view_if_needed(); settle(pg, 300); shot(pg, "sound-link-picker"); pg.keyboard.press("Escape"); settle(pg, 500); pg.evaluate("scrollTo(0, 0)")
 
 
 def side_by_side():

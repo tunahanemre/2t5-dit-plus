@@ -79,6 +79,18 @@ def main():
         ck("B open = a video card's size (real rows)", abs(pg.evaluate("document.querySelector('.cs').getBoundingClientRect().height") - pg.evaluate("document.querySelector('.cc-stack .vid').getBoundingClientRect().height")) < 1.1)
         if SHOTS:
             pg.screenshot(path=os.path.join(SHOTS, "real-soundB-open-dark-1440.png"))
+        # has_audio + manual link against the real routes
+        lib = api("/library")["clips"]; ck("real library rows (and collection rows) carry has_audio", all("has_audio" in c for c in lib) and all("has_audio" in c for c in api("/collections/%s/clips" % api("/collections")[0]["id"])["clips"]))
+        lo = ".cc[data-k$='SLOOSE.WAV']"; pg.click(lo + " >> text=Details"); pg.wait_for_selector(".drw.on"); settle(pg, 500)
+        pg.click("#dk-link [data-lkopen]"); pg.wait_for_selector(".lk-it", timeout=8000); settle(pg, 300)
+        ck("real picker lists the project's video", pg.locator(".lk-it").count() == 1, str(pg.locator(".lk-it").count()))
+        pg.click(".lk-it >> nth=0"); settle(pg, 1500)
+        sl = [c for c in api("/library")["clips"] if c["rel"].endswith("SLOOSE.WAV")][0]
+        ck("real POST /api/sync/pair made a locked pair", bool(sl["link"]["links"]) and sl["link"].get("locked"), str(sl["link"])[:200])
+        ck("the loose sound moved under its video, folded", pg.evaluate("(() => { const c = document.querySelector(\"[data-k$='SLOOSE.WAV']\"); return !!c.closest('.cc-stack') && c.classList.contains('cs'); })()"))
+        pg.click("#undo button"); settle(pg, 1500)
+        sl = [c for c in api("/library")["clips"] if c["rel"].endswith("SLOOSE.WAV")][0]
+        ck("Undo = real /api/sync/unpair: the sound is loose again", not sl["link"]["links"], str(sl["link"])[:200])
         # NLE icons: real
         ic = api("/nle/icons"); have = [k for k, u in ic.items() if u]
         ck("GET /api/nle/icons answers {resolve, premiere, avid, fcp}", set(ic) == {"resolve", "premiere", "avid", "fcp"}, str(ic))

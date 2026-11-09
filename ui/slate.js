@@ -280,14 +280,14 @@
     if (L.dkh && L.dk) { const c = find(L.dk); if (c) { const sc = L.dkh.el.querySelector('.drw-body').scrollTop; L.dkh.set(dbody(c)); L.dkh.el.querySelector('.drw-body').scrollTop = sc; } }
   }
   /* the drawer body; in the grid the fields come first (CLIPS2: Details and Edit of a grid card are this drawer, so a card never stretches its neighbours) */
-  const dbody = (c) => (L.grid && window.DITClips2 ? DITClips2.drawerFields(c) : '') + DITSync.drawerBody(c);
+  const dbody = (c) => (L.grid && window.DITClips2 ? DITClips2.drawerFields(c) : '') + (window.DITClips2 ? DITClips2.linkSection(c) : '') + DITSync.drawerBody(c);
   /* the clip drawer: poster, slate frame, linked sound with nudge, checks, details. Esc / scrim / Close; focus returns to what opened it. */
   function openDrawer(c, o) {
     if (!window.DITSync) return;
     L.dk = key(c);
     const d = KIT.drawer({ title: cname(c), sub: esc([c.kind === 'sound' ? 'Sound file' : 'Video clip', c.camera, c.card].filter(Boolean).join(' · ')), html: dbody(c),
       foot: `${L.grid ? '' : '<button type="button" class="btn" data-drw-edit>Edit fields</button>'}<button type="button" class="btn pri" data-drw-x>Close</button>`, onclose: () => { L.dk = null; L.dkh = null; } });
-    L.dkh = d; if (L.grid && window.DITClips2) DITClips2.afterDrawer(d, c, o);
+    L.dkh = d; if (window.DITClips2) DITClips2.afterDrawer(d, c, o);
     d.el.addEventListener('click', (e) => {
       const cc = find(L.dk); if (!cc) return;
       const b = e.target.closest && e.target.closest('button'); if (!b) return;

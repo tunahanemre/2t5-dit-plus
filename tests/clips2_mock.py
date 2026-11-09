@@ -214,6 +214,19 @@ class Mock:
             import wave
             b = io.BytesIO(); w = wave.open(b, "wb"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000); w.writeframes(b"\x00\x00" * 8000 * 3); w.close()
             route.fulfill(status=200, content_type="audio/wav", body=b.getvalue())
+        def pair(route):
+            b = json.loads(route.request.post_data or "{}"); self.calls.append(("POST", "/sync/pair", b))
+            v = self.find(b["vjob"], b["vrel"]); s = self.find(b["ajob"], b["arel"])
+            v["link"] = _link((s["job_id"], s["rel"], s["name"]), 1.0, "gm", method="manual"); s["link"] = _link((v["job_id"], v["rel"], v["name"]), 1.0, "gm", method="manual")
+            v["link"]["locked"] = s["link"]["locked"] = True
+            jr(route, {"ok": True})
+
+        def unpair(route):
+            b = json.loads(route.request.post_data or "{}"); self.calls.append(("POST", "/sync/unpair", b))
+            v = self.find(b["vjob"], b["vrel"]); s = self.find(b["ajob"], b["arel"]); v["link"] = dict(NONE_V); s["link"] = dict(NONE_S)
+            jr(route, {"ok": True, "links": []})
+        pg.route(re.compile(r"/api/sync/pair$"), pair)
+        pg.route(re.compile(r"/api/sync/unpair$"), unpair)
         pg.route(re.compile(r"/api/audio/"), audio)
         pg.route(re.compile(r"/api/library(\?|$)"), lib)
         pg.route(re.compile(r"/api/thumb/"), thumb)

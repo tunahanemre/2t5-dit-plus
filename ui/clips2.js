@@ -335,14 +335,44 @@
     if (t) { t.setAttribute('aria-expanded', String(o)); const nm = nameOf(SL().find(row.dataset.k) || { rel: '' }); t.setAttribute('aria-label', `${o ? 'Fold' : 'Unfold'} the sound card ${nm}`); t.title = o ? 'Fold' : 'Unfold'; }
   }
   /* A: "Details" and "Edit" are the same drawer; Edit lands on the fields */
+  /* ---------- link an unlinked sound to a video by hand (existing av-sync routes: POST /sync/pair = a locked pair, /sync/unpair = Undo) ---------- */
+  const tcSec = (t) => { const m = /(\d+):(\d+):(\d+)[:;](\d+)/.exec(String(t || '')); return m ? +m[1] * 3600 + +m[2] * 60 + +m[3] : null; };
+  function linkSection(c) {
+    if (c.kind !== 'sound' || linkOf(c)) return '';
+    return `<section class="drw-sec dk-link" id="dk-link" aria-label="Link to a video"><h3>Not linked to a video</h3><div class="lk-head"><button type="button" class="btn pri" data-lkopen${S.ro ? ' disabled' : ''}>Link to a video...</button><span class="small muted">Same shooting day first, then the closest timecode.</span></div>
+      <input class="lk-q" id="lk-q" type="search" placeholder="Search the project's clips" aria-label="Search the project's clips" autocomplete="off"><div class="lk-list" id="lk-list" role="listbox" aria-label="Video clips of the project"><p class="lk-empty muted small">Press "Link to a video..." to list the clips.</p></div></section>`;
+  }
+  function lkRows(c, vids, q) {
+    const t0 = tcSec(c.tc || (c.sound && c.sound.tc_label)), toks = String(q || '').toLowerCase().split(/\s+/).filter(Boolean);
+    return vids.filter((v) => v.kind === 'video' && (c.project_id == null || v.project_id === c.project_id) && (!toks.length || toks.every((t) => JSON.stringify([v.name, v.rel, v.camera, v.card, v.user, v.day]).toLowerCase().includes(t))))
+      .map((v) => { const t1 = tcSec(v.tc); return { v, same: c.day != null && v.day === c.day ? 0 : 1, dt: t0 != null && t1 != null ? Math.abs(t1 - t0) : 1e9 }; }).sort((a, b) => a.same - b.same || a.dt - b.dt || (nameOf(a.v) < nameOf(b.v) ? -1 : 1));
+  }
+  const dtTxt = (s) => (s >= 1e9 ? '' : s < 60 ? s + ' s apart' : s < 3600 ? Math.round(s / 60) + ' min apart' : Math.round(s / 360) / 10 + ' h apart');
   function afterDrawer(d, c, o) {
+    let vids = null;
+    const paint = () => { const lst = $('#lk-list', d.el); if (!lst || !vids) return; const rows = lkRows(c, vids, ($('#lk-q', d.el) || {}).value);
+      lst.innerHTML = rows.length ? rows.slice(0, 200).map(({ v, same, dt }) => `<button type="button" class="lk-it" role="option" data-lkv="${esc(key(v))}" title="Link ${esc(nameOf(c))} to ${esc(nameOf(v))}"><span class="lk-n">${esc(nameOf(v))}</span><small>${esc([v.day != null ? 'Day ' + v.day + (same ? '' : '') : '', v.camera, v.tc, dtTxt(dt)].filter(Boolean).join(' · '))}</small></button>`).join('') : '<p class="lk-empty muted small">No video clip fits.</p>'; };
+    d.el.addEventListener('click', async (e) => {
+      const b = e.target.closest && e.target.closest('button'); if (!b) return;
+      if (b.dataset.lkopen !== undefined) { try { const j = await api('/library?q=&limit=20000'); vids = j.clips || []; paint(); const q = $('#lk-q', d.el); if (q) q.focus({ preventScroll: true }); } catch (er) { const l = $('#lk-list', d.el); if (l) l.innerHTML = `<p class="lk-empty muted small">The clips could not be listed: ${esc(er.message)}</p>`; } return; }
+      if (b.dataset.lkv) {
+        const v = vids && vids.find((x) => key(x) === b.dataset.lkv); if (!v) return; const body = { vjob: v.job_id, vrel: v.rel, ajob: c.job_id, arel: c.rel };
+        b.disabled = true;
+        try {
+          await api('/sync/pair', body); d.close(); await SL().reload();
+          KIT.undo(`${nameOf(c)} linked to ${nameOf(v)} (locked).`, async () => { await api('/sync/unpair', body); await SL().reload(); });
+          const row = $(`.clr[data-k="${CSS.escape(key(c))}"]`); if (row) row.scrollIntoView({ block: 'center' });
+        } catch (er) { b.disabled = false; toast('Not linked: ' + er.message, 5000); }
+      }
+    });
+    d.el.addEventListener('input', (e) => { if (e.target.id === 'lk-q') paint(); });
     d.el.addEventListener('change', (e) => { const t = e.target, f = t.dataset && t.dataset.f; const cc = SL().find(SL().L.dk); if (cc && f) SL().edit(cc, f, t.value.trim ? t.value.trim() : t.value); });
     if (o && o.edit) { const sec = $('#dk-fields', d.el), i = sec && $('input', sec); if (sec) { sec.scrollIntoView({ block: 'start' }); if (i) i.focus({ preventScroll: true }); } }
   }
 
   const reset = () => { C.col = null; C.ov = new Map(); closeSd(true); };
   const redraw = (c, i, row) => (row.hasAttribute('data-cs') ? sndB(c, i) : card(c, i));
-  window.DITClips2 = { reset, redraw, card, body, patch, bar: barHtml, syncBar, syncSel, wire, loadCols, paintCols, paintColBar, collectionClips, active: () => C.col, drawerFields, afterDrawer, closeSd, state: C, nle: NLE, nameHtml, sstat };
+  window.DITClips2 = { linkSection, reset, redraw, card, body, patch, bar: barHtml, syncBar, syncSel, wire, loadCols, paintCols, paintColBar, collectionClips, active: () => C.col, drawerFields, afterDrawer, closeSd, state: C, nle: NLE, nameHtml, sstat };
   window.DITNle = NLE;
   NLE.load();
 })();
