@@ -213,6 +213,19 @@ def _has_chg():
     return bool(db.one("SELECT 1 FROM sqlite_master WHERE type='table' AND name='repl_chg'"))
 
 
+def _peer_path(rel):
+    """A primary's _rel -> the local path to store, or None when it points outside reports/ and thumbs/."""
+    if not rel:
+        return None
+    from . import dual
+    try:
+        dual._safe_dest(rel)
+    except ValueError:
+        log.warning("refused a primary file path outside reports/ and thumbs/: %r", rel)
+        return None
+    return os.path.join(config.DATA, rel)
+
+
 def _rel_under(path, sub):
     """path relative to DATA when it sits in DATA/<sub>/..., else None."""
     if not path:
@@ -532,10 +545,10 @@ class Replicator(threading.Thread):
                     continue
                 row = dict(it["row"])
                 if t == "report":
-                    rel = row.pop("_rel", None); row["path"] = os.path.join(config.DATA, rel) if rel else ""
+                    rel = row.pop("_rel", None); row["path"] = _peer_path(rel) or ""
                     touched_files = True
                 elif t == "clip":
-                    rel = row.pop("_rel", None); row["thumb"] = os.path.join(config.DATA, rel) if rel else None
+                    rel = row.pop("_rel", None); row["thumb"] = _peer_path(rel) or None
                     touched_files = True
                 elif t == "alert" and row.get("tg_state") == "pending":
                     row["tg_state"] = "replica"             # never sent from here; a promotion turns these into 'skipped'
@@ -588,7 +601,10 @@ class Replicator(threading.Thread):
         want = sha or h.get("X-Sha256")
         if want and got != want:
             raise ValueError("checksum mismatch for %s" % rel)
-        dest = os.path.join(config.DATA, rel)
+        from . import dual
+        dest = dual._safe_dest(rel)                          # a name from the primary never leaves DATA/reports and DATA/thumbs
+        if len(b) > dual.MAX_REPL_FILE:
+            raise ValueError("refused %s: too large" % rel)
         config.makedirs(os.path.dirname(dest))
         if config.DATA_GUARD:
             why = guard.prove_data(config.DATA_GUARD)

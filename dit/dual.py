@@ -400,6 +400,29 @@ def file_meta(rel):
     return repl.serve_guard(go)
 
 
+MAX_REPL_FILE = int(os.environ.get("DIT_MAX_REPL_FILE", str(512 * 1024 * 1024)))          # ceiling for one report / thumbnail a peer may send
+
+
+def _safe_dest(rel):
+    """Where a peer-named file may be written: only DATA/reports/... or DATA/thumbs/..., resolved, no symlink on the way. -> the real path, or ValueError.
+    Receive-side twin of _safe_file: a paired Mac names the file, so nothing it sends may reach outside those two folders."""
+    if not isinstance(rel, str) or not rel or "\x00" in rel or os.path.isabs(rel) or rel.startswith(("/", "\\")):
+        raise ValueError("not a replicable file")
+    parts = rel.split("/")
+    if any(p in ("", ".", "..") for p in parts) or len(parts) < 2 or parts[0] not in ("reports", "thumbs") or "_deleted" in parts:
+        raise ValueError("not a replicable file")
+    base = os.path.realpath(config.DATA)
+    top = os.path.join(base, parts[0])
+    dest = os.path.join(base, *parts)
+    real_dir = os.path.realpath(os.path.dirname(dest))
+    if real_dir != top and not real_dir.startswith(top + os.sep):
+        raise ValueError("not a replicable file")
+    final = os.path.join(real_dir, parts[-1])
+    if os.path.islink(final) or os.path.islink(final + ".partial"):
+        raise ValueError("not a replicable file")
+    return final
+
+
 def _safe_file(rel):
     parts = [p for p in (rel or "").split("/") if p not in ("", ".")]
     if not parts or ".." in parts or parts[0] not in ("reports", "thumbs") or "_deleted" in parts:
@@ -443,8 +466,29 @@ def audit_chunk(offset, of=None):
     return repl.serve_guard(go)
 
 
+NAME_PFX = "pct:"
+
+
+def enc_name(name):
+    """The node name as an ASCII-only header value (a name with ’ ı ş or an emoji cannot travel raw: http.client raises UnicodeEncodeError)."""
+    return NAME_PFX + urllib.parse.quote(name or "", safe="")
+
+
+def dec_name(v):
+    """Inverse of enc_name; a value without the prefix is the old raw form from an older peer and is kept as it is."""
+    if v is None:
+        return None
+    if v.startswith(NAME_PFX):
+        try:
+            return urllib.parse.unquote(v[len(NAME_PFX):], encoding="utf-8", errors="strict")[:200]
+        except UnicodeDecodeError:
+            return urllib.parse.unquote(v[len(NAME_PFX):], errors="replace")[:200]
+    return v[:200]
+
+
 def note_peer(slot, uuid_, name):
     """Trust on first use of (slot -> uuid). Returns the verdict for the asker: accepted | slot_reuse | self."""
+    name = dec_name(name)
     if slot is None or uuid_ is None:
         return "unknown"
     if int(slot) == node.slot():
@@ -573,6 +617,19 @@ def _fix_fk(c, t, row):
             row["day_id"] = dm[row["day_id"]]
 
 
+def _peer_dest(rel, cnt):
+    """A peer's _rel -> the local path to store, or None (counted refused) when it points outside reports/ and thumbs/."""
+    if not rel:
+        return None
+    try:
+        _safe_dest(rel)
+        return os.path.join(config.DATA, rel)                  # stored the way every local path is (DATA-relative to the configured DATA); fetch_file re-checks it
+    except ValueError:
+        cnt["refused"] += 1
+        log.warning("refused a peer file path outside reports/ and thumbs/: %r", rel)
+        return None
+
+
 def apply_items(items, peer_slot, peer_now, recovering_rows=False):
     """One transaction. Returns counts. Rules in the module docstring."""
     cnt = {"applied": 0, "older": 0, "quarantined": 0, "refused": 0}
@@ -597,10 +654,10 @@ def apply_items(items, peer_slot, peer_now, recovering_rows=False):
             lc = cols(t)
             if t == "report":
                 rel = row.pop("_rel", None)
-                row["path"] = os.path.join(config.DATA, rel) if rel else ""
+                row["path"] = _peer_dest(rel, cnt) or ""
             elif t == "clip":
                 rel = row.pop("_rel", None)
-                row["thumb"] = os.path.join(config.DATA, rel) if rel else None
+                row["thumb"] = _peer_dest(rel, cnt) or None
             elif t == "alert" and row.get("tg_state") == "pending":
                 row["tg_state"] = "replica"             # a peer's alert is sent by its author only
             _fix_fk(c, t, row)
@@ -951,7 +1008,7 @@ def _call(base, path, params=None, timeout=6, method="GET", body=None, raw=False
     n = node.get()
     full = path + (("?" + urllib.parse.urlencode(params)) if params else "")
     data = json.dumps(body).encode() if body is not None else None
-    hdr = {"X-DIT-Slot": str(n.get("slot")), "X-DIT-Uuid": n.get("uuid") or "", "X-DIT-Name": n.get("name") or ""}
+    hdr = {"X-DIT-Slot": str(n.get("slot")), "X-DIT-Uuid": n.get("uuid") or "", "X-DIT-Name": enc_name(n.get("name"))}
     if group.enabled():
         to = group.slot_of_url(base)
         hdr.update(group.sign(group.keeper_slot() if to is None else to, method, full, data or b""))          # a group: every request is signed with the pair key, no bearer secret travels
@@ -1297,7 +1354,10 @@ class NodeSync(threading.Thread):
         code, meta, _ = _call(base, "/api/node/filemeta", {"rel": rel}, timeout=60)
         if code != 200:
             raise PeerDown("filemeta %s" % code)
-        dest = os.path.join(config.DATA, rel)
+        dest = _safe_dest(rel)                                 # ValueError before anything is created
+        if not isinstance(meta, dict) or not isinstance(meta.get("size"), int) or isinstance(meta.get("size"), bool) or not 0 <= meta["size"] <= MAX_REPL_FILE \
+                or not isinstance(meta.get("sha256"), str):
+            raise ValueError("refused %s: bad size / checksum from the peer" % rel)
         config.makedirs(os.path.dirname(dest))
         tmp = dest + ".partial"
         have = os.path.getsize(tmp) if os.path.exists(tmp) else 0
@@ -1308,6 +1368,7 @@ class NodeSync(threading.Thread):
                 code, b, _ = _call(base, "/api/node/file", {"rel": rel, "off": have, "len": CHUNK}, timeout=60, raw=True)
                 if code != 200 or not b:
                     raise PeerDown("file chunk %s" % code)
+                b = b[:meta["size"] - have]                 # a peer never gets to write past the size it announced
                 f.write(b); f.flush(); have += len(b)
             os.fsync(f.fileno())
         h = hashlib.sha256()
