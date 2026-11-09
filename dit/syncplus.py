@@ -14,7 +14,6 @@ log = logging.getLogger("dit.syncplus")
 PROTOCOL = "syncplus-1"
 HEADER = "X-DIT-Standalone"
 LOOP = {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
-OFF_LIMITS = ("a001",)                       # The ONLY drive refused as a source; every other drive is a read-only source.
 VIDEO_EXT = {".braw", ".r3d", ".ari", ".arx", ".mxf", ".mov", ".mp4", ".m4v", ".mts", ".m2ts", ".avi", ".mkv", ".mpg", ".webm"}
 SOUND_EXT = {".wav", ".bwf", ".w64", ".aif", ".aiff", ".flac", ".mp3", ".m4a", ".aac", ".caf"}
 MEDIA_EXT = VIDEO_EXT | SOUND_EXT
@@ -331,12 +330,13 @@ def _components(p):
 
 
 def off_limits(path):
-    """Is this path on an off-limits drive (A001)? Decided from the TEXT of the path first: the drive is never touched to find out."""
-    comps = [c.lower() for c in _components(path)]
+    """-> the volume name when this path is on an off-limits drive (config.OFF_LIMITS_VOLUMES, from DIT_OFF_LIMITS_VOLUMES: empty on a stranger's Mac), else None. Decided from the TEXT of the
+    path first: the drive is never touched to find out."""
+    comps = _components(path)
     vols = [c.lower() for c in _components(config.VOLUMES)]
-    if comps[:len(vols)] == vols and len(comps) > len(vols) and comps[len(vols)] in OFF_LIMITS:
-        return True
-    return False
+    if [c.lower() for c in comps[:len(vols)]] == vols and len(comps) > len(vols) and comps[len(vols)].lower() in config.OFF_LIMITS_VOLUMES:
+        return comps[len(vols)]
+    return None
 
 
 def refuse_root(path):
@@ -344,14 +344,16 @@ def refuse_root(path):
     p = os.path.abspath(os.path.expanduser(str(path)))
     if "\0" in p:
         return "That path cannot be read."
-    if off_limits(p):
-        return "A001 is off limits and cannot be added."
+    v = off_limits(p)
+    if v:
+        return "%s is off limits and cannot be added." % v
     home = os.path.expanduser("~")
     if os.path.normpath(p) in ("/", os.path.normpath(config.VOLUMES), "/Volumes", os.path.normpath(home)):
         return "Choose a folder with media in it, not a whole drive."
     real = os.path.realpath(p)
-    if off_limits(real):
-        return "A001 is off limits and cannot be added."
+    v = off_limits(real)
+    if v:
+        return "%s is off limits and cannot be added." % v
     if os.path.normpath(real) in ("/", os.path.normpath(config.VOLUMES), os.path.realpath("/Volumes"), os.path.realpath(home)):
         return "Choose a folder with media in it, not a whole drive."
     return None

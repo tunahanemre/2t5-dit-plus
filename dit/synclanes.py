@@ -68,7 +68,7 @@ def label_cameras(jid):
             continue
         label = _auto_label(job["project_id"], m, r["rel"], job["source_path"])
         reel = None
-        if not (m.get("technical") or {}).get("reel"):                    # a file with no reel tag: the reel is the camera's own roll name in the file name (A001C001 -> A001)
+        if not (m.get("technical") or {}).get("reel"):                    # a file with no reel tag: the reel is the camera's own roll name in the file name (for example C001 -> reel C001)
             mm_ = re.match(r"^([A-Za-z]\d{3})(?=[A-Za-z_]|\d{2}|$)", os.path.basename(r["rel"])) or next((x for x in (re.match(r"^([A-Za-z]\d{3})$", p) for p in r["rel"].split("/")[:-1]) if x), None)
             reel = mm_.group(1).upper() if mm_ else None
         if ((m.get("camera") or {}).get("label")) == label and not reel:

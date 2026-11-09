@@ -21,6 +21,7 @@ CARD_ID_FILE = ".2t5-card-id"
 EXCLUDED_UUIDS = tuple(x.upper() for x in os.environ.get("DIT_EXCLUDED_UUIDS", "").split(",") if x)      # STUDIO-SYS-01's volume UUID: excluded whatever the volume is called
 EXCLUDED_VOLUMES = tuple(x for x in os.environ.get("DIT_EXCLUDED_VOLUMES", "").split(",") if x)
 DRIVE_COPY_VOLUME = os.environ.get("DIT_DRIVE_COPY_VOLUME", "")
+OFF_LIMITS_VOLUMES = tuple(x.strip().lower() for x in os.environ.get("DIT_OFF_LIMITS_VOLUMES", "").split(",") if x.strip())      # SYNC+ never reads from these drives (empty on a stranger's Mac); every other drive is a read-only source
 SYSTEM_VOLUMES = tuple(x for x in os.environ.get("DIT_SYSTEM_VOLUMES", "").split(",") if x)
 # Hotfix 2026-11-08: his archive drives were taken for cards (STUDIO-ARCHIVE-A, ARCH05 remounted read-only under a running ingest). A volume is a CARD only on positive evidence of a camera or
 # recorder card layout at its ROOT. Never a card, whatever it holds: any 2T5-* name, the 4TE## / 4TEX## archive pattern, and any volume carrying a 2T5 marker file (.2t5-*, except our own card id).

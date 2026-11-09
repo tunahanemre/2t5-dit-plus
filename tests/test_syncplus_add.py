@@ -14,10 +14,21 @@ def test_roots_are_refused_with_plain_reasons(sp):
     for p in ("/Volumes/A001", "/Volumes/A001/PRIVATE/M4ROOT/CLIP", "/Volumes/a001/x.mov"):
         with pytest.raises(syncplus.Refused) as e:
             syncplus.add(sp.session, [p])
-        assert str(e.value) == "A001 is off limits and cannot be added."
+        assert str(e.value) == "%s is off limits and cannot be added." % p.split("/")[2]      # the drive is named as the path spells it (the list comes from DIT_OFF_LIMITS_VOLUMES)
     # STUDIO-SYS-01 / STUDIO-SYS-04 paths are NOT refused: other drives are read-only sources
     assert syncplus.refuse_root(__import__("tempfile").gettempdir() + "/dit-sandbox/_tmp") is None
     assert syncplus.refuse_root("/Volumes/STUDIO-SYS-04/09-PROJECTS") is None
+
+
+def test_no_drive_is_off_limits_by_default_in_the_product():
+    """The product has NO built-in drive name: on a stranger's Mac (DIT_OFF_LIMITS_VOLUMES unset) nothing is refused by name; the maintainer's launch file sets the variable."""
+    env = {k: v for k, v in os.environ.items() if k != "DIT_OFF_LIMITS_VOLUMES"}
+    code = "import sys; sys.path.insert(0, %r); from dit import config, syncplus; print(config.OFF_LIMITS_VOLUMES, syncplus.off_limits('/Volumes/A001/x'))" % os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    r = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=60)
+    assert r.stdout.strip() == "() None", r.stdout + r.stderr
+    env["DIT_OFF_LIMITS_VOLUMES"] = "Some Drive, Other"
+    r = subprocess.run([sys.executable, "-c", code.replace("/Volumes/A001/x", "/Volumes/some drive/x")], env=env, capture_output=True, text=True, timeout=60)
+    assert r.stdout.strip() == "('some drive', 'other') some drive", r.stdout + r.stderr          # the name is reported as the path spells it
 
 
 def test_add_registers_in_place_and_syncs(sp):
