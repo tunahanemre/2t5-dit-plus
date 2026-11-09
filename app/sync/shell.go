@@ -30,8 +30,9 @@ var videoExt = map[string]bool{".braw": true, ".r3d": true, ".ari": true, ".arx"
 var audioExt = map[string]bool{".wav": true, ".bwf": true, ".w64": true, ".aif": true, ".aiff": true, ".mp3": true, ".m4a": true, ".aac": true, ".flac": true, ".caf": true}
 
 type drop struct {
-	paths []string
-	timer *time.Timer
+	paths  []string
+	timer  *time.Timer
+	target any // only for a held add
 }
 
 // Svc is the shell's service layer. (The object the PAGE may call is `Shell` in main.go: window.go.main.Shell.)
@@ -48,6 +49,7 @@ type Svc struct {
 	lastErr  string
 	grants   map[string]time.Time
 	drops    map[string]*drop
+	held     map[string]*drop // an add the service asked to confirm (a Google Drive folder): kept here, never given to the page, until ConfirmDrop
 	dropWait time.Duration
 	exported map[string]bool
 	textFoc  bool
@@ -59,7 +61,7 @@ type Svc struct {
 
 func NewSvc(child *Child) *Svc {
 	return &Svc{child: child, client: &http.Client{Timeout: 10 * time.Second}, debounce: 250 * time.Millisecond, dropWait: 1500 * time.Millisecond,
-		drops: map[string]*drop{}, exported: map[string]bool{}, afterFunc: time.AfterFunc, newID: randID}
+		drops: map[string]*drop{}, held: map[string]*drop{}, exported: map[string]bool{}, afterFunc: time.AfterFunc, newID: randID}
 }
 
 func randID() string {
@@ -198,7 +200,27 @@ func (s *Svc) takeFolderGrants(dirs []string) bool {
 
 // ---------------------------------------------------------------------------------------------------------------- adding files (the shell sends paths, the page never does)
 // add posts the paths to the service. target: "auto" | "new-video" | "new-sound" | map{track_id}.
-func (s *Svc) add(paths []string, target any) (map[string]any, error) {
+func (s *Svc) add(paths []string, target any) (map[string]any, error) { return s.addConfirm(paths, target, false) }
+
+// ConfirmDrop answers the Drive-mirror warning of a held add. read=true sends the SAME paths again with confirm_drive_mirror (the shell kept them; the page never saw them); read=false
+// drops them. An unknown or already-answered hold id is an error.
+func (s *Svc) ConfirmDrop(holdID string, read bool) (map[string]any, error) {
+	s.mu.Lock()
+	h, ok := s.held[holdID]
+	if ok {
+		delete(s.held, holdID)
+	}
+	s.mu.Unlock()
+	if !ok {
+		return nil, fmt.Errorf("that question is not known (or was already answered)")
+	}
+	if !read {
+		return map[string]any{"ok": true, "cancelled": true}, nil
+	}
+	return s.addConfirm(h.paths, h.target, true)
+}
+
+func (s *Svc) addConfirm(paths []string, target any, confirm bool) (map[string]any, error) {
 	if err := s.EnsureService(25 * time.Second); err != nil {
 		s.emit("sync:error", map[string]any{"error": err.Error()})
 		return nil, err
@@ -206,7 +228,11 @@ func (s *Svc) add(paths []string, target any) (map[string]any, error) {
 	s.mu.Lock()
 	sess := s.session
 	s.mu.Unlock()
-	code, b, err := s.call("POST", "/api/sp/add", map[string]any{"session": sess, "paths": paths, "target": target})
+	body := map[string]any{"session": sess, "paths": paths, "target": target}
+	if confirm {
+		body["confirm_drive_mirror"] = true
+	}
+	code, b, err := s.call("POST", "/api/sp/add", body)
 	if err != nil {
 		s.setErr(err.Error())
 		s.emit("sync:error", map[string]any{"error": err.Error()})
@@ -224,6 +250,15 @@ func (s *Svc) add(paths []string, target any) (map[string]any, error) {
 		}
 		s.emit("sync:error", map[string]any{"error": msg, "status": code})
 		return out, fmt.Errorf("%s", msg)
+	}
+	if nc, _ := out["needs_confirm"].(string); nc != "" { // a Google Drive folder: ask once, hold the paths here
+		id := s.newID()
+		s.mu.Lock()
+		s.held[id] = &drop{paths: append([]string(nil), paths...), target: target}
+		s.mu.Unlock()
+		out["holdId"] = id
+		s.emit("sync:confirm", out) // {needs_confirm, root, message, holdId}: the page shows `Read anyway` / `Cancel` and answers Shell.ConfirmDrop(holdId, bool)
+		return out, nil
 	}
 	s.emit("sync:added", out)
 	return out, nil

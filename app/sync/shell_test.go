@@ -291,6 +291,12 @@ func newRig(t *testing.T) *rig {
 			json.NewDecoder(q.Body).Decode(&m)
 			m["_path"] = q.URL.Path
 			r.posts = append(r.posts, m)
+			if ps, _ := m["paths"].([]any); len(ps) > 0 && m["confirm_drive_mirror"] == nil {
+				if s0, _ := ps[0].(string); strings.Contains(s0, "GoogleDriveACCOUNT") { // the service asks once about a Google Drive folder
+					io.WriteString(w, `{"needs_confirm":"drive_mirror","root":"`+s0+`","message":"This folder is on Google Drive. Reading it may download its files first. Read it anyway?"}`)
+					return
+				}
+			}
 			io.WriteString(w, `{"batch":"b1"}`)
 			return
 		}

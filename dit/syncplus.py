@@ -829,16 +829,27 @@ def start_worker():
 
 
 # ---------------------------------------------------------------------------------------------------------------- settings
+THEMES = ("system", "light", "dark")
+SETTING_KEYS = ("export_folder", "media_mode", "multicam", "theme")
+
+
 def settings_get():
-    return {"export_folder": db.get_setting("export_folder", "") or "", "media_mode": db.get_setting("sp_media_mode", "raw"), "multicam": "auto" if db.get_setting("sync_multicam", True) else "off",
-            "data_dir": folder()}
+    return {"export_folder": db.get_setting("export_folder", "") or "", "media_mode": db.get_setting("media_mode", "raw"), "multicam": "auto" if db.get_setting("sync_multicam", True) else "off",
+            "theme": db.get_setting("sp_theme", "system"), "data_dir": folder()}
 
 
 def settings_set(body):
+    unknown = sorted(k for k in body if k not in SETTING_KEYS and k != "session")
+    if unknown:
+        raise ValueError("no such setting: %s" % ", ".join(unknown))            # never 'saved' for a name that saves nothing
+    if "theme" in body:                                                         # kept in the service's own database, not the page: the port (so the origin) changes at every launch
+        if body["theme"] not in THEMES:
+            raise ValueError("theme is system, light or dark")
+        db.set_setting("sp_theme", body["theme"])
     if "media_mode" in body:
         if body["media_mode"] not in ("raw", "dailies"):
             raise ValueError("media_mode is raw or dailies")
-        db.set_setting("sp_media_mode", body["media_mode"])
+        db.set_setting("media_mode", body["media_mode"])
     if "multicam" in body:
         if body["multicam"] not in ("auto", "off"):
             raise ValueError("multicam is auto or off")

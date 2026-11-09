@@ -79,6 +79,49 @@ func (n *Shell) PlaceDrop(dropID string, target any) map[string]any {
 	return out
 }
 
+// ConfirmDrop: the page's answer to `sync:confirm` (the Google Drive folder warning). read=true re-sends the held paths with the confirmation; read=false drops them. The paths never reach the page.
+func (n *Shell) ConfirmDrop(holdID string, read bool) map[string]any {
+	out, err := n.sh.ConfirmDrop(holdID, read)
+	if err != nil {
+		if out == nil {
+			out = map[string]any{}
+		}
+		out["error"] = err.Error()
+	}
+	return out
+}
+
+// runOpen starts /usr/bin/open (replaced in tests: nothing may open on a screen there).
+var runOpen = func(args ...string) error { return exec.Command("/usr/bin/open", args...).Start() }
+
+// ditPlusApp finds the installed 2T5 DIT+ app (SYNCPLUS_DITPLUS_APP overrides, for tests): /Applications, then ~/Applications.
+func ditPlusApp() string {
+	for _, c := range []string{os.Getenv("SYNCPLUS_DITPLUS_APP"), "/Applications/2T5 DIT+.app", filepath.Join(os.Getenv("HOME"), "Applications", "2T5 DIT+.app")} {
+		if c == "" {
+			continue
+		}
+		if st, err := os.Stat(c); err == nil && st.IsDir() {
+			return c
+		}
+	}
+	return ""
+}
+
+// OpenDitPlus opens the 2T5 DIT+ app, and nothing else (the page has no other way to open an app). {ok, error?}.
+func (n *Shell) OpenDitPlus() map[string]any {
+	p := ditPlusApp()
+	if p == "" {
+		return map[string]any{"ok": false, "error": "2T5 DIT+ is not installed on this Mac yet."}
+	}
+	if os.Getenv("DIT_NO_GUI_OPEN") != "" { // tests/sandboxes: never open an app on his screen
+		return map[string]any{"ok": true, "skipped": "DIT_NO_GUI_OPEN", "app": p}
+	}
+	if err := runOpen(p); err != nil {
+		return map[string]any{"ok": false, "error": err.Error()}
+	}
+	return map[string]any{"ok": true, "app": p}
+}
+
 // SetSession: the page tells the shell which session new files are added to.
 func (n *Shell) SetSession(id int64) { n.sh.mu.Lock(); n.sh.session = id; n.sh.mu.Unlock() }
 

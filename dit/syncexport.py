@@ -95,7 +95,7 @@ def _opts(body):
     keys = ("multicam", "names", "drift", "not_placed", "track_attr", "channels_on", "media", "omit_camera_sound", "one_per_rate")
     o = {k: body[k] for k in keys if k in body}
     o.setdefault("track_attr", True)                              # on by default in SYNC+ (spec 7.1)
-    o.setdefault("media", db.get_setting("sp_media_mode", "raw"))
+    o.setdefault("media", db.get_setting("media_mode", "raw"))
     return o
 
 

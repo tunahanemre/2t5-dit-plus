@@ -101,7 +101,8 @@ DEFAULTS = {
     "stall_secs": 120,                        # careful reading: a source read that gives nothing for this long is given up (file skipped once, logged)
     "settle_secs": 30,                         # careful reading: pause after a skipped file so a sick device can settle (no endless retries, no USB reset storms)
     "sync_sound": True,                        # match sound files to video clips by themselves (timecode, slate, waveform); one Settings toggle "Sync sound"
-    "sync_multicam": True,                     # group cameras that shot the same take (dit/multicam.py); OFF = no groups are made, hand groups stay
+    "media_mode": "raw",                       # Sync lanes + exports: which media the lane player plays and the exports link to: "raw" (default) | "dailies" (a clip without usable dailies falls back to RAW). One value, shared by DIT+ and SYNC+
+    "sync_multicam": True,                   # group cameras that shot the same take (dit/multicam.py); OFF = no groups are made, hand groups stay
     "timecode_mode": "jammed",                 # what the production did with timecode: jammed (free-run, jammed to the recorder) | record-run | hour-per-roll | none. Timecode health is judged only against it
     "project_sample_rate": 48000,              # a sound file at another rate gets a QC chip
     "ui_order": {},                            # the order of the page sections (ui/sections.js), shared by both Macs

@@ -44,7 +44,9 @@ Child environment (scrubbed; the shell passes ONLY these): `PATH, HOME, LANG, DI
 | `POST /api/sp/sessions/<id>/remove` | | `{ok, message: "Removed from SYNC+ only. Your files are not touched."}` (soft) |
 | `POST /api/sp/sessions/<id>/restore` | | `{ok}` |
 | `POST /api/sp/sessions/<id>/open` | | `{ok, session}` (remembers it as the last one) |
-| `GET/POST /api/sp/settings` | `{export_folder?, media_mode?, multicam?}` | `{export_folder, media_mode: "raw"|"dailies", multicam: "auto"|"off", data_dir}` (`export_folder` only after a native dialog: the shell passes the granted folder) |
+| `GET/POST /api/sp/settings` | `{export_folder?, media_mode?, multicam?, theme?}` | `{export_folder, media_mode: "raw"|"dailies", multicam: "auto"|"off", theme: "system"|"light"|"dark", data_dir}`. `export_folder` only after a native dialog (the shell passes the granted folder). **An unknown key is a 400** (`no such setting: x`), never silently ignored. **`theme` lives here, in the service database, not in the page's localStorage:** the ephemeral port changes the page's origin at every launch, so browser storage would forget it. |
+
+DIT+ (`POST /api/settings`, window only, owner action): `media_mode` (`"raw"|"dailies"`, default `raw`) and `sync_multicam` (bool) are accepted and persisted; any other unknown key is a 400. `media_mode` is one value for DIT+ and SYNC+ (lanes player, export link, `Dailies` switch).
 
 ### 1.3 Adding files (shell only: the page never sends a path)
 
@@ -96,7 +98,7 @@ Shell events (Go shell, not HTTP; see `docs/sync-plus-shell.md`): `sync:drop {dr
  "links": [{"key": "6|SOUND/S1.WAV", "name": "S1.WAV", "method": "timecode", "confidence": 0.93, "offset_frames": 0.0, "offset_samples": 0, "drift_frames": 0.1, "pair": "p1a2b3c4d", "lane": 1}],
  "group": "g1a2b3c4d", "angle_offset_frames": 0, "channels": [{"ch": 1, "name": "Boom", "on": true}]}
 ```
-`state` is the machine word, `state_text` the exact UI word of spec 13. `reason` carries the no-match sentence (`no camera audio`, `weak match (best 0.31, needs 0.50)`, `RAW with no audio decode here`, `no timecode and no audio`, `tied between two groups`). `placed_by_hand` = a lock mark is shown (`Placed by hand`). A block with `state: "matching"` is **pending**: draw hatched and do not move it until its state changes (it moves once, when final).
+`thumb` is a URL **only when a thumbnail file exists**, else `null` (SYNC+: `/api/sp/clip/<key>/thumb`; DIT+ lanes and `GET /api/sync/browse` rows: `/api/thumb/<job>/<rel>`): draw a placeholder for `null`, never request a URL that is not there. `name_refs` lists the refs a rename needs (below). `state` is the machine word, `state_text` the exact UI word of spec 13. `reason` carries the no-match sentence (`no camera audio`, `weak match (best 0.31, needs 0.50)`, `RAW with no audio decode here`, `no timecode and no audio`, `tied between two groups`). `placed_by_hand` = a lock mark is shown (`Placed by hand`). A block with `state: "matching"` is **pending**: draw hatched and do not move it until its state changes (it moves once, when final).
 
 ### 1.5 Track and placement edits
 
@@ -118,13 +120,24 @@ Every answer carries `{ok, message, inverse: [Op], redo: [Op], log_id}`; the lan
 
 Rename (any track, channel, group) uses the existing `POST /api/names` (DIT+) / `POST /api/sp/names` (same body, `project_id` replaced by `session`): `angle` scope for a camera track (ref = `names.cam_ref(label)`, i.e. JSON `{"label":"<casefolded label>"}`), `recorder_label` for a sound track (ref = the recorder key).
 
+**Rename refs (`POST /api/names` in DIT+, `POST /api/sp/names` in SYNC+; body `{scope, ref, ch, name, [from_name], [swap_with], [on]}`, `name: ""` resets).** Every block carries `name_refs`; use these values as `ref`:
+
+| scope | `ref` | `ch` | reaches |
+|---|---|---|---|
+| `file` | `name_refs.file` (JSON `{"job":J,"rel":R}`) | 1..64 | that one sound file's channel `ch` |
+| `roll` | `name_refs.roll` (the job id as text) | 1..64 | channel `ch` of every sound file of that offload / folder-day whose recorder-written name is empty or equals the one it was made from (a mixer's own re-plotted names are kept: the answer's `overridden_by` / `mixer_wrote` says so) |
+| `recorder` | `name_refs.recorder` (recorder key `Make|Model|Serial`) | 1..64 | the same channel on every file of that recorder. **`null` for a recorder with no serial: do not offer it** (the server answers 400 `This recorder has no serial number ...`) |
+| `recorder_label` | `name_refs.recorder_label` | 0 | the sound TRACK's name (what `POST /api/sp/track {action:"rename"}` writes) |
+| `angle` | `name_refs.angle` (JSON `{"label":"<casefolded camera label>"}`) | 0 | the camera TRACK's name |
+`on: true|false` (instead of `name`) switches a channel on or off in exports for the `file`, `roll` and `recorder` scopes. The answer has `effective` (what the channel is called now) and `previous`. A video block carries only `angle` and `file`.
+
 ### 1.6 Undo / Redo (SYNC+ only)
 
 `GET /api/sp/undo?session=` -> `{can_undo, can_redo, undo_label, redo_label, depth}` (50 steps per session). `POST /api/sp/undo` `{session, redo?: bool}` -> `{ok, message, lanes_changed: true}`. The toolbar Undo button reads `can_undo` and never depends on the status line.
 
 ### 1.7 Clip preview (Dailies or RAW per `media_mode`)
 
-`GET /api/sp/clip/<key>/play` -> `{url, kind, mode: "raw"|"dailies", fallback: bool, message}`; `GET /api/sp/clip/<key>/media` (byte ranges); `/frame?t=`, `/thumb`, `/audio?track=mix|<n>` (MP3 made from the file, cached in `cache/`).
+`GET /api/sp/clip/<key>/play` (the clip drawer's preview; read-only, nothing is transcoded or written) -> `{url, poster, audio, kind: "video"|"sound", mode: "raw"|"dailies", fallback: bool, playable: bool, read_only: true, file, message}`. The file is the dailies the person dropped in when `media_mode` is `dailies` and they pass the timecode / length check, else the original. `playable: true` -> `url` streams it as it is (`GET .../media`, byte ranges; only a file a browser can play as it is: H.264 + AAC / MP3 or none in .mp4 / .m4v / .mov; sound: wav, mp3, m4a, aiff, flac). `playable: false` (RAW, MXF, PCM-in-.mov ...) -> `url` is `null`, `poster` is a still JPEG frame decoded from the original, `message` says `This file cannot play in the window. Showing a still frame.`. Sound clips also carry `audio` (an MP3 preview, per channel with `?track=<n>`). An offline file answers 404 `That file is offline.`. Other routes: `GET .../media` (byte ranges); `/frame?t=`, `/thumb`, `/audio?track=mix|<n>` (MP3 made from the file, cached in `cache/`).
 `POST /api/sp/dailies/treat` `{clip: {job_id, rel}, as: "picture"|"dailies_of", of?: {job_id, rel}}` -> `{ok, message}`. `POST /api/sp/media-mode` `{session, mode}` -> `{ok, mode}`; `lanes.media` = `{mode, dailies_available, dailies_label}`: when no clip has dailies `dailies_available` is false, `dailies_label` is `Dailies (none yet)` (the choice is disabled) and `lanes.media_mode` stays `raw` whatever was stored. **There is no route that makes dailies.**
 
 ### 1.8 Multicam, names, hand sync (session-scoped copies of the DIT+ contracts)
