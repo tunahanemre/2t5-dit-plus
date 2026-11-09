@@ -28,6 +28,8 @@ def home():
 
 def _hidden_volume(name, path):
     """True for the volumes a person must never reach from here."""
+    if str(name).lower() in config.OFF_LIMITS_VOLUMES or os.path.basename(path.rstrip("/")).lower() in config.OFF_LIMITS_VOLUMES:
+        return True
     uuid = guard.volume_uuid(path) if config.EXCLUDED_UUIDS else None
     return bool(guard.silent_system(name, os.path.basename(path.rstrip("/")), uuid=uuid))
 
@@ -44,6 +46,8 @@ def volumes():
         if n.startswith("."):
             continue
         p = os.path.join(vd, n)
+        if n.lower() in config.OFF_LIMITS_VOLUMES:                  # off limits: never even stat'ed
+            continue
         if os.path.islink(p) or not os.path.isdir(p) or not guard.ismount(p):
             continue
         if _hidden_volume(n, p):
