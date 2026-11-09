@@ -24,10 +24,10 @@ def test_a_strangers_defaults_hold_no_name_rules_and_nothing_breaks(tmp_path):
                  " 'card': guard.never_card_reason(%r, '2T5-ANY', 'ARCHIVE01'), 'nb': choice.name_blocked('4TEX01'),"
                  " 'ts': config.host_name_ok('x.tailnet-example.ts.net'), 'lo': config.host_name_ok('localhost'), 'short': config.host_name_ok('studio'), 'loc': config.host_name_ok('studio.local'),"
                  " 'gd': config.on_google_drive('/Users/u/Library/CloudStorage/GoogleDriveACCOUNT/My Drive/x'), 'comfy': mediafacts.probe('/Volumes/Z/ModelLibrary/a.mov').get('error')}))" % str(tmp_path / "a"))
-    assert got["sent"] == [] and got["re"] == "" and got["hosts"] == [".local"] and got["cloud"] == [] and got["wh"] == "" and got["alias"] == {}
+    assert got["sent"] == [] and got["re"] == "" and got["hosts"] == [".local", ".ts.net"] and got["cloud"] == [] and got["wh"] == "" and got["alias"] == {}
     assert "Application Support/2T5-DIT/secrets/dit-telegram.env" in got["sec"] and "Application Support/2T5-DIT/secrets/dit-repl.env" in got["repl"]
     assert got["card"] is None and got["nb"] is None                     # the empty pattern must NOT match everything (re.match('', x) would)
-    assert got["ts"] is False and got["lo"] is True and got["short"] is True and got["loc"] is True
+    assert got["ts"] is True and got["lo"] is True and got["short"] is True and got["loc"] is True
     assert got["gd"] is True                                             # Google Drive is refused on every Mac
     assert got["comfy"] in (None, "the file is not there", "ffprobe is missing")      # no studio folder name is special
 

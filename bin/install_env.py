@@ -53,6 +53,20 @@ def shown(key, value):
     return value if len(value) <= 60 else value[:57] + "..."
 
 
+def maintainer_keys(path):
+    """Key NAMES (never values) of a maintainer env file: KEY=value lines, `export KEY=value` too. [] when missing / unreadable."""
+    keys = []
+    try:
+        with open(path) as f:
+            for line in f:
+                m = re.match(r"\s*(?:export\s+)?(DIT_[A-Z0-9_]+)=", line)
+                if m and m.group(1) not in keys:
+                    keys.append(m.group(1))
+    except OSError:
+        pass
+    return keys
+
+
 def merge(plist_path, out_path):
     old = {k: v for k, v in installed_env(plist_path).items() if k.startswith("DIT_") and k not in TEMPLATE_KEYS}
     new = {}
@@ -60,7 +74,9 @@ def merge(plist_path, out_path):
     for k, v in old.items():
         new[k] = v
         status[k] = "kept"
-    for k in SHELL_KEYS:
+    # every key the maintainer env file defines is carried too (a key added to the file later needs no change here); install.sh sources the file, so the values are in the environment
+    extra = [k for k in maintainer_keys(os.environ.get("DIT_MAINTAINER_ENV", "")) if k not in SHELL_KEYS and k not in TEMPLATE_KEYS]
+    for k in SHELL_KEYS + extra:
         v = os.environ.get(k, "")
         if not v:
             continue
@@ -81,8 +97,60 @@ def merge(plist_path, out_path):
         print("(no DIT_* keys in the installed plist or the calling shell)")
 
 
+def snapshot(dest, data, state_dir, secrets_dirs):
+    """Restore point taken BEFORE the new code runs: a WAL-safe copy of every live dit.db (sqlite backup API: consistent while the service runs), plus settings*.json / role.json
+    and the secrets folders, into DEST (a new dated folder on the internal disk). Nothing is deleted or modified at the source. Prints paths, never contents. Returns the number of
+    items copied; raises on a database that cannot be copied (the installer then refuses)."""
+    import shutil
+    import sqlite3
+    copied = 0
+    seen = set()
+    for base in (state_dir, data):
+        p = os.path.join(base, "dit.db") if base else ""
+        if p and os.path.isfile(p) and os.path.realpath(p) not in seen and os.path.getsize(p) > 0:
+            seen.add(os.path.realpath(p))
+            os.makedirs(dest, exist_ok=True)
+            out = os.path.join(dest, "dit.db" if not copied else "dit.db.%d" % copied)
+            src = sqlite3.connect("file:%s?mode=ro" % p.replace("?", "%3f"), uri=True, timeout=30)
+            try:
+                dst = sqlite3.connect(out)
+                try:
+                    src.backup(dst)
+                finally:
+                    dst.close()
+            finally:
+                src.close()
+            os.chmod(out, 0o600)
+            print("  database  %s -> %s" % (p, out))
+            copied += 1
+    for base in (data, state_dir):
+        if not base or not os.path.isdir(base):
+            continue
+        for name in sorted(os.listdir(base)):
+            if (name.startswith("settings") and name.endswith(".json")) or name == "role.json":
+                os.makedirs(dest, exist_ok=True)
+                tag = "state-" if base == state_dir and base != data else ""
+                shutil.copy2(os.path.join(base, name), os.path.join(dest, tag + name))
+                print("  file      %s" % os.path.join(base, name))
+                copied += 1
+    for sd in secrets_dirs:
+        if sd and os.path.isdir(sd):
+            os.makedirs(dest, exist_ok=True)
+            out = os.path.join(dest, "secrets-" + os.path.basename(sd.rstrip("/")).lstrip(".") )
+            shutil.copytree(sd, out, dirs_exist_ok=True)
+            os.chmod(out, 0o700)
+            print("  secrets   %s (contents not shown)" % sd)
+            copied += 1
+    if copied:
+        os.chmod(dest, 0o700)
+    return copied
+
+
 def main(argv):
-    if len(argv) >= 3 and argv[1] == "port":
+    if len(argv) >= 6 and argv[1] == "snapshot":
+        n = snapshot(argv[2], argv[3], argv[4], argv[5:])
+        print("snapshot: %d item(s)" % n if n else "snapshot: nothing to copy (first install)")
+    elif len(argv) >= 3 and argv[1] == "port":
         print(installed_env(argv[2]).get("DIT_PORT", ""))
     elif len(argv) >= 4 and argv[1] == "get":
         print(installed_env(argv[2]).get(argv[3], ""))

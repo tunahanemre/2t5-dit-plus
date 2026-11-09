@@ -22,7 +22,8 @@ SDK_ROOTS = ["/Applications/Blackmagic RAW/Blackmagic RAW SDK/Mac"]
 LIB_CANDIDATES = [r + "/Libraries" for r in SDK_ROOTS] + ["/Applications/Blackmagic RAW/Blackmagic RAW Player.app/Contents/Frameworks",
                                                          "/Library/Application Support/Blackmagic Design/Blackmagic RAW"]
 _APP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DECODER_DIRS = [os.path.join(_APP, "vendor", "decoders"), os.path.join(os.path.expanduser("~"), "Library", "Application Support", "2T5-DIT", "decoders")]      # the second is the installer's own folder (dit/installer.py)
+DECODER_DIRS = [os.path.join(_APP, "vendor", "decoders"), os.path.join(os.path.expanduser("~"), "Library", "Application Support", "2T5-DIT", "decoders"),
+               os.path.join(os.path.expanduser("~"), ".2t5-dit", "vendor", "decoders")]      # the second is the installer's own folder (dit/installer.py); the third is where Macs installed before 2026-11-10 keep them (searched, never required)
 REDLINE_REL = os.path.join("redline", "REDline")
 ARTCMD_REL = os.path.join("art-cmd", "bin", "art-cmd")
 # a system install is still found (REDCINE-X PRO / ART CMD installed the normal way), but only when no vendored copy exists

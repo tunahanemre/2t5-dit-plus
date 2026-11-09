@@ -27,8 +27,9 @@ SYSTEM_VOLUMES = tuple(x for x in os.environ.get("DIT_SYSTEM_VOLUMES", "").split
 # A volume is a CARD only on positive evidence of a camera or recorder card layout at its ROOT. Never a card, whatever it holds: a name matching DIT_NEVER_CARD_NAME_RE (a launch-file
 # regex for archive drives; empty = no name rule), and any volume carrying a .2t5- marker file (except our own card id).
 NEVER_CARD_NAME_RE = os.environ.get("DIT_NEVER_CARD_NAME_RE", "").strip()
-# Host-name endings (besides localhost, single-label names and .local) the page and the keeper address accept: a launch file adds a tailnet's, e.g. ".example.net". Empty on a stranger's Mac.
-HOST_SUFFIXES = (".local",) + tuple(x.strip().lower() if x.strip().startswith(".") else "." + x.strip().lower() for x in os.environ.get("DIT_HOST_SUFFIXES", "").split(",") if x.strip())
+# Host-name endings (besides localhost and single-label names) the page and the keeper address accept: ".local" (Bonjour) and ".ts.net" (Tailscale MagicDNS) are built in,
+# because tailnet names are the product's normal transport and carry no studio name; a launch file adds more (DIT_HOST_SUFFIXES, e.g. ".example.net").
+HOST_SUFFIXES = tuple(dict.fromkeys((".local", ".ts.net") + tuple(x.strip().lower() if x.strip().startswith(".") else "." + x.strip().lower() for x in os.environ.get("DIT_HOST_SUFFIXES", "").split(",") if x.strip())))
 # Folder names (lower case, under ~/Library/CloudStorage or anywhere) that are cloud mirrors and are never opened by ffprobe; a launch file adds its own. Google Drive itself is always refused.
 CLOUD_FOLDER_NAMES = tuple(x.strip().lower() for x in os.environ.get("DIT_CLOUD_FOLDERS", "").split(",") if x.strip())
 # A folder holding pinned wheels on a developer Mac (first-run probes look there before the app's own wheelhouse).

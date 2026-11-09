@@ -10,7 +10,7 @@
 # Everything Mach-O is signed ad hoc (arm64 kills unsigned code), then the app. No Apple Developer ID, no notarization ("free").
 #
 # Inputs (environment):
-#   DIT_VERSION          release version, default 0.1.0-dev  (CI passes the tag without the v)
+#   DIT_VERSION          optional; the version is dit.VERSION (dit/__init__.py). If set (CI: the tag without the v) it must equal it, else the build stops
 #   DIT_BUNDLE_OUT       output folder, default <repo>/app/build/bundle (git-ignored)
 #   DIT_ASSETS_FROM      another checkout that holds the git-IGNORED assets (wheelhouse/, vendor/ffmpeg/{ffmpeg,ffprobe}); default: this repo.
 #                        Missing wheels are downloaded from PyPI (binary wheels only); missing ffmpeg is downloaded from the pinned URL. Both are checked.
@@ -23,7 +23,11 @@
 # Go modules come from the module cache or the Go proxy (needs the network on a clean machine; go.sum pins every module by hash).
 set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="${DIT_VERSION:-0.1.0-dev}"
+# ONE version value: dit/__init__.py VERSION. An explicit DIT_VERSION (CI passes the tag) must equal it, or the build stops.
+CODE_VERSION="$(sed -n 's/^VERSION *= *["'"'"']\([^"'"'"']*\)["'"'"'].*/\1/p' "$REPO/dit/__init__.py" | head -1)"
+[ -n "$CODE_VERSION" ] || { echo "cannot read VERSION from $REPO/dit/__init__.py"; exit 1; }
+if [ -n "${DIT_VERSION:-}" ] && [ "$DIT_VERSION" != "$CODE_VERSION" ]; then echo "DIT_VERSION=$DIT_VERSION differs from dit.VERSION=$CODE_VERSION (dit/__init__.py): change one of them"; exit 1; fi
+VERSION="$CODE_VERSION"
 ASSETS="${DIT_ASSETS_FROM:-$REPO}"
 OUTROOT="${DIT_BUNDLE_OUT:-$REPO/app/build/bundle}"
 STAMP="$(date +%Y%m%d-%H%M%S)"

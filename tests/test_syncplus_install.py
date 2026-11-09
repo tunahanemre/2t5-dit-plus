@@ -49,7 +49,7 @@ def test_no_player_means_the_users_applications_folder_and_no_build_means_skippe
     r = run(home, built, player=str(tmp_path / "nowhere" / "2T5 DIT+ Player.app"), HOME=home)
     assert r.returncode == 0 and os.path.isdir(os.path.join(home, "Applications", "2T5 SYNC+.app"))
     r = run(home, str(tmp_path / "missing" / "2T5 SYNC+.app"))
-    assert r.returncode == 0 and "skipped" in r.stdout
+    assert r.returncode == 3 and "skipped" in r.stdout and "WARNING" in r.stdout      # 3 = not placed for lack of an app: bin/install.sh reports it in its summary
 
 
 def test_the_script_never_restarts_the_dock_or_opens_anything_and_install_sh_calls_it():

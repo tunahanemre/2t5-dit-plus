@@ -14,7 +14,15 @@ j() { /usr/bin/python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1]));
 for k in sys.argv[2].split("."): d=d[k]
 print(d)' "$M" "$1"; }
 sha() { /usr/bin/shasum -a 256 "$1" 2>/dev/null | cut -d' ' -f1; }
-ok() { [ -f "$D/$1" ] && [ "$(sha "$D/$1")" = "$(j "files.$1.sha256" 2>/dev/null || true)" ]; }
+# The older install location (~/.2t5-dit/vendor/decoders) is searched too, so a Mac that already holds verified decoders there downloads nothing and works offline (dit/decoders.py searches it as well).
+LEGACY="$HOME/.2t5-dit/vendor/decoders"
+ok() {
+  local want d; want="$(j "files.$1.sha256" 2>/dev/null || true)"; [ -n "$want" ] || return 1
+  for d in "$D" "$LEGACY"; do
+    if [ -f "$d/$1" ] && [ "$(sha "$d/$1")" = "$want" ]; then return 0; fi
+  done
+  return 1
+}
 RC=0
 fetch() {   # $1 = r3d | arri
   local tmp dl
