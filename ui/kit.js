@@ -26,7 +26,7 @@ const KIT = (() => {
   function dialog(o) {
     const back = document.activeElement, tid = 'dlg-t' + (++uid);
     const bg = document.createElement('div'); bg.className = 'dlg-bg';
-    bg.innerHTML = `<div class="dlg ${o.wide ? 'wide' : ''}" role="dialog" aria-modal="true" aria-labelledby="${tid}"><header><h2 id="${tid}">${esc(o.title)}</h2><button type="button" class="btn ghost" data-dlg-x aria-label="Close">&times;</button></header><div class="dlg-body">${o.html || ''}</div></div>`;
+    bg.innerHTML = `<div class="dlg ${o.wide ? 'wide' : ''}" role="dialog" aria-modal="true" aria-labelledby="${tid}"><div class="dlg-pin"><button type="button" class="btn ghost" data-dlg-x aria-label="Close">&times;</button></div><header><h2 id="${tid}">${esc(o.title)}</h2></header><div class="dlg-body">${o.html || ''}</div></div>`;
     document.body.appendChild(bg);
     const el = bg.firstElementChild, me = { el };
     const close = () => { const i = layers.indexOf(me); if (i < 0) return; layers.splice(i, 1); document.removeEventListener('keydown', key, true); bg.remove(); if (o.onclose) o.onclose(); if (back && back.focus && document.contains(back)) back.focus(); };

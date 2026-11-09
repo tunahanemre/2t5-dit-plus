@@ -18,10 +18,7 @@
 @media (max-width:520px){.top{padding:0 12px;gap:var(--s2)}.top .brand{padding-right:2px;gap:8px}.top .brand .mk{width:40px;height:31px}.top .brand .b-txt{font-size:14px;letter-spacing:.1em}}
 @media (max-width:520px){.top:has(#px-jb) .brand .b-txt,.top:has(#px-jb) .px-batt{display:none}}   /* + the battery chip: the alerts bell made this header 47 px too wide (the theme button fell off the right edge); the Power saver state is still said in the queue panel */   /* a busy phone header (proxy job indicator): the mark alone; the button keeps its "2T5 DIT+ by 2T5 Film" label */
 
-/* desktop rail: the mark on an ink tile (inverts with the theme: light tile in Dark, dark tile in Light) */
-@media (min-width:761px){
-  .tabs::before{content:"";display:block;height:56px;margin:0 0 14px;color:inherit;background:var(--mk-on-ink) center/62% auto no-repeat,var(--ink);border:0}
-}
+/* (UI2: the white mark tile on top of the desktop rail is gone; the mark is only in the header, top left) */
 
 /* ---------- About / first-run card ---------- */
 .about{display:flex;flex-direction:column;gap:var(--s4);padding:var(--s4) 0 var(--s2)}

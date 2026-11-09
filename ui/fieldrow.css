@@ -1,0 +1,35 @@
+/* SHARED FIELD + BUTTON ROW (ui/fieldrow.js). One component for every "label, input, button(s), hint" line in the app:
+   export folders, the player's saved sets, custom aspect ratios, dialogs. Look A: radius 0, no left accents, dark and light from the app tokens.
+   Rules this file keeps:
+   - the input and every button in a row have the SAME height (var(--tap)) and sit on the same top and bottom edge;
+   - the label sits left, above the control row (or beside it with .fr.side); the hint sits 8 px under the controls, never closer;
+   - nothing changes size when a state changes: the hint slot has a fixed min-height when .fr.keep is set;
+   - a phone keeps input and buttons on ONE row (the input shrinks, the buttons keep their size). */
+.fr{display:flex;flex-direction:column;gap:var(--s1);min-width:0;margin:var(--s2) 0}
+.fr>.fr-l{font-size:var(--t1);color:var(--muted);line-height:16px}
+.fr>.fr-c{display:flex;align-items:stretch;gap:var(--s2);min-width:0}
+.fr>.fr-c>input,.fr>.fr-c>select{flex:1 1 0;min-width:0;height:var(--tap)}
+.fr>.fr-c>.btn{flex:none;height:var(--tap);min-height:var(--tap);padding:0 var(--s3);white-space:nowrap}
+.fr>.fr-c>.btn.big{height:var(--tap);min-height:var(--tap);font-size:inherit;padding:0 var(--s3)}
+.fr>.fr-h{margin-top:var(--s2);font-size:var(--t1);line-height:16px;color:var(--muted)}
+.fr.keep>.fr-h{min-height:16px}
+.fr.mono>.fr-c>input{font-family:var(--mono);font-size:var(--t1)}
+/* label beside the control row (Setup rows, dialog rows) */
+.fr.side{display:grid;grid-template-columns:minmax(120px,200px) minmax(0,1fr);column-gap:var(--s3);align-items:center}
+.fr.side>.fr-l{grid-column:1;line-height:var(--tap)}
+.fr.side>.fr-c{grid-column:2}
+.fr.side>.fr-h{grid-column:2}
+@media (max-width:600px){.fr.side{display:flex;flex-direction:column;align-items:stretch}.fr.side>.fr-l{line-height:16px}}
+/* inside an existing .row (flex-wrap): the row can grow to the free width */
+.row>.fr{flex:1 1 320px;margin:0}
+/* the in-page folder chooser (a plain browser; the Mac app uses the native chooser) */
+.fb-path{display:flex;align-items:center;gap:var(--s2);height:var(--tap);padding:0 var(--s3);border:1px solid var(--line2);background:var(--surface2);font:600 12px var(--mono);overflow:hidden}
+.fb-path .fb-p{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fb-list{height:280px;overflow:auto;border:1px solid var(--line);background:var(--surface);margin:var(--s2) 0}
+.fb-list .fb-i{display:flex;align-items:center;gap:var(--s2);width:100%;height:var(--tap);min-height:var(--tap);padding:0 var(--s3);border:0;border-bottom:1px solid var(--line);background:none;text-align:left;font-weight:600}
+.fb-list .fb-i:hover,.fb-list .fb-i:focus-visible{background:var(--surface2)}
+.fb-list .fb-i svg{width:18px;height:18px;flex:none;color:var(--muted)}
+.fb-list .fb-i span{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fb-list .fb-e{padding:var(--s4);color:var(--muted);font-size:var(--t2)}
+.fb-h{height:16px;margin:0;font-size:var(--t1);line-height:16px;color:var(--muted)}
+.fb-h.bad{color:var(--bad-text)}
