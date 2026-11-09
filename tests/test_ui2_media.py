@@ -11,6 +11,7 @@ import server
 class H:
     """A stand-in for the request handler: only what the routes call."""
     read_only = False
+    headers = {}
 
     def __init__(self):
         self.sent = None
@@ -18,6 +19,9 @@ class H:
     def _validated(self, p, st, ct, cookie=False):
         self.sent = (p, ct)
         return 200, open(p, "rb").read(), ct
+
+
+_LOCAL = H()
 
 
 # ---------------------------------------------------------------------------------------------------------------- filmstrip
@@ -125,7 +129,7 @@ def test_nle_icons_come_from_the_installed_bundles_and_a_missing_app_is_null(lit
     monkeypatch.setenv("DIT_NLE_APP_DIRS", root)
     nleicons.reset()
     assert nleicons.find_app("premiere").endswith("2026.app")                                              # the newest version
-    got = server._nle_icons({}, {}, None)
+    got = server._nle_icons({}, {}, _LOCAL)
     assert set(got) == {"resolve", "premiere", "avid", "fcp"}
     assert got["resolve"] == "/api/nle/icons/resolve.png" and got["premiere"] == "/api/nle/icons/premiere.png" and got["avid"] is None and got["fcp"] is None
     h = H()
@@ -139,7 +143,7 @@ def test_nle_icons_come_from_the_installed_bundles_and_a_missing_app_is_null(lit
 def test_nle_icons_with_no_app_installed_are_all_null(lite, monkeypatch):
     monkeypatch.setenv("DIT_NLE_APP_DIRS", os.path.join(lite.root, "empty"))
     nleicons.reset()
-    assert server._nle_icons({}, {}, None) == {"resolve": None, "premiere": None, "avid": None, "fcp": None}
+    assert server._nle_icons({}, {}, _LOCAL) == {"resolve": None, "premiere": None, "avid": None, "fcp": None}
 
 
 def test_nle_icon_reading_never_launches_anything():
@@ -168,33 +172,33 @@ def fs(lite, monkeypatch):
 
 
 def test_browse_lists_folders_only_and_the_mounted_ordinary_volumes_only(fs):
-    r = server._fs_browse({}, {}, None)                                       # no path = Home
+    r = server._fs_browse({}, {}, _LOCAL)                                       # no path = Home
     assert r["path"] == os.path.realpath(fs.home) and r["parent"] == os.path.dirname(os.path.realpath(fs.home))
     assert [d["name"] for d in r["dirs"]] == ["Documents"]                    # no files, no dot folders
     assert [v["name"] for v in r["volumes"]] == ["Home", "SHOOT-DRIVE"]       # system (STUDIO-SYS-04, STUDIO-SYS-02 = drive copy), excluded (A001), unmounted, hidden, and the boot-disk link are not offered
-    d = server._fs_browse({"path": os.path.join(fs.home, "Documents")}, {}, None)
+    d = server._fs_browse({"path": os.path.join(fs.home, "Documents")}, {}, _LOCAL)
     assert [x["name"] for x in d["dirs"]] == ["Exports"] and d["dirs"][0]["path"].endswith("Documents/Exports") and d["parent"] == os.path.realpath(fs.home)
-    v = server._fs_browse({"path": fs.vols}, {}, None)                          # the Volumes folder itself lists only the allowed volumes
+    v = server._fs_browse({"path": fs.vols}, {}, _LOCAL)                          # the Volumes folder itself lists only the allowed volumes
     assert [x["name"] for x in v["dirs"]] == ["SHOOT-DRIVE"]
-    sub = server._fs_browse({"path": os.path.join(fs.vols, "SHOOT-DRIVE", "Projects")}, {}, None)
+    sub = server._fs_browse({"path": os.path.join(fs.vols, "SHOOT-DRIVE", "Projects")}, {}, _LOCAL)
     assert [x["name"] for x in sub["dirs"]] == ["Deep"]
 
 
 def test_a_protected_drive_cannot_be_browsed_even_by_typing_its_path(fs):
     for name in ("STUDIO-SYS-04", "STUDIO-SYS-02", "A001"):
         for sub in ("", "Projects", "Projects/Deep"):
-            code, body = server._fs_browse({"path": os.path.join(fs.vols, name, sub)}, {}, None)
+            code, body = server._fs_browse({"path": os.path.join(fs.vols, name, sub)}, {}, _LOCAL)
             assert code == 403 and "protected" in body["error"] and "Deep" not in json.dumps(body)
-    assert server._fs_browse({"path": os.path.join(fs.home, "nope")}, {}, None)[0] == 404
+    assert server._fs_browse({"path": os.path.join(fs.home, "nope")}, {}, _LOCAL)[0] == 404
     with pytest.raises(ValueError):
         fsbrowse.browse("bad\0path")
-    r = server._fs_browse({"path": os.path.join(fs.vols, "SHOOT-DRIVE", "Projects", "..", "..", "STUDIO-SYS-04")}, {}, None)       # .. tricks are resolved first, then refused
+    r = server._fs_browse({"path": os.path.join(fs.vols, "SHOOT-DRIVE", "Projects", "..", "..", "STUDIO-SYS-04")}, {}, _LOCAL)       # .. tricks are resolved first, then refused
     assert r[0] == 403
 
 
 def test_browse_is_read_only(fs):
     before = sorted(os.path.join(r, n) for r, ds, fs_ in os.walk(fs.root) for n in ds + fs_)
-    server._fs_browse({}, {}, None); server._fs_browse({"path": fs.vols}, {}, None)
+    server._fs_browse({}, {}, _LOCAL); server._fs_browse({"path": fs.vols}, {}, _LOCAL)
     assert sorted(os.path.join(r, n) for r, ds, fs_ in os.walk(fs.root) for n in ds + fs_) == before
 
 
@@ -204,10 +208,10 @@ def test_the_native_chooser_is_a_mock_under_no_gui_open_and_unavailable_in_a_pla
     r = server._fs_choose({}, {"start": "/Users/x"}, None)
     assert r[0] == 200 and r[1]["path"].endswith("dit-chosen-folder") and r[1]["mock"] is True
     monkeypatch.setenv("DIT_FS_CHOOSE_MOCK", "/tmp/picked")
-    assert server._fs_choose({}, {}, None)[1] == {"path": "/tmp/picked", "mock": True}
+    assert server._fs_choose({}, {}, _LOCAL)[1] == {"path": "/tmp/picked", "mock": True}
     monkeypatch.setenv("DIT_FS_CHOOSE_MOCK", "cancel")
-    assert server._fs_choose({}, {}, None)[1] == {"cancelled": True, "mock": True}
+    assert server._fs_choose({}, {}, _LOCAL)[1] == {"cancelled": True, "mock": True}
     monkeypatch.delenv("DIT_NO_GUI_OPEN")
-    code, body = server._fs_choose({}, {}, None)                                # a plain browser reaches the server: no dialog from here, the page opens its own folder list
+    code, body = server._fs_choose({}, {}, _LOCAL)                                # a plain browser reaches the server: no dialog from here, the page opens its own folder list
     assert code == 501 and body["unavailable"] is True
     assert server._page_path("/api/fs/choose")
