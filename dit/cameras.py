@@ -32,7 +32,7 @@ _ARRI = dict(rule="arri", slots="unverified for this model (SxS / SXR / Codex Co
              dual="unverified", ev=dict(cards=UNVERIFIED, fs=UNVERIFIED, naming=UNVERIFIED, serial=UNVERIFIED, split=UNVERIFIED), src="knowledge only; ARRI manuals not read. Data rates come from ARRI's own tool in the rate library.")
 _RED = dict(rule="red", slots="unverified for this model (CFast 2.0 / REDMAG / CFexpress by model)", fs="unverified", hfs=False, split="unverified; R3D clips are .RDC folders with segment files", formats="R3D (REDCODE RAW)",
             dual="unverified", ev=dict(cards=UNVERIFIED, fs=UNVERIFIED, naming=UNVERIFIED, serial=UNVERIFIED, split=UNVERIFIED), src="knowledge only; RED manuals not read")
-_CAN_SD = dict(rule="canon", slots="2 x SD", fs="SD FAT, SDHC FAT32, SDXC exFAT (camera initialises accordingly)", hfs=False,
+_CAN_SD = dict(rule="canon", slots="2 x SD", fs="SD FAT, SDHC FAT32, SDXC exFAT (camera initializes accordingly)", hfs=False,
                split="SDHC splits the stream every ~4 GB (seamless, stream number added on proxy names); relay recording makes SEPARATE clips; double-slot clips share one name on both cards",
                formats="XF-AVC (MXF), Cinema RAW Light (CRM, SDXC only), MP4 (DCIM/xxx_mmdd/MVI_nnnn.MP4), 2K proxy to card B",
                dual="relay, double-slot, proxy, sub-recording", ev=dict(cards=OFFICIAL, fs=OFFICIAL, naming=OFFICIAL, serial=UNVERIFIED, split=OFFICIAL),

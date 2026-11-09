@@ -75,6 +75,7 @@ class Hub:
         self.keep = KeepAwake()
         self.watcher = None
         self.boot_mounts = set()
+        self._silenced = set()
         self.last_wake = None
         self.tasks = {}                       # reverify / index tasks
         self.indexer = None
@@ -124,7 +125,13 @@ class Hub:
         """One read-only pass over finished jobs (audit N4): a job marked done / one_copy under the old C1/N1 bug may lack files on a copy. List them as ONE alert each
         so the card can still be offloaded again while it exists. Changes no job state. Returns the job ids found."""
         bad = []
-        for j in db.q("SELECT id,state,card_label,source_name FROM job j WHERE state IN ('done','one_copy') AND %s ORDER BY id" % visible.live_job_sql("j")):       # no alert for a job of a soft-deleted project
+        settled_projects = {}
+        for j in db.q("SELECT id,state,card_label,source_name,project_id FROM job WHERE state IN ('done','one_copy') ORDER BY id"):
+            pid = j["project_id"]
+            if pid not in settled_projects:
+                settled_projects[pid] = visible.project_settled(pid)
+            if settled_projects[pid]:
+                continue                                          # project level: a deleted project whose jobs are ALL settled raises nothing; one with an unsettled job is still checked
             miss = {}
             for d in db.q("SELECT role FROM job_dest WHERE job_id=? AND state='complete' AND role IN ('A','B')", (j["id"],)):
                 m = engine.missing_files(j["id"], d["role"])
@@ -314,6 +321,7 @@ class Hub:
                              card_key=nm0, level="warn", dedupe="excluded:%s" % guard.base_name(nm0), telegram=False)
             with self.lock:                                   # STUDIO-SYS-01 is excluded ALWAYS: not probed, not classified, never read or written
                 self.vols[mount] = {"name": os.path.basename(mount), "mount": mount, "kind": "system", "why": "excluded volume (never a card, never a target)", "seen": db.now()}
+            self._note_silent({"name": nm0, "mount": mount})
             return
         v = volumes.probe(mount)
         if not v:
@@ -324,6 +332,8 @@ class Hub:
         with self.lock:
             self.vols[mount] = v
         if kind == "system":
+            if self.is_silent_system(v):
+                self._note_silent(v)
             return
         silent = self.is_silent_system(v)                           # a system / excluded / Drive-copy volume is never asked about (post-deploy 2026-11-09): no pending row, no alert, no modal
         if db.get_setting("drive_ask", True) and not silent:
@@ -350,10 +360,41 @@ class Hub:
         """The volume is on the system list, the excluded list or is the Drive-copy volume (by any of its names, the normalised match, or an excluded UUID): never asked about."""
         return guard.silent_system(v.get("name"), v.get("volume_name"), os.path.basename((v.get("mount") or "").rstrip("/")), uuid=v.get("volume_uuid"))
 
+    def _note_silent(self, v):
+        """A volume was silenced (no prompt, no alert): ONE audit line and ONE log line per mount, so a real card that carries a system-looking label is findable afterwards (review dp-4).
+        Reads nothing from the volume: names and the already-known UUID only. No extra probe, no listing, no remount."""
+        why = guard.silent_why(v.get("name"), v.get("volume_name"), os.path.basename((v.get("mount") or "").rstrip("/")), uuid=v.get("volume_uuid"))
+        if not why:
+            return
+        key = v.get("mount")
+        with self.lock:
+            if key in self._silenced:
+                return
+            self._silenced.add(key)
+        name = guard.base_name(v.get("name") or os.path.basename((key or "").rstrip("/")))
+        audit.log("silent_system", volume=name, why=why, mount=key)
+        log.info("silent_system volume=%s why=%s", name, why)
+
+    def reattach_drive_copy(self, enabled):
+        """The Drive-copy lock was switched (door verbs drive_copy.unlock / lock). Unlock: every mounted Drive-copy volume is looked at again (_attach), so Prepare / role D become
+        reachable without a re-plug. Lock: the volume is set to kind 'system' in memory ONLY, with no re-probe and no read of the volume. Returns the mounts touched."""
+        with self.lock:
+            mounts = [m for m, v in self.vols.items() if any(guard.is_drive_copy(n) for n in (v.get("name"), v.get("volume_name"), os.path.basename(m.rstrip("/"))) if n)]
+        for m in mounts:
+            if enabled:
+                self.ignore.pop(m, None)
+                self._safe(self._attach, m)
+            else:
+                with self.lock:
+                    v = self.vols.get(m)
+                    if v is not None:
+                        v.update(kind="system", why="Drive-copy volume while Drive copy is switched off: never a card or a backup drive, ignored without asking")
+        return mounts
+
     def system_ignored(self):
         """Names of the plugged-in system drives the app is ignoring (for the one quiet line in Setup -> Drives). Display only."""
         with self.lock:
-            return sorted({guard.base_name(v.get("name") or os.path.basename(m.rstrip("/"))) for m, v in self.vols.items()
+            return sorted({("Drive copy (off)" if guard.is_drive_copy(v.get("name") or os.path.basename(m.rstrip("/"))) else guard.base_name(v.get("name") or os.path.basename(m.rstrip("/")))) for m, v in self.vols.items()
                            if v.get("kind") == "system" and self.is_silent_system({**v, "mount": m})})
 
     def _gate(self, v, mount, kind, why):
@@ -1374,7 +1415,7 @@ class Hub:
 
     CANCELABLE = ("queued", "waiting", "blocked", "attention", "paused")
 
-    def cancel_job(self, job_id, why="cancelled by you"):
+    def cancel_job(self, job_id, why="canceled by you"):
         """Cancel a job that has copied nothing (a wrongly detected card, a phantom). Only the job's own bookkeeping changes (state 'cancelled'); no file on any drive is touched,
         the source is not read or written, and a job with any copied or verified file is refused (it is a real offload: pause or resolve it instead)."""
         with self.lock:
