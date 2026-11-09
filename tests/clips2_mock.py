@@ -190,12 +190,12 @@ class Mock:
                         continue
                     self.next += 1; nc = {"id": self.next, "name": "%s %s" % (by.capitalize(), v), "kind": "smart", "source": {"filter": f}, "created_at": TS}; self.cols.append(nc); made.append(self.col_view(nc))
                 return jr(route, {"created": made, "skipped": 0})
-            mm = re.match(r"/([^/]+)/(clips|delete|restore)$", path)
+            mm = re.match(r"/([^/]+)/(clips|hide|restore)$", path)
             if mm:
                 cid, act = mm.groups(); cid = int(cid); col = next((c for c in self.cols if c["id"] == cid), None)
                 if act == "clips":
                     qs = urllib.parse.parse_qs(urllib.parse.urlparse(req.url).query); q = (qs.get("q") or [""])[0].lower(); sel = [c for c in self.match(col) if all(t in json.dumps([c["name"], c["camera"], c["card"], c["user"]]).lower() for t in q.split())]; return jr(route, {"collection": self.col_view(col), "clips": sel, "total": len(sel), "offset": 0, "limit": 300})
-                if act == "delete":
+                if act == "hide":
                     self.cols.remove(col); self.deleted[cid] = col; return jr(route, {"ok": True, "undo": "/api/collections/%d/restore" % cid})
                 if act == "restore":
                     self.cols.append(self.deleted.pop(cid)); return jr(route, {"ok": True})

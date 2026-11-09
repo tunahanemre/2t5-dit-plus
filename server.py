@@ -154,7 +154,7 @@ PAGE_TOKEN = None if _pt == "off" else (_pt or __import__("secrets").token_urlsa
 OWNER_SETTINGS = {"tailnet_media", "slate_ai_provider", "slate_ai_mode", "slate_ai_base_url", "slate_ai_model", "slate_agent_fill", "drive_copy_enabled", "remote_actions", "export_folder",
                   "assets_url", "group_rotate", "group_rotate_days",
                   "clearance_verify_max_hours", "day_close_requires_clearance", "decode_budget_min", "gap_alert_after_min", "timecode_mode", "sync_multicam"}      # card-safety knobs and the ones that change deliverables: this Mac's own window only
-_PAGE_PATH = re.compile(r"^/api/((project|report)|collections)/\d+/(delete|restore)$")
+_PAGE_PATH = re.compile(r"^/api/((project|report)/\d+/(delete|restore)|collections/\d+/(hide|restore))$")
 # What goes into client deliverables (track names, multicam groups, hand sync): window-only on this Mac's own address, never over the tailnet even with remote actions on,
 # refused on a fenced machine (not an owner path, so the fence check below still applies).
 _LOCAL_WRITE = re.compile(r"^/api/(names|mc/(regroup|split|nudge|rename|release)|sync/(pair|unpair|nudge|release))$")
@@ -1729,8 +1729,8 @@ def _col_make(q, body, h):
 @route("POST", "/api/collections/per")
 def _col_per(q, body, h): return clipsets.create_per(body.get("by"), body.get("project_id"))
 
-@route("POST", "/api/collections/(\\d+)/delete")
-def _col_del(cid, q, body, h):
+@route("POST", "/api/collections/(\\d+)/hide")
+def _col_hide(cid, q, body, h):
     try: clipsets.delete(int(cid))
     except LookupError as e: return 404, {"error": str(e)}
     return {"ok": True, "undo": "/api/collections/%s/restore" % cid}

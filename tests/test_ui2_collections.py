@@ -96,7 +96,7 @@ def test_every_report_gets_its_collection_automatically_once(world):
 
 def test_delete_is_soft_and_undo_brings_it_back_including_a_report_collection(world):
     c = server._col_make({}, {"name": "Keepers", "filter": {"rating": 3}}, None)
-    r = server._col_del(str(c["id"]), {}, {}, None)
+    r = server._col_hide(str(c["id"]), {}, {}, None)
     assert r["ok"] and r["undo"] == "/api/collections/%d/restore" % c["id"]
     assert c["id"] not in [x["id"] for x in server._col_list({}, {}, None)]
     assert [x["id"] for x in server._col_list({"deleted": "1"}, {}, None) if x.get("deleted")] == [c["id"]]
@@ -106,7 +106,7 @@ def test_delete_is_soft_and_undo_brings_it_back_including_a_report_collection(wo
     assert c["id"] in [x["id"] for x in server._col_list({}, {}, None)] and server._col_clips(str(c["id"]), {}, {}, None)["total"] == 2
     db.run("INSERT INTO report(level,ref,rev,fmt,path,sha256,created,project_id) VALUES('card',?,1,'html','/x/a.html','h',?,?)", ("job%d" % world.jid, db.now(), world.pid))
     rc = next(x for x in server._col_list({}, {}, None) if x["kind"] == "report")
-    server._col_del(str(rc["id"]), {}, {}, None)
+    server._col_hide(str(rc["id"]), {}, {}, None)
     assert not [x for x in server._col_list({}, {}, None) if x["kind"] == "report"]                          # deleted, and listing again does NOT make it again
     server._col_rest(str(rc["id"]), {}, {}, None)
     assert [x for x in server._col_list({}, {}, None) if x["kind"] == "report"]
@@ -125,7 +125,7 @@ def test_the_collection_text_search_narrows_inside_the_collection(world):
 
 
 def test_delete_and_restore_are_page_only_posts():
-    assert server._page_path("/api/collections/7/delete") and server._page_path("/api/collections/7/restore") and not server._page_path("/api/collections/per")
+    assert server._page_path("/api/collections/7/hide") and server._page_path("/api/collections/7/restore") and not server._page_path("/api/collections/per")
 
 
 # ---------------------------------------------------------------------------------------------------------------- replication (two Macs, in-process)

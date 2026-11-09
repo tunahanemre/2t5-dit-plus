@@ -8,7 +8,7 @@
    4. Details / Edit of a grid card open the clip drawer (a card never stretches its neighbours).
    5. Collections: a list beside the clips (one per report, smart ones that fill themselves, one click for "a collection per scene / camera / day / card").
       API (contract, feature/ui2-api): GET /api/collections, GET /api/collections/<id>/clips, POST /api/collections {name, filter}, POST /api/collections/per {by},
-      POST /api/collections/<id>/delete and /restore. Smart filter keys sent: scene, take, camera, day, card, rating, label, synced. A server without the route hides the panel.
+      POST /api/collections/<id>/hide and /restore. Smart filter keys sent: scene, take, camera, day, card, rating, label, synced. A server without the route hides the panel.
    6. The real NLE app icons (GET /api/nle/icons -> {resolve, premiere, avid, fcp}: PNG url or null) on the export tiles; a null keeps the glyph.
    In-page messages and Undo only - no native dialog. Uses $, $$, esc, api, fb, KIT, S, toast, camLetter, DITSlate, DITSync. */
 (() => {
@@ -245,7 +245,7 @@
   }
   async function delCol(id) {
     const x = colById(id); if (!x) return;
-    try { await api('/collections/' + encodeURIComponent(id) + '/delete', {}); } catch (e) { toast('Not deleted: ' + e.message, 5000); return; }
+    try { await api('/collections/' + encodeURIComponent(id) + '/hide', {}); } catch (e) { toast('Not deleted: ' + e.message, 5000); return; }
     if (String(C.col) === String(id)) { C.col = null; await SL().reload(); }
     await loadCols(); paintColBar();
     KIT.undo(`Collection "${x.name}" deleted. The clips are untouched.`, async () => { await api('/collections/' + encodeURIComponent(id) + '/restore', {}); await loadCols(); paintColBar(); });
