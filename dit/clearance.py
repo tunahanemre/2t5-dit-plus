@@ -732,7 +732,7 @@ def list_(project=None, day=None, job=None, state=None, limit=500):
         t = tile(r["job_id"])
         if state and t["state"] != state:
             continue
-        out.append({"job_id": r["job_id"], **t, "history": _history(r["job_id"])})
+        out.append({"job_id": r["job_id"], **t, "history": _history(r["job_id"]), "project_deleted": bool(visible.has_stamps() and db.one("SELECT 1 FROM job j WHERE j.id=? AND %s" % visible.job_project_deleted_sql("j"), (r["job_id"],)))})
     return out
 
 

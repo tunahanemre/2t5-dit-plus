@@ -7,7 +7,7 @@ The user picks, per Mac (settings are never synced):
   slate_ai_base_url  only for provider "local": an OpenAI-compatible server on this Mac or LAN (Ollama, LM Studio ...)
 Keys live ONLY in the macOS Keychain (service "2T5 DIT+ slate AI", account = provider). They are never in the database, a sync, a log, a report or an answer of this API.
 
-What is sent: a few frames of the unreadable slate (small JPEGs), the board crop, what the OCR half-read, and the scene / shot / take of the neighbouring clips. NOT the project, client, card
+What is sent: a few frames of the unreadable slate (small JPEGs), the board crop, what the OCR half-read, and the scene / shot / take of the neighboring clips. NOT the project, client, card
 or file names. Where it goes is `sends_to()`; the page shows it next to the setting.
 
 Every provider is asked for the same strict JSON (per field value + certainty clear|unsure|none + a reason). The answer is judged by the same rules whatever the provider: the shape of every value is
@@ -59,7 +59,7 @@ def sends_to(c=None):
     if p == "none":
         return "Nowhere: no AI is chosen, no slate frame leaves this Mac."
     how = "through the %s command line tool you are logged in to" % CLI_NAME[p] if c["mode"] == "cli" and p in CLI_NAME else "with your API key" if p != "local" else "to the server at %s" % (c["base_url"] or "(no address yet)")
-    return ("The frames of an unreadable slate (a few small images of the board, what the reader half-read, the scene / shot / take of the neighbouring clips; no project, client or file names) are sent to %s %s. "
+    return ("The frames of an unreadable slate (a few small images of the board, what the reader half-read, the scene / shot / take of the neighboring clips; no project, client or file names) are sent to %s %s. "
             "Nothing is sent when every slate was read automatically." % (SERVICE[p], how)) if p != "local" else \
         "The frames of an unreadable slate are sent %s. Nothing leaves your network unless that server forwards it." % how
 

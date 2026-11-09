@@ -42,7 +42,7 @@ def job_card(hub, j):
     alerts = db.q("SELECT id,kind,level,text FROM alert WHERE job_id=? AND active=1 ORDER BY id", (j["id"],))
     state = j["state"]
     label = {"done": "Verified: safe to eject", "one_copy": "ONE COPY ONLY: not safe to eject or format", "running": (prog or {}).get("phase", "working"), "waiting": "Waiting for a backup drive",
-             "paused": "Paused", "blocked": "Blocked", "attention": "Needs attention: do not format the card", "mhl_error": "MHL error: copies verified, ASC MHL needs a retry", "failed": "Failed", "queued": "Starting", "cancelled": "Cancelled (nothing was copied)"}.get(state, state)
+             "paused": "Paused", "blocked": "Blocked", "attention": "Needs attention: do not format the card", "mhl_error": "MHL error: copies verified, ASC MHL needs a retry", "failed": "Failed", "queued": "Starting", "cancelled": "Canceled (nothing was copied)"}.get(state, state)
     return {"job_id": j["id"], "state": state, "label": label, "reason": j.get("reason"), "camera": cam["label"] if cam else None, "camera_model": ((cam or {}).get("brand") or "") + " " + ((cam or {}).get("model") or ""),
             "camera_code": gcam and gcam.get("code"), "operator": j.get("operator"), "card_label": j.get("card_label"), "roll": j.get("roll"), "source_name": j["source_name"],
             "identity": j["identity"], "identity_reason": j.get("identity_reason"), "evidence": ((g.get("evidence") or {}).get("items") or [])[:12], "decision": g.get("decision"),
@@ -161,15 +161,55 @@ def state(hub):
         for role, row in hub.assignments(proj["id"]).items():
             if row and row["id"] not in attached_ids:
                 cards.append({"key": "d:%s" % row["id"], "type": "drive", **drive_card(hub, None, row)})
-    recent = [job_card(hub, j) for j in db.q("SELECT * FROM job j WHERE %s ORDER BY j.id DESC LIMIT 30" % visible.live_job_sql("j")) if j["id"] not in seen_jobs]       # jobs of a soft-deleted project are not listed (display filter, post-deploy 2026-11-09)
+    recent = visible.tag_jobs([job_card(hub, j) for j in db.q("SELECT * FROM job j WHERE %s ORDER BY j.id DESC LIMIT 30" % visible.live_job_sql("j")) if j["id"] not in seen_jobs])       # SETTLED jobs of a soft-deleted project are not listed (display filter, post-deploy 2026-11-09); the others stay, tagged project_deleted
     # every active failure and warning always reaches the page; routine ok/info rows (a "safe to eject" per card) are capped, so an old failure never drops out behind them
     _cols = "id,kind,level,text,card_key,created,tg_state,job_id"
-    _live = visible.live_alert_sql("alert")                    # an alert tied to a soft-deleted project (directly or through its job) is not shown
-    alerts = sorted(db.q("SELECT %s FROM alert WHERE active=1 AND level IN ('bad','warn') AND %s ORDER BY id DESC LIMIT 200" % (_cols, _live))
-                    + db.q("SELECT %s FROM alert WHERE active=1 AND level NOT IN ('bad','warn') AND %s ORDER BY id DESC LIMIT 40" % (_cols, _live)), key=lambda r: -r["id"])
-    return {"version": VERSION, "now": db.now(), "project": proj, "day": day, "cards": cards, "pending_drives": hub.pending_drives(), "drives_pending": len(hub.pending_drives()), "system_ignored": hub.system_ignored(), "recent_jobs": recent, "alerts": alerts, "internal": fmt_free(), "telegram": notify.status(),
+    _live = visible.live_alert_sql("alert")                    # a SETTLED alert of a soft-deleted project is not shown; a bad/warn one of an unsettled job stays, tagged project_deleted
+    _pd = "(CASE WHEN %s THEN 1 ELSE 0 END) project_deleted" % visible.alert_project_deleted_sql("alert")
+    alerts = sorted(db.q("SELECT %s, %s FROM alert WHERE active=1 AND level IN ('bad','warn') AND %s ORDER BY id DESC LIMIT 200" % (_cols, _pd, _live))
+                    + db.q("SELECT %s, %s FROM alert WHERE active=1 AND level NOT IN ('bad','warn') AND %s ORDER BY id DESC LIMIT 40" % (_cols, _pd, _live)), key=lambda r: -r["id"])
+    alerts = hide_silent_new_drive(alerts)
+    for a_ in alerts:
+        a_["project_deleted"] = bool(a_.get("project_deleted"))
+    return {"version": VERSION, "now": db.now(), "project": proj, "day": day, "cards": cards, "pending_drives": hub.pending_drives(), "drives_pending": len(hub.pending_drives()), "system_ignored": hub.system_ignored(), "recent_jobs": recent, "hidden_offloads": {"count": hidden_offloads_count()}, "alerts": alerts, "internal": fmt_free(), "telegram": notify.status(),
             "setup_needed": firstrun.needed(), "keep_awake": hub.keep.active, "last_wake": hub.last_wake, "link": (dual.link_info(hub) if node.configured() else repl.link_info(hub)), "live": getattr(hub, "live", True), "settings": {**{k: db.get_setting(k) for k in config.DEFAULTS}, "slate_ai_key_set": _ai_keys()},
             "slate_ai_provider": db.get_setting("slate_ai_provider", "none"), "slate_ai_mode": db.get_setting("slate_ai_mode", "cli"), "slate_ai_model": db.get_setting("slate_ai_model", ""), "slate_ai_key_set": _ai_keys()}
+
+
+def hide_silent_new_drive(alerts):
+    """Drop new_drive alerts of a volume the app never asks about (system / excluded / Drive-copy). In Python, after the query: the other Mac's next ship re-activates rows the once-cleanup
+    resolved, so this is the display-time guard (review ops-2). Telegram never carried them (telegram=False)."""
+    return [a for a in alerts if not (a.get("kind") == "new_drive" and guard.silent_system(a.get("card_key")))]
+
+
+def hidden_offloads_count():
+    return db.one("SELECT COUNT(*) n FROM job j WHERE %s" % visible.hidden_job_sql("j"))["n"]
+
+
+def hidden_offloads(hub):
+    """GET /api/hidden_offloads: the settled jobs of soft-deleted projects that the Offload page does not list, in the shape of recent_jobs rows (report / MHL / clearance links included),
+    plus project_name and deleted_at. Read-only, no row limit."""
+    out = []
+    if not visible.has_stamps():
+        return {"jobs": []}
+    for j in db.q("SELECT j.*, p.name project_name, p.deleted_at project_deleted_at FROM job j JOIN project p ON p.id=j.project_id WHERE %s ORDER BY j.id DESC" % visible.hidden_job_sql("j")):
+        pn, da = j.pop("project_name"), j.pop("project_deleted_at")
+        c = job_card(hub, j)
+        c.update(project_deleted=True, project_name=pn, deleted_at=da)
+        out.append(c)
+    return {"jobs": out}
+
+
+def deleted_projects():
+    """The soft-deleted projects with how many offloads are hidden and how many unfinished rows are still shown (Setup -> Deleted)."""
+    if not visible.has_stamps():
+        return []
+    out = []
+    for p in db.q("SELECT id,name,client,deleted_at FROM project dp WHERE %s ORDER BY deleted_at DESC LIMIT 100" % visible.project_deleted_sql("dp")):
+        hid = db.one("SELECT COUNT(*) n FROM job j WHERE j.project_id=? AND %s" % visible.settled_job_sql("j"), (p["id"],))["n"]
+        unf = db.one("SELECT COUNT(*) n FROM job j WHERE j.project_id=? AND NOT %s" % visible.settled_job_sql("j"), (p["id"],))["n"]
+        out.append({**p, "hidden_offloads": hid, "unfinished_visible": unf})
+    return out
 
 
 def _ai_keys():
@@ -313,6 +353,7 @@ def library_page(q=None, limit=300, offset=0, job=None):
                         "user": (m.get("user") or {}), "slate": _slate_brief(m), "suggestion": __import__("dit.slateagent", fromlist=["x"]).suggestion_view(m), "card": r["card_label"] or r["source_name"], "project_id": r["project_id"],
                         "take_flags": tk.get("flags") or [], "take_members": tk["members"] if len(tk["members"]) > 1 else None, "sidecars": tk["sidecars"] or None,
                         "thumb_last": tk["members"][-1] if len(tk["members"]) > 1 else None, "detected": (det_by_job[jid] if jid in det_by_job else det_by_job.setdefault(jid, (_detected(jid) or {}).get("line"))),
+                        "has_audio": bool(t.get("audio") or t.get("audio_tracks")), **__import__("dit.meta", fromlist=["x"]).squeeze_fields(t),
                         "kind": kind, "link": lk,"sound": _sound_view(m) if kind == "sound" else None, "slate_read": m.get("slate_read"),
                         "circled": slate.circled(m), "recorder_circled": bool(((m.get("sound") or {}).get("flags") or {}).get("circled")), "clip_id": "%d~%s" % (jid, __import__("urllib.parse", fromlist=["x"]).quote(r["rel"], safe="")), "proxy_state": (m.get("proxy") or {}).get("state"),
                         "note": "; ".join(x for x in (t.get("note"), tk["basis"] if len(allr) > 1 else None, tk["note"] or None) if x) or None})

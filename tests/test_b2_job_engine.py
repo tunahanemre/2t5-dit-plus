@@ -262,7 +262,7 @@ def test_suffixed_system_volume_names_keep_their_rules(w, monkeypatch):
     assert w.hub.dest_prefix({"name": "STUDIO-SYS-03 1"}) == "_DIT-OFFLOADS/"
     assert w.hub.dest_prefix({"name": "CARD"}) == ""
     m = os.path.join(w.root, "STUDIO-SYS-02 1"); os.makedirs(m)
-    with pytest.raises(ValueError, match="switched off"):
+    with pytest.raises(ValueError, match="is off"):
         w.hub.prepare_drive(m)
     assert not os.path.exists(os.path.join(m, config.DRIVE_SENTINEL))
     did = db.run("INSERT INTO drive(name,first_seen) VALUES('STUDIO-SYS-02 1',?)", (db.now(),))
