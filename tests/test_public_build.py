@@ -61,6 +61,40 @@ def test_the_shipped_paths_hold_none_of_the_studios_names():
     assert not bad, bad
 
 
+def test_signing_changes_the_hash_so_the_bundle_manifest_is_repinned_and_tool_resolves(tmp_path):
+    """The DMG bug: ad hoc signing rewrites ffmpeg, meta.tool() re-hashes against the manifest, so tool() was None in the bundled app. ffpin writes the POST-sign hash; toolcheck proves tool() resolves."""
+    import hashlib, shutil
+    sys.path.insert(0, os.path.join(ROOT, "packaging"))
+    import bundle_tools
+    rt = tmp_path / "runtime"
+    ff = rt / "app" / "vendor" / "ffmpeg"
+    ff.mkdir(parents=True)
+    shutil.copy(os.path.join(ROOT, "vendor", "ffmpeg", "MANIFEST.json"), ff / "MANIFEST.json")
+    for n in ("ffmpeg", "ffprobe"):
+        (ff / n).write_bytes(b"#!/bin/sh\necho x\n"); os.chmod(ff / n, 0o755)          # stands in for the SIGNED binary: its bytes are not the pinned ones
+    (rt / "MANIFEST.json").write_text("{}")
+    assert bundle_tools.cmd_ffpin(str(rt)) == 0
+    man = json.load(open(ff / "MANIFEST.json"))["files"]
+    for n in ("ffmpeg", "ffprobe"):
+        assert man[n]["sha256"] == hashlib.sha256((ff / n).read_bytes()).hexdigest() and man[n]["pre_sign_sha256"] != man[n]["sha256"]
+    assert json.load(open(rt / "MANIFEST.json"))["ffmpeg_sha256"]["ffmpeg"] == man["ffmpeg"]["sha256"]
+    # tool() must resolve with the re-pinned manifest and must NOT with the old pin
+    code = "import sys, json; sys.path.insert(0, %r); from dit import meta; print(json.dumps([meta.tool('ffmpeg'), meta.tool('ffprobe')]))" % ROOT
+    ok = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env={**CLEAN, "DIT_VENDOR_FFMPEG": str(ff)})
+    assert json.loads(ok.stdout) == [str(ff / "ffmpeg"), str(ff / "ffprobe")], ok.stderr
+    old = tmp_path / "old"; shutil.copytree(ff, old)
+    m = json.load(open(old / "MANIFEST.json"))
+    for n in ("ffmpeg", "ffprobe"):
+        m["files"][n]["sha256"] = m["files"][n]["pre_sign_sha256"]
+    json.dump(m, open(old / "MANIFEST.json", "w"))
+    bad = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env={**CLEAN, "DIT_VENDOR_FFMPEG": str(old)})
+    assert json.loads(bad.stdout) == [None, None]                          # the bug, reproduced
+    sh = open(os.path.join(ROOT, "scripts", "build-bundle.sh")).read()
+    assert sh.index(' ffpin "$RT"') < sh.index('codesign --force --timestamp=none -s - "$APP" >/dev/null') < sh.index(' toolcheck "$RT"')
+    r = subprocess.run([sys.executable, "-m", "dit.meta", "--selftest"], capture_output=True, text=True, cwd=ROOT, env={**CLEAN, "DIT_VENDOR_FFMPEG": str(old)})
+    assert r.returncode == 1 and "NONE" in r.stdout
+
+
 def test_the_bundle_script_never_ships_tests_and_its_builtin_scan_covers_the_same_kinds_of_name():
     sh = open(os.path.join(ROOT, "scripts", "build-bundle.sh")).read()
     assert "--exclude '/tests/'" in sh and "tests are never shipped" in sh

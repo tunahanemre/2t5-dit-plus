@@ -5,6 +5,8 @@
   manifest <runtime-dir> <out.json> <version> <build-id>
                                        writes MANIFEST.json: every Mach-O with arch + minimum macOS, the floor (the maximum), wheels, ffmpeg checksums
   floor <runtime-dir> <app-binary>     prints "<floor> <binary that sets it>" over the runtime and the shell binary
+  ffpin <runtime>     write the post-sign sha256 of ffmpeg/ffprobe into the bundle manifests
+  toolcheck <runtime> fail unless meta.tool("ffmpeg") and meta.tool("ffprobe") resolve in the bundle
   leakscan <dir> <regex> [<regex>...]  lists files (text, .pyc, binaries except ffmpeg/ffprobe) containing the pattern; exit 1 if any
 """
 import hashlib, json, os, re, subprocess, sys, time
@@ -114,10 +116,46 @@ def cmd_leakscan(root, pats):
     return 1 if bad else 0
 
 
+def cmd_ffpin(rt):
+    """After ad hoc signing: the signature changes the bytes, and dit/meta.py re-hashes ffmpeg / ffprobe against vendor/ffmpeg/MANIFEST.json at run time. Write the POST-sign sha256 into the
+    bundle's own manifest (the pre-sign pin stays as `pre_sign_sha256`, used only by the build's download check), and refresh runtime/MANIFEST.json."""
+    mp = os.path.join(rt, "app", "vendor", "ffmpeg", "MANIFEST.json")
+    with open(mp) as f:
+        man = json.load(f)
+    ff = {}
+    for n in ("ffmpeg", "ffprobe"):
+        e = man["files"][n]
+        e.setdefault("pre_sign_sha256", e["sha256"])
+        e["sha256"] = ff[n] = sha256(os.path.join(rt, "app", "vendor", "ffmpeg", n))
+    with open(mp, "w") as f:
+        json.dump(man, f, indent=2); f.write("\n")
+    rp = os.path.join(rt, "MANIFEST.json")
+    if os.path.isfile(rp):
+        with open(rp) as f:
+            rm = json.load(f)
+        rm["ffmpeg_sha256"] = ff
+        with open(rp, "w") as f:
+            json.dump(rm, f, indent=2); f.write("\n")
+    print("ffmpeg/ffprobe pinned after signing: %s" % ", ".join("%s %s" % (n, h[:16]) for n, h in ff.items()))
+    return 0
+
+
+def cmd_toolcheck(rt):
+    """Run the bundle's own `python -m dit.meta --selftest` with the bundle's Python: tool('ffmpeg') and tool('ffprobe') must RESOLVE (checksum), not just run."""
+    env = {"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": os.pathsep.join([os.path.join(rt, "app"), os.path.join(rt, "site-packages")])}
+    r = subprocess.run([os.path.join(rt, "python", "bin", "python3.12"), "-s", "-m", "dit.meta", "--selftest"], capture_output=True, text=True, env=env, cwd=os.path.join(rt, "app"))
+    print(r.stdout.strip() + (("\n" + r.stderr.strip()) if r.returncode else ""))
+    return r.returncode
+
+
 def main(a):
     if not a:
         print(__doc__); return 2
     c = a[0]
+    if c == "ffpin":
+        return cmd_ffpin(a[1])
+    if c == "toolcheck":
+        return cmd_toolcheck(a[1])
     if c == "machos":
         for p in walk_machos(a[1]):
             print(p)

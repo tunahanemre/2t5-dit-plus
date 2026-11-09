@@ -181,9 +181,14 @@ fi
 # ---- 10. sign every Mach-O ad hoc, then the app -------------------------------------------------------------------------------------
 say "codesign (ad hoc)"
 "$RT/python/bin/python3.12" -I "$TOOLS" machos "$APP" | while read -r f; do codesign --force --timestamp=none -s - "$f" >/dev/null 2>&1 || { echo "codesign failed: $f" >&2; exit 1; }; done
+# Signing rewrites ffmpeg / ffprobe, and dit/meta.py re-hashes them against vendor/ffmpeg/MANIFEST.json at run time (tool() is None on a mismatch = no probe, frames, playback or exports).
+# So the bundle's own manifest now gets the POST-sign hash; the pre-sign pin stays in it as pre_sign_sha256 (it was only for the download check above).
+"$RT/python/bin/python3.12" -I "$TOOLS" ffpin "$RT" || die "could not pin ffmpeg after signing"
 for A in "2T5 DIT+ Player.app" "2T5 SYNC+.app"; do codesign --force --timestamp=none -s - "$APP/Contents/Resources/$A" >/dev/null; done      # inside-out: the companions first
 codesign --force --timestamp=none -s - "$APP" >/dev/null
 codesign --verify --deep --strict "$APP" && echo "signature ok"
+say "tool check: meta.tool(ffmpeg) and meta.tool(ffprobe) must resolve inside the signed app (a -version run is not enough)"
+"$RT/python/bin/python3.12" -I "$TOOLS" toolcheck "$RT" || die "ffmpeg / ffprobe do not resolve through dit.meta in the signed bundle (checksum mismatch after signing)"
 for A in "2T5 DIT+ Player.app" "2T5 SYNC+.app"; do codesign --verify --deep --strict "$APP/Contents/Resources/$A" && echo "$A signature ok"; done
 
 # ---- 11. dmg + zip + checksums -----------------------------------------------------------------------------------------------------

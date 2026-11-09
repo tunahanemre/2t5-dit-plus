@@ -356,3 +356,19 @@ def body_serial(mount, limit=40):
     except Exception:
         return None
     return None
+
+
+def _selftest():
+    """`python -m dit.meta --selftest`: the bundled ffmpeg and ffprobe must RESOLVE through tool() (checksum matches vendor/ffmpeg/MANIFEST.json), not merely run. Exit 1 if either is None."""
+    import sys
+    bad = 0
+    for n in ("ffmpeg", "ffprobe"):
+        p = tool(n)
+        v = vendor_status()[n]
+        print("%s: %s  (sha256 %s, manifest %s)" % (n, p or "NONE", (v["sha256"] or "-")[:16], (v["expected"] or "-")[:16]))
+        bad += p is None
+    return 1 if bad else 0
+
+
+if __name__ == "__main__" and "--selftest" in __import__("sys").argv:
+    raise SystemExit(_selftest())
