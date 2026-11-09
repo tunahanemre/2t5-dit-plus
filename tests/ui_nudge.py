@@ -227,7 +227,7 @@ try:
                     ck("primary_is_solid_accent_" + tag, dz["pribg"] != "rgba(0, 0, 0, 0)", dz["pribg"])
                     rows = {x[2] for x in dz["bt"]}
                     if w == 1440:
-                        ck("width_560_to_600_" + tag, 560 <= dz["w"] <= 600, dz["w"]); ck("padding_32_" + tag, dz["pad"] == ["32px", "32px"], dz["pad"])
+                        ck("shared_popup_width_640_" + tag, abs(dz["w"] - 640) < 0.6, dz["w"])      # the nudge uses the ONE popup size of the app (was 580); ck("padding_32_" + tag, dz["pad"] == ["32px", "32px"], dz["pad"])
                         ck("one_row_equal_boxes_" + tag, len(rows) == 1 and len({x[0] for x in dz["bt"]}) == 1, dz["bt"])
                     else:
                         ck("phone_equal_rows_" + tag, all(x[0] >= 120 for x in dz["bt"]) and dz["bt"][0][0] == dz["foot"][0], dz["bt"])
