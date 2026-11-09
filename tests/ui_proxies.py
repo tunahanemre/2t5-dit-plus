@@ -9,7 +9,7 @@ import json, os, subprocess, sys, tempfile, time, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import quiet_first_run, SANDBOX, wait_for
 import player_fixture as FX
-PORT = 2597
+PORT = int(os.environ.get("DIT_TEST_PORT", 2597))
 SB = __import__("tempfile").gettempdir() + "/dit-sandbox/dit-server"
 os.makedirs(SANDBOX, exist_ok=True)
 root = tempfile.mkdtemp(prefix="uipx-", dir=SANDBOX)

@@ -80,9 +80,9 @@ try:
                 pg.keyboard.press("z"); sl(.6); shot("zebra"); pg.keyboard.press("z")
                 pg.keyboard.press("p"); sl(.6); shot("peaking"); pg.keyboard.press("p")
                 # 4. overlays: 16:9 + 9:16 with the mask, the menu with the opacity sliders
-                pg.click('[data-pl="ov"]'); pg.wait_for_selector(".pl-menu"); pg.click('[data-ovr="16:9"]'); pg.click('[data-ovr="9:16"]'); pg.check('[data-ovx="thirds"]'); pg.select_option("[data-ovsafe]", "93/90"); sl(.4)
+                pg.click('.pl-tools [data-pl="ov"]'); pg.wait_for_selector(".pl-menu"); pg.click('[data-ovr="16:9"]'); pg.click('[data-ovr="9:16"]'); pg.check('[data-ovx="thirds"]'); pg.select_option("[data-ovsafe]", "93/90"); sl(.4)
                 pg.select_option("[data-ovact]", "9:16"); sl(.3); shot("overlays-menu-and-sliders"); pg.keyboard.press("Escape"); sl(.3); shot("overlays-16x9-9x16-mask")
-                pg.click('[data-pl="ov"]'); pg.click("[data-ovclear]"); pg.keyboard.press("Escape"); sl(.2)
+                pg.click('.pl-tools [data-pl="ov"]'); pg.click("[data-ovclear]"); pg.keyboard.press("Escape"); sl(.2)
                 closep()
                 # 5. RAW "building proxy" with frame stills
                 ST["scenario"] = "building"; ST["progress"] = .42; openp()

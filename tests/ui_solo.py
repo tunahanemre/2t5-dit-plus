@@ -16,7 +16,7 @@ from playwright.sync_api import sync_playwright
 
 shots = sys.argv[1] if len(sys.argv) > 1 else None
 if shots: os.makedirs(shots, exist_ok=True)
-PORT = 2598
+PORT = int(os.environ.get("DIT_TEST_PORT", 2598))
 root = tempfile.mkdtemp(prefix="uisolo-", dir=SB.replace("00-SANDBOX/dit-server", "00-SANDBOX/_tmp/dit-server"))
 media = FX.make_media(os.path.join(root, "fx"))
 srv = Server(root, PORT)

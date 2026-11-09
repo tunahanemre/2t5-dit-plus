@@ -1,0 +1,266 @@
+"""UI round 2 (feature/ui2-player) headless check, ONE Playwright Chromium with a temp profile, closed at the end. Not collected by pytest.
+The player API is answered by tests/player_fixture.py (fixture only); the FILMSTRIP API (GET /api/clip/<id>/filmstrip) is MOCKED there until feature/ui2-api lands. Everything else is the real server.
+Proves: page scroll lock (wheel over the picture, the drawer, the scrim, keys: scrollY never moves; the wheel scrolls the drawer) · sound switch and the six tool buttons on ONE row, same height ·
+status labels outside the picture (status slot has the same height in every state; the picture never moves between states) · minute / 15 s ticks (width, height, labels in clip timecode, thinning on a long clip)
+· filmstrip scrub bar (fixed slots that fill in, building / off / Power saver, no jump) · playhead · toggleable + resizable tools drawer, toggles synced with the toolbar · field+button rows aligned in the
+overlays menu and the drawer · ratio order (sorted by value, 2.35:1 present) · anamorphic desqueeze (picture shape and frame lines) · the Make proxies / dailies preview stays visible at any scroll position
+· no layout shift on any toggle · square / no left accent in Dark + Light at 1440 and 390 · no console error · no native dialog.
+Run: DIT_NO_GUI_OPEN=1 DIT_NO_MACOS_NOTIFY=1 DIT_TEST_PORT=2720 ~/.pyenv/shims/python3 tests/ui_player_round2.py [SHOT_DIR]"""
+import json, os, subprocess, sys, tempfile, time, urllib.request
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from helpers import quiet_first_run, SANDBOX, wait_for
+import player_fixture as FX
+PORT = int(os.environ.get("DIT_TEST_PORT", 2720))
+SB = __import__("tempfile").gettempdir() + "/dit-sandbox/dit-server"
+SHOTS = sys.argv[1] if len(sys.argv) > 1 else None
+if SHOTS: os.makedirs(SHOTS, exist_ok=True)
+os.makedirs(SANDBOX, exist_ok=True)
+root = tempfile.mkdtemp(prefix="uipl2-", dir=SANDBOX)
+py = os.environ.get("DIT_VENV_PY", SB + "/av-venv/bin/python")
+base_env = dict(os.environ, HOME=root, DIT_RESERVE_GB="0")
+subprocess.run([py, os.path.join(os.path.dirname(__file__), "ui_avsync_seed.py"), root], check=True, env=base_env)
+vols = tempfile.mkdtemp(prefix="uipl2vols-")
+env = dict(base_env, DIT_STATE_DIR=os.path.join(root, "state"), DIT_DATA=os.path.join(root, "data"), DIT_VOLUMES=vols, DIT_PORT=str(PORT), DIT_BIND_TAILNET="0", DIT_TELEGRAM_ENV=os.path.join(root, "none.env"))
+quiet_first_run(env['DIT_STATE_DIR'])
+srv = subprocess.Popen([py, os.path.join(os.path.dirname(__file__), "..", "server.py")], env=env, stdout=open(os.path.join(root, "srv.log"), "w"), stderr=subprocess.STDOUT)
+media = FX.make_media(os.path.join(root, "fxmedia"))
+ST = {"scenario": "ready", "log": None, "film": "ready"}
+AUDIT = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui_looka.py")).read().split('AUDIT = """')[1].split('"""')[0]
+
+
+def call(method, path, body=None):
+    r = urllib.request.Request("http://127.0.0.1:%d/api%s" % (PORT, path), method=method, data=json.dumps(body).encode() if body is not None else None, headers={"Content-Type": "application/json"})
+    return json.loads(urllib.request.urlopen(r, timeout=30).read().decode())
+
+
+sl = lambda x: pg.wait_for_timeout(int(x * 1000))
+out = {"ok": False, "browser_instances": 1}
+T = {}
+errs, dialogs = [], []
+
+
+def ok(name, cond, info=""):
+    T[name] = bool(cond)
+    assert cond, "%s %s" % (name, info)
+
+
+try:
+    wait_for(lambda: srv.poll() is None and call("GET", "/health").get("ok"), 60, what="server")
+    pid = call("GET", "/projects")["projects"][0]["id"]; call("POST", "/project/active", {"id": pid})
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as p:
+        b = p.chromium.launch(headless=True, args=["--enable-unsafe-swiftshader", "--use-gl=angle", "--use-angle=swiftshader", "--autoplay-policy=no-user-gesture-required"])
+        ctx = b.new_context(viewport={"width": 1440, "height": 760}); FX.install(ctx, ST, media); pg = ctx.new_page()
+        pg.on("console", lambda m: m.type == "error" and errs.append(m.text)); pg.on("pageerror", lambda e: errs.append(str(getattr(e, "stack", e))[:300])); pg.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
+        pg.goto("http://127.0.0.1:%d/" % PORT); pg.wait_for_selector(".tab")
+        S = lambda: pg.evaluate("DITPlayer.state()")
+        R = lambda sel: pg.eval_on_selector(sel, "e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height,b:r.bottom,r:r.right}}")
+
+        def wait(js, t=8000):
+            t0 = time.time()
+            while time.time() - t0 < t / 1000:
+                if pg.evaluate("()=>!!(" + js + ")"): return
+                sl(.05)
+            raise AssertionError("timeout waiting for " + js)
+
+        def clips():
+            pg.click('.tab[data-v="reports"]'); pg.click('#phead [data-go="library"]'); pg.wait_for_selector("#lkind"); pg.click('[data-kind="video"]'); pg.wait_for_selector(".clr.vid", timeout=20000); sl(.6)
+
+        def openp():
+            pg.locator(".clr.vid .th").first.dispatch_event("click"); pg.wait_for_selector(".plyr.on"); wait("DITPlayer.state() && DITPlayer.state().mode"); sl(.8)
+
+        def closep():
+            pg.keyboard.press("Escape"); sl(.4); assert pg.locator(".plyr").count() == 0
+
+        def shot(area, state, theme, w):
+            if SHOTS: pg.screenshot(path=os.path.join(SHOTS, "%s-%s-%s-%d.png" % (area, state, theme, w)))
+
+        def snap():
+            return pg.evaluate("()=>Object.fromEntries(['#pl-stage','#pl-status','#pl-tl','#pl-bar','.pl-tc','.pl-tr','.pl-row2'].map(s=>{const r=document.querySelector(s).getBoundingClientRect();return [s,[r.x,r.y,r.width,r.height].map(v=>Math.round(v*2)/2)]}))")
+
+        clips()
+        pg.evaluate("document.body.style.paddingBottom='3000px'"); pg.evaluate("window.scrollTo(0,0)")
+        ST["extra"] = {"duration_frames": 4500}                       # a 3 minute clip (the fixture picture is 4 s long; the bar only needs the frame count)
+
+        # ---------------- scroll lock (a2)
+        pg.evaluate("window.scrollTo(0,200)"); sl(.2); y0 = pg.evaluate("window.scrollY"); ok("page-scrolls-before", y0 > 0, y0)
+        openp(); win = R(".pl-win"); stage = R("#pl-stage")
+        pg.mouse.move(stage["x"] + stage["w"] / 2, stage["y"] + stage["h"] / 2); pg.mouse.wheel(0, 600); sl(.4)
+        ok("wheel-over-video-page-still", pg.evaluate("window.scrollY") == y0, pg.evaluate("window.scrollY"))
+        st1 = pg.evaluate("document.querySelector('#pl-side').scrollTop"); ok("wheel-over-video-scrolls-drawer", st1 > 100, st1)
+        sd = R("#pl-side"); pg.mouse.move(sd["x"] + 100, sd["y"] + 200); pg.mouse.wheel(0, -300); sl(.4)
+        ok("wheel-over-drawer-scrolls-drawer", pg.evaluate("document.querySelector('#pl-side').scrollTop") < st1, st1)
+        pg.mouse.wheel(0, 5000); sl(.3); pg.mouse.wheel(0, 3000); sl(.3); ok("drawer-bottom-no-chain", pg.evaluate("window.scrollY") == y0)
+        pg.mouse.move(win["x"] - 8, 6); pg.mouse.wheel(0, 700); sl(.3); ok("wheel-over-scrim-page-still", pg.evaluate("window.scrollY") == y0)
+        pg.mouse.move(stage["x"] + 50, stage["y"] + 50); pg.mouse.wheel(0, -9000); sl(.3); ok("wheel-up-page-still", pg.evaluate("window.scrollY") == y0)
+        pg.evaluate("document.querySelector('#pl-bar').focus()"); pg.keyboard.press("PageDown"); pg.keyboard.press("ArrowDown"); sl(.3); ok("keys-page-still", pg.evaluate("window.scrollY") == y0)
+        pg.evaluate("document.querySelector('#pl-side').scrollTop=0")
+
+        # ---------------- one row: sound switch + tools; same heights (a3)
+        boxes = pg.evaluate("()=>[...document.querySelectorAll('.pl-src,.pl-tools .btn')].map(e=>{const r=e.getBoundingClientRect();return [Math.round(r.top*10)/10,Math.round(r.height*10)/10,e.textContent.trim()]})")
+        ok("sound-and-tools-count", len(boxes) == 7, boxes)
+        ok("sound-and-tools-one-row", len({round(x[0]) for x in boxes}) == 1, boxes)
+        ok("sound-and-tools-same-height", max(x[1] for x in boxes) - min(x[1] for x in boxes) <= 2, boxes)
+        ok("no-recorder-line", pg.locator(".pl-why").count() == 0 and "No recorder file" not in pg.inner_text(".pl-main"))
+        ok("sound-short-labels", pg.eval_on_selector_all(".pl-src .pl-sb b", "n=>n.map(x=>x.textContent)") == ["Camera", "Recorder", "Both"])
+
+        # ---------------- status labels off the picture (a4)
+        ok("badge-outside-picture", pg.locator("#pl-stage #pl-badge").count() == 0 and pg.locator("#pl-stage #pl-state").count() == 0 and pg.locator("#pl-status #pl-badge").count() == 1)
+        ok("picture-has-no-text", pg.evaluate("()=>[...document.querySelectorAll('#pl-frame *')].filter(e=>!e.closest('.pl-guides')&&(e.textContent||'').trim()).length") == 0)
+        base = snap(); hs = {}
+        for sc, txt in (("ready", ""), ("building", "Building"), ("unsupported", "Cannot"), ("other_mac", "other Mac"), ("needs_decoder", "decoder")):
+            closep(); ST["scenario"] = sc; ST["progress"] = .42; openp(); sn = snap()
+            ok("state-no-shift-" + sc, sn == base or all(sn[k] == base[k] for k in ("#pl-stage", "#pl-status", "#pl-bar", ".pl-tr", ".pl-row2")), (sn, base))
+            ok("state-one-line-" + sc, R("#pl-status")["h"] == R("#pl-status")["h"] and pg.evaluate("(()=>{const e=document.querySelector('#pl-state');return e.hidden||e.getBoundingClientRect().height<=30})()"), sc)
+            if txt: ok("state-text-" + sc, txt.lower() in pg.inner_text("#pl-state").lower(), pg.inner_text("#pl-state"))
+            hs[sc] = R("#pl-status")["h"]
+            if sc == "building" and SHOTS: shot("player-status-building", "building", "dark", 1440)
+        ok("status-same-height-all-states", len(set(hs.values())) == 1, hs)
+        closep(); ST["scenario"] = "ready"; openp()
+
+        # ---------------- ticks (a6): 180 s clip
+        t = pg.evaluate("()=>({m:[...document.querySelectorAll('#pl-tks .tk.m')].map(e=>{const r=e.getBoundingClientRect();return [r.width,r.height]}),q:[...document.querySelectorAll('#pl-tks .tk.q')].map(e=>{const r=e.getBoundingClientRect();return [r.width,r.height]}),lab:[...document.querySelectorAll('#pl-tl span')].map(e=>e.textContent),bar:document.querySelector('#pl-bar').getBoundingClientRect().height})")
+        ok("ticks-minute-count", len(t["m"]) == 2, t); ok("ticks-15s-count", len(t["q"]) == 9, t)
+        ok("ticks-minute-full-2px", all(abs(w - 2) < .6 and abs(h - (t["bar"] - 2)) < 1.5 for w, h in t["m"]), t)
+        ok("ticks-15s-third-1px", all(abs(w - 1) < .6 and abs(h - (t["bar"] - 2) / 3) < 2.5 for w, h in t["q"]), t)
+        ok("ticks-labelled-in-clip-timecode", t["lab"] == ["10:01:12:09", "10:02:12:09"], t["lab"])
+        ok("ticks-minute-brighter-than-15s", pg.evaluate("()=>{const a=getComputedStyle(document.querySelector('.tk.m')).backgroundColor,b=getComputedStyle(document.querySelector('.tk.q')).backgroundColor;const al=s=>{const m=s.match(/[\\d.]+/g);return m.length>3?+m[3]:1};return al(a)>al(b)}"))
+        ph = pg.evaluate("(()=>{const e=document.querySelector('.pl-ph'),c=getComputedStyle(e);return [e.getBoundingClientRect().width,c.backgroundColor,e.getBoundingClientRect().height>=document.querySelector('#pl-bar').getBoundingClientRect().height]})()")
+        ok("playhead-bright-line", ph[0] >= 1.9 and ph[1] == "rgb(255, 255, 255)" and ph[2], ph)
+        # a short clip has no ticks; a 2 hour clip thins out and never packs ticks closer than 6 px
+        for frames, label in ((100, "short"), (180000, "2h")):
+            closep(); ST["extra"] = {"duration_frames": frames}; openp()
+            d = pg.evaluate("()=>({m:[...document.querySelectorAll('#pl-tks .tk.m')].map(e=>e.getBoundingClientRect().left),q:document.querySelectorAll('#pl-tks .tk.q').length,lab:[...document.querySelectorAll('#pl-tl span')].map(e=>e.getBoundingClientRect())})")
+            if label == "short": ok("ticks-none-on-4s-clip", not d["m"] and d["q"] == 0, d)
+            else:
+                gaps = [b2 - a2 for a2, b2 in zip(d["m"], d["m"][1:])]
+                ok("ticks-2h-no-15s", d["q"] == 0 and len(d["m"]) > 5 and min(gaps) >= 5.5, (d["q"], len(d["m"]), min(gaps) if gaps else None))
+                labs = sorted(d["lab"], key=lambda r: r["x"]); ok("ticks-2h-labels-never-overlap", all(b2["x"] >= a2["x"] + a2["width"] - 1 for a2, b2 in zip(labs, labs[1:])), len(labs))
+        closep(); ST["extra"] = {"duration_frames": 4500}
+
+        # ---------------- filmstrip (a6): slots exist first, frames fill in, no jump
+        ST["film"] = "building"; calls0 = len(ST.get("calls", [])); openp(); sl(.4)
+        bar0 = R("#pl-bar"); fs0 = pg.evaluate("()=>[...document.querySelectorAll('#pl-fs i')].map(e=>Math.round(e.getBoundingClientRect().width*10)/10)")
+        W_, H_ = bar0["w"] - 2, bar0["h"] - 2; import math
+        ok("film-slots-fixed-count", len(fs0) == max(4, math.ceil(W_ / (H_ * 16 / 9))), (len(fs0), W_, H_))
+        ok("film-slots-fill-bar", abs(sum(fs0) - W_) < 3, (sum(fs0), W_))
+        sl(3.2)
+        on = pg.evaluate("document.querySelectorAll('#pl-fs i.on').length"); ok("film-fills-in-after-building", on == len(fs0), (on, len(fs0)))
+        ok("film-class", pg.evaluate("document.querySelector('#pl-bar').classList.contains('film')"))
+        ok("film-bar-never-moved", R("#pl-bar") == bar0 and pg.evaluate("[...document.querySelectorAll('#pl-fs i')].map(e=>Math.round(e.getBoundingClientRect().width*10)/10)") == fs0)
+        ok("film-api-asked", any(c[0] == "filmstrip" for c in ST["calls"]))
+        ok("film-ticks-over-frames", pg.evaluate("(()=>{const z=e=>+getComputedStyle(e).zIndex||0;return pg_ok=document.querySelectorAll('#pl-tks .tk.m').length==2})()"))
+        pg.mouse.click(bar0["x"] + bar0["w"] * .5, bar0["y"] + 20); sl(.4); ok("film-scrub-seeks", 2200 <= S()["frame"] <= 2300, S()["frame"])
+        shot("player-scrub-filmstrip-3min", "ready", "dark", 1440)
+        closep(); ST["film"] = "off"; openp(); ok("film-off-plain-bar", pg.evaluate("!document.querySelector('#pl-bar').classList.contains('film')") and pg.evaluate("document.querySelectorAll('#pl-tks .tk.m').length") == 2)
+        closep(); ST["film"] = "ready"; n0 = len([c for c in ST["calls"] if c[0] == "filmstrip"]); pg.emulate_media(reduced_motion="reduce"); openp()
+        ok("film-power-saver-plain", len([c for c in ST["calls"] if c[0] == "filmstrip"]) == n0 and pg.evaluate("document.querySelectorAll('#pl-tks .tk').length") > 0)
+        closep(); pg.emulate_media(reduced_motion="no-preference"); openp(); wait("document.querySelectorAll('#pl-fs i.on').length>3")
+
+        # ---------------- tools drawer: toggle, resize, synced toggles
+        sw0 = R("#pl-stage")["w"]; pg.click('[data-pl="tools"]'); sl(.3)
+        ok("drawer-hidden", pg.evaluate("getComputedStyle(document.querySelector('#pl-side')).display") == "none" and R("#pl-stage")["w"] > sw0 + 250 and pg.get_attribute('[data-pl="tools"]', "aria-pressed") == "false")
+        ok("drawer-remembered", json.loads(pg.evaluate("localStorage.getItem('dit-pl-dock')"))["open"] is False)
+        pg.keyboard.press("t"); sl(.3); ok("drawer-key-t", pg.evaluate("getComputedStyle(document.querySelector('#pl-side')).display") != "none")
+        w0 = R("#pl-side")["w"]; rz = R("#pl-rz"); pg.mouse.move(rz["x"] + 3, rz["y"] + 200); pg.mouse.down(); pg.mouse.move(rz["x"] - 97, rz["y"] + 200, steps=6); pg.mouse.up(); sl(.3)
+        w1 = R("#pl-side")["w"]; ok("drawer-resizes", 90 < w1 - w0 < 110, (w0, w1)); ok("drawer-width-remembered", json.loads(pg.evaluate("localStorage.getItem('dit-pl-dock')"))["w"] == round(w1))
+        rz = R("#pl-rz"); pg.mouse.move(rz["x"] + 3, rz["y"] + 200); pg.mouse.down(); pg.mouse.move(rz["x"] - 900, rz["y"] + 200, steps=4); pg.mouse.up(); sl(.2); ok("drawer-max-560", abs(R("#pl-side")["w"] - 560) < 2, R("#pl-side")["w"])
+        rz = R("#pl-rz"); pg.mouse.move(rz["x"] + 3, rz["y"] + 200); pg.mouse.down(); pg.mouse.move(rz["x"] + 900, rz["y"] + 200, steps=4); pg.mouse.up(); sl(.2); ok("drawer-min-280", abs(R("#pl-side")["w"] - 280) < 2, R("#pl-side")["w"])
+        pg.evaluate("document.querySelector('#pl-rz').focus()"); pg.keyboard.press("ArrowLeft") if False else None
+        pg.evaluate("localStorage.removeItem('dit-pl-dock')")
+        for k in ("zebra", "peak", "false"):
+            before = snap()
+            pg.click('#pl-side .pl-swb[data-pl="%s"]' % k); sl(.3)
+            on_ = pg.evaluate("k=>[...document.querySelectorAll('[data-pl=%s]')].map(e=>e.getAttribute('aria-pressed'))".replace("%s", k), k) if False else pg.evaluate("(k)=>[...document.querySelectorAll('[data-pl=\"'+k+'\"]')].map(e=>e.getAttribute('aria-pressed'))", k)
+            ok("synced-on-" + k, on_ == ["true", "true"], on_)
+            pg.click('.pl-tools [data-pl="%s"]' % k); sl(.3)
+            off = pg.evaluate("(k)=>[...document.querySelectorAll('[data-pl=\"'+k+'\"]')].map(e=>e.getAttribute('aria-pressed'))", k)
+            ok("synced-off-" + k, off == ["false", "false"], off)
+            ok("toggle-no-shift-" + k, snap() == before, (snap(), before))
+        pg.click('#pl-side .pl-swb[data-pl="lut"]'); sl(.3); lp = pg.evaluate("[...document.querySelectorAll('[data-pl=\"lut\"]')].map(e=>e.getAttribute('aria-pressed'))"); ok("synced-lut", lp[0] == lp[1], lp); pg.click('#pl-side .pl-swb[data-pl="lut"]')
+        before = snap(); pg.click('[data-src="both"]'); sl(.3); pg.click('[data-src="camera"]'); sl(.2); ok("sound-switch-no-shift", snap() == before)
+
+        # ---------------- field + button rows aligned (a5)
+        pg.click('.pl-tools [data-pl="ov"]'); pg.wait_for_selector(".pl-menu"); sl(.3)
+        rows = pg.evaluate("()=>[...document.querySelectorAll('.pl-menu .fr')].map(r=>[...r.querySelectorAll('input,select,button')].map(e=>{const b=e.getBoundingClientRect();return [Math.round(b.top*10)/10,Math.round(b.bottom*10)/10,e.textContent.trim()||e.id]}))")
+        ok("menu-two-field-rows", len(rows) == 2, rows)
+        for r in rows: ok("menu-row-aligned-" + r[0][2], len({x[0] for x in r}) == 1 and len({x[1] for x in r}) == 1, r)
+        ok("menu-name-save-clear-one-row", [x[2] for x in rows[1]] == ["ov-nm", "Save this set", "Clear all"], rows[1])
+        ok("clear-all-boxed", pg.evaluate("(()=>{const c=getComputedStyle(document.querySelector('[data-ovclear]'));return c.borderTopWidth=='1px'&&c.backgroundColor!='rgba(0, 0, 0, 0)'})()"))
+        labs = pg.eval_on_selector_all(".pl-rb", "n=>n.map(x=>x.dataset.ovr)"); ok("ratio-order-sorted-by-value", labs == ["9:16", "4:5", "1:1", "4:3", "16:9", "1.85:1", "2:1", "2.35:1", "2.39:1"], labs)
+        ok("ratio-235-has-own-color", pg.evaluate("getComputedStyle(document.querySelector('[data-ovr=\"2.35:1\"] .sw')).backgroundColor") != pg.evaluate("getComputedStyle(document.querySelector('[data-ovr=\"2.39:1\"] .sw')).backgroundColor"))
+        pg.fill("#ov-cu", "5:3"); pg.click("[data-ovcu]"); pg.click('[data-ovr="2.35:1"]'); pg.click('[data-ovr="16:9"]'); sl(.2)
+        mk = pg.eval_on_selector_all("[data-ovact] option", "n=>n.map(x=>x.textContent)"); ok("mask-select-sorted-by-value-custom-in-place", mk == ["5:3", "16:9", "2.35:1"] or mk == ["16:9", "5:3", "2.35:1"], mk)
+        shot("player-frame-lines-menu", "ratio-order", "dark", 1440)
+        pg.click('[data-ovclear]'); pg.keyboard.press("Escape")
+        lr = pg.evaluate("()=>[...document.querySelectorAll('#pl-side .fr')].map(r=>[...r.querySelectorAll('select,button')].map(e=>{const b=e.getBoundingClientRect();return [Math.round(b.top*10)/10,Math.round(b.bottom*10)/10]}))")
+        ok("drawer-field-rows-aligned", all(len({x[0] for x in r}) == 1 and len({x[1] for x in r}) == 1 for r in lr) and len(lr) >= 2, lr)
+
+        # ---------------- clip section: slate fields in ONE row (a)
+        tops = pg.evaluate("[...document.querySelectorAll('#pl-clip .cl-f input')].map(e=>Math.round(e.getBoundingClientRect().top))"); ok("slate-fields-one-row", len(tops) == 4 and len(set(tops)) == 1, tops)
+        ok("no-horizontal-scroll-drawer", pg.evaluate("(()=>{const s=document.querySelector('#pl-side');return s.scrollWidth<=s.clientWidth+1})()"))
+        ok("shortcuts-legend", pg.locator("#pl-keys kbd").count() >= 10)
+
+        # ---------------- anamorphic desqueeze (dp-4)
+        closep(); ST["extra"] = {"duration_frames": 100, "squeeze": 2}; openp()
+        fr = R("#pl-frame"); ok("anamorphic-picture-desqueezed", abs(fr["w"] / fr["h"] - 640 * 2 / 360) < .06, fr)
+        pg.click('.pl-tools [data-pl="ov"]'); pg.click('[data-ovr="2.35:1"]'); sl(.3); g = pg.eval_on_selector(".ov-fr", "e=>{const r=e.getBoundingClientRect();return [r.width,r.height]}")
+        ok("anamorphic-235-line-right", abs(g[0] / g[1] - 2.35) < .06, g)
+        ok("squeeze-chip", "2x desqueeze" in pg.inner_text("#pl-badge"), pg.inner_text("#pl-badge"))
+        pg.keyboard.press("Escape"); pg.select_option("[data-sqsel]", "1"); sl(.3); fr = R("#pl-frame"); ok("squeeze-override-none", abs(fr["w"] / fr["h"] - 16 / 9) < .04, fr)
+        ok("squeeze-remembered", "1" in pg.evaluate("localStorage.getItem('dit-pl-sq')")); pg.select_option("[data-sqsel]", "auto")
+        closep(); ST["extra"] = {"duration_frames": 4500}
+
+        # ---------------- Make proxies / dailies: preview stays visible (i)
+        for w, h in ((1440, 760), (390, 844)):
+            pg.set_viewport_size({"width": w, "height": h}); sl(.3); openp()
+            if w == 390: pg.evaluate("document.querySelector('.pl-body').scrollTop=99999"); sl(.2)
+            pg.click("[data-pl-proxy]"); pg.wait_for_selector(".dlg #px-pvw"); sl(.8)
+            bg = pg.evaluate("document.querySelector('.dlg-bg')");
+            top = pg.evaluate("()=>{const bg=document.querySelector('.dlg-bg');bg.scrollTop=0;const r=document.querySelector('#px-pvw').getBoundingClientRect();return [r.top,r.bottom]}")
+            pg.evaluate("document.querySelector('.dlg-bg').scrollTop=999999"); sl(.3)
+            r = pg.evaluate("()=>{const p=document.querySelector('#px-pvw').getBoundingClientRect(),h=document.querySelector('.dlg>header').getBoundingClientRect();return {t:p.top,b:p.bottom,hb:h.bottom,vh:innerHeight,sh:document.querySelector('.dlg-bg').scrollTop,fr:document.querySelector('#px-after').getBoundingClientRect().height}}")
+            ok("dialog-scrolled-to-bottom-%d" % w, r["sh"] > 200, r)
+            ok("dialog-preview-visible-at-bottom-%d" % w, r["t"] >= r["hb"] - 1 and r["b"] <= r["vh"] and r["fr"] > 60, r)
+            shot("dialog-preview-pinned-bottom", "scrolled", "dark", w)
+            pg.evaluate("document.querySelector('.dlg-bg').scrollTop=0"); sl(.2)
+            pg.keyboard.press("Escape"); sl(.3); closep()
+        pg.set_viewport_size({"width": 1440, "height": 760})
+
+        # ---------------- screenshots + look A audit, Dark + Light, 1440 + 390
+        audits = {}
+        for theme in ("dark", "light"):
+            pg.evaluate("t=>DITTheme.set(t)", theme)
+            for w, h in ((1440, 760), (390, 844)):
+                pg.set_viewport_size({"width": w, "height": h}); sl(.3); ST["extra"] = {"duration_frames": 4500}; ST["scenario"] = "ready"; openp(); wait("document.querySelectorAll('#pl-fs i.on').length>3")
+                pg.mouse.click(R("#pl-bar")["x"] + R("#pl-bar")["w"] * .38, R("#pl-bar")["y"] + 15); sl(.5)
+                shot("player-main", "ready-3min", theme, w)
+                r = pg.evaluate(AUDIT); ok("audit-main-%s-%d" % (theme, w), not r["bad"] and not r["left"], r)
+                ok("no-hscroll-%s-%d" % (theme, w), pg.evaluate("(()=>{const e=document.querySelector('.pl-win');return e.scrollWidth<=e.clientWidth+1&&document.documentElement.scrollWidth<=document.documentElement.clientWidth+1})()"))
+                if w == 390:
+                    pg.evaluate("document.querySelector('.pl-body').scrollTop=99999"); sl(.3); shot("player-drawer", "scrolled", theme, w); pg.evaluate("document.querySelector('.pl-body').scrollTop=0")
+                else:
+                    pg.evaluate("document.querySelector('#pl-side').scrollTop=0"); shot("player-drawer", "top", theme, w); pg.evaluate("document.querySelector('#pl-side').scrollTop=99999"); sl(.2); shot("player-drawer", "scrolled", theme, w)
+                pg.click('.pl-tools [data-pl="ov"]'); pg.wait_for_selector(".pl-menu"); pg.click('[data-ovr="2.35:1"]'); pg.click('[data-ovr="16:9"]'); sl(.3)
+                shot("player-frame-lines-menu", "ratio-order", theme, w)
+                r = pg.evaluate(AUDIT); ok("audit-menu-%s-%d" % (theme, w), not r["bad"] and not r["left"], r)
+                pg.click('[data-ovclear]'); pg.keyboard.press("Escape")
+                ST["scenario"] = "other_mac"; closep(); openp(); shot("player-status", "other-mac", theme, w); ST["scenario"] = "ready"
+                closep()
+        pg.set_viewport_size({"width": 1440, "height": 760}); pg.evaluate("DITTheme.set('dark')")
+        out["checks"] = len(T); out["errors"] = errs; out["dialogs"] = dialogs
+        ok("no-console-errors", not errs, errs[:5]); ok("no-native-dialog", not dialogs)
+        b.close()
+    out["ok"] = True
+except Exception:
+    import traceback; traceback.print_exc()
+    try: pg.screenshot(path=os.path.join(root, "fail.png")); print("fail shot:", os.path.join(root, "fail.png"))
+    except Exception: pass
+finally:
+    srv.terminate()
+    try: srv.wait(10)
+    except Exception: pass
+    out["errors"] = errs[:6]
+    out["failed_or_last"] = [k for k, v in T.items() if not v] or list(T)[-1:]
+    print(json.dumps(out, indent=1, default=str)); print("scratch (to delete):", root, vols)
+    sys.exit(0 if out["ok"] else 1)

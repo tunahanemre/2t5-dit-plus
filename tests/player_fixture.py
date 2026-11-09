@@ -87,10 +87,19 @@ def install(ctx, ST, media):
             return route.fulfill(status=206, body=data[a:b + 1], headers={"Content-Type": ct, "Content-Range": "bytes %d-%d/%d" % (a, b, tot), "Accept-Ranges": "bytes"})
         route.fulfill(status=200, body=data, headers={"Content-Type": ct, "Accept-Ranges": "bytes"})
 
+    def filmstrip(route):
+        """MOCK of GET /api/clip/<id>/filmstrip?n= (contract of feature/ui2-api): ST['film'] = ready|building|off; 'building' gives the first half, then ready."""
+        n = int((re.search(r"[?&]n=(\d+)", route.request.url) or [0, 12])[1]); st = ST.get("film", "ready"); calls.append(("filmstrip", n, st))
+        cid = route.request.url.split("/clip/")[1].split("/filmstrip")[0]; total = ST.get("extra", {}).get("duration_frames", N)
+        have = range(n) if st == "ready" else range(n // 2) if st == "building" else []
+        if st == "building": ST["film"] = "ready"
+        body(route, {"state": st, "frames": [] if st == "off" else [{"i": i, "t": round(i / n * total / FPS, 2), "url": "/api/clips/%s/frame?f=%d&w=160" % (cid, min(N - 1, int(i / n * N)))} for i in have]})
+
     def proxy(route): calls.append(("proxy", route.request.method)); ST["scenario"] = ST.get("after_build", "building"); body(route, {"ok": True})
     ctx.route(re.compile(r".*/api/clips/[^/]+/play(\?.*)?$"), play)
     ctx.route(re.compile(r".*/api/clips/[^/]+/frame\?.*"), frame)
     ctx.route(re.compile(r".*/api/clips/[^/]+/proxy$"), proxy)
+    ctx.route(re.compile(r".*/api/clip/[^/]+/filmstrip\?.*"), filmstrip)
     ctx.route(re.compile(r".*/api/_fx/.*"), fx)
     ST.setdefault("queue", []); ST.setdefault("hold", False); ST.setdefault("offload", False); ST.setdefault("power", {"battery": {"has_battery": True, "pct": 80, "ac": True, "charging": True, "minutes_remaining": None}, "low_power_mode": False, "power_saver": {"on": False, "auto": True, "floor_pct": 30}, "power_saver_active": False, "active_because": ""})
     WHYS = {"decoder_missing": "The decoder for this camera format is not installed on this Mac.", "no_space": "The drive is full."}

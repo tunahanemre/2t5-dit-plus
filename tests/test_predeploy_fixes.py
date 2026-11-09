@@ -359,13 +359,13 @@ def test_drive_choice_is_local_to_each_mac():
 
 
 # ---- 4. 2.35:1 first ------------------------------------------------------------------------------------------------------------------------
-def test_player_aspect_list_starts_with_2_35_and_keeps_2_39():
+def test_player_aspect_list_is_sorted_by_value_with_2_35_present():
     src = open(os.path.join(ROOT, "ui", "player.js")).read()
     m = re.search(r"const RATIOS = \[(.*?)\];", src)
     labels = re.findall(r"\['([^']+)',", m.group(1))
-    assert labels[0] == "2.35:1"
+    assert "2.35:1" in labels and labels.index("2.35:1") + 1 == labels.index("2.39:1")
     assert "2.39:1" in labels and labels.count("2.35:1") == 1
-    assert labels == ["2.35:1", "16:9", "9:16", "4:3", "1:1", "4:5", "2.39:1", "1.85:1", "2:1"]
+    assert labels == ["9:16", "4:5", "1:1", "4:3", "16:9", "1.85:1", "2:1", "2.35:1", "2.39:1"]
     assert "['2.35:1', 2.35," in m.group(1)
 
 
