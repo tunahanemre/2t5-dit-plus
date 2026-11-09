@@ -8,7 +8,7 @@ from helpers import SANDBOX, wait_for
 REPO = os.path.abspath(sys.argv[1]); shots = sys.argv[2] if len(sys.argv) > 2 else None
 if shots:
     os.makedirs(shots, exist_ok=True)
-PORT = 2579
+PORT = int(__import__("os").environ.get("DIT_TEST_PORT", 2579))
 SB = __import__("tempfile").gettempdir() + "/dit-sandbox/dit-server"
 os.makedirs(SANDBOX, exist_ok=True)
 root = tempfile.mkdtemp(prefix="uifrr-", dir=SANDBOX)

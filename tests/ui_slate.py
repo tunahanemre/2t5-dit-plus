@@ -5,7 +5,7 @@ usage: DIT_VENV_PY=~/.2t5-dit/test-venv/bin/python python3 tests/ui_slate.py SHO
 import json, os, subprocess, sys, tempfile, time, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import SANDBOX, wait_for
-PORT = 2574
+PORT = int(__import__("os").environ.get("DIT_TEST_PORT", 2574))
 FIX = __import__("tempfile").gettempdir() + "/dit-sandbox/dit-server/slate-ocr/clips"
 shots = sys.argv[1] if len(sys.argv) > 1 else None
 if shots:

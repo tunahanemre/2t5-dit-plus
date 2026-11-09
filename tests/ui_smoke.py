@@ -3,7 +3,7 @@ Runs a real server process against private data and fake images, plugs a fake ca
 import json, os, subprocess, sys, time, tempfile, shutil, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import quiet_first_run, Imgs, fill_sony_card, SANDBOX, wait_for
-PORT = 2569
+PORT = int(__import__("os").environ.get("DIT_TEST_PORT", 2569))
 root = tempfile.mkdtemp(prefix="ui-", dir=SANDBOX)
 imgs = Imgs(os.path.join(root, "img"))
 env = dict(os.environ, DIT_DRIVE_ASK="0", DIT_STATE_DIR=os.path.join(root, "state"), DIT_ROLE="node", DIT_SLOT="0", DIT_NODE_RECOVERING="0", DIT_BIND_TAILNET="0", DIT_DATA=os.path.join(root, "data"), DIT_VOLUMES=imgs.vols, DIT_PORT=str(PORT), DIT_TELEGRAM_ENV=os.path.join(root, "none.env"))

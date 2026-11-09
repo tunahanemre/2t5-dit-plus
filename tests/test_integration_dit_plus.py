@@ -74,7 +74,7 @@ def test_state_over_http_has_the_model_and_the_key_flags(srv, monkeypatch):
     monkeypatch.setattr(AI, "KEYSTORE", {"gemini": "k-123456789"})
     db.set_setting("slate_ai_model", "gemini-2.5-flash")
     import server
-    server.HUB = types.SimpleNamespace(live=True, running={}, vols={}, keep=types.SimpleNamespace(active=False), last_wake=None, active_project=lambda: None, pending_drives=lambda: [])
+    server.HUB = types.SimpleNamespace(live=True, running={}, vols={}, keep=types.SimpleNamespace(active=False), last_wake=None, active_project=lambda: None, pending_drives=lambda: [], system_ignored=lambda: [])
     s, d = call(pa, "GET", "/api/state")
     assert s == 200 and d["slate_ai_model"] == "gemini-2.5-flash" and d["slate_ai_key_set"]["gemini"] is True and d["settings"]["slate_ai_key_set"]["claude"] is False
     assert d["settings"]["slate_ai_provider"] == "none" and d["settings"]["slate_ai_mode"] == "cli" and "k-123456789" not in json.dumps(d)

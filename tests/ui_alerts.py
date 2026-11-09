@@ -6,7 +6,7 @@ Shots: /Volumes/STUDIO-SYS-01/02-AI-PROJECTS/00-SANDBOX/dit-server/alerts-drawer
 import json, os, re, struct, subprocess, sys, tempfile, time, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import SANDBOX, wait_for
-PORT = 2631
+PORT = int(__import__("os").environ.get("DIT_TEST_PORT", 2631))
 SHOTS = __import__("tempfile").gettempdir() + "/dit-sandbox/dit-server/alerts-drawer/shots"
 os.makedirs(SANDBOX, exist_ok=True); os.makedirs(SHOTS, exist_ok=True)
 root = tempfile.mkdtemp(prefix="uial-", dir=SANDBOX)

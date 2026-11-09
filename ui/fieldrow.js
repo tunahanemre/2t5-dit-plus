@@ -13,7 +13,7 @@
    DITFieldRow.choose(input)  opens the folder chooser for that input (what a Browse button does).
 
    Folder chooser, one rule: in the Mac app (the Wails shell, window.runtime) it is the NATIVE macOS chooser, asked through the server
-   (POST /api/fs/choose {start} -> {path} | {cancelled:true}); in a plain browser (phone, tailnet) the viewer's own Mac is not the server's, so an in-page browser lists
+   (POST /api/fs/choose {start} -> {path} | {cancelled:true}); in a plain browser (a phone, another computer) the viewer's own Mac is not the server's, so an in-page browser lists
    the server's MOUNTED volumes (GET /api/fs/browse?path= -> {path, parent, dirs:[{name,path}], volumes:[{name,path}]}). Protected drives are hidden by the server.
    localStorage 'dit-fs-mode' = 'native' | 'page' overrides the guess (tests). No native confirm / alert / prompt anywhere. */
 const DITFieldRow = (() => {

@@ -4,7 +4,7 @@ Runs a real node server on private data (single node, nothing reachable)."""
 import json, os, signal, subprocess, sys, tempfile, time, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import SANDBOX, wait_for
-PORT = 2571
+PORT = int(__import__("os").environ.get("DIT_TEST_PORT", 2571))
 os.makedirs(SANDBOX, exist_ok=True)
 root = tempfile.mkdtemp(prefix="uis-", dir=SANDBOX)
 vols = tempfile.mkdtemp(prefix="uivols-")

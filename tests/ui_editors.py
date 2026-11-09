@@ -4,7 +4,7 @@ Runs a real node server on private data (single node, nothing reachable)."""
 import json, os, signal, subprocess, sys, tempfile, time, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import quiet_first_run, SANDBOX, wait_for
-PORT = 2572
+PORT = int(__import__("os").environ.get("DIT_TEST_PORT", 2572))
 import base64
 PNG1 = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
 

@@ -9,7 +9,7 @@ import copy, json, os, subprocess, sys, tempfile, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import SANDBOX, wait_for
 import player_fixture as FX
-PORT = 2578
+PORT = int(__import__("os").environ.get("DIT_TEST_PORT", 2578))
 SB = __import__("tempfile").gettempdir() + "/dit-sandbox/dit-server"
 shots = sys.argv[1] if len(sys.argv) > 1 else None
 if shots:

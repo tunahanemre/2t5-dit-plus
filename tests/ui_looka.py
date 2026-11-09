@@ -9,7 +9,7 @@ Run: DIT_VENV_PY=<venv with numpy> python3 tests/ui_looka.py   (needs Playwright
 import json, os, subprocess, sys, tempfile, time, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import SANDBOX, wait_for
-PORT = 2594
+PORT = int(__import__("os").environ.get("DIT_TEST_PORT", 2594))
 os.makedirs(SANDBOX, exist_ok=True)
 root = tempfile.mkdtemp(prefix="uila-", dir=SANDBOX)
 py = os.environ.get("DIT_VENV_PY", sys.executable)

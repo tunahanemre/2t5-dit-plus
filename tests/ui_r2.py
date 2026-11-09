@@ -5,7 +5,7 @@ Checks at 390 and 1440 px, dark and light: placeholder fits, earlier versions, c
 import base64, json, os, signal, subprocess, sys, tempfile, time, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import quiet_first_run, SANDBOX, wait_for
-PORT = 2581
+PORT = int(__import__("os").environ.get("DIT_TEST_PORT", 2581))
 PNG1 = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
 os.makedirs(SANDBOX, exist_ok=True)
 root = tempfile.mkdtemp(prefix="uir2-", dir=SANDBOX)

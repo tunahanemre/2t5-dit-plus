@@ -3,7 +3,7 @@ No disk image: a real server runs on an empty volumes folder and /api/state is r
 import json, os, subprocess, sys, tempfile, time, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import quiet_first_run, SANDBOX, wait_for
-PORT = 2571
+PORT = int(__import__("os").environ.get("DIT_TEST_PORT", 2571))
 root = tempfile.mkdtemp(prefix="uif2-", dir=SANDBOX)
 vols = os.path.join(root, "vols"); os.makedirs(vols)
 env = dict(os.environ, DIT_DRIVE_ASK="0", DIT_STATE_DIR=os.path.join(root, "state"), DIT_ROLE="node", DIT_SLOT="0", DIT_NODE_RECOVERING="0", DIT_BIND_TAILNET="0", DIT_DATA=os.path.join(root, "data"),
