@@ -6,7 +6,7 @@
 .ln-root button{font:inherit}
 .ln-grow{flex:1;min-width:8px}
 /* toolbar */
-.ln-tb{flex:none;height:44px;display:flex;align-items:center;gap:var(--s3);padding:0 var(--s4);overflow-x:auto;overflow-y:hidden;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--bg) 70%,var(--surface));scrollbar-width:thin}
+.ln-tb{flex:none;height:44px;display:flex;align-items:center;gap:var(--s2);padding:0 var(--s4);overflow-x:auto;overflow-y:hidden;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--bg) 70%,var(--surface));scrollbar-width:thin}
 .ln-tb>*{flex:none}.ln-tb>.ln-grow{flex:1 1 auto}
 .ln-root .btn.pri{box-shadow:none}
 .ln-tb .btn{height:32px;min-height:32px;padding:0 var(--s3);font-size:var(--t1)}
@@ -14,16 +14,18 @@
 .ln-gl{font:700 11px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
 /* a control group = ONE complete box: 1 px outer border, cells split by 1 px dividers (a gap on a line-colored ground), the label is the first cell. Every control is 32 px high. */
 .ln-seg{display:inline-flex;align-items:stretch;height:32px;box-sizing:border-box;border:1px solid var(--line2);background:var(--line2);gap:1px}
-.ln-seg>.ln-gl{display:flex;align-items:center;padding:0 var(--s3);background:var(--surface2)}
+.ln-seg>.ln-gl{display:flex;align-items:center;padding:0 var(--s2);background:var(--surface2)}
 .ln-sw{display:flex;gap:1px;background:var(--line2)}
-.ln-c{display:inline-flex;align-items:center;justify-content:center;gap:var(--s1);min-width:0;height:100%;padding:0 var(--s3);border:0;background:var(--surface);color:var(--muted);font:700 12px var(--mono);letter-spacing:.06em;text-transform:uppercase;white-space:nowrap}
+.ln-c{display:inline-flex;align-items:center;justify-content:center;gap:var(--s1);min-width:0;height:100%;padding:0 var(--s2);border:0;background:var(--surface);color:var(--muted);font:700 12px var(--mono);letter-spacing:.06em;text-transform:uppercase;white-space:nowrap}
 .ln-c:hover:not([disabled]):not([aria-checked=true]){color:var(--ink);background:var(--surface2)}
 .ln-c[aria-checked=true]{background:var(--accent);color:var(--accent-ink)}
 .ln-c[disabled]{opacity:.5;cursor:not-allowed}
-.ln-c.ln-dly{padding:0 var(--s3)}
+.ln-c.ln-dly{padding:0 var(--s2)}
 .ln-dl{display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1}.ln-dl small{margin-top:2px;font:600 9px var(--mono);letter-spacing:.02em;text-transform:none}
 .ln-dl small[hidden]{display:none}
-.ln-tb .btn.ln-b{border:1px solid var(--line2);background:var(--surface)}
+.ln-tb .btn.ln-b{border:1px solid var(--line2);background:var(--surface);color:var(--muted);font:700 12px var(--mono);letter-spacing:.06em;text-transform:uppercase}
+.ln-tb .btn.ln-b:hover{color:var(--ink);background:var(--surface2)}
+.ln-tb .btn.pri.ln-b{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
 .ln-root :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 /* the frame */
 .ln-wrap{position:relative;flex:1 1 0;min-height:0}
@@ -137,7 +139,11 @@ body.ln-dragging,body.ln-dragging *{cursor:grabbing!important}
 .ln-cr input{height:32px;min-width:0}
 .ln-on{height:32px;padding:0 var(--s3);border:1px solid var(--line2);background:var(--surface);color:var(--muted);font:700 11px var(--mono);text-transform:uppercase}
 .ln-on[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
-.ln-ap{display:flex;align-items:center;gap:var(--s2);margin-top:var(--s3);color:var(--muted)}.ln-ap select{height:32px}
+.ln-ap{display:flex;align-items:center;gap:var(--s3);margin:var(--s3) 0;color:var(--muted)}
+.ln-chseg .ln-c{padding:0 var(--s3)}
+.ln-fr{margin:var(--s2) 0}
+.ln-fr .ln-on[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.ln-pvm{max-width:100%;max-height:100%;display:block}
 .ln-sk{display:grid;grid-template-columns:auto 1fr;gap:var(--s2) var(--s4);margin:0 0 var(--s3)}.ln-sk dt{font:700 12px var(--mono)}.ln-sk dd{margin:0;color:var(--muted)}
 /* SYNC+ (the lanes fill the window): the status line is a complete box on the same 16 px edges as the toolbar; in the Sync tab the panel's own border is the box */
 .ln-root.ln-sp .ln-sbar{margin:0 var(--s4);border:1px solid var(--line2);background:var(--surface)}

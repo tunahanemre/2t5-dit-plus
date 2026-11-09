@@ -25,3 +25,9 @@ Per-track drop preview needs a drag-over coordinate event (`sync:dragover {x,y}`
 ## Test status
 
 `tests/ui_syncplus.py` (mocked service and shell), `ui_sync_tab.py` (mocked new routes on a real DIT+ server), `ui_syncplus_real.py` (the REAL sync-only service, real export on sandbox media), `ui_sync_tab_real.py` (real `/api/sync/*`), `ui_no_jumps.py` (existing), `shots_syncplus.py` (screenshots). Real Wails drag coordinates, a real Resolve or Premiere import of the export, and the Go shell with this page are not run.
+
+## Added 2026-11-09 (follow-ups)
+* Channel names: the clip drawer lists one fieldrow per channel, a scope box (This file / This roll / This recorder, recorder hidden when its ref is null), On in exports, Reset, an in-page message with its own Undo, and the line "Used as track names in your export". Refs come from the block name_refs (`ui/lanes-wire.js`).
+* Drawer preview (SYNC+): GET /clip/<key>/play, read-only; a playable file gets a video/audio element, otherwise the still frame and the server message.
+* Shell: OpenDitPlus() for the not-set-up button, sync:confirm + ConfirmDrop(holdId, read). Theme: GET/POST /api/sp/settings theme. DIT+: media_mode and sync_multicam (bool) are persisted settings.
+* ui/clips2.js no longer holds collections code: DITClipBrowse.collections (ui/clipbrowse.js), one instance per page (feature register F-077).

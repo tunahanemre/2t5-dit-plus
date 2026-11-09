@@ -23,7 +23,7 @@
     let cb = null;
     const lanes = DITLanes.create(lnh, {
       mode: 'dit', poll: 4000, backend: { load: () => wire.load(), op: (b) => wire.op(b), replay: (ops) => wire.replay(ops) },
-      thumb: (c) => { const i = c.key.indexOf('|'); return '/api/thumb/' + c.key.slice(0, i) + '/' + enc(c.key.slice(i + 1)); },
+      thumb: (c) => c.thumb || null,
       onData: () => { if (cb) cb.refresh(); },
       onError: (e) => lanes && lanes.say(e.message || 'Could not read the lanes.', 'bad')
     });

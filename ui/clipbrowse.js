@@ -78,7 +78,7 @@ const DITClipBrowse = (() => {
         const row = h('div', { class: 'cb-row' + (st.sel.has(r.key) ? ' sel' : ''), role: 'option', 'aria-selected': String(st.sel.has(r.key)), tabindex: (st.rv ? st.rv === r.key : i === 0) ? '0' : '-1', draggable: 'true', 'data-key': r.key, 'aria-label': r.name + (tn ? ', on ' + tn : ', no track') },
           thumbEl(r),
           h('span', { class: 'cb-m' },
-            h('span', { class: 'cb-l1' }, h('span', { class: 'cb-nm', title: r.name }, h('span', { class: 'cb-n1', text: r.name.length > 14 ? r.name.slice(0, -8) : r.name }), r.name.length > 14 ? h('span', { class: 'cb-n2', text: r.name.slice(-8) }) : null),      /* ONE line, cut in the MIDDLE: the start shrinks, the last characters stay */
+            h('span', { class: 'cb-l1' }, h('span', { class: 'cb-nm', title: r.name }, h('span', { class: 'cb-n1', text: r.name.length > 6 ? r.name.slice(0, -4) : r.name }), r.name.length > 6 ? h('span', { class: 'cb-n2', text: r.name.slice(-4) }) : null),      /* ONE line, cut in the MIDDLE: the start shrinks, the last characters stay */
               h('span', { class: 'cb-tk', text: tn || 'No track', title: tn ? 'On ' + tn : 'No track' })),
             h('span', { class: 'cb-sub', text: [r.camera, r.dur_s ? clock(r.dur_s) : '', r.state_text].filter(Boolean).join(' · ') })),
           h('button', { type: 'button', class: 'cb-add', 'data-add': r.key, tabindex: '-1', 'aria-label': 'Add ' + r.name + ' to a track', text: 'Add to track...' }));

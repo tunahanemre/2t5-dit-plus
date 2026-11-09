@@ -121,7 +121,18 @@ try:
     ok("real-drawer-channel-names", pg.locator(".dwr [data-chn]").count() == 4 and pg.locator(".dwr [data-chn]").first.input_value() == "Boom", pg.locator(".dwr [data-chn]").evaluate_all("e => e.map(x => x.value)"))
     pg.locator(".dwr [data-chn]").first.fill("Boom pole"); pg.locator(".dwr [data-chn]").first.press("Tab"); pg.wait_for_timeout(900)
     ok("real-channel-rename-saved", [c for c in D()["clips"] if c["key"] == snd["key"]][0]["channels"][0]["name"] == "Boom pole", [c for c in D()["clips"] if c["key"] == snd["key"]][0]["channels"])
+    sc = [x.lower() for x in pg.locator(".ln-chseg [data-scope]").all_inner_texts()]
+    ok("real-scope-offers-file-roll-recorder", sc == ["this file", "this roll", "this recorder"], sc)
+    pg.locator(".ln-chseg [data-scope=roll]").click(); pg.locator(".dwr [data-chn='1']").fill("Lav roll"); pg.locator(".dwr [data-chn='1']").press("Tab"); pg.wait_for_timeout(1200)
+    ok("real-roll-scope-rename", [c for c in D()["clips"] if c["key"] == snd["key"]][0]["channels"][1]["name"] == "Lav roll" and "Channel 2 is called" in pg.locator(".ln-chmsg").inner_text(), (pg.locator(".ln-chmsg").inner_text(), [c for c in D()["clips"] if c["key"] == snd["key"]][0]["channels"]))
+    pg.locator(".ln-chmsg .ln-sl").click(); pg.wait_for_timeout(1200)
+    ok("real-channel-undo", [c for c in D()["clips"] if c["key"] == snd["key"]][0]["channels"][1]["name"] != "Lav roll", [c for c in D()["clips"] if c["key"] == snd["key"]][0]["channels"])
+    pg.locator(".ln-chseg [data-scope=recorder]").click(); pg.locator(".dwr [data-chn='2']").fill("Lav rec"); pg.locator(".dwr [data-chn='2']").press("Tab"); pg.wait_for_timeout(1200)
+    ok("real-recorder-scope-rename", [c for c in D()["clips"] if c["key"] == snd["key"]][0]["channels"][2]["name"] == "Lav rec" and not [e for e in errs if "400" in e], (pg.locator(".ln-chmsg").inner_text(), errs))
+    ok("real-preview-read-only", pg.locator(".ln-pv video, .ln-pv audio, .ln-pv img").count() >= 1)
     pg.keyboard.press("Escape"); pg.wait_for_timeout(400)
+    pg.locator("#theme").click(); pg.locator("[data-theme-set=light]").click(); pg.wait_for_timeout(600)
+    ok("real-theme-saved-in-the-service", call("GET", "/sp/settings").get("theme") == "light", call("GET", "/sp/settings"))
     ok("real-frame-never-moved", not [k for k in a if any(abs(p - q) > .6 for p, q in zip(a[k], boxes(pg, F)[k]))], [(k, a[k], boxes(pg, F)[k]) for k in a])
 
     # export: preview, then a real export to a temp folder

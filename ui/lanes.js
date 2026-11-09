@@ -511,10 +511,17 @@ const DITLanes = (() => {
       const s = stateOf(c), t = trk(c.track);
       const th = cfg.thumb ? cfg.thumb(c) : null;
       const ratios = (window.DITPlayer && DITPlayer.ratios) ? DITPlayer.ratios : [];
-      const pv = h('div', { class: 'ln-pv' }, th ? h('img', { alt: '', src: th, loading: 'lazy' }) : h('div', { class: 'ln-pvn', text: 'No preview' }), h('div', { class: 'ln-fl', 'data-fl': '' }));
+      const pvMsg = h('p', { class: 'dwr-n', 'data-pvmsg': '' });
+      const pv = h('div', { class: 'ln-pv' }, th ? h('img', { alt: '', src: th, loading: 'lazy' }) : h('div', { class: 'ln-pvn', text: 'No preview' }), h('div', { class: 'ln-fl', 'data-fl': '', hidden: true }));
+      if (cfg.play) cfg.play(c).then((j) => {                                  /* GET /clip/<key>/play: read-only, nothing is transcoded or written */
+        if (!j || !dr.el.isConnected) return; const old = pv.firstElementChild; let el = null;
+        if (j.playable && j.url) { el = h(c.kind === 'sound' ? 'audio' : 'video', { class: 'ln-pvm', controls: '', preload: 'metadata', src: j.url, poster: c.kind === 'sound' ? null : (j.poster || null), 'aria-label': 'Preview of ' + cname(c) }); }
+        else if (j.poster) el = h('img', { alt: 'A still frame of ' + cname(c), src: j.poster });
+        if (el) old.replaceWith(el); pvMsg.textContent = j.message || (j.fallback ? 'No dailies for this clip: showing RAW.' : '');
+      }).catch(() => {});
       const sel = ratios.length ? h('select', { class: 'ln-rt', 'aria-label': 'Frame line', 'data-rt': '' }, h('option', { value: '', text: 'No frame line' }), ratios.map(([n]) => h('option', { value: n, text: n }))) : null;
       if (sel) sel.addEventListener('change', () => { const r = ratios.find((x) => x[0] === sel.value), fl = $('.ln-fl', pv); fl.className = 'ln-fl ' + (r ? r[2] : ''); fl.style.aspectRatio = r ? String(r[1]) : ''; fl.hidden = !r; });
-      bd.append(sect('Preview', pv, sel ? h('div', { class: 'ln-pvc' }, h('label', { text: 'Frame line' }), sel) : null,
+      bd.append(sect('Preview', pv, pvMsg, sel ? h('div', { class: 'ln-pvc' }, h('label', { text: 'Frame line' }), sel) : null,
         h('p', { class: 'dwr-n', text: (st.d.media_mode === 'dailies' && !c.no_dailies ? 'Dailies' : 'RAW') + (c.no_dailies && st.d.media_mode === 'dailies' ? ': no dailies for this clip, playing RAW.' : '') })));
       const facts = h('dl', { class: 'dwr-kv' }); const kv = (k, v) => { if (v == null || v === '') return; facts.append(h('dt', { text: k }), h('dd', { text: v })); };
       kv('State', STATE[s] + (c.reason ? ' (' + c.reason + ')' : '')); kv('Track', t ? t.name : T.noTrack); kv('Kind', c.kind === 'video' ? 'Picture' : 'Sound'); kv('Duration', c.dur ? fmtT(c.dur, null) : ''); kv('Timecode', c.tc);
@@ -531,14 +538,49 @@ const DITLanes = (() => {
         bd.append(sect('Sound link', h('p', { class: 'dwr-n', text: [c.link.name, c.link.method, c.link.offset_frames != null ? (c.link.offset_frames >= 0 ? '+' : '') + c.link.offset_frames + ' fr' : ''].filter(Boolean).join(' · ') }), nu));
       }
       if ((c.channels || []).length) {
-        const rows = h('div', { class: 'ln-ch' }); c.channels.forEach((ch, i) => {
-          rows.append(h('div', { class: 'ln-cr' }, h('span', { class: 'cn', text: String(ch.ch != null ? ch.ch : i + 1) }),
-            h('input', { 'data-chn': i, value: ch.name || '', maxlength: '32', 'aria-label': 'Name of channel ' + (ch.ch != null ? ch.ch : i + 1), spellcheck: 'false' }),
-            h('button', { type: 'button', class: 'subnav-b ln-on', 'data-chon': i, 'aria-pressed': String(ch.on !== false), text: 'On in exports' })));
+        /* Channel names: one field per channel, a scope choice (complete-box segmented), "On in exports", Reset, an in-page message with its own Undo. The refs come from the server (name_refs); "This recorder" is not offered when it is null. */
+        const refs = c.name_refs || {}, scopes = [['file', 'This file']].concat(refs.roll ? [['roll', 'This roll']] : [], refs.recorder ? [['recorder', 'This recorder']] : []);
+        const WHERE = { file: 'in this file', roll: 'in every file of this roll', recorder: 'on every file of this recorder' };
+        let scope = 'file';
+        const seg = h('div', { class: 'ln-seg ln-chseg', role: 'radiogroup', 'aria-label': 'Rename applies to' }, scopes.map(([v, t]) => h('button', { type: 'button', class: 'ln-c', role: 'radio', 'aria-checked': String(v === scope), tabindex: v === scope ? '0' : '-1', 'data-scope': v, text: t })));
+        const rowsEl = h('div', { class: 'ln-ch', 'data-chrows': '' }), chMsg = h('p', { class: 'dwr-n ln-chmsg', role: 'status', 'aria-live': 'polite' });
+        const paintCh = () => {
+          const cur = clip(c.key) || c; rowsEl.textContent = '';
+          (cur.channels || []).forEach((ch, i) => {
+            const n = ch.ch != null ? ch.ch : i + 1, id = 'chn-' + i;
+            rowsEl.append(h('div', { class: 'fr keep ln-fr', 'data-fr': '' }, h('label', { class: 'fr-l', for: id, text: 'Channel ' + n }),
+              h('div', { class: 'fr-c' }, h('input', { id, 'data-chn': i, value: ch.name || '', maxlength: '32', spellcheck: 'false', autocomplete: 'off' }),
+                h('button', { type: 'button', class: 'btn ln-on', 'data-chon': i, 'aria-pressed': String(ch.on !== false), text: 'On in exports' }),
+                h('button', { type: 'button', class: 'btn', 'data-chreset': i, 'aria-label': 'Reset the name of channel ' + n, text: 'Reset' })),
+              h('div', { class: 'fr-h', id: id + '-h' })));
+          });
+        };
+        paintCh();
+        seg.addEventListener('click', (e) => { const b = e.target.closest('[data-scope]'); if (!b) return; scope = b.dataset.scope; $$('[data-scope]', seg).forEach((x) => { const on = x === b; x.setAttribute('aria-checked', String(on)); x.tabIndex = on ? 0 : -1; }); });
+        seg.addEventListener('keydown', (e) => { if (!['ArrowRight', 'ArrowLeft'].includes(e.key)) return; e.preventDefault(); const bs = $$('[data-scope]', seg), i = bs.indexOf(document.activeElement); const n = bs[(i + (e.key === 'ArrowRight' ? 1 : -1) + bs.length) % bs.length]; n.focus(); n.click(); });
+        const chNum = (idx) => { const cur = clip(c.key) || c, ch = cur.channels[idx]; return ch.ch != null ? ch.ch : idx + 1; };
+        const saveCh = async (body, idx, msgText) => {
+          const cur = clip(c.key) || c, was = (cur.channels[idx] || {}).name || '', n = chNum(idx);
+          const r = await act(Object.assign({ op: 'channel', clip: c.key, ch: n, scope }, body), {});
+          if (!r) return false; paintCh();
+          const prev = r.previous && typeof r.previous === 'object' ? (r.previous.name || '') : (typeof r.previous === 'string' ? r.previous : was), tail = (r.overridden_by || r.mixer_wrote) ? ' Some files keep the name the mixer wrote.' : '';
+          const text = (r.message || msgText) + tail;
+          say(text, 'ok'); chMsg.textContent = text + ' ';                          /* the drawer is modal: the message AND its Undo live inside it */
+          if (body.name !== undefined) { const ub = h('button', { type: 'button', class: 'ln-sl', text: 'Undo' }); ub.addEventListener('click', async () => { const u = await act({ op: 'channel', clip: c.key, ch: n, scope, name: prev }, {}); if (u) { paintCh(); const t2 = 'Channel ' + n + ' is back to ' + (prev || 'its default name') + '.'; say(t2, 'ok'); chMsg.textContent = t2; } }); chMsg.append(ub); }
+          return true;
+        };
+        bd.append(sect('Channel names', h('p', { class: 'dwr-n ln-chn', text: 'Used as track names in your export' }), h('div', { class: 'ln-ap' }, h('span', { class: 'ln-gl', text: 'Applies to' }), seg), rowsEl, chMsg));
+        bd.addEventListener('click', (e) => {
+          const on = e.target.closest('[data-chon]'), rs = e.target.closest('[data-chreset]');
+          if (on) { const i = +on.dataset.chon, v = on.getAttribute('aria-pressed') !== 'true'; on.setAttribute('aria-pressed', String(v)); saveCh({ on: v }, i, 'Channel ' + chNum(i) + (v ? ' is on in exports.' : ' is off in exports.')); }
+          else if (rs) { const i = +rs.dataset.chreset; saveCh({ name: '' }, i, 'Channel ' + chNum(i) + ' is back to its default name.'); }
         });
-        const scopes = [['file', 'This file']].concat(c.roll_ref ? [['roll', 'This roll']] : [], c.recorder_ref ? [['recorder', 'This recorder']] : []);      /* roll / recorder only when the server sent their refs */
-        const ap = h('label', { class: 'ln-ap' }, 'Applies to ', h('select', { 'data-ap': '' }, scopes.map(([v, tx]) => h('option', { value: v, text: tx }))));
-        bd.append(sect('Channel names', rows, ap));
+        bd.addEventListener('change', (e) => {
+          const inp = e.target.closest('[data-chn]'); if (!inp) return; const v = inp.value.trim(), idx = +inp.dataset.chn, hint = $('#' + inp.id + '-h', bd);
+          if (v && !nameOk(v)) { inp.setAttribute('aria-invalid', 'true'); if (hint) hint.textContent = T.names; say(T.names, 'bad'); return; }
+          inp.removeAttribute('aria-invalid'); if (hint) hint.textContent = '';
+          saveCh({ name: v }, idx, v ? 'Channel ' + chNum(idx) + ' is called ' + v + ' ' + WHERE[scope] + '.' : 'Channel ' + chNum(idx) + ' is back to its default name.');
+        });
       }
       bd.addEventListener('click', async (e) => {
         const b = e.target.closest('button'); if (!b) return;
@@ -549,13 +591,6 @@ const DITLanes = (() => {
         else if (b.dataset.split) { await act({ op: 'split', clip: c.key }, { msg: cname(c) + ' is out of the group.' }); dr.close(true); }
         else if (b.dataset.grel) { await act({ op: 'group-release', group: b.dataset.grel }, { msg: 'The group is automatic again.' }); dr.close(true); }
         else if (b.dataset.nudge) { const n = +b.dataset.nudge; const r = await act({ op: 'nudge', clip: c.key, frames: n }, { msg: 'Offset set by hand: locked against the automatic matching' }); if (r) { const nc = clip(c.key); if (nc && nc.link) { const p = $('.dwr-sec p.dwr-n', bd); void p; } } }
-        else if (b.dataset.chon != null) { const i = +b.dataset.chon, on = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', String(on)); await act({ op: 'channel', clip: c.key, ch: c.channels[i].ch != null ? c.channels[i].ch : i + 1, on, scope: $('[data-ap]', bd).value }, { msg: 'Channel ' + (i + 1) + (on ? ' is on in exports.' : ' is off in exports.') }); }
-      });
-      bd.addEventListener('change', async (e) => {
-        const i = e.target.closest('[data-chn]'); if (!i) return; const v = i.value.trim(), idx = +i.dataset.chn;
-        if (v && !nameOk(v)) { i.setAttribute('aria-invalid', 'true'); say(T.names, 'bad'); return; }
-        i.removeAttribute('aria-invalid');
-        await act({ op: 'channel', clip: c.key, ch: c.channels[idx].ch != null ? c.channels[idx].ch : idx + 1, name: v, scope: $('[data-ap]', bd).value }, { msg: v ? `Channel ${idx + 1} is called ${v}.` : `Channel ${idx + 1} name cleared.` });
       });
       return dr;
     }

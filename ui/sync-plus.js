@@ -40,11 +40,13 @@
     P.sessions = j.sessions || []; P.sid = j.last || (P.sessions[0] && P.sessions[0].id) || null;
     if (P.sid == null) { const n = await SPW.newSession('Session 1'); P.sid = n.id; P.sessions = [{ id: n.id, name: n.name || 'Session 1', clips: 0 }]; }
     sessionButton(); const s = sh(); if (s && s.SetSession) s.SetSession(String(P.sid));
+    syncTheme();
     P.wire = DITWire.sp(api, () => P.sid);
     P.lanes = DITLanes.create($('#sp-lanes'), {
       mode: 'sp', poll: 3000, undoKeys: !(s && s.TextFocus),                      /* with the shell's menu, Cmd-Z arrives as the sync:undo event (the shell knows when a text field has focus) */
       backend: { load: () => P.wire.load(), op: (b) => P.wire.op(b), undo: (dir) => P.wire.undo(dir) },
-      thumb: (c) => '/api/sp/clip/' + enc(c.key) + '/thumb',
+      thumb: (c) => c.thumb || null,
+      play: (c) => api('/clip/' + enc(c.key) + '/play'),                       /* the drawer's read-only preview (docs 1.7) */
       addFiles, addFolder, onExport: openExport,
       menuExtra: [{ label: 'Refresh changed files', id: 'refresh', act: () => refreshFiles() }],
       onError: (e) => say(e.message || 'Could not read the session.', 'bad')
@@ -53,13 +55,18 @@
     if (!s) $$('[data-act=addfiles],[data-act=addfolder]').forEach((b) => { b.disabled = true; b.title = 'Open SYNC+ as an app to add files.'; });
     wireShell(); wireDragOutline(); wireTextFocus();
   }
+  /* the theme lives in the service database (the page's origin changes with the ephemeral port, so localStorage would not survive a launch) */
+  async function syncTheme() {
+    try { const st = await SPW.settings(); if (st && st.theme && window.DITTheme && DITTheme.get() !== st.theme) DITTheme.set(st.theme); } catch (e) { /* the local value stays */ }
+    document.addEventListener('click', (e) => { const it = e.target.closest && e.target.closest('[data-theme-set]'); if (it) api('/settings', { theme: it.dataset.themeSet }).catch(() => {}); });
+  }
   function fatal(e) { const m = $('#sp-lanes'); m.textContent = ''; m.append(h('div', { class: 'sp-fatal', role: 'alert' }, h('b', { text: 'SYNC+ could not start.' }), h('span', { text: ' ' + (e.message || '') }))); }
   function notSetUp() {
     $('#sp-lanes').hidden = true; const box = $('#sp-setup'); box.hidden = false; box.textContent = '';
     box.append(h('div', { class: 'sp-ns' }, h('span', { class: 'mk', role: 'img', 'aria-label': '2T5 Film logo' }),
       h('p', { text: '2T5 DIT+ is not set up on this Mac yet. Open 2T5 DIT+ once to set it up, then open SYNC+ again.' }),
       h('button', { type: 'button', class: 'btn pri big', id: 'sp-opendit', text: 'Open 2T5 DIT+' })));
-    $('#sp-opendit').addEventListener('click', () => { const s = sh(); if (s && s.OpenDitPlus) s.OpenDitPlus(); else toast('Open 2T5 DIT+ from your Applications folder.', 4000); });
+    $('#sp-opendit').addEventListener('click', async () => { const s = sh(); if (s && s.OpenDitPlus) { try { const r = await s.OpenDitPlus(); if (r && r.ok === false) toast(r.error || '2T5 DIT+ is not installed on this Mac yet.', 5000); } catch (e) { toast(e.message || String(e), 5000); } } else toast('Open 2T5 DIT+ from your Applications folder.', 4000); });
     $('#sp-opendit').focus();
   }
   function buildStatusRight() {
@@ -159,12 +166,14 @@
   }
   function askDrive(r) {
     let ans = false;
-    const d = KIT.dialog({ title: 'This folder is on Google Drive', html: '<p class="sp-p"></p><div class="dlg-foot"><button type="button" class="btn" data-x>Cancel</button><button type="button" class="btn pri" data-ok>Read anyway</button></div>', onclose: () => { if (!ans) { ans = true; say('Not read.', 'ok'); } } });
+    const hold = r.holdId, s = sh();                                         /* a dropped folder is HELD BY THE SHELL: the answer goes back through Shell.ConfirmDrop(holdId, read) */
+    const d = KIT.dialog({ title: 'This folder is on Google Drive', html: '<p class="sp-p"></p><div class="dlg-foot"><button type="button" class="btn" data-x>Cancel</button><button type="button" class="btn pri" data-ok>Read anyway</button></div>', onclose: () => { if (!ans) { ans = true; if (hold && s && s.ConfirmDrop) s.ConfirmDrop(hold, false); say('Not read.', 'ok'); } } });
     $('.sp-p', d.el).textContent = r.message || 'This folder is on Google Drive. Reading it may download its files first. Read it anyway?';
     $('[data-ok]', d.el).addEventListener('click', async () => {
       ans = true; d.close();
-      if (P.pendingAdd) await addPaths(P.pendingAdd.paths, P.pendingAdd.target, true);
-      else { const s = sh(); if (s && s.ConfirmDrop) s.ConfirmDrop(); else say('Add the folder again with Add folder to read it.', 'bad'); }          /* a dropped folder is held by the shell: it needs a way to resend with the confirmation */
+      if (hold && s && s.ConfirmDrop) { try { startBatch(await s.ConfirmDrop(hold, true)); } catch (e) { say(e.message || String(e), 'bad'); } }
+      else if (P.pendingAdd) await addPaths(P.pendingAdd.paths, P.pendingAdd.target, true);
+      else say('Add the folder again with Add folder to read it.', 'bad');
     });
     $('[data-x]', d.el).addEventListener('click', () => d.close());
   }
@@ -208,6 +217,7 @@
     onEvent('sync:dragover', (d) => { if (!d) { P.lanes.hint(null); return; } P.lanes.outline(true); const tg = P.lanes.targetAt(d.x, d.y); P.lanes.hint(tg.track || null); });
     onEvent('sync:dragend', () => P.lanes.outline(false));
     onEvent('sync:added', (d) => { P.lanes.outline(false); if (d) startBatch(d); });
+    onEvent('sync:confirm', (d) => { P.lanes.outline(false); if (d) askDrive(d); });
     onEvent('sync:error', (d) => { say((d && (d.error || d.message)) || 'Could not add the files.', 'bad'); });
     onEvent('sync:undo', () => P.lanes.doUndo('undo'));
     onEvent('sync:redo', () => P.lanes.doUndo('redo'));

@@ -77,7 +77,12 @@ class Service:
         return {"key": c["key"], "job_id": c["job_id"], "rel": c["rel"], "name": c["name"], "kind": c["kind"], "track": c["track"], "state": c["state"],
                 "state_text": {"matched": "Matched", "locked": "Locked", "check_drift": "Check drift", "candidates": "Candidates", "not_synced": "Not synced", "matching": "Matching", "no_match": "No match"}[c["state"]],
                 "reason": c["reason"], "note": None, "start_s": c["t"], "dur_s": c["dur"], "tc": c["tc"], "placed_by_hand": c["hand"], "bound_to": c["bound"], "other_mac": c["other_mac"], "offline": c["offline"],
-                "changed": False, "scratch_only": False, "not_confirmed": False, "dailies": c["dailies"], "links": c["links"], "group": c["group"], "channels": c["channels"]}
+                "changed": False, "scratch_only": False, "not_confirmed": False, "dailies": c["dailies"], "links": c["links"], "group": c["group"], "channels": c["channels"], "thumb": None, "name_refs": self.refs(c)}
+
+    def refs(self, c):
+        f = json.dumps({"job": c["job_id"], "rel": c["rel"]}, separators=(",", ":"), sort_keys=True)
+        if c["kind"] == CAM: return {"angle": json.dumps({"label": c["name"].casefold()}, separators=(",", ":")), "file": f}
+        return {"file": f, "roll": str(c["job_id"]), "recorder": None if c["name"].startswith("R0002") else "Sound Devices|833|SN100", "recorder_label": "Sound Devices|833|SN100"}
 
     def payload(self):
         tracks = {CAM: [], SND: []}
@@ -151,11 +156,19 @@ class Service:
         if sc in ("angle", "recorder_label", "lane"):
             if not t: return {"error": "No such track."}
             self.push("Renamed " + t["name"]); t["name"] = b["name"]; return {"ok": True}
-        if sc == "file":
-            f = json.loads(ref); c = next((x for x in self.clips if x["job_id"] == f["job"] and x["rel"] == f["rel"]), None); ch = next((x for x in c["channels"] if x["ch"] == b["ch"]), None)
-            if "name" in b: ch["name"] = b["name"]
-            if "on" in b: ch["on"] = b["on"]
-            return {"ok": True}
+        if sc in ("file", "roll", "recorder"):
+            if sc == "file": f = json.loads(ref); cs = [x for x in self.clips if x["job_id"] == f["job"] and x["rel"] == f["rel"]]
+            elif sc == "roll": cs = [x for x in self.clips if x["kind"] == SND and str(x["job_id"]) == ref]
+            else: cs = [x for x in self.clips if x["kind"] == SND and not x["name"].startswith("R0002")]
+            prev = ""
+            for c in cs:
+                ch = next((x for x in c["channels"] if x["ch"] == b["ch"]), None)
+                if ch is None: continue
+                prev = ch["name"]
+                if "name" in b: ch["name"] = b["name"] or ("Ch %d" % b["ch"])
+                if "on" in b: ch["on"] = b["on"]
+            self.names.append((sc, ref, b["ch"], b.get("name")))
+            return {"ok": True, "previous": prev, "effective": {"name": b.get("name") or ""}}
         return {"error": "bad scope"}
 
     def undo_do(self, redo):
@@ -197,8 +210,15 @@ class Service:
         if path == "/media-mode": self.media = body["mode"]; return ok({"ok": True, "mode": self.media})
         if path == "/settings" and req.method == "POST":
             if "multicam" in body: self.mc = body["multicam"]
+            if "theme" in body: self.theme = body["theme"]
             return ok({"export_folder": "", "media_mode": self.media, "multicam": self.mc})
-        if path == "/settings": return ok({"export_folder": "", "media_mode": self.media, "multicam": self.mc, "data_dir": "/x"})
+        if path == "/settings": return ok({"export_folder": "", "media_mode": self.media, "multicam": self.mc, "theme": getattr(self, "theme", "system"), "data_dir": "/x"})
+        if path.startswith("/clip/") and path.endswith("/media"):
+            route.fulfill(status=200, content_type="audio/wav", body=b"RIFF$\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00@\x1f\x00\x00@\x1f\x00\x00\x01\x00\x08\x00data\x00\x00\x00\x00"); return
+        if path.startswith("/clip/") and path.endswith("/play"):
+            c = next((x for x in self.clips if x["key"] == urllib.parse.unquote(path[len("/clip/"):-len("/play")])), None)
+            if c and c["kind"] == SND: return ok({"url": "/api/sp/clip/x/media", "poster": None, "audio": None, "kind": "sound", "mode": "raw", "fallback": False, "playable": True, "read_only": True, "file": c["name"], "message": ""})
+            return ok({"url": None, "poster": "/api/sp/clip/x/thumb", "audio": None, "kind": "video", "mode": "raw", "fallback": True, "playable": False, "read_only": True, "file": c["name"] if c else "", "message": "This file cannot play in a browser as it is: showing a still frame."})
         if path == "/mc/rename":
             for g in self.groups:
                 if g["gid"] == body["gid"]: g["name"] = body["name"]
@@ -287,7 +307,7 @@ class DitService(Service):
         if path == "/names": return ok(self.names_post(body))
         if path == "/settings":
             if "media_mode" in body: self.media = body["media_mode"]
-            if "sync_multicam" in body: self.mc = body["sync_multicam"]
+            if "sync_multicam" in body: self.mc = "auto" if body["sync_multicam"] else "off"
             return ok({"ok": True})
         if path in ("/mc/rename",):
             for g in self.groups:
@@ -305,6 +325,8 @@ window.__spShell = {
   PickExportFolder: async (d) => { window.__spCalls.push(['PickExportFolder', d]); return '/sandbox/out'; },
   Reveal: (p) => { window.__spCalls.push(['Reveal', p]); },
   PlaceDrop: async (id, t) => { window.__spCalls.push(['PlaceDrop', id, t]); return window.__spBatch ? {batch: 'b1'} : {ok: true}; },
+  OpenDitPlus: async () => { window.__spCalls.push(['OpenDitPlus']); return {ok: false, error: '2T5 DIT+ is not installed on this Mac yet.'}; },
+  ConfirmDrop: async (id, read) => { window.__spCalls.push(['ConfirmDrop', id, read]); return read ? {batch: 'b1'} : {ok: true}; },
   SetSession: (id) => { window.__spCalls.push(['SetSession', id]); },
   TextFocus: (b) => { window.__spText = !!b; },
   RemoveData: async () => { window.__spCalls.push(['RemoveData']); return ['sessions', 'cache']; },

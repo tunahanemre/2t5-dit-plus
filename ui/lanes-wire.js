@@ -22,7 +22,7 @@ const DITWire = (() => {
       return { key: b.key, name: b.name || b.key, kind: b.kind, track: tid, t: b.start_s != null ? b.start_s : null, t_own: b.start_s != null ? b.start_s : null, dur: b.dur_s || 0,
         state: b.offline ? 'offline' : (STATE[b.state] || 'notsynced'), reason: b.reason || null, hand: !!b.placed_by_hand, bound: trackFor(b.bound_to), group: b.group || null, pair: l ? l.pair : null,
         no_dailies: !b.dailies, other_mac: !!b.other_mac, link: l ? { name: l.name, method: l.method, offset_frames: l.offset_frames, key: l.key } : null, channels: b.channels || [], tc: b.tc || null,
-        not_confirmed: !!b.not_confirmed, scratch_only: !!b.scratch_only, changed: !!b.changed, roll_ref: b.roll_ref || null, recorder_ref: b.recorder_ref || null };
+        not_confirmed: !!b.not_confirmed, scratch_only: !!b.scratch_only, changed: !!b.changed, name_refs: b.name_refs || null, thumb: b.thumb || null };
     };
     ['video', 'sound'].forEach((k) => ((raw.tracks && raw.tracks[k]) || []).forEach((t) => (t.clips || []).forEach((b) => { if (b && b.key) clips.set(b.key, map(b, t.id)); })));
     (raw.no_track || []).forEach((b) => { if (b && b.key) clips.set(b.key, map(b, null)); });
@@ -52,12 +52,14 @@ const DITWire = (() => {
         case 'sort': return track({ action: 'sort' });
         case 'rename': return track({ action: 'rename', track: b.track, name: b.name });                // the track route writes the right names row (angle / recorder_label) and the Undo ops
         case 'channel': {
-          const body = { scope: b.scope || 'file', ref: fileRef(b.clip), ch: +b.ch };                                                   // roll / recorder scope refs are not in the draft: only the file scope is wired
+          const c = m.clips.find((x) => x.key === b.clip), sc = b.scope || 'file', ref = ((c && c.name_refs) || {})[sc] || (sc === 'file' ? fileRef(b.clip) : null);          // the server's name_refs (docs 1.5): file, roll, recorder
+          if (!ref) return { error: 'This recorder has no serial number, so its channels cannot be renamed for the whole recorder.' };
+          const body = { scope: sc, ref, ch: +b.ch };
           if (b.name !== undefined) body.name = b.name; if (b.on !== undefined) body.on = b.on;
           return post('/names', body);
         }
         case 'media': return sp ? ctx.api('/media-mode', Object.assign({}, S(), { mode: b.value })) : ctx.api('/settings', { media_mode: b.value });        // DIT+ route: not in the draft; the settings call ignores a key it does not know
-        case 'multicam': return sp ? ctx.api('/settings', Object.assign({}, S(), { multicam: b.value })) : ctx.api('/settings', { sync_multicam: b.value });
+        case 'multicam': return sp ? ctx.api('/settings', Object.assign({}, S(), { multicam: b.value })) : ctx.api('/settings', { sync_multicam: b.value === 'auto' });        // DIT+: a bool, persisted server side
         case 'group-rename': return post('/mc/rename', { gid: b.group, name: b.name });
         case 'group-release': return post('/mc/release', { gid: b.group });
         case 'split': { const c = m.clips.find((x) => x.key === b.clip); if (!c || !c.group) return { error: 'That clip is not in a group.' }; const k = split(c.key); return post('/mc/split', { gid: c.group, vjob: k.job_id, vrel: k.rel }); }

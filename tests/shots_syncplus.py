@@ -56,6 +56,7 @@ try:
             for i in range(3): svc.clips.append(blk("E00%d" % i, "video", "video|B cam", None, 15, "no_match", reason=["no camera audio", "RAW with no audio decode here", "tied between two groups"][i]))
             pg = sp_page(rig, svc, w, h, theme); shot(pg, "no-track-no-match-strips", theme, w)
             pg.locator("[data-key='1|A001C001']").click(); pg.keyboard.press("Enter"); pg.wait_for_timeout(500); shot(pg, "clip-drawer", theme, w); pg.keyboard.press("Escape"); pg.wait_for_timeout(400)
+            pg.locator("[data-key='2|R0001.wav']").dblclick(); pg.wait_for_timeout(500); pg.locator(".dwr [data-chn='0']").scroll_into_view_if_needed(); pg.locator(".dwr .dw-body").evaluate("e => e.scrollTop = e.scrollHeight"); pg.wait_for_timeout(200); shot(pg, "channel-rename-drawer", theme, w); pg.keyboard.press("Escape"); pg.wait_for_timeout(400)
             pg.locator("[data-act=export]").click() if pg.locator("[data-act=export]").count() else pg.evaluate("SYNCPLUS.openExport()")
             pg.wait_for_timeout(600); shot(pg, "export-drawer", theme, w)
             pg.locator("[data-go]").click(); pg.wait_for_timeout(900); shot(pg, "export-running", theme, w)
