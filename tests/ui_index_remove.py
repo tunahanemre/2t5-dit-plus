@@ -6,7 +6,7 @@ usage: DIT_VENV_PY=<server python> python3 tests/ui_index_remove.py SHOT_DIR    
 import json, os, subprocess, sys, tempfile, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import SANDBOX, wait_for, quiet_first_run
-PORT = 2612
+PORT = int(os.environ.get("DIT_TEST_PORT", "2612"))
 shots = sys.argv[1] if len(sys.argv) > 1 else None
 if shots:
     os.makedirs(shots, exist_ok=True)

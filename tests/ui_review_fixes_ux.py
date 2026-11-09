@@ -6,7 +6,7 @@ Each combo is 1440 + 390, dark + light. 'Jump' = any untouched element whose box
 import json, os, re, subprocess, sys, tempfile, time, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import SANDBOX, wait_for, quiet_first_run
-PORT = 2641
+PORT = int(os.environ.get("DIT_TEST_PORT", "2641"))
 shots = sys.argv[1] if len(sys.argv) > 1 else None
 if shots: os.makedirs(shots, exist_ok=True)
 os.makedirs(SANDBOX, exist_ok=True)
@@ -133,29 +133,29 @@ try:
                 if w == 390: check(small == 0, "UX-10 summary 44 px at phone width")
                 pg.click("[data-dlg-x2]"); pg.wait_for_timeout(300)
                 # ================= Disks: UX-5 / UX-6 / UX-7 / UX-10 =================
-                pg.click('.tab[data-v="more"]'); pg.click('[data-go="disks"]'); pg.wait_for_selector(".grid .dc"); pg.wait_for_timeout(500)
+                pg.evaluate("show('drives')"); pg.wait_for_selector(".dx-card"); pg.wait_for_timeout(500)
                 if w == 390:
-                    bx = pg.evaluate("(()=>{const r=document.querySelector('.ixl').getBoundingClientRect();return [r.width,r.height]})()"); check(bx[0] >= 43.5 and bx[1] >= 43.5, ("UX-10 tick box target", bx))
+                    bx = pg.evaluate("(()=>{const r=document.querySelector('.dx-tick').getBoundingClientRect();return [r.width,r.height]})()"); check(bx[0] >= 43.5 and bx[1] >= 43.5, ("UX-10 tick box target", bx))
                     check(pg.evaluate("document.documentElement.scrollWidth-document.documentElement.clientWidth") <= 1, "no sideways scroll at 390")
-                wbtn = lambda: pg.evaluate("document.querySelector('[data-a=ixforgetsel]').getBoundingClientRect().width")
-                w0 = wbtn(); other0 = boxes(".grid .dc")
+                wbtn = lambda: pg.evaluate("document.querySelector('[data-dx=rmsel]').getBoundingClientRect().width")
+                w0 = wbtn(); other0 = boxes(".dx-card")
                 pg.evaluate("document.querySelector('#main').firstElementChild.__keep=1")
-                pg.focus(".ixc"); pg.keyboard.press("Space"); pg.wait_for_timeout(300)
-                check(pg.evaluate("document.activeElement.classList.contains('ixc')") and pg.evaluate("document.querySelector('#main').firstElementChild.__keep===1"), "UX-5 tick box keeps focus, page not redrawn " + tag)
+                pg.focus(".dxc"); pg.keyboard.press("Space"); pg.wait_for_timeout(300)
+                check(pg.evaluate("document.activeElement.classList.contains('dxc')") and pg.evaluate("document.querySelector('#main').firstElementChild.__keep===1"), "UX-5 tick box keeps focus, page not redrawn " + tag)
                 check(abs(wbtn() - w0) < .6, ("UX-7 Remove selected width", w0, wbtn()))
-                pg.keyboard.press("Tab"); pg.keyboard.press("Tab"); pg.keyboard.press("Space"); pg.wait_for_timeout(200)             # a second box from the keyboard, still in place
-                check(pg.evaluate("S.ix.sel.size") >= 1 and abs(wbtn() - w0) < .6, "UX-5/7 second tick")
-                moved(other0, boxes(".grid .dc"), "UX-7 ticking moves no card " + tag)
-                pg.focus("#ix-kind"); pg.select_option("#ix-kind", "card"); pg.wait_for_timeout(900)
-                check(pg.evaluate("document.activeElement.id") == "ix-kind", ("UX-5 filter keeps focus", pg.evaluate("document.activeElement.tagName")))
-                pg.focus("#ix-kind"); pg.select_option("#ix-kind", ""); pg.wait_for_timeout(900)
-                # menus
-                pg.locator(".grid .dc summary").nth(0).click(); pg.locator(".grid .dc summary").nth(1).click(); pg.wait_for_timeout(200)
-                check(pg.locator("details.mm[open]").count() == 1, "UX-6 one menu open at a time")
+                pg.locator(".dxc").nth(1).focus(); pg.keyboard.press("Space"); pg.wait_for_timeout(200)             # a second box from the keyboard, still in place
+                check(pg.evaluate("DITDrivesTab.state.sel.size") >= 1 and abs(wbtn() - w0) < .6, "UX-5/7 second tick")
+                moved(other0, boxes(".dx-card"), "UX-7 ticking moves no card " + tag)
+                pg.focus("#dx-kind"); pg.select_option("#dx-kind", "card"); pg.wait_for_timeout(900)
+                check(pg.evaluate("document.activeElement.id") == "dx-kind", ("UX-5 filter keeps focus", pg.evaluate("document.activeElement.tagName")))
+                pg.focus("#dx-kind"); pg.select_option("#dx-kind", ""); pg.wait_for_timeout(900)
+                # the "..." menus are gone (UI round 2: Browse / History / Re-index / Remove sit on the card; Re-index opens a popover). UX-6 now means: one popover, Esc closes and returns focus, outside click closes
+                pg.locator('.dx-card [data-dx="reindex"]:not([disabled])').first.click(); pg.wait_for_selector("#dx-pop.on")
+                check(pg.locator("#dx-pop").count() == 1, "UX-6 one popover open at a time")
                 pg.keyboard.press("Escape"); pg.wait_for_timeout(150)
-                check(pg.locator("details.mm[open]").count() == 0 and pg.evaluate("document.activeElement.tagName") == "SUMMARY", "UX-6 Escape closes and returns focus")
-                pg.locator(".grid .dc summary").nth(0).click(); pg.mouse.click(5, 5) if w == 1440 else pg.mouse.click(5, 200); pg.wait_for_timeout(150)
-                check(pg.locator("details.mm[open]").count() == 0, "UX-6 outside click closes")
+                check(pg.locator("#dx-pop").count() == 0 and pg.evaluate("document.activeElement.dataset.dx") == "reindex", "UX-6 Escape closes and returns focus")
+                pg.locator('.dx-card [data-dx="reindex"]:not([disabled])').first.click(); pg.wait_for_selector("#dx-pop.on"); pg.mouse.click(5, 5) if w == 1440 else pg.mouse.click(5, 40); pg.wait_for_timeout(150)
+                check(pg.locator("#dx-pop").count() == 0, "UX-6 outside click closes")
                 shot("disks-" + tag)
         out["errors"] = errs; out["dialogs"] = dialogs
         check(not errs and not dialogs, out)

@@ -175,7 +175,7 @@ try:
             geom = {}
             for label, names in (("0", []), ("5", SYS5)):
                 M["sys"] = names
-                pg.click('.tab[data-v="offload"]'); sl(2.2); pg.click('.tab[data-v="more"]'); pg.click('[data-go="setup"]'); pg.wait_for_selector("#dv-panel [data-dv-sysnote]", timeout=15000); sl(.5)
+                pg.click('.tab[data-v="offload"]'); sl(2.2); pg.evaluate("show('drives')"); pg.wait_for_selector("#dv-panel [data-dv-sysnote]", timeout=15000); sl(.5)
                 note = pg.inner_text("[data-dv-sysnote]"); g = rect("[data-dv-sysnote]"); pnl = rect("#dv-panel")
                 geom[label] = (g["h"], pnl["h"], pnl["t"])
                 ok("sys-one-element-" + label + "-" + theme, pg.locator("[data-dv-sysnote]").count() == 1 and pg.eval_on_selector("[data-dv-sysnote]", "e=>e.classList.contains('dv-sys')"))
