@@ -44,7 +44,7 @@ try:
         pg.on("console", lambda m: m.type == "error" and errs.append(m.text)); pg.on("pageerror", lambda e: errs.append(str(e))); pg.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
         pg.goto("http://127.0.0.1:%d/" % PORT); pg.wait_for_selector(".tab", timeout=15000)
         # expected settings: project level, then one camera
-        pg.click('.tab[data-v="more"]'); pg.click('.mitem[data-go="setup"]'); pg.wait_for_selector("#ex-save", timeout=10000)      # round 6: Setup lives under More
+        pg.evaluate("show('setup')"); pg.wait_for_selector("#ex-save", timeout=10000)      # round 6: Setup lives under More
         pg.fill("#ex-fps", "24"); pg.fill("#ex-codec", "ProRes 422 HQ"); pg.fill("#ex-w", "3840"); assert pg.locator("#ex-cards").count() == 0, "the card sizes field was removed (card safety spec C.5)"; pg.check("#ex-timecode")
         pg.click("#ex-save"); pg.wait_for_selector("#exp-msg:not([hidden])", timeout=8000)
         out["saved_msg"] = pg.inner_text("#exp-msg")
@@ -60,7 +60,7 @@ try:
         out["bad_value_message"] = pg.inner_text("#exp-msg")
         pg.screenshot(path=os.path.join(root, "expected.png"))
         # report setup
-        pg.click('.tab[data-v="reports"]'); pg.wait_for_selector(".rsetup summary", timeout=10000); pg.click(".rsetup summary"); pg.wait_for_selector("#rh-save", timeout=10000)      # report setup sits under the Reports tab
+        pg.evaluate("show('reports')"); pg.wait_for_selector(".rsetup summary", timeout=10000); pg.click(".rsetup summary"); pg.wait_for_selector("#rh-save", timeout=10000)      # report setup sits under the Reports tab
         pg.fill("#rh-production", "UI Editors Film"); pg.fill("#rh-director", "Ayse"); pg.set_input_files("#lg-file", files=[{"name": "logo.png", "mimeType": "image/png", "buffer": PNG1}])      # the hidden input, never the OS chooser
         pg.wait_for_selector("#lg-list li .mono", timeout=8000)
         out["logo_listed"] = pg.inner_text("#lg-list").startswith("logo-") and len(call("GET", "/report/logos")["logos"]) == 1
@@ -81,7 +81,7 @@ try:
         reopen(pg); pg.click('[data-lay-rm="Mini"]'); time.sleep(1.0)
         out["layout_removed_but_preset_kept"] = "Mini" not in call("GET", "/report/furniture")["custom"]["layouts"]
         m = b.new_context(viewport={"width": 390, "height": 800}); mp_ = m.new_page(); mp_.goto("http://127.0.0.1:%d/" % PORT); mp_.wait_for_selector(".tab", timeout=15000)
-        mp_.click('.tab[data-v="reports"]'); mp_.wait_for_selector(".rsetup summary", timeout=10000); mp_.click(".rsetup summary"); mp_.wait_for_selector("#rh-save", timeout=10000); time.sleep(0.8)
+        mp_.evaluate("show('reports')"); mp_.wait_for_selector(".rsetup summary", timeout=10000); mp_.click(".rsetup summary"); mp_.wait_for_selector("#rh-save", timeout=10000); time.sleep(0.8)
         out["phone_hscroll"] = mp_.evaluate("document.documentElement.scrollWidth > document.documentElement.clientWidth")
         out["console_errors"], out["dialogs"] = [e for e in errs if "400 (Bad Request)" not in e], dialogs   # the one 400 is the deliberate bad value
         b.close()

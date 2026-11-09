@@ -50,7 +50,7 @@ try:
                     pg.screenshot(path=path); made.append(path)
 
                 def clips():
-                    pg.click('.tab[data-v="reports"]'); pg.click('#phead [data-go="library"]'); pg.wait_for_selector("#lkind"); pg.click('[data-kind="video"]'); pg.wait_for_selector(".clr.vid", timeout=20000); sl(.6)
+                    pg.click('.tab[data-v="library"]'); pg.wait_for_selector("#lkind"); pg.click('[data-kind="video"]'); pg.wait_for_selector(".clr.vid", timeout=20000); sl(.6)
 
                 def openp():
                     pg.locator(".clr.vid .th").first.click(); pg.wait_for_selector(".plyr.on"); pg.wait_for_function("DITPlayer.state()&&DITPlayer.state().mode==='video'", timeout=8000) if False else None
@@ -110,7 +110,7 @@ try:
                 pg.evaluate("document.querySelector('#queue-host').scrollIntoView()"); sl(.3); shot("queue", parts=True)
                 pg.click('[data-qj="1"] [data-qa="stop"]'); sl(.8); pg.click('#queue-host [data-qall="stop"]'); sl(.8); pg.evaluate("window.scrollTo(0,0)"); sl(.3); shot("queue-stopped-and-on-hold", parts=True)
                 # 9. Settings: dailies after offload, power saver, floor
-                pg.click('.tab[data-v="more"]'); pg.click('[data-go="system"]'); pg.wait_for_selector("#px-set-host"); sl(.5); pg.evaluate("document.querySelector('#px-set-host details').open=true"); pg.locator("#px-set-host").scroll_into_view_if_needed(); sl(.3); shot("settings-dailies-and-power")
+                pg.evaluate("show('system')"); pg.wait_for_selector("#px-set-host"); sl(.5); pg.evaluate("document.querySelector('#px-set-host details').open=true"); pg.locator("#px-set-host").scroll_into_view_if_needed(); sl(.3); shot("settings-dailies-and-power")
                 if w == 1440:
                     pg.evaluate("window.scrollTo(0,0)"); shot("header-battery-power-saver-queue")
                 ctx.close()
@@ -124,7 +124,7 @@ try:
             a = m(); t0 = time.time(); pg.wait_for_timeout(secs * 1000); c = m(); dt = time.time() - t0
             perf[label] = {"main_thread_busy_pct": round(100 * (c["TaskDuration"] - a["TaskDuration"]) / dt, 2), "script_pct": round(100 * (c["ScriptDuration"] - a["ScriptDuration"]) / dt, 2), "layout_pct": round(100 * (c["LayoutDuration"] - a["LayoutDuration"]) / dt, 2), "heap_mb": round(c["JSHeapUsedSize"] / 1e6, 1)}
         pg.wait_for_timeout(2500); measure("idle_page_offload")
-        pg.click('.tab[data-v="reports"]'); pg.click('#phead [data-go="library"]'); pg.wait_for_selector("#lkind"); pg.click('[data-kind="video"]'); pg.wait_for_selector(".clr.vid"); pg.wait_for_timeout(800); measure("idle_clips_page")
+        pg.click('.tab[data-v="library"]'); pg.wait_for_selector("#lkind"); pg.click('[data-kind="video"]'); pg.wait_for_selector(".clr.vid"); pg.wait_for_timeout(800); measure("idle_clips_page")
         pg.locator(".clr.vid .th").first.click(); pg.wait_for_selector(".plyr.on"); pg.wait_for_timeout(1500); pg.evaluate("document.querySelector('.plyr video').loop=true"); measure("player_open_paused")
         pg.keyboard.press("Space"); pg.wait_for_timeout(500); measure("player_playing_plain")
         pg.keyboard.press("l"); pg.keyboard.press("f"); pg.wait_for_timeout(500); measure("player_playing_lut_false_color")

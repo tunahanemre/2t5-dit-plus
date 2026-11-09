@@ -52,7 +52,7 @@ try:
             return pg.locator(".grid .dc", has_text=name).first.locator("h3 .chip").first.inner_text().strip()
 
         pg.goto("http://127.0.0.1:%d/" % PORT); pg.wait_for_selector(".tab"); pg.wait_for_timeout(1500)
-        pg.click('.tab[data-v="more"]'); pg.click('[data-go="disks"]'); pg.wait_for_selector(".grid .dc"); pg.wait_for_timeout(500)
+        pg.evaluate("show('drives')"); pg.wait_for_selector(".grid .dc"); pg.wait_for_timeout(500)
         assert cards() == 8, cards()
         labels = {n: chip(n) for n in ("STUDIO-ARCHIVE-A", "ARCH05", "SONY-CARD-01", "EAGLE-SSD", "ZZZ-TEST-CARD-1")}
         out["labels"] = labels

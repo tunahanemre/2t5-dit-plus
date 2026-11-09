@@ -106,7 +106,7 @@ try:
                 pg.screenshot(path=os.path.join(shots, name + ".png"))
 
         # ======================================================= 1. frame lines
-        pg.click('.tab[data-v="reports"]'); pg.click('#phead [data-go="library"]'); pg.wait_for_selector("#lkind"); pg.click('[data-kind="video"]'); pg.wait_for_selector(".clr.vid", timeout=20000); sl(.6)
+        pg.click('.tab[data-v="library"]'); pg.wait_for_selector("#lkind"); pg.click('[data-kind="video"]'); pg.wait_for_selector(".clr.vid", timeout=20000); sl(.6)
 
         def openp():
             pg.locator(".clr.vid .th").first.click(); pg.wait_for_selector(".plyr.on"); sl(.8)
@@ -190,7 +190,7 @@ try:
                 r = pg.evaluate(AUDIT); ok("audit-prompt-" + tag, not r["bad"] and not r["left"], r)
                 M["pending"] = []; sl(3.4)
                 # --- Setup -> Drives
-                pg.click('.tab[data-v="more"]'); pg.click('[data-go="setup"]'); pg.wait_for_selector('#dv-panel [data-key="k-sys"]', timeout=9000); sl(.4)
+                pg.evaluate("show('setup')"); pg.wait_for_selector('#dv-panel [data-key="k-sys"]', timeout=9000); sl(.4)
                 tb = pg.locator('#dv-panel [data-dv-set="target"][data-key="k-sys"]'); ob2 = pg.locator('#dv-panel [data-dv-set="target"][data-key="k-ok"]')
                 ok("setup-target-disabled-" + tag, tb.is_disabled() and ob2.is_enabled())
                 a, c2 = tb.bounding_box(), ob2.bounding_box(); ok("setup-same-size-" + tag, abs(a["width"] - c2["width"]) < .5 and abs(a["height"] - c2["height"]) < .5, (a, c2))
@@ -201,7 +201,7 @@ try:
                 if theme == "dark" or w == 390: pg.locator("#dv-panel").screenshot(path=os.path.join(shots, "system-setup-drives-%s.png" % tag)) if shots else None
                 r = pg.evaluate(AUDIT); ok("audit-setup-" + tag, not r["bad"] and not r["left"], r)
                 ok("no-hscroll-setup-" + tag, pg.evaluate("document.documentElement.scrollWidth-document.documentElement.clientWidth") <= 1, pg.evaluate("[...document.querySelectorAll('body *')].filter(e=>e.getBoundingClientRect().right>innerWidth+1).slice(0,6).map(e=>e.tagName+'.'+e.className+' '+Math.round(e.getBoundingClientRect().right))"))
-                pg.click('.tab[data-v="reports"]')
+                pg.evaluate("show('reports')")
 
         # --- an older server: the fields are absent, everything behaves as before (backup-drive button enabled, no reason, no note)
         pg.set_viewport_size({"width": 1440, "height": 900})
@@ -213,7 +213,7 @@ try:
         M["pending"] = [legacy(D_SYS)]; pg.wait_for_selector("#dv-scrim:not([hidden]) .dv", timeout=9000)
         ok("legacy-prompt-enabled", pg.locator('#dv-scrim [data-dv-role="target"]').is_enabled() and pg.locator("#dv-scrim .dv-block").count() == 0)
         M["pending"] = []; sl(3.4)
-        pg.click('.tab[data-v="more"]'); pg.click('[data-go="setup"]'); pg.wait_for_selector('#dv-panel [data-key="k-sys"]', timeout=9000)
+        pg.evaluate("show('setup')"); pg.wait_for_selector('#dv-panel [data-key="k-sys"]', timeout=9000)
         ok("legacy-setup-enabled", pg.locator('#dv-panel [data-dv-set="target"][data-key="k-sys"]').is_enabled())
 
         out["errors"] = errs; out["dialogs"] = dialogs; out["checks"] = len(T)

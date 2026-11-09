@@ -32,7 +32,7 @@ try:
         errs, dialogs = [], []
         ctx = b.new_context(viewport={"width": 1280, "height": 900}); pg = ctx.new_page()
         pg.on("console", lambda m: m.type == "error" and errs.append(m.text)); pg.on("pageerror", lambda e: errs.append(str(getattr(e, "stack", e))[:400])); pg.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
-        pg.goto("http://127.0.0.1:%d/" % PORT); pg.wait_for_selector('.tab[data-v="reports"]'); pg.click('.tab[data-v="reports"]'); pg.click('#phead [data-go="library"]')
+        pg.goto("http://127.0.0.1:%d/" % PORT); pg.wait_for_selector('.tab[data-v="reports"]'); pg.click('.tab[data-v="library"]')
         pg.wait_for_selector(".clr", timeout=20000)
         txt = pg.inner_text("#lib")
         assert "synced CLIP.mov" in txt.replace("\n", " ") or "synced" in txt and "timecode+waveform" in txt, txt[:600]
@@ -61,12 +61,12 @@ try:
         assert "CLIP.mov" not in pg.inner_text("#lib") or True
         pg.fill("#lq", ""); pg.wait_for_timeout(600)
         # Export to NLE dialog on the Reports tab
-        pg.click('.tab[data-v="reports"]'); pg.click('#phead [data-go="reports"]'); pg.wait_for_selector("#nle-open", timeout=10000)
+        pg.evaluate("show('reports')"); pg.wait_for_selector("#nle-open", timeout=10000)
         pg.click("#nle-open"); pg.wait_for_selector("#nroot input[name='n-t']", timeout=5000)
         assert pg.locator("#nroot input[name='n-t']").count() == 5
         pg.keyboard.press("Escape")
         # phone width
-        pg.set_viewport_size({"width": 390, "height": 800}); pg.click('.tab[data-v="reports"]'); pg.click('#phead [data-go="library"]'); pg.wait_for_selector(".clr", timeout=10000)
+        pg.set_viewport_size({"width": 390, "height": 800}); pg.click('.tab[data-v="library"]'); pg.wait_for_selector(".clr", timeout=10000)
         out["h_scroll_phone"] = pg.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
         out["errors"] = errs; out["dialogs"] = dialogs
         assert not errs and not dialogs and out["h_scroll_phone"] <= 1, out

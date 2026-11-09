@@ -70,12 +70,12 @@ try:
 
         def go_view(name):
             if name == "offload": pg.click('.tab[data-v="offload"]')
-            elif name == "reports": pg.click('.tab[data-v="reports"]'); pg.click('#phead [data-go="reports"]'); pg.wait_for_selector("#mk-open")
-            elif name == "clips": pg.click('.tab[data-v="reports"]'); pg.click('#phead [data-go="library"]'); pg.wait_for_selector("#lkind"); pg.click('[data-kind="all"]'); pg.wait_for_selector(".clr", timeout=20000)
-            elif name == "match": go_view("clips"); pg.click('[data-kind="match"]'); pg.wait_for_selector(".mgrid, .tray")
-            elif name == "setup": pg.click('.tab[data-v="more"]'); pg.click('[data-go="setup"]'); pg.wait_for_selector("h2.sec")
-            elif name == "calc": pg.click('.tab[data-v="calc"]')
-            elif name in ("system", "alerts", "disks", "group", "agents"): pg.click('.tab[data-v="more"]'); pg.click('[data-go="%s"]' % name)
+            elif name == "reports": pg.evaluate("show('reports')"); pg.wait_for_selector("#mk-open")      # show(): the tabs behind More are not on screen at phone width
+            elif name == "clips": pg.click('.tab[data-v="library"]'); pg.wait_for_selector("#lkind"); pg.click('[data-kind="all"]'); pg.wait_for_selector(".clr", timeout=20000)
+            elif name == "match": pg.evaluate("show('match')"); pg.wait_for_selector(".mgrid, .tray")
+            elif name == "setup": pg.evaluate("show('setup')"); pg.wait_for_selector("h2.sec")
+            elif name == "calc": pg.evaluate("show('calc')")
+            elif name in ("system", "alerts", "disks", "group", "agents"): pg.evaluate("show('%s')" % ("drives" if name == "disks" else name))
             time.sleep(1.2)
 
         for theme in ("dark", "light"):

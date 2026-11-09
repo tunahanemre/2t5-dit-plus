@@ -181,5 +181,5 @@
   window.addEventListener('offline', () => { if (S.view === 'ready') paint(); });
   window.DITReady = { load, need, gate, panel, panelBody, item: (id) => items().find((i) => i.id === id) || null, shouldOpen: () => !!(S.st && S.st.setup_needed) && !dismissed(), cache: () => R.d };
   if (typeof VIEWS !== 'undefined') VIEWS.ready = viewReady;
-  if (typeof TABOF !== 'undefined') TABOF.ready = 'more';
+  if (typeof TABOF !== 'undefined') TABOF.ready = 'settings';
 })();

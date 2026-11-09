@@ -39,7 +39,7 @@ try:
         ctx = b.new_context(viewport={"width": 1440, "height": 900}); pg = ctx.new_page()
         pg.on("console", lambda m: m.type == "error" and errs.append(m.text)); pg.on("pageerror", lambda e: errs.append(str(e))); pg.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
         pg.goto("http://127.0.0.1:%d/" % PORT); pg.wait_for_selector(".tab", timeout=15000)
-        pg.click('.tab[data-v="reports"]'); pg.click('#phead [data-go="library"]'); pg.wait_for_selector(".clr", timeout=15000)
+        pg.click('.tab[data-v="library"]'); pg.wait_for_selector(".clr", timeout=15000)
         row = lambda n: pg.locator('.clr[data-k$="CLIPS/%s"]' % n)
         txt = row("en_marker.mp4").inner_text().lower()   # look A sets labels in capitals
         out["row_chips"] = "scene 12a" in txt and "from slate" in txt and "take 4" in txt
@@ -64,7 +64,7 @@ try:
         lib = {c["rel"]: c for c in call("GET", "/library")["clips"]}["CLIPS/en_marker.mp4"]
         out["api_take_unmarked"] = lib["user"]["take"]["v"] == "7" and "src" not in lib["user"]["take"] and lib["user"]["scene"]["src"] == "slate"
         # Setup: the switch
-        pg.click('.tab[data-v="more"]'); pg.click('.mitem[data-go="setup"]'); pg.wait_for_selector("#sl-on", timeout=10000)
+        pg.evaluate("show('setup')"); pg.wait_for_selector("#sl-on", timeout=10000)
         out["switch_default_on"] = pg.is_checked("#sl-on") and call("GET", "/state")["settings"]["read_slates"] is True
         out["switch_next_to_key_rotation"] = pg.evaluate("!!document.querySelector('#k-rot') && !!document.querySelector('#sl-on')")   # look A: sections are reorderable, so only presence is checked
         pg.uncheck("#sl-on"); pg.wait_for_selector("#sl-msg:not([hidden])", timeout=8000); time.sleep(0.5)
@@ -75,8 +75,8 @@ try:
         out["switch_on_saved"] = call("GET", "/state")["settings"]["read_slates"] is True
         # phone width
         pg.set_viewport_size({"width": 390, "height": 844})
-        pg.click('.tab[data-v="reports"]'); time.sleep(0.5)
-        pg.click('#phead [data-go="library"]'); pg.wait_for_selector(".clr")
+        time.sleep(0.5)
+        pg.click('.tab[data-v="library"]'); pg.wait_for_selector(".clr")
         out["phone_no_hscroll"] = pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
         if shots:
             pg.screenshot(path=os.path.join(shots, "clips-slate-390.png"))

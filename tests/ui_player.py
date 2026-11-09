@@ -60,7 +60,7 @@ try:
             raise AssertionError("timeout waiting for " + js)
 
         def clips():
-            pg.click('.tab[data-v="reports"]'); pg.click('#phead [data-go="library"]'); pg.wait_for_selector("#lkind"); pg.click('[data-kind="video"]'); pg.wait_for_selector(".clr.vid", timeout=20000); sl(.6)
+            pg.click('.tab[data-v="library"]'); pg.wait_for_selector("#lkind"); pg.click('[data-kind="video"]'); pg.wait_for_selector(".clr.vid", timeout=20000); sl(.6)
 
         def openp(how="thumb"):
             if how == "thumb": pg.locator(".clr.vid .th").first.click()

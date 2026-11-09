@@ -64,13 +64,13 @@ try:
             pg.emulate_media(reduced_motion="reduce"); res["pulse_reduced"] = pg.evaluate("(()=>{const i=document.querySelector('#pulse i');return i?getComputedStyle(i).animationName:'none'})()"); pg.emulate_media(reduced_motion="no-preference")
             pg.evaluate("document.documentElement.classList.add('powersaver')"); res["pulse_powersaver"] = pg.evaluate("getComputedStyle(document.querySelector('#pulse i')).animationName"); pg.evaluate("document.documentElement.classList.remove('powersaver')")
             # setup: earlier versions (opens in place, nothing above moves)
-            pg.click('.tab[data-v="more"]'); pg.click('.mitem[data-go="setup"]'); pg.wait_for_selector("#pj-earlier", timeout=10000)
+            pg.evaluate("show('setup')"); pg.wait_for_selector("#pj-earlier", timeout=10000)
             top0 = pg.evaluate("document.querySelector('h2.sec').getBoundingClientRect().top + document.querySelector('#pj-earlier summary').getBoundingClientRect().top")
             pg.click("#pj-earlier summary"); pg.wait_for_function("() => !document.querySelector('#pj-earlier-body').textContent.startsWith('Loading')", timeout=8000)
             top1 = pg.evaluate("document.querySelector('h2.sec').getBoundingClientRect().top + document.querySelector('#pj-earlier summary').getBoundingClientRect().top")
             res["earlier_text"] = pg.inner_text("#pj-earlier-body")[:80]; res["earlier_no_jump"] = abs(top1 - top0) < 0.5
             # reports: close day refusal -> in-page dialog -> Close the day anyway
-            pg.click('.tab[data-v="reports"]'); pg.wait_for_selector('[data-a="closeday"]', timeout=10000)
+            pg.evaluate("show('reports')"); pg.wait_for_selector('[data-a="closeday"]', timeout=10000)
             r0 = pg.evaluate("(()=>{const r=document.querySelector('[data-a=closeday]').getBoundingClientRect();return [r.x,r.y,r.width,r.height]})()")
             pg.click('[data-a="closeday"]'); pg.wait_for_selector('[data-cd="force"]', timeout=8000)
             res["refusal_text"] = pg.inner_text("#cd-why")[:60]; res["first_request_had_no_force"] = seen[0] == {"id": seen[0]["id"]}
@@ -79,7 +79,7 @@ try:
             pg.click('[data-cd="force"]'); wait_for(lambda: len(seen) >= 2, 8, what="forced request"); res["force_sent"] = seen[-1].get("force") is True
             pg.wait_for_function("() => !document.querySelector('[data-cd]')", timeout=8000)
             # report setup: logo drop zone
-            pg.click('.tab[data-v="reports"]'); pg.wait_for_selector(".rsetup summary", timeout=10000); pg.click(".rsetup summary"); pg.wait_for_selector("#lg-drop", timeout=10000)
+            pg.evaluate("show('reports')"); pg.wait_for_selector(".rsetup summary", timeout=10000); pg.click(".rsetup summary"); pg.wait_for_selector("#lg-drop", timeout=10000)
             d0 = pg.evaluate("(()=>{const r=document.querySelector('#lg-drop').getBoundingClientRect();return [r.x,r.width,r.height]})()")
             pg.evaluate("document.querySelector('#lg-drop').dispatchEvent(new DragEvent('dragenter',{bubbles:true,cancelable:true}))")
             d1 = pg.evaluate("(()=>{const r=document.querySelector('#lg-drop').getBoundingClientRect();return [r.x,r.width,r.height]})()")

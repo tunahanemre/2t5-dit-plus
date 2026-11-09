@@ -175,7 +175,7 @@ try:
             geom = {}
             for label, names in (("0", []), ("5", SYS5)):
                 M["sys"] = names
-                pg.click('.tab[data-v="offload"]'); sl(2.2); pg.click('.tab[data-v="more"]'); pg.click('[data-go="setup"]'); pg.wait_for_selector("#dv-panel [data-dv-sysnote]", timeout=15000); sl(.5)
+                pg.click('.tab[data-v="offload"]'); sl(2.2); pg.evaluate("show('setup')"); pg.wait_for_selector("#dv-panel [data-dv-sysnote]", timeout=15000); sl(.5)
                 note = pg.inner_text("[data-dv-sysnote]"); g = rect("[data-dv-sysnote]"); pnl = rect("#dv-panel")
                 geom[label] = (g["h"], pnl["h"], pnl["t"])
                 ok("sys-one-element-" + label + "-" + theme, pg.locator("[data-dv-sysnote]").count() == 1 and pg.eval_on_selector("[data-dv-sysnote]", "e=>e.classList.contains('dv-sys')"))
@@ -193,7 +193,7 @@ try:
             # ======================= 4. Setup -> Deleted row
             M["trash"] = {"projects": [{"id": 77, "name": "ZZZ-GONE", "client": "ZZZ", "deleted_at": RAW_ISO, "hidden_offloads": 3, "unfinished_visible": 2},
                                        {"id": 78, "name": "ZZZ-CLEAN", "client": "ZZZ", "deleted_at": "2026-11-07T08:30:00.000Z", "hidden_offloads": 1, "unfinished_visible": 0}], "reports": []}
-            pg.click('.tab[data-v="offload"]'); sl(.4); pg.click('.tab[data-v="more"]'); pg.click('[data-go="setup"]'); pg.wait_for_selector("[data-del-note]", timeout=15000); sl(.4)
+            pg.click('.tab[data-v="offload"]'); sl(.4); pg.evaluate("show('setup')"); pg.wait_for_selector("[data-del-note]", timeout=15000); sl(.4)
             rowtxt = pg.eval_on_selector_all("[data-del-note]", "n=>n.map(e=>e.parentElement.textContent)")
             ok("deleted-row-sentence-" + theme, len(rowtxt) == 2 and all("Its offloads are hidden until you restore it." in t for t in rowtxt), rowtxt)
             ok("deleted-row-unfinished-" + theme, "2 unfinished offloads are still shown." in rowtxt[0] and "unfinished" not in rowtxt[1], rowtxt)

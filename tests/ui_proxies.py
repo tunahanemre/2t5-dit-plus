@@ -52,7 +52,7 @@ try:
         pg.evaluate("DITQueue.live([])")          # what the live stream does on its first frame once the server has `dailies`: the page now knows the queue exists
 
         def clips():
-            pg.click('.tab[data-v="reports"]'); pg.click('#phead [data-go="library"]'); pg.wait_for_selector("#lkind"); pg.click('[data-kind="video"]'); pg.wait_for_selector(".clr.vid", timeout=20000); sl(.5)
+            pg.click('.tab[data-v="library"]'); pg.wait_for_selector("#lkind"); pg.click('[data-kind="video"]'); pg.wait_for_selector(".clr.vid", timeout=20000); sl(.5)
 
         def dlg():
             pg.wait_for_selector("#px-root .px-tile"); sl(.8)
@@ -74,7 +74,7 @@ try:
         ok("dailies-tc-free", not pg.locator('input[name="px-tf"][value="zero"]').is_disabled())
         pg.check('input[name="px-tf"][value="custom"]', force=True); sl(.4); ok("custom-start-field", pg.locator('[data-pxo="tcstart"]').count() == 1); pg.check('input[name="px-tf"][value="source"]', force=True)
         # LUT toggle: On / Off, auto / show / upload, remembered per preset
-        pg.click("[data-pxlut]"); sl(.3); ok("lut-off-toggle", pg.inner_text("[data-pxlut]") == "No LUT" and pg.locator("[data-pxlm]").count() == 0)
+        pg.click("[data-pxlut]"); sl(.3); ok("lut-off-toggle", pg.inner_text("[data-pxlut]") == "No LUT" and pg.locator("[data-pxlm]:not([disabled])").count() == 0)
         pg.click("[data-pxlut]"); sl(.4); opts = pg.eval_on_selector_all("[data-pxlm] option", "n=>n.map(x=>x.textContent)"); ok("lut-choices", "Auto by camera" in opts[0] and "Upload .cube" in opts[-1] and len(opts) >= 3, opts)
         pg.select_option("[data-pxlm]", "upload"); sl(.3); ok("upload-field", pg.locator("[data-pxup]").count() == 1); pg.select_option("[data-pxlm]", "auto"); sl(.3)
         pg.click('[data-pxp="edit"]'); pg.click('[data-pxp="dailies"]'); sl(.4); ok("remembered-per-preset", pg.inner_text("[data-pxlut]") == "LUT on")
@@ -129,7 +129,7 @@ try:
         ST["queue"] = [Q(1, "Review dailies · A001", "running", 12, 40), Q(2, "Edit proxies · B002", "queued", 0, 8), Q(3, "Review dailies · C003", "queued", 0, 5),
                        Q(4, "Review dailies · D004", "partial", 3, 4, failed_clips=[(1, "decoder_missing"), (2, "no_space")]),
                        Q(5, "Review dailies · E005", "queued", 0, 6, waiting="Waiting: battery 28%, floor 30%")]
-        pg.click('.tab[data-v="offload"]'); pg.wait_for_selector("#queue-host .qj", timeout=20000); sl(.6)
+        pg.click('.tab[data-v="dailies"]'); pg.wait_for_selector("#queue-host .qj", timeout=20000); sl(.6)
         ok("queue-panel-section", pg.locator('#queue-host h2.sec').count() == 1 and pg.locator(".qj").count() == 5)
         j1 = pg.inner_text('[data-qj="1"]'); ok("job-detail", all(k.lower() in j1.lower() for k in ("12 of 40", "fr/s", "3.2x real time", "ETA", "elapsed", "output", "drive free", "A001_C012.mov")) and pg.locator('[data-qj="1"] .qcur .bar').count() == 1, j1[:300])
         if not pg.evaluate("()=>document.querySelector('[data-qj=\"1\"] details').open"): pg.click('[data-qj="1"] details summary')
@@ -167,7 +167,7 @@ try:
         ok("power-saver-auto-unplugged", pg.evaluate("DITPower.on()") is True and pg.get_attribute("#px-leaf", "aria-pressed") == "true")
         ST["power"]["battery"].update(pct=80, ac=True, charging=True, minutes_remaining=None); ST["power"].update(power_saver_active=False, active_because=""); pg.evaluate("DITPower.read()"); sl(.6); ok("battery-calm", "low" not in pg.get_attribute("#px-batt", "class") and pg.evaluate("DITPower.on()") is False)
         pg.click("#px-leaf"); sl(.6); ok("leaf-toggle", pg.evaluate("DITPower.on()") is True and ("power", {"on": True}) in ST["calls"]); pg.click("#px-leaf"); sl(.6)
-        pg.click('.tab[data-v="more"]'); pg.click('[data-go="system"]'); pg.wait_for_selector("#px-set-host"); sl(.5)
+        pg.evaluate("show('system')"); pg.wait_for_selector("#px-set-host"); sl(.5)
         ok("settings-dailies-off-by-default", val('[data-pxs="dailies_on"]', "checked") is False and pg.locator('[data-pxs="dailies_preset"] option').count() >= 3)
         ok("settings-power-note", "unplugged" in pg.inner_text("#px-set-host") and "Low Power Mode" in pg.inner_text("#px-set-host") and "Field mode" not in pg.inner_text("#px-set-host"))
         ok("floor-slider-in-details", pg.locator('details:has([data-pxs="floor"])').count() == 1)
@@ -180,7 +180,7 @@ try:
             pg.evaluate("t=>DITTheme.set(t)", theme)
             for w, h in ((1440, 1000), (390, 844)):
                 pg.set_viewport_size({"width": w, "height": h}); sl(.3)
-                pg.click('.tab[data-v="offload"]'); pg.wait_for_selector("#queue-host .qj"); sl(.4); r = pg.evaluate(AUDIT); ok("audit-queue-%s-%d" % (theme, w), not r["bad"] and not r["left"], r)
+                pg.evaluate("show('dailies')"); pg.wait_for_selector("#queue-host .qj"); sl(.4); r = pg.evaluate(AUDIT); ok("audit-queue-%s-%d" % (theme, w), not r["bad"] and not r["left"], r)
                 clips(); pg.locator(".clr.vid [data-sel]").first.check(); pg.click("[data-bproxy]"); dlg(); r = pg.evaluate(AUDIT); ok("audit-dialog-%s-%d" % (theme, w), not r["bad"] and not r["left"], r)
                 pg.locator('[data-ir="name"] [data-pxc="color"]').click(); pg.wait_for_selector(".px-cp"); r = pg.evaluate(AUDIT); ok("audit-picker-%s-%d" % (theme, w), not r["bad"] and not r["left"], r); pg.click(".px-cp [data-done]")
                 if w == 390: ok("phone-no-hscroll", pg.evaluate("document.documentElement.scrollWidth-document.documentElement.clientWidth") <= 1, pg.evaluate("()=>[...document.querySelectorAll('body *')].filter(e=>e.getBoundingClientRect().right>391&&getComputedStyle(e).display!=='none').slice(0,8).map(e=>e.tagName+'.'+e.className+' '+Math.round(e.getBoundingClientRect().right))"))
