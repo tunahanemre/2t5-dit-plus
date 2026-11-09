@@ -1,6 +1,6 @@
 """Headless UI check of the pre-deploy UI fixes (ONE Playwright Chromium, temp profile, closed at the end; not collected by pytest).
 1. Frame lines: 2.35:1 has its own color (--p8), distinct from 2.39:1 and every other aspect, with AA label text in Dark and Light; on a 16:9 picture the 2.35 and 2.39 labels never overlap
-   (the later one hangs on the right) at three window sizes; a lone frame keeps its label on the left; 2.35:1 stays first in the list.
+   (the later one hangs on the right) at three window sizes; a lone frame keeps its label on the left; 2.35:1 sits before 2.39:1 in the list.
 2. A system drive (target_allowed false) never shows an enabled backup-drive button: the first-run prompt, Setup -> Drives, a volume card and a drive card all show the button disabled with the
    reason as visible text; the button keeps its size, nothing moves on a repaint; an older server (field absent) behaves as before; the static footer under Remembered drives.
 The two new backend fields are MOCKED on the page (Playwright routes), so this passes with or without the backend branch merged.
@@ -120,8 +120,8 @@ try:
                 fr = pg.eval_on_selector("#pl-frame", "e=>e.getBoundingClientRect().toJSON()"); ratio = fr["width"] / fr["height"]
                 tag = "%s-%d" % (theme, w)
                 ok("frame-is-16x9-" + tag, abs(ratio - 16 / 9) < .03, ratio)
-                pg.click('[data-pl="ov"]'); pg.wait_for_selector(".pl-menu"); sl(.2)
-                ok("2.35-first-" + tag, pg.eval_on_selector_all(".pl-rb", "n=>n[0].dataset.ovr") == "2.35:1")
+                pg.click('.pl-tools [data-pl="ov"]'); pg.wait_for_selector(".pl-menu"); sl(.2)
+                ok("ratio-order-" + tag, pg.eval_on_selector_all(".pl-rb", "n=>n.map(x=>x.dataset.ovr)") == ["9:16", "4:5", "1:1", "4:3", "16:9", "1.85:1", "2:1", "2.35:1", "2.39:1"])
                 sw = pg.eval_on_selector_all(".pl-rb .sw", "n=>n.map(x=>getComputedStyle(x).backgroundColor)")
                 ok("nine-distinct-colors-" + tag, len(set(sw)) == 9, sw)
                 pg.click('[data-ovr="2.35:1"]'); sl(.15); one = pg.evaluate(OVERLAP)
@@ -141,7 +141,7 @@ try:
                 pg.keyboard.press("Escape")                       # closes the menu only
                 sl(.3); shot("player-235-239-%s" % tag)
                 pg.keyboard.press("o"); sl(.2); pg.keyboard.press("o"); sl(.2)
-                pg.click('[data-pl="ov"]') if pg.locator(".pl-menu").count() == 0 else None
+                pg.click('.pl-tools [data-pl="ov"]') if pg.locator(".pl-menu").count() == 0 else None
                 pg.wait_for_selector(".pl-menu"); pg.click('[data-ovclear]'); sl(.2); pg.keyboard.press("Escape"); closep()
         pg.set_viewport_size({"width": 1440, "height": 1000})
 

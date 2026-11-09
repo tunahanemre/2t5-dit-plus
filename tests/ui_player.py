@@ -9,7 +9,7 @@ import json, os, subprocess, sys, tempfile, time, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import quiet_first_run, SANDBOX, wait_for
 import player_fixture as FX
-PORT = 2596
+PORT = int(os.environ.get("DIT_TEST_PORT", 2596))
 SB = __import__("tempfile").gettempdir() + "/dit-sandbox/dit-server"
 os.makedirs(SANDBOX, exist_ok=True)
 root = tempfile.mkdtemp(prefix="uipl-", dir=SANDBOX)
@@ -127,13 +127,13 @@ try:
         pg.click('[data-mute="r0"]'); closep()
         openp("thumb"); ok("choice-kept-across-clips", S()["src"] == "both"); closep()
         ST["scenario"] = "norec"; openp("thumb")
-        dis = pg.locator('[data-src="recorder"]').is_disabled(); why = pg.inner_text(".pl-why"); ok("recorder-disabled-with-reason", dis and "recorder" in why.lower(), why); ok("fallback-to-camera", S()["src"] == "camera"); closep(); ST["scenario"] = "ready"
+        dis = pg.locator('[data-src="recorder"]').is_disabled(); why = pg.get_attribute('[data-src="recorder"]', "title"); ok("recorder-disabled-with-reason", dis and "recorder" in why.lower(), why); ok("fallback-to-camera", S()["src"] == "camera"); closep(); ST["scenario"] = "ready"
 
         # ---------------- LUT on / No LUT, remembered per camera
-        openp("thumb"); wait("DITPlayer.state().gl"); ok("lut-auto-on", S()["lut"] and pg.inner_text('[data-pl="lut"]') == "LUT on", pg.inner_text('[data-pl="lut"]'))
+        openp("thumb"); wait("DITPlayer.state().gl"); ok("lut-auto-on", S()["lut"] and pg.inner_text('.pl-tools [data-pl="lut"]').lower() == "lut on", pg.inner_text('.pl-tools [data-pl="lut"]'))
         pg.keyboard.press("Home"); sl(.5); a = px(".pl-cv", 220, 40); pg.keyboard.press("l"); sl(.4); bl = pg.evaluate("()=>{const v=document.querySelector('.pl-win video'),t=document.createElement('canvas');t.width=v.videoWidth;t.height=v.videoHeight;const g=t.getContext('2d');g.drawImage(v,0,0);return Array.from(g.getImageData(137,25,1,1).data)}")
         ok("lut-changes-the-picture", bl is not None and a != bl and sum(abs(x - y) for x, y in zip(a[:3], bl[:3])) > 12, (a, bl))
-        ok("no-lut-label", not S()["lut"] and pg.inner_text('[data-pl="lut"]') == "No LUT" and "No LUT" in pg.inner_text("#pl-badge"))
+        ok("no-lut-label", not S()["lut"] and pg.inner_text('.pl-tools [data-pl="lut"]').lower() == "no lut" and "No LUT" in pg.inner_text("#pl-badge"))
         pg.keyboard.press("l"); sl(.3); ok("lut-back-on", S()["lut"])
         stored = json.loads(pg.evaluate("localStorage.getItem('dit-pl-lut')")); ok("lut-remembered-per-camera", any(v.get("on") is True for v in stored.values()), stored)
         pg.keyboard.press("l"); closep(); openp("thumb"); wait("DITPlayer.state().gl"); sl(.5); ok("lut-off-remembered", not S()["lut"]); pg.keyboard.press("l")
@@ -199,14 +199,14 @@ try:
         pg.click('[data-pl="split"]'); closep()
 
         # ---------------- overlays: several frames at once, mask, grid, safe, drag, sets, O, sliders
-        openp("thumb"); out["dbg"] = pg.evaluate("()=>['ov','play'].map(k=>{const e=document.querySelector('[data-pl='+k+']');return e.getBoundingClientRect().toJSON()}).concat([document.querySelector('.pl-win').getBoundingClientRect().toJSON(),document.querySelector('.pl-stage').getBoundingClientRect().toJSON(),[innerWidth,innerHeight]])"); print(out["dbg"]); pg.click('[data-pl="ov"]'); pg.wait_for_selector(".pl-menu")
+        openp("thumb"); out["dbg"] = pg.evaluate("()=>['ov','play'].map(k=>{const e=document.querySelector('[data-pl='+k+']');return e.getBoundingClientRect().toJSON()}).concat([document.querySelector('.pl-win').getBoundingClientRect().toJSON(),document.querySelector('.pl-stage').getBoundingClientRect().toJSON(),[innerWidth,innerHeight]])"); print(out["dbg"]); pg.click('.pl-tools [data-pl="ov"]'); pg.wait_for_selector(".pl-menu")
         pg.click('[data-ovr="16:9"]'); pg.click('[data-ovr="9:16"]'); sl(.3); ok("two-frames", pg.locator(".ov-fr").count() == 2)
         ok("distinct-colours", len(set(pg.eval_on_selector_all(".ov-fr", "n=>n.map(x=>getComputedStyle(x).borderTopColor)"))) == 2 and pg.locator(".ov-lab").count() == 2)
         ok("mask", pg.locator(".ov-mask").count() == 1); ok("labels", "9:16" in pg.inner_text("#pl-guides"))
-        r1 = pg.eval_on_selector(".ov-fr:nth-child(2)", "e=>e.getBoundingClientRect().toJSON()"); fr_ = pg.eval_on_selector("#pl-frame", "e=>e.getBoundingClientRect().toJSON()")
+        r1 = pg.eval_on_selector(".ov-fr:has([data-ovdrag=\"9:16\"])", "e=>e.getBoundingClientRect().toJSON()"); fr_ = pg.eval_on_selector("#pl-frame", "e=>e.getBoundingClientRect().toJSON()")
         ok("vertical-inside-landscape-centred", abs((r1["x"] + r1["width"] / 2) - (fr_["x"] + fr_["width"] / 2)) < 3 and r1["height"] <= fr_["height"] + 1 and r1["width"] < fr_["width"] * .4, (r1, fr_))
         lab = pg.locator('[data-ovdrag="9:16"]'); lb = lab.bounding_box(); pg.mouse.move(lb["x"] + 5, lb["y"] + 5); pg.mouse.down(); pg.mouse.move(lb["x"] + 80, lb["y"] + 5, steps=4); pg.mouse.up(); sl(.2)
-        r2 = pg.eval_on_selector(".ov-fr:nth-child(2)", "e=>e.getBoundingClientRect().toJSON()"); ok("vertical-draggable", r2["x"] > r1["x"] + 40, (r1["x"], r2["x"]))
+        r2 = pg.eval_on_selector(".ov-fr:has([data-ovdrag=\"9:16\"])", "e=>e.getBoundingClientRect().toJSON()"); ok("vertical-draggable", r2["x"] > r1["x"] + 40, (r1["x"], r2["x"]))
         pg.check('[data-ovx="cross"]'); pg.check('[data-ovx="thirds"]'); pg.select_option("[data-ovsafe]", "93/90"); sl(.2)
         ok("extras", pg.locator(".ov-grid .cr").count() == 2 and pg.locator(".ov-grid .gv:not(.cr)").count() == 2 and pg.locator(".ov-grid .sf").count() == 2)
         slm = pg.locator('.pl-menu [data-op="mask"]'); slm.focus(); v0 = int(slm.input_value()); pg.keyboard.press("ArrowRight"); v1 = int(slm.input_value()); pg.keyboard.press("Shift+ArrowRight"); v2 = int(slm.input_value()); pg.keyboard.press("ArrowLeft"); v3 = int(slm.input_value())
@@ -246,7 +246,7 @@ try:
             pg.evaluate("t=>DITTheme.set(t)", theme)
             for w, h in ((1440, 1000), (390, 844)):
                 pg.set_viewport_size({"width": w, "height": h}); sl(.3); openp("thumb")
-                pg.keyboard.press("f"); pg.keyboard.press("p"); pg.click('[data-pl="ov"]'); pg.wait_for_selector(".pl-menu"); sl(.3)
+                pg.keyboard.press("f"); pg.keyboard.press("p"); pg.click('.pl-tools [data-pl="ov"]'); pg.wait_for_selector(".pl-menu"); sl(.3)
                 r = pg.evaluate(AUDIT); audits["%s:%d:menu" % (theme, w)] = r; ok("audit-%s-%d-menu" % (theme, w), not r["bad"] and not r["left"], r)
                 pg.keyboard.press("Escape"); r = pg.evaluate(AUDIT); ok("audit-%s-%d" % (theme, w), not r["bad"] and not r["left"], r)
                 if w == 390:

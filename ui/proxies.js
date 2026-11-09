@@ -282,7 +282,9 @@ const DITProxies = (() => {
   function formHtml(o, T) {
     const tile = (p) => `<button type="button" class="pcard px-tile" data-pxp="${esc(p.id)}" aria-pressed="${o.id === p.id}"><b>${esc(p.name)}</b><span class="ex">${esc(p.hint || HINT[p.id] || 'Saved preset')}</span></button>`;
     const lut = o.lut, lk = o.lockTc;
-    return `<p class="nle-lead"><b>Same names, same frame rate and timecode as the source.</b> Only the picture size, codec, sound, LUT and what is burned in change.</p>
+    /* the Before / After preview is pinned under the dialog title (position: sticky), so it stays in view at any scroll position (UI round 2, item i) */
+    return `<div class="px-pvw" id="px-pvw"${T.clips.length ? '' : ' hidden'}><div class="px-pv" id="px-pv"><div class="px-pvc"><b class="small muted">Before</b><div class="px-fr" id="px-before"><img alt="First frame before"></div></div><div class="px-pvc"><b class="small muted">After</b><div class="px-fr" id="px-after"><canvas></canvas><img alt="First frame after" class="px-raw"><div class="px-ov" id="px-ov"></div></div></div></div><div class="small muted px-pvn" id="px-pvn"></div></div>
+      <p class="nle-lead"><b>Same names, same frame rate and timecode as the source.</b> Only the picture size, codec, sound, LUT and what is burned in change.</p>
       <div class="pcards px-tiles">${D.presets.map(tile).join('')}</div>
       <div class="px-tgt small muted">For <b>${esc(T.label)}</b>${T.all ? ' (nothing is ticked on the Clips page)' : ''}${T.clips.length ? '' : '. No video clips were found yet. Offload a card first, or open Clips and tick the clips you want.'}</div>
       <fieldset><legend>${T.hook ? 'Format, size and sound' : 'Options'}</legend><div class="row">
@@ -298,8 +300,7 @@ const DITProxies = (() => {
       <fieldset><legend>Burned-in timecode</legend><div class="seg" role="radiogroup" aria-label="Burned-in timecode">${[['off', 'Off'], ['source', 'Source TC'], ['file', 'File TC'], ['frames', 'Frame count']].map(([v, l]) => `<label><input type="radio" name="px-bn" value="${v}" data-pxo="burn" ${o.burn === v ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div><div class="small muted">visible on the picture. Position, size and opacity are the Timecode item below.</div></fieldset></div>
       <fieldset><legend>Watermark and burn-in</legend><div class="row"><button type="button" class="btn" data-pxwm aria-pressed="${o.wm.on}">${o.wm.on ? 'Watermark on' : 'Watermark off'}</button><label class="chk"><input type="checkbox" data-pxlink ${o.link ? 'checked' : ''}> Link timecode and clip name (they move together)</label>
         <span class="small muted">Quick place:</span><span class="px-spots" role="group" aria-label="Quick place for the selected item">${SPOTS.map(([k, l]) => `<button type="button" class="btn" data-pxspot="${k}" title="${l}" aria-label="${l}"><i class="sp ${k}"></i></button>`).join('')}</span></div>
-        <div class="px-pv" id="px-pv"${T.clips.length ? '' : ' hidden'}><div class="px-pvc"><b class="small muted">Before</b><div class="px-fr" id="px-before"><img alt="First frame before"></div></div><div class="px-pvc"><b class="small muted">After</b><div class="px-fr" id="px-after"><canvas></canvas><img alt="First frame after" class="px-raw"><div class="px-ov" id="px-ov"></div></div></div></div>
-        <div class="small muted" id="px-pvn"></div><div class="px-items" id="px-items">${itemsHtml(o)}</div></fieldset>
+        <div class="px-items" id="px-items">${itemsHtml(o)}</div></fieldset>
       ${T.hook ? T.hook.html(o, T) : ''}<div class="px-est small" id="px-est" aria-live="polite"></div>`;   /* SOLO: the 2T5 DIT+ Player adds Range / Output groups here (ui/solo.js) */
   }
   async function open(sel) {
@@ -313,6 +314,7 @@ const DITProxies = (() => {
     D = { T, presets: pres, luts, showId, o: full(start), dlg: null, img: null, selItem: 'tc', gl: null };
     if (T.hook && T.hook.init) T.hook.init(D.o, D);          /* SOLO: sound and LUT start from what the player is showing */
     const dlg = KIT.dialog({ title: (sel && sel.title) || 'Make proxies / dailies', wide: true, html: '<div id="px-root"></div>', onclose: () => { D = null; } }); D.dlg = dlg;
+    { const hd = $('header', dlg.el); if (hd) dlg.el.style.setProperty('--px-top', hd.offsetHeight + 'px'); }
     if (T.hook) dlg.el.classList.add('px-solo');            /* SOLO: a settings drawer from the right edge (ui/solo.css) */
     const root = $('#px-root', dlg.el); D.root = root; paint(); root.addEventListener('click', onClick); root.addEventListener('input', onInput); root.addEventListener('change', onInput); root.addEventListener('pointerdown', onPointer); root.addEventListener('keydown', onKey);
     first(T.clips[0]);

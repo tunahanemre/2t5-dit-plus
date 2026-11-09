@@ -32,8 +32,13 @@ html.powersaver .pulse i,html.powersaver .live i,html.powersaver .ph.cur::before
 .px-tile{min-height:92px}
 .px-two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .px-two fieldset{margin:12px 0 0}
-.px-pv[hidden]{display:none}.px-pv{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:10px 0 4px}.px-pvc{min-width:0}
-.px-fr{position:relative;aspect-ratio:16/9;background:#000;overflow:hidden;border:1px solid var(--line2);container-type:size}
+/* the preview is pinned under the title bar: it stays visible at any scroll position (--px-top = the title bar height, set by proxies.js) */
+.px-pvw{position:sticky;top:var(--px-top,57px);z-index:1;background:var(--surface);border-bottom:1px solid var(--line);padding:8px 0 6px;margin:0 0 6px;--pvh:150px}
+.px-pvw[hidden]{display:none}
+.px-pv{display:flex;gap:10px;margin:0;justify-content:flex-start}.px-pvc{min-width:0;flex:none}
+.px-pvn{height:18px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;margin-top:4px}
+.px-fr{position:relative;width:calc(var(--pvh) * 16 / 9);height:var(--pvh);background:#000;overflow:hidden;border:1px solid var(--line2);container-type:size}
+@media (max-width:760px){.px-pvw{--pvh:96px}}
 .px-fr img,.px-fr canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;display:block}
 .px-ov{position:absolute;inset:0;user-select:none}
 .px-it{position:absolute;white-space:nowrap;line-height:1.2;font-family:var(--mono);font-weight:700;cursor:move;touch-action:none;outline:1px dashed transparent}.px-it:hover{outline-color:rgba(255,255,255,.7)}
