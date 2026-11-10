@@ -137,7 +137,7 @@ function otherCard(c) {
 function resolveForm(c) {
   const cams = (S.proj && S.proj.cameras) || [];
   if (!cams.length) return `<div class="panel" data-form><b>Which camera is this card from?</b><div class="note info">This project has no camera yet. Add one here, then file the card under it.</div>
-  <div class="row"><label class="f">Camera name<input id="rf-new" placeholder="Cam A" size="10"></label><label class="f">Model (optional)<input id="rf-newm" placeholder="FX6" size="10"></label><button class="btn pri" data-a="rfaddcam">Add camera</button><button class="btn" data-a="cancelform">Cancel</button></div></div>`;
+  <div class="row mp-row"><label class="f">Camera name<input id="rf-new" placeholder="${esc(window.DITModelPick ? DITModelPick.nextName(cams) : 'Cam A')}" size="10"></label><div class="f"><label for="rf-newm">Model (optional)</label><span class="mp" data-mp><input id="rf-newm" data-mp-input role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="rf-newm-list" autocomplete="off" spellcheck="false" placeholder="Search the list or type your own" size="26"><ul id="rf-newm-list" role="listbox" aria-label="Camera models" hidden></ul><span class="sr mp-say" aria-live="polite"></span></span></div><button class="btn pri" data-a="rfaddcam">Add camera</button><button class="btn" data-a="cancelform">Cancel</button></div></div>`;
   return `<div class="panel" data-form><b>Which camera is this card from?</b><div class="row"><label class="f">Camera<select id="rf-cam">${cams.map((x) => `<option value="${x.id}">${esc(x.label)} ${esc(x.model || '')}</option>`).join('')}</select></label>
   <label class="f">Card label<input id="rf-card" placeholder="B02" size="8"></label><label class="f">Operator<input id="rf-op" placeholder="optional" size="12"></label></div>
   <label class="chk"><input type="checkbox" id="rf-id"> also write a small ID file to this card (the only write that can ever reach a card)</label>
@@ -457,7 +457,8 @@ document.addEventListener('click', async (e) => {
     case 'rfaddcam': {
       const nm = (v('#rf-new') || '').trim(); if (!nm) { toast('Type a camera name first, for example Cam A', 3500); return; }
       const p = S.st.project; if (!p) { toast('Pick a project in Setup first', 3500); return; }
-      const r = await act('/camera', { project_id: p.id, label: nm, gear_uid: null, brand: '', model: (v('#rf-newm') || '').trim(), body_serial: '', operator: '', formats: '', model_id: null, lenses: [] }, 'Camera added');
+      const pk = window.DITModelPick ? DITModelPick.read($('#rf-newm')) : { model_id: null, brand: '', model: (v('#rf-newm') || '').trim() };      /* picked from the list = its id is stored; typed text is kept as the model */
+      const r = await act('/camera', { project_id: p.id, label: nm, gear_uid: null, brand: pk.brand, model: pk.model, body_serial: '', operator: '', formats: '', model_id: pk.model_id, lenses: [] }, 'Camera added');
       if (r) { S.proj = await api('/project/' + p.id); S.sig.clear(); patchCards(S.st.cards); const f = $('#rf-cam'); if (f) f.focus(); }
       return;
     }
