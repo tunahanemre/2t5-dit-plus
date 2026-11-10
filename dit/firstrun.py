@@ -58,10 +58,17 @@ def _spec(name):
         return False
 
 
+def _cmd_env(argv):
+    """The Tailscale CLI needs TAILSCALE_BE_CLI=1 under launchd's bare environment (else it tries to start its GUI and fails); every other command keeps the plain environment."""
+    if argv and os.path.basename(str(argv[0])).lower() == "tailscale":
+        return {**os.environ, "TAILSCALE_BE_CLI": "1"}
+    return None
+
+
 def _cmd(argv, timeout=5):
     """-> (returncode, text) or None when it could not run. Never raises."""
     try:
-        r = subprocess.run(argv, capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL)
+        r = subprocess.run(argv, capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL, env=_cmd_env(argv))
         return r.returncode, (r.stdout + r.stderr).decode(errors="replace").strip()
     except (OSError, subprocess.SubprocessError):
         return None

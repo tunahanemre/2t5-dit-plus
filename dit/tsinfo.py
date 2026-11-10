@@ -27,6 +27,11 @@ def cli():
     return None
 
 
+def cli_env():
+    """Environment for every Tailscale CLI call. DIT+ runs under launchd with a bare env: without TAILSCALE_BE_CLI=1 (or a TERM) the app binary tries to start the GUI and fails."""
+    return {**os.environ, "TAILSCALE_BE_CLI": "1"}
+
+
 def argv(path):
     """The only command line this module ever runs."""
     if path not in CANDS and path != TEST_CLI:
@@ -57,7 +62,7 @@ def _run():
     if not path:
         return {"installed": False, "state": "missing", "message": "Tailscale is not installed on this Mac.", "self": None, "peers": []}
     try:
-        r = subprocess.run(argv(path), capture_output=True, timeout=4, stdin=subprocess.DEVNULL)
+        r = subprocess.run(argv(path), capture_output=True, timeout=4, stdin=subprocess.DEVNULL, env=cli_env())
         j = json.loads(r.stdout.decode(errors="replace") or "null")
     except (OSError, subprocess.SubprocessError, ValueError):
         j = None
