@@ -65,6 +65,11 @@ FORMAT_RULES = [
      "records": "Broadcast WAV: the bext originator names the recorder (make + model), originator_reference is its unit id; iXML carries scene / take / tape / track names and may carry a serial",
      "yields": "recorder make + model (+ serial when iXML has one), start timecode, track names", "fs": "SD / CF exFAT or FAT32 (not read)", "hfs": None,
      "evidence": _ev(naming=UNV, serial=UNV, cards=UNV, fs=UNV, folder=UNV, sidecar=UNV)},
+    {"id": "dcim-camera", "name": "Hybrid / mirrorless bodies (Panasonic LUMIX, Nikon Z, Fujifilm X / GFX: DCIM movies)", "markers": [],
+     "naming": r"^(P\d{7}|_?DSC_?\d{4}|DSCF\d{4}|_DSC\d{4})\.(MOV|MP4|MXF)$",
+     "records": "DCIM/<nnn>_PANA / <nnn>NIKON / <nnn>_FUJI folders, one MOV or MP4 per clip; body model and serial from the clip's EXIF/QuickTime tags (exiftool)",
+     "yields": "model/serial from exiftool only", "fs": "SDXC / CFexpress / XQD exFAT, SDHC FAT32 (not read per model)", "hfs": None,
+     "evidence": _ev(cards=UNV, fs=UNV, naming=UNV, folder=UNV, sidecar=UNV, serial=UNV, split=UNV)},
     {"id": "phone", "name": "iPhone / Android phone", "markers": ["DCIM"], "naming": r"^(IMG|MVI|PXL|VID)_?\d+\.(MOV|MP4|HEIC|JPG)$",
      "records": "QuickTime/EXIF tags: Make, Model (com.apple.quicktime.model), software", "yields": "phone model", "fs": "internal storage", "hfs": None,
      "evidence": _ev(cards=UNV, fs=UNV, naming=UNV, folder=UNV, sidecar=UNV, serial=UNV)},
@@ -110,8 +115,8 @@ def read_evidence(mount, max_clips=3):
         hit = [m for m in r["markers"] if os.path.isdir(os.path.join(mount, m))]
         nm = re.compile(r["naming"], re.I)
         named = [n for n in names if nm.search(n)]
-        if (hit and r["id"] not in ("dji", "gopro", "phone", "insta360", "canon-eos")) or named:
-            if r["id"] in ("dji", "gopro", "phone", "insta360", "canon-eos") and not named:
+        if (hit and r["id"] not in ("dji", "gopro", "phone", "insta360", "canon-eos", "dcim-camera")) or named:
+            if r["id"] in ("dji", "gopro", "phone", "insta360", "canon-eos", "dcim-camera") and not named:
                 continue
             ev["formats"].append(r["id"])
             add("folder/naming", "format", r["name"], (hit[0] if hit else named[0]))

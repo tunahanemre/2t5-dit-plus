@@ -1,0 +1,10 @@
+/* Camera model picker (modelpick.js). The input is an ordinary field (same height as the others, --tap); the list OVERLAYS the page (absolute, z-index), so opening it moves nothing. Look A: radius 0. */
+.row.mp-row{align-items:flex-end}
+.mp{position:relative;display:block}
+.mp>input{width:100%}
+.mp>ul{position:absolute;left:0;top:calc(100% + 2px);z-index:60;min-width:100%;width:max-content;max-width:min(360px,90vw);max-height:min(320px,50vh);overflow:auto;margin:0;padding:0;list-style:none;border:1px solid var(--line2);background:var(--surface);color:var(--ink);box-shadow:0 8px 24px -8px rgb(0 0 0 / .5)}
+.mp>ul[hidden]{display:none}
+.mp-g{position:sticky;top:0;padding:var(--s1) var(--s3);background:var(--surface2);color:var(--muted);font-size:var(--t1);font-weight:700;letter-spacing:.04em;text-transform:uppercase}
+.mp [role="option"]{display:flex;align-items:center;min-height:var(--tap);padding:0 var(--s3);cursor:pointer;font-size:var(--t2)}
+.mp [role="option"]:hover,.mp [role="option"][aria-selected="true"]{background:color-mix(in srgb,var(--accent) 22%,var(--surface))}
+.mp-none{padding:var(--s3);color:var(--muted);font-size:var(--t1)}

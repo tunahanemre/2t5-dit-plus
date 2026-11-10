@@ -63,7 +63,68 @@ def _m(id, brand, model, fam, **over):
     return d
 
 
+# --- 2026-11-10: every brand he shoots on, by real model name, so the Add camera picker can offer them (id is stored on the camera as model_id). Names are the makers' own;
+# card / file-system facts for these rows are all "unverified" (no maker manual read yet). They sit BEFORE the older family rows so the first-match gear lookup finds the specific model first.
+_BMD_X = dict(_BMD, slots="unverified for this model", fs="unverified", hfs=False, split="unverified", formats="BRAW / ProRes by model", dual="unverified",
+              ev=dict(cards=UNVERIFIED, fs=UNVERIFIED, naming=UNVERIFIED, serial=UNVERIFIED, split=UNVERIFIED), src="knowledge only; Blackmagic manual for this model not read")
+_DCIM = dict(rule="dcim-camera", slots="unverified for this model (SD / CFexpress / XQD by model)", fs="unverified", hfs=False, split="unverified", formats="MOV / MP4 (H.264, H.265, ProRes or RAW by model)",
+             dual="unverified", ev=dict(cards=UNVERIFIED, fs=UNVERIFIED, naming=UNVERIFIED, serial=UNVERIFIED, split=UNVERIFIED), src="knowledge only; maker manual for this model not read")
+_NEW = [
+    # ARRI
+    *[_m("arri-" + k, "ARRI", n, _ARRI, match=m) for k, n, m in [
+        ("alexa-35-xtreme", "ALEXA 35 Xtreme", r"alexa ?35 ?xtreme"), ("alexa-35", "ALEXA 35", r"alexa ?35(?! ?xtreme)"), ("alexa-mini-lf", "ALEXA Mini LF", r"alexa ?mini ?lf"),
+        ("alexa-mini", "ALEXA Mini", r"alexa ?mini(?! ?lf)"), ("alexa-lf", "ALEXA LF", r"alexa ?lf"), ("alexa-265", "ALEXA 265", r"alexa ?265"), ("alexa-65", "ALEXA 65", r"alexa ?65"),
+        ("alexa-sxt", "ALEXA SXT", r"alexa ?sxt"), ("alexa-xt", "ALEXA XT", r"alexa ?xt(?! ?\w)"), ("alexa-classic", "ALEXA Classic", r"alexa ?classic"), ("amira", "AMIRA", r"amira")]],
+    # RED
+    *[_m("red-" + k, "RED", n, _RED, match=m) for k, n, m in [
+        ("v-raptor-xl-x", "V-RAPTOR XL [X] 8K VV", r"v-?raptor ?xl ?\[?x"), ("v-raptor-xl", "V-RAPTOR XL 8K VV", r"v-?raptor ?xl(?! ?\[?x)"), ("v-raptor-x", "V-RAPTOR [X] 8K VV", r"v-?raptor ?\[x\]|v-?raptor x(?!l)"),
+        ("v-raptor", "V-RAPTOR 8K VV", r"v-?raptor(?! ?(xl|\[?x))"), ("komodo-x", "KOMODO-X 6K", r"komodo ?-?x"), ("komodo", "KOMODO 6K", r"komodo(?! ?-?x)"),
+        ("raptor", "DSMC3 RAPTOR 8K VV", r"(?<!v)(?<!v-)raptor"), ("gemini", "DSMC2 GEMINI 5K S35", r"gemini"), ("helium", "DSMC2 HELIUM 8K S35", r"helium"), ("monstro", "DSMC2 MONSTRO 8K VV", r"monstro")]],
+    # Sony
+    _m("sony-fx2", "Sony", "ILME-FX2 (FX2)", _SONY_X, match=r"\bfx2\b"),
+    _m("sony-burano", "Sony", "BURANO (MPC-3610)", _SONY_X, match=r"burano"),
+    _m("sony-venice-2", "Sony", "VENICE 2 (6K / 8K sensor)", _SONY_X, match=r"venice ?2"),
+    _m("sony-fs7-2", "Sony", "PXW-FS7 II", _SONY_X, match=r"fs7"),
+    _m("sony-a7s3", "Sony", "Alpha 7S III (ILCE-7SM3)", _SONY_A, match=r"a7s ?(iii|3)|ilce-7sm3", ev=dict(cards=UNVERIFIED, fs=UNVERIFIED, split=UNVERIFIED), src="FX3 help guide used as sibling; a7S III guide not read"),
+    _m("sony-a7-4", "Sony", "Alpha 7 IV (ILCE-7M4)", _SONY_A, match=r"a7 ?(iv|4)\b|ilce-7m4", ev=dict(cards=UNVERIFIED, fs=UNVERIFIED, split=UNVERIFIED), src="FX3 help guide used as sibling; a7 IV guide not read"),
+    _m("sony-a1-2", "Sony", "Alpha 1 II (ILCE-1M2)", _SONY_A, match=r"\ba1 ?(ii|2)\b|ilce-1m2", ev=dict(cards=UNVERIFIED, fs=UNVERIFIED, split=UNVERIFIED), src="FX3 help guide used as sibling; a1 II guide not read"),
+    _m("sony-zv-e1", "Sony", "ZV-E1", _SONY_A, match=r"zv-?e1", slots="SD (unverified)", ev=dict(cards=UNVERIFIED, fs=UNVERIFIED, split=UNVERIFIED), src="FX3 help guide used as sibling; ZV-E1 guide not read"),
+    # Canon (C400 / C80 / C50 and the R bodies after the R5)
+    _m("canon-r5-2", "Canon", "EOS R5 Mark II", _CAN_CFX, match=r"r5 ?(mark|mk) ?ii", rule="canon-eos", ev=dict(cards=UNVERIFIED, fs=UNVERIFIED, split=UNVERIFIED), src="R5 manual used as sibling; R5 Mark II manual not read"),
+    _m("canon-r6-2", "Canon", "EOS R6 Mark II", _CAN_CFX, match=r"r6 ?(mark|mk) ?ii", rule="canon-eos", slots="2 x SD UHS-II (unverified)", ev=dict(cards=UNVERIFIED, fs=UNVERIFIED, split=UNVERIFIED), src="knowledge only"),
+    _m("canon-c400", "Canon", "EOS C400", _CAN_OLD, match=r"\bc400\b", slots="CFexpress Type B + SD (unverified)", formats="XF-AVC (MXF), Cinema RAW Light (CRM), MP4"),
+    _m("canon-c80", "Canon", "EOS C80", _CAN_OLD, match=r"\bc80\b", slots="CFexpress Type B + SD (unverified)", formats="XF-AVC (MXF), Cinema RAW Light (CRM), MP4"),
+    _m("canon-c50", "Canon", "EOS C50", _CAN_OLD, match=r"\bc50\b", slots="CFexpress Type B + SD (unverified)", formats="XF-AVC (MXF), Cinema RAW Light (CRM), MP4"),
+    # Blackmagic Design
+    *[_m("bmd-" + k, "Blackmagic Design", n, _BMD_X, match=m) for k, n, m in [
+        ("pocket-4k", "Pocket Cinema Camera 4K", r"pocket cinema camera 4k|bmpcc4k"), ("pocket-6k", "Pocket Cinema Camera 6K", r"pocket cinema camera 6k(?! ?(pro|g2))"),
+        ("pocket-6k-g2", "Pocket Cinema Camera 6K G2", r"6k g2"), ("cinema-6k", "Cinema Camera 6K", r"cinema camera 6k(?! ?pro)"), ("pyxis-6k", "PYXIS 6K", r"pyxis"),
+        ("ursa-cine-12k-lf", "URSA Cine 12K LF", r"ursa cine 12k"), ("ursa-cine-17k-65", "URSA Cine 17K 65", r"ursa cine 17k"), ("ursa-cine-immersive", "URSA Cine Immersive", r"ursa cine immersive"),
+        ("ursa-mini-pro-12k", "URSA Mini Pro 12K", r"ursa mini pro 12k")]],
+    # Panasonic / Nikon / Fujifilm
+    *[_m("panasonic-" + k, "Panasonic", n, _DCIM, match=m) for k, n, m in [
+        ("s1h", "LUMIX S1H", r"(?<![a-z])s1h"), ("s5-2", "LUMIX S5 II", r"s5 ?(ii|2)(?!x)"), ("s5-2x", "LUMIX S5 IIX", r"s5 ?iix|s5 ?2x"), ("gh7", "LUMIX GH7", r"gh7"), ("gh6", "LUMIX GH6", r"gh6"),
+        ("bs1h", "LUMIX BS1H", r"bs1h"), ("bgh1", "LUMIX BGH1", r"bgh1"), ("eva1", "AU-EVA1", r"eva1")]],
+    *[_m("nikon-" + k, "Nikon", n, _DCIM, match=m) for k, n, m in [
+        ("zr", "ZR", r"nikon zr\b"), ("z9", "Z9", r"nikon z ?9"), ("z8", "Z8", r"nikon z ?8"), ("z6-3", "Z6III", r"z ?6 ?(iii|3)"), ("zf", "Zf", r"nikon zf\b")]],
+    *[_m("fujifilm-" + k, "Fujifilm", n, _DCIM, match=m) for k, n, m in [
+        ("x-h2s", "X-H2S", r"x-?h2s"), ("x-h2", "X-H2", r"x-?h2(?!s)"), ("x-t5", "X-T5", r"x-?t5"), ("x-s20", "X-S20", r"x-?s20"), ("gfx100-ii", "GFX100 II", r"gfx ?100 ?(ii|2)"),
+        ("gfx100s", "GFX100S", r"gfx ?100s")]],
+    # DJI (specific models before the older "Osmo Action (4 / 5 Pro / 6)" row)
+    *[_m("dji-" + k, "DJI", n, _DJI, match=m) for k, n, m in [
+        ("osmo-action-6", "Osmo Action 6", r"osmo action ?6"), ("osmo-action-5-pro", "Osmo Action 5 Pro", r"osmo action ?5"), ("osmo-action-4", "Osmo Action 4", r"osmo action ?4"),
+        ("ronin-4d", "Ronin 4D", r"ronin ?4d"), ("mavic-3-pro-cine", "Mavic 3 Pro Cine", r"mavic ?3 ?pro ?cine")]],
+    # Insta360 models the older rows did not list
+    *[_m("insta360-" + k, "Insta360", n, _I360, match=m) for k, n, m in [
+        ("x2", "X2", r"insta360 x2"), ("ace", "Ace", r"insta360 ace(?! ?pro)"), ("go-3", "GO 3", r"go ?3(?!s)"), ("one-rs-1-inch", "ONE RS 1-Inch 360 Edition", r"one rs")]],
+    # Apple iPhone models before the 16 Pro
+    *[_m("iphone-" + k, "Apple", n, _IPHONE, match=m, slots="internal storage (no card)") for k, n, m in [
+        ("15-pro", "iPhone 15 Pro", r"iphone ?15 ?pro(?! ?max)"), ("15-pro-max", "iPhone 15 Pro Max", r"iphone ?15 ?pro ?max"),
+        ("16", "iPhone 16", r"iphone ?16(?! ?(pro|plus|e))"), ("17", "iPhone 17", r"iphone ?17(?! ?(pro|air))")]],
+]
+
 CATALOGUE = [
+    *_NEW,
     _m("bmd-pocket-6k-pro", "Blackmagic Design", "Pocket Cinema Camera 6K Pro", _BMD, match=r"pocket cinema camera 6k pro|bmpcc6k"),
     _m("sony-fx3", "Sony", "ILME-FX3 (FX3)", _SONY_A, match=r"\bfx3\b"),
     _m("sony-fx30", "Sony", "ILME-FX30 (FX30)", _SONY_A, match=r"\bfx30\b", ev=dict(cards=UNVERIFIED, fs=UNVERIFIED, split=UNVERIFIED), src="FX3 help guide used as sibling; FX30 guide not read"),
