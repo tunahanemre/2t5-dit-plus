@@ -41,7 +41,6 @@ body.sorting{user-select:none;cursor:grabbing}
 @media (max-width:760px){.frames{grid-template-columns:repeat(3,minmax(0,1fr))}.frames figure:nth-child(n+4){display:none}}
 
 /* ---------- Clips: filter, rows, link line ---------- */
-.subnav button[aria-pressed=true]{background:var(--accent);color:var(--accent-ink);box-shadow:0 0 20px -4px var(--glow-a)}
 .clr .nm{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .nmb{border:0;background:none;padding:0;text-align:left;color:inherit}.nmb:hover b{color:var(--accent)}
 .clr .meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap}

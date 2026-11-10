@@ -6,6 +6,7 @@ import json, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ui2_rig import Rig
 
+os.environ.setdefault("DIT_CLASSIC_SCROLLBARS", "1")      # the browser's ordinary 15 px scrollbar, as on a Mac with a mouse: a bar that comes or goes is a jump
 PORT = int(os.environ.get("UI_PORT", "2700"))
 shots = sys.argv[1] if len(sys.argv) > 1 else None
 if shots:
@@ -174,6 +175,54 @@ try:
     ok("phone-more-selected", ph.get_attribute("#tab-more", "aria-selected") == "true" and not ph.is_visible("#msheet"))
     ok("phone-no-hscroll", ph.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
     ok("phone-no-errors", not ph.errs, ph.errs[:3])
+    # 11. EVERY TAB ROW: walk each row of tabs (Settings pages, Sync pages, the Clips kind row) at 1440 and 390,
+    #     with and without a project. Switching must not move or resize any button of the row, the row itself, or the first block of the page, and must not change the page's usable width (sbw = the content column's width: it shrinks by 15 px when the page scrollbar comes).
+    #     The selected and unselected buttons share one set of metrics (border, padding, font weight, radius, height). Run with the browser's ordinary 15 px scrollbar (headless hides it).
+    ROWS = [("settings", ["setup", "alerts", "group", "agents", "system"], "#phead .subnav"), ("sync", ["lanes", "match"], "#phead .subnav")]
+    REC = """(rs) => { const row = document.querySelector(rs); if (!row) return null; const q = (e) => { const r = e.getBoundingClientRect(); return [Math.round(r.x*10)/10, Math.round(r.y*10)/10, Math.round(r.width*10)/10, Math.round(r.height*10)/10]; };
+      const bs = [...row.querySelectorAll('button')]; const f = [...document.querySelectorAll('#main > *')].find(e => !e.classList.contains('skel') && e.getBoundingClientRect().height > 0);
+      return {row: q(row), btns: bs.map(q), first: f ? q(f).slice(0, 2) : null, sbw: Math.round(document.querySelector('main').getBoundingClientRect().width*10)/10,
+        style: bs.map(b => { const c = getComputedStyle(b); return [c.borderTopWidth, c.borderRightWidth, c.borderBottomWidth, c.borderLeftWidth, c.paddingLeft, c.paddingRight, c.fontWeight, c.borderTopLeftRadius, Math.round(parseFloat(c.height)*10)/10].join('/'); }) }; }"""
+    def walk(pg, label, first_view, pages, rowsel, setter):
+        recs = []
+        for i, p in enumerate(pages):
+            if i == 0:
+                pg.evaluate("show('%s')" % p)
+            else:
+                pg.click('%s [data-go="%s"]' % (rowsel, p))
+            pg.wait_for_timeout(1100)
+            if setter:
+                pg.evaluate(setter); pg.evaluate("show('%s')" % p); pg.wait_for_timeout(900)
+            recs.append((p, pg.evaluate(REC, rowsel)))
+        base = recs[0][1]
+        bad = []
+        for p, r in recs[1:]:
+            if r is None or base is None or r["btns"] != base["btns"] or r["row"] != base["row"]:
+                bad.append((p, "row/buttons moved", base and base["btns"], r and r["btns"]))
+            elif r["first"] and base["first"] and any(abs(a - b) > .6 for a, b in zip(r["first"], base["first"])):
+                bad.append((p, "first block moved", base["first"], r["first"]))
+            elif r["sbw"] != base["sbw"]:
+                bad.append((p, "page scrollbar came or went", base["sbw"], r["sbw"]))
+        ok("tabrow-no-jump-" + label, not bad, bad[:2])
+        alls = {s for _, r in recs if r for s in r["style"]}
+        ok("tabrow-same-metrics-" + label, len(alls) == 1, alls)
+    pw_ = rig.page(1440, 900, "dark", mock=mock)
+    pn_ = rig.page(390, 844, "dark", mock=mock)
+    for pgx, w in ((pw_, "1440"), (pn_, "390")):
+        for name, pages, rowsel in ROWS:
+            walk(pgx, "%s-%s-project" % (name, w), pages[0], pages, rowsel, None)
+        walk(pgx, "sync-%s-noproject" % w, "lanes", ["lanes", "match"], "#phead .subnav", "S.st.project = null")
+        # the Clips kind row (All / Video / Sound / ...), a row inside the page
+        pgx.evaluate("show('library')"); pgx.wait_for_timeout(1200)
+        kinds = pgx.evaluate("[...document.querySelectorAll('#lkind [data-kind]')].filter(b=>b.offsetParent).map(b=>b.dataset.kind)")
+        recs = []
+        for k in kinds:
+            pgx.click('#lkind [data-kind="%s"]' % k); pgx.wait_for_timeout(900)
+            recs.append(pgx.evaluate(REC, "#lkind"))
+        bad = [i for i, r in enumerate(recs) if r["btns"] != recs[0]["btns"] or r["row"] != recs[0]["row"] or r["sbw"] != recs[0]["sbw"]]
+        ok("tabrow-no-jump-clips-kind-" + w, len(kinds) >= 2 and not bad, [recs[0]["btns"], [recs[i]["btns"] for i in bad][:1], recs[0]["sbw"], [recs[i]["sbw"] for i in bad][:1]])
+        ok("tabrow-same-metrics-clips-kind-" + w, len({s for r in recs for s in r["style"]}) == 1, {s for r in recs for s in r["style"]})
+        ok("tabrow-no-errors-" + w, not [e for e in pgx.errs if "404" not in e], pgx.errs[:3])
 finally:
     rig.close()
 fails = [k for k, v in T.items() if not v]
