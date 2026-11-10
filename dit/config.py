@@ -102,7 +102,8 @@ DEFAULTS = {
     "fps_standard": 25,              # only the fallback for timeline maths when a clip has no rate. It does NOT flag clips: a clip is checked against a frame rate the project, day or camera set (Expected settings) or DIT_FPS_STANDARD
     "keep_awake": True,
     "drive_format_enabled": True,    # Format a backup drive (dit/driveformat.py): off = the Drives tab shows no Format and every route refuses. Never a card.
-    "card_format_allowed": False,    # "Allow formatting camera cards in the app". OFF = a card is never formatted. Window only, never an agent, never the tailnet.
+    "telegram_mode": "important",    # "Telegram: completions and failures only (default) / everything" (2026-11-10). Every alert is in the app's bell either way; see dit/notify.py tg_tier()
+    "card_format_allowed": False,  # "Allow formatting camera cards in the app". OFF = a card is never formatted. Window only, never an agent, never the tailnet.
     "format_countdown_s": 5,         # the server-timed countdown between "arm" and "run"; the server floor is 5 s and cannot be lowered
 
     "assets_url": os.environ.get("DIT_ASSETS_URL", "").strip(),   # empty = no gear source: nothing is fetched or sent and the Gear card is hidden. The maintainer's Macs set DIT_ASSETS_URL in their launch file

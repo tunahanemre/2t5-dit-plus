@@ -40,6 +40,7 @@ def test_no_asset_link_means_no_network_and_no_gear_sent(w, monkeypatch):
 
 def test_digest_lists_every_alert_it_marks_sent(w):
     new_project(w)
+    db.set_setting("telegram_mode", "everything")             # digest mechanics with arbitrary kinds; the tiers are pinned in test_telegram_tiers.py
     w.tg.fail = True
     for i in range(40):
         lvl = "bad" if i % 10 == 9 else "warn"
@@ -59,6 +60,7 @@ def test_digest_lists_every_alert_it_marks_sent(w):
 
 def test_digest_failure_keeps_unsent_alerts_queued(w):
     new_project(w)
+    db.set_setting("telegram_mode", "everything")
     w.tg.fail = True
     for i in range(30):
         notify.alert("t%d" % i, "queued %d " % i + "y" * 100, dedupe="e%d" % i)
