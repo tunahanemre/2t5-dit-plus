@@ -134,7 +134,7 @@ def tailnet_ip():
     for exe in ("/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale"):
         if os.path.exists(exe):
             try:
-                out = subprocess.run([exe, "ip", "-4"], capture_output=True, text=True, timeout=5).stdout.split()
+                out = subprocess.run([exe, "ip", "-4"], capture_output=True, text=True, timeout=5, env={**os.environ, "TAILSCALE_BE_CLI": "1"}).stdout.split()
                 if out and out[0].startswith("100."):
                     return out[0]
             except Exception:
