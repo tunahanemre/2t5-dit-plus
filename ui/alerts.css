@@ -34,7 +34,8 @@
 .al-list{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
 .al-row{display:flex;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
 .al-sw{flex:none;width:10px;height:10px;margin-top:5px;background:var(--info)}
-.al-row[data-lv="act"] .al-sw,.al-toast .al-sw{background:var(--bad)}.al-row[data-lv="warn"] .al-sw{background:var(--warn)}.al-row.dim .al-sw{background:var(--faint)}
+.al-row[data-tone="bad"] .al-sw,.al-toast[data-tone="bad"] .al-sw{background:var(--bad)}.al-row[data-tone="warn"] .al-sw,.al-toast[data-tone="warn"] .al-sw{background:var(--warn)}
+.al-row[data-tone="ok"] .al-sw,.al-toast[data-tone="ok"] .al-sw{background:var(--ok)}.al-row[data-tone="info"] .al-sw,.al-toast[data-tone="info"] .al-sw{background:var(--info)}.al-row.dim .al-sw{background:var(--faint)}
 .al-main{flex:1;min-width:0}
 .al-top{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px}
 .al-src{font:800 14px var(--sans);overflow-wrap:anywhere}
@@ -54,7 +55,8 @@
 .al-drw :focus-visible,.al-toast :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 
 /* ---------- the toast: one compact message for a new alert that needs action ---------- */
-.al-toast{position:fixed;top:68px;right:16px;z-index:110;display:flex;align-items:center;gap:12px;width:min(440px,calc(100vw - 32px));padding:10px 8px 10px 14px;background:var(--surface2);border:1px solid var(--bad);box-shadow:var(--shadow);opacity:0;transform:translateY(-6px);transition:opacity .2s,transform .2s var(--ease)}
+.al-toast{position:fixed;top:68px;right:16px;z-index:110;display:flex;align-items:center;gap:12px;width:min(440px,calc(100vw - 32px));padding:10px 8px 10px 14px;background:var(--surface2);border:1px solid var(--info);box-shadow:var(--shadow);opacity:0;transform:translateY(-6px);transition:opacity .2s,transform .2s var(--ease)}
+.al-toast[data-tone="bad"]{border-color:var(--bad)}.al-toast[data-tone="warn"]{border-color:var(--warn)}.al-toast[data-tone="ok"]{border-color:var(--ok)}
 .al-toast.on{opacity:1;transform:none}
 .al-toast .al-sw{margin-top:0}
 .al-tx{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;font-size:13px}

@@ -285,7 +285,7 @@ const DITProxies = (() => {
     const opt = (v, t) => `<option value="${esc(v)}" ${cur === v ? 'selected' : ''}>${esc(t)}</option>`;
     return opt('auto', "Auto by camera (the viewing LUT for each clip's log)") + (shows.length || D.showId ? opt('show', 'Project show LUT' + (shows[0] ? ': ' + shows[0].name : '')) : '') + plain.map((l) => opt('file:' + l.id, l.name)).join('') + opt('upload', 'Upload .cube');
   }
-  /* ---- the Before | After preview: its own persistent box (page: the right column; dialog: the top of the body). Empty boxes show a calm placeholder, not alt text. ---- */
+  /* ---- the Before | After preview: its own persistent box (page: the sticky band at the top; dialog: the top of the body). Empty boxes show a calm placeholder, not alt text. ---- */
   function pvHtml() {
     const ph = '<div class="px-ph" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"><rect x="3" y="5" width="18" height="14"/><path d="M3 15l5-4 4 3 3-2 6 4"/></svg><span>No frame yet</span></div>';
     return `<div class="px-pvw" id="px-pvw"><div class="px-pv" id="px-pv"><div class="px-pvc"><b class="small muted">Before</b><div class="px-fr empty" id="px-before"><img alt="" hidden>${ph}</div></div><div class="px-pvc"><b class="small muted">After</b><div class="px-fr empty" id="px-after"><canvas hidden></canvas><img alt="" class="px-raw" hidden>${ph}<div class="px-ov" id="px-ov"></div></div></div></div><div class="small muted px-pvn" id="px-pvn">Looking for the first frame.</div></div>`;
@@ -341,10 +341,11 @@ const DITProxies = (() => {
     if (sel.hook) return openDialog(sel);
     P.sel = sel; await show('dailies');
   }
-  /* The Dailies page: settings on the left, the preview on the right (sticky in its own column; stacked above the settings on a phone) */
+  /* The Dailies page: the Before | After preview at the top (the content width, sticky under the header), the settings scroll beneath it */
   async function page(host) {
     await build(P.sel); D.page = true; D.root = host;
-    host.innerHTML = `<div class="pxp-grid"><div class="pxp-set" id="px-set"></div><aside class="pxp-pv" aria-label="Before and after preview"><div class="pxp-pvs">${pvHtml()}</div></aside></div>`;
+    host.innerHTML = `<div class="pxp-pvs" aria-label="Before and after preview">${pvHtml()}</div><div class="pxp-set" id="px-set"></div>`;
+    { const pv = $(".pxp-pvs", host), root = document.documentElement, put = () => { if (!document.contains(host)) { root.style.removeProperty("--pxp-pvh"); return false; } root.style.setProperty("--pxp-pvh", pv.offsetHeight + "px"); return true; }; put(); if (window.ResizeObserver) { const ro = new ResizeObserver(() => { if (!put()) ro.disconnect(); }); ro.observe(pv); } }
     bind(host); paint(); first(D.T.clips[0]);
   }
   /* The Player's export panel (standalone Player page only: it has no Dailies tab) */

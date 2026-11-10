@@ -29,14 +29,14 @@ window.DLC = (() => {
 
   /* walk the scroller top to bottom in steps; at each stop every control whose centre lies inside the scroller's visible box must be the element hit at its centre */
   function noOverlap(cfg) {
-    const host = $(cfg.host), X = scr(cfg), bad = [], R = X.R;
+    const host = $(cfg.host), X = scr(cfg), bad = [], R = X.R, pvEl = cfg.sticky && $(cfg.preview, host);
     const stops = 8, max = X.max; let checked = 0;
     for (let k = 0; k <= stops; k++) {
       X.set(Math.round(max * k / stops));
       $$(CONTROLS, host).filter(vis).forEach((e) => {
         let t = e; if (e.matches('input[type=radio],input[type=checkbox]')) t = e.closest('label') || e;     /* the visually hidden native input: test its label */
         const r = t.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-        if (cy < R.top + 1 || cy > R.bottom - 1 || cx < R.left || cx > R.right) return;                     /* scrolled out of the visible box: nothing to cover */
+        if (cy < Math.max(R.top, pvEl ? pvEl.getBoundingClientRect().bottom : 0) + 1 || cy > R.bottom - 1 || cx < R.left || cx > R.right) return;                     /* scrolled out of the visible box: nothing to cover */
         if (cy < 0 || cy > innerHeight || cx < 0 || cx > innerWidth) return;
         checked++; const hit = document.elementFromPoint(cx, cy);
         if (!hit || !(t === hit || t.contains(hit) || hit.contains(t) && hit !== host && !hit.matches('.dlg-body,.dw-body,.dlg,.dw-panel,.px-set,#px-root,[class*=scroll]'))) bad.push({ at: Math.round(X.y()), el: (t.dataset && Object.keys(t.dataset)[0]) || t.className || t.tagName, hit: hit && (hit.id || hit.className || hit.tagName) });
@@ -81,5 +81,26 @@ window.DLC = (() => {
   function diff(a, b) { const bad = []; Object.keys(a).forEach((k) => { if (!b[k] || a[k].some((v, i) => Math.abs(v - b[k][i]) > 1)) bad.push([k, a[k], b[k]]); }); return { ok: !bad.length, bad: bad.slice(0, 8) }; }
 
   function hSide(cfg) { const host = $(cfg.host); return { ok: document.documentElement.scrollWidth <= innerWidth + 1 && host.scrollWidth <= host.clientWidth + 1, sw: document.documentElement.scrollWidth, iw: innerWidth }; }
-  return { scrollers, oneScroller, noOverlap, previewClear, baselines, boxes, diff, hSide };
+  /* STICKY preview band on top: every control, when it is scrolled to or focused, ends up fully BELOW the band and is the element hit at its centre */
+  function reachable(cfg) {
+    const host = $(cfg.host), X = scr(cfg), pv = $(cfg.preview, host), bad = []; let n = 0;
+    $$(CONTROLS, host).filter(vis).forEach((e, i) => {
+      const t = e.matches('input[type=radio],input[type=checkbox]') ? (e.closest('label') || e) : e;
+      if (document.activeElement) document.activeElement.blur(); X.set(i % 2 ? 0 : X.max);                                  /* arrive from the top, then from the bottom */
+      try { (e.matches('.seg') ? (e.querySelector('input:checked') || e.querySelector('input')) : e).focus(); } catch (x) { return; }
+      const r = t.getBoundingClientRect(), pb = pv.getBoundingClientRect().bottom, hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); n++;
+      if (r.top < pb - 0.5 || !hit || !(t === hit || t.contains(hit) || hit.contains(t) && !hit.matches('.pxp-set,.panel,.pxp-sec,.pxp-g,.px-ir,.px-items,#px-set,#px-page,main'))) bad.push({ el: (e.dataset && Object.keys(e.dataset)[0]) || e.className || e.tagName, name: e.tagName + ':' + (e.name || '') + ':' + (e.value || '') + ':' + e.disabled + ':' + e.type, top: Math.round(r.top), pvBottom: Math.round(pb), hit: hit && (hit.id || (typeof hit.className === 'string' ? hit.className : hit.tagName)) });
+    });
+    X.set(0); return { ok: !bad.length && n > 20, checked: n, bad: bad.slice(0, 8) };
+  }
+  /* the band spans the page's content width (the target box and the page column), sits above every control at scroll 0, and is sticky under the header + banner band */
+  function band(cfg) {
+    const host = $(cfg.host), pv = $(cfg.preview, host), band = pv.closest('.pxp-pvs') || pv, X = scr(cfg); X.set(0);
+    const w = band.getBoundingClientRect().width, hw = host.getBoundingClientRect().width, tg = $('.pxp-tgt', host), tw = tg ? tg.getBoundingClientRect().width : hw;
+    const first = Math.min(...$$(CONTROLS, host).filter(vis).map((e) => e.getBoundingClientRect().top)), above = band.getBoundingClientRect().bottom <= first + 0.5;
+    const hdr = (document.querySelector('.app>.top') || { offsetHeight: 0 }).offsetHeight, bars = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--bars-h')) || 0;
+    X.set(Math.min(900, X.max)); const top = band.getBoundingClientRect().top; X.set(0);
+    return { ok: Math.abs(w - hw) <= 1 && Math.abs(w - tw) <= 1 && above && Math.abs(top - (hdr + bars)) <= 1.5 && getComputedStyle(band).position === 'sticky', w, hw, tw, above, stuckTop: top, want: hdr + bars };
+  }
+  return { scrollers, oneScroller, noOverlap, previewClear, reachable, band, baselines, boxes, diff, hSide };
 })();

@@ -765,7 +765,7 @@ class Hub:
             self.vols[v["mount"]] = v
             audit.log("card_waiting", name=v["name"], mount=v["mount"], note="remembered card, card_start is ask: nothing copied until 'Copy this card'")
             notify.alert("card_waiting", "%s is a remembered card. Nothing is copied until you press Copy this card (Setup lets you switch to starting by itself)." % v["name"],
-                         card_key=v["name"], level="warn", dedupe="cardwait:%s" % v.get("drive_key"), telegram=False)      # a full card sitting uncopied is a warning, not routine info
+                         card_key=v["name"], level="info", dedupe="cardwait:%s" % v.get("drive_key"), telegram=False)      # a remembered card waiting for the press is a choice for the DIT, not an error
             return
         if booted_done and not self.find_job_for(v):
             v["awaiting_copy"] = True                              # already offloaded before the restart and still plugged in: no new job by itself, only an explicit 'Copy this card'
@@ -777,7 +777,7 @@ class Hub:
             notify.resolve("cardwait:%s" % v["drive_key"])
         if not rolemod.may_offload():                  # fenced / not primary: the card is protected (read-only) but no copy starts here
             notify.alert("not_primary", "%s was plugged in, but this machine is not the primary (role: %s). Nothing was copied. Plug it into the primary." % (v["name"], rolemod.role()),
-                         card_key=v["name"], level="bad", dedupe="notprimary:%s" % (v.get("volume_uuid") or v["name"]))
+                         card_key=v["name"], level="warn", dedupe="notprimary:%s" % (v.get("volume_uuid") or v["name"]))
             return
         old = self.find_job_for(v)
         if old:
@@ -1139,7 +1139,7 @@ class Hub:
                     reason = "no backup drive connected: " + "; ".join(notes.values())
                     db.run("UPDATE job SET state='waiting', reason=? WHERE id=?", (reason, job_id))
                     notify.alert("no_drive", "Nothing was copied: no backup drive is connected. " + "; ".join(notes.values()) + ". It starts by itself when a drive is plugged in.",
-                                 card_key=key, level="bad", dedupe="nodrive:%s" % job_id, job_id=job_id)
+                                 card_key=key, level="warn", dedupe="nodrive:%s" % job_id, job_id=job_id)
                 return
             # card needed?
             pending = db.one("SELECT COUNT(*) n FROM job_file_dest WHERE job_id=? AND state NOT IN ('verified') AND role IN (%s)" % ",".join("?" * len(need_roles)), [job_id] + need_roles)["n"]
@@ -1409,7 +1409,7 @@ class Hub:
             meth = "%s+readback+%s" % (job["algo"], "source" if db.get_setting("source_verify", True) else "nosource")
             prev = db.get_setting("last_verify_method", None)
             if prev and prev != meth:
-                notify.alert("verify_method_changed", "The verification method changed from %s to %s. Check the settings before trusting new offloads." % (prev, meth), level="bad", dedupe="vm:%s:%s" % (prev, meth))
+                notify.alert("verify_method_changed", "The verification method changed from %s to %s. Check the settings before trusting new offloads." % (prev, meth), level="warn", dedupe="vm:%s:%s" % (prev, meth))
             db.set_setting("last_verify_method", meth)
         except Exception:
             log.exception("verify method")

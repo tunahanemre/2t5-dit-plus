@@ -3,10 +3,10 @@ ONE headless Playwright Chromium with a temp profile (a new context per theme an
 Checks (tests/ui_dailies_checks.js, loaded into the page), at 1440 and 390, Dark and Light:
   hand-off      Clips -> Make proxies keeps the selection ("1 clip selected" + Clear); Clear gives "all N clips"; opening the page starts NOTHING (no POST /api/proxies until the Start button is pressed)
   one scroller  no element in the page scrolls; the document is the one scroll container (no nested scrolling)
-  no overlap    scrolling top to bottom, elementFromPoint at the centre of every control returns that control (the sticky preview never covers a setting); the preview box never intersects a control box
+  no overlap    scrolling top to bottom, elementFromPoint at the centre of every control below the band returns that control
   baselines     every field in a visual row shares its label top, control top and control height (swatches use the same label / field pattern)
   no jumps      control boxes are identical with the frame blocked (placeholder) and loaded, and before / after the LUT toggle (the note line is reserved)
-  layout        1440: settings left, preview right and sticky inside its own column; 390: preview, then settings, then Start, then jobs; no sideways scroll; look A (radius 0)
+  layout        the Before / After band at the TOP, the content width, sticky under the header; then settings, Start, jobs (the same order at 390); no control hidden behind the band (focus / scroll to every control); no sideways scroll; look A (radius 0)
 Screenshots go to OUT.   usage: DIT_VENV_PY=<python> python3 tests/ui_dailies_layout.py OUT_DIR"""
 import json, os, subprocess, sys, tempfile, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -27,7 +27,7 @@ quiet_first_run(env["DIT_STATE_DIR"])
 srv = subprocess.Popen([py, os.path.join(here, "..", "server.py")], env=env, stdout=open(os.path.join(root, "srv.log"), "w"), stderr=subprocess.STDOUT)
 media = FX.make_media(os.path.join(root, "fxmedia"))
 CHK = open(os.path.join(here, "ui_dailies_checks.js")).read()
-CFG = {"host": "#px-page", "preview": "#px-pvw", "page": True}
+CFG = {"host": "#px-page", "preview": "#px-pvw", "page": True, "sticky": True}
 results, errs, made = [], [], []
 
 
@@ -81,19 +81,14 @@ try:
                 pg.evaluate("window.scrollTo(0,0)")
                 r = ev("c=>DLC.oneScroller(c)", CFG); ok("one-scroll-container-" + tag, r["ok"], r)
                 r = ev("c=>DLC.noOverlap(c)", CFG); ok("no-overlap-while-scrolling-" + tag, r["ok"], r)
-                r = ev("c=>DLC.previewClear(c)", CFG); ok("preview-never-covers-settings-" + tag, r["ok"], r)
+                r = ev("c=>DLC.reachable(c)", CFG); ok("no-control-hidden-behind-sticky-preview-" + tag, r["ok"], r)
+                r = ev("c=>DLC.band(c)", CFG); ok("preview-band-content-width-sticky-under-header-" + tag, r["ok"], r)
                 r = ev("c=>DLC.baselines(c)", CFG); ok("baselines-one-grid-" + tag, r["ok"], r)
                 r = ev("c=>DLC.hSide(c)", CFG); ok("no-sideways-scroll-" + tag, r["ok"], r)
                 geo = ev("""()=>{const g=(s)=>{const e=document.querySelector(s);if(!e)return null;const r=e.getBoundingClientRect();return{l:r.left,t:r.top+scrollY,r:r.right,b:r.bottom+scrollY,h:r.height}};
                   const rad=[...document.querySelectorAll('#px-page *')].filter(e=>parseFloat(getComputedStyle(e).borderTopLeftRadius)>0).length;
                   return{pv:g('#px-pvw'),set:g('#px-set'),go:g('.pxp-go'),jobs:g('.qpanel'),jinfo:(()=>{const q=document.querySelector('#queue-host');return q?[getComputedStyle(q).display,q.innerHTML.length,q.parentElement.id,q.parentElement.className]:null})(),rad,tgt:g('.pxp-tgt')}}""")
-                if w == 1440:
-                    ok("layout-settings-left-preview-right-" + tag, geo["pv"]["l"] >= geo["set"]["r"] - 1 and geo["jobs"]["t"] >= geo["go"]["b"] - 1, geo)
-                    pg.evaluate("window.scrollTo({top:700,behavior:'instant'})"); pg.wait_for_timeout(200)
-                    top = pg.evaluate("document.querySelector('#px-pvw').getBoundingClientRect().top"); ok("preview-sticky-in-its-column-" + tag, 60 <= top <= 90, top)
-                    pg.evaluate("window.scrollTo(0,0)")
-                else:
-                    ok("layout-stacked-preview-settings-start-jobs-" + tag, geo["pv"]["b"] <= geo["set"]["t"] + 40 and geo["go"]["b"] <= geo["jobs"]["t"] + 1, geo)
+                ok("order-preview-settings-start-jobs-" + tag, geo["pv"]["b"] <= geo["set"]["t"] + 1 and geo["set"]["b"] >= geo["go"]["b"] - 1 and geo["go"]["b"] <= geo["jobs"]["t"] + 1, geo)
                 ok("look-a-radius-0-" + tag, geo["rad"] == 0, geo["rad"])
                 # --- Clear: back to all clips, nothing started
                 pg.click("[data-pxclear]"); pg.wait_for_timeout(500); t = pg.inner_text(".px-tgt")
