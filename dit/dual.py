@@ -1057,6 +1057,15 @@ class PeerDown(Exception):
     pass
 
 
+class PeerMissing(PeerDown):
+    """The peer answered 404 for a file: it does not have it (deleted there, or never made). Not a reason to ask again at once."""
+    pass
+
+
+MISS_TRIES = 3                  # a file the peer answers 404 for this many times in a row is marked missing ...
+MISS_RETRY_S = float(os.environ.get("DIT_MISS_RETRY_S", "3600"))        # ... and asked for again only this often (the peer may get it later)
+
+
 def _call(base, path, params=None, timeout=6, method="GET", body=None, raw=False):
     n = node.get()
     full = path + (("?" + urllib.parse.urlencode(params)) if params else "")
@@ -1114,6 +1123,7 @@ class NodeSync(threading.Thread):
         self.st = {"state": "starting", "reason": "", "last_ok": None, "first_fail": None, "last_apply": 0.0, "peer": None, "left": None,
                    "skew_s": None, "held": 0, "files_pending": 0, "slot_choice": False, "applied_rows": 0}
         self.files_dirty = True
+        self.files_missing = 0       # files the peer has no copy of (404 three times): asked again only once an hour, not counted as "pending"
         self.refused = None
         self.pinfo = {}              # address -> what is known about that Mac (see _note)
         self._reached = None
@@ -1426,34 +1436,62 @@ class NodeSync(threading.Thread):
 
     # ---- files: Range, resume, sha256 ----
     def sync_files(self, base):
+        from . import visible
+        dead = visible.deleted_project_ids()            # files of a soft-deleted project are not pulled (they are hidden everywhere); empty on a plain database
+        jobdead = {}
+
+        def job_dead(jid):
+            if jid not in jobdead:
+                j = db.one("SELECT project_id FROM job WHERE id=?", (jid,))
+                jobdead[jid] = bool(j and j["project_id"] in dead)
+            return jobdead[jid]
         todo = []
-        for r in db.q("SELECT id,path,sha256,deleted_at,restored_at FROM report"):
-            if r["path"] and not is_deleted(r) and not os.path.isfile(r["path"]) and not db.one("SELECT 1 FROM trash_moves WHERE report_id=?", (r["id"],)):
+        for r in db.q("SELECT id,path,sha256,deleted_at,restored_at,project_id FROM report"):
+            if r["path"] and not is_deleted(r) and r["project_id"] not in dead and not os.path.isfile(r["path"]) and not db.one("SELECT 1 FROM trash_moves WHERE report_id=?", (r["id"],)):
                 todo.append((os.path.relpath(r["path"], config.DATA), r["sha256"]))
         for c in db.q("SELECT job_id,rel,thumb FROM clip WHERE thumb IS NOT NULL"):
-            if c["thumb"] and not os.path.isfile(c["thumb"]):
+            if c["thumb"] and not os.path.isfile(c["thumb"]) and not job_dead(c["job_id"]):
                 todo.append((os.path.relpath(c["thumb"], config.DATA), None))
         for c in db.q("SELECT job_id, meta_json FROM clip WHERE meta_json LIKE '%\"slate_read\"%'"):          # the small frame a slate was read from travels with the record
             try:
                 nm = (json.loads(c["meta_json"]).get("slate_read") or {}).get("thumb")
             except ValueError:
                 continue
-            if nm and os.path.basename(nm) == nm and not os.path.isfile(config.path("thumbs", str(c["job_id"]), nm)):
+            if nm and os.path.basename(nm) == nm and not os.path.isfile(config.path("thumbs", str(c["job_id"]), nm)) and not job_dead(c["job_id"]):
                 todo.append((os.path.join("thumbs", str(c["job_id"]), nm), None))
-        self._set(files_pending=len(todo))
-        for rel, sha in todo:
+        now = time.time()
+        miss = self.__dict__.setdefault("_miss", {})              # rel -> {"n": 404 answers in a row, "next": earliest next ask, "gave": marked missing}
+        for rel in [k for k in miss if k not in {t[0] for t in todo}]:
+            miss.pop(rel, None)                                   # the file arrived or is no longer wanted
+        due = [t for t in todo if not (miss.get(t[0]) or {}).get("gave") or miss[t[0]]["next"] <= now]
+        self._set(files_pending=len(due)); self.files_missing = len(todo) - len(due)          # kept off self.st: st is what the unauthenticated /api/node/link shows (test_sec_rel pins its fields)
+        for rel, sha in due:
             if self.stop.is_set():
                 return
             try:
                 self.fetch_file(base, rel, sha)
+            except PeerMissing as e:
+                m = miss.setdefault(rel, {"n": 0, "next": 0.0, "gave": False})
+                m["n"] += 1
+                if m["gave"]:
+                    m["next"] = now + MISS_RETRY_S                # asked again after the wait and still missing: wait again, say nothing
+                elif m["n"] >= MISS_TRIES:
+                    m["gave"], m["next"] = True, now + MISS_RETRY_S
+                    log.warning("file %s: the peer has no such file (%s); marked missing, asked again every %d s", rel, e, int(MISS_RETRY_S))
+                if m["gave"]:
+                    self._set(files_pending=self.st["files_pending"] - 1); self.files_missing += 1
+                continue
             except (PeerDown, OSError, ValueError) as e:
                 log.info("file %s: %s", rel, e)
                 continue
+            miss.pop(rel, None)
             self._set(files_pending=self.st["files_pending"] - 1)
         self.files_dirty = bool(self.st["files_pending"] > 0)
 
     def fetch_file(self, base, rel, sha_row):
         code, meta, _ = _call(base, "/api/node/filemeta", {"rel": rel}, timeout=60)
+        if code == 404:
+            raise PeerMissing("filemeta 404")
         if code != 200:
             raise PeerDown("filemeta %s" % code)
         dest = _safe_dest(rel)                                 # ValueError before anything is created

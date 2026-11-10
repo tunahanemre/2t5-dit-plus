@@ -224,8 +224,12 @@ def list_collections(include_deleted=False):
     rs = rows()
     out = []
     seen = set()
+    from . import visible
+    dead = visible.deleted_project_ids()                         # a collection of a soft-deleted project is hidden with it (its clips are not in the library either)
     for r in db.q("SELECT * FROM collection ORDER BY id DESC"):
         if not include_deleted and not _live(r):
+            continue
+        if r["project_id"] is not None and r["project_id"] in dead:
             continue
         if r["kind"] == "smart":                                  # the same filter made on both Macs lists once
             sig = (r["project_id"], r["name"], r["source_json"])
