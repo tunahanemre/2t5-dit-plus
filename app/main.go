@@ -14,6 +14,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/options/mac"
+	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 var buildStamp = "dev"
@@ -31,8 +32,9 @@ func env(k, d string) string {
 }
 
 func main() {
-	port := env("DIT_APP_PORT", "2560")
-	a := NewApp(port, env("DIT_APP_LABEL", "com.2t5.dit-server"), os.Getenv("DIT_APP_NO_LAUNCHD") == "1")
+	label := env("DIT_APP_LABEL", "com.2t5.dit-server")
+	port := ResolvePort(label) // this Mac's own server plist: the mini is on 2561, the MacBook on 2560 (the app assumed 2560 before 2026-11-10)
+	a := NewApp(port, label, os.Getenv("DIT_APP_NO_LAUNCHD") == "1")
 	if len(os.Args) > 1 && os.Args[1] == "--selftest" { // no window: attach / start / error logic only (used by the tests and the build script)
 		os.Exit(selftest(a))
 	}
@@ -44,6 +46,16 @@ func main() {
 		MinHeight: 600,
 		AssetServer: &assetserver.Options{
 			Handler: a.Handler(),
+		},
+		// ONE window: a second launch (Dock click while it runs, `open` again) brings the existing window to the front instead of starting another app or server.
+		SingleInstanceLock: &options.SingleInstanceLock{
+			UniqueId: "com.2t5.dit-app." + port,
+			OnSecondInstanceLaunch: func(options.SecondInstanceData) {
+				if c := a.getCtx(); c != nil {
+					wruntime.WindowUnminimise(c)
+					wruntime.Show(c)
+				}
+			},
 		},
 		OnStartup: func(ctx context.Context) { a.setCtx(ctx); a.startup() },
 		Bind:      []interface{}{&Shell{a: a}}, // REPORT-LINKS: window.go.main.Shell.{OpenURL,OpenReport,Reveal}
@@ -62,7 +74,9 @@ func main() {
 func selftest(a *App) int {
 	err := a.EnsureServer(20 * time.Second)
 	m, _ := a.Health()
-	out := map[string]any{"ok": err == nil, "port": a.port, "health": m}
+	// "dit": the health answer carries the DIT+ marker ("ok" key); a foreign program on the port fails the probe (EnsureServer/Health return foreignErr).
+	_, hasOK := m["ok"]
+	out := map[string]any{"ok": err == nil, "port": a.port, "dit": hasOK && err == nil, "health": m}
 	if err != nil {
 		out["error"] = err.Error()
 	}
