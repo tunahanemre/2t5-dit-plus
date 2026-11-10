@@ -84,3 +84,14 @@ def test_web_rows_are_bundled_with_their_source_and_rank_and_usable_by_the_calcu
     assert r["GB_min"] == pytest.approx(19.775, abs=1e-3) and r["rank"] == 1 and r["verified"] is False
     p = calc.plan([{"label": "A", "entry": r["id"], "hours": 1}], card_gb=1024)
     assert p["total_GB_min"] == pytest.approx(19.775, abs=1e-3) and p["cameras"][0]["card_minutes"] == pytest.approx(1024 * 0.95 / 19.775, abs=0.2)
+
+
+def test_formats_carry_the_fields_that_tell_rows_apart_and_a_family_name_is_exact():
+    """The calculator's list label is built from setting (3:1, Q5 ...) and size; formats() must hand them over (it once dropped them, so eight rows read the same)."""
+    fm = calc.formats("Blackmagic Pocket Cinema Camera 6K Pro / 6K G2")
+    braw = [e for e in fm if e["codec"] == "Blackmagic RAW" and e["w"] == 6144 and e["h"] == 3456]
+    assert len(braw) == 8 and len({e["setting"] for e in braw}) == 8 and {"3:1", "5:1", "8:1", "12:1"} <= {e["setting"] for e in braw}
+    assert all("resolution" in e and "setting" in e and "note" in e for e in fm)
+    a35 = calc.formats("ARRI ALEXA 35")
+    assert a35 and {e["family"] for e in a35} == {"ARRI ALEXA 35"}                       # not also the longer "ARRI ALEXA 35 Xtreme"
+    assert {e["family"] for e in calc.formats("alexa 35")} >= {"ARRI ALEXA 35", "ARRI ALEXA 35 Xtreme"}      # a part of a name still finds everything

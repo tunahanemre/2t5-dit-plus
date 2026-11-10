@@ -168,12 +168,12 @@ def cameras():
 def formats(camera=None):
     """Library rows for a camera. The name is matched case-insensitively and as part of a maker, family or camera model ("alexa 35" finds "ARRI ALEXA 35"). No camera = everything."""
     c = _norm(camera) if camera else None
-    out = []
-    for e in load()["entries"]:
-        if c and not any(c in n for n in {_norm(e["maker"]), _norm(e.get("family")), *(_norm(m) for m in (e.get("cameras") or []))} if n):
-            continue
-        out.append({k: e.get(k) for k in ("id", "maker", "family", "codec", "profile", "w", "h", "fps", "bit_depth", "chroma", "mbps", "method", "rank", "evidence", "verified", "source", "cameras")})
-    return out
+    rows = load()["entries"]
+    if c:
+        # A name that is exactly one family ("ARRI ALEXA 35") gives that family's rows only, not the longer family that contains it ("ARRI ALEXA 35 Xtreme").
+        exact = [e for e in rows if _norm(e.get("family") or e["codec"]) == c]
+        rows = exact or [e for e in rows if any(c in n for n in {_norm(e["maker"]), _norm(e.get("family")), *(_norm(m) for m in (e.get("cameras") or []))} if n)]
+    return [{k: e.get(k) for k in ("id", "maker", "family", "codec", "profile", "resolution", "w", "h", "fps", "setting", "bit_depth", "chroma", "mbps", "method", "rank", "evidence", "verified", "source", "note", "cameras")} for e in rows]
 
 
 def suggest(camera, n=6):
