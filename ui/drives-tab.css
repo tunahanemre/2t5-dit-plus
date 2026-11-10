@@ -24,9 +24,17 @@ button.dx-res:hover{background:var(--surface2)}
 
 /* drive cards: left-aligned, fixed rows */
 .dx-grid{align-items:stretch}
-.dx-card{display:grid;grid-template-rows:24px 28px 20px 40px 4px 36px;gap:var(--s2);align-content:start;text-align:left;padding:var(--s4)}
-.dx-card h3{display:flex;flex-wrap:nowrap;gap:var(--s2);min-width:0;height:24px;line-height:24px}
-.dx-tick{margin-left:auto;flex:none;display:inline-flex;align-items:center}
+/* 2026-11-10: the SAME landscape layout as the Offload drive cards (calc.css .dc.dr: left = name + chip, middle = status / facts / last indexed, right = actions), so every drive card in the app
+   looks alike. The tick box takes the drag handle's slot, the name starts at the same x on every card, the chip sits under the name, the buttons are one size in two columns. Rows inside the middle
+   column keep fixed heights, so every card is the same height (the old rule: no jump when a state changes). */
+.dx-card{text-align:left}
+.dc.dr.dx-card h3{grid-template-columns:26px minmax(0,1fr) auto}
+.dx-card h3 .dx-tick{grid-column:1;grid-row:1;margin:0;display:inline-flex;align-items:center;justify-self:start}
+.dx-card h3 .dx-nm{grid-column:2;grid-row:1}
+.dx-card h3 .fm-more{grid-column:3;grid-row:1}
+.dc.dr.dx-card h3>.dr-chips{grid-column:2 / -1}
+.dc.dr.dx-card>.foot.dx-act{grid-template-columns:repeat(2,minmax(0,1fr))}
+.dc.dr.dx-card>.foot.dx-act .dx-one{grid-column:1/-1}
 .dx-nm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dx-st{display:flex;gap:var(--s3);align-items:center;min-width:0;white-space:nowrap}
 .dx-kind{text-transform:uppercase;letter-spacing:.08em;flex:none}
