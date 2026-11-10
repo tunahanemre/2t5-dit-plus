@@ -16,6 +16,8 @@ REMOUNTS = []
 def ask(w, monkeypatch):
     db.set_setting("drive_ask", True)
     db.set_setting("card_start", "ask")
+    db.run("DELETE FROM drive_choice WHERE source='default'")               # these tests start from an EMPTY table of answers; the seeded default roles (STUDIO-SYS-01 / STUDIO-SYS-02 / A001) have their own tests (tests/test_drive_roles.py)
+    choice.refresh_registry()
     FACTS.clear(); REMOUNTS.clear()
     w.pop = []
     w.notes = []
@@ -337,10 +339,12 @@ def test_unplugging_a_pending_drive_withdraws_the_question(ask):
         w.hub.choose_drive(key, "card")
 
 
-def test_a_system_drive_with_a_leftover_choice_row_is_never_in_the_remembered_list(ask):
-    """UI round 2: Remembered drives never lists a system, excluded or Drive-copy volume, even when a drive_choice row exists for it (it shows only in the quiet 'System drives' note)."""
-    choice.remember({"name": "STUDIO-ARCHIVE-A", "volume_uuid": "U-SYS-1", "capacity": 10 ** 12}, "card")
+def test_every_remembered_drive_is_listed_including_the_ones_the_old_rule_hid(ask):
+    """2026-11-10: the remembered list shows a 2T5- drive and the locked Drive copy as well; each says what it can be."""
+    choice.remember({"name": "STUDIO-ARCHIVE-A", "volume_uuid": "U-SYS-1", "capacity": 10 ** 12}, "ignore")
     choice.remember({"name": "STUDIO-SYS-02", "volume_uuid": "U-SYS-2", "capacity": 10 ** 12}, "ignore")
     choice.remember({"name": "BACKUP-A", "volume_uuid": "U-OK-1", "capacity": 10 ** 12}, "target")
-    names = [r["name"] for r in choice.remembered(ask.hub)]
-    assert names == ["BACKUP-A"], names
+    rows = {r["name"]: r for r in choice.remembered(ask.hub)}
+    assert set(rows) == {"STUDIO-ARCHIVE-A", "STUDIO-SYS-02", "BACKUP-A"}, rows.keys()
+    assert rows["STUDIO-ARCHIVE-A"]["target_allowed"] is True and rows["STUDIO-ARCHIVE-A"]["card_allowed"] is False      # a normal drive he may set to Backup; never a camera card
+    assert rows["STUDIO-SYS-02"]["target_allowed"] is False                                                        # the Drive copy keeps its own lock

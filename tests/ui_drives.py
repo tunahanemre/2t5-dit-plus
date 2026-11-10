@@ -151,7 +151,7 @@ try:
         txt = pg.inner_text("#dv-scrim")
         for s in ("SONY_A001_CARD", "256", "exFAT", "Looks like a Sony card: PRIVATE/M4ROOT at the top.", "Copy this card", "Use as a backup drive", "Ignore this drive", "Suggested"):
             assert s.lower() in txt.lower(), (s, txt)
-        assert pg.locator(".dv-b").count() == 3
+        assert pg.locator(".dv-b").count() == 4          # card, backup, ignore, off limits
         # B1 (stranger-drives-player-04): when the suggestion is "Camera card" the dialog itself takes focus, never the Copy button, so a stray Enter cannot copy a whole drive
         assert pg.evaluate("document.activeElement.classList.contains('dv') && document.activeElement.closest('#dv-scrim') !== null"), "the dialog must have focus, not the Copy button"
         assert pg.evaluate("document.querySelector('#dv-scrim [data-def]').dataset.dvRole") == "card", "the suggested button must be the Camera card one"
@@ -180,7 +180,7 @@ try:
 
         # ---- 3. archive drive: no "Copy this card", the reason, ignore is the default
         arrive(D_ARCH)
-        assert pg.locator('[data-dv-role="card"]').count() == 0 and pg.locator(".dv-b").count() == 2
+        assert pg.locator('[data-dv-role="card"]').count() == 0 and pg.locator(".dv-b").count() == 3
         assert "can never be a camera card" in pg.inner_text(".dv-block") and pg.evaluate("document.activeElement.dataset.dvRole") == "ignore"
         shot("archive-card-hidden"); audit("prompt-archive")
         clear()
@@ -212,7 +212,7 @@ try:
 
         # ---- 6. read-only page: buttons disabled and say so
         M["ro"] = True; arrive(D_TARGET); pg.wait_for_timeout(1800)
-        assert pg.locator(".dv-b[disabled]").count() == 3 and "read-only" in pg.inner_text("#dv-scrim")
+        assert pg.locator(".dv-b[disabled]").count() == 4 and "read-only" in pg.inner_text("#dv-scrim")
         M["ro"] = False; clear(); pg.wait_for_timeout(1800)
 
         # ---- 7. Setup -> Drives

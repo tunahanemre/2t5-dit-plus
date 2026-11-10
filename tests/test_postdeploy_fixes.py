@@ -11,6 +11,7 @@ from test_drive_ask_once import ask, _vol, FACTS, REMOUNTS     # noqa: F401  (fi
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SYSTEM_NAMES = ("STUDIO-SYS-02", "STUDIO-SYS-03", "STUDIO-SYS-04", "STUDIO-ARCHIVE-A", "ARCH05")            # the five the live mini asked about on 2026-11-09
+SILENT = ("STUDIO-SYS-02",)                                                                   # 2026-11-10 (drive roles are his): of those five only the locked Drive-copy volume is still silent; the other four are asked about like any drive
 
 
 def _attach_all(w, names, **kw):
@@ -30,26 +31,28 @@ def _new_drive_alerts():
 # ======================================================================================================================================
 # A. system volumes never prompt
 # ======================================================================================================================================
-def test_five_system_drives_plugged_ask_nothing(ask):
+def test_the_old_system_names_are_asked_about_like_any_drive_except_the_locked_drive_copy(ask):
+    """2026-11-10: STUDIO-SYS-03, STUDIO-SYS-04, STUDIO-ARCHIVE-A and ARCH05 are NOT silenced any more. The popup asks; Backup can be picked; they are never a card.
+    Only the Drive-copy volume (its own lock) stays silent."""
     w = ask
     ms = _attach_all(w, SYSTEM_NAMES, dirs=["Projects"])
-    for m in ms:
-        assert w.hub.vols[m]["kind"] == "system", (m, w.hub.vols[m])
-    assert w.hub.pending_drives() == []
+    kinds = {n: w.hub.vols[m]["kind"] for n, m in zip(SYSTEM_NAMES, ms)}
+    assert kinds["STUDIO-SYS-02"] == "system" and all(kinds[n] == "needs_choice" for n in SYSTEM_NAMES[1:]), kinds
+    pend = {p["name"]: p for p in w.hub.pending_drives()}
+    assert set(pend) == set(SYSTEM_NAMES[1:])
+    assert all(p["target_allowed"] is True and p["suggestion"] == "target" for p in pend.values())
+    assert all(p["card_allowed"] is False for p in pend.values())                           # a camera card is what gets formatted: never
     st = api.state(w.hub)
-    assert st["drives_pending"] == 0 and st["pending_drives"] == []
-    assert _new_drive_alerts() == [] and not [a for a in st["alerts"] if a["kind"] in ("new_drive", "unclassified")]
-    assert w.notes == [] and not REMOUNTS                                  # no macOS notification, nothing remounted
-    assert db.q("SELECT * FROM drive_choice") == [] and db.q("SELECT * FROM drive") == []
-    assert not [c for c in st["cards"] if c["type"] in ("unclassified", "drive", "card")]
-    assert sorted(st["system_ignored"]) == sorted(["Drive copy (off)" if n == "STUDIO-SYS-02" else n for n in SYSTEM_NAMES])           # the one quiet line in Setup -> Drives
+    assert st["drives_pending"] == 4 and sorted(st["system_ignored"]) == ["Drive copy (off)"]
+    assert not REMOUNTS and db.q("SELECT * FROM drive_choice") == [] and db.q("SELECT * FROM drive") == []
     for m in ms:
         assert os.listdir(m) == ["Projects"]                               # never touched
 
 
-def test_excluded_and_suffixed_names_are_silent_too(ask):
+def test_off_limits_and_suffixed_names_are_silent(ask):
     w = ask
-    ms = _attach_all(w, ("A001", "STUDIO-SYS-04 1", "studio-sys-03", "４ＴＥ05"))
+    db.run("DELETE FROM setting WHERE key='role_seed_v2'"); choice.seed_roles()          # the `ask` fixture starts without the seeded defaults; this test is about them
+    ms = _attach_all(w, ("A001", "STUDIO-SYS-01 1", "a001 2"))
     assert all(w.hub.vols[m]["kind"] == "system" for m in ms)
     assert w.hub.pending_drives() == [] and _new_drive_alerts() == []
 
@@ -60,21 +63,6 @@ def test_an_ordinary_new_drive_still_asks_once(ask):
     assert w.hub.vols[m]["kind"] == "needs_choice"
     assert [p["name"] for p in w.hub.pending_drives()] == ["BACKUP-NEW"] and len(_new_drive_alerts()) == 1
 
-
-def test_classification_does_not_depend_on_drive_choice_rows(ask):
-    """The stopgap on the live mini wrote role=ignore / source=user rows. With them, without them, with a 'target' row: the same answer, and the rows are never deleted."""
-    w = ask
-    for role in (None, "ignore", "target", "card"):
-        db.run("DELETE FROM drive_choice")
-        if role:
-            for n in SYSTEM_NAMES:
-                choice.remember({"name": n, "volume_uuid": "U-" + n, "capacity": 10**12}, role, "user")
-        n_rows = len(db.q("SELECT * FROM drive_choice"))
-        for m in _attach_all(w, SYSTEM_NAMES):
-            assert w.hub.vols[m]["kind"] in ("system", "ignored"), (role, w.hub.vols[m]["kind"])
-        assert w.hub.pending_drives() == [] and _new_drive_alerts() == []
-        assert len(db.q("SELECT * FROM drive_choice")) == n_rows           # nothing deleted
-        assert not any(v.get("kind") in ("card", "drive") for v in w.hub.vols.values())
 
 def _seed_alerts():
     db.run("DELETE FROM alert"); db.run("DELETE FROM drive_choice"); db.run("DELETE FROM setting WHERE key='newdrive_system_cleanup_1'")
@@ -91,13 +79,13 @@ def test_startup_cleanup_resolves_old_new_drive_alerts_restorably_and_keeps_user
         choice.remember({"name": n, "volume_uuid": "U-" + n, "capacity": 10**12}, "ignore", "user")
     rows_before = db.q("SELECT * FROM drive_choice ORDER BY drive_key")
     n = choice.cleanup_system_prompts_once()
-    assert n == len(SYSTEM_NAMES)
+    assert n == len(SILENT)
     active = {r["card_key"] for r in db.q("SELECT card_key FROM alert WHERE active=1 AND kind='new_drive'")}
-    assert active == {"BACKUP-NEW"}
+    assert active == {"BACKUP-NEW"} | (set(SYSTEM_NAMES) - set(SILENT))
     assert db.one("SELECT active FROM alert WHERE id=?", (other,))["active"] == 1
     assert db.q("SELECT * FROM drive_choice ORDER BY drive_key") == rows_before         # user answers are never removed
     logged = {a["drive"]: a for a in audit.tail(300) if a.get("a") == "newdrive_system_cleanup"}
-    assert set(logged) == set(SYSTEM_NAMES)
+    assert set(logged) == set(SILENT)
     for nm, a in logged.items():
         assert a["row"]["id"] == ids[nm] and a["row"]["active"] == 1 and a["row"]["text"]          # the whole row: restore = UPDATE alert SET active=1 WHERE id=...
     assert choice.cleanup_system_prompts_once() == 0 and db.get_setting("newdrive_system_cleanup_1")     # once per Mac
@@ -114,10 +102,10 @@ def test_startup_cleanup_resolves_only_rows_this_mac_authored(w, monkeypatch):
     assert db.get_setting("newdrive_system_cleanup_1")                                   # lists are complete: stamped even though nothing was ours
     db.run("DELETE FROM setting WHERE key='newdrive_system_cleanup_1'")
     monkeypatch.setattr(node, "slot", lambda: 0)                                         # slot 0 owns them
-    assert choice.cleanup_system_prompts_once() == len(SYSTEM_NAMES)
+    assert choice.cleanup_system_prompts_once() == len(SILENT)
     # ... and the display hides the peer's re-activated rows whatever the cleanup did
     db.run("UPDATE alert SET active=1 WHERE kind='new_drive'")
-    assert {a["card_key"] for a in api.hide_silent_new_drive(db.q("SELECT * FROM alert WHERE active=1"))} == {"BACKUP-NEW"}
+    assert {a["card_key"] for a in api.hide_silent_new_drive(db.q("SELECT * FROM alert WHERE active=1"))} == {"BACKUP-NEW"} | (set(SYSTEM_NAMES) - set(SILENT))
 
 
 def test_startup_cleanup_stamps_only_when_system_and_excluded_lists_are_both_set(w, monkeypatch):
@@ -128,21 +116,21 @@ def test_startup_cleanup_stamps_only_when_system_and_excluded_lists_are_both_set
     monkeypatch.setattr(config, "EXCLUDED_VOLUMES", ("STUDIO-SYS-01",)); monkeypatch.setattr(config, "SYSTEM_VOLUMES", ())
     assert choice.cleanup_system_prompts_once() == 0 and not db.get_setting("newdrive_system_cleanup_1")
     monkeypatch.setattr(config, "SYSTEM_VOLUMES", ("STUDIO-SYS-04",))                         # both set: runs, and a name only on the system list is judged
-    assert choice.cleanup_system_prompts_once() == 2 and db.get_setting("newdrive_system_cleanup_1")      # STUDIO-SYS-04 (system list) + STUDIO-SYS-02 (the Drive-copy volume)
+    assert choice.cleanup_system_prompts_once() == 1 and db.get_setting("newdrive_system_cleanup_1")      # only STUDIO-SYS-02 (the Drive-copy volume) is still silent; STUDIO-SYS-04 is an ordinary drive now
 
 
 def test_startup_cleanup_audits_only_rows_that_changed(w, monkeypatch):
     ids = _seed_alerts()
     real_run = db.run
     def run(sql, args=()):                                                               # the UPDATE of one row does not take (another writer got there first)
-        if sql.startswith("UPDATE alert SET active=0 WHERE id=?") and args[0] == ids["STUDIO-SYS-03"]:
+        if sql.startswith("UPDATE alert SET active=0 WHERE id=?") and args[0] == ids["STUDIO-SYS-02"]:
             return None
         return real_run(sql, args)
     monkeypatch.setattr(db, "run", run)
     n = choice.cleanup_system_prompts_once()
     monkeypatch.setattr(db, "run", real_run)
     logged = {a["drive"] for a in audit.tail(300) if a.get("a") == "newdrive_system_cleanup"}
-    assert n == len(SYSTEM_NAMES) - 1 and "STUDIO-SYS-03" not in logged and len(logged) == n
+    assert n == len(SILENT) - 1 and "STUDIO-SYS-02" not in logged and len(logged) == n
 
 
 def test_hub_start_survives_a_raising_cleanup_step(w, monkeypatch):
@@ -169,40 +157,19 @@ def test_hub_start_survives_a_raising_cleanup_step(w, monkeypatch):
 
 def test_silenced_volume_writes_one_audit_line_and_no_probe_of_its_own(ask):
     w = ask
-    ms = _attach_all(w, ("STUDIO-SYS-04",), dirs=["Projects"])
-    _attach_all(w, ("STUDIO-SYS-04",), dirs=["Projects"])                                    # a second attach event of the same mount
-    lines = [a for a in audit.tail(300) if a.get("a") == "silent_system" and a.get("volume") == "STUDIO-SYS-04"]
-    assert len(lines) == 1 and lines[0]["why"] == "system_list" and lines[0]["mount"] == ms[0]
+    ms = _attach_all(w, ("STUDIO-SYS-02",), dirs=["Projects"])
+    _attach_all(w, ("STUDIO-SYS-02",), dirs=["Projects"])                                    # a second attach event of the same mount
+    lines = [a for a in audit.tail(300) if a.get("a") == "silent_system" and a.get("volume") == "STUDIO-SYS-02"]
+    assert len(lines) == 1 and lines[0]["why"] == "drive_copy" and lines[0]["mount"] == ms[0]
     assert os.listdir(ms[0]) == ["Projects"] and not REMOUNTS
 
 
-def test_a_pending_row_for_a_volume_the_list_learns_later_is_not_listed(ask, monkeypatch):
+def test_a_pending_row_for_a_volume_he_then_sets_to_off_limits_is_not_listed(ask):
     w = ask
     m, = _attach_all(w, ("LATE-ONE",))
     assert [p["name"] for p in w.hub.pending_drives()] == ["LATE-ONE"]
-    monkeypatch.setattr(config, "SYSTEM_VOLUMES", config.SYSTEM_VOLUMES + ("LATE-ONE",))
+    choice.remember({"name": "LATE-ONE", "volume_uuid": "U-LATE-ONE", "capacity": 10**12}, "off_limits")      # his role change in the app: the question is withdrawn
     assert w.hub.pending_drives() == []
-
-
-def test_mutation_without_the_system_guard_the_prompt_comes_back(ask, monkeypatch):
-    """Mutation check: switch the guard OFF (names never match) and the very scenario of the first test must show pending rows and alerts. If this ever stays empty, the guard
-    tests above would be passing for the wrong reason."""
-    w = ask
-    monkeypatch.setattr(guard, "system_volume_name", lambda *a: False)
-    monkeypatch.setattr(guard, "silent_system", lambda *a, **k: False)
-    monkeypatch.setattr(guard, "is_drive_copy", lambda n: False)
-    monkeypatch.setattr(guard, "excluded_name", lambda *a: False)
-    _attach_all(w, SYSTEM_NAMES, dirs=["Projects"])
-    assert len(w.hub.pending_drives()) >= 3 and len(_new_drive_alerts()) >= 3            # the regression this hotfix removes
-
-
-def test_mutation_only_the_gate_skip_removed_still_fails_a_guard_test(ask, monkeypatch):
-    """Second mutation: classify says 'unclassified' (the old behaviour) while is_silent_system is forced False -> prompts again."""
-    w = ask
-    monkeypatch.setattr(chain.Hub, "is_silent_system", staticmethod(lambda v: False))
-    monkeypatch.setattr(volumes, "classify", lambda v: ("unclassified", "unknown drive"))
-    _attach_all(w, SYSTEM_NAMES)
-    assert len(w.hub.pending_drives()) == len(SYSTEM_NAMES)
 
 
 # ======================================================================================================================================
@@ -223,7 +190,8 @@ def test_drive_copy_volume_is_not_a_target_while_locked_on_every_path(ask):
     assert row["target_allowed"] is False and row["target_blocked_why"] == why
     w.hub.vols[m] = v
     choice.remember({"name": "STUDIO-SYS-02", "volume_uuid": "U-STUDIO_SYS_02", "capacity": 10**12}, "ignore", "user")
-    assert not [r for r in choice.remembered(w.hub) if r["name"] == "STUDIO-SYS-02"]      # UI round 2: the Drive copy is never listed in the remembered list (hidden server-side), so it cannot be picked there at all
+    rr = [r for r in choice.remembered(w.hub) if r["name"] == "STUDIO-SYS-02"]            # 2026-11-10: every drive is listed (he sees it) ...
+    assert rr and rr[0]["target_allowed"] is False and "Drive copy" in rr[0]["target_blocked_why"]      # ... and the lock still says why it cannot be a backup drive
     rem = {"drive_key": db.one("SELECT drive_key FROM drive_choice WHERE role=?", ("ignore",))["drive_key"]}
     pend = choice.pending_item({**v, "mount": m, "drive_key": "kx"})
     assert pend["target_allowed"] is False and pend["target_blocked_why"]

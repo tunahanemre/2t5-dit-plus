@@ -250,7 +250,10 @@ def test_partial_env_lists_turn_format_off(monkeypatch):
     monkeypatch.setattr(config, "EXCLUDED_VOLUMES", ("A001",))
     assert df.lists_missing()
     monkeypatch.undo()
-    monkeypatch.setattr(config, "EXCLUDED_UUIDS", ())
+    monkeypatch.setattr(config, "EXCLUDED_UUIDS", ())                                           # 2026-11-10: a protected UUID no longer has to sit in an exclusion list (a backup drive can be format-protected)
+    assert not df.lists_missing()
+    monkeypatch.undo()
+    monkeypatch.setattr(df, "PROTECTED_UUIDS", ("not-a-uuid",))                                  # a malformed entry still fails closed
     assert df.lists_missing()
     assert "lists_missing" in [h["code"] for h in df.settings_hits()]
 

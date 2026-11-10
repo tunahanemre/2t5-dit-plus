@@ -169,22 +169,21 @@ def classify(v):
         return "system", "excluded volume (never a card, never a target)"
     try:
         if os.path.realpath(m) == "/" or guard.dev(m) == guard.dev("/"):
-            return "system", "boot volume"
+            return "system", "this Mac's system disk"          # by device class: Macintosh HD, Data, Preboot, Recovery, VM share the boot device
     except OSError:
         return "system", "unreadable"
     if v["internal"] and not v.get("disk_image"):
-        return "system", "internal disk"
+        return "system", "this Mac's internal disk"
     if v.get("disk_image") and not _disk_images_allowed():
         return "system", "disk image (an installer or a mounted file), not a drive: ignored without asking"
     names = (v.get("name"), v.get("volume_name"), os.path.basename(m.rstrip("/")))
-    if guard.system_volume_name(*names) or any(guard.is_drive_copy(n) for n in names if n):       # a system drive is never a card and never a backup drive, sentinel or not (review dp-2, 2026-11-09)
-        if any(guard.is_drive_copy(n) for n in names if n):                    # the Drive-copy volume (the Drive-copy volume, role D) keeps its own lock and its own behaviour
-            if not guard.drive_copy_enabled():                                  # locked: decided BEFORE any look at the volume (no sentinel stat on the Drive mirror), whatever it carries
-                return "system", "Drive-copy volume while Drive copy is switched off: never a card or a backup drive, ignored without asking"
-            if guard.sentinel_of(m):
-                return "drive", "system volume with a drive sentinel (written only under its dedicated folder)"
-            return "unclassified", "unknown drive: system volume, never a card; Prepare it as a destination to use it"      # switched on: reachable for Prepare (still never asked, see Hub._attach)
-        return "system", "system drive: never a card or a backup drive, ignored without asking"      # silent: no pending choice, no alert, no prompt (post-deploy 2026-11-09)
+    if any(guard.is_drive_copy(n) for n in names if n):                    # the Drive-copy volume (role D) keeps its own lock and its own behaviour
+        if not guard.drive_copy_enabled():                                  # locked: decided BEFORE any look at the volume (no sentinel stat on the Drive mirror), whatever it carries
+            return "system", "Drive-copy volume while Drive copy is switched off: never a card or a backup drive, ignored without asking"
+        if guard.sentinel_of(m):
+            return "drive", "system volume with a drive sentinel (written only under its dedicated folder)"
+        return "unclassified", "unknown drive: system volume, never a card; Prepare it as a destination to use it"      # switched on: reachable for Prepare (still never asked, see Hub._attach)
+    # A 2T5- name, a vault marker or an old "system" list entry is NO reason any more (2026-11-10): the drive is a normal one and the popup asks what it is.
     if guard.sentinel_of(m):
         return "drive", "has a drive sentinel"
     never = guard.never_card_reason(m, v.get("name"), v.get("volume_name"), os.path.basename(m.rstrip("/")))
@@ -217,7 +216,7 @@ def prepare_drive(mount, token):
         raise guard.GuardError(why)
     if guard.dev(mount) == guard.dev("/"):
         raise guard.GuardError("refusing the internal disk")
-    if guard.excluded_name(os.path.basename(mount)) or guard.excluded_uuid(guard.volume_uuid(mount)):
+    if guard.excluded_name(os.path.basename(mount), include_ignore=False) or guard.excluded_uuid(guard.volume_uuid(mount), include_ignore=False):
         raise guard.GuardError("refusing an excluded volume")
     p = os.path.join(mount, config.DRIVE_SENTINEL)
     if os.path.exists(p):

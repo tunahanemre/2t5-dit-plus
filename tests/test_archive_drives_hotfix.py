@@ -37,7 +37,7 @@ def test_big_drive_with_a_deep_bwf_soundbank_and_2t5_sentinels_is_not_a_card(w):
     """The real STUDIO-ARCHIVE-A shape: ASSETS/01-SFX-SOUNDBANK/02-S-AUDIO/x.wav (three levels down) plus .2t5-assets-drive and .system-vault-id."""
     m = _vol(w.root, "STUDIO-ARCHIVE-A", files=["ASSETS/01-SFX-SOUNDBANK/02-S-AUDIO/a.wav"], dirs=["2026-10-MOST-SHOW-SPONSOR/cam1"], markers=[".2t5-assets-drive", ".system-vault-id"])
     kind, why = _classify(m)
-    assert kind == "system" and "never a card" in why, (kind, why)               # a configured system drive: silently ignored (post-deploy 2026-11-09)
+    assert kind == "unclassified" and "never a card" in why, (kind, why)         # 2026-11-10: a normal drive the popup asks about (he can set it to Backup), never a card
 
 
 def test_deep_soundbank_alone_is_not_a_card_even_under_an_innocent_name_and_without_sentinels(w):

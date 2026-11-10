@@ -63,3 +63,15 @@ Remembered choices, `card_start` and the seed flag are per Mac and are **not** r
 ## Switch off (tests only)
 
 `DIT_DRIVE_ASK=0` in the environment or the setting `drive_ask` = false restores the old automatic chain. The test suite sets it for the older tests.
+
+## Drive roles are his, in the app (2026-11-10, branch feat/drive-roles-in-app)
+
+Requirement: no exclusion list; the app shows every drive and the user sets its role in the app.
+
+* Four roles, stored in `drive_choice.role`: **Camera card** (`card`), **Backup drive** (`target`), **Ignore** (`ignore`), **Off limits** (`off_limits`). Set only from the app window (`POST /api/drives/<key>/role` or `/choose`, human only: an agent header is refused).
+* **Off limits** = the app never probes, reads, scans, lists, copies to or writes the drive (the early branch in `Hub._attach` holds it by name before any look at it). Leaving it needs a second click that shows one plain warning line.
+* **No list decides a role any more.** `DIT_EXCLUDED_VOLUMES`, `DIT_EXCLUDED_UUIDS`, `DIT_OFF_LIMITS_VOLUMES` and `DIT_DRIVE_COPY_VOLUME` are read ONCE (`choice.seed_roles`, setting `role_seed_v2`) to give the defaults: STUDIO-SYS-01 = Ignore, STUDIO-SYS-02 = Ignore, A001 = Off limits (by name and by UUID). Rows are `source = default`; his later choice is never overwritten. A 2T5- name, a vault marker or a `DIT_SYSTEM_VOLUMES` entry no longer makes a drive "system, never a backup drive": the popup asks. Only the boot / internal disk (by device class) is "this Mac's system disk" and is not selectable.
+* `DIT_SYSTEM_VOLUMES`, `DIT_OTHER_SENTINELS` and the `DIT_FORMAT_*` lists stay for what they still mean: never a camera card, the `_DIT-OFFLOADS` dedicated folder, and **format protection, which is independent of roles** (a protected UUID no longer has to be in an exclusion list; `lists_missing` fails closed on a malformed UUID instead). A drive set to Ignore or Off limits is never formattable.
+* `GET /api/drives/all` lists EVERY drive: plugged in and remembered, role, free space (last known, with its date, when unplugged), format protection, last-seen Mac. The Drives tab shows it, with an "Other drives" group (ignored, off limits, system) that is visible but not offered as backup targets.
+* Roles replicate: `drive_choice` is in the dual-active table set (`dual.SHARED` / `STAMPED`), so a role set on one Mac reaches the other (tests/test_drive_roles_sync.py). The earlier statement above that nothing here syncs is superseded; forgetting a drive (a delete) stays local.
+* Stale rows: `choice.repair_stale_system_ignores_once` (setting `role_repair_v2`) deletes the `Ignore` rows that the old system rule left for drives named in `DIT_SYSTEM_VOLUMES`, so those drives ask again. Each deleted row is in the audit log in full.
