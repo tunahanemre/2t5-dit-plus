@@ -40,11 +40,41 @@ def _rel_ok(rel):
     return isinstance(rel, str) and bool(rel) and not os.path.isabs(rel) and "\0" not in rel and ".." not in rel.replace("\\", "/").split("/")
 
 
+def path_disallowed(p) -> bool:
+    """True when `p` is on a cloud mirror, a camera/recorder card, an off-limits volume, or a locked Drive-copy volume."""
+    if not p:
+        return True
+    try:
+        real = os.path.realpath(p)
+    except OSError:
+        return True
+    if config.on_google_drive(real):
+        return True
+    if os.path.exists(os.path.join(real, config.CARD_ID_FILE)):
+        return True
+    vols_real = os.path.realpath(config.VOLUMES)
+    if real == vols_real or real.startswith(vols_real + os.sep):
+        rel = real[len(vols_real):].lstrip(os.sep)
+        vol_name = rel.split(os.sep, 1)[0] if rel else ""
+        if vol_name:
+            vol_root = os.path.join(vols_real, vol_name)
+            if os.path.exists(os.path.join(vol_root, config.CARD_ID_FILE)):
+                return True
+            if guard.excluded_name(vol_name, include_ignore=False) or guard._in_list(vol_name, config.OFF_LIMITS_VOLUMES):
+                return True
+            if guard.is_drive_copy(vol_name) and not guard.drive_copy_enabled():
+                return True
+            from . import volumes
+            if not guard.never_card_reason(vol_root, vol_name) and volumes.is_card_root(vol_root):
+                return True
+    return False
+
+
 def _complete_roots(job_id):
     """Real roots of the job's COMPLETE destinations that are connected right now (a card still being copied is never in this list)."""
     out = []
     for d in db.q("SELECT root, rel_dir, role FROM job_dest WHERE job_id=? AND state='complete' AND root IS NOT NULL ORDER BY role", (job_id,)):
-        if d["role"] == "D" or not os.path.isdir(d["root"]):
+        if d["role"] == "D" or not os.path.isdir(d["root"]) or path_disallowed(d["root"]):
             continue
         out.append((os.path.realpath(d["root"]), d))
     return out

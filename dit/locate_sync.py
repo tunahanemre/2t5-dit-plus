@@ -68,15 +68,58 @@ def serve(after=0, limit=PAGE, author=None, requester_slot=None):
 
 
 def apply_items(items, expect_slot):
-    """INSERT OR IGNORE the rows in ONE transaction.  A row whose slot is not `expect_slot` is refused and counted.  -> (applied, refused, touched clips)."""
+    """INSERT OR IGNORE the rows in ONE transaction.  A row whose slot is not `expect_slot` or fails validation is refused and counted.  -> (applied, refused, touched clips)."""
+    from . import locate_vocab as V
     ap, bad, touched = [0], [0], set()
+    spec = db.get_setting("purge_spec", None) or {}
+    purged_jobs = {int(k) for k in (spec.get("jobs") or {}) if str(k).isdigit()}
 
     def go(c):
         for it in items:
-            row, t = it.get("row") or {}, it.get("t")
-            if int(row.get("slot", -1)) != int(expect_slot) or t not in ("run", "frame"):
+            row, t = dict((it or {}).get("row") or {}), (it or {}).get("t")
+            try:
+                slot_ok = int(row.get("slot", -1)) == int(expect_slot)
+            except (TypeError, ValueError):
+                slot_ok = False
+            if not slot_ok or t not in ("run", "frame"):
                 bad[0] += 1
                 continue
+            try:
+                jid = int(row.get("job_id"))
+            except (TypeError, ValueError):
+                bad[0] += 1
+                continue
+            if jid in purged_jobs:
+                bad[0] += 1
+                continue
+            rel = row.get("rel")
+            if not isinstance(rel, str) or not (1 <= len(rel) <= 512) or "\0" in rel or ".." in rel.replace("\\", "/").split("/"):
+                bad[0] += 1
+                continue
+            rid = row.get("run_id")
+            if not isinstance(rid, str) or not (1 <= len(rid) <= 64):
+                bad[0] += 1
+                continue
+            if t == "run":
+                opts_raw = row.get("opts")
+                if not isinstance(opts_raw, str) or len(opts_raw) > 8192:
+                    bad[0] += 1
+                    continue
+                try:
+                    row["opts"] = json.dumps(V.normalize(json.loads(opts_raw)), sort_keys=True)
+                except (ValueError, TypeError):
+                    bad[0] += 1
+                    continue
+            else:
+                if row.get("kind") not in S.KINDS or not isinstance(row.get("grp"), str) or not (1 <= len(row["grp"]) <= 16):
+                    bad[0] += 1
+                    continue
+                if row.get("boxes") is not None:
+                    try:
+                        row["boxes"] = json.dumps(S.parse_boxes(row["boxes"], strict=True))
+                    except (ValueError, TypeError):
+                        bad[0] += 1
+                        continue
             cols = RUN_COLS if t == "run" else FRAME_COLS
             try:
                 cur = c.execute("INSERT OR IGNORE INTO %s(%s) VALUES(%s)" % ("locate_run" if t == "run" else "locate_frame", ",".join(cols), ",".join("?" * len(cols))), [row.get(k) for k in cols])
@@ -85,7 +128,7 @@ def apply_items(items, expect_slot):
                 continue
             if cur.rowcount == 1:
                 ap[0] += 1
-                touched.add((row.get("job_id"), row.get("rel")))
+                touched.add((jid, rel))
     db.tx(go)
     return ap[0], bad[0], touched
 
@@ -175,8 +218,17 @@ class Puller(threading.Thread):
         for job_id, rel in touched:
             try:
                 S.rebuild_tags(job_id, rel)                                  # the derived index of every clip the batch touched
+                sh = S.shown_run(job_id, rel)
+                if sh and sh[1]["complete"] and S.resumable_partial(job_id, rel) is None:
+                    S.finish_clip_entries(job_id, rel, "")
             except Exception:                                                # noqa: BLE001
                 log.exception("rebuild tags %s %s", job_id, rel)
+        for jid in sorted({j for j, _r in touched if j is not None}):
+            try:
+                from . import locate_report
+                locate_report.maybe_auto_refresh(jid)
+            except Exception:                                                # noqa: BLE001
+                log.debug("locate sync report refresh %s", jid, exc_info=True)
         if touched and self.on_applied:
             try:
                 self.on_applied()                                            # a clip the peer just finished leaves our queue

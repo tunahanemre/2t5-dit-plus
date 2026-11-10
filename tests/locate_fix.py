@@ -13,7 +13,7 @@ import pytest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 from helpers import SANDBOX                                                   # noqa: E402
-from dit import config, db, node, power, activity, decoders, locate, locate_lock as LL, locate_store as S   # noqa: E402
+from dit import config, db, guard, node, power, activity, decoders, locate, locate_lock as LL, locate_store as S   # noqa: E402
 
 STUB = os.path.join(HERE, "locate_stub_worker.py")
 
@@ -54,6 +54,7 @@ def lw(monkeypatch):
     config.DATA = os.path.join(root, "data")
     config.STATE_DIR = os.path.join(root, "state")
     node.reset_cache()
+    guard.set_registry({}, {})
     config.ensure_dirs()
     db._path = None
     db._local = threading.local()
@@ -87,6 +88,7 @@ def lw(monkeypatch):
                 pass
         power.FAKE = None
         locate.ENGINE = None
+        guard.set_registry({}, {})
         activity._last.clear()
         shutil.rmtree(root, ignore_errors=True)
 
@@ -100,7 +102,7 @@ def make_engine(w, **kw):
     return e
 
 
-def add_clip(w, rel="A001/C001.mp4", dur=6.0, job_id=None, files=True, state="complete", tech=None, project_id=1):
+def add_clip(w, rel="B001/C001.mp4", dur=6.0, job_id=None, files=True, state="complete", tech=None, project_id=1):
     """A finished job with one clip on a connected copy folder.  -> (job_id, rel)."""
     if job_id is None:
         job_id = w.next_job[0]

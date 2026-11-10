@@ -11,7 +11,7 @@ import pytest
 
 from dit import locate_lock as ll
 
-SHOTS_LOCK = os.environ.get("DIT_TEST_SHOTS_LOCK_PY", "/Volumes/STUDIO-SYS-01/01-APPS/shots/code/shotlib/locate_lock.py")
+SHOTS_LOCK = os.environ.get("DIT_TEST_SHOTS_LOCK_PY", "")
 
 
 @pytest.fixture(autouse=True)

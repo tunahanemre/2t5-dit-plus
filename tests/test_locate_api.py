@@ -141,7 +141,7 @@ def test_reanalyze_with_new_settings_counts_by_opts_equality_asks_first_and_take
 def test_analyze_menu_changes_that_run_only_and_quick_says_it_replaces(lw):
     j, r = lw.add_clip(dur=6.0)
     e = lw.engine()
-    out = A.analyze({"clip": "%d~%s" % (j, "A001%2FC001.mp4"), "labels": "basic", "every_s": 3, "dry_run": True})
+    out = A.analyze({"clip": "%d~%s" % (j, "B001%2FC001.mp4"), "labels": "basic", "every_s": 3, "dry_run": True})
     assert out["dry_run"] and out["opts"]["labels"] == "basic" and out["opts"]["every_s"] == 3.0
     assert locate.mac_opts()["labels"] == "full"                                    # the Mac default is untouched
     e = lw.engine()

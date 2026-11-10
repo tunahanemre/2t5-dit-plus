@@ -1,6 +1,6 @@
 # Finding Objects in Clips (Object Finder)
 
-2T5 DIT+ includes an optional, on-device object finder powered by `LocateAnything-3B`. It inspects sampled frames from player proxies or verified backup copies on this Mac and indexes objects, people, vehicles, camera gear, animals, and set items for search, collections, reports, and NLE hand-off files.
+2T5 DIT+ includes an optional, on-device object finder powered by `LocateAnything-3B`. It inspects sampled frames from player proxies or verified backup copies on this Mac and indexes objects, people, vehicles, animals, everyday items, and slates for search, collections, reports, and NLE hand-off files.
 
 ## Safety guarantees
 
@@ -27,14 +27,14 @@ There is no setup wizard or terminal step:
 Settings apply per Mac, with an optional per-project override (`Use different settings for <Project>`):
 
 - **Labels:**
-  - **Full** (56 labels across 7 groups — people, vehicles, gear, animals, props, set, slate/chart)
-  - **Standard** (24 labels across 3 groups)
-  - **Basic** (8 core labels, 1 prompt per frame)
-  - **Custom** (pick any combination of label groups and/or add your own words, 8 per prompt)
+  - **Full** (45 labels across 7 groups — people and animals, slate and chart, vehicles and roads, devices and hazards, everyday things, rooms and structures, nature and sky)
+  - **Standard** (18 labels across 3 groups — people and animals, slate and chart, vehicles and roads)
+  - **Basic** (7 labels in 1 group — people and animals, 1 prompt per frame)
+  - **Custom** (pick any combination of label groups, including optional unproven set gear, and/or add your own words, 8 per prompt)
 - **Frame interval:** `1 s`, `2 s`, `5 s`, `10 s`, or any custom interval (`0.5 s` to `600 s`).
 - **Near-duplicate skip:** When enabled (default), frames that match the previous analyzed frame reuse its detections instead of running the model again (at least one frame every 10 seconds is still checked).
 - **Schedule on this Mac:**
-  - **Any time** — runs in the background whenever the Mac is awake, plugged into power (or above the battery reserve), and idle.
+  - **Any time** — runs in the background whenever the Mac is awake, plugged into mains power, and idle (never on battery unless you start a clip or project explicitly).
   - **Only in these hours** — runs inside user-set time windows and days of the week, keeping the Mac awake only during open windows.
   - **Only when I start it** — runs only when you press **Find objects**.
 - **Live speed estimate:** Computed directly from this Mac's measured seconds per prompt and duplicate-skip rate:
@@ -46,7 +46,7 @@ Changing settings affects clips that have not started yet. To re-run already ana
 
 - **Object chips on clip cards:** Each analyzed clip shows its top labels with frame support (`car 7/9`) and coverage (`40%` while partial).
 - **Search filter:** Filter the Clips view with `object:car` or `object:"steering wheel"`, or click any object chip.
-- **Instant "Find objects..." box:** Type natural phrases (`person with backpack`, `clapperboard`); aliases map to known labels and note when attributes such as color are not indexed.
+- **Instant "Find in the picture" box:** Type natural phrases (`red car`, `clapperboard`); aliases map to known labels and note when attributes such as color are not indexed.
 - **Collections per object:** In Clips -> **Collections**, create smart collections per detected object.
 - **Player box overlay:** Open any clip in the player and press **Objects** to toggle bounding boxes on the frame nearest the playhead.
 

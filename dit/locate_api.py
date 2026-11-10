@@ -59,9 +59,9 @@ def measured():
         s, sl = DEFAULT_S, "%.1f s per prompt, %s" % (DEFAULT_S, DEFAULT_S_LABEL)
     c = db.one("SELECT SUM(CASE WHEN kind='same' THEN 1 ELSE 0 END) a, COUNT(DISTINCT run_id||'|'||t_ms) b FROM locate_frame WHERE slot=? AND kind IN ('same','analyzed')", (mine,))
     if c and c["b"] and c["b"] >= 200:
-        skip, kl = (c["a"] or 0) / c["b"], "%d %% skipped, measured" % round(100 * (c["a"] or 0) / c["b"])
+        skip, kl = (c["a"] or 0) / c["b"], "%d%% skipped, measured" % round(100 * (c["a"] or 0) / c["b"])
     else:
-        skip, kl = DEFAULT_SKIP, "%d %% skipped, assumed until a run has measured it" % round(DEFAULT_SKIP * 100)
+        skip, kl = DEFAULT_SKIP, "%d%% skipped, assumed until a run has measured it" % round(DEFAULT_SKIP * 100)
     return s, sl, skip, kl
 
 
@@ -97,10 +97,24 @@ def backlog_seconds(s, skip):
     return tot, clips
 
 
+def _check_project_live(pid):
+    if pid is None:
+        return
+    from . import visible
+    if pid in visible.deleted_project_ids() or db.one("SELECT 1 FROM project WHERE id=? AND status='deleted'", (pid,)):
+        raise ApiError(404, "no such project: %s. Pick an active project" % pid)
+    if db.one("SELECT 1 FROM project LIMIT 1") and not db.one("SELECT 1 FROM project WHERE id=?", (pid,)) and not db.one("SELECT 1 FROM job WHERE project_id=? LIMIT 1", (pid,)):
+        raise ApiError(404, "no such project: %s. Pick an active project" % pid)
+
+
 def estimate(params):
     """GET /api/locate/estimate: the work per hour of footage at the given settings on THIS Mac, and the backlog.  Answered from the formula; no model call."""
     pid = params.get("project")
-    pid = int(pid) if pid not in (None, "", "None") else None
+    try:
+        pid = int(pid) if pid not in (None, "", "None") else None
+    except (TypeError, ValueError):
+        raise ApiError(400, "project: a project number")
+    _check_project_live(pid)
     base = locate.effective_opts(pid)
     body = {}
     for k, pk in (("labels", "labels"), ("groups", "groups"), ("phrases", "phrases"), ("every_s", "every"), ("dedupe", "dedupe")):
@@ -155,6 +169,14 @@ def settings_get(project_id=None):
 NUM_KEYS = {"min_avail_gb": ("locate_min_avail_gb", 1, 128), "keep_avail_gb": ("locate_keep_avail_gb", 0.5, 64), "idle_unload_min": ("locate_idle_unload_min", 0, 240)}
 
 
+_DOC_CACHE = {"ts": 0.0, "val": None}
+
+
+def _invalidate_doc_cache():
+    _DOC_CACHE["ts"] = 0.0
+    _DOC_CACHE["val"] = None
+
+
 def settings_set(body):
     """POST /api/locate/settings.  With `project_id`: that project's override (the three values).  Without: this Mac's defaults.  A change applies to clips not yet started."""
     changed = []
@@ -162,6 +184,7 @@ def settings_set(body):
     if keys:
         if body.get("project_id") not in (None, ""):
             pid = int(body["project_id"])
+            _check_project_live(pid)
             o = _opts(body, base=locate.effective_opts(pid))
             db.run("INSERT INTO locate_project_opt(project_id,opts,ts) VALUES(?,?,?) ON CONFLICT(project_id) DO UPDATE SET opts=excluded.opts, ts=excluded.ts", (pid, json.dumps(o, sort_keys=True), db.now()))
             changed.append("project %d override" % pid)
@@ -186,20 +209,21 @@ def settings_set(body):
             changed.append(k)
     if "model_dir" in body:
         d = str(body["model_dir"] or "")
-        if d and not os.path.isdir(d):
-            raise ApiError(400, "model_dir: that folder is not there. Pick the folder that holds the model files")
+        if d and (not os.path.isdir(d) or F.path_disallowed(d)):
+            raise ApiError(400, "model_dir: that folder is not usable here. Pick the folder on this Mac or a normal drive that holds the model files")
         db.set_setting("locate_model_dir", d)
         if d:
             _pin_in_background(d)
         changed.append("model_dir")
     if "worker_python" in body:
         p = str(body["worker_python"] or "")
-        if p and not os.access(p, os.X_OK):
+        if p and (not os.path.isfile(p) or not os.access(p, os.X_OK) or F.path_disallowed(p)):
             raise ApiError(400, "worker_python: that file is not a program you can run. Pick the python of the environment that has torch, transformers and Pillow")
         db.set_setting("locate_worker_python", p)
         changed.append("worker_python")
     if not changed:
         raise ApiError(400, "nothing to change: give labels, groups, phrases, every_s, dedupe, on, model_dir, worker_python, summary ...")
+    _invalidate_doc_cache()
     e = engine()
     if e is not None:
         e._model = (0.0, None)
@@ -278,14 +302,26 @@ def analyze(body):
     return {"ok": True, "runs": rids, "replaces_current": quick and any(had), "note": "this replaces the current result; the earlier one stays in history" if quick and any(had) else None}
 
 
+def _live_job_ids(rows):
+    from . import visible
+    dead = visible.deleted_project_ids()
+    out = []
+    for r in rows:
+        if r.get("project_id") in dead or r.get("pstatus") == "deleted":
+            continue
+        out.append(r["id"])
+    return out
+
+
 def _scope_clips(body):
     jobs = []
     if body.get("job_id") not in (None, ""):
-        jobs = [int(body["job_id"])]
+        jobs = _live_job_ids(db.q("SELECT j.id, j.project_id, p.status pstatus FROM job j LEFT JOIN project p ON p.id=j.project_id WHERE j.id=?", (int(body["job_id"]),)))
     elif body.get("day_id") not in (None, ""):
-        jobs = [r["id"] for r in db.q("SELECT id FROM job WHERE day_id=? ORDER BY id DESC", (int(body["day_id"]),))]
+        jobs = _live_job_ids(db.q("SELECT j.id, j.project_id, p.status pstatus FROM job j LEFT JOIN project p ON p.id=j.project_id WHERE j.day_id=? ORDER BY j.id DESC", (int(body["day_id"]),)))
     elif body.get("project_id") not in (None, ""):
-        jobs = [r["id"] for r in db.q("SELECT id FROM job WHERE project_id=? ORDER BY id DESC", (int(body["project_id"]),))]
+        _check_project_live(int(body["project_id"]))
+        jobs = _live_job_ids(db.q("SELECT j.id, j.project_id, p.status pstatus FROM job j LEFT JOIN project p ON p.id=j.project_id WHERE j.project_id=? ORDER BY j.id DESC", (int(body["project_id"]),)))
     out = []
     for j in jobs:
         for rel in locate.clip_identities(j):
@@ -346,7 +382,7 @@ def _scope_keys(body):
         if not jobs:
             raise ApiError(404, "no job found for that project, day or job number. Check the number")
         return clips
-    allj = [r["job_id"] for r in db.q("SELECT DISTINCT job_id FROM job_dest WHERE state='complete' AND root IS NOT NULL AND role!='D' ORDER BY job_id DESC")]
+    allj = _live_job_ids(db.q("SELECT DISTINCT j.id, j.project_id, p.status pstatus FROM job_dest d JOIN job j ON j.id=d.job_id LEFT JOIN project p ON p.id=j.project_id WHERE d.state='complete' AND d.root IS NOT NULL AND d.role!='D' ORDER BY j.id DESC"))
     return [(j, rel) for j in allj for rel in locate.clip_identities(j)]
 
 
@@ -360,7 +396,8 @@ def _queue_now(body, counts=None):
     c.setdefault("no_copy", 0)
     queued = S.queued_clip_keys()
     for j, rel in _scope_keys(body):
-        if S.has_usable_run(j, rel) and (j, rel) not in queued:
+        own = S.resumable_partial(j, rel)
+        if S.has_usable_run(j, rel) and own is None and (j, rel) not in queued:
             c["done"] += 1
             continue
         if not F.source_for(j, rel).ok:
@@ -370,7 +407,8 @@ def _queue_now(body, counts=None):
             db.run("UPDATE locate_queue SET prio=0, ord=? WHERE job_id=? AND rel=? AND state IN ('queued','running','stopped')", (-int(j), j, rel))
             db.run("UPDATE locate_queue SET state='queued' WHERE job_id=? AND rel=? AND state='stopped'", (j, rel))
         else:
-            S.enqueue(j, rel, prio=0, ord_=-int(j))
+            rid = own["run_id"] if (own is not None and own["engine"] == (e._engine_id() or "")) else ""
+            S.enqueue(j, rel, run_id=rid, prio=0, ord_=-int(j))
         n += 1
     s, _sl, skip, _kl = measured()
     back_s, _c = backlog_seconds(s, skip)
@@ -390,7 +428,9 @@ def start(body):
     db.set_setting("locate_on", True)
     locate.auto_setup()
     ok, note, _i = locate.model_status()
-    if ok and not body.get("consent_check"):
+    py_ok = bool(db.get_setting("locate_worker_cmd", [])) or locate_setup.python_ready(db.get_setting("locate_worker_python", ""))
+    _invalidate_doc_cache()
+    if ok and py_ok and not body.get("consent_check"):
         locate_setup.reset()
         counts = {}
         n = _queue_now(body, counts)
@@ -404,6 +444,7 @@ def fix():
     e = engine()
     if e is None:
         raise ApiError(503, "the object finder is not starting yet: give it a moment and press Fix it again")
+    _invalidate_doc_cache()
     e._unload("fix")
     e.breaker.update(n=0, strikes=0, until=0.0)
     e.mem.reset()
@@ -450,6 +491,8 @@ def state():
     back_s, back_clips = backlog_seconds(s, skip)
     from . import locate_setup
     pct = None
+    if back_clips > 0 and (SESSION["back0"] is None or back_s > SESSION["back0"]):
+        SESSION["back0"] = back_s
     if SESSION["back0"]:
         pct = max(0.0, min(100.0, 100.0 * (1 - back_s / SESSION["back0"])))
         if back_clips == 0:
@@ -468,13 +511,13 @@ def search(q, project_id=None, limit=100):
     if not text:
         raise ApiError(400, "q: type what to find, for example: car, steering wheel")
     labels, used = [], set()
-    cands = sorted(set(V.ALL_LABELS) | set(V.ALIAS), key=lambda x: -len(x))
+    cands = sorted((set(V.ALL_LABELS) | set(V.ALIAS)) - set(V.OFF_LABELS), key=lambda x: -len(x))
     for c in cands:
         m = re.search(r"(?<![a-z])%s(?:s|es)?(?![a-z])" % re.escape(c), text)
         if m and not any(m.start() >= a and m.end() <= b for a, b in used):
             used.add((m.start(), m.end()))
             lab = V.norm_label(c)
-            if lab not in labels:
+            if lab and lab not in V.OFF_LABELS and lab not in labels:
                 labels.append(lab)
     if not labels:
         raise ApiError(404, "nothing in the index is called \"%s\". The finder knows labels like car, person, door, tree. Try one of those, or add it as an own phrase in Settings" % text)
@@ -482,13 +525,24 @@ def search(q, project_id=None, limit=100):
     where = "WHERE label IN (%s)" % ",".join("?" * len(labels))
     args = list(labels)
     rows = db.q("SELECT t.job_id, t.rel, t.label, t.frames, t.of_frames FROM locate_tag t %s ORDER BY t.frames*1.0/t.of_frames DESC, t.of_frames DESC LIMIT ?" % where, args + [int(limit) * 5])
+    from . import visible
+    dead = visible.deleted_project_ids()
     if project_id is not None:
-        ok = {r["id"] for r in db.q("SELECT id FROM job WHERE project_id=?", (int(project_id),))}
+        _check_project_live(int(project_id))
+        ok = {r["id"] for r in db.q("SELECT j.id, j.project_id, p.status pstatus FROM job j LEFT JOIN project p ON p.id=j.project_id WHERE j.project_id=?", (int(project_id),))
+              if r["project_id"] not in dead and r["pstatus"] != "deleted"}
         rows = [r for r in rows if r["job_id"] in ok]
+    elif dead or db.one("SELECT 1 FROM project WHERE status='deleted' LIMIT 1"):
+        badj = {r["id"] for r in db.q("SELECT j.id, j.project_id, p.status pstatus FROM job j LEFT JOIN project p ON p.id=j.project_id")
+                if r["project_id"] in dead or r["pstatus"] == "deleted"}
+        rows = [r for r in rows if r["job_id"] not in badj]
     by = {}
     for r in rows:
+        if r["label"] in V.OFF_LABELS:
+            continue
         d = by.setdefault((r["job_id"], r["rel"]), {"job_id": r["job_id"], "rel": r["rel"], "found": {}})
-        d["found"][r["label"]] = "found in %d of %d analyzed frames" % (r["frames"], r["of_frames"])
+        prefix = "possible: " if V.DISPLAY_GATE.get(r["label"]) == "possible" else ""
+        d["found"][r["label"]] = "%sfound in %d of %d analyzed frames" % (prefix, r["frames"], r["of_frames"])
     from . import proxy
     clips = []
     for (j, rel), d in list(by.items())[:limit]:
@@ -510,6 +564,8 @@ def clip_summaries(keys):
         return out
     ph = ",".join("?" * len(jobs))
     for r in db.q("SELECT job_id, rel, label, frames, of_frames FROM locate_tag WHERE job_id IN (%s) ORDER BY frames DESC, label" % ph, jobs):
+        if r["label"] in V.OFF_LABELS:
+            continue
         k = (r["job_id"], r["rel"])
         if k in out:
             out[k]["labels"].append({"label": r["label"], "frames": r["frames"], "of_frames": r["of_frames"], "gate": V.DISPLAY_GATE.get(r["label"])})
@@ -559,7 +615,9 @@ def _one_ref(clip_id):
 def boxes(clip_id):
     """GET /api/locate/boxes?clip=<id>: the boxes of every analyzed frame of the SHOWN run, for the player's box overlay (on demand).  A skipped frame carries the boxes of the
     frame it copies.  Coordinates are 0-1000 on the frame the model saw.  No result yet -> frames [] with a plain note (never an error)."""
+    from . import locate_report
     j, rel = _one_ref(clip_id)
+    rel = locate_report._canonical_rel(j, rel)
     sh = S.shown_run(j, rel)
     if not sh:
         return {"clip": clip_id, "frames": [], "coverage_pct": None, "note": "Not analyzed yet. Press Find objects to look at this clip."}
@@ -567,11 +625,7 @@ def boxes(clip_id):
     per, refs = {}, {}
     for r in S.unit_rows(run["run_id"]):
         if r["kind"] == "analyzed" and r["grp"] != S.STAR:
-            try:
-                b = json.loads(r["boxes"] or "[]")
-            except ValueError:
-                b = []
-            per.setdefault(r["t_ms"], []).extend([x for x in b if isinstance(x, list) and len(x) >= 5])
+            per.setdefault(r["t_ms"], []).extend(S.parse_boxes(r["boxes"]))
         elif r["kind"] == "same" and r["ref_ms"] is not None:
             refs[r["t_ms"]] = r["ref_ms"]
     for t, ref in refs.items():
@@ -579,12 +633,14 @@ def boxes(clip_id):
             per[t] = list(per[ref])
     every = float(json.loads(run["opts"] or "{}").get("every_s") or 1.0)
     return {"clip": clip_id, "run_id": run["run_id"], "coverage_pct": st["pct"], "span_ms": int(every * 1000), "frames": [{"t_ms": t, "boxes": per[t]} for t in sorted(per)],
-            "note": None if st["complete"] else "analyzed %d %% of frames so far" % round(st["pct"]), "wording": "AI-estimated, not verified. Not found is not proof of absence."}
+            "note": None if st["complete"] else "analyzed %d%% of frames so far" % round(st["pct"]), "wording": "AI-estimated, not verified. Not found is not proof of absence."}
 
 
 def clip_detail(clip_id):
     """GET /api/locate/clip?id=<id>: what the clip's Details show: the card summary, every label with its support, the settings the clip would run with now, and the run history."""
+    from . import locate_report
     j, rel = _one_ref(clip_id)
+    rel = locate_report._canonical_rel(j, rel)
     sm = clip_summaries([(j, rel)])[(j, rel)]
     sh = S.shown_run(j, rel)
     hist = []
@@ -611,7 +667,13 @@ def clips_by_id(ids):
 
 
 def doctor():
-    return locate.doctor()
+    now = time.monotonic()
+    if _DOC_CACHE["val"] is not None and now - _DOC_CACHE["ts"] < 5.0:
+        return dict(_DOC_CACHE["val"])
+    val = locate.doctor()
+    _DOC_CACHE["ts"] = now
+    _DOC_CACHE["val"] = val
+    return dict(val)
 
 
 def index(project_id=None):

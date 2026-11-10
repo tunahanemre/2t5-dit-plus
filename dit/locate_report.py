@@ -57,11 +57,10 @@ def _is_video_row(job_id: int, rel: str) -> bool:
 
 def _tags_for_shown(job_id: int, rel: str, run: dict, st: dict) -> list[dict]:
     tags = S.tags_of(job_id, rel)
-    if not tags and st["covered"] > 0:
-        lc = db.one("SELECT run_id FROM locate_clip WHERE job_id=? AND rel=?", (job_id, rel))
-        if not lc or lc["run_id"] != run["run_id"]:
-            S.rebuild_tags(job_id, rel)
-            tags = S.tags_of(job_id, rel)
+    lc = db.one("SELECT run_id FROM locate_clip WHERE job_id=? AND rel=?", (job_id, rel))
+    if (not lc or lc["run_id"] != run["run_id"]) and (st["covered"] > 0 or tags):
+        S.rebuild_tags(job_id, rel)
+        tags = S.tags_of(job_id, rel)
     out = []
     for t in tags:
         lab = t["label"]
@@ -108,10 +107,15 @@ def clip_info(job_id: int, rel: str) -> dict:
             "cell": "not analyzed yet",
         }
     labs = _tags_for_shown(jid, rel0, run, st)
-    has_work = st["covered"] > 0 or bool(labs)
+    has_work = st["covered"] > 0 or bool(labs) or int(st.get("non_error") or 0) > 0
     pct = float(st["pct"] or 0.0)
     complete = bool(st["complete"])
-    cov = "analyzed 100% of frames" if (complete and round(pct) >= 100) else ("analyzed %d%% of frames" % round(pct))
+    if complete and round(pct) >= 100:
+        cov = "analyzed 100% of frames"
+    elif (pct > 0 or has_work) and round(pct) == 0:
+        cov = "analyzed <1% of frames"
+    else:
+        cov = "analyzed %d%% of frames" % round(pct)
     if st["errors"]:
         cov += " (%d failed)" % st["errors"]
     if labs:
@@ -211,9 +215,11 @@ def _flags_kv(roll: dict) -> list[tuple[str, str]]:
         return []
     n = roll["analyzed_clips"]
     sc, cc = roll["slate_clips"], roll["chart_clips"]
+    sc_tail = (", ".join(sc[:10]) + ((" (+%d more)" % (len(sc) - 10)) if len(sc) > 10 else "")) if sc else ""
+    cc_tail = (", ".join(cc[:10]) + ((" (+%d more)" % (len(cc) - 10)) if len(cc) > 10 else "")) if cc else ""
     return [
-        ("Clapperboard (found)", "%d of %d analyzed clips%s" % (len(sc), n, (": " + ", ".join(sc[:10])) if sc else "")),
-        ("Color chart (possible)", "%d of %d analyzed clips%s" % (len(cc), n, (" (possible, AI-estimated): " + ", ".join(cc[:10])) if cc else "")),
+        ("Clapperboard (found)", "%d of %d analyzed clips%s" % (len(sc), n, (": " + sc_tail) if sc_tail else "")),
+        ("Color chart (possible)", "%d of %d analyzed clips%s" % (len(cc), n, (" (possible, AI-estimated): " + cc_tail) if cc_tail else "")),
     ]
 
 
@@ -269,23 +275,49 @@ def _filter_href(label: str) -> str:
 
 
 def _index_data(project_id: int) -> dict:
-    proj = db.one("SELECT id, name FROM project WHERE id=?", (int(project_id),))
-    if not proj:
+    from . import takes, visible
+    pid = int(project_id)
+    proj = db.one("SELECT id, name, status FROM project WHERE id=?", (pid,))
+    if not proj or proj.get("status") == "deleted" or pid in visible.deleted_project_ids():
         raise ValueError("no such project: %s. Pick an existing project id" % project_id)
-    jids = [r["id"] for r in db.q("SELECT id FROM job WHERE project_id=? ORDER BY id", (int(project_id),))]
-    infos = _scope_infos(jids)
+    jrows = db.q("SELECT j.id, j.card_id, j.source_uuid, j.source_name, COALESCE(j.card_label, c.card_label) card_label FROM job j LEFT JOIN card c ON c.id=j.card_id WHERE j.project_id=? ORDER BY j.id", (pid,))
+    raw_items = []
+    card_lbl = {}
+    for jr in jrows:
+        jid = jr["id"]
+        ckey = str(jr["card_id"]) if jr.get("card_id") else (str(jr["source_uuid"]) if jr.get("source_uuid") else (str(jr["source_name"]) if jr.get("source_name") else ("job:%d" % jid)))
+        clabel = jr.get("card_label") or jr.get("source_name") or ("job %d" % jid)
+        csums = {r["rel"]: (r["src_hash"] or "") for r in db.q("SELECT rel, src_hash FROM job_file WHERE job_id=?", (jid,))}
+        for rel in locate.clip_identities(jid):
+            raw_items.append({"card_key": ckey, "rel": rel, "checksum": csums.get(rel, ""), "job_id": jid})
+            card_lbl[(jid, rel)] = clabel
+    deduped = sorted(takes.dedupe_by_card(raw_items), key=lambda r: (r["job_id"], r["rel"]))
+    infos = [clip_info(r["job_id"], r["rel"]) for r in deduped]
+    base_counts: dict[str, int] = {}
+    for x in infos:
+        if x["video"]:
+            b = os.path.basename(x["rel"])
+            base_counts[b] = base_counts.get(b, 0) + 1
+
+    def _disp_name(k: tuple[int, str]) -> str:
+        b = os.path.basename(k[1])
+        return ("%s (%s)" % (b, card_lbl.get(k, "job %d" % k[0]))) if base_counts.get(b, 0) > 1 else b
+
+    for x in infos:
+        x["name"] = _disp_name((x["job_id"], x["rel"]))
     roll = _scope_rollup(infos)
-    by_label: dict[str, list[str]] = {}
+    by_label: dict[str, list[tuple[int, str]]] = {}
     disp_of: dict[str, str] = {}
     for x in infos:
         if x["state"] not in ("complete", "partial") or not x.get("has_work"):
             continue
+        ck = (x["job_id"], x["rel"])
         for l in x["labels"]:
             lab = l["label"]
             disp_of[lab] = l["display"]
             lst = by_label.setdefault(lab, [])
-            if x["rel"] not in lst:
-                lst.append(x["rel"])
+            if ck not in lst:
+                lst.append(ck)
     ordered = sorted(by_label.items(), key=lambda kv: (-len(kv[1]), disp_of[kv[0]]))
     min_cfg = db.get_setting("locate_index_min_clips", None)
     min_clips = int(min_cfg) if min_cfg not in (None, "") else (2 if len(ordered) > 6 else 1)
@@ -302,11 +334,11 @@ def _index_data(project_id: int) -> dict:
         links.append({"label": "other", "raw_label": "other", "count": len(other_clips), "href": None, "labels": [d for _l, d, _c in tail]})
     table_rows = []
     for lab, disp, cs in shown:
-        names = [os.path.basename(c) for c in cs]
+        names = [_disp_name(c) for c in cs]
         shown_names = ", ".join(names[:PDF_NAMES_CAP]) + ((" (+%d more)" % (len(names) - PDF_NAMES_CAP)) if len(names) > PDF_NAMES_CAP else "")
         table_rows.append([disp, len(cs), shown_names])
     if tail:
-        names = [os.path.basename(c) for c in other_clips]
+        names = [_disp_name(c) for c in other_clips]
         shown_names = ", ".join(names[:PDF_NAMES_CAP]) + ((" (+%d more)" % (len(names) - PDF_NAMES_CAP)) if len(names) > PDF_NAMES_CAP else "")
         table_rows.append(["other (%s)" % ", ".join(d for _l, d, _c in tail[:8]), len(other_clips), shown_names])
     return {
@@ -320,8 +352,8 @@ def _index_data(project_id: int) -> dict:
         "banner": roll["banner"],
         "wording_line": roll["wording_line"],
         "wording": WORDING,
-        "counts": [{"label": disp, "raw_label": lab, "clips": len(cs), "href": _filter_href(lab), "clip_names": [os.path.basename(c) for c in cs]} for lab, disp, cs in shown],
-        "other": {"clips": len(other_clips), "labels": [d for _l, d, _c in tail], "clip_names": [os.path.basename(c) for c in other_clips]} if tail else None,
+        "counts": [{"label": disp, "raw_label": lab, "clips": len(cs), "href": _filter_href(lab), "clip_names": [_disp_name(c) for c in cs]} for lab, disp, cs in shown],
+        "other": {"clips": len(other_clips), "labels": [d for _l, d, _c in tail], "clip_names": [_disp_name(c) for c in other_clips]} if tail else None,
         "links": links,
         "table_rows": table_rows,
         "flags": {
@@ -371,7 +403,9 @@ def _standalone_index_html(d: dict) -> str:
         ".muted{color:#5f636c;font-size:12.5px}a{color:#1d4ed8;text-decoration:none}a:hover{text-decoration:underline}</style></head><body>",
         "<h1>Object index · %s</h1>" % e(d["project"]),
     ]
-    if d["state"] == "not_analyzed":
+    if d["state"] == "empty":
+        parts.append("<p class='muted'>%s</p>" % e(d["wording_line"]))
+    elif d["state"] == "not_analyzed":
         parts.append("<p class='ban'>Objects: not analyzed yet.</p>")
         parts.append("<p class='muted'>%s</p>" % e(d["wording_line"]))
     else:
@@ -398,21 +432,26 @@ def _standalone_index_html(d: dict) -> str:
 
 
 def _default_project_row():
+    from . import visible
+    dead = visible.deleted_project_ids()
     ap = db.get_setting("active_project_id")
     if ap not in (None, ""):
         try:
             r = db.one("SELECT id FROM project WHERE id=? AND (status IS NULL OR status!='deleted')", (int(ap),))
-            if r:
+            if r and r["id"] not in dead:
                 return r
         except (TypeError, ValueError):
             pass
-    return db.one("SELECT id FROM project WHERE status IS NULL OR status!='deleted' ORDER BY id DESC LIMIT 1")
+    for r in db.q("SELECT id FROM project WHERE status IS NULL OR status!='deleted' ORDER BY id DESC"):
+        if r["id"] not in dead:
+            return r
+    return None
 
 
 def project_index(project_id: int | None = None) -> dict:
     """Structured project object index + standalone HTML string for `locate.index`, `GET /api/locate/index` and `bin/dit-locate report`."""
     if project_id in (None, ""):
-        row = _default_project_row() or db.one("SELECT id FROM project ORDER BY id DESC LIMIT 1")
+        row = _default_project_row()
         if not row:
             raise ValueError("no project yet: create a project first, or pass project=<id>")
         project_id = row["id"]
@@ -468,7 +507,7 @@ def maybe_auto_refresh(job_id: int) -> str | None:
     if any(sh is None or sh[1]["failed"] for sh in showns):
         return None
     all_head = all(sh[1]["head_done"] for sh in showns)
-    all_full = all(sh[1]["complete"] for sh in showns)
+    all_full = all(sh[1]["complete"] and not sh[0].get("quick") for sh in showns)
     if not all_head and not all_full:
         return None
     done_map = dict(db.get_setting("locate_report_refreshed", {}) or {})
@@ -486,9 +525,9 @@ def maybe_auto_refresh(job_id: int) -> str | None:
         phase = "head"
     if not phase:
         return None
+    _do_job_refresh(jid)
     done_map[str(jid)] = done[:2]
     db.set_setting("locate_report_refreshed", done_map)
-    _do_job_refresh(jid)
     return phase
 
 
@@ -530,6 +569,13 @@ def refresh_reports(job_id=None, day_id=None, project_id=None) -> dict:
     if project_id not in (None, ""):
         pid = int(project_id)
         if db.one("SELECT 1 FROM project WHERE id=?", (pid,)):
+            for drow in db.q("SELECT id FROM shoot_day WHERE project_id=? ORDER BY id", (pid,)):
+                did = drow["id"]
+                if db.one("SELECT 1 FROM report WHERE level='day' AND ref=? LIMIT 1", ("day%d" % did,)):
+                    before = (db.one("SELECT COUNT(*) n FROM report WHERE level='day' AND ref=?", ("day%d" % did,)) or {}).get("n") or 0
+                    reports.build_day_reports(did)
+                    after = (db.one("SELECT COUNT(*) n FROM report WHERE level='day' AND ref=?", ("day%d" % did,)) or {}).get("n") or 0
+                    files_made += max(0, after - before)
             before = (db.one("SELECT COUNT(*) n FROM report WHERE level='project' AND ref=?", ("project%d" % pid,)) or {}).get("n") or 0
             reports.build_project_report(pid)
             after = (db.one("SELECT COUNT(*) n FROM report WHERE level='project' AND ref=?", ("project%d" % pid,)) or {}).get("n") or 0

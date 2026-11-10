@@ -44,16 +44,19 @@ def fnum(key, default):
 
 # ------------------------------------------------------------------------------------------------ model identity (supply chain, spec 10.4)
 def _listing(d):
+    import stat as _st
     out = []
     for dp, dn, fn in os.walk(d):
-        dn[:] = sorted(x for x in dn if not x.startswith("."))
+        dn[:] = sorted(x for x in dn if not x.startswith(".") and not os.path.islink(os.path.join(dp, x)))
         for f in sorted(fn):
             if f.startswith(".") or f.startswith("._"):
                 continue
             p = os.path.join(dp, f)
             try:
-                st = os.stat(p)
+                st = os.lstat(p)
             except OSError:
+                continue
+            if _st.S_ISLNK(st.st_mode) or not _st.S_ISREG(st.st_mode):
                 continue
             out.append([os.path.relpath(p, d), st.st_size, st.st_mtime_ns])
     return out
@@ -116,18 +119,19 @@ def model_candidates():
     c = _env_list("DIT_LOCATE_MODEL_DIRS") + [os.path.join(config.DATA, "object-finder", "model"), os.path.join(home, "locate-worker", "weights", "LocateAnything-3B"), os.path.join(home, "locate-worker", "weights")]
     out = []
     for d in c:
-        if os.path.isdir(d) and any(f.endswith((".safetensors", ".bin")) for f in os.listdir(d)) and os.path.isfile(os.path.join(d, "config.json")):
+        if os.path.isdir(d) and not F.path_disallowed(d) and any(f.endswith((".safetensors", ".bin")) for f in os.listdir(d)) and os.path.isfile(os.path.join(d, "config.json")):
             out.append(d)
     return out
 
 
 def python_candidates(model_dir=None):
+    from . import locate_setup
     home = os.path.expanduser("~")
     c = _env_list("DIT_LOCATE_PYTHONS") + [os.path.join(config.DATA, "object-finder", "venv", "bin", "python"), os.path.join(home, "locate-worker", "venv", "bin", "python")]
     if model_dir:
         for up in (os.path.dirname(model_dir), os.path.dirname(os.path.dirname(model_dir))):
             c.append(os.path.join(up, "venv", "bin", "python"))
-    return [p for p in dict.fromkeys(c) if os.access(p, os.X_OK)]
+    return [p for p in dict.fromkeys(c) if locate_setup.python_ready(p) and not F.path_disallowed(p)]
 
 
 def auto_setup():
@@ -401,6 +405,7 @@ class Engine:
         self.copy_busy = copy_busy or self._copy_running
         self.now_dt = now_dt or (lambda: datetime.datetime.now())
         self.lock = lock or LL.Client(clock=clock, sleep=sleep)
+        self._wlock = threading.RLock()
         self.worker = None
         self.scratch = None
         self.paused = False
@@ -525,11 +530,13 @@ class Engine:
         return False, "Waiting: outside the set hours"
 
     def block_reason(self, explicit):
-        """Why optional work must wait now (None = go).  A per-clip Analyze (explicit) is held ONLY by a running copy or verify."""
+        """Why optional work must wait now (None = go).  A per-clip Analyze (explicit) is held ONLY by a running copy, verify or active failure breaker."""
         if self.paused:
             return "Paused"
         if self.copy_busy():
             return "Waiting: card copy running"
+        if self.clock() < self.breaker["until"]:
+            return "Paused: the model keeps failing"
         if explicit:
             return None
         ok, why = self.schedule_ok()
@@ -538,70 +545,71 @@ class Engine:
         ok, why = power.locate_gate()
         if not ok:
             return why
-        if self.clock() < self.breaker["until"]:
-            return "Paused: the model keeps failing"
         if activity.idle_for() < GOVERNOR_S:
             return "Waiting: the player is in use"
         return None
 
     # ---- worker lifecycle
     def _unload(self, why=""):
-        if self.worker is not None:
-            try:
-                self.worker.close()
-            except Exception:                                               # noqa: BLE001
-                pass
-            self.worker = None
-        if self.scratch is not None:
-            self.scratch.close()
-            self.scratch = None
-        self._cut = (None, None, None)
-        self.lock.release()                                                 # rewritten "released": another program may take the model
+        with self._wlock:
+            if self.worker is not None:
+                try:
+                    self.worker.close()
+                except Exception:                                               # noqa: BLE001
+                    pass
+                self.worker = None
+            if self.scratch is not None:
+                self.scratch.close()
+                self.scratch = None
+            self._cut = (None, None, None)
+            self.lock.release()                                                 # rewritten "released": another program may take the model
 
     def _ensure_worker(self, explicit):
         """-> None when ready, else the waiting text.  Order (spec 4.4): want file first (the Shots yield), then the memory start rule."""
-        if self.worker is not None:
-            lv = self.mem.keep()
-            if lv != "ok":
-                self._unload("pressure")
-                self.mem.unloaded_for_pressure()
-                return "Waiting: memory pressure"
+        with self._wlock:
+            if self.worker is not None:
+                lv = self.mem.keep()
+                if lv != "ok":
+                    self._unload("pressure")
+                    self.mem.unloaded_for_pressure()
+                    return "Waiting: memory pressure"
+                return None
+            if self.clock() < self._retry_lock_at:
+                return "Waiting: another program has the object model"
+            ok, note, ident = self.model()
+            if not ok:
+                return note
+            if not self.lock.acquire(timeout=LL.WAIT_TIMEOUT_S, poll=2.0):
+                self._retry_lock_at = self.clock() + 300
+                return "Waiting: another program has the object model"
+            if self.foreign():                                                  # the lock is FREE yet a model worker runs: it has no lock code (an older program). DIT never kills it.
+                self.lock.release()
+                self._retry_lock_at = self.clock() + 120
+                return "Waiting: another program has the object model (the Shots worker needs the update)"
+            okm, why = self.mem.can_start()
+            if not okm:
+                self.lock.release()
+                return why
+            try:
+                self.worker = self.factory(cfg("locate_model_dir", ""))
+            except LL.ModelBusy:
+                self.lock.release()
+                self._retry_lock_at = self.clock() + 30
+                return "Waiting: another program has the object model"
+            except Exception as e:                                              # noqa: BLE001
+                self.lock.release()
+                self._note_error_unit(str(e))
+                self._retry_lock_at = self.clock() + 60
+                return "Waiting: the model did not start (%s)" % str(e)[:80]
+            self.scratch = F.FrameScratch()
+            self.since_load = 0
+            self.last_prompt = self.clock()
             return None
-        if self.clock() < self._retry_lock_at:
-            return "Waiting: another program has the object model"
-        ok, note, ident = self.model()
-        if not ok:
-            return note
-        if not self.lock.acquire(timeout=LL.WAIT_TIMEOUT_S, poll=2.0):
-            self._retry_lock_at = self.clock() + 300
-            return "Waiting: another program has the object model"
-        if self.foreign():                                                  # the lock is FREE yet a model worker runs: it has no lock code (an older program). DIT never kills it.
-            self.lock.release()
-            self._retry_lock_at = self.clock() + 120
-            return "Waiting: another program has the object model (the Shots worker needs the update)"
-        okm, why = self.mem.can_start()
-        if not okm:
-            self.lock.release()
-            return why
-        try:
-            self.worker = self.factory(cfg("locate_model_dir", ""))
-        except LL.ModelBusy:
-            self.lock.release()
-            self._retry_lock_at = self.clock() + 30
-            return "Waiting: another program has the object model"
-        except Exception as e:                                              # noqa: BLE001
-            self.lock.release()
-            self._note_error_unit(str(e))
-            self._retry_lock_at = self.clock() + 60
-            return "Waiting: the model did not start (%s)" % str(e)[:80]
-        self.scratch = F.FrameScratch()
-        self.since_load = 0
-        self.last_prompt = self.clock()
-        return None
 
     def _idle_unload(self):
-        if self.worker is not None and self.clock() - self.last_prompt >= fnum("locate_idle_unload_min", 3) * 60:
-            self._unload("idle")
+        with self._wlock:
+            if self.worker is not None and self.clock() - self.last_prompt >= fnum("locate_idle_unload_min", 3) * 60:
+                self._unload("idle")
 
     # ---- the breaker (spec 2.5)
     def _note_error_unit(self, err=""):
@@ -634,6 +642,11 @@ class Engine:
                 return None
             # the model or vocabulary changed since this run started: a new run (the old one stays as history)
             return self._start_for(e, explicit=run["explicit"], opts=json.loads(run["opts"] or "{}"), quick=bool(run["quick"]), replace_entries=True)
+        if not e.get("explicit"):
+            sh = S.shown_run(e["job_id"], e["rel"])
+            if sh and sh[1]["complete"]:
+                S.finish_clip_entries(e["job_id"], e["rel"], "")
+                return sh[0]
         return self._start_for(e)
 
     def _start_for(self, e, explicit=0, opts=None, quick=False, replace_entries=False):
@@ -784,7 +797,10 @@ class Engine:
             return
         t0 = time.time()
         try:
-            r = self.worker.locate(rid, path, V.prompt_for(grp, o), timeout=fnum("locate_prompt_timeout_s", 120))
+            with self._wlock:
+                if self.worker is None:
+                    return
+                r = self.worker.locate(rid, path, V.prompt_for(grp, o), timeout=fnum("locate_prompt_timeout_s", 120))
             if not r.get("ok"):
                 raise RuntimeError(r.get("error") or "the model refused the frame")
         except LL.ModelBusy:
@@ -870,10 +886,14 @@ class Engine:
         continued, see continue_stale)."""
         if not cfg("locate_on", False):
             return 0
+        from . import visible
+        dead = visible.deleted_project_ids()
         added = 0
         queued = S.queued_clip_keys()
-        jobs = db.q("SELECT DISTINCT j.id FROM job j JOIN job_dest d ON d.job_id=j.id WHERE d.state='complete' AND d.root IS NOT NULL AND d.role!='D' ORDER BY j.id DESC")
+        jobs = db.q("SELECT DISTINCT j.id, j.project_id, p.status pstatus FROM job j JOIN job_dest d ON d.job_id=j.id LEFT JOIN project p ON p.id=j.project_id WHERE d.state='complete' AND d.root IS NOT NULL AND d.role!='D' ORDER BY j.id DESC")
         for j in jobs:
+            if j["project_id"] in dead or j["pstatus"] == "deleted":
+                continue
             added += self.scan_job(j["id"], queued)
         if added:
             self.wake.set()
@@ -937,7 +957,7 @@ class Engine:
 
 
 def _roots_connected(job_id):
-    return any(os.path.isdir(d["root"]) for d in db.q("SELECT root FROM job_dest WHERE job_id=? AND state='complete' AND root IS NOT NULL AND role!='D'", (job_id,)))
+    return any(os.path.isdir(d["root"]) and not F.path_disallowed(d["root"]) for d in db.q("SELECT root FROM job_dest WHERE job_id=? AND state='complete' AND root IS NOT NULL AND role!='D'", (job_id,)))
 
 
 def shape(dets):
@@ -946,7 +966,7 @@ def shape(dets):
     for d in dets:
         lab = V.norm_label(d.get("label"))
         b = d.get("box_norm1000") or []
-        if not lab or len(b) != 4:
+        if not lab or lab in V.OFF_LABELS or len(b) != 4:
             continue
         x1, y1, x2, y2 = [max(0, min(1000, int(v))) for v in b]
         if x2 - x1 < 2 or y2 - y1 < 2 or per.get(lab, 0) >= MAX_PER_LABEL:
@@ -959,12 +979,14 @@ def shape(dets):
 # ------------------------------------------------------------------------------------------------ doctor (also `bin/dit-locate doctor`)
 def doctor():
     """Facts for the Settings Check button: interpreter, imports, model folder and pin, lock, memory."""
+    from . import locate_setup
     d = {"python": None, "imports": None, "model": None, "lock": {}, "memory": sample_memory()}
     py = cfg("locate_worker_python", "") or ""
-    d["python"] = {"path": py, "ok": bool(py) and os.access(py, os.X_OK), "fix": None if py and os.access(py, os.X_OK) else "Press Set it up on this Mac (Settings, Objects): it builds the model's Python (with torch) inside the app"}
+    py_ok = locate_setup.python_ready(py)
+    d["python"] = {"path": py, "ok": py_ok, "fix": None if py_ok else "Press Set it up on this Mac (Settings, Objects): it builds the model's Python (with torch) inside the app"}
     if d["python"]["ok"]:
         try:
-            r = subprocess.run([py, "-I", "-c", "import torch, transformers, PIL; print(torch.__version__)"], capture_output=True, text=True, timeout=120)
+            r = subprocess.run([py, "-I", "-c", "import torch, transformers, PIL, peft, einops; print(torch.__version__)"], capture_output=True, text=True, timeout=120)
             d["imports"] = {"ok": r.returncode == 0, "torch": r.stdout.strip() if r.returncode == 0 else None, "error": None if r.returncode == 0 else (r.stderr or "")[-200:]}
         except (OSError, subprocess.SubprocessError) as e:
             d["imports"] = {"ok": False, "error": str(e)[:200]}

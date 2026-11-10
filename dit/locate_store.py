@@ -5,6 +5,7 @@ Rows are authored by the Mac that analyzed (its slot is in every row) and live O
 Nothing here deletes a row of locate_run or locate_frame; only the derived `locate_tag` index and the machine-local queue tables are rewritten (SQL DELETE on those)."""
 from __future__ import annotations
 import json
+import math
 import secrets
 import time
 
@@ -126,28 +127,41 @@ def stats(run: dict, rows=None):
     rows = unit_rows(run["run_id"]) if rows is None else rows
     req = required_units(run)
     ts, head = times_of(run)
-    have, star, err = {}, {}, 0
+    have, star, star_ref, err = {}, {}, {}, 0
+    err_times = set()
     nonerr = 0
     for r in rows:
         if r["kind"] == "error":
             err += 1
+            err_times.add(r["t_ms"])
             continue
         nonerr += 1
         if r["grp"] == STAR:
             star[r["t_ms"]] = r["kind"]
+            star_ref[r["t_ms"]] = r.get("ref_ms")
         else:
             have.setdefault(r["t_ms"], set()).add(r["grp"])
+
+    def _bad_same(t):
+        if star.get(t) != "same":
+            return False
+        ref = star_ref.get(t)
+        return ref is not None and ref in err_times and not have.get(ref) and ref not in star
+
+    valid_star = {t: k for t, k in star.items() if not _bad_same(t)}
+    bad_same_n = len(star) - len(valid_star)
+    valid_nonerr = max(0, nonerr - bad_same_n)
     done_any = {(r["t_ms"], r["grp"]) for r in rows}                      # a unit counts as done for RESUME when ANY row exists (error rows included)
-    covered = sum(1 for t, g in req.items() if t in star or g <= have.get(t, set()))
+    covered = sum(1 for t, g in req.items() if t in valid_star or g <= have.get(t, set()))
     units_total = sum(len(g) for t, g in req.items() if t not in star)
     units_done = sum(1 for t, g in req.items() if t not in star for gg in g if (t, gg) in done_any)
-    head_done = all((t in star) or all((t, g) in done_any for g in req[t]) for t in head if t in req)
+    head_done = all((t in valid_star) or all((t, g) in done_any for g in req[t]) for t in head if t in req)
     pending = [(t, gg) for t, g in req.items() if t not in star for gg in sorted(g) if (t, gg) not in done_any]
     total = max(int(run["frames_total"] or 1), 1)
-    failed = err > 0 and nonerr == 0
-    same = sum(1 for k in star.values() if k == "same")
-    blank = sum(1 for k in star.values() if k == "blank")
-    return {"skipped": same, "blank": blank, "skip_pct": round(100.0 * same / total, 1), "covered": covered, "frames_total": total, "pct": round(100.0 * covered / total, 2), "errors": err, "non_error": nonerr, "head_done": head_done, "pending": len(pending),
+    failed = err > 0 and valid_nonerr == 0
+    same = sum(1 for k in valid_star.values() if k == "same")
+    blank = sum(1 for k in valid_star.values() if k == "blank")
+    return {"skipped": same, "blank": blank, "skip_pct": round(100.0 * same / total, 1), "covered": covered, "frames_total": total, "pct": round(100.0 * covered / total, 2), "errors": err, "non_error": valid_nonerr, "head_done": head_done, "pending": len(pending),
             "complete": (not pending) and not failed, "failed": failed, "units_done": units_done, "units_total": units_total}
 
 
@@ -252,12 +266,53 @@ def run_state(run, st=None, rws=None):
 
 
 # ------------------------------------------------------------------------------------------------ derived tags
-def _labels_of_boxes(boxes_json):
-    try:
-        b = json.loads(boxes_json or "[]")
-    except ValueError:
+def parse_boxes(raw, strict=False):
+    """Parse and canonicalize stored boxes -> [[label, x1, y1, x2, y2]] on 0..1000, dropping OFF_LABELS and invalid entries."""
+    if raw is None:
         return []
-    return [str(x[0]) for x in b if x]
+    if isinstance(raw, str):
+        try:
+            b = json.loads(raw or "[]")
+        except ValueError:
+            if strict:
+                raise ValueError("invalid boxes json")
+            return []
+    else:
+        b = raw
+    if not isinstance(b, list):
+        if strict:
+            raise ValueError("boxes must be a list")
+        return []
+    out = []
+    for item in b:
+        if not isinstance(item, (list, tuple)) or len(item) != 5 or not isinstance(item[0], str):
+            if strict:
+                raise ValueError("malformed box entry")
+            continue
+        lab = V.norm_label(item[0])
+        if not lab or lab in V.OFF_LABELS:
+            continue
+        try:
+            coords = []
+            for v in item[1:]:
+                if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v)):
+                    raise ValueError("non-finite box coord")
+                if strict and not (0.0 <= float(v) <= 1000.0):
+                    raise ValueError("box coord out of range")
+                coords.append(max(0, min(1000, int(round(float(v))))))
+        except (TypeError, ValueError):
+            if strict:
+                raise ValueError("invalid box coordinates")
+            continue
+        x1, y1, x2, y2 = coords
+        if x2 - x1 < 2 or y2 - y1 < 2:
+            continue
+        out.append([lab, x1, y1, x2, y2])
+    return out[:80]
+
+
+def _labels_of_boxes(boxes_json):
+    return [x[0] for x in parse_boxes(boxes_json)]
 
 
 def rebuild_tags(job_id, rel):
@@ -275,9 +330,12 @@ def rebuild_tags(job_id, rel):
         c.execute("INSERT INTO locate_clip(job_id,rel,run_id,state,pct,covered,frames_total,skip_pct,looked,ts) VALUES(?,?,?,?,?,?,?,?,?,?)",
                   (job_id, rel, run["run_id"], "complete" if st["complete"] else "partial", st["pct"], st["covered"], st["frames_total"], st["skip_pct"], st["covered"], db.now()))
         rows = unit_rows(run["run_id"])
-        per_t, counts = {}, {}
+        per_t, analyzed_t, err_t = {}, set(), set()
         for r in rows:
-            if r["kind"] == "analyzed" and r["grp"] != STAR:
+            if r["kind"] == "error":
+                err_t.add(r["t_ms"])
+            elif r["kind"] == "analyzed" and r["grp"] != STAR:
+                analyzed_t.add(r["t_ms"])
                 per_t.setdefault(r["t_ms"], []).extend(_labels_of_boxes(r["boxes"]))
         for r in rows:
             if r["kind"] == "same" and r["ref_ms"] in per_t:
@@ -290,7 +348,12 @@ def rebuild_tags(job_id, rel):
             for l, n in seen.items():
                 frames[l] = frames.get(l, 0) + 1
                 mx[l] = max(mx.get(l, 0), n)
-        looked = {r["t_ms"] for r in rows if r["kind"] in ("analyzed", "same")}          # frames the run really looked at (error rows are never "looked at")
+        looked = set(analyzed_t)
+        for r in rows:
+            if r["kind"] == "same":
+                ref = r.get("ref_ms")
+                if ref is None or ref in analyzed_t or ref not in err_t:
+                    looked.add(r["t_ms"])
         cov = len(looked)
         for l, n in frames.items():
             c.execute("INSERT INTO locate_tag(job_id,rel,label,frames,of_frames,max_count) VALUES(?,?,?,?,?,?)", (job_id, rel, l, n, max(cov, n), mx[l]))
@@ -340,7 +403,7 @@ def attach_run(job_id, rel, run_id):
 
 def next_entries(limit=40):
     """The next queue entries in order (the engine takes the first it can work on and skips the ones whose source is not there)."""
-    return db.q("SELECT * FROM locate_queue WHERE state IN ('queued','running') ORDER BY prio, ord, rel, stage LIMIT ?", (int(limit),))
+    return db.q("SELECT * FROM locate_queue WHERE state IN ('queued','running') ORDER BY prio, CASE WHEN prio=0 AND ord<0 THEN stage ELSE '' END, ord, rel, stage LIMIT ?", (int(limit),))
 
 
 def next_entry():
@@ -353,7 +416,10 @@ def entries_of(job_id, rel):
 
 
 def set_entry(e, state):
-    db.run("UPDATE locate_queue SET state=? WHERE run_id=? AND job_id=? AND rel=? AND stage=?", (state, e["run_id"], e["job_id"], e["rel"], e["stage"]))
+    if state in ("done", "failed", "running"):
+        db.run("UPDATE locate_queue SET state=? WHERE run_id=? AND job_id=? AND rel=? AND stage=? AND state IN ('queued','running')", (state, e["run_id"], e["job_id"], e["rel"], e["stage"]))
+    else:
+        db.run("UPDATE locate_queue SET state=? WHERE run_id=? AND job_id=? AND rel=? AND stage=?", (state, e["run_id"], e["job_id"], e["rel"], e["stage"]))
 
 
 def queued_clip_keys():
@@ -376,7 +442,7 @@ def entries_open(job_id, rel):
 
 
 def finish_clip_entries(job_id, rel, run_id):
-    db.run("UPDATE locate_queue SET state='done' WHERE job_id=? AND rel=? AND run_id=?", (job_id, rel, run_id))
+    db.run("UPDATE locate_queue SET state='done' WHERE job_id=? AND rel=? AND run_id=? AND state IN ('queued','running')", (job_id, rel, run_id))
 
 
 # ------------------------------------------------------------------------------------------------ errors with a limit (machine-local)

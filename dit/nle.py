@@ -712,6 +712,7 @@ def xmeml(days, title="2T5 DIT+", groups=None, track_attr=False, opts=None):
                 ET.SubElement(vc, tag).text = str(v)
             file_el(vc, "v:" + it["path"], it["file"], it["path"], it["fps"], "video", frames=it["dur_frames"], tc=it["tc"], drop=it["drop"], tcf=it["tc_frames"], w=it["w"], h=it["h"],
                     channels=it["audio_ch"] if it["has_audio"] else 0, bits=16, rate=it["audio_rate"], reel=it.get("reel") or it.get("roll") or None)
+            logging(vc, it)
             _marker(vc, "SYNC", 0, ("the group starts %d frames before this clip" % a["start_frames"]) if a["start_frames"] else "the group starts here")     # the common sync point, visible in the editor
         _marker(sq, "SYNC", 0, "group start")
         gl = {}
@@ -810,7 +811,21 @@ def edl(days, title="2T5 DIT+", reelmap=None):
             out += ["%03d  %-8s V     C        %s %s %s %s" % (n, reel, src_in, src_out, rec_in, rec_out), "* FROM CLIP NAME: %s" % i["file"],
                     "* SCENE %s SHOT %s TAKE %s%s" % (i["scene"], i["shot"], i["take"], " CIRCLED" if i["circled"] else ""), ("* NOTES: " + i["notes"]) if i["notes"] else "* CAMERA: %s" % i["camera"]]
             if i.get("keywords"):
-                out.append("* KEYWORDS: " + ", ".join(re.sub(r"[\r\n]", " ", k) for k in i["keywords"]))
+                kws = []
+                for k in i["keywords"]:
+                    s = re.sub(r"\s+", " ", "".join(ch if 32 <= ord(ch) <= 126 else " " for ch in str(k or ""))).strip()
+                    if s:
+                        kws.append(s[:64])
+                cur = ""
+                for kw in kws:
+                    cand = ("%s, %s" % (cur, kw)) if cur else kw
+                    if len("* KEYWORDS: " + cand) > 80 and cur:
+                        out.append("* KEYWORDS: " + cur)
+                        cur = kw
+                    else:
+                        cur = cand
+                if cur:
+                    out.append("* KEYWORDS: " + cur)
             if i.get("mc"):
                 out.append("* MULTICAM GROUP %s ANGLE %s" % (re.sub(r"[\r\n]", " ", i["mc"]["group"]), re.sub(r"[\r\n]", " ", i["mc"]["angle"])))
             out.append("")
