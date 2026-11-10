@@ -26,7 +26,8 @@
 .dlg.mx .dlg-body{display:flex;flex-direction:column;overflow:hidden;padding:0 var(--s4)}
 .mx-wrap{display:flex;flex-direction:column;flex:1 1 auto;min-height:0}
 .mx-scroll{flex:1 1 auto;min-height:0;overflow:auto;padding-bottom:var(--s2)}
-.mx-foot{flex:none;margin:0;padding:0;height:42px;box-sizing:border-box;display:flex;align-items:center;gap:var(--s3)}.mx-err{flex:1 1 auto;min-width:0;margin:0;font-size:12px;line-height:1.25;color:var(--bad-text);overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}.mx-foot .btn{flex:none;min-height:28px;height:28px}.mx-foot .btn{min-height:28px;height:28px}
+/* the footer: shell.css's .dlg-foot (padding-top 12, margin-top 16) used to win over a plain .mx-foot, so the 28 px Close sat 0.5 px above the dialog's bottom edge and its 2 px focus ring (+2 px offset) was clipped by it and crossed the footer line. Own box, own rules (.dlg.mx wins): 57 px = 1 px line + 56 px, Close centered in the 56, room for its ring on every side. */
+.dlg.mx .mx-foot{flex:none;margin:0;padding:0;height:57px;box-sizing:border-box;display:flex;align-items:center;gap:var(--s3)}.mx-err{flex:1 1 auto;min-width:0;margin:0;font-size:12px;line-height:1.25;color:var(--bad-text);overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}.mx-foot .btn{flex:none;min-height:28px;height:28px}.mx-foot .btn{min-height:28px;height:28px}
 .mx-dl{margin:0}
 .mx-h{margin:var(--s1) 0 0;height:22px;line-height:22px;box-sizing:border-box;border-bottom:1px solid var(--line);font:700 11px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
 .mx-dl{padding-top:var(--s1)}
@@ -37,8 +38,11 @@
 .mx-v.muted{color:var(--muted)}
 .mx-v[data-state=connected]{color:var(--ok-text)}.mx-v[data-state=away],.mx-v[data-state=paused]{color:var(--bad-text)}
 .mx-ip6{font:500 12px var(--mono)}
-.mx-r .btn{min-height:22px;height:22px;flex:none;padding:0 var(--s2)}
-.mx-copy{width:68px}
+/* ONE column on the right: every Copy and the Rename button the same box (68 x 20), their right edge on the dialog's content edge, the same edge as the Close button and the x */
+.mx-r .btn{min-height:20px;height:20px;flex:none;padding:0 var(--s2);box-sizing:border-box}
+.mx-r .mx-copy,.mx-r .mx-ren{width:68px;min-width:68px}
+.dlg.mx .dlg-pin .btn{margin-right:var(--s4)}
+.dlg.mx .mx-scroll{scrollbar-width:none}.dlg.mx .mx-scroll::-webkit-scrollbar{display:none}   /* a long list scrolls by wheel or touch; a classic scrollbar would push the right column off the Close button's edge */
 .mx-editbox{display:flex;flex:1 1 auto;min-width:0;gap:var(--s2);align-items:center}
 .mx-in{flex:1 1 auto;min-width:0;height:24px;padding:0 var(--s2)}
 @media (max-width:520px){.mx-r{grid-template-columns:116px minmax(0,1fr);gap:var(--s2)}.mx-r.mx-2{height:40px}.mx-2 .mx-v{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;line-height:1.25}}
