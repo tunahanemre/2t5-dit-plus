@@ -123,8 +123,9 @@ func (n *Shell) menuOpen(folder bool) {
 }
 
 func main() {
-	port := env("DIT_APP_PORT", "2560")
-	sh := NewShell(port, env("DIT_APP_LABEL", "com.2t5.dit-server"), os.Getenv("DIT_APP_NO_LAUNCHD") == "1", filepath.Join(appSupport(), "standalone.token"))
+	label := env("DIT_APP_LABEL", "com.2t5.dit-server")
+	port := ResolvePort(label)                       // the mini's DIT+ is on 2561: read this Mac's own server plist instead of assuming 2560
+	sh := NewShell(port, label, os.Getenv("DIT_APP_NO_LAUNCHD") == "1", filepath.Join(appSupport(), "standalone.token"))
 	if len(os.Args) > 1 && os.Args[1] == "--selftest" { // no window: attach logic only
 		err := sh.EnsureService(20 * time.Second)
 		fmt.Printf("{\"ok\":%v,\"port\":%q}\n", err == nil, port)

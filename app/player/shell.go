@@ -160,10 +160,37 @@ func (s *Svc) health() error {
 	if json.Unmarshal(b, &m) != nil {
 		return fmt.Errorf("the service answered %d with something that is not JSON", resp.StatusCode)
 	}
+	if _, has := m["ok"]; !has { // the DIT+ health answer always has "ok"; another program's JSON (a 401 {"error":...}) does not
+		return fmt.Errorf("another program answers on port %s (HTTP %d), not the DIT+ service", s.port, resp.StatusCode)
+	}
 	if ok, _ := m["ok"].(bool); !ok {
 		return fmt.Errorf("the service is starting: %v", m["starting"])
 	}
 	return nil
+}
+
+// portFromPlist reads DIT_PORT from this Mac's server plist (the mini's DIT+ listens on 2561, the MacBook's on 2560; another program can own 2560 on the mini). "" when not found.
+func portFromPlist(plist string) string {
+	out, err := exec.Command("/usr/bin/plutil", "-extract", "EnvironmentVariables.DIT_PORT", "raw", "-o", "-", plist).Output()
+	if err != nil {
+		return ""
+	}
+	p := strings.TrimSpace(string(out))
+	if n, err := strconv.Atoi(p); err != nil || n < 1 || n > 65535 {
+		return ""
+	}
+	return p
+}
+
+// ResolvePort: DIT_APP_PORT, else the port in this Mac's DIT+ server plist, else 2560. The Player used to assume 2560 and, on the mini, talked to a different program there.
+func ResolvePort(label string) string {
+	if v := os.Getenv("DIT_APP_PORT"); v != "" {
+		return v
+	}
+	if p := portFromPlist(filepath.Join(os.Getenv("HOME"), "Library", "LaunchAgents", label+".plist")); p != "" {
+		return p
+	}
+	return "2560"
 }
 
 func (s *Svc) launchctl(args ...string) (string, error) {
@@ -395,7 +422,7 @@ const errPage = `<!doctype html><meta charset=utf-8><meta name=viewport content=
 <style>:root{color-scheme:light dark}body{font:15px/1.5 system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:100vh}
 main{max-width:640px;padding:24px}h1{font-size:20px}pre{white-space:pre-wrap;background:rgba(127,127,127,.15);padding:12px;border-radius:8px}
 button{font:inherit;padding:8px 14px;border-radius:8px;border:1px solid rgba(127,127,127,.5);background:transparent;color:inherit}</style>
-<main><h1>%s</h1><pre>%s</pre><p><button onclick="location.reload()">Try again</button></p></main>`
+<main><h1>%s</h1><p>%s</p><p><button onclick="location.reload()">Try again</button></p></main>`
 
 // Handler proxies the window's requests to the service. It adds the token to /api/standalone/*, refuses anything from the page that would hand a path to the service,
 // and shows the real reason when the service is not there.
@@ -404,6 +431,18 @@ func (s *Svc) Handler() http.Handler {
 	rp := httputil.NewSingleHostReverseProxy(target)
 	rp.FlushInterval = 100 * time.Millisecond
 	rp.Transport = &retryTransport{s: s, rt: http.DefaultTransport}
+	rp.ModifyResponse = func(resp *http.Response) error {
+		if isDocument(resp.Request.URL.Path) && resp.StatusCode >= 400 { // never raw JSON in the window: say what is wrong and offer Try again
+			resp.Body.Close()
+			body := fmt.Sprintf(errPage, html.EscapeString("The DIT+ service did not accept the Player"), html.EscapeString(plainWhy(resp.StatusCode, s.port)))
+			resp.Body = io.NopCloser(strings.NewReader(body))
+			resp.StatusCode, resp.Status = http.StatusBadGateway, "502 Bad Gateway"
+			resp.Header.Set("Content-Type", "text/html; charset=utf-8")
+			resp.Header.Del("Content-Length")
+			resp.ContentLength = -1
+		}
+		return nil
+	}
 	rp.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
 		msg := err.Error()
 		title := "The DIT+ background service does not answer"
@@ -424,6 +463,21 @@ func (s *Svc) Handler() http.Handler {
 		if !canonicalStandalonePath(r) {
 			http.Error(w, `{"error":"that address is not in its plain form"}`, http.StatusBadRequest)
 			return
+		}
+		if isDocument(r.URL.Path) { // the window's own page: first make sure the DIT+ service (not another program) is on this port
+			if err := s.EnsureService(8 * time.Second); err != nil {
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				w.WriteHeader(http.StatusBadGateway)
+				title := "The DIT+ background service does not answer"
+				if strings.Contains(err.Error(), "is not set up") {
+					title = "2T5 DIT+ is not set up on this Mac"
+				} else if strings.Contains(err.Error(), "another program") {
+					title = "Another program answers where the Player expects DIT+"
+				}
+				fmt.Fprintf(w, errPage, html.EscapeString(title), html.EscapeString(err.Error()))
+				return
+			}
+			s.readToken()
 		}
 		if strings.HasPrefix(r.URL.Path, "/api/standalone/") {
 			if r.URL.Path == "/api/standalone/peek" {
@@ -484,6 +538,21 @@ func (s *Svc) Handler() http.Handler {
 		}
 		rp.ServeHTTP(w, r)
 	})
+}
+
+// isDocument: the window's own page (not an API or media request).
+func isDocument(p string) bool { return p == "/standalone.html" }
+
+// plainWhy turns a status the service answered into a sentence a person can act on.
+func plainWhy(code int, port string) string {
+	switch code {
+	case 401, 403:
+		return fmt.Sprintf("The DIT+ service on port %s refused the Player's key (HTTP %d). The service was probably restarted. Choose Try again; if it stays, quit the Player and open it again.", port, code)
+	case 404:
+		return fmt.Sprintf("The program on port %s has no Player page (HTTP 404). It is not the current DIT+ service, or the DIT+ install is older than this Player. Open 2T5 DIT+ once, then choose Try again.", port)
+	default:
+		return fmt.Sprintf("The DIT+ service on port %s answered with an error (HTTP %d). Choose Try again.", port, code)
+	}
 }
 
 // retryTransport: a 401 on a standalone route means the service restarted (new token): read the file again and send the request once more (GET/HEAD only).
