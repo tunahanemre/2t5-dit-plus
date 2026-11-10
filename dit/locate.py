@@ -6,6 +6,7 @@ model worker and stores labels and boxes per clip.  Optional, background, never 
 
 Order of optional work: proxies, then the filmstrip, then objects.  Copy, verify and offload win: while one runs, no new prompt is sent (at most the one in flight finishes)."""
 from __future__ import annotations
+import collections
 import datetime
 import hashlib
 import json
@@ -102,6 +103,49 @@ def model_status(d=None, pin_if_missing=False):
 
 def engine_hash(identity):
     return hashlib.sha1(("%s|%s" % (identity, V.VOCAB_VERSION)).encode()).hexdigest()[:12]
+
+
+# ------------------------------------------------------------------------------------------------ finding the model and its Python by itself (the one-click start)
+def _env_list(name):
+    return [x for x in (os.environ.get(name) or "").split(os.pathsep) if x.strip()]
+
+
+def model_candidates():
+    """Where a model folder may already be on this Mac: DIT_LOCATE_MODEL_DIRS (a launch file lists them), the app's own folder, and a worker folder in the home folder.  A folder counts when it holds a config and weights."""
+    home = os.path.expanduser("~")
+    c = _env_list("DIT_LOCATE_MODEL_DIRS") + [os.path.join(config.DATA, "object-finder", "model"), os.path.join(home, "locate-worker", "weights", "LocateAnything-3B"), os.path.join(home, "locate-worker", "weights")]
+    out = []
+    for d in c:
+        if os.path.isdir(d) and any(f.endswith((".safetensors", ".bin")) for f in os.listdir(d)) and os.path.isfile(os.path.join(d, "config.json")):
+            out.append(d)
+    return out
+
+
+def python_candidates(model_dir=None):
+    home = os.path.expanduser("~")
+    c = _env_list("DIT_LOCATE_PYTHONS") + [os.path.join(config.DATA, "object-finder", "venv", "bin", "python"), os.path.join(home, "locate-worker", "venv", "bin", "python")]
+    if model_dir:
+        for up in (os.path.dirname(model_dir), os.path.dirname(os.path.dirname(model_dir))):
+            c.append(os.path.join(up, "venv", "bin", "python"))
+    return [p for p in dict.fromkeys(c) if os.access(p, os.X_OK)]
+
+
+def auto_setup():
+    """Fills in the model folder and the Python when they are empty and one can be found.  -> list of what was found (plain words)."""
+    found = []
+    d = cfg("locate_model_dir", "") or ""
+    if not d or not os.path.isdir(d):
+        c = model_candidates()
+        if c:
+            db.set_setting("locate_model_dir", c[0])
+            d = c[0]
+            found.append("model folder")
+    if not (cfg("locate_worker_python", "") or "") and not cfg("locate_worker_cmd", []):
+        c = python_candidates(d)
+        if c:
+            db.set_setting("locate_worker_python", c[0])
+            found.append("Python environment")
+    return found
 
 
 # ------------------------------------------------------------------------------------------------ memory gate (spec 4.4)
@@ -379,9 +423,13 @@ class Engine:
         self._awake = False
         self._range_open = False
         self.win = self._new_win()
+        self.current = None                        # (job_id, rel) of the clip the engine is working on right now
+        self.events = collections.deque(maxlen=120)
 
     # ---- state
     def _set(self, state, text=None, **kw):
+        if (text or state) != self.status.get("text"):
+            self.events.append({"t": time.strftime("%H:%M:%S"), "state": state, "text": text or state})       # the in-app "Show details": what it is doing and why it waits
         self.status = {"state": state, "text": text or state, **kw}
         if state == "waiting" and text:
             pr = self.stats["paused_reasons"]
@@ -650,6 +698,7 @@ class Engine:
                 self.lock.release()
             if mode != "hours":
                 self._summary("queue empty")
+            self.current = None
             return self._set("idle", "Idle")
         e = entries[0]
         explicit = int(e["prio"]) == 0
@@ -679,6 +728,8 @@ class Engine:
         if w:
             self._idle_unload()
             return self._set("waiting", w)
+        self.current = (e["job_id"], e["rel"])
+        self._set("running", "Analyzing %s" % os.path.basename(e["rel"]), clip=(e["job_id"], e["rel"]))      # the page names the clip being worked on
         self._do_unit(run, e, units[0], src)
         return "worked"
 
@@ -905,7 +956,7 @@ def doctor():
     """Facts for the Settings Check button: interpreter, imports, model folder and pin, lock, memory."""
     d = {"python": None, "imports": None, "model": None, "lock": {}, "memory": sample_memory()}
     py = cfg("locate_worker_python", "") or ""
-    d["python"] = {"path": py, "ok": bool(py) and os.access(py, os.X_OK), "fix": None if py and os.access(py, os.X_OK) else "Choose the Python of the environment that has torch, transformers and Pillow (Settings, Object finder)"}
+    d["python"] = {"path": py, "ok": bool(py) and os.access(py, os.X_OK), "fix": None if py and os.access(py, os.X_OK) else "Press Set it up on this Mac (Settings, Objects): it builds the model's Python (with torch) inside the app"}
     if d["python"]["ok"]:
         try:
             r = subprocess.run([py, "-I", "-c", "import torch, transformers, PIL; print(torch.__version__)"], capture_output=True, text=True, timeout=120)

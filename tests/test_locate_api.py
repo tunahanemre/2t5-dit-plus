@@ -236,13 +236,13 @@ def test_search_matches_labels_with_aliases_and_says_color_is_not_indexed(lw):
 def test_every_locate_post_is_window_only_and_no_route_name_is_a_banned_verb():
     src = open(os.path.join(ROOT, "server.py")).read()
     posts = re.findall(r'@route\("POST", "(/api/locate/[^"]+)"\)', src)
-    assert set(posts) == {"/api/locate/%s" % p for p in ("settings", "settings/default", "analyze", "run", "pause", "resume", "stop", "schedule")}
+    assert set(posts) == {"/api/locate/%s" % p for p in ("settings", "settings/default", "analyze", "run", "start", "setup", "fix", "pause", "resume", "stop", "schedule")}
     rx = re.search(r'^_LOCAL_WRITE = re.compile\(r"(.+)"\)$', src, re.M).group(1)
     local = re.compile(rx)
     for p in posts:
         assert local.match(p), p                                                    # window-only on this Mac's own address: never over the tailnet, refused on a fenced Mac
     gets = re.findall(r'@route\("GET", "(/api/locate/[^"]+)"\)', src)
-    assert set(gets) == {"/api/locate/%s" % p for p in ("changes", "state", "settings", "estimate", "doctor", "search")}
+    assert set(gets) == {"/api/locate/%s" % p for p in ("changes", "state", "settings", "estimate", "doctor", "search", "clips", "clip", "boxes", "log")}
     banned = re.compile(r"delete|remove|erase|format|wipe|clear", re.I)
     assert not any(banned.search(p) for p in posts + gets)
     for fn in re.findall(r"def (_locate\w+)", src):

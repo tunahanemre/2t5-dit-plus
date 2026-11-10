@@ -431,4 +431,12 @@ def library_page(q=None, limit=300, offset=0, job=None):
                         "kind": kind, "link": lk,"sound": _sound_view(m) if kind == "sound" else None, "slate_read": m.get("slate_read"),
                         "circled": slate.circled(m), "recorder_circled": bool(((m.get("sound") or {}).get("flags") or {}).get("circled")), "clip_id": "%d~%s" % (jid, __import__("urllib.parse", fromlist=["x"]).quote(r["rel"], safe="")), "proxy_state": (m.get("proxy") or {}).get("state"),
                         "note": "; ".join(x for x in (t.get("note"), tk["basis"] if len(allr) > 1 else None, tk["note"] or None) if x) or None})
+    if out and db.get_setting("locate_on", False):                      # the object finder: one summary per card, in a few queries for the whole page
+        try:
+            from . import locate_api
+            sm = locate_api.clip_summaries([(c["job_id"], c["rel"]) for c in out])
+            for c in out:
+                c["locate"] = sm.get((c["job_id"], c["rel"]))
+        except Exception:
+            log.exception("locate summaries")
     return {"clips": out, "total": total, "offset": offset, "limit": limit, "truncated": truncated}

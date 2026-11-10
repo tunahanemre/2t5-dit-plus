@@ -177,7 +177,7 @@ OWNER_SETTINGS = {"telegram_mode", "nudge_on", "nudge_state", "drive_format_enab
 _PAGE_PATH = re.compile(r"^/api/((project|report)/\d+/(delete|restore)|collections/\d+/(hide|restore))$")
 # What goes into client deliverables (track names, multicam groups, hand sync): window-only on this Mac's own address, never over the tailnet even with remote actions on,
 # refused on a fenced machine (not an owner path, so the fence check below still applies).
-_LOCAL_WRITE = re.compile(r"^/api/(foldertree/(project/\d+(/full|/legacy)?|templates(/[^/]+/hide)?)|camera/\d+/slug|job/\d+/choose|names|mc/(regroup|split|nudge|rename|release)|sync/(pair|unpair|nudge|release|track|ops)|locate/(settings(/default)?|analyze|run|pause|resume|stop|schedule))$")
+_LOCAL_WRITE = re.compile(r"^/api/(foldertree/(project/\d+(/full|/legacy)?|templates(/[^/]+/hide)?)|camera/\d+/slug|job/\d+/choose|names|mc/(regroup|split|nudge|rename|release)|sync/(pair|unpair|nudge|release|track|ops)|locate/(settings(/default)?|analyze|run|start|setup|fix|pause|resume|stop|schedule))$")
 # The answer to "what is this drive?" is a per-Mac note (nothing in it syncs and it starts no offload): taken on this Mac's own address, also while this Mac is a standby (it used to
 # answer 409 "not the primary" and the popup could never be closed). Over the tailnet it is refused with the owner sentence. Starting the copy stays primary-only.
 _DRIVE_LOCAL = re.compile(r"^/api/drives/(?:k[0-9a-f]+|d(?::|%3A)\d+)/(choose|forget|role)$")
@@ -2132,6 +2132,15 @@ def _locate_state(q, body, h): return locate_api.state()
 @route("GET", "/api/locate/settings")
 def _locate_settings(q, body, h): return _loc(locate_api.settings_get, int(q["project"]) if q.get("project") not in (None, "") else None)
 
+@route("GET", "/api/locate/clips")
+def _locate_clips(q, body, h): return _loc(locate_api.clips_by_id, [x for x in (q.get("ids") or "").split(",") if x][:300])
+
+@route("GET", "/api/locate/clip")
+def _locate_clip(q, body, h): return _loc(locate_api.clip_detail, q.get("id") or "")
+
+@route("GET", "/api/locate/boxes")
+def _locate_boxes(q, body, h): return _loc(locate_api.boxes, q.get("clip") or "")
+
 @route("GET", "/api/locate/estimate")
 def _locate_estimate(q, body, h): return _loc(locate_api.estimate, q)
 
@@ -2147,6 +2156,18 @@ def _locate_settings_post(q, body, h): return _loc(locate_api.settings_set, body
 @route("POST", "/api/locate/settings/default")
 def _locate_settings_default(q, body, h): return _loc(locate_api.settings_default, body)
 
+@route("POST", "/api/locate/start")
+def _locate_start(q, body, h): return _loc(locate_api.start, body)
+
+@route("POST", "/api/locate/setup")
+def _locate_setup(q, body, h): return _loc(locate_api.start, {**body, "consent": bool(body.get("consent"))})
+
+@route("POST", "/api/locate/fix")
+def _locate_fix(q, body, h): return _loc(locate_api.fix)
+
+@route("GET", "/api/locate/log")
+def _locate_log(q, body, h): return locate_api.log_tail(int(q.get("n", 60) or 60))
+
 @route("POST", "/api/locate/analyze")
 def _locate_analyze(q, body, h): return _loc(locate_api.analyze, body)
 
@@ -2160,7 +2181,7 @@ def _locate_pause(q, body, h): return _loc(locate_api.control, "pause")
 def _locate_resume(q, body, h): return _loc(locate_api.control, "resume")
 
 @route("POST", "/api/locate/stop")
-def _locate_stop(q, body, h): return _loc(locate_api.control, "stop")
+def _locate_stop(q, body, h): return _loc(locate_api.control, "stop", body)
 
 @route("POST", "/api/locate/schedule")
 def _locate_schedule(q, body, h): return _loc(locate_api.schedule_set, body)

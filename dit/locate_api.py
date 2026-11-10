@@ -9,7 +9,7 @@ import time
 
 from . import db, locate, locate_store as S, locate_vocab as V, locate_frames as F
 
-DEFAULT_S = 4.5               # seconds per prompt: the quiet-MacBook measurement (wave 0); replaced by this Mac's own median as soon as it has units
+DEFAULT_S = 4.5               # seconds per prompt: the quiet-Mac measurement (wave 0); replaced by this Mac's own median as soon as it has units
 DEFAULT_S_LABEL = "default (wave-0 measurement on a quiet Mac)"
 DEFAULT_SKIP = 0.40           # the skip share of an unknown mix of footage at the default threshold; replaced by this Mac's measured share
 AVG_CLIP_S = 40.0
@@ -334,21 +334,131 @@ def run(body):
     return {"ok": True, "started": len(rids), **info}
 
 
-def control(what):
+SESSION = {"back0": None}
+
+
+def _scope_keys(body):
+    jobs, clips = _scope_clips(body)
+    if body.get("clips") is not None or body.get("clip"):
+        refs = [_clip_ref(c) for c in (body.get("clips") if body.get("clips") is not None else [body["clip"]])]
+        return refs
+    if any(body.get(k) not in (None, "") for k in ("project_id", "day_id", "job_id")):
+        if not jobs:
+            raise ApiError(404, "no job found for that project, day or job number. Check the number")
+        return clips
+    allj = [r["job_id"] for r in db.q("SELECT DISTINCT job_id FROM job_dest WHERE state='complete' AND root IS NOT NULL AND role!='D' ORDER BY job_id DESC")]
+    return [(j, rel) for j in allj for rel in locate.clip_identities(j)]
+
+
+def _queue_now(body, counts=None):
+    """The one click: every clip of the scope that has no result yet goes to the head of the queue and runs NOW with the current settings (no menu, no schedule wait).
+    `counts` (a dict) gets why clips were left out: done (it has a result already) and no_copy (no verified copy on a drive connected to this Mac)."""
+    e = engine()
+    n = 0
+    c = counts if counts is not None else {}
+    c.setdefault("done", 0)
+    c.setdefault("no_copy", 0)
+    queued = S.queued_clip_keys()
+    for j, rel in _scope_keys(body):
+        if S.has_usable_run(j, rel) and (j, rel) not in queued:
+            c["done"] += 1
+            continue
+        if not F.source_for(j, rel).ok:
+            c["no_copy"] += 1
+            continue
+        if (j, rel) in queued:
+            db.run("UPDATE locate_queue SET prio=0, ord=? WHERE job_id=? AND rel=? AND state IN ('queued','running','stopped')", (-int(j), j, rel))
+            db.run("UPDATE locate_queue SET state='queued' WHERE job_id=? AND rel=? AND state='stopped'", (j, rel))
+        else:
+            S.enqueue(j, rel, prio=0, ord_=-int(j))
+        n += 1
+    s, _sl, skip, _kl = measured()
+    back_s, _c = backlog_seconds(s, skip)
+    if SESSION["back0"] is None or back_s > SESSION["back0"]:
+        SESSION["back0"] = back_s
+    e.start()
+    return n
+
+
+def start(body):
+    """POST /api/locate/start: Find objects, in one click.  Switches the feature on, finds the model and its Python by itself, sets up what is missing from the app's own window (progress in
+    `setup`, a plain line and a button in `setup.need` when the person must decide), and starts on the scope (a clip, a project, a day, a job, or everything without a result)."""
+    from . import locate_setup
+    e = engine()
+    if e is None:
+        raise ApiError(503, "the object finder is not starting yet: give it a moment and press the button again")
+    db.set_setting("locate_on", True)
+    locate.auto_setup()
+    ok, note, _i = locate.model_status()
+    if ok and not body.get("consent_check"):
+        locate_setup.reset()
+        counts = {}
+        n = _queue_now(body, counts)
+        return {"ok": True, "queued": n, "skipped": counts, "setup": None, "state": state()}
+    st = locate_setup.start(consent=bool(body.get("consent")), then=lambda: _queue_now(body))
+    return {"ok": True, "queued": 0, "setup": st, "state": state()}
+
+
+def fix():
+    """The "Fix it" button for a stuck or failing run: the model worker leaves memory and starts fresh, the failure pause and every wait are cleared, and the queue goes on."""
+    e = engine()
+    if e is None:
+        raise ApiError(503, "the object finder is not starting yet: give it a moment and press Fix it again")
+    e._unload("fix")
+    e.breaker.update(n=0, strikes=0, until=0.0)
+    e.mem.reset()
+    e._skip.clear()
+    e._unit_wait.clear()
+    e._retry_lock_at = 0.0
+    e._model = (0.0, None)
+    e.paused = False
+    S.resume_entries()
+    e.wake.set()
+    return {"ok": True, "state": state()}
+
+
+def log_tail(n=60):
+    e = engine()
+    return {"events": list(e.events)[-int(n):] if e is not None else [], "stats": dict(e.stats) if e is not None else {}}
+
+
+def control(what, body=None):
+    """Pause / Resume / Stop of the whole pass, or Stop of some clips only (`clips` / `clip`: the card's Stop; the units done are kept and the clip can be resumed)."""
     e = engine()
     if e is None:
         raise ApiError(503, "the object finder is not running on this Mac yet: try again in a moment")
+    body = body or {}
+    if what == "stop" and (body.get("clips") is not None or body.get("clip")):
+        refs = [_clip_ref(c) for c in (body.get("clips") if body.get("clips") is not None else [body["clip"]])]
+        for j, rel in refs:
+            S.stop_entries(j, rel)
+        e.wake.set()
+        return {"ok": True, "stopped": len(refs), "state": e.state()}
     {"pause": e.pause, "resume": e.resume, "stop": e.stop}[what]()
     return {"ok": True, "state": e.state()}
 
 
 # ------------------------------------------------------------------------------------------------ state, search, doctor
+def _left(sec):
+    return "%d min" % max(1, round(sec / 60)) if sec < 5400 else "%.1f h" % (sec / 3600.0) if sec < 36 * 3600 else "%.1f days" % (sec / 86400.0)
+
+
 def state():
     e = engine()
     st = e.state() if e is not None else {"state": "off", "text": "Object finder is not running"}
     s, sl, skip, kl = measured()
     back_s, back_clips = backlog_seconds(s, skip)
-    return {**st, "on": bool(db.get_setting("locate_on", False)), "backlog_clips": back_clips, "backlog_h": round(back_s / 3600.0, 1), "s_per_prompt": round(s, 2), "s_label": sl,
+    from . import locate_setup
+    pct = None
+    if SESSION["back0"]:
+        pct = max(0.0, min(100.0, 100.0 * (1 - back_s / SESSION["back0"])))
+        if back_clips == 0:
+            SESSION["back0"], pct = None, 100.0
+    label = None
+    if st.get("state") not in ("off", "idle") or back_clips:
+        label = "%s · %s%s" % ("Paused" if st.get("paused") else "Analyzing", ("%d%%" % round(pct)) if pct is not None else "starting", (" · ~%s left" % _left(back_s)) if back_clips else "")
+    return {**st, "setup": locate_setup.status(), "progress": {"pct": None if pct is None else round(pct, 1), "eta_s": round(back_s), "label": label},
+            "on": bool(db.get_setting("locate_on", False)), "backlog_clips": back_clips, "backlog_h": round(back_s / 3600.0, 1), "s_per_prompt": round(s, 2), "s_label": sl,
             "schedule": db.get_setting("locate_schedule", "any"), "schedule_hours": db.get_setting("locate_hours", [])}
 
 
@@ -388,6 +498,116 @@ def search(q, project_id=None, limit=100):
         clips.append(d)
     return {"query": q, "labels": labels, "ignored": left, "note": ("%s is not indexed: only what is in the picture is" % ", ".join(left)) if left else None, "clips": clips, "total": len(by),
             "wording": "AI-estimated, not verified. Not found is not proof of absence."}
+
+
+def clip_summaries(keys):
+    """What a card shows, for many clips in a few queries: {(job_id, rel): {state, pct, labels[], skip_pct, frames_done, frames_total, queue}}.
+    state: none | queued | running | stopped | partial | complete | failed.  Labels come from the SHOWN run, most frames first; support is 'frames found in / frames looked at'."""
+    keys = list(dict.fromkeys(keys))
+    out = {k: {"state": "none", "pct": None, "labels": [], "skip_pct": None, "frames_done": None, "frames_total": None, "queue": None} for k in keys}
+    jobs = sorted({k[0] for k in keys})
+    if not jobs:
+        return out
+    ph = ",".join("?" * len(jobs))
+    for r in db.q("SELECT job_id, rel, label, frames, of_frames FROM locate_tag WHERE job_id IN (%s) ORDER BY frames DESC, label" % ph, jobs):
+        k = (r["job_id"], r["rel"])
+        if k in out:
+            out[k]["labels"].append({"label": r["label"], "frames": r["frames"], "of_frames": r["of_frames"], "gate": V.DISPLAY_GATE.get(r["label"])})
+    for r in db.q("SELECT job_id, rel, state, pct, frames_total, skip_pct, looked FROM locate_clip WHERE job_id IN (%s)" % ph, jobs):
+        k = (r["job_id"], r["rel"])
+        if k in out:
+            out[k].update(state=r["state"], pct=r["pct"], frames_total=r["frames_total"], skip_pct=r["skip_pct"])
+    for k, o in out.items():                                                  # results made before the per-clip summary row existed: build it once
+        if o["state"] == "none" and o["labels"] and S.runs_of(*k):
+            try:
+                S.rebuild_tags(*k)
+                r = db.one("SELECT state, pct, frames_total, skip_pct FROM locate_clip WHERE job_id=? AND rel=?", k)
+                if r:
+                    o.update(state=r["state"], pct=r["pct"], frames_total=r["frames_total"], skip_pct=r["skip_pct"])
+            except Exception:                                                 # noqa: BLE001
+                pass
+    q = {}
+    for r in db.q("SELECT job_id, rel, run_id, state, MIN(prio) prio FROM locate_queue WHERE job_id IN (%s) AND state IN ('queued','running','stopped') GROUP BY job_id, rel, run_id, state" % ph, jobs):
+        k = (r["job_id"], r["rel"])
+        if k in out and (k not in q or r["state"] == "running"):
+            q[k] = r
+    for k, r in q.items():
+        o = out[k]
+        o["queue"] = {"state": r["state"], "explicit": r["prio"] == 0}
+        run = S.get_run(r["run_id"]) if r["run_id"] else None
+        e = engine()
+        if run:
+            st = S.stats(run)
+            o["frames_done"], o["frames_total"], o["pct"] = st["covered"], st["frames_total"], st["pct"]
+        if r["state"] == "stopped":
+            o["state"] = "stopped"
+        elif e is not None and e.current == k and e.status.get("state") not in ("idle", "off"):
+            o["state"] = "running"                                            # the clip the engine is working on right now
+        else:
+            o["state"] = "queued"
+    return out
+
+
+def _one_ref(clip_id):
+    from . import proxy
+    try:
+        return proxy.parse_id(clip_id)
+    except (ValueError, TypeError):
+        raise ApiError(400, "clip: a clip id looks like <job>~<name>")
+
+
+def boxes(clip_id):
+    """GET /api/locate/boxes?clip=<id>: the boxes of every analyzed frame of the SHOWN run, for the player's box overlay (on demand).  A skipped frame carries the boxes of the
+    frame it copies.  Coordinates are 0-1000 on the frame the model saw.  No result yet -> frames [] with a plain note (never an error)."""
+    j, rel = _one_ref(clip_id)
+    sh = S.shown_run(j, rel)
+    if not sh:
+        return {"clip": clip_id, "frames": [], "coverage_pct": None, "note": "Not analyzed yet. Press Find objects to look at this clip."}
+    run, st = sh
+    per, refs = {}, {}
+    for r in S.unit_rows(run["run_id"]):
+        if r["kind"] == "analyzed" and r["grp"] != S.STAR:
+            try:
+                b = json.loads(r["boxes"] or "[]")
+            except ValueError:
+                b = []
+            per.setdefault(r["t_ms"], []).extend([x for x in b if isinstance(x, list) and len(x) >= 5])
+        elif r["kind"] == "same" and r["ref_ms"] is not None:
+            refs[r["t_ms"]] = r["ref_ms"]
+    for t, ref in refs.items():
+        if ref in per and t not in per:
+            per[t] = list(per[ref])
+    every = float(json.loads(run["opts"] or "{}").get("every_s") or 1.0)
+    return {"clip": clip_id, "run_id": run["run_id"], "coverage_pct": st["pct"], "span_ms": int(every * 1000), "frames": [{"t_ms": t, "boxes": per[t]} for t in sorted(per)],
+            "note": None if st["complete"] else "analyzed %d %% of frames so far" % round(st["pct"]), "wording": "AI-estimated, not verified. Not found is not proof of absence."}
+
+
+def clip_detail(clip_id):
+    """GET /api/locate/clip?id=<id>: what the clip's Details show: the card summary, every label with its support, the settings the clip would run with now, and the run history."""
+    j, rel = _one_ref(clip_id)
+    sm = clip_summaries([(j, rel)])[(j, rel)]
+    sh = S.shown_run(j, rel)
+    hist = []
+    for r, st in sorted(S.runs_with_stats(j, rel), key=lambda x: (x[0]["ts"] or "", x[0]["seq"] or 0), reverse=True):
+        o = json.loads(r["opts"] or "{}")
+        hist.append({"run_id": r["run_id"], "ts": r["ts"], "slot": r["slot"], "engine": r["engine"], "quick": bool(r["quick"]), "explicit": r["explicit"], "state": S.run_state(r, st),
+                     "shown": bool(sh and sh[0]["run_id"] == r["run_id"]), "pct": st["pct"], "errors": st["errors"],
+                     "settings": "%s labels · every %g s · near-duplicate skip %s" % (str(o.get("labels", "full")).capitalize(), float(o.get("every_s") or 1), "on" if o.get("dedupe") else "off")})
+    eff = locate.effective_opts(locate.project_of(j))
+    return {"clip": clip_id, "summary": sm, "effective": eff, "runs": hist, "verified_copy": bool(F.source_for(j, rel).ok),
+            "wording": "AI-estimated, not verified. Not found is not proof of absence."}
+
+
+def clips_by_id(ids):
+    from . import proxy
+    keys = []
+    for i in ids:
+        try:
+            keys.append(proxy.parse_id(i))
+        except ValueError:
+            raise ApiError(400, "ids: clip ids look like <job>~<name>")
+    sm = clip_summaries(keys)
+    return {"clips": {proxy.clip_id(j, r): v for (j, r), v in sm.items()}}
 
 
 def doctor():

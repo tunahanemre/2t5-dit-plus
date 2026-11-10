@@ -1,0 +1,94 @@
+/* OBJECT FINDER (ui/locate.js). Look A: radius 0, no one-sided edges. Every part that changes while a pass runs has a fixed box, so nothing moves when results arrive. */
+:root{--cc-ob:26px}
+/* ---- the one control: [button][status text][Stop / Show details], a 3 px progress line under it */
+.loc-go{position:relative;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:var(--s2,8px);min-height:var(--tap);padding-bottom:4px;min-width:0}
+.loc-go .loc-main{min-width:132px}
+.loc-go .loc-lbl{font:600 12px var(--mono);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.loc-go .loc-side{display:flex;gap:4px;min-width:0}
+.loc-mini{min-height:30px;padding:0 10px;font-size:12px}
+.loc-bar{position:absolute;left:0;right:0;bottom:0;height:3px;background:transparent}
+.loc-bar.on{background:var(--line)}
+.loc-bar i{display:block;height:100%;background:var(--accent);transition:width .4s var(--ease,ease)}
+.lib-bar .loc-bar-go{flex:0 1 460px;width:460px;max-width:100%}
+.loc-set-go{margin:var(--s2,8px) 0}
+.loc-proj{display:flex;flex-direction:column;gap:4px;margin:var(--s3,12px) 0;max-width:640px}
+/* ---- Find in the picture (Clips toolbar) */
+.loc-find{flex:0 1 300px;min-width:180px}
+/* ---- a card's objects row: fixed height on EVERY card (sound cards get an empty one) */
+.cc-ob{flex:none;height:var(--cc-ob);position:relative;display:flex;align-items:center;gap:6px;padding:0 8px;min-width:0;font:600 11px var(--mono);color:var(--muted);border-top:1px solid var(--line)}
+.cc-ob .loc-l,.loc-lrow .loc-l{display:flex;align-items:center;gap:4px;min-width:0;flex:1 1 auto;overflow:hidden;white-space:nowrap}
+.loc-chips{display:flex;gap:4px;min-width:0;overflow:hidden}
+.loc-chip{display:inline-flex;align-items:center;height:18px;padding:0 6px;border:1px solid var(--line2);background:var(--surface2);color:var(--ink);font:600 10.5px var(--mono);white-space:nowrap;flex:none}
+.loc-chip.maybe{border-style:dashed;color:var(--muted)}
+.loc-plus{height:18px;padding:0 5px;border:1px solid var(--line2);background:transparent;color:var(--muted);font:700 10.5px var(--mono);flex:none;cursor:pointer}
+.loc-cov{flex:none;color:var(--muted);font:700 10px var(--mono)}
+.loc-txt{overflow:hidden;text-overflow:ellipsis}
+.loc-l.bad .loc-txt{color:var(--bad-text,var(--bad))}
+.loc-l.run .loc-txt{color:var(--ink)}
+.loc-b{flex:none;height:20px;padding:0 8px;border:1px solid var(--line2);background:var(--surface2);color:var(--ink);font:700 10.5px var(--mono);cursor:pointer;white-space:nowrap}
+.loc-b:hover{border-color:var(--faint)}.loc-b[disabled]{opacity:.5;cursor:not-allowed}
+.loc-b:focus-visible,.loc-plus:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.loc-pb{position:absolute;left:0;right:0;bottom:0;height:2px;background:var(--line)}
+.loc-pb i{display:block;height:100%;background:var(--accent);transition:width .4s var(--ease,ease)}
+.loc-lrow{display:inline-flex;align-items:center;gap:6px;position:relative;min-height:22px;padding-bottom:2px;max-width:100%}
+.loc-poplist{margin:6px 0;padding-left:16px}
+/* ---- clip Details */
+.loc-dl{list-style:none;margin:6px 0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:4px 12px}
+.loc-dl li{display:flex;flex-direction:column}
+.loc-dka{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+.loc-run1,.loc-hist{margin-top:8px}
+.loc-rf{display:flex;flex-direction:column;gap:8px;margin-top:8px}
+.loc-rf fieldset{border:0;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center}
+.loc-r1g{display:flex;flex-wrap:wrap;gap:6px 12px}
+.loc-r1f{display:flex;gap:10px;align-items:center;justify-content:space-between;margin-top:8px;flex-wrap:wrap}
+.loc-num{width:90px}
+.loc-log{margin:0;padding-left:18px;font-size:12px;max-height:50vh;overflow:auto}
+.loc-doc{list-style:none;margin:8px 0;padding:0;display:flex;flex-direction:column;gap:6px}
+.loc-doc li{display:grid;grid-template-columns:200px 90px 1fr;gap:8px;align-items:baseline}
+.loc-doc li.ok span{color:var(--ok-text,var(--ok))}.loc-doc li.bad span{color:var(--bad-text,var(--bad))}
+/* ---- player: boxes of the nearest analyzed frame */
+.loc-ov{position:absolute;inset:0;pointer-events:none;z-index:3}
+.loc-box{position:absolute;border:2px solid var(--accent);box-sizing:border-box}
+.loc-box b{position:absolute;left:-2px;top:-18px;height:16px;padding:0 4px;background:var(--accent);color:var(--accent-ink);font:700 10px var(--mono);white-space:nowrap}
+.loc-ovn{position:absolute;left:8px;bottom:8px;z-index:4;padding:2px 6px;background:rgba(6,7,10,.7);color:#fff;font:600 11px var(--mono);pointer-events:none}
+/* ---- Settings -> Objects */
+.loc-now .loc-nowl{display:flex;align-items:center;gap:8px;min-height:24px}
+.loc-dot{width:9px;height:9px;background:var(--grey,var(--muted));flex:none}
+.loc-dot.run{background:var(--ok)}.loc-dot.wait{background:var(--warn)}.loc-dot.off{background:var(--faint)}
+.loc-acts{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0}
+.loc-on{margin:8px 0}
+.loc-f{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap;margin:6px 0}
+.loc-fs{border:0;padding:0;margin:0;min-width:0}
+.loc-fs legend{font-size:var(--t1,12px);color:var(--muted);margin-bottom:6px}
+.loc-opts{display:flex;flex-wrap:wrap;gap:8px}
+.loc-opt{display:flex;align-items:flex-start;gap:8px;min-height:var(--tap);padding:6px 10px;border:1px solid var(--line2);background:var(--surface2);cursor:pointer}
+.loc-opt span{display:flex;flex-direction:column}.loc-opt small{color:var(--muted);font-size:11px}
+.loc-opt.sm{align-items:center}
+.loc-opt:has(input:checked){border-color:var(--accent)}
+.loc-opts .loc-num{align-self:center}
+.loc-grps{display:flex;flex-wrap:wrap;gap:6px 14px;margin-bottom:8px}
+.loc-tick{min-width:60px;font:600 12px var(--mono);align-self:center}
+.loc-tick.ok{color:var(--ok-text,var(--ok))}.loc-tick.bad{color:var(--bad-text,var(--bad))}
+.loc-est{font:700 13px var(--mono);margin:10px 0 4px;min-height:20px}
+.loc-est.bad{color:var(--bad-text,var(--bad))}
+.loc-scope{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;margin-bottom:8px}
+.loc-off{opacity:.55;pointer-events:none}
+.loc-re{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:10px}
+.loc-hrows{display:flex;flex-direction:column;gap:6px;margin-bottom:8px}
+.loc-hr{display:flex;align-items:flex-end;gap:10px;height:62px;flex-wrap:nowrap}
+.loc-hr input[type=time]{width:120px}
+.loc-days{display:flex;gap:2px;align-self:flex-end;height:var(--tap)}
+.loc-day{position:relative;display:flex}
+.loc-day input{position:absolute;opacity:0;inset:0;margin:0;cursor:pointer}
+.loc-day span{display:grid;place-items:center;min-width:40px;height:var(--tap);border:1px solid var(--line2);background:var(--surface2);font:700 11px var(--mono);color:var(--muted)}
+.loc-day input:checked+span{background:var(--accent-soft,var(--surface));border-color:var(--accent);color:var(--ink)}
+.loc-day input:focus-visible+span{outline:2px solid var(--accent);outline-offset:1px}
+.loc-mrow{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.loc-setupline{min-height:20px;font:600 12px var(--mono);color:var(--muted);margin:6px 0}
+.loc-advg,.loc-memg{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px;align-items:end;margin-top:8px}
+@media (max-width:760px){
+  .lib-bar .loc-bar-go{flex:1 1 100%;width:100%}
+  .loc-go{grid-template-columns:auto minmax(0,1fr)}.loc-go .loc-side{grid-column:1/-1}
+  .loc-hr{flex-wrap:wrap;height:auto}
+  .loc-doc li{grid-template-columns:1fr auto}.loc-doc li small{grid-column:1/-1}
+}

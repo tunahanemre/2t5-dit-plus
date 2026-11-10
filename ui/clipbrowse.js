@@ -263,7 +263,7 @@ const DITClipBrowse = (() => {
     });
   }
   function perDialog() {
-    const BY = [['scene', 'Scene', 'one for every scene number'], ['camera', 'Camera', 'one for every camera'], ['day', 'Shooting day', 'one for every day'], ['card', 'Card', 'one for every card']];
+    const BY = [['scene', 'Scene', 'one for every scene number'], ['camera', 'Camera', 'one for every camera'], ['day', 'Shooting day', 'one for every day'], ['card', 'Card', 'one for every card'], ['object', 'Object', 'one for every object found in the clips (car, person, door ...)']];
     const dlg = KIT.dialog({ title: 'One collection per...', html: `<p class="muted small">Makes a smart collection for every value it finds. They keep filling themselves. You can delete any of them later.</p><div id="cp-msg" class="note" hidden role="status"></div>
       <div class="cp-list" role="radiogroup" aria-label="One collection per">${BY.map(([v, l, t], i) => `<label class="cp-it"><input type="radio" name="cp" value="${v}" ${i === 0 ? 'checked' : ''}><span><b>${l}</b><small>${t}</small></span></label>`).join('')}</div>
       <div class="dlg-foot"><span class="why"></span><button type="button" class="btn" data-dlg-x2>Cancel</button><button type="button" class="btn pri" id="cp-go">Make them</button></div>` });

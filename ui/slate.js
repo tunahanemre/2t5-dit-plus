@@ -127,7 +127,7 @@
       ${thumb}
       <div class="cl-id"><div class="nm"><button type="button" class="nmb" data-drawer title="Open the details of this ${snd ? 'sound file' : 'clip'}"><b>${esc(cname(c))}</b></button>${c.parts > 1 ? ` <span class="chip">${c.parts} ${c.take === 'chapters' ? 'chapters' : 'parts'}</span>` : ''}${D ? D.pill(c) : ''}</div>
         <div class="small muted meta">${swatch}${esc(who.join(' · '))}</div><div class="small muted">${esc(tech)}</div>${snd && D ? D.tracks(c) : ''}${snd ? '<div class="cl-play"></div>' : ''}
-        ${snd ? '' : slateChip(c) + agentBlock(c)}${D ? D.linkLine(c) : ''}<div class="chips">${cps}<span data-chips style="display:contents">${chipsHtml(c)}</span></div></div>
+        ${snd ? '' : slateChip(c) + agentBlock(c)}${D ? D.linkLine(c) : ''}<div class="chips">${cps}<span data-chips style="display:contents">${chipsHtml(c)}</span>${window.DITLocate ? DITLocate.listChips(c) : ''}</div></div>
       <div class="cl-act"><button type="button" class="flagb" data-flag aria-pressed="${val(c, 'flag') ? 'true' : 'false'}" ${ro}>${val(c, 'flag') ? 'Flagged' : 'Flag'}</button>
         <span class="stars" role="group" aria-label="Rating">${[1, 2, 3, 4, 5].map((n) => `<button type="button" data-rate="${n}" aria-pressed="${n <= rate}" aria-label="${n} star${n > 1 ? 's' : ''}" ${ro}>&#9733;</button>`).join('')}</span>
         ${snd ? '' : '<button type="button" class="btn ghost" data-play-clip title="Play this clip (Space)">Play</button>'}<button type="button" class="btn ghost" data-drawer>Details</button><button type="button" class="btn ghost" data-open aria-expanded="${isOpen}">${isOpen ? 'Close' : 'Edit'}</button></div>
@@ -202,7 +202,7 @@
     if (S.view !== 'library') return;
     if (waitOn()) { paintList(); const b = $('#lwait'); if (b && !b.hidden) b.focus({ preventScroll: true }); else { const q = $('#lq'); if (q) q.focus({ preventScroll: true }); } }
     else { redraw(c); const r = rowOf(c), t = r && ($(focusSel, r) || $('.nmb', r)); if (t) t.focus({ preventScroll: true }); paintBulk(); }
-    if (L.dkh && L.dk === key(c) && window.DITSync) { const b = L.dkh.el.querySelector('.drw-body'), sc = b.scrollTop; L.dkh.set(dbody(c)); b.scrollTop = sc; }
+    if (L.dkh && L.dk === key(c) && window.DITSync) { const b = L.dkh.el.querySelector('.drw-body'), sc = b.scrollTop; L.dkh.set(dbody(c)); if (window.DITLocate) DITLocate.afterDrawer(L.dkh, c); b.scrollTop = sc; }
     if (window.DITPlayer) DITPlayer.refresh(c);
   }
   async function agentAct(c, what) {
@@ -289,21 +289,22 @@
     const g = $('#lgrid'); if (g) { g.textContent = L.grid ? 'List' : 'Grid'; g.setAttribute('aria-pressed', String(L.grid)); }
   }
   async function load() {
-    const j = window.DITClips2 && DITClips2.active() != null ? await DITClips2.collectionClips(L) : await api('/library?q=' + encodeURIComponent(L.q) + '&limit=' + L.limit);   // CLIPS2: inside a collection the clips come from the collection
+    const qq = (L.q + (L.objq ? ' ' + L.objq : '')).trim();                                // OBJECT FINDER: "Find in the picture" adds object: tokens to the search (ui/locate.js)
+    const j = window.DITClips2 && DITClips2.active() != null ? await DITClips2.collectionClips({ q: qq, limit: L.limit }) : await api('/library?q=' + encodeURIComponent(qq) + '&limit=' + L.limit);   // CLIPS2: inside a collection the clips come from the collection
     L.clips = j.clips; L.total = j.total == null ? j.clips.length : j.total; L.sel = new Set([...L.sel].filter((k) => L.clips.some((c) => key(c) === k))); L.last = -1;
     await pending();
     paintList();
-    if (L.dkh && L.dk) { const c = find(L.dk); if (c) { const sc = L.dkh.el.querySelector('.drw-body').scrollTop; L.dkh.set(dbody(c)); L.dkh.el.querySelector('.drw-body').scrollTop = sc; } }
+    if (L.dkh && L.dk) { const c = find(L.dk); if (c) { const sc = L.dkh.el.querySelector('.drw-body').scrollTop; L.dkh.set(dbody(c)); if (window.DITLocate) DITLocate.afterDrawer(L.dkh, c); L.dkh.el.querySelector('.drw-body').scrollTop = sc; } }
   }
   /* the drawer body; in the grid the fields come first (CLIPS2: Details and Edit of a grid card are this drawer, so a card never stretches its neighbours) */
-  const dbody = (c) => (L.grid && window.DITClips2 ? DITClips2.drawerFields(c) : '') + (window.DITClips2 ? DITClips2.linkSection(c) : '') + DITSync.drawerBody(c);
+  const dbody = (c) => (L.grid && window.DITClips2 ? DITClips2.drawerFields(c) : '') + (window.DITClips2 ? DITClips2.linkSection(c) : '') + (window.DITLocate ? DITLocate.drawerSection(c) : '') + DITSync.drawerBody(c);
   /* the clip drawer: poster, slate frame, linked sound with nudge, checks, details. Esc / scrim / Close; focus returns to what opened it. */
   function openDrawer(c, o) {
     if (!window.DITSync) return;
     L.dk = key(c);
     const d = KIT.drawer({ title: cname(c), sub: esc([c.kind === 'sound' ? 'Sound file' : 'Video clip', c.camera, c.card].filter(Boolean).join(' · ')), html: dbody(c),
       foot: `${L.grid ? '' : '<button type="button" class="btn" data-drw-edit>Edit fields</button>'}<button type="button" class="btn pri" data-drw-x>Close</button>`, onclose: () => { L.dk = null; L.dkh = null; } });
-    L.dkh = d; if (window.DITClips2) DITClips2.afterDrawer(d, c, o);
+    L.dkh = d; if (window.DITClips2) DITClips2.afterDrawer(d, c, o); if (window.DITLocate) DITLocate.afterDrawer(d, c);
     d.el.addEventListener('click', (e) => {
       const cc = find(L.dk); if (!cc) return;
       const b = e.target.closest && e.target.closest('button'); if (!b) return;
@@ -324,7 +325,7 @@
     const nb = $('[data-drawer]', r); if (nb) nb.focus({ preventScroll: true });
   }
   async function viewLibrary() {
-    L.q = ''; L.sel = new Set(); L.open = new Set(); L.wait = false;
+    L.q = ''; L.objq = ''; L.sel = new Set(); L.open = new Set(); L.wait = false;
     try { L.kind = localStorage.getItem('dit-libkind') || 'all'; if (!KINDS.some((x) => x[0] === L.kind)) L.kind = 'all'; } catch (e) { L.kind = 'all'; }
     try { L.grid = localStorage.getItem('dit-libgrid') === '1'; } catch (e) { L.grid = false; }
     try { const g = await api('/group'); L.group = g.mode === 'group'; L.me = g.this_slot || 0; L.who = Object.fromEntries((g.members || []).map((m) => [m.slot, m.name])); } catch (e) { L.group = false; }
