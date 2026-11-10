@@ -1,4 +1,4 @@
-"""Headless UI check of Make proxies / dailies, the queue, the header indicators and Power saver mode (look A). ONE Playwright Chromium, temp profile, closed at the end. Not collected by pytest.
+"""Headless UI check of Make proxies / dailies (the settings live in the Dailies PAGE: no popup), the queue, the header indicators and Power saver mode (look A). ONE Playwright Chromium, temp profile, closed at the end. Not collected by pytest.
 The proxy / queue routes are not merged yet: tests/player_fixture.py answers them (fixture only). Everything else is the real server.
 Proves: the dialog (three preset tiles + saved ones, options, LUT On / Off toggle with Auto / show / upload, Timecode in file locked to Source for Edit / Avid, Burned-in timecode, watermark items as separate
 elements with X / Y / size / opacity / background / colours, drag + arrow nudge + snap on the live preview, link, 6 spots, in-app colour picker), Start now / Add to queue, live progress in the dialog, the queue panel
@@ -52,24 +52,27 @@ try:
         pg.evaluate("DITQueue.live([])")          # what the live stream does on its first frame once the server has `dailies`: the page now knows the queue exists
 
         def clips():
-            pg.click('.tab[data-v="library"]'); pg.wait_for_selector("#lkind"); pg.click('[data-kind="video"]'); pg.wait_for_selector(".clr.vid", timeout=20000); sl(.5)
+            pg.click('.tab[data-v="library"]'); pg.wait_for_selector("[data-sel]", state="attached", timeout=20000); sl(1.2)
 
         def dlg():
-            pg.wait_for_selector("#px-root .px-tile"); sl(.8)
+            pg.wait_for_selector("#px-set .px-tile"); sl(.8)      # the settings are the Dailies page now (no popup)
+
+        def open_page():      # Clips: tick a clip, press Make proxies...: lands on the Dailies page with that selection
+            clips(); pg.evaluate("document.querySelector('[data-sel]').click()"); sl(.3); pg.evaluate("document.querySelector('[data-bproxy]').click()"); dlg()
 
         def closed(): pg.keyboard.press("Escape"); sl(.3)
         def val(sel, key="value"): return pg.eval_on_selector(sel, "(e,k)=>e[k]", key)
 
         # ---------------- open from a Clips selection
-        clips(); pg.locator(".clr.vid [data-sel]").first.check(); sl(.3); pg.click("[data-bproxy]"); dlg()
+        open_page()
         ok("tiles", pg.eval_on_selector_all(".px-tile b", "n=>n.map(x=>x.textContent)") == ["Edit proxies", "Avid proxies", "Review dailies", "Social 1080p"])
-        ok("note-same-names", "Same names, same frame rate and timecode as the source" in pg.inner_text(".nle-lead"))
+        ok("note-same-names", "Same names, same frame rate and timecode as the source" in pg.inner_text('[data-pxsec="preset"]'))
         ok("default-dailies", pg.locator('.px-tile[data-pxp="dailies"][aria-pressed="true"]').count() == 1 and pg.inner_text("[data-pxlut]") == "LUT on" and pg.inner_text("[data-pxwm]") == "Watermark on")
-        ok("review-defaults", val('[data-pxo="burn"][value="source"]', "checked") is True and val('input[name="px-au"][value="synced"]', "checked") is True)
+        ok("review-defaults", val('select[data-pxo="burn"]') == "source" and val('input[name="px-au"][value="synced"]', "checked") is True)
         # Edit proxies: LUT off, timecode in file locked to Source with the reason
         pg.click('[data-pxp="edit"]'); sl(.5)
-        ok("edit-lut-off", pg.inner_text("[data-pxlut]") == "No LUT"); ok("edit-tc-locked", pg.locator('input[name="px-tf"][value="zero"]').is_disabled() and pg.locator('input[name="px-tf"][value="custom"]').is_disabled() and val('input[name="px-tf"][value="source"]', "checked") is True and "keep the source timecode" in pg.inner_text(".px-two"))
-        ok("hints", "for relinking in your editor" in pg.inner_text(".px-two") and "visible on the picture" in pg.inner_text(".px-two"))
+        ok("edit-lut-off", pg.inner_text("[data-pxlut]") == "No LUT"); ok("edit-tc-locked", pg.locator('input[name="px-tf"][value="zero"]').is_disabled() and pg.locator('input[name="px-tf"][value="custom"]').is_disabled() and val('input[name="px-tf"][value="source"]', "checked") is True and "keep the source timecode" in pg.inner_text('[data-pxsec="timing"]'))
+        ok("hints", "for relinking in your editor" in pg.inner_text('[data-pxsec="timing"]').lower() and "visible on the picture" in pg.inner_text('[data-pxsec="burnin"]'))
         pg.click('[data-pxp="dailies"]'); sl(.5)
         ok("dailies-tc-free", not pg.locator('input[name="px-tf"][value="zero"]').is_disabled())
         pg.check('input[name="px-tf"][value="custom"]', force=True); sl(.4); ok("custom-start-field", pg.locator('[data-pxo="tcstart"]').count() == 1); pg.check('input[name="px-tf"][value="source"]', force=True)
@@ -84,7 +87,7 @@ try:
         ids = pg.eval_on_selector_all(".px-it", "n=>n.map(x=>x.dataset.it)"); ok("tc-and-name-separate", ids == ["tc", "name"], ids)
         ok("both-xy-fields", all(pg.locator('[data-pxit="%s:%s"]' % (i, k)).count() == 1 for i in ("tc", "name") for k in ("x", "y", "size", "op")))
         tcx0, nmx0 = float(val('[data-pxit="tc:x"]')), float(val('[data-pxit="name:x"]'))
-        pg.locator("#px-after").scroll_into_view_if_needed(); pg.evaluate("()=>{const d=document.querySelector('.dlg-bg');d.scrollTop+=Math.max(0,document.querySelector('#px-after').getBoundingClientRect().bottom-window.innerHeight+120)}"); sl(.3)
+        pg.locator("#px-after").scroll_into_view_if_needed(); sl(.3)
         box = pg.locator('.px-it[data-it="tc"]').bounding_box(); fr = pg.locator("#px-after").bounding_box()
         pg.mouse.move(box["x"] + 8, box["y"] + 6); pg.mouse.down(); pg.mouse.move(box["x"] + 8 + fr["width"] * .30, box["y"] + 6 - fr["height"] * .20, steps=6); pg.mouse.up(); sl(.3)
         tcx1 = float(val('[data-pxit="tc:x"]')); ok("drag-moves-only-tc", tcx1 > tcx0 + 20 and float(val('[data-pxit="name:x"]')) == nmx0, (tcx0, tcx1))
@@ -114,13 +117,13 @@ try:
         o0 = int(val('[data-pxit="name:op"]')); pg.evaluate("document.querySelector('[data-pxit=\"name:op\"]').focus()"); pg.keyboard.press("ArrowRight"); ok("opacity-slider", int(val('[data-pxit="name:op"]')) == o0 + 1, (o0, val('[data-pxit="name:op"]')))
         ok("battery-estimate-line", "will be made" in pg.inner_text("#px-est"))
         if SHOTS:
-            os.makedirs(SHOTS, exist_ok=True); pg.evaluate("document.querySelector('.dlg').scrollTop=0"); pg.screenshot(path=os.path.join(SHOTS, "dialog-dark-1440.png"))
+            os.makedirs(SHOTS, exist_ok=True); pg.evaluate("window.scrollTo(0,0)"); pg.screenshot(path=os.path.join(SHOTS, "dailies-page-dark-1440.png"))
         # start now -> the POST carries the preset, the job shows live progress
-        pg.click('[data-pxgo="now"]'); sl(.8); body = [c for c in ST["calls"] if c[0] == "proxies"][-1][1]
+        pg.click('[data-pxgo="now"]'); sl(.8); nposts = len([c for c in ST["calls"] if c[0] == "proxies"]); body = [c for c in ST["calls"] if c[0] == "proxies"][-1][1]; ok("start-posts-exactly-one-job", nposts == 1, nposts)
         pr = body["preset"]; ok("post-body", pr["base"] == "dailies" and pr["tc_burn"]["mode"] == "source" and pr["lut"]["on"] is True and pr["lut"]["source"] == "auto" and pr["audio"] == "synced" and pr["tc_track"]["mode"] == "source" and pr["res"]["mode"] == "width" and pr["watermark"]["on"] and any(i["field"] == "clip_name" for i in pr["watermark"]["items"]) and body["top"] is True and body["dest"] == {"mode": "default"} and len(body["clip_ids"]) >= 1, body)
         wm = {i["field"]: i for i in pr["watermark"]["items"]}; ok("percent-coords", all(0 <= i["x_pct"] <= 100 and 0 <= i["y_pct"] <= 100 and i["anchor"] == "tl" for i in list(wm.values()) + [pr["tc_burn"]]) and pr["tc_burn"]["x_pct"] != wm["clip_name"]["x_pct"] and wm["clip_name"]["bg"] == "box")
         sl(2.2)
-        prog = pg.inner_text("#px-prog"); ok("dialog-progress-fields", all(k in prog.lower() for k in ("fr/s", "real time", "eta", "elapsed", "output", "drive free", "clips")) and pg.locator("#px-prog .qcur .bar").count() == 1 and pg.locator("#px-prog .qv .chip.ok").count() >= 4, (prog, pg.locator("#px-prog .qcur .bar").count(), pg.locator("#px-prog .qv .chip.ok").count()))
+        pg.wait_for_selector("#queue-host .qj"); pg.evaluate("document.querySelectorAll('#queue-host details[data-qdet]').forEach(d=>d.open=true)"); sl(.4); prog = pg.inner_text("#queue-host .qj"); ok("page-job-progress-fields", all(k in prog.lower() for k in ("fr/s", "real time", "eta", "elapsed", "output", "drive free", "clips")) and pg.locator("#queue-host .qj .qcur .bar").count() >= 1 and pg.locator("#queue-host .qj .qv .chip.ok").count() >= 4, (prog, pg.locator("#queue-host .qj .qcur .bar").count(), pg.locator("#queue-host .qj .qv .chip.ok").count()))
         ok("header-indicator", pg.locator("#px-jb").count() == 1 and pg.locator("#px-jb").is_visible() and "proxies" in pg.inner_text("#px-jb").lower(), pg.evaluate("()=>JSON.stringify(DITQueue.jobs().map(j=>j.state))+'|'+document.getElementById('px-job').hidden"))
         if SHOTS: pg.screenshot(path=os.path.join(SHOTS, "progress-dark-1440.png"))
         closed()
@@ -181,7 +184,7 @@ try:
             for w, h in ((1440, 1000), (390, 844)):
                 pg.set_viewport_size({"width": w, "height": h}); sl(.3)
                 pg.evaluate("show('dailies')"); pg.wait_for_selector("#queue-host .qj"); sl(.4); r = pg.evaluate(AUDIT); ok("audit-queue-%s-%d" % (theme, w), not r["bad"] and not r["left"], r)
-                clips(); pg.locator(".clr.vid [data-sel]").first.check(); pg.click("[data-bproxy]"); dlg(); r = pg.evaluate(AUDIT); ok("audit-dialog-%s-%d" % (theme, w), not r["bad"] and not r["left"], r)
+                open_page(); r = pg.evaluate(AUDIT); ok("audit-dialog-%s-%d" % (theme, w), not r["bad"] and not r["left"], r)
                 pg.locator('[data-ir="name"] [data-pxc="color"]').click(); pg.wait_for_selector(".px-cp"); r = pg.evaluate(AUDIT); ok("audit-picker-%s-%d" % (theme, w), not r["bad"] and not r["left"], r); pg.click(".px-cp [data-done]")
                 if w == 390: ok("phone-no-hscroll", pg.evaluate("document.documentElement.scrollWidth-document.documentElement.clientWidth") <= 1, pg.evaluate("()=>[...document.querySelectorAll('body *')].filter(e=>e.getBoundingClientRect().right>391&&getComputedStyle(e).display!=='none').slice(0,8).map(e=>e.tagName+'.'+e.className+' '+Math.round(e.getBoundingClientRect().right))"))
                 closed()

@@ -50,10 +50,10 @@ try:
                     pg.screenshot(path=path); made.append(path)
 
                 def clips():
-                    pg.click('.tab[data-v="library"]'); pg.wait_for_selector("#lkind"); pg.click('[data-kind="video"]'); pg.wait_for_selector(".clr.vid", timeout=20000); sl(.6)
+                    pg.click('.tab[data-v="library"]'); pg.wait_for_selector("[data-sel]", state="attached", timeout=20000); sl(1.0)
 
                 def openp():
-                    pg.locator(".clr.vid .th").first.click(); pg.wait_for_selector(".plyr.on"); pg.wait_for_function("DITPlayer.state()&&DITPlayer.state().mode==='video'", timeout=8000) if False else None
+                    pg.evaluate("DITPlayer.open(DITSlate.L.clips.find(c=>c.kind!=='sound'))"); pg.wait_for_selector(".plyr.on"); pg.wait_for_function("DITPlayer.state()&&DITPlayer.state().mode==='video'", timeout=8000) if False else None
                     for _ in range(60):
                         if pg.evaluate("()=>{const s=DITPlayer.state();return !!(s&&s.mode&&document.querySelector('#pl-state').hidden!==undefined)}"): break
                         sl(.1)
@@ -93,20 +93,20 @@ try:
                     ST["scenario"] = sc; openp(); shot(nm); closep()
                 ST["scenario"] = "ready"
 
-                # 7. Make proxies / dailies: dialog, transform preview, progress
-                pg.locator(".clr.vid [data-sel]").first.check(); pg.click("[data-bproxy]"); pg.wait_for_selector("#px-root .px-tile"); sl(1.2)
-                pg.evaluate("document.querySelector('.dlg-bg').scrollTop=0"); shot("proxies-dialog", parts=True)
-                pg.locator("#px-after").scroll_into_view_if_needed(); sl(.3); pg.evaluate("()=>{document.querySelector('#px-pv').scrollIntoView({block:'start'});document.querySelector('.dlg-bg').scrollTop-=110}"); sl(.3)
+                # 7. Make proxies / dailies: the Dailies page (settings + preview), transform preview, job progress
+                clips(); pg.evaluate("(()=>{const c=document.querySelector('[data-sel]'); if(!c.checked) c.click()})()"); sl(.5); pg.wait_for_selector('[data-bproxy]', state='attached'); pg.evaluate("document.querySelector('[data-bproxy]').click()"); pg.wait_for_selector("#px-set .px-tile"); sl(1.2)
+                pg.evaluate("window.scrollTo(0,0)"); shot("proxies-page", parts=True)
+                pg.locator("#px-after").scroll_into_view_if_needed(); sl(.3)
                 shot("proxies-transform-preview")
                 pg.locator('[data-ir="name"] [data-pxc="bgc"]').click(); pg.wait_for_selector(".px-cp"); sl(.3); shot("proxies-colour-picker"); pg.click(".px-cp [data-done]")
-                pg.evaluate("document.querySelector('.dlg-bg').scrollTop=0"); pg.click('[data-pxgo="now"]'); sl(.8)
+                pg.evaluate("window.scrollTo(0,0)"); pg.click('[data-pxgo="now"]'); sl(.8)
                 pg.evaluate("DITQueue.load(true)"); sl(1.0); shot("proxies-progress"); closep()
                 # 8. the queue: running, queued, failed with reasons, waiting for battery, stopped, on hold
                 Q = ST["qjob"]
                 ST["queue"] = [Q(1, "Review dailies · A001", "running", 12, 40), Q(2, "Edit proxies · B002", "queued", 0, 8), Q(3, "Review dailies · C003", "queued", 0, 5),
                                Q(4, "Review dailies · D004", "partial", 3, 4, failed_clips=[(1, "decoder_missing"), (2, "no_space")]),
                                Q(5, "Review dailies · E005", "queued", 0, 6, waiting="Waiting: battery 22%, floor 30%")]
-                ST["offload"] = True; pg.click('.tab[data-v="offload"]'); pg.wait_for_selector("#queue-host .qj"); ST["power"]["battery"].update(pct=22, ac=False, charging=False, minutes_remaining=95); ST["power"].update(power_saver_active=True, active_because="on battery"); pg.evaluate("DITPower.read()"); pg.evaluate("DITQueue.load(true)"); sl(1.0)
+                ST["offload"] = True; pg.click('.tab[data-v="dailies"]'); pg.wait_for_selector("#queue-host .qj"); ST["power"]["battery"].update(pct=22, ac=False, charging=False, minutes_remaining=95); ST["power"].update(power_saver_active=True, active_because="on battery"); pg.evaluate("DITPower.read()"); pg.evaluate("DITQueue.load(true)"); sl(1.0)
                 pg.evaluate("document.querySelector('#queue-host').scrollIntoView()"); sl(.3); shot("queue", parts=True)
                 pg.click('[data-qj="1"] [data-qa="stop"]'); sl(.8); pg.click('#queue-host [data-qall="stop"]'); sl(.8); pg.evaluate("window.scrollTo(0,0)"); sl(.3); shot("queue-stopped-and-on-hold", parts=True)
                 # 9. Settings: dailies after offload, power saver, floor
@@ -125,7 +125,7 @@ try:
             perf[label] = {"main_thread_busy_pct": round(100 * (c["TaskDuration"] - a["TaskDuration"]) / dt, 2), "script_pct": round(100 * (c["ScriptDuration"] - a["ScriptDuration"]) / dt, 2), "layout_pct": round(100 * (c["LayoutDuration"] - a["LayoutDuration"]) / dt, 2), "heap_mb": round(c["JSHeapUsedSize"] / 1e6, 1)}
         pg.wait_for_timeout(2500); measure("idle_page_offload")
         pg.click('.tab[data-v="library"]'); pg.wait_for_selector("#lkind"); pg.click('[data-kind="video"]'); pg.wait_for_selector(".clr.vid"); pg.wait_for_timeout(800); measure("idle_clips_page")
-        pg.locator(".clr.vid .th").first.click(); pg.wait_for_selector(".plyr.on"); pg.wait_for_timeout(1500); pg.evaluate("document.querySelector('.plyr video').loop=true"); measure("player_open_paused")
+        pg.evaluate("DITPlayer.open(DITSlate.L.clips.find(c=>c.kind!=='sound'))"); pg.wait_for_selector(".plyr.on"); pg.wait_for_timeout(1500); pg.evaluate("document.querySelector('.plyr video').loop=true"); measure("player_open_paused")
         pg.keyboard.press("Space"); pg.wait_for_timeout(500); measure("player_playing_plain")
         pg.keyboard.press("l"); pg.keyboard.press("f"); pg.wait_for_timeout(500); measure("player_playing_lut_false_color")
         pg.keyboard.press("f"); pg.keyboard.press("z"); pg.keyboard.press("Space"); pg.wait_for_timeout(500); measure("paused_zebra_animating")
