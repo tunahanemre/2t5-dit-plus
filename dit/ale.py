@@ -6,7 +6,7 @@ import json, os
 from collections import Counter
 from . import config, db, columns, reports2, slate, categories, csvout
 
-GROUPS = [("general", "General Clip Info"), ("slate", "Slate Info"), ("exposure", "Exposure Info"), ("format", "Format Info"), ("user", "User/QC Info"), ("audio", "Audio Info"),
+GROUPS = [("general", "General Clip Info"), ("slate", "Slate Info"), ("exposure", "Exposure Info"), ("format", "Format Info"), ("user", "User/QC Info"), ("objects", "Objects"), ("audio", "Audio Info"),
           ("file", "File Info Summary"), ("cdl", "CDL Values"), ("production", "Production Info"), ("extended", "Extended Info"), ("sync", "Sound Sync"), ("sound", "Sound File Info")]
 GROUP_COLS = {
     "general": ["Name", "Tracks", "Start", "End", "Tape"],
@@ -14,6 +14,7 @@ GROUP_COLS = {
     "exposure": ["ASA", "F-Stop", "Shutter", "Whitepoint", "Tint", "Look Name", "Lens", "Focus Distance", "Sensor Fps"],
     "format": ["FPS", "Codec", "Resolution", "Duration", "Frame count", "Filetype"],
     "user": ["Description", "Comments", "Circled Take", "Rating", "Color Label", "Custom 1", "Custom 2", "Custom 3"],
+    "objects": ["Keywords"],
     "audio": ["Audio Codec", "Number Of Audio Tracks", "Audio Track Names"],
     "file": ["Source File", "File path", "Drive", "File Size", "Resource count", "Resource summary"],
     "cdl": ["ASC_SOP", "ASC_SAT"],
@@ -22,7 +23,7 @@ GROUP_COLS = {
     "sync": ["Sound TC", "Sound File", "Sync Method", "Sync Offset", "Sync Confidence", "Sync Lane", "Sync Drift", "Angle", "Multicam Group", "Angle Offset"],
     "sound": ["Recorder", "Sound Tracks", "Sample Rate", "Bit Depth", "Peak dBFS", "LUFS", "Circled Sound", "Sound Flags", "Sound QC"],
 }
-DEFAULT_GROUPS = ["general", "slate", "exposure", "format", "user", "audio", "file", "production"]
+DEFAULT_GROUPS = ["general", "slate", "exposure", "format", "user", "objects", "audio", "file", "production"]
 MATCH = ("source_file", "reel_tape", "source_file_tape", "source_noext_tape", "clip_name_tape")
 KNOWN_FPS = {23.976: "23.976", 29.97: "29.97", 59.94: "59.94", 47.952: "47.952"}
 
@@ -136,6 +137,9 @@ def _cell(col, d, o):
     if col == "Rating": return str(slate.get(m, "rating", 0) or 0)
     if col == "Color Label": return slate.get(m, "label") or ""
     if col in ("Custom 1", "Custom 2", "Custom 3"): return ""
+    if col == "Keywords":
+        from . import locate_report
+        return ", ".join(locate_report.clip_keywords(j["id"], c["rel"]))
     if col == "Audio Codec": return t.get("audio_text") or t.get("audio") or ""
     if col == "Number Of Audio Tracks": return str(t.get("audio_tracks") or "")
     if col == "Audio Track Names": return ", ".join(columns._audio_names(c))

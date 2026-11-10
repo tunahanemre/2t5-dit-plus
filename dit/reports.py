@@ -136,6 +136,11 @@ def _card_doc(job_id):
     except Exception:
         pass
     try:
+        from . import locate_report
+        sec.extend(locate_report.job_sections(job_id))
+    except Exception:
+        pass
+    try:
         from . import reports2
         sec.insert(0, reports2.summary(job_id, reports2._clip_info(job_id)[2], [d["role"] for d in comp]))
     except Exception:
@@ -176,8 +181,17 @@ def _day_doc(day_id):
                          {"h": "Cards", "table": {"cols": ["Camera", "Card", "Roll", "Operator", "Files", "Size", "Status", "Cleared"], "rows": rows}},
                          *_day_stats(day_id),
                          {"h": "Free space per drive", "table": {"cols": ["Copy", "Drive", "Capacity", "Free"], "rows": drives}},
+                         *_day_objects(day_id),
                          {"h": "Errors and warnings", "paras": errs or ["None."]},
                          {"h": "Hand-off checklist", "paras": ["[%s] %s" % ("x" if ok else " ", t) for t, ok in check]}]}
+
+
+def _day_objects(day_id):
+    try:
+        from . import locate_report
+        return locate_report.day_sections(day_id)
+    except Exception:
+        return []
 
 
 def _day_stats(day_id):
@@ -193,10 +207,16 @@ def _project_doc(project_id):
     days = db.q("SELECT d.*, (SELECT COUNT(*) FROM job j WHERE j.day_id=d.id) cards, (SELECT COALESCE(SUM(total_bytes),0) FROM job j WHERE j.day_id=d.id) b FROM shoot_day d WHERE project_id=? ORDER BY n", (project_id,))
     issues = [[a["created"], a["card_key"] or "", a["text"]] for a in db.q("SELECT * FROM alert WHERE project_id=? AND level IN ('warn','bad') ORDER BY id DESC LIMIT 80", (project_id,))]
     cams = db.q("SELECT * FROM camera WHERE project_id=? ORDER BY label", (project_id,))
+    try:
+        from . import locate_report
+        obj_sec = locate_report.project_sections(project_id)
+    except Exception:
+        obj_sec = []
     return {"level": "project", "ref": "project%d" % project_id, "project": proj["name"], "title": "Project report", "subtitle": proj["name"], "flags": [], "project_id": project_id,
             "sections": [{"h": "Totals", "kv": [("Shooting days", len(days)), ("Cards", sum(d["cards"] for d in days)), ("Total size", _fmt_b(sum(d["b"] for d in days)))]},
                          {"h": "Days", "table": {"cols": ["Day", "Date", "Cards", "Size", "Status"], "rows": [["D%02d" % d["n"], d["date"], d["cards"], _fmt_b(d["b"]), d["status"]] for d in days]}},
                          {"h": "Cameras", "table": {"cols": ["Camera", "Brand / model", "Body serial", "Operator", "Formats"], "rows": [[c["label"], "%s %s" % (c.get("brand") or "", c.get("model") or ""), c.get("body_serial") or "", c.get("operator") or "", c.get("formats") or ""] for c in cams]}},
+                         *obj_sec,
                          {"h": "Issue log", "table": {"cols": ["When", "Card", "Issue"], "rows": issues}},
                          {"h": "Camera identification rules", "table": {"cols": ["Format", "Looks for", "Yields", "File systems", "Evidence"], "rows": [[r["name"], r["records"], r["yields"], r.get("fs", ""), r["verified"]] for r in ident.FORMAT_RULES]}}]}
 
@@ -211,8 +231,13 @@ def _clip_doc(job_id, rel):
           ("Frame rate", t.get("fps")), ("Duration", _dur(t.get("duration"))), ("Timecode in", t.get("timecode")), ("Timecode out", t.get("tc_out")),
           ("Checksum", "%s %s" % ((m.get("checksum") or {}).get("algo"), (m.get("checksum") or {}).get("value"))), ("Copied", m.get("copied_at")), ("Source", m.get("source_path"))]]
     kv += [("Copy " + r, p) for r, p in (m.get("copy_paths") or {}).items()]
+    try:
+        from . import locate_report
+        obj_sec = locate_report.clip_sections(job_id, rel)
+    except Exception:
+        obj_sec = []
     return {"level": "clip", "ref": "job%d-%s" % (job_id, _safe(rel)), "project": m.get("project") or "", "title": "Clip report", "subtitle": rel, "flags": [t["note"]] if t.get("note") else [],
-            "sections": [{"h": "Clip", "kv": kv}], "project_id": db.one("SELECT project_id p FROM job WHERE id=?", (job_id,))["p"], "thumb": c and c.get("thumb")}
+            "sections": [{"h": "Clip", "kv": kv}, *obj_sec], "project_id": db.one("SELECT project_id p FROM job WHERE id=?", (job_id,))["p"], "thumb": c and c.get("thumb")}
 
 
 # ---------- renderers -------------------------------------------------------
@@ -241,6 +266,10 @@ def render_html(doc):
         out.append("<h2>%s</h2>" % e(s["h"]))
         for p in s.get("paras") or []:
             if p: out.append("<p>%s</p>" % e(str(p)))
+        if s.get("links"):
+            lks = [("<a href='%s'>%s %s</a>" % (e(str(lk["href"]), quote=True), e(str(lk["label"])), e(str(lk["count"])))) if lk.get("href")
+                   else ("%s %s" % (e(str(lk["label"])), e(str(lk["count"])))) for lk in s["links"]]
+            out.append("<p class=obj-idx><b>Clips with:</b> " + " · ".join(lks) + "</p>")
         if s.get("kv"):
             out.append("<dl>" + "".join("<dt>%s</dt><dd>%s</dd>" % (e(str(k)), e(str(v if v is not None else ""))) for k, v in s["kv"]) + "</dl>")
         if s.get("table"):
@@ -285,6 +314,8 @@ def render_pdf(doc):
         fl.append(Paragraph(html.escape(s["h"]).upper(), h2))
         for p in s.get("paras") or []:
             if p: fl.append(P(p))
+        if s.get("links"):
+            fl.append(P("Clips with: " + " · ".join("%s %s" % (lk["label"], lk["count"]) for lk in s["links"])))
         if s.get("kv"):
             t = Table([[P(k), P(v)] for k, v in s["kv"]], colWidths=[45 * mm, 200 * mm]); t.setStyle(ts); fl.append(t)
         if s.get("table"):
@@ -315,6 +346,8 @@ def render_csv(doc):
                            + [" | ".join(c.get("files_list") or [])])
         elif s.get("table"):
             w.writerow([s["h"]])
+            for p in s.get("paras") or []:
+                if p: w.writerow([p])
             for k, v in s.get("kv") or []: w.writerow([k, v])                  # a section may carry both (the Report Summary does)
             ic = s["table"].get("imgcols") or 0                                # image columns (thumbnails) are not written to CSV
             w.writerow(s["table"]["cols"][ic:])
@@ -324,7 +357,13 @@ def render_csv(doc):
             for r in s["stats"]: w.writerow([r["label"], r["clips"], round(r["sec"], 2), r["bytes"]])
         elif s.get("kv"):
             w.writerow([s["h"]])
+            for p in s.get("paras") or []:
+                if p: w.writerow([p])
             for k, v in s["kv"]: w.writerow([k, v])
+        elif s.get("paras"):
+            w.writerow([s["h"]])
+            for p in s["paras"]:
+                if p: w.writerow([p])
     return b.getvalue().encode()
 
 

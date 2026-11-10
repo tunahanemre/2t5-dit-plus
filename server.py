@@ -177,7 +177,7 @@ OWNER_SETTINGS = {"telegram_mode", "nudge_on", "nudge_state", "drive_format_enab
 _PAGE_PATH = re.compile(r"^/api/((project|report)/\d+/(delete|restore)|collections/\d+/(hide|restore))$")
 # What goes into client deliverables (track names, multicam groups, hand sync): window-only on this Mac's own address, never over the tailnet even with remote actions on,
 # refused on a fenced machine (not an owner path, so the fence check below still applies).
-_LOCAL_WRITE = re.compile(r"^/api/(foldertree/(project/\d+(/full|/legacy)?|templates(/[^/]+/hide)?)|camera/\d+/slug|job/\d+/choose|names|mc/(regroup|split|nudge|rename|release)|sync/(pair|unpair|nudge|release|track|ops)|locate/(settings(/default)?|analyze|run|start|setup|fix|pause|resume|stop|schedule))$")
+_LOCAL_WRITE = re.compile(r"^/api/(foldertree/(project/\d+(/full|/legacy)?|templates(/[^/]+/hide)?)|camera/\d+/slug|job/\d+/choose|names|mc/(regroup|split|nudge|rename|release)|sync/(pair|unpair|nudge|release|track|ops)|locate/(settings(/default)?|analyze|run|start|setup|fix|pause|resume|stop|schedule|report/refresh))$")
 # The answer to "what is this drive?" is a per-Mac note (nothing in it syncs and it starts no offload): taken on this Mac's own address, also while this Mac is a standby (it used to
 # answer 409 "not the primary" and the popup could never be closed). Over the tailnet it is refused with the owner sentence. Starting the copy stays primary-only.
 _DRIVE_LOCAL = re.compile(r"^/api/drives/(?:k[0-9a-f]+|d(?::|%3A)\d+)/(choose|forget|role)$")
@@ -2150,6 +2150,9 @@ def _locate_doctor(q, body, h): return locate_api.doctor()
 @route("GET", "/api/locate/search")
 def _locate_search(q, body, h): return _loc(locate_api.search, q.get("q"), int(q["project"]) if q.get("project") not in (None, "") else None)
 
+@route("GET", "/api/locate/index")
+def _locate_index(q, body, h): return _loc(locate_api.index, int(q["project"]) if q.get("project") not in (None, "") else None)
+
 @route("POST", "/api/locate/settings")
 def _locate_settings_post(q, body, h): return _loc(locate_api.settings_set, body)
 
@@ -2185,6 +2188,9 @@ def _locate_stop(q, body, h): return _loc(locate_api.control, "stop", body)
 
 @route("POST", "/api/locate/schedule")
 def _locate_schedule(q, body, h): return _loc(locate_api.schedule_set, body)
+
+@route("POST", "/api/locate/report/refresh")
+def _locate_report_refresh(q, body, h): return _loc(locate_api.report_refresh, body)
 
 @route("GET", "/api/node/macs")
 def _nmacs(q, body, h):

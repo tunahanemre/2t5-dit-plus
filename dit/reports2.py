@@ -189,6 +189,11 @@ def thumb_doc(job_id, mode=None, opts=None):
                                         (c["meta"].get("camera") or {}).get("label") or ""] if x),
          "verified": "verified" if c["verified"] else "NOT fully verified",
          **({"kv": [(k, COLS[k](c, roles)) for k in card_cols if k in COLS], "flag": bool(slate.get(c["meta"], "flag", False))} if card_cols else {})} for c in clips]}]
+    try:
+        from . import locate_report
+        sec.extend(locate_report.job_sections(job_id))
+    except Exception:
+        pass
     return _base("thumbs", "job%d" % job_id, j["project_id"], "Thumbnail report - %s" % (j.get("card_label") or j["source_name"]),
                  "D%02d %s · %s" % (day["n"], day["date"], j.get("card_label") or j["source_name"]), sec, opts=opts)
 
@@ -213,6 +218,11 @@ def clips_doc(job_id, layout="Standard", opts=None):
     blocks = [{"name": c["rel"], "frames": [{"kind": f["kind"], "frame": f["frame"], "path": f["path"], "sha256": f["sha256"]} for f in c["frames"]],
                "kv": [(k, COLS[k](c, roles)) for k in layout_cols if k != "Clip" and k in COLS]} for c in clips]
     sec = [summary(job_id, clips, roles, opts), {"h": "Layout: %s" % layout, "table": {"cols": cols, "rows": rows, "imgcols": imgcols}}, {"h": "Clips", "clipblocks": blocks}]
+    try:
+        from . import locate_report
+        sec.extend(locate_report.job_sections(job_id))
+    except Exception:
+        pass
     return _base("clips", "job%d-%s" % (job_id, layout.lower()), j["project_id"], "Clip report - %s" % (j.get("card_label") or j["source_name"]),
                  "D%02d %s · layout %s" % (day["n"], day["date"], layout), sec, opts=opts)
 
@@ -329,6 +339,12 @@ def render_html(doc):
         body.append("<div class=flag>%s</div>" % e(f))
     for s in doc["sections"]:
         body.append("<h2>%s</h2>" % e(s["h"]))
+        for p in s.get("paras") or []:
+            if p: body.append("<p>%s</p>" % e(str(p)))
+        if s.get("links"):
+            lks = [("<a href='%s'>%s %s</a>" % (e(str(lk["href"]), quote=True), e(str(lk["label"])), e(str(lk["count"])))) if lk.get("href")
+                   else ("%s %s" % (e(str(lk["label"])), e(str(lk["count"])))) for lk in s["links"]]
+            body.append("<p class=obj-idx><b>Clips with:</b> " + " · ".join(lks) + "</p>")
         if s.get("kv"):
             body.append("<dl>" + "".join("<dt>%s</dt><dd>%s</dd>" % (e(str(k)), e(str(v if v is not None else ""))) for k, v in s["kv"]) + "</dl>")
         if s.get("table"):
@@ -401,6 +417,10 @@ def render_pdf(doc):
         return Table([cells], hAlign="LEFT") if cells else P("no frames")
     for s in doc["sections"]:
         fl.append(Paragraph(html.escape(s["h"]).upper(), h2))
+        for p in s.get("paras") or []:
+            if p: fl.append(P(p))
+        if s.get("links"):
+            fl.append(P("Clips with: " + " · ".join("%s %s" % (lk["label"], lk["count"]) for lk in s["links"])))
         if s.get("kv"):
             t = Table([[P(k), P(v)] for k, v in s["kv"]], colWidths=[55 * mm, 200 * mm]); t.setStyle(ts); fl.append(t)
         if s.get("table"):

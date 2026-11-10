@@ -55,7 +55,7 @@ class LocMock:
         def h(route):
             req = route.request; u = urllib.parse.urlparse(req.url); path = u.path[len("/api/locate"):]; qs = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
             body = json.loads(req.post_data or "{}") if req.method == "POST" else None
-            if path in ("/settings", "/settings/default", "/estimate", "/doctor", "/schedule", "/log", "/run"):
+            if path in ("/settings", "/settings/default", "/estimate", "/doctor", "/schedule", "/log", "/run", "/report/refresh", "/index"):
                 return route.continue_()                                       # the REAL server
             self.calls.append((req.method, path, body if body is not None else qs))
             if path == "/state":
@@ -235,7 +235,11 @@ def main():
         ck("Take out removes the row and saves", len(heights(pg, "#loc-hrows .loc-hr")) == 1 and len(r.get("/api/locate/settings")["schedule"]["hours"]) == 1)
         pg.fill("#loc-hrows .loc-hr >> nth=0 >> [data-h=to]", "03:00"); pg.locator("#loc-hrows .loc-hr >> nth=0 >> [data-h=to]").dispatch_event("change"); time.sleep(0.6)
         ck("a refused range says which row and how to fix it (in the page)", "same time" in pg.locator("#loc-htick").inner_text(), pg.locator("#loc-htick").inner_text())
+        pg.click("#loc-rref")
+        ck("Refresh reports with objects runs in the page with status", until(lambda: any(s in pg.locator("#loc-rreftick").inner_text() for s in ("Refreshed", "Reports already hold", "No project yet"))), pg.locator("#loc-rreftick").inner_text())
         shot(pg, "settings-objects")
+        pg.evaluate("location.hash = '#library?q=object%3Acar'")
+        ck("report deep link #library?q=object:car opens Clips filtered to the object", until(lambda: pg.locator("#main #lq").count() == 1 and pg.locator("#main #lq").input_value() == "object:car"))
         CUR_PG[0] = None; pg.context.close()
         # ---- phone width: no horizontal scroll on the Clips page and Settings -> Objects
         pg = r.page(390, 844, "dark"); CUR_PG[0] = pg; m.install(pg)

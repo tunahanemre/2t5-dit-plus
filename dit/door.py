@@ -13,7 +13,7 @@ import hashlib, hmac, json, os, re, secrets, time
 from . import audit, config, db, dual, node, expect, guard, projects, reports, reports2, clipmeta, notify, live, volumes, visible
 
 READ_VERBS = {"whoami", "projects", "project", "days", "cameras", "drives", "jobs", "job", "live", "verify", "reports", "checks", "running", "alerts", "audit", "group", "door_log", "drives_pending", "clearance", "clearances", "decode", "gaps", "sync.card", "mc.groups", "names.list",
-              "locate", "locate.search", "locate.settings", "locate.estimate"}              # the object finder (dit/locate_api.py): reads need no token
+              "locate", "locate.search", "locate.settings", "locate.estimate", "locate.index"}              # the object finder (dit/locate_api.py): reads need no token
 # verb -> (rights needed, privileged). privileged = needs the dit token even though the read-only agent is also "read": same rule, listed for the page and the tests
 WRITE_VERBS = {
     "project.create": 0, "project.rename": 0, "day.create": 0, "day.rename": 0, "camera.expect": 0, "expect.set": 0, "drive.assign": 0, "report.build": 0,
@@ -396,6 +396,8 @@ def read(hub, what, q):
                 return L.settings_get(int(q["project"]) if q.get("project") else None)
             if what == "locate.estimate":
                 return L.estimate(q)
+            if what == "locate.index":
+                return L.index(int(q["project"]) if q.get("project") not in (None, "") else None)
         except L.ApiError as e:
             raise KeyError(e.message)                          # the route answers it as {"error": ...} with the fix in the text
     raise KeyError("no such read: %s" % what)

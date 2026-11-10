@@ -13,7 +13,7 @@ from dit import db, door
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CLI = os.path.join(ROOT, "bin", "dit-locate")
 WRITE = ["locate.set", "locate.analyze", "locate.run", "locate.pause", "locate.resume", "locate.stop", "locate.schedule"]
-READ = ["locate", "locate.search", "locate.settings", "locate.estimate"]
+READ = ["locate", "locate.search", "locate.settings", "locate.estimate", "locate.index"]
 
 
 def cli(port, *args, token=None, agent="dit"):

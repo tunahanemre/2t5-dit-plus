@@ -97,6 +97,13 @@ def _sync(c, r):
     return "; ".join(out) or (c.get("link") or {}).get("state", "")
 
 
+def _objects_col(c, _r=None):
+    if not c.get("job_id") or not c.get("rel"):
+        return ""
+    from . import locate_report
+    return locate_report.clip_cell(c["job_id"], c["rel"])
+
+
 COLS = {
     # ---- sound (the sound log) and the sync link, for sound AND video clips
     "Recorder": _rec, "Tracks": _tracks, "Sample rate": lambda c, r: ("%s Hz / %s bit" % (S(c).get("rate"), S(c).get("bits"))) if S(c).get("rate") else "", "Channels": lambda c, r: str(S(c).get("channels") or ""),
@@ -112,6 +119,7 @@ COLS = {
     "Name": lambda c, r: os.path.splitext(c["name"])[0], "Scene": lambda c, r: U(c, "scene"), "Shot": lambda c, r: U(c, "shot"), "Take": lambda c, r: U(c, "take"),
     "Episode": lambda c, r: U(c, "episode"), "Flag": lambda c, r: "flagged" if slate.get(c["meta"], "flag", False) else "", "Label": lambda c, r: slate.get(c["meta"], "label") or "No Label",
     "Rating": lambda c, r: str(slate.get(c["meta"], "rating", 0) or 0), "Caption": lambda c, r: slate.get(c["meta"], "caption"), "Comment": lambda c, r: slate.get(c["meta"], "comment"),
+    "Objects": _objects_col,
     # ---- exposure and camera (only where the file's metadata has them)
     "ASA": _num("asa"), "F-stop": _num("fstop"), "Shutter": lambda c, r: ("%s°" % c["tech"]["shutter_angle"]) if c["tech"].get("shutter_angle") else "",
     "White balance": lambda c, r: ("%s K" % c["tech"]["wb_kelvin"]) if c["tech"].get("wb_kelvin") else "", "Tint": _num("tint"), "Look": lambda c, r: str(T(c, "look")),
@@ -137,7 +145,7 @@ COLS = {
 LAYOUTS = {
     "Standard": ["Clip", "Duration", "TC in", "TC out", "fps", "Codec", "Res", "Camera", "Verified"],
     "Camera": ["Clip", "Camera", "Lens", "Roll", "Duration", "fps", "Codec", "Res", "Size", "GB/min"],
-    "Post": ["Clip", "TC in", "TC out", "Duration", "fps", "Res", "Reel", "Checksum"],
+    "Post": ["Clip", "TC in", "TC out", "Duration", "fps", "Res", "Reel", "Checksum", "Objects"],
     "Verification": ["Clip", "Size", "Checksum", "Verified"],
     # role layouts
     "DIT": ["Name", "Camera", "fps", "ASA", "Shutter", "White balance", "F-stop", "Look", "Registration date", "Backups", "Playable", "Duration", "Codec", "File type", "Audio tracks",
@@ -147,12 +155,12 @@ LAYOUTS = {
     "Camera Info": ["Name", "Camera", "Camera model", "Camera serial", "Lens", "ASA", "F-stop", "Shutter", "White balance", "Tint", "Look", "Sensor fps", "fps", "Focus distance", "ND",
                     "Res", "Codec", "Bit depth", "Roll", "Reel", "Camera orientation", "Operator"],
     "Timecode Info": ["Name", "TC in", "TC out", "Fps of TC", "fps", "Duration", "Reel", "Roll", "Shooting date", "Camera"],
-    "UserInfo": ["Name", "Scene", "Shot", "Take", "Episode", "Flag", "Label", "Rating", "Caption", "Comment", "Production", "Director", "Cinematographer", "DIT", "Data Manager",
+    "UserInfo": ["Name", "Scene", "Shot", "Take", "Episode", "Flag", "Label", "Rating", "Caption", "Comment", "Objects", "Production", "Director", "Cinematographer", "DIT", "Data Manager",
                  "Location", "Sound Mixer"],
     "Sound Log": ["Name", "Scene", "Shot", "Take", "Circled", "Flags", "TC in", "TC out", "Duration", "Tracks", "Sample rate", "Peak dBFS", "LUFS", "Recorder", "Tape", "QC", "Linked clip", "Sync", "Sound notes", "Caption", "Comment"],
     "Audio Info": ["Name", "Audio codec", "Audio tracks", "Audio track names", "Audio rate", "Audio bits", "Duration", "TC in", "Sound Mixer", "Scene", "Take", "Reel"],
     # the key/value card of the thumbnail report
     "Thumbnail Report": ["Name", "Duration", "Episode", "Scene", "Shot", "Take", "Camera", "Flag", "Sensor fps", "ASA", "F-stop", "Shutter", "White balance", "Look", "Codec", "Audio codec",
-                         "Shooting date", "Location", "Production", "Cinematographer", "Director"],
+                         "Objects", "Shooting date", "Location", "Production", "Cinematographer", "Director"],
 }
 ROLE_LAYOUTS = ["DIT", "Data Manager", "Camera Info", "Timecode Info", "UserInfo", "Audio Info", "Sound Log"]
