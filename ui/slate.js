@@ -154,7 +154,7 @@
     : L.kind === 'sound' ? 'No sound files yet. Plug in the recorder card: it is offloaded like any other card and matched to the video by itself.' : L.kind === 'video' ? 'No video clips yet. They appear here after the first offload.' : 'No clips yet. They appear here after the first offload.');
 
   const find = (k) => L.clips.find((c) => key(c) === k);
-  const rowOf = (c) => $(`.clr[data-k="${CSS.escape(key(c))}"]`);
+  const rowOf = (c) => { const q = `.clr[data-k="${CSS.escape(key(c))}"]`; let r = $(q); if (!r && L.rest) { L.rest(true); r = $(q); } return r; };      /* INSTANT: a row not drawn yet (the list is drawn in slices) is drawn now */
   function redraw(c) { const row = rowOf(c); if (row) row.outerHTML = row.hasAttribute('data-cc') && window.DITClips2 ? DITClips2.redraw(c, +row.dataset.i, row) : rowHtml(c, +row.dataset.i); }
   function patchRow(c) {
     const row = rowOf(c); if (!row) return;
@@ -256,7 +256,23 @@
     if (L.kind === 'match' && window.DITMatch) { host.classList.remove('lib-grid'); L.view = []; DITMatch.paint(host, L.clips, { reload: load, open: openDrawer, find }); paintBulk(); return; }
     L.view = visible();
     host.classList.toggle('lib-grid', L.grid);
-    host.innerHTML = (waitOn() ? waitNote() : '') + (L.view.length ? `<div class="lbody">${L.grid && window.DITClips2 ? DITClips2.body(L.view) : L.view.map(rowHtml).join('')}</div>` : `<div class="panel list-empty">${kindEmpty()}</div>`);
+    /* INSTANT: a long list is drawn in slices, the first screen at once and the rest while the browser is idle (one innerHTML of 300 rows used to hold the page for 150+ ms on a busy Mac).
+       The rows keep their data-i (position in L.view); a slice never splits a video from the sound cards stacked under it; L.rest(true) draws everything that is left, now. */
+    const n = L.view.length, FIRST = 24, SLICE = 36, tok = L.paintTok = (L.paintTok || 0) + 1; L.rest = null;
+    const cutAt = (from, want) => { let e = Math.min(n, from + want); while (L.grid && e < n && L.view[e].kind === 'sound' && L.under.has(key(L.view[e]))) e++; return e; };
+    const rows = (a, b) => (L.grid && window.DITClips2 ? DITClips2.body(L.view.slice(a, b), a) : L.view.slice(a, b).map((c, j) => rowHtml(c, a + j)).join(''));
+    let upto = n > FIRST * 1.5 ? cutAt(0, FIRST) : n;
+    host.innerHTML = (waitOn() ? waitNote() : '') + (n ? `<div class="lbody">${rows(0, upto)}</div>` : `<div class="panel list-empty">${kindEmpty()}</div>`);
+    if (upto < n) {
+      const step = (all) => {
+        if (L.paintTok !== tok) return; const lb = host.querySelector('.lbody'); if (!lb) { L.rest = null; return; }
+        const e = all ? n : cutAt(upto, SLICE); lb.insertAdjacentHTML('beforeend', rows(upto, e)); upto = e;
+        if (upto >= n) { L.rest = null; if (window.DITClips2) DITClips2.syncBar(); return; }
+        if (!all) later();
+      };
+      const later = () => { if (window.requestIdleCallback) requestIdleCallback(() => step(false), { timeout: 60 }); else setTimeout(() => step(false), 16); };
+      L.rest = step; later();
+    }
     if (window.DITClips2) { DITClips2.syncBar(); DITClips2.paintColBar(); }
     paintBulk();
   }

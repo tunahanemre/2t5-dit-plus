@@ -326,6 +326,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._static(path)
         if method == "GET" and path == "/api/live/stream":
             return self._sse(qs)
+        if method == "GET" and path == "/api/state/stream":              # INSTANT: the state pushed when it changes (read-only, same answer and same viewer rules as GET /api/state)
+            return self._sse_state(qs)
         if method not in ("GET", "POST"):
             return self._send(405, {"error": "no such method: this server has no delete, replace or edit route"}, extra=[("Allow", "GET, POST")])
         if method == "POST":
@@ -364,6 +366,12 @@ class Handler(BaseHTTPRequestHandler):
                         body = self._body() if method == "POST" else {}
                         res = fn(*mt.groups(), q=qs, body=body, h=self)
                         if res is SENT: return
+                        if method == "POST" and isinstance(res, dict) and self.headers.get("X-DIT-Want-State") == "1" and not config.SYNC_ONLY and path not in FORMAT_POST and not path.startswith(("/api/standalone/", "/api/sp/")) and "_state" not in res:
+                            try:                                                    # INSTANT: the page asked for the fresh state with the answer, so it paints the result without waiting for its next poll
+                                _c, _b, _t = _state_build(self, None)
+                                res = {**res, "_state": json.loads(_b), "_state_etag": _t}
+                            except Exception:
+                                log.exception("fresh state for %s", path)       # the action itself succeeded: the page falls back to polling
                         if ctag and not isinstance(res, tuple) and not isinstance(res, player.FileBody):
                             return self._send(200, res, "application/json", [("ETag", ctag)], cache="no-cache")
                         if isinstance(res, player.FileBody): return self._file(res)
@@ -421,6 +429,41 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
 
+    def _sse_state(self, qs):
+        """Server-Sent Events: `event: changed` (id = the ETag of the new /api/state answer) whenever the state changes, checked twice a second (every 2 s when nothing has moved for a while);
+        `event: ping` every 10 s so the page can tell a quiet stream from a dead one. A frame carries NO state: the page then asks GET /api/state, which applies every rule it already has
+        (Host guard, read-only viewer, 304). Nothing is written and no data is exposed that GET /api/state does not give. `max_s` ends the stream (tests). A page that cannot use it keeps polling."""
+        try:
+            end = time.monotonic() + float(qs["max_s"]) if qs.get("max_s") else None
+        except ValueError:
+            return self._send(400, {"error": "max_s is a number"})
+        if HUB is None:
+            return self._send(503, {"error": "starting"})
+        self.send_response(200)
+        for k, v in (("Content-Type", "text/event-stream"), ("Cache-Control", "no-store"), ("Connection", "close"), ("X-Accel-Buffering", "no"),
+                     ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "no-referrer"),
+                     ("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'")):
+            self.send_header(k, v)
+        self.end_headers()
+        self.close_connection = True
+        try:
+            self.wfile.write(b"retry: 1500\n\n")
+            tag, last_w, last_chg = None, time.monotonic(), time.monotonic()
+            while end is None or time.monotonic() < end:
+                t0 = time.monotonic()
+                code, body, tag2 = _state_build(self, tag)
+                if code == 200:
+                    self.wfile.write(b"event: changed\nid: " + tag2.encode() + b"\ndata: 1\n\n")        # the id is the ETag: a page that already holds it asks for nothing
+                    self.wfile.flush()
+                    tag, last_w, last_chg = tag2, t0, t0
+                elif t0 - last_w >= 10.0:
+                    self.wfile.write(b"event: ping\ndata: 1\n\n")
+                    self.wfile.flush()
+                    last_w = t0
+                time.sleep(0.5 if t0 - last_chg < 10.0 else 2.0)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+
     def _static(self, path):
         if path in ("/", ""): path = "/sync-plus.html" if config.SYNC_ONLY else "/index.html"
         p = os.path.normpath(os.path.join(UI, path.lstrip("/")))
@@ -470,29 +513,38 @@ _STATE_TAGS: dict = {}          # state_token -> ETag of the full answer made at
 COND_GET = re.compile(r"^/api/(sync/(state|unmatched|card|report|health)|names|gaps)$")
 
 
-@route("GET", "/api/state")
-def _state(q, body, h):
+_STATE_SEQ = __import__("itertools").count(1)       # INSTANT: every full state answer carries seq; a page drops any state older than the newest it has applied (a late poll never undoes a pushed one)
+
+
+def _state_build(h, inm):
+    """The /api/state answer for handler h, as (code, body_bytes, tag). 304 (no body) when `inm` (the tag the caller holds) is still current. Shared by GET /api/state, the push stream
+    (GET /api/state/stream) and the fresh state attached to a POST answer, so all three say exactly the same thing to the same viewer."""
     # perf-07: when nothing the answer is made of has moved since the answer the page holds (database commits, volumes, link, gap warm-up, re-checks; see dit/changetoken.py),
     # answer 304 BEFORE doing any of the work. A running copy, or any change, gives the full answer.
     extra = [bool(h.read_only), role.role(), node.configured(), _live(), db.get_setting("remote_actions", False)]
     ctok = changetoken.state_token(HUB, extra)
-    inm = h.headers.get("If-None-Match")
     if ctok and inm and _STATE_TAGS.get(ctok) == inm:
-        return 304, b"", "application/json", [("ETag", inm)]
+        return 304, b"", inm
     st = {**api.state(HUB), "read_only": bool((h.read_only and not db.get_setting("remote_actions", False)) or not _live()), "role": role.role(), "dual": node.configured(), "drive_choice": not h.read_only}
     # An unchanged screen answers 304 with no body (review speed-7: ~48 KB/s per idle window). The tag ignores the clock and the 'N s ago' link text, which change every second.
     lk = st.get("link") or {}
     # Free space on the internal disk moves by a few bytes all the time; only the rounded percent counts.
     key = {**st, "now": 0, "internal": {"pct": (st.get("internal") or {}).get("pct")}, "link": {k: v for k, v in lk.items() if k not in ("text", "synced_at", "checked_at", "last_ok", "at")}}
-    body_bytes = json.dumps(st, default=str).encode()
-    tag = '"%s"' % hashlib.md5(json.dumps(key, default=str, sort_keys=True).encode()).hexdigest()[:16]
+    tag = '"%s"' % hashlib.md5(json.dumps(key, default=str, sort_keys=True).encode()).hexdigest()[:16]      # seq is added AFTER the tag: it never makes an unchanged screen look changed
     if ctok:
         if len(_STATE_TAGS) > 16:
             _STATE_TAGS.clear()
         _STATE_TAGS[ctok] = tag
-    if h.headers.get("If-None-Match") == tag:
-        return 304, b"", "application/json", [("ETag", tag)]
-    return 200, body_bytes, "application/json", [("ETag", tag)]
+    if inm == tag:
+        return 304, b"", tag
+    st["seq"] = next(_STATE_SEQ)
+    return 200, json.dumps(st, default=str).encode(), tag
+
+
+@route("GET", "/api/state")
+def _state(q, body, h):
+    code, body_bytes, tag = _state_build(h, h.headers.get("If-None-Match"))
+    return code, body_bytes, "application/json", [("ETag", tag)]
 
 @route("GET", "/api/projects")
 def _projects(q, body, h):

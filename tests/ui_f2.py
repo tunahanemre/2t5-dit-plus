@@ -27,6 +27,7 @@ try:
         b = p.chromium.launch(headless=True)
         errs, dialogs = [], []
         pg = b.new_context(viewport={"width": 1280, "height": 900}).new_page()
+        pg.add_init_script("try{localStorage.setItem('dit-sse','0')}catch(e){}")      # this script fakes /api/state in the page: it keeps polling (test-only switch of ui/instant.js)
         pg.on("console", lambda m: m.type == "error" and errs.append(m.text)); pg.on("pageerror", lambda e: errs.append(str(e))); pg.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
         pg.route("**/api/state", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(state)))
         lib = [{"job_id": 7, "rel": "A/C0001.MP4", "kind": "video", "name": "C0001.MP4", "camera": "Cam A", "thumb": 0}]

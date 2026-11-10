@@ -8,9 +8,11 @@ const fb = (n) => { n = +n || 0; const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i 
 const eta = (s) => s == null ? '' : s < 90 ? s + ' s' : Math.round(s / 60) + ' min';
 const CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
 async function api(path, body) {
-  const r = await fetch('/api' + path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  /* INSTANT: an action asks for the fresh state WITH its answer (X-DIT-Want-State); the page paints it at once instead of waiting for its next poll (server.py _state_build) */
+  const r = await fetch('/api' + path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-DIT-Want-State': '1' }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) { if (r.status === 403) { S.ro = true; $('#rob').hidden = false; } const er = new Error(j.error || r.statusText); er.canForce = !!j.can_force; er.confirm = j.confirm || ''; er.confirmLabel = j.confirm_label || ''; throw er; }
+  if (j && j._state) { const st = j._state, tg = j._state_etag; delete j._state; delete j._state_etag; await pushState(st, 'post', tg); }
   return j;
 }
 /* A refusal his own second step overrules (the server says so: confirm = the flag to send again, or can_force) is never a bare error: the message stays in the page with ONE button that sends the same request again with that flag. No native dialog. */
@@ -337,11 +339,13 @@ async function show(v) {
   const my = ++navId; S.view = v; save(); closeStatus();
   $$('.tab').forEach((t) => t.setAttribute('aria-selected', String(t.dataset.v === TABOF[v]))); pageHead(v);
   document.body.dataset.view = v; document.body.dataset.tab = TABOF[v] || ''; document.dispatchEvent(new CustomEvent('dit-view', { detail: { view: v, tab: TABOF[v] } }));      /* shell.js: phone More button, collapsible groups; CSS hooks */
-  const m = $('#main'); let done = false;
-  const sk = setTimeout(() => { if (!done && my === navId) m.innerHTML = '<span class="skel"></span><span class="skel"></span><span class="skel"></span>'; }, 180);
+  const m = $('#main'); let done = false, drawn = false;
+  /* the placeholder is only for a page that has drawn NOTHING yet: a page that painted at once (remembered data, instant.js) and is still waiting for a slow trailing panel keeps what it painted */
+  const seen = new MutationObserver(() => { drawn = true; }); seen.observe(m, { childList: true });
+  const sk = setTimeout(() => { seen.disconnect(); if (!done && my === navId && !drawn) m.innerHTML = '<span class="skel"></span><span class="skel"></span><span class="skel"></span>'; }, 300);       /* nothing that takes under 300 ms shows a placeholder */
   try { await VIEWS[v](); }
   catch (e) { if (my === navId) m.innerHTML = `<div class="note bad"><b>This page did not load.</b> <span class="muted">${esc(e.message)}</span> <button class="btn" data-a="retryview">Try again</button></div>`; }
-  finally { done = true; clearTimeout(sk); }
+  finally { done = true; clearTimeout(sk); seen.disconnect(); }
   stackify();
 }
 
@@ -355,7 +359,7 @@ function stackify() {
     rows.slice(1).forEach((r) => { [...r.cells].forEach((c, i) => { if (c.colSpan > 1) { c.dataset.l = ''; return; } c.dataset.l = labels[i] || ''; }); });
   });
 }
-new MutationObserver(debounce(stackify, 60)).observe(document.body, { childList: true, subtree: true });
+new MutationObserver(debounce(stackify, 60)).observe($('#main') || document.body, { childList: true, subtree: true });      /* only the page body holds tables (stackify reads #main): a toast, a drawer or the header no longer wakes it */
 
 /* ---------- connection and header ---------- */
 function renderConn() {
@@ -373,16 +377,39 @@ function closeStatus() { openStatus(false); }
 
 /* ---------- polling ---------- */
 let stateTag = '';
+/* INSTANT: a state that arrived WITHOUT a fetch (the answer of an action, a server push, an optimistic paint) goes through the same poll() pipeline as a fetched one, so every hook
+   that wraps poll() (alerts, banner) sees it. kind: 'post' | 'sse' (server truth, dropped when older than what is shown) | 'opt' | 'revert' (the page's own guess / undo of it). */
+async function pushState(st, kind, tag) {
+  if (kind === 'sse' && S.optPending > 0) { S.sseHold = st; return; }                           /* a guess is on screen: the push waits until the action's own answer is in */
+  if ((kind === 'post' || kind === 'sse') && st && st.seq != null) { if (st.seq < (S.seq || 0)) return; }
+  if (kind === 'post') S.freshAt = performance.now();
+  if ((kind === 'post' || kind === 'sse') && tag) stateTag = tag;                           /* the next conditional poll says "I hold this one" and gets a 304 */
+  S.pushed = st;
+  return poll();
+}
 async function fetchState() {
+  if (S.pushed) { const st = S.pushed; S.pushed = null; if (st.seq != null && st.seq > (S.seq || 0)) S.seq = st.seq; return st; }
   /* an unchanged screen answers 304 with no body: nothing is downloaded, parsed or painted (review speed-7) */
   const r = await fetch('/api/state', stateTag && S.st ? { headers: { 'If-None-Match': stateTag } } : {});
   if (r.status === 304 && S.st) return null;
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || r.statusText);
   stateTag = r.headers.get('ETag') || '';
+  if (j.seq != null) { if (j.seq < (S.seq || 0)) return null; S.seq = j.seq; }              /* a late answer older than a pushed one is dropped */
+  if (S.optPending > 0) { S.sseHold = j; return null; }                                     /* a guess is on screen: this answer (asked before it) waits until the action has its own */
   return j;
 }
-async function poll() {
+/* INSTANT: poll() is shared. Callers that wait on it right after an action (`await api(...); await poll()`) get an immediate answer when that action's own answer already carried the fresh
+   state (S.freshAt, 250 ms); overlapping calls share one request; a pushed state waits for the request in flight and is applied after it, never dropped. */
+let pollP = null;
+function poll() {
+  if (!S.pushed && S.freshAt && performance.now() - S.freshAt < 250) return Promise.resolve();
+  if (S.pushed) return doPoll();                                                              /* a state that is already here is applied NOW, never queued behind a request in flight */
+  if (pollP) return pollP;
+  pollP = doPoll().finally(() => { pollP = null; });
+  return pollP;
+}
+async function doPoll() {
   try {
     const st = await fetchState();
     if (st === null) { S.okAt = Date.now(); setDown(false); return; }
@@ -398,7 +425,8 @@ async function poll() {
     if (S.view === 'offload') { if (!$('#grid')) await viewOffload(); else { patchCards(st.cards); recent(st); banner(st); } }
   } catch (e) { setDown(true); }
 }
-let timer; const loop = () => { poll(); timer = setTimeout(loop, document.hidden ? 30000 : 1500); };   /* a hidden tab barely polls; coming back polls at once */
+/* a hidden tab barely polls; coming back polls at once. While the server's push stream is alive (instant.js sets S.sseAt on every frame and ping) polling is only a 30 s safety net. */
+let timer; const loop = () => { poll(); timer = setTimeout(loop, document.hidden ? 30000 : (S.sseAt && Date.now() - S.sseAt < 25000) ? 30000 : 1500); };
 document.addEventListener('visibilitychange', () => { if (!document.hidden && timer) { clearTimeout(timer); loop(); } });
 
 /* ---------- drag to reorder (grip, 4 px threshold; Up/Down keys) ---------- */
