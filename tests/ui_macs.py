@@ -93,6 +93,33 @@ def diff(a, b, tol=0.6):
     return [(k, a[k], b.get(k)) for k in a if a[k] and (b.get(k) is None or any(abs(p - q) > tol for p, q in zip(a[k], b[k])))]
 
 
+# NO OVERLAP in the popup: every interactive box (the x, Rename, the Copy buttons, Close) is measured; no two may intersect,
+# the Copy / Rename buttons share one box size and one column, the right edge of that column is the x's and the Close button's, Close sits centered in the footer, and its FOCUS RING
+# (outline + offset, shown for keyboard focus) lies inside the dialog and inside the footer's bottom edge, and over no other button.
+OVL = """() => { const d = document.querySelector('.dlg.mx'), D = d.getBoundingClientRect(); const bx = (e) => { const r = e.getBoundingClientRect(); return {x: r.x, y: r.y, r: r.right, b: r.bottom, w: r.width, h: r.height}; };
+  const nm = (e) => e.dataset.mxCopy ? 'copy-' + e.dataset.mxCopy : e.dataset.mxClose ? 'close' : e.dataset.mxRename ? 'rename' : e.hasAttribute('data-dlg-x') ? 'x' : e.className;
+  const act = [...d.querySelectorAll('button, input, select, a')].filter(e => e.offsetParent !== null).map(e => ({n: nm(e), ...bx(e)}));
+  const ov = []; for (let i = 0; i < act.length; i++) for (let j = i + 1; j < act.length; j++) { const a = act[i], b = act[j]; if (a.x < b.r - .5 && b.x < a.r - .5 && a.y < b.b - .5 && b.y < a.b - .5) ov.push([a.n, b.n]); }
+  const cl = d.querySelector('[data-mx-close]'), C = bx(cl), ft = bx(d.querySelector('.mx-foot')), cs = getComputedStyle(cl), ow = parseFloat(cs.outlineWidth) || 0, oo = parseFloat(cs.outlineOffset) || 0;
+  const ring = {x: C.x - oo - ow, y: C.y - oo - ow, r: C.r + oo + ow, b: C.b + oo + ow};
+  const side = act.filter(a => /^(copy|rename)/.test(a.n)), xb = act.find(a => a.n === 'x');
+  return {ov, ring: ringTest(ring, D, ft, act), side: side.map(a => [a.n, Math.round(a.w * 10) / 10, Math.round(a.h * 10) / 10, Math.round(a.r * 10) / 10]), x: xb ? Math.round(xb.r * 10) / 10 : null, close: Math.round(C.r * 10) / 10,
+    centered: Math.abs((C.y + C.h / 2) - (ft.y + 1 + (ft.h - 1) / 2)) < 1, outline: [ow, oo, cs.outlineStyle]};
+  function ringTest(g, D, ft, act) { const bad = []; if (g.x < D.x + 1 || g.r > D.right - 1 || g.y < D.y + 1 || g.b > D.bottom - 1) bad.push('outside the dialog'); if (g.b > ft.b + .5) bad.push('below the footer'); if (g.y < ft.y) bad.push('above the footer line');
+    act.filter(a => a.n !== 'close' && a.x < g.r && g.x < a.r && a.y < g.b && g.y < a.b).forEach(a => bad.push('over ' + a.n)); return bad; } }"""
+
+
+def overlap_checks(pg, tag, kind):
+    pg.keyboard.press("Shift+Tab"); pg.keyboard.press("Tab"); pg.wait_for_timeout(200)          # keyboard focus on Close: the ring is drawn
+    r = pg.evaluate(OVL)
+    ok("popup-no-overlap-%s-%s" % (kind, tag), not r["ov"], r["ov"])
+    ok("popup-focus-ring-inside-%s-%s" % (kind, tag), r["outline"][2] == "solid" and not r["ring"], (r["outline"], r["ring"]))
+    ok("popup-close-centered-in-footer-%s-%s" % (kind, tag), r["centered"])
+    ok("popup-right-column-one-size-%s-%s" % (kind, tag), len(r["side"]) >= 2 and len({(s[1], s[2]) for s in r["side"]}) == 1 and len({s[3] for s in r["side"]}) == 1, r["side"])
+    ok("popup-right-edge-aligned-%s-%s" % (kind, tag), r["x"] is not None and abs(r["x"] - r["close"]) < 0.6 and all(abs(s[3] - r["close"]) < 0.6 for s in r["side"]), (r["x"], r["close"], r["side"]))
+
+
+os.environ.setdefault("DIT_CLASSIC_SCROLLBARS", "1")       # the ordinary 15 px scrollbar: a bar inside the popup would show here
 rig = Rig(PORT)
 browsers = 1
 try:
@@ -180,6 +207,7 @@ try:
         exp_w = min(640, width - 32); exp_h = min(560, 900 - 32)
         ok("popup-size-%s" % tag, abs(box0[0] - exp_w) < 0.6 and abs(box0[1] - exp_h) < 0.6, (box0, exp_w, exp_h))
         sh(pg, "popups", "popup-connected-%s.png" % tag)
+        overlap_checks(pg, tag, "peer")
         # values update in place: change the peer, rows stay where they are
         STATE["macs"][1].update(rows_waiting=7); pg.wait_for_timeout(5600)
         rows1 = pg.evaluate("[...document.querySelectorAll('.dlg.mx .mx-r')].map(r=>Math.round(r.getBoundingClientRect().top))")
@@ -209,6 +237,7 @@ try:
         # rename: this Mac, inline, Esc cancels the edit only
         pg.wait_for_function("!document.querySelector('.dlg.mx')"); ic()[0].click(); pg.wait_for_selector(".dlg.mx .mx-r"); pg.wait_for_timeout(300)
         rows_a = pg.evaluate("[...document.querySelectorAll('.dlg.mx .mx-r')].map(r=>Math.round(r.getBoundingClientRect().top))")
+        overlap_checks(pg, tag, "self")
         pg.click(".dlg.mx [data-mx-rename]"); pg.wait_for_timeout(150)
         ok("rename-inline-%s" % tag, pg.evaluate("document.activeElement.className")=="mx-in" and not pg.query_selector(".dlg-bg ~ .dlg-bg"), pg.evaluate("document.activeElement.outerHTML.slice(0,80)"))
         ok("rename-maxlen-%s" % tag, pg.evaluate("document.activeElement.maxLength") == 32)
