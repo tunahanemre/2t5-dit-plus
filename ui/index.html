@@ -29,7 +29,7 @@
 <link rel="stylesheet" href="/lanes.css"><link rel="stylesheet" href="/clipbrowse.css"><link rel="stylesheet" href="/sync-tab.css"><!-- SYNC+ / Sync tab lanes page -->
 <link rel="stylesheet" href="/macs.css"><!-- MACS: header icons, tooltip, popup -->
 <link rel="stylesheet" href="/newcard.css">
-<link rel="stylesheet" href="/shell.css"><!-- UI2: header, rail, phone bar, spacing scale (last: wins over the older files) -->
+<link rel="stylesheet" href="/shell.css"><link rel="stylesheet" href="/wide.css"><!-- WIDE LAYOUT: page width, card grids, readable text (last) --><!-- UI2: header, rail, phone bar, spacing scale (last: wins over the older files) -->
 <script src="/theme.js"></script>
 </head>
 <body>
@@ -73,9 +73,9 @@
   <div class="bars-gap" id="barsgap" aria-hidden="true"></div>
   <div class="phead" id="phead"></div>
   <main id="main"><div class="boot-mark" role="status"><span class="mk" aria-hidden="true"></span>Starting 2T5 DIT+</div><!-- BRAND: loading mark, replaced by the first screen --></main>
-  <div class="undo" id="undo" role="status" aria-live="polite" hidden></div>
-  <div class="toast" id="toast" role="status" aria-live="polite"></div>
 </div>
+<div class="undo" id="undo" role="status" aria-live="polite" hidden></div><!-- Undo + toast sit on <body>, outside the .app stacking context, so a drawer scrim never covers the Undo button (Collections drawer) -->
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script src="/links.js"></script><!-- REPORT-LINKS -->
 <script src="/app.js"></script>
 <script src="/kit.js"></script>

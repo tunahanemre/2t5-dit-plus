@@ -14,7 +14,7 @@
 (() => {
   const ls = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : v; } catch (e) { return d; } };
   const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* private window */ } };
-  const C = { fold: ls('dit-sndfold', '1') !== '0', ov: new Map(), cols: null, colOK: null, colOn: ls('dit-colp', '') === '' ? matchMedia('(min-width:1100px)').matches : ls('dit-colp', '') === '1', col: null, sd: null };
+  const C = { fold: ls('dit-sndfold', '1') !== '0', ov: new Map(), cols: null, colOK: null, colOn: false, col: null, sd: null };
   const SL = () => window.DITSlate, LL = () => SL().L;
   const key = (c) => c.job_id + '|' + c.rel;
   const base = (n) => String(n || '').split('/').pop();
@@ -224,8 +224,7 @@
       const t = e.target, row = t.closest && t.closest('.clr[data-cc]');
       const b = t.closest && t.closest('button');
       if (b && b.dataset.seldrw !== undefined) { C.sd ? closeSd() : openSd(b); return; }
-      if (b && b.id === 'lcol') { C.colOn = !C.colOn; lsSet('dit-colp', C.colOn ? '1' : '0'); paintCols(); return; }
-      if (b && b.dataset.colhide !== undefined) { C.colOn = false; lsSet('dit-colp', '0'); paintCols(); const t2 = $('#lcol'); if (t2) t2.focus(); return; }
+      if (b && b.id === 'lcol') { C.colOn = !C.colOn; paintCols(); return; }
       if (b && b.dataset.col !== undefined && b.closest('#colp, #colbar')) { pick(b.dataset.col); return; }
       if (b && b.dataset.coldel !== undefined) { delCol(b.dataset.coldel); return; }
       if (b && b.dataset.colnew !== undefined) { newDialog(); return; }
@@ -283,6 +282,5 @@
   const redraw = (c, i, row) => (row.hasAttribute('data-cs') ? sndB(c, i) : card(c, i));
   window.DITClips2 = { linkSection, reset, redraw, card, body, patch, bar: barHtml, syncBar, syncSel, wire, loadCols, paintCols, paintColBar, collectionClips, active: () => C.col, drawerFields, afterDrawer, closeSd, state: C, nle: NLE, nameHtml, sstat };
   window.DITNle = NLE;
-  try { matchMedia('(max-width:1099px)').addEventListener('change', (e) => { if (e.matches && C.colOn) { C.colOn = false; paintCols(); } }); } catch (e) { /* no matchMedia events: the panel is closed on the next pick */ }      // docked panel open on a wide window, window made narrow: it would stay as a fixed overlay over the clip list and the bottom bar
   NLE.load();
 })();

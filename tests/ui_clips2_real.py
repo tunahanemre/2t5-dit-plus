@@ -12,6 +12,33 @@ if SHOTS:
 R = {"pass": 0, "fail": []}
 
 
+def opencol(pg):
+    """The Collections DRAWER (2026-11-10): closed at first; the Collections button opens it."""
+    if not pg.evaluate("!!document.querySelector('#dx-col.on')"):
+        pg.click("#lcol"); pg.wait_for_selector("#dx-col.on"); pg.wait_for_timeout(350)
+
+
+def closecol(pg):
+    if pg.evaluate("!!document.querySelector('#dx-col.on')"):
+        pg.click("#colp .dw-x"); pg.wait_for_timeout(450)
+
+
+def colclick(pg, sel):
+    opencol(pg); pg.click(sel)
+
+
+def barclick(pg, sel):
+    closecol(pg); pg.click(sel)
+
+
+def ct(pg):
+    opencol(pg); return pg.inner_text("#colp")
+
+
+def ncol(pg):
+    opencol(pg); return pg.locator("#colp .col-it").count()
+
+
 def ck(name, cond, info=""):
     if cond:
         R["pass"] += 1
@@ -48,23 +75,23 @@ def main():
         pg.fill(".drw [data-f=scene]", "12A"); pg.press(".drw [data-f=scene]", "Tab"); settle(pg, 700)
         v = [c for c in api("/library")["clips"] if c["kind"] == "video"][0]; ck("an edit in the drawer saved the scene (real API)", (v["user"].get("scene") or {}).get("v") == "12A", str(v["user"])); pg.keyboard.press("Escape"); settle(pg, 400)
         # collections against the real API
-        ck("collections panel is there (the real GET /api/collections answered)", pg.locator("#lcol:not([hidden])").count() == 1 and pg.locator("#colp").inner_text() != "")
-        ck("empty list says so", "no collections yet" in pg.inner_text("#colp").lower() or pg.locator("#colp .col-it").count() >= 1)
-        pg.click("#colp [data-colnew]"); pg.wait_for_selector(".dlg"); pg.fill("[data-cf=scene]", "12A"); pg.select_option("[data-cf=rating]", "4"); pg.click(".dlg >> text=Make collection"); settle(pg, 1000)
+        ck("collections panel is there (the real GET /api/collections answered)", pg.locator("#lcol:not([hidden])").count() == 1 and ct(pg) != "")
+        ck("empty list says so", "no collections yet" in ct(pg).lower() or ncol(pg) >= 1)
+        colclick(pg, "#colp [data-colnew]"); pg.wait_for_selector(".dlg"); pg.fill("[data-cf=scene]", "12A"); pg.select_option("[data-cf=rating]", "4"); pg.click(".dlg >> text=Make collection"); settle(pg, 1000)
         cols = api("/collections"); sm = [c for c in cols if c["kind"] == "smart"]
         ck("POST /api/collections accepted {scene, rating} (the keys the real backend knows)", len(sm) == 1 and sm[0]["source"]["filter"] == {"scene": "12A", "rating": 4} and sm[0]["count"] == 2, str(cols))   # the clip and the sound file linked to it (a take is its video plus its sound)
         ck("it opened by itself and shows its two members (the clip + its linked sound)", pg.locator(".cc").count() == 2 and "2 clips" in pg.inner_text("#colbar") and pg.locator("#colbar.on").count() == 1, "%d %s" % (pg.locator(".cc").count(), pg.inner_text("#colbar")))
         pg.fill("#lq", "zzz-nothing"); settle(pg, 900); ck("search inside a collection is the server's (?q=): no match = empty state", pg.locator(".cc").count() == 0 and "no clips match" in pg.inner_text("#lib").lower(), pg.inner_text("#lib")[:100]); pg.fill("#lq", ""); settle(pg, 800)
         ck("clearing the search brings the members back", pg.locator(".cc").count() == 2)
-        pg.click("#colbar >> text=Show all clips"); settle(pg, 800); ck("Show all clips: the whole library again", pg.locator(".cc").count() == 3)
-        pg.click("#colp [data-colper]"); pg.wait_for_selector(".dlg"); pg.click(".dlg >> text=Make them"); settle(pg, 1000)
+        barclick(pg, "#colbar >> text=Show all clips"); settle(pg, 800); ck("Show all clips: the whole library again", pg.locator(".cc").count() == 3)
+        colclick(pg, "#colp [data-colper]"); pg.wait_for_selector(".dlg"); pg.click(".dlg >> text=Make them"); settle(pg, 1000)
         cols = api("/collections"); per = [c for c in cols if c["source"].get("filter") == {"scene": "12A"}]
         ck("POST /api/collections/per {by: scene} made the per-scene collection", len(per) == 1 and per[0]["count"] == 2, str(cols))
         ck("the page says what it made and offers Undo", "made 1 collection, one per scene" in pg.inner_text("#undo").lower(), pg.inner_text("#undo")); pg.click("#undo button"); settle(pg, 900)
         ck("Undo removed it again (real delete)", not [c for c in api("/collections") if c["source"].get("filter") == {"scene": "12A"}], str(api("/collections")))
-        sid = api("/collections")[0]["id"]; pg.click("#colp [data-coldel='%s']" % sid); settle(pg, 900)
+        sid = api("/collections")[0]["id"]; colclick(pg, "#colp [data-coldel='%s']" % sid); settle(pg, 900)
         ck("the delete is soft (listed only with ?deleted=1) and the list shrank", not api("/collections") and any(c.get("deleted") for c in api("/collections?deleted=1")))
-        pg.click("#undo button"); settle(pg, 900); ck("Undo = the real restore route", len(api("/collections")) == 1 and "12A" in pg.inner_text("#colp"))
+        pg.click("#undo button"); settle(pg, 900); ck("Undo = the real restore route", len(api("/collections")) == 1 and "12A" in ct(pg))
         if SHOTS:
             pg.screenshot(path=os.path.join(SHOTS, "real-collections-dark-1440.png"))
         # selection bar + drawer against the real bulk route

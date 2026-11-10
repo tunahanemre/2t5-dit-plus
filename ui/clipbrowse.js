@@ -147,21 +147,67 @@ const DITClipBrowse = (() => {
     } catch (e) { st.cols = []; st.colOK = false; }
     paintCols();
   }
+  /* THE COLLECTIONS DRAWER: the app's own .dwr family (ui/drawer.css, same side and width as the Drives drawer), tabs in the shared .subnav
+     (All / Reports / Smart). It lives on <body>, so the clip grid always has the full width; the "Collections" button in the Clips toolbar (#lcol) opens and closes it. The panel keeps id="colp". */
+  function drawerHost() {
+    let r = document.getElementById('dx-col'); if (r) return r;
+    r = document.createElement('div'); r.id = 'dx-col'; r.className = 'dwr'; r.hidden = true;
+    r.innerHTML = '<div class="dw-scrim" data-colhide></div><aside class="dw-panel" id="colp" role="dialog" aria-modal="true" aria-labelledby="colp-h" aria-label="Collections"></aside>';
+    document.body.appendChild(r);
+    try { const m = document.getElementById('main'); if (m) { const mo = new MutationObserver(() => { if (!document.getElementById('libwrap')) { dropDrawer(); mo.disconnect(); } }); mo.observe(m, { childList: true }); } } catch (e) { /* no observer: the drawer is closed by the next paint */ }
+    r.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-colhide],[data-col],[data-coldel],[data-colnew],[data-colper],[data-ctab]'); if (!b) return;
+      if (b.dataset.colhide !== undefined) { setOn(false); const t = $('#lcol'); if (t) t.focus(); return; }
+      if (b.dataset.ctab !== undefined) { st.ctab = b.dataset.ctab; paintCols(); const t = $('#colp [data-ctab][aria-selected="true"]'); if (t) t.focus(); return; }
+      if (b.dataset.coldel !== undefined) { delCol(b.dataset.coldel); return; }
+      if (b.dataset.colnew !== undefined) { newDialog(); return; }
+      if (b.dataset.colper !== undefined) { perDialog(); return; }
+      if (b.dataset.col !== undefined) { pick(b.dataset.col); }
+    });
+    return r;
+  }
+  function setOn(v) { st.colOn = !!v; paintCols(); }
+  let hideT = 0;
+  function syncDrawer() {
+    const r = document.getElementById('dx-col'); if (!r) return;
+    const on = !!(st.colOK && st.colOn); clearTimeout(hideT);
+    if (on) { if (r.hidden) { r.hidden = false; document.body.classList.add('dx-open'); requestAnimationFrame(() => { r.classList.add('on'); const f = $('#colp [data-ctab][aria-selected="true"]'); if (f && !r.contains(document.activeElement)) f.focus(); }); } else r.classList.add('on'); }
+    else if (!r.hidden) { r.classList.remove('on'); hideT = setTimeout(() => { if (!r.classList.contains('on')) { r.hidden = true; if (!$('.dwr.on')) document.body.classList.remove('dx-open'); } }, 280); }
+  }
+  function dropDrawer() { const r = document.getElementById('dx-col'); if (r) { r.remove(); if (!$('.dwr.on')) document.body.classList.remove('dx-open'); } st.colOn = false; }
+  document.addEventListener('keydown', (e) => {
+    const r = document.getElementById('dx-col'); if (!r || r.hidden || !r.classList.contains('on') || document.querySelector('.dlg-bg')) return;
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setOn(false); const t = $('#lcol'); if (t) t.focus(); return; }
+    if (e.key === 'Tab') {
+      const f = $$('button:not([disabled]),input', r).filter((x) => x.offsetParent !== null); if (!f.length) return;
+      const i = f.indexOf(document.activeElement);
+      if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); } else if (!e.shiftKey && (i === f.length - 1 || i < 0)) { e.preventDefault(); f[0].focus(); }
+    }
+  }, true);
   function paintCols() {
-    const p = $('#colp'), tg = $('#lcol'), w = $('#libwrap'); if (!p) return;
-    if (tg) tg.hidden = !st.colOK;
-    if (w) w.classList.toggle('col-on', !!(st.colOK && st.colOn));
-    if (tg) tg.setAttribute('aria-pressed', String(!!(st.colOK && st.colOn)));
-    if (!st.colOK) { p.innerHTML = ''; return; }
-    const L = cfg.L(), grp = (kind, title) => {
+    const tg = $('#lcol'), w = $('#libwrap');
+    if (!w) { dropDrawer(); return; }                                               // the page was left: the drawer goes with it
+    if (tg) { tg.hidden = !st.colOK; tg.setAttribute('aria-pressed', String(!!(st.colOK && st.colOn))); tg.setAttribute('aria-expanded', String(!!(st.colOK && st.colOn))); tg.setAttribute('aria-controls', 'colp'); }
+    if (!st.colOK) { dropDrawer(); return; }
+    const p = $('#colp') || (drawerHost(), $('#colp')); if (!p) return;
+    const keep = p.querySelector('.dw-body'), top = keep ? keep.scrollTop : 0, fk = document.activeElement && p.contains(document.activeElement) ? (document.activeElement.dataset.col != null ? '[data-col="' + document.activeElement.dataset.col + '"]' : null) : null;
+    const L = cfg.L(), tab = st.ctab || 'all', grp = (kind, title) => {
+      if (tab !== 'all' && tab !== kind) return '';
       const rows = st.cols.filter((x) => (kind === 'smart' ? x.kind !== 'report' : x.kind === 'report'));
       if (!rows.length) return '';
-      return `<h4>${title}</h4><ul class="col-list">${rows.map((x) => `<li><button type="button" class="col-it" data-col="${esc(x.id)}" aria-pressed="${st.col === x.id}" title="${esc(x.name)}"><span class="col-nm">${esc(x.name)}</span><small>${x.count == null ? '' : x.count}</small></button><button type="button" class="col-x" data-coldel="${esc(x.id)}" aria-label="Delete the collection ${esc(x.name)}" title="Delete (Undo is offered)"${S.ro ? ' disabled' : ''}>&times;</button></li>`).join('')}</ul>`;
+      return `<h4>${title}</h4><ul class="col-list">${rows.map((x) => `<li><button type="button" class="col-it" data-col="${esc(x.id)}" aria-pressed="${st.col != null && String(st.col) === String(x.id)}" title="${esc(x.name)}"><span class="col-nm">${esc(x.name)}</span><small>${x.count == null ? '' : x.count}</small></button><button type="button" class="col-x" data-coldel="${esc(x.id)}" aria-label="Delete the collection ${esc(x.name)}" title="Delete (Undo is offered)"${S.ro ? ' disabled' : ''}>&times;</button></li>`).join('')}</ul>`;
     };
-    p.innerHTML = `<header><h3>Collections</h3><button type="button" class="btn ghost col-close" data-colhide aria-label="Hide the collections">&times;</button></header>
-      <div class="col-act"><button type="button" class="btn" data-colnew${S.ro ? ' disabled' : ''}>New smart...</button><button type="button" class="btn" data-colper${S.ro ? ' disabled' : ''}>One per...</button></div>
-      <div class="col-scroll"><ul class="col-list"><li><button type="button" class="col-it" data-col="" aria-pressed="${st.col == null}"><span class="col-nm">All clips</span><small>${L.total || L.clips.length}</small></button><span class="col-x"></span></li></ul>
-      ${grp('report', 'Reports')}${grp('smart', 'Smart')}${st.cols.length ? '' : '<p class="muted small col-empty">No collections yet. Every report makes one by itself.</p>'}</div>`;
+    const TABS = [['all', 'All'], ['report', 'Reports'], ['smart', 'Smart']], ro = S.ro ? ' disabled' : '';
+    p.innerHTML = `<header class="dw-head"><h2 id="colp-h">Collections</h2><button type="button" class="dw-x" data-colhide aria-label="Close">&times;</button></header>
+      <div class="dw-tabs"><div class="subnav dw-tabrow" role="tablist" aria-label="Collections">${TABS.map(([k, l]) => `<button type="button" role="tab" data-ctab="${k}" aria-selected="${tab === k}">${l}</button>`).join('')}</div></div>
+      <div class="dw-body col-body">
+        <div class="col-act"><button type="button" class="btn" data-colnew${ro}>New smart collection</button><button type="button" class="btn" data-colper${ro}>One collection per...</button></div>
+        <ul class="col-list"><li><button type="button" class="col-it" data-col="" aria-pressed="${st.col == null}"><span class="col-nm">All clips</span><small>${L.total || L.clips.length}</small></button><span class="col-x"></span></li></ul>
+        ${grp('report', 'Reports')}${grp('smart', 'Smart')}${st.cols.length ? '' : '<p class="muted col-empty">No collections yet. Every report makes one by itself.</p>'}
+      </div>`;
+    const nb = p.querySelector('.dw-body'); if (nb) nb.scrollTop = top;
+    if (fk) { const f = p.querySelector(fk); if (f) f.focus(); }
+    syncDrawer();
   }
   async function collectionClips(Lx) {
     const j = await api('/collections/' + encodeURIComponent(st.col) + '/clips?q=' + encodeURIComponent(Lx.q || '') + '&limit=' + Lx.limit);   // the server's own library search decides, the collection keeps its members
@@ -179,7 +225,6 @@ const DITClipBrowse = (() => {
     st.col = id === '' || id == null ? null : id; const L = cfg.L(); L.sel = new Set();
     try { await cfg.reload(); } catch (e) { KIT.say($('#lmsg'), e.message, 'bad'); }
     paintCols(); paintColBar();
-    if (matchMedia('(max-width:1099px)').matches && st.colOn) { st.colOn = false; paintCols(); }
   }
   async function refreshCols(selectId) {
     await loadCols(); if (selectId != null && colById(selectId)) await pick(selectId); else paintColBar();
@@ -235,7 +280,6 @@ const DITClipBrowse = (() => {
       } catch (er) { b.disabled = false; KIT.say($('#cp-msg', dlg.el), 'Not made: ' + er.message, 'bad'); }
     });
   }
-    try { matchMedia('(max-width:1099px)').addEventListener('change', (e) => { if (e.matches && st.colOn) { st.colOn = false; paintCols(); } }); } catch (e) { /* no matchMedia events */ }      // the docked panel open on a wide window, then the window gets narrow: it would stay as a fixed overlay over the clips and the bottom bar
     return { st, loadCols, paintCols, paintColBar, collectionClips, pick, refreshCols, delCol, colById, newDialog, perDialog };
   }
   return { create, collections };
