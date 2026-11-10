@@ -140,6 +140,34 @@ DEFAULTS = {
     "queue_paused": False,                    # Pause all: running encodes are suspended, nothing new starts
     "proxy_presets": {},                      # custom proxy / dailies presets {id: preset}
     "show_lut_id": "",                        # the project's show LUT (an uploaded .cube) used by dailies with lut source "show"
+    # Object finder (dit/locate*.py, spec 2026-11-10). Per Mac, never synced. Studio paths are never defaults: the model folder and the Python stay empty until the user chooses them.
+    "locate_on": False,                 # off until a model is found and the user switches it on
+    "locate_labels": "full",            # full | standard | basic | custom (dit/locate_vocab.py)
+    "locate_groups": [],                # custom: the ticked groups A-G
+    "locate_phrases": [],               # custom: the user's own phrases
+    "locate_every_s": 1.0,              # seconds between analyzed frames (0.5 to 600)
+    "locate_dedupe": True,              # skip a frame that looks like the last analyzed one
+    "locate_schedule": "any",           # any (default) | hours | manual
+    "locate_hours": [],                 # [{"from":"HH:MM","to":"HH:MM","days":"all" or ["mon",...]}] (hours mode)
+    "locate_model_dir": "",             # the model folder (owner-only)
+    "locate_worker_python": "",         # interpreter with torch, transformers, Pillow (owner-only; empty = off)
+    "locate_worker_cmd": [],            # TEST ONLY: a command that replaces the worker (owner-only)
+    "locate_min_avail_gb": 12,          # memory needed to LOAD the model (measured peak of the model about 11 GB on a 24 GB Mac, plus 1)
+    "locate_keep_avail_gb": 1.5,        # memory needed to KEEP it loaded
+    "locate_idle_unload_min": 3,        # the worker leaves memory this long after its last prompt, so another program can have the model
+    "locate_retry_max": 3,
+    "locate_prompt_timeout_s": 120,     # one prompt takes 4.5-5 s (wave-0): a prompt silent this long is a failure (the worker restarts); a prompt over locate_slow_prompt_s is logged
+    "locate_slow_prompt_s": 20,
+    "locate_recycle_prompts": 120,      # the model worker is restarted after this many prompts ... (wave-0: its memory grows from 10.5 GB to about 18 GB over long varied runs)
+    "locate_recycle_gb": 14,            # ... or when its physical footprint passes this many GB (checked every 10 prompts)
+    "locate_max_new_tokens": 384,
+    "locate_max_gap_s": 10,             # a frame is analyzed at least this often, whatever the near-duplicate test says
+    "locate_max_frames_clip": 900,
+    "locate_report_min_cov": 80,        # a report prints the "partial" banner below this coverage (percent)
+    "locate_summary": True,
+    "locate_report_refresh": True,
+    "locate_stale_hours": 6,
+    "locate_breaker_n": 10,
     "drive_copy_enabled": False,            # role D "Drive copy" (the DIT_DRIVE_COPY_VOLUME volume, if one is set): built, LOCKED until its owner switches it on
 }
 

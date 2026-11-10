@@ -146,6 +146,17 @@ def gate(light=False, override=False):
     return False, "Waiting: battery %d%%, floor %d%%" % (r["pct"], floor)
 
 
+def locate_gate():
+    """May the object finder run now?  Mains only (spec 4.1.5): on battery, and in Low Power Mode, it waits.  A desktop Mac (no battery) is always on mains. -> (ok, reason).
+    Read through the 30 s cache, so an unplug is noticed within about 30 s plus the prompt in flight."""
+    r = read()
+    if r["low_power_mode"]:
+        return False, "Waiting: macOS Low Power Mode, runs when it is off"
+    if not r["has_battery"] or r["ac"] or r["charging"]:
+        return True, None
+    return False, "Waiting: on battery, runs when plugged in"
+
+
 TASKPOLICY = "/usr/sbin/taskpolicy"
 
 

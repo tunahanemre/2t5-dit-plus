@@ -143,6 +143,29 @@ CREATE TABLE IF NOT EXISTS folder_tpl(
 CREATE INDEX IF NOT EXISTS ix_folder_tpl ON folder_tpl(tkey);
 CREATE TRIGGER IF NOT EXISTS folder_tpl_no_update BEFORE UPDATE ON folder_tpl WHEN dit_applying()=0 BEGIN SELECT RAISE(ABORT,'folder_tpl is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS folder_tpl_no_delete BEFORE DELETE ON folder_tpl WHEN dit_applying()=0 BEGIN SELECT RAISE(ABORT,'folder_tpl is append-only'); END;
+CREATE TABLE IF NOT EXISTS locate_run(
+  run_id TEXT PRIMARY KEY, job_id INTEGER NOT NULL, rel TEXT NOT NULL, slot INTEGER NOT NULL DEFAULT 0, engine TEXT, opts TEXT, quick INTEGER NOT NULL DEFAULT 0,
+  explicit INTEGER NOT NULL DEFAULT 0, frames_total INTEGER NOT NULL DEFAULT 0, dur_ms INTEGER, n_all INTEGER, ts TEXT, seq INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS locate_frame(
+  run_id TEXT NOT NULL, t_ms INTEGER NOT NULL, grp TEXT NOT NULL, job_id INTEGER NOT NULL, rel TEXT NOT NULL, slot INTEGER NOT NULL DEFAULT 0, kind TEXT NOT NULL,
+  ref_ms INTEGER, boxes TEXT, tries INTEGER, err TEXT, seconds REAL, seq INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(run_id, t_ms, grp));
+CREATE TABLE IF NOT EXISTS locate_queue(
+  run_id TEXT NOT NULL DEFAULT '', job_id INTEGER NOT NULL, rel TEXT NOT NULL, stage TEXT NOT NULL, prio INTEGER NOT NULL DEFAULT 5, ord INTEGER NOT NULL DEFAULT 0,
+  state TEXT NOT NULL DEFAULT 'queued', explicit INTEGER NOT NULL DEFAULT 0, opts TEXT, quick INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(run_id, job_id, rel, stage));
+CREATE TABLE IF NOT EXISTS locate_fail(
+  run_id TEXT NOT NULL, t_ms INTEGER NOT NULL, grp TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0, last_err TEXT, next_try_ts REAL, PRIMARY KEY(run_id, t_ms, grp));
+CREATE TABLE IF NOT EXISTS locate_clip_fail(job_id INTEGER NOT NULL, rel TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0, next_try_ts REAL, PRIMARY KEY(job_id, rel));
+CREATE TABLE IF NOT EXISTS locate_tag(job_id INTEGER NOT NULL, rel TEXT NOT NULL, label TEXT NOT NULL, frames INTEGER NOT NULL, of_frames INTEGER NOT NULL, max_count INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS locate_sync_cur(peer_uuid TEXT NOT NULL, author INTEGER NOT NULL, db_id TEXT, after INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(peer_uuid, author));
+CREATE TABLE IF NOT EXISTS locate_project_opt(project_id INTEGER PRIMARY KEY, opts TEXT, ts TEXT);
+CREATE INDEX IF NOT EXISTS ix_lf_slot_seq ON locate_frame(slot, seq);
+CREATE INDEX IF NOT EXISTS ix_lf_clip ON locate_frame(job_id, rel);
+CREATE INDEX IF NOT EXISTS ix_lf_run ON locate_frame(run_id);
+CREATE INDEX IF NOT EXISTS ix_lr_slot_seq ON locate_run(slot, seq);
+CREATE INDEX IF NOT EXISTS ix_lr_clip ON locate_run(job_id, rel);
+CREATE INDEX IF NOT EXISTS ix_lt_label ON locate_tag(label);
+CREATE INDEX IF NOT EXISTS ix_lt_clip ON locate_tag(job_id, rel);
+CREATE INDEX IF NOT EXISTS ix_lq_order ON locate_queue(state, prio, ord);
 """
 
 _local = threading.local()
