@@ -117,6 +117,10 @@
       <label class="chk"><input type="radio" name="dv-cs" value="auto" ${cs === 'auto' ? 'checked' : ''} ${dis}> Start copying automatically</label>
       <label class="chk"><input type="radio" name="dv-cs" value="ask" ${cs !== 'auto' ? 'checked' : ''} ${dis}> Wait until I click Copy</label>
       <div class="muted small">Waiting is safer on a busy set: nothing is copied until you click. Automatic is faster when you always use the same cards.</div></fieldset>`;
+    const cf = S.st && S.st.settings ? S.st.settings.card_format_allowed : undefined;      /* an older server does not send it: no switch */
+    const cardFmtBox = cf === undefined ? '' : `<fieldset class="dv-fs" id="dv-cardfmt"><legend>Formatting camera cards</legend>
+      <label class="chk"><input type="checkbox" name="dv-cf" ${cf === true ? 'checked' : ''} ${dis}> Allow formatting camera cards in the app</label>
+      <div class="muted small">Cards are normally formatted on the camera.</div></fieldset>`;
     /* every drive the app knows (GET /api/drives/all): plugged in and not, any role. An older server only has /drives/known (the old shape is mapped here). */
     const API = { backup: 'target', card: 'card', ignore: 'ignore', off_limits: 'off_limits', choose: '', system: '' };
     const norm = (d) => d.key !== undefined ? d : { key: d.drive_key, name: d.name, role: d.role === 'target' ? 'backup' : d.role, plugged_in: !!d.attached, capacity: d.size, free: null, last_seen: d.last_seen, group: d.role === 'ignore' ? 'other' : 'main',
@@ -140,7 +144,7 @@
     };
     const all = (known || []).map(norm), main = all.filter((d) => d.group !== 'other'), other = all.filter((d) => d.group === 'other');
     const otherHtml = other.length ? `<details class="dv-other" data-dv-other${window.__dvOtherOpen ? ' open' : ''}><summary>Other drives (${other.length}): ignored, off limits and system disks. Visible, not offered as backup targets.</summary><div class="dv-list">${other.map(rowHtml).join('')}</div></details>` : '';
-    return `${startBox}${main.length ? `<div class="dv-list">${main.map(rowHtml).join('')}</div>` : '<div class="muted">No drive is remembered yet. A new drive asks you once, then it is listed here.</div>'}${otherHtml}<div class="muted small">Every role is yours to set here. Forget makes a drive ask again the next time it is plugged in.</div>`;
+    return `${startBox}${cardFmtBox}${main.length ? `<div class="dv-list">${main.map(rowHtml).join('')}</div>` : '<div class="muted">No drive is remembered yet. A new drive asks you once, then it is listed here.</div>'}${otherHtml}<div class="muted small">Every role is yours to set here. Forget makes a drive ask again the next time it is plugged in.</div>`;
   }
   async function refreshKnown() {
     const p = $('#dv-panel'); if (!p) return;
@@ -158,6 +162,10 @@
     known = null; await refreshKnown();
   }
   document.addEventListener('change', async (e) => {
+    if (e.target.name === 'dv-cf') {                                                           /* the card-format switch: the person's click only; a refusal puts the box back and says why */
+      const want = !!e.target.checked; const r = await act('/settings', { card_format_allowed: want }, want ? 'Camera cards can be formatted in the app' : 'Camera cards are formatted on the camera');
+      if (!r) e.target.checked = !want; const p = $('#dv-panel'); if (p && known) p.innerHTML = knownHtml(); return;
+    }
     if (e.target.name !== 'dv-cs') return;
     const v = e.target.value; await act('/settings', { card_start: v }, 'Saved'); const p = $('#dv-panel'); if (p && known) p.innerHTML = knownHtml();
   });

@@ -1,4 +1,8 @@
-"""Format a BACKUP DRIVE (never a card). DIT+ spec v2, 2026-11-09 (the Format spec in the engineering specs folder).
+"""Format a BACKUP DRIVE (never a card, unless the owner turned on the card switch). DIT+ spec v2, 2026-11-09 (the Format spec in the engineering specs folder).
+
+CARDS: the setting `card_format_allowed` is OFF by default and then a card is refused exactly as
+before. With it ON, a drive whose stored role is Camera card can be formatted ONLY when every gate in card_gates() holds (every clip has 2 checksum-verified copies on 2 different backup drives, the
+job is done and safe, no copy is running, nothing new on the card, not protected, not boot/internal, never an Off-limits drive). Every gate is re-checked at arm and again immediately before diskutil.
 
 Rule: a card is never formatted; a backup drive can be, with required warnings and safeguards. Both hold at once: a card is never formatted;
 a backup drive can be, behind every safeguard below. The maintainer's binding decisions of 2026-11-09: erase only while 2 verified copies of every clip stay on 2 OTHER physical drives (proven by their
@@ -17,7 +21,7 @@ Every check is fail closed: an exception, a timeout or an empty read is the refu
 """
 from __future__ import annotations
 import hashlib, hmac, json, logging, os, plistlib, re, secrets, socket, subprocess, threading, time, unicodedata
-from . import atomicfile, audit, choice, config, db, drive_detect, engine, guard, notify, volumes
+from . import atomicfile, audit, choice, config, db, drive_detect, engine, guard, meta, notify, volumes
 
 log = logging.getLogger("dit.driveformat")
 
@@ -87,6 +91,15 @@ TEXT = {
     "card_media": "This is memory-card media. DIT+ never formats a card. Format it in the camera.",
     "card_sized": "This drive is as small as a memory card, so DIT+ will not format it. Use Disk Utility if it is a backup drive.",
     "kind_ignore": "You marked this drive Ignore. Change it to Backup drive first.",
+    # camera cards, only with Settings -> "Allow formatting camera cards in the app" ON and the drive's role = Camera card (2026-11-10)
+    "card_role": "Cards are normally formatted on the camera. To format this one here, mark it as a Camera card in Drives first.",
+    "card_off_limits": "This drive is set to Off limits, so the app never reads or formats it. If that is wrong, change its role in Drives.",
+    "card_id": "DIT+ cannot tell which card this is (it has no volume ID), so it cannot prove its clips are copied. Format it on the camera.",
+    "card_never_copied": "This card has no finished offload in DIT+, so its clips are not backed up. Copy this card first (Offload page), then come back.",
+    "card_job_not_done": "The offload of this card is not done and safe yet (%s). Open it on the Offload page and finish or retry it, then come back.",
+    "card_copies": "%d clips on this card have fewer than 2 verified copies on 2 different backup drives (for example %s has %d). Plug in a second backup drive and copy this card again, then come back.",
+    "card_new_files": "The card holds %d files that were not offloaded, or changed since (for example %s). Copy this card again, then come back.",
+    "card_copy_running": "A copy is reading this card. Wait for it to finish, then check again.",
     "protected_name": SYSTEM_TEXT, "protected_uuid": SYSTEM_TEXT, "sentinel": SYSTEM_TEXT, "drive_copy": SYSTEM_TEXT,
     "sibling_protected": "This disk also holds a system volume. DIT+ never formats it.",
     "boot_internal": "This is an internal disk. DIT+ never formats it.",
@@ -114,8 +127,8 @@ TEXT = {
     "name_bad": "Use letters, numbers, - and _, up to 11 characters.", "name_taken": "That name is already used by another drive.", "name_protected": "That name belongs to a protected drive.",
     "stale": "Something changed while you were looking. Review again.", "early": "Countdown not finished.",
 }
-WAITING = {"in_use_job", "in_use_index", "in_use_app", "peer_using", "index_fresh", "format_busy"}
-ORDER = ["card_kind", "card_layout", "card_remembered", "card_media", "card_sized", "kind_ignore", "sentinel", "not_mounted", "project_open", "keep_two",
+WAITING = {"in_use_job", "in_use_index", "in_use_app", "peer_using", "index_fresh", "format_busy", "card_copy_running"}
+ORDER = ["card_kind", "card_layout", "card_remembered", "card_media", "card_sized", "kind_ignore", "card_role", "card_off_limits", "card_id", "card_never_copied", "card_job_not_done", "card_copies", "card_new_files", "sentinel", "not_mounted", "project_open", "keep_two",
          "in_use_job", "in_use_index", "peer_using", "index_fresh", "format_busy", "in_use_app"]
 
 
@@ -125,6 +138,13 @@ class CheckFailed(Exception):
     def __init__(self, what):
         super().__init__(what)
         self.what = what
+
+
+CARD_ALLOW_STEP = " If you want to format this card here: in Drives turn on “Allow formatting camera cards in the app” and mark the drive as a Camera card."
+# The next step that fixes a refusal, as a button in the page: {"label", "go"} (go = the page to open). A refusal never leaves the person with a bare "no" (owner, 2026-11-10).
+FIX = {"card_kind": ("Open Drives", "drives"), "card_layout": ("Open Drives", "drives"), "card_remembered": ("Open Drives", "drives"), "card_media": ("Open Drives", "drives"), "card_sized": ("Open Drives", "drives"),
+       "card_role": ("Open Drives", "drives"), "kind_ignore": ("Open Drives", "drives"), "card_off_limits": ("Open Drives", "drives"),
+       "card_never_copied": ("Open Offload", "offload"), "card_job_not_done": ("Open Offload", "offload"), "card_copies": ("Open Offload", "offload"), "card_new_files": ("Open Offload", "offload")}
 
 
 def hit(code, arg=None, **extra):
@@ -138,6 +158,12 @@ def hit(code, arg=None, **extra):
             t = t.replace("%s", str(arg)).replace("%d", str(arg))
     elif "%" in t:
         t = t.replace("%s", "Something").replace("%d", "Some")
+    base = code.split(":")[0]
+    if base in ("card_kind", "card_layout", "card_remembered", "card_media", "card_sized"):
+        t += CARD_ALLOW_STEP
+    fx = FIX.get(base)
+    if fx:
+        extra = {**extra, "fix": {"label": fx[0], "go": fx[1]}}
     return {"code": code, "text": t, "clears_by_waiting": code in WAITING, **extra}
 
 
@@ -414,8 +440,9 @@ def settings_hits():
     return h
 
 
-def stage0b(f):
-    """Facts-only checks after the early protected test passed. Order: R-11 before R-15 (the code is sibling_protected, not partition_model)."""
+def stage0b(f, card=False):
+    """Facts-only checks after the early protected test passed. Order: R-11 before R-15 (the code is sibling_protected, not partition_model).
+    card=True (a Camera-card role with the card switch ON): a card this app protected is mounted READ-ONLY, so "not writable" is not a refusal for it; unmounted and hardware-locked still are."""
     h = []
     for p in f["other"]:
         if p["id"] == f["device"]:
@@ -437,7 +464,7 @@ def stage0b(f):
     elif f["disk_image"]:
         h.append(hit("image_mode"))
     h += _partition_hits(f)
-    if not (f["mounted"] and f["writable"]) or f["locked"]:
+    if not (f["mounted"] and (f["writable"] or card)) or f["locked"]:
         h.append(hit("not_mounted"))
     return h
 
@@ -522,17 +549,22 @@ class Reads:
     def ismount(self, mount):
         return guard.ismount(mount)
 
-    def unmount_probe(self, device, mount):
-        """R-19, the authoritative test: a NON-force unmount, 3 tries 2 s apart, then the same device is mounted again at once. -> ('free'|'busy'|'failed', detail)."""
+    def unmount_probe(self, device, mount, ro=False):
+        """R-19, the authoritative test: a NON-force unmount, 3 tries 2 s apart, then the same device is mounted again at once (read-only for a camera card, as the app had it).
+        -> ('free'|'busy'|'failed', detail)."""
         last = ""
+        mode = "ro" if ro else "rw"
         for i in range(3):
             r = _dsk("unmount", device, timeout=60)
             if r is None:
                 return "failed", "diskutil did not answer"
             if r.returncode == 0:
-                m = subprocess.run(volumes._mount_cmd("rw", device, mount), capture_output=True, timeout=60)
+                m = subprocess.run(volumes._mount_cmd(mode, device, mount), capture_output=True, timeout=60)
                 if m.returncode != 0 or not guard.ismount(mount):
-                    _dsk("mount", device, timeout=60)
+                    if ro:
+                        _dsk("mount", "readOnly", device, timeout=60)
+                    else:
+                        _dsk("mount", device, timeout=60)
                     if not os.path.isdir(mount) or not guard.ismount(mount):
                         return "failed", "the drive could not be mounted again after the check"
                 return "free", ""
@@ -850,8 +882,11 @@ def _step(hits, name, fn):
     return r
 
 
-def eligibility(v, f, rd):
-    """Stage 1: the DIT+ sentinel (one dot-file name at the root), a remembered Backup answer, or a drive this app's own interrupted format quarantined. -> why, or None."""
+def eligibility(v, f, rd, card=False):
+    """Stage 1: the DIT+ sentinel (one dot-file name at the root), a remembered Backup answer, or a drive this app's own interrupted format quarantined. -> why, or None.
+    card=True: the stored role is Camera card and the card switch is ON; that role IS the allowance (the gates come after)."""
+    if card:
+        return "card"
     if rd.has(f["mount"], config.DRIVE_SENTINEL):
         return "sentinel"
     row = choice.find({**v, "volume_uuid": f["volume_uuid"], "mount": f["mount"]})
@@ -960,6 +995,149 @@ def _card_media(f, sentinel):
     return tells >= 2
 
 
+# ---- camera cards: the opt-in (2026-11-10) -------------------------------------------------------------------------------------------------------------
+CARD_LIVE_DEADLINE_S = 60.0                    # the live look at the card's files; past this the card is refused (never "probably fine")
+CARD_LIVE_CAP = 300000
+CARD_RUNNING = ("queued", "running", "paused")   # an offload of the card that is in motion; any other not-done state is "not done and safe"
+CARD_COPY_ROLES = ("A", "B")                 # the two backup-drive copies; D is the Drive copy (cloud), which never counts here
+
+
+def card_format_on():
+    """The Settings switch "Allow formatting camera cards in the app". Anything but a real True (a missing key, a string, an unreadable setting) is OFF."""
+    try:
+        return db.get_setting("card_format_allowed", False) is True
+    except Exception:
+        return False
+
+
+def card_mode_of(v, f):
+    """(on, row): the switch is ON and the STORED role of this volume is Camera card. A role cannot be guessed from a look-alike; an unreadable answer is "not card mode", which refuses."""
+    if not card_format_on():
+        return False, None
+    try:
+        row = choice.find({**v, "volume_uuid": f["volume_uuid"], "mount": f["mount"]})
+    except Exception:
+        return False, None
+    return bool(row and row["role"] == "card"), row
+
+
+def _phys_key(d):
+    """One key per physical backup drive: the reader/bridge serial when it names one drive, else the volume UUID, else the drive row."""
+    ser = d.get("hw_serial")
+    if ser and choice.usable_serial(ser):
+        return "s:" + ser
+    if d.get("volume_uuid"):
+        return "u:" + str(d["volume_uuid"]).upper()
+    return "d:%s" % d.get("did")
+
+
+def _verified_copies(job_id, erased):
+    """{rel: {physical drive key: drive name}} for one job: only a copy that is checksum-verified (state verified, a stored hash that equals the source hash when there is one),
+    on a backup-drive row, role A or B, not flipped to erased, and not marked by a failed re-verify."""
+    src = {r["rel"]: r["src_hash"] for r in db.q("SELECT rel, src_hash FROM job_file WHERE job_id=?", (job_id,))}
+    out = {}
+    for d in db.q("SELECT jfd.rel, jfd.role, jfd.hash, jd.reason, dr.id did, dr.name, dr.volume_uuid, dr.hw_serial FROM job_file_dest jfd "
+                  "JOIN job_dest jd ON jd.job_id=jfd.job_id AND jd.role=jfd.role LEFT JOIN drive dr ON dr.id=jd.drive_id "
+                  "WHERE jfd.job_id=? AND jfd.state='verified' AND jfd.role IN ('A','B')", (job_id,)):
+        if d["role"] not in CARD_COPY_ROLES or (job_id, d["role"]) in erased or d["did"] is None or not d["hash"]:
+            continue
+        if (d["reason"] or "").startswith("re-verify found"):
+            continue
+        if src.get(d["rel"]) and src[d["rel"]] != d["hash"]:
+            continue
+        out.setdefault(d["rel"], {})[_phys_key(d)] = d["name"]
+    return out
+
+
+def card_gates(ctx, f, v, row, live):
+    """The gates of a card format (all of them, never the first only). -> (perm_hits, wait_hits, info).
+      role        the STORED role is Camera card (the caller; `row`)                                  card_role / kind_ignore
+      off limits  never an Off-limits drive (the stored role, its UUID, or the launch-file list: that is where a studio's own private drives are named)              card_off_limits
+      identity    the card has a volume UUID, so its offloads can be found                              card_id
+      offloaded   at least one offload of this card exists                                               card_never_copied
+      job safe    every offload of this card is done and not marked unsafe                               card_job_not_done
+      not running no offload of this card is running                                                      card_copy_running (waiting)
+      2 copies    every clip: >= 2 checksum-verified copies on 2 different backup drives                  card_copies
+      nothing new `live`: the card as it is now holds no file the offloads do not cover                    card_new_files
+    The protected lists, the boot/internal disks and the mount come from the callers (early_protected, stage0b)."""
+    perm, wait = [], []
+    info = {"volume": nfc(f["volume_name"] or ""), "uuid": f["volume_uuid"], "serial": f["serial"], "jobs": [], "card_ids": [], "clips": 0, "files": 0, "bytes": 0, "drives": [], "labels": [], "projects": []}
+    names = [f["volume_name"], f["name"], os.path.basename((f["mount"] or "").rstrip("/")), v.get("name")]
+    off = [nfc(n).strip().casefold() for n in names if n]
+    listed = set(getattr(config, "OFF_LIMITS_VOLUMES", ()) or ())
+    marked = False
+    try:
+        marked = bool(f["volume_uuid"] and db.one("SELECT 1 FROM drive_choice WHERE role='off_limits' AND volume_uuid=?", (f["volume_uuid"],)))
+    except Exception:
+        perm.append(hit("check_failed:off_limits"))
+    if any(n in listed for n in off) or marked or (row and row["role"] == "off_limits"):
+        perm.append(hit("card_off_limits"))
+        return perm, wait, info                     # an off-limits drive is not read any further
+    if not f["volume_uuid"]:
+        perm.append(hit("card_id"))
+        return perm, wait, info
+    jobs = _step(perm, "card_jobs", lambda: db.q("SELECT * FROM job WHERE source_uuid=? ORDER BY id", (f["volume_uuid"],)))
+    if jobs is None:
+        return perm, wait, info
+    jobs = [j for j in jobs if j["state"] not in ("cancelled", "canceled")]
+    if not jobs:
+        perm.append(hit("card_never_copied"))
+        return perm, wait, info
+    info["jobs"] = [j["id"] for j in jobs]
+    info["card_ids"] = sorted({j["card_id"] for j in jobs if j.get("card_id")})
+    info["labels"] = sorted({j["card_label"] for j in jobs if j.get("card_label")})
+    run_ids = {j["id"] for j in jobs if j["state"] in CARD_RUNNING}
+    run_ids |= {j["id"] for j in jobs if j["id"] in set(getattr(ctx.hub, "running", {}) or {})}
+    if run_ids:
+        wait.append(hit("card_copy_running"))
+    bad = [j for j in jobs if j["id"] not in run_ids and (j["state"] != "done" or j.get("unsafe"))]
+    if bad:
+        perm.append(hit("card_job_not_done", "unsafe" if bad[0]["state"] == "done" else bad[0]["state"]))
+    good = [j for j in jobs if j["state"] == "done" and not j.get("unsafe")]
+    erased = erased_roles()
+    cover = {}                                                    # rel -> [(size, mtime_ns, {drive key: name} for the best job)]
+    for j in good:
+        copies = _step(perm, "card_copies", lambda j=j: _verified_copies(j["id"], erased))
+        if copies is None:
+            return perm, wait, info
+        for r in db.q("SELECT rel, size, mtime_ns FROM job_file WHERE job_id=?", (j["id"],)):
+            cover.setdefault(r["rel"], []).append((r["size"], r["mtime_ns"], copies.get(r["rel"], {})))
+        pj = db.one("SELECT name FROM project WHERE id=?", (j["project_id"],))
+        if pj and pj["name"] not in info["projects"]:
+            info["projects"].append(pj["name"])
+    files = None
+    if live:
+        try:
+            files = engine.list_source(f["mount"], [], deadline=time.time() + CARD_LIVE_DEADLINE_S, cap=CARD_LIVE_CAP)
+        except (engine.ListUnfinished, engine.SourceLost, OSError) as e:
+            perm.append(hit("check_failed:card_files"))
+            log.warning("card files: %s", e)
+            return perm, wait, info
+    else:
+        files = [(rel, c[0][0], c[0][1]) for rel, c in cover.items()]
+    short, new, seen_drives = [], [], {}
+    for rel, size, mt in files:
+        mine = [c for c in cover.get(rel, []) if c[0] == size and (c[1] is None or mt is None or c[1] == mt)]
+        if not mine:
+            new.append(rel)
+            continue
+        best = max(mine, key=lambda c: len(c[2]))
+        if len(best[2]) < 2:
+            short.append({"rel": rel, "copies": len(best[2]), "on": sorted(best[2].values())})
+        for k, nm in best[2].items():
+            seen_drives[k] = nm
+        info["bytes"] += size or 0
+        info["files"] += 1
+        if meta.is_media(rel):
+            info["clips"] += 1
+    info["drives"] = sorted(set(seen_drives.values()))
+    if short:
+        perm.append(hit("card_copies", (len(short), os.path.basename(short[0]["rel"]), short[0]["copies"]), short=short[:50]))
+    if new and live:
+        perm.append(hit("card_new_files", (len(new), os.path.basename(new[0])), new=new[:50]))
+    return perm, wait, info
+
+
 def evaluate(ctx, v, rd=None, *, probe_busy=False, since=None, exempt_index=False, session_id=None, with_index=True):
     """The whole decision for one volume. -> {stage, hits, facts, eligible, ticks, keep, key, peer}. `hits` is empty only when Format may be offered.
     Stage 0 (facts only) stops everything on a protected drive: nothing of that drive is read. Stage 2 collects every hit (the order is permanent first, then the ones that clear by waiting)."""
@@ -979,7 +1157,9 @@ def evaluate(ctx, v, rd=None, *, probe_busy=False, since=None, exempt_index=Fals
         return out
     out["facts"] = f
     again = early_protected((f["volume_name"], f["name"], os.path.basename((f["mount"] or "").rstrip("/"))), f["volume_uuid"], f["serial"])
-    h0 = again + settings_hits() + stage0b(f)
+    card_mode, card_row = card_mode_of(v, f)             # the switch is ON and the STORED role is Camera card; otherwise everything below is exactly what it was before cards were allowed
+    out["card_mode"] = card_mode
+    h0 = again + settings_hits() + stage0b(f, card=card_mode)
     if getattr(ctx, "selftest_blocks", None) and ctx.selftest_blocks():
         h0.append(hit("run_context"))
     if h0:
@@ -987,12 +1167,16 @@ def evaluate(ctx, v, rd=None, *, probe_busy=False, since=None, exempt_index=Fals
         return out
     out["stage"] = 1
     hits = []
-    elig = _step(hits, "eligibility", lambda: eligibility(v, f, rd))
+    elig = _step(hits, "eligibility", lambda: eligibility(v, f, rd, card=card_mode))
     if hits:
         out["hits"] = hits
         return out
     if not elig:
-        out["hits"] = [hit("not_eligible")]
+        crow = _step([], "choice", lambda: choice.find({**v, "volume_uuid": f["volume_uuid"], "mount": f["mount"]}))
+        h = hit("not_eligible")                                         # the code stays as it was; a stored Camera card also gets the way to allow it
+        if crow and crow["role"] == "card":
+            h = {**h, "text": TEXT["card_remembered"] + CARD_ALLOW_STEP, "fix": {"label": "Open Drives", "go": "drives"}}
+        out["hits"] = [h]
         return out
     out["eligible"] = elig
     out["stage"] = 2
@@ -1001,15 +1185,15 @@ def evaluate(ctx, v, rd=None, *, probe_busy=False, since=None, exempt_index=Fals
     sentinel = elig == "sentinel"
     perm, wait = [], []
     # permanent: a camera card or look-alike, then the markers
-    kind = _step(perm, "card_kind", lambda: rd.classify_kind({**v, "mount": mount, "volume_uuid": f["volume_uuid"], "capacity": f["capacity"], "internal": f["internal"], "disk_image": f["disk_image"]}) == "card" or rd.has(mount, config.CARD_ID_FILE))
+    kind = (not card_mode) and _step(perm, "card_kind", lambda: rd.classify_kind({**v, "mount": mount, "volume_uuid": f["volume_uuid"], "capacity": f["capacity"], "internal": f["internal"], "disk_image": f["disk_image"]}) == "card" or rd.has(mount, config.CARD_ID_FILE))
     if kind:
         perm.append(hit("card_kind"))
-    lay = _step(perm, "card_layout", lambda: rd.card_layout(mount, deep=not sentinel))
+    lay = None if card_mode else _step(perm, "card_layout", lambda: rd.card_layout(mount, deep=not sentinel))
     if lay:
         perm.append(hit("card_layout", lay))
-    if _step(perm, "card_remembered", lambda: _card_remembered(v, f)):
+    if not card_mode and _step(perm, "card_remembered", lambda: _card_remembered(v, f)):
         perm.append(hit("card_remembered"))
-    if not f["disk_image"]:                                      # an image has no bus / removable truth: those tells are covered by the golden-plist tests instead (10.0)
+    if not f["disk_image"] and not card_mode:                    # an image has no bus / removable truth: those tells are covered by the golden-plist tests instead (10.0)
         if _step(perm, "card_media", lambda: _card_media(f, sentinel)):
             perm.append(hit("card_media"))
         if 0 < f["capacity"] <= CARD_SIZE_TELL and f["ejectable"]:
@@ -1017,13 +1201,15 @@ def evaluate(ctx, v, rd=None, *, probe_busy=False, since=None, exempt_index=Fals
     row = _step(perm, "choice", lambda: choice.find({**v, "volume_uuid": f["volume_uuid"], "mount": mount}))
     if row and row["role"] in ("ignore", "off_limits"):
         perm.append(hit("kind_ignore"))
+    if not card_mode and card_format_on() and row is None and any(h["code"] in ("card_kind", "card_layout", "card_remembered", "card_media", "card_sized") for h in perm):
+        perm.append(hit("card_role"))                                  # the switch is ON but nobody said this is a card: say how
     sm = _step(perm, "system_marker", lambda: rd.dot2t5(mount))
-    if sm:
-        perm.append(hit("sentinel"))
+    if sm or (card_mode and _step(perm, "system_marker", lambda: rd.has(mount, config.DRIVE_SENTINEL))):
+        perm.append(hit("sentinel"))                                   # a DIT+ backup drive is never a card, whatever its stored role says
     if _step(perm, "mount_root", lambda: not rd.ismount(mount)):
         perm.append(hit("not_mounted"))
     # projects on it
-    ids = [d["id"] for d in drive_rows(f)]
+    ids = [] if card_mode else [d["id"] for d in drive_rows(f)]      # a card holds no copies of anyone, so no project "is on" it
     def open_projects():
         if not ids:
             return []
@@ -1031,13 +1217,19 @@ def evaluate(ctx, v, rd=None, *, probe_busy=False, since=None, exempt_index=Fals
         return [r for r in db.q("SELECT DISTINCT p.id, p.name FROM drive_assign a JOIN project p ON p.id=a.project_id WHERE a.drive_id IN (%s)" % q, ids) if not delivery_of(r["id"])]
     for pr in _step(perm, "projects", open_projects) or []:
         perm.append(hit("project_open", pr["name"]))
-    cands = _step(perm, "other_drives", lambda: candidates(ctx, f)) or []
+    cands = [] if card_mode else (_step(perm, "other_drives", lambda: candidates(ctx, f)) or [])
     keep = None
-    if with_index:
+    if with_index and not card_mode:
         keep = _step(perm, "copies", lambda: keep_two(ctx, f, cands))
         if keep and not keep["ok"]:
             perm.append(hit("keep_two", keep["short_total"], short=keep["short"]))
     out["keep"], out["cands"] = keep, cands
+    out["card"] = None
+    if card_mode:                                              # a card is judged by its own gates, never by the backup-drive copy rule
+        cp, cw, cinfo = card_gates(ctx, f, v, card_row, live=with_index)
+        perm += cp
+        wait += cw
+        out["card"] = cinfo
     # waiting
     if _step(wait, "jobs", lambda: _in_use_job(ctx, f)):
         wait.append(hit("in_use_job"))
@@ -1057,7 +1249,8 @@ def evaluate(ctx, v, rd=None, *, probe_busy=False, since=None, exempt_index=Fals
         if problem:
             wait.append(hit("check_failed:apps"))
         else:
-            st, detail = _step(wait, "unmount", lambda: rd.unmount_probe(f["device"], mount)) or ("failed", "")
+            probe = (lambda: rd.unmount_probe(f["device"], mount, ro=True)) if card_mode else (lambda: rd.unmount_probe(f["device"], mount))      # a card goes back READ-ONLY, as the app had it
+            st, detail = _step(wait, "unmount", probe) or ("failed", "")
             if st == "busy":
                 wait.append(hit("in_use_app", names[0] if names else "Something"))
             elif st == "failed":
@@ -1066,7 +1259,11 @@ def evaluate(ctx, v, rd=None, *, probe_busy=False, since=None, exempt_index=Fals
     ticks = []
     if ps == "stale":
         ticks.append({"id": "peer_unknown", "n": 1, "text": "The other Mac cannot be reached. I checked that nobody uses this drive there."})
-    if with_index:
+    if card_mode and out.get("card") and out["card"].get("jobs"):
+        c = out["card"]
+        ticks.append({"id": "card_clips", "n": 3, "clips": c["clips"], "files": c["files"], "text": "Erase card %s: %s%s. Each has 2 verified copies, on %s." % (
+            c["volume"] or "Untitled", "%s clip%s" % (format(c["clips"], ","), "" if c["clips"] == 1 else "s"), "" if c["files"] == c["clips"] else " (%s files)" % format(c["files"], ","), " and ".join(c["drives"]) or "other drives")})
+    if with_index and not card_mode:
         un = _step(wait, "unknown_files", lambda: unknown_files(ctx, f, key))
         if un and un[0]:
             out["unknown"] = {"files": un[0], "bytes": un[1], "samples": un[2]}
@@ -1147,16 +1344,20 @@ def name_problem(name, f, taken):
     return None
 
 
-def choices_for(f, taken):
+def choices_for(f, taken, card=False):
     kind, scheme = f["fs_kind"], f["scheme"]
     allowed = ALLOWED_COMBOS.get((scheme, kind), ())
+    if card:
+        allowed = tuple(c for c in allowed if c == "ExFAT")                  # a camera card is only offered exFAT (cameras do not read HFS+ or APFS)
     out = []
     rot = f.get("solid_state") is False
     for code, label, help_ in (("JHFS+", "HFS+ Journaled", "Mac OS Extended (Journaled). Mac only. Recommended: your standard for backup drives."),
                                ("APFS", "APFS", "APFS. Mac only. Not recommended for a spinning hard disk." if rot else "APFS. Mac only."),
                                ("ExFAT", "exFAT", "exFAT. Mac and Windows. No journal: a pulled cable can damage it.")):
         why = None
-        if code not in allowed:
+        if card and code != "ExFAT":
+            why = "A camera card is formatted as exFAT here. Cameras do not read %s." % label
+        elif code not in allowed:
             if kind == "apfs":
                 why = "This is an APFS drive. macOS can only erase it as APFS without erasing the whole disk, which DIT+ never does. Change the format in Disk Utility."
             elif code == "APFS":
@@ -1170,7 +1371,11 @@ def choices_for(f, taken):
     pick = next((c for c in en if c["id"] == "JHFS+"), en[0] if en else None)
     if pick:
         pick["default"] = True
-    return {"formats": out, "name_protected_re": PROTECTED_NAME_RE or None, "suggested_name": suggest_name(f, taken), "name_pattern": "letters, numbers, - and _, up to 11 characters", "current_name": nfc(f["volume_name"] or "")}
+    sug = suggest_name(f, taken)
+    if card:
+        cur = nfc(f["volume_name"] or "")
+        sug = cur if NAME_RE.match(cur) and guard._norm(cur) != "untitled" and not protected_name(cur) else None      # a card keeps its name unless it cannot
+    return {"formats": out, "name_protected_re": PROTECTED_NAME_RE or None, "suggested_name": sug, "name_pattern": "letters, numbers, - and _, up to 11 characters", "current_name": nfc(f["volume_name"] or "")}
 
 
 # ---- review panel -------------------------------------------------------------------------------------------------------------------------------------------
@@ -1211,11 +1416,15 @@ def build_panel(ctx, f, res, since=None):
     keep = res.get("keep") or {}
     if res["hits"]:
         verdict = {"ok": False, "text": "Cannot be formatted yet: " + (res["hits"][0]["text"] if res["hits"][0]["code"] != "keep_two" else "%d clips have fewer than 2 copies." % keep.get("short_total", 0))}
+    elif res.get("card"):
+        c = res["card"]
+        verdict = {"ok": True, "text": "Can be formatted: %s clip%s on this card, each with 2 verified copies on %s." % (format(c["clips"], ","), "" if c["clips"] == 1 else "s", " and ".join(c["drives"]) or "2 backup drives")}
     else:
         verdict = {"ok": True, "text": "Can be formatted: every clip keeps 2 copies." if any(e["files"] for e in keep.get("projects", []) if not e["attested"]) else "Can be formatted."}
     return {"verdict": verdict,
             "header": {"name": nfc(f["volume_name"] or ""), "capacity": f["capacity"], "format": f["fs_name"], "bus": f["bus"], "scheme": f["scheme"], "serial": (f["serial"] or "")[-6:] or None, "mounted_at": f["mount"]},
             "on_drive": {"files": len(files), "bytes": sum(x[2] or 0 for x in files), "top_folders": top8, "show_all_cap": 50},
+            "card": res.get("card"),
             "offloads": jobs, "projects": list(projects.values()), "other_copies": others, "unknown": res.get("unknown"), "ending": ending,
             "copies_counted": keep.get("copies", {}), "delivery_notes": keep.get("notes", []), "short": keep.get("short", [])}
 
@@ -1442,6 +1651,8 @@ class Session:
         self.step = None
         self.origin = None
         self.new_mount = None
+        self.card_mode = False                 # reviewed as a Camera card (switch ON + stored role card)
+        self.card_info = None
 
 
 class Controller:
@@ -1553,6 +1764,7 @@ class Controller:
                     self.sessions.pop(k, None)
         res = evaluate(self, v, self.rd, with_index=False, session_id=s.id)
         s.facts = res["facts"]
+        s.card_mode = bool(res.get("card_mode"))
         if res["hits"]:
             return self._refuse(s, res)
         s.key = res["key"]
@@ -1587,7 +1799,7 @@ class Controller:
         try:
             cands = res.get("cands") or []
             keys = [s.key]
-            self.idx.see({**v, "volume_uuid": s.facts["volume_uuid"] or v.get("volume_uuid")}, "drive")
+            self.idx.see({**v, "volume_uuid": s.facts["volume_uuid"] or v.get("volume_uuid")}, "card" if s.card_mode else "drive")
             for c in cands:
                 self.idx.see(c["v"], "drive")
                 keys.append(c["key"])
@@ -1612,12 +1824,15 @@ class Controller:
                 self._refuse(s, res2)
                 return
             f = res2["facts"]
+            if s.card_mode and not res2.get("card_mode"):
+                raise CheckFailed("the card role")                                # the switch or the role changed during the review: nothing is offered
+            s.card_info = res2.get("card")
             s.identity = identity_of(f)
             s.panel = build_panel(self, f, res2, s.t0_iso)
             taken = taken_names(self, own=f["volume_name"])
-            s.choices = choices_for(f, taken)
+            s.choices = choices_for(f, taken, card=s.card_mode)
             s.choices["taken_names"] = sorted(taken)
-            s.choices["project_guess"] = project_guess(self, f)
+            s.choices["project_guess"] = (s.card_info["projects"][0] if s.card_info and s.card_info.get("projects") else None) if s.card_mode else project_guess(self, f)
             s.ticks = res2["ticks"]
             s.token = make_token(f, s.id)
             s.state = "ready"
@@ -1681,7 +1896,7 @@ class Controller:
         given = body.get("ticks") or []
         if not isinstance(given, list) or any(not isinstance(x, str) for x in given):
             raise FormatError(400, "ticks", "ticks is a list of tick ids")
-        known = {"peer_unknown", "unknown_files"}
+        known = {"peer_unknown", "unknown_files", "card_clips"}
         if any(x not in known for x in given):
             raise FormatError(409, "ticks", TEXT["stale"], missing=sorted(want))
         if want - set(given):
@@ -1695,6 +1910,8 @@ class Controller:
             s.hits = res["hits"]
             audit.log("drive_format_refused", drive=s.drive_name, codes=[x["code"] for x in res["hits"]], checks=res["hits"], session=s.id, stage="arm")
             raise FormatError(409, res["hits"][0]["code"], res["hits"][0]["text"], refusals=res["hits"])
+        if bool(res.get("card_mode")) != bool(s.card_mode):                           # the switch or the role changed since the review: start again
+            raise FormatError(409, "changed", TEXT["changed"])
         if {t["id"] for t in res["ticks"]} - set(given):
             raise FormatError(409, "ticks", "Tick every box to continue.", missing=sorted({t["id"] for t in res["ticks"]} - set(given)))
         with self.lock:
@@ -1708,9 +1925,9 @@ class Controller:
             self.active = s.id
             cd = self.countdown_s()
             s.armed = {"id": secrets.token_hex(16), "at": time.monotonic(), "countdown": cd, "name": name, "fs": fs, "project": project, "who": who, "ticks": list(given), "used": False,
-                       "files": files, "copies": res["keep"]["copies"] if res.get("keep") else {}, "notes": (res["keep"] or {}).get("notes", []) if res.get("keep") else []}
+                       "files": files, "copies": res["keep"]["copies"] if res.get("keep") else {}, "notes": (res["keep"] or {}).get("notes", []) if res.get("keep") else [], "card": res.get("card")}
             s.state, s.message, s.token = "armed", None, None
-        audit.log("drive_format_armed", drive=s.drive_name, session=s.id, name=name, fs=fs, who=who, countdown=cd, origin=s.origin)
+        audit.log("drive_format_armed", drive=s.drive_name, session=s.id, name=name, fs=fs, who=who, countdown=cd, origin=s.origin, **({"card": True, "clips": res["card"]["clips"]} if res.get("card") else {}))
         return {"armed_id": s.armed["id"], "go_after_ms": int(cd * 1000), "expires_ms": int((cd + RUN_WINDOW_S) * 1000), "state": "armed"}
 
     def run(self, body):
@@ -1787,6 +2004,9 @@ class Controller:
             res = evaluate(self, {**v, "mount": s.mount}, self.rd, probe_busy=True, since=s.t0_iso, exempt_index=True, session_id=s.id)
             if res["hits"]:
                 raise Refused(res["hits"])
+            if bool(res.get("card_mode")) != bool(s.card_mode):
+                raise Changed("the card switch or role changed")
+            ctx["card"] = res.get("card")
             f1 = res["facts"]
             if identity_of(f1) != s.identity:
                 raise Changed("the drive changed")
@@ -1822,6 +2042,17 @@ class Controller:
                 # the busy checks again, right before diskutil: the archive scan above can take minutes, and a copy may have started on this drive meanwhile
                 if _in_use_job(self, f1) or self._busy_mount(f1["mount"]) or _in_use_index(self, f1, key, True):
                     raise Refused([hit("in_use_job")])
+                if s.card_mode:
+                    # a card: EVERY card gate once more, immediately before diskutil (the archive scan above can take minutes): the switch, the stored role, the offloads, both copies, the card itself
+                    on, crow = card_mode_of({**v, "mount": s.mount}, f1)
+                    if not on:
+                        raise Refused([hit("card_role")])
+                    cp, cw, cinfo = card_gates(self, f1, {**v, "mount": s.mount}, crow, live=True)
+                    if cp or cw:
+                        raise Refused(cp + cw)
+                    ctx["card"] = cinfo
+                    audit.log("card_format", phase="started", card_id=cinfo["card_ids"], card_label=cinfo["labels"], volume=nfc(f1["volume_name"]), uuid=f1["volume_uuid"], serial=f1["serial"], clips=cinfo["clips"], files=cinfo["files"],
+                              copy_drives=cinfo["drives"], jobs=cinfo["jobs"], who=s.armed["who"], host=socket.gethostname(), session=s.id, origin=s.origin, audit_ref=ref)
                 audit.log("drive_format_started", drive=nfc(f1["volume_name"]), new_name=s.armed["name"], fs_from=f1["fs_name"], fs_to=s.armed["fs"], capacity=f1["capacity"], serial=f1["serial"], uuid=f1["volume_uuid"],
                           device=f1["device"], whole=f1["whole"], files=ctx["files"], bytes=ctx["bytes"], archive=ctx["aid"], project=s.armed["project"], jobs=[(r["job"], r["role"]) for r in ledger(f1)],
                           copies=s.armed["copies"], delivery_notes=s.armed["notes"], ticks=s.armed["ticks"], who=s.armed["who"], host=socket.gethostname(), session=s.id, origin=s.origin, argv=argv, audit_ref=ref)
@@ -1889,7 +2120,7 @@ class Controller:
         if kind is None:
             try:
                 if not os.path.isdir(f1["mount"] or "") or not guard.ismount(f1["mount"]):
-                    subprocess.run(volumes._mount_cmd("rw", f1["device"], f1["mount"]), capture_output=True, timeout=60)
+                    subprocess.run(volumes._mount_cmd("ro" if s.card_mode else "rw", f1["device"], f1["mount"]), capture_output=True, timeout=60)
                 now = read_facts(v)
             except Exception:
                 now = None
@@ -1947,7 +2178,10 @@ class Controller:
                     ended.append({"project": r[1], "role": r[0]})
                 c.execute("DELETE FROM drive_assign WHERE drive_id IN (%s)" % q, ids)
             row = choice.find({"volume_uuid": f1["volume_uuid"], "hw_serial": f1["serial"], "name": f1["volume_name"], "capacity": f1["capacity"], "mount": f1["mount"]})
-            if row:
+            if row and s.card_mode:
+                # a card stays a Camera card under its new volume ID and name: the next plug-in does not ask again and does not treat the empty card as a stranger
+                c.execute("UPDATE drive_choice SET volume_uuid=?, name=?, last_seen=? WHERE drive_key=?", (new_uuid or None, ver["name"], db.now(), row["drive_key"]))
+            elif row:
                 c.execute("DELETE FROM drive_choice WHERE drive_key=?", (row["drive_key"],))
         db.tx(go)
         n_erased = flip_copies(f1, "formatted", who, ref)
@@ -1960,7 +2194,14 @@ class Controller:
         resolve_quarantine(new_uuid, f1["serial"])
         mac = socket.gethostname().split(".")[0]
         try:
-            notify.alert("drive_formatted", "%s was formatted on %s by %s. Earlier file list kept." % (ver["name"], mac, who), card_key=ver["name"], level="warn", dedupe="format:%s" % ref, project_id=None)
+            if s.card_mode and ctx.get("card"):
+                ci = ctx["card"]
+                audit.log("card_format", phase="done", card_id=ci["card_ids"], card_label=ci["labels"], volume=nfc(f1["volume_name"]), new_name=ver["name"], uuid=f1["volume_uuid"], new_uuid=new_uuid, serial=f1["serial"], clips=ci["clips"],
+                          files=ci["files"], copy_drives=ci["drives"], jobs=ci["jobs"], who=who, host=socket.gethostname(), session=s.id, audit_ref=ref)
+                notify.alert("card_formatted", "Card %s (%s clip%s, verified on %s) was formatted on %s by %s." % (nfc(f1["volume_name"]) or "Untitled", format(ci["clips"], ","), "" if ci["clips"] == 1 else "s",
+                             " and ".join(ci["drives"]) or "2 backup drives", mac, who), card_key=ver["name"], level="warn", dedupe="cardformat:%s" % ref, project_id=None)      # one Telegram line (telegram=True is the default)
+            else:
+                notify.alert("drive_formatted", "%s was formatted on %s by %s. Earlier file list kept." % (ver["name"], mac, who), card_key=ver["name"], level="warn", dedupe="format:%s" % ref, project_id=None)
         except Exception:
             log.exception("format alert")
         self.hub.format_notes[ver["name"].lower()] = "Formatted by DIT+ today"
@@ -1970,7 +2211,7 @@ class Controller:
                     "text": "Formatted. %s is empty. This is not a secure erase." % ver["name"] if ver["mounted"] else "Formatted. The drive has not mounted yet. This is not a secure erase.",
                     "list_text": ("File list saved as %s, as it was for %s." % (nfc(f1["volume_name"]), a["project"])) if ctx["aid"] else "Nothing to save: the drive was empty.", "ended": ended}
         self._cleanup(s, ctx)
-        if ver.get("mount"):
+        if ver.get("mount") and not s.card_mode:               # an emptied card is left for the normal plug-in watcher: it is not re-attached (and so not copied) from here
             try:
                 threading.Thread(target=self.hub._safe, args=(self.hub._attach, ver["mount"]), daemon=True).start()
             except Exception:
