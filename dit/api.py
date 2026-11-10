@@ -193,8 +193,8 @@ def state(hub):
             log.exception("backup choices")
             lst = []
         ch = [{"drive_id": d["drive_id"], "name": d["name"], "plugged_in": d["plugged_in"], "free": d["free"], "free_at": d["free_at"], "free_is_last_known": d["free_is_last_known"]}
-              for d in lst if d["role"] == "backup" and d.get("drive_id") and d["selectable_as_target"]]
-        other = len([d for d in lst if d["key"] != "boot" and not (d["role"] == "backup" and d.get("drive_id"))])
+              for d in lst if d["role"] in ("backup", "choose") and d.get("drive_id") and d["selectable_as_target"]]      # a drive with a drive row (it was prepared) that has no role yet is still assignable
+        other = len([d for d in lst if d["key"] != "boot" and not (d["role"] in ("backup", "choose") and d.get("drive_id"))])
         for c in need:
             c["backup_choices"], c["other_known"] = ch, other
     attached_ids = {v.get("drive_id") for v in hub.vols.values() if v.get("kind") == "drive"}
