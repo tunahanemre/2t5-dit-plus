@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""dit-locate: the object finder on the command line (stdlib only; talks to the local 2T5 DIT+ server, default http://127.0.0.1:2560).  docs/LOCATE.md.
+  dit-locate status
+  dit-locate estimate [--project 3] [--labels full|standard|basic|custom] [--groups A,B] [--phrase "..."] [--every 1] [--dedupe on|off]
+  dit-locate settings [--project 3] [--labels ...] [--groups ...] [--phrase "..."] [--every 2] [--dedupe off] [--default]     (no flag = show; --default = use the Mac default)
+  dit-locate run --project 3 | --day 12 | --job 40 [--reanalyze] [--confirm]            (no scope = start the queue)
+  dit-locate --clip <id> [--clip <id> ...] [--labels ...] [--groups A,B,C] [--phrase "..."] [--every 2] [--dedupe off] [--quick] [--reanalyze] [--dry-run]
+  dit-locate pause | resume | stop
+  dit-locate schedule [any | manual | hours "22:00-07:00" "13:00-14:00" [--days mon,tue,...]]
+  dit-locate search "steering wheel" [--project 3]
+  dit-locate doctor
+Reads need no token (loopback).  Writes go through the agent door and need DIT_DOOR_AGENT and DIT_DOOR_TOKEN like bin/dit-door.  It cannot reach the node routes.
+Environment: DIT_DOOR_URL (default http://127.0.0.1:2560).  Exit 0 ok, 2 refused or failed; a refusal prints what to do next."""
+import json
+import os
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+URL = os.environ.get("DIT_DOOR_URL", "http://127.0.0.1:2560")
+DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
+def call(method, path, body=None, auth=False):
+    h = {"Content-Type": "application/json"}
+    if auth:
+        if not (os.environ.get("DIT_DOOR_TOKEN") and os.environ.get("DIT_DOOR_AGENT")):
+            return 0, {"error": "this needs an agent token: set DIT_DOOR_AGENT and DIT_DOOR_TOKEN (the person issues it with bin/dit-door issue <name> full)"}
+        h["Authorization"] = "Bearer " + os.environ["DIT_DOOR_TOKEN"]
+        h["X-DIT-Agent"] = os.environ["DIT_DOOR_AGENT"]
+    r = urllib.request.Request(URL + path, method=method, data=json.dumps(body).encode() if body is not None else None, headers=h)
+    try:
+        with urllib.request.urlopen(r, timeout=60) as x:
+            return x.status, json.loads(x.read().decode() or "{}")
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, json.loads(e.read().decode() or "{}")
+        except ValueError:
+            return e.code, {"error": "the server answered %s" % e.code}
+    except urllib.error.URLError as e:
+        return 0, {"error": "cannot reach the 2T5 DIT+ server at %s: %s. Open the app and try again" % (URL, e.reason)}
+
+
+def read(verb, **q):
+    q = {k: v for k, v in q.items() if v not in (None, "")}
+    return call("GET", "/api/door/read/%s%s" % (verb, ("?" + urllib.parse.urlencode(q)) if q else ""))
+
+
+def act(verb, args):
+    return call("POST", "/api/door/act", {"verb": verb, "args": args}, auth=True)
+
+
+def parse(argv):
+    """Flags -> (positionals, options).  --clip and --phrase repeat; --quick, --reanalyze, --dry-run, --default, --confirm are switches."""
+    pos, opt, i = [], {"clip": [], "phrase": []}, 0
+    switches = {"quick", "reanalyze", "dry-run", "default", "confirm"}
+    while i < len(argv):
+        a = argv[i]
+        if a.startswith("--"):
+            k = a[2:]
+            if k in switches:
+                opt[k] = True
+            else:
+                if i + 1 >= len(argv):
+                    raise SystemExit("%s needs a value" % a)
+                i += 1
+                (opt[k].append(argv[i]) if k in ("clip", "phrase") else opt.__setitem__(k, argv[i]))
+        else:
+            pos.append(a)
+        i += 1
+    return pos, opt
+
+
+def settings_args(o):
+    a = {}
+    if o.get("labels"):
+        a["labels"] = o["labels"]
+    if o.get("groups"):
+        a["groups"] = [g for g in o["groups"].replace(" ", "").split(",") if g]
+    if o.get("phrase"):
+        a["phrases"] = o["phrase"]
+        a.setdefault("labels", "custom")
+    if o.get("every"):
+        a["every_s"] = float(o["every"])
+    if o.get("dedupe"):
+        a["dedupe"] = o["dedupe"].lower() in ("on", "1", "true", "yes")
+    return a
+
+
+def hours_args(pos, days):
+    out = []
+    for r in pos:
+        try:
+            a, b = r.split("-", 1)
+        except ValueError:
+            raise SystemExit('a range looks like "22:00-07:00"')
+        out.append({"from": a.strip(), "to": b.strip(), "days": [d.strip()[:3].lower() for d in days.split(",")] if days else "all"})
+    return out
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(__doc__)
+        return 0
+    cmd, rest = (argv[0], argv[1:]) if not argv[0].startswith("--") else ("analyze", argv)
+    pos, o = parse(rest)
+    proj = o.get("project")
+    if cmd == "status":
+        code, j = read("locate")
+    elif cmd == "estimate":
+        a = settings_args(o)
+        code, j = read("locate.estimate", project=proj, labels=a.get("labels"), groups=",".join(a.get("groups") or []), phrases="|".join(a.get("phrases") or []), every=a.get("every_s"),
+                       dedupe=("on" if a["dedupe"] else "off") if "dedupe" in a else None)
+    elif cmd == "settings":
+        a = settings_args(o)
+        if o.get("default"):
+            if not proj:
+                print("--default needs --project: say which project should use the Mac default")
+                return 2
+            code, j = act("locate.set", {"project_id": int(proj), "default": True})
+        elif a:
+            if proj:
+                a["project_id"] = int(proj)
+            code, j = act("locate.set", a)
+        else:
+            code, j = read("locate.settings", project=proj)
+    elif cmd == "run":
+        a = {k: int(o[k]) for k in ("project", "day", "job") if o.get(k)}
+        body = {{"project": "project_id", "day": "day_id", "job": "job_id"}[k]: v for k, v in a.items()}
+        if o.get("reanalyze"):
+            body["reanalyze"] = True
+        if o.get("confirm"):
+            body["confirm"] = True
+        code, j = act("locate.run", body)
+    elif cmd == "analyze":
+        if not o["clip"]:
+            print("give at least one --clip <id> (a clip id looks like <job>~<name>)")
+            return 2
+        body = {"clips": o["clip"], **settings_args(o)}
+        for k, kk in (("quick", "quick"), ("reanalyze", "reanalyze"), ("dry-run", "dry_run")):
+            if o.get(k):
+                body[kk] = True
+        code, j = act("locate.analyze", body)
+    elif cmd in ("pause", "resume", "stop"):
+        code, j = act("locate." + cmd, {})
+    elif cmd == "schedule":
+        if not pos:
+            code, j = read("locate.settings")
+            j = j.get("schedule", j) if code == 200 else j
+        else:
+            mode = pos[0]
+            body = {"mode": mode}
+            if mode == "hours":
+                body["hours"] = hours_args(pos[1:], o.get("days"))
+            code, j = act("locate.schedule", body)
+    elif cmd == "search":
+        if not pos:
+            print('give what to find, for example: dit-locate search "steering wheel"')
+            return 2
+        code, j = read("locate.search", q=" ".join(pos), project=proj)
+    elif cmd == "doctor":
+        code, j = call("GET", "/api/locate/doctor")
+    elif cmd == "report":
+        code, j = read("locate.index", project=proj)
+        if code == 200 and o.get("html"):
+            with open(o["html"], "w") as f:
+                f.write(j.get("html") or "")
+    else:
+        print(__doc__)
+        return 2
+    print(json.dumps(j, indent=1, default=str))
+    return 0 if code == 200 else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

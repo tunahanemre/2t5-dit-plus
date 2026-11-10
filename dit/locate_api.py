@@ -299,7 +299,10 @@ def run(body):
     if e is None:
         raise ApiError(503, "the object finder is not running on this Mac yet: try again in a moment")
     jobs, clips = _scope_clips(body)
-    if not jobs:
+    scoped = any(body.get(k) not in (None, "") for k in ("project_id", "day_id", "job_id"))
+    if scoped and not jobs:
+        raise ApiError(404, "no job found for that project, day or job number. Check the number (the project page lists its days and cards)")
+    if not scoped:
         e.start()
         return {"ok": True, "started": True}
     if not body.get("reanalyze"):
