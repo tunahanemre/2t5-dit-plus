@@ -64,4 +64,20 @@ dl.kv dt{min-width:0;overflow-wrap:normal}dl.kv dd{min-width:0}
 .dc.dr h3{flex-wrap:wrap;min-width:0;row-gap:var(--s1)}.dc.dr h3 .chip{flex:none}.dc.dr h3 .nm{flex:1 1 calc(100% - 44px)}
 .dc.dr>.dm{min-width:240px}
 @media (max-width:700px){.dc.dr>.dm{min-width:0}}
+/* ALIGNMENT. One first line across the three columns: the name row, the status line and the first button each
+   have the same --tap height and are centered in it, so their centers are one line. The chips sit under the NAME (not under the drag handle). The middle column's bar, "free of" line and note
+   share one left edge and one width. The buttons are one width and one height; a long label is cut with an ellipsis (full text in the title), never wrapped, so the height never changes. */
+.dc.dr{grid-template-columns:minmax(0,.6fr) minmax(0,1.6fr) clamp(200px,26%,280px)}      /* the same three columns on every card */
+.dc.dr>.dm{min-width:0}
+.dc.dr h3{display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:var(--tap) auto;column-gap:var(--s2);row-gap:var(--s1);align-items:center;align-content:start}
+.dc.dr h3>.grip{grid-column:1;grid-row:1}
+.dc.dr h3>.nm{grid-column:2;grid-row:1;flex:none;max-width:100%}
+.dc.dr h3>.dr-chips{grid-column:2;grid-row:2;display:flex;flex-wrap:wrap;gap:var(--s1)}
+.dc.dr h3 .chip{flex:none}
+.dc.dr>.ds>:first-child{min-height:var(--tap);display:flex;align-items:center;margin:0}
+.dc.dr>.ds>*{width:100%;max-width:none;box-sizing:border-box}
+.dc.dr>.ds>.note,.dc.dr>.ds>.dv-block{margin:0}
+.dc.dr>.foot{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s2);align-content:start}
+.dc.dr>.foot .btn{width:100%;min-width:0;height:var(--tap);min-height:var(--tap);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;justify-content:center}
+@media (max-width:700px){.dc.dr{grid-template-columns:minmax(0,1fr)}.dc.dr>.foot{display:flex;flex-wrap:wrap}.dc.dr>.foot .btn{width:auto;max-width:100%;flex:1 1 auto}}
 @media (max-width:700px){.dc.dr{grid-template-columns:minmax(0,1fr);grid-template-areas:"m" "s" "f"}.dc.dr>.foot{flex-direction:row;flex-wrap:wrap}.dc.dr>.foot .btn{width:auto}}
