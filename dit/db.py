@@ -192,9 +192,31 @@ def init(path=None):
         c.execute("INSERT INTO setting(key,value) VALUES('assets_url',?)", (json.dumps(config.LEGACY_ASSETS_URL),))      # an existing install keeps its gear source
     c.commit()
 
+_conns = {}                       # thread ident -> (Thread, connection): a request thread that has ended must give its connection (3 file handles) back
+_conns_lock = threading.Lock()
+
+
+def _reap_dead_conns():
+    """Close the connection of every thread that has finished. Thread-local storage alone did not free them (live 2026-11-10: 316 open files, the 256 limit, every request 500)."""
+    with _conns_lock:
+        for ident, (t, c) in list(_conns.items()):
+            if not t.is_alive():
+                _conns.pop(ident, None)
+                try:
+                    c.close()
+                except Exception:
+                    pass
+
+
+def open_conn_count():
+    with _conns_lock:
+        return len(_conns)
+
+
 def conn():
     c = getattr(_local, "c", None)
     if c is None or getattr(_local, "p", None) != _path:
+        _reap_dead_conns()
         c = sqlite3.connect(_path, timeout=30, isolation_level=None, check_same_thread=False)
         c.row_factory = sqlite3.Row
         c.execute("PRAGMA journal_mode=WAL")
@@ -203,6 +225,14 @@ def conn():
         from . import dual
         dual.register_functions(c, _local)            # dit_applying / dit_slot / dit_stamp: used only by the dual-active triggers
         _local.c, _local.p = c, _path
+        with _conns_lock:
+            old = _conns.get(threading.get_ident())
+            _conns[threading.get_ident()] = (threading.current_thread(), c)
+        if old and old[1] is not c:
+            try:
+                old[1].close()                        # the same thread switched database (tests): the old one is not used again
+            except Exception:
+                pass
     return c
 
 def q(sql, args=()):

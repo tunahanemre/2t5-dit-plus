@@ -187,6 +187,15 @@ def build_fts_query(text):
     return " ".join(phrases) or None
 
 
+class _ClosingConn(sqlite3.Connection):
+    """`with conn:` commits or rolls back AND closes (the plain sqlite3 `with` leaves the file handle open until garbage collection)."""
+    def __exit__(self, *a):
+        try:
+            return super().__exit__(*a)
+        finally:
+            self.close()
+
+
 class DiskIndex:
     def __init__(self, path=None):
         self.path = path or config.path("index", "index.db")
@@ -210,7 +219,7 @@ class DiskIndex:
         self.recover_pending()
 
     def _c(self):
-        c = sqlite3.connect(self.path, timeout=30)
+        c = sqlite3.connect(self.path, timeout=30, factory=_ClosingConn)      # `with self._c() as c` also CLOSES it (sqlite3's own `with` only commits: every call leaked a file handle, live 2026-11-10)
         c.row_factory = sqlite3.Row
         c.execute("PRAGMA journal_mode=WAL")
         return c
