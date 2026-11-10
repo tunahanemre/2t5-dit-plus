@@ -526,6 +526,32 @@ def accept_peer(slot, uuid_):
 # ======================================================================================================================
 # applying a peer's rows
 # ======================================================================================================================
+def is_forgotten(t, row, f=None):
+    """True for a peer row that belongs to something this Mac was told to forget (dit/cleanslate.py, setting forget_spec): the sync must never bring it back. Projects and jobs are
+    refused for good; a role row of a listed drive only while it is older than the clean slate (the answers given afterwards replicate)."""
+    f = f if f is not None else db.get_setting("forget_spec", None)
+    if not f:
+        return False
+    P, J = set(f.get("projects") or []), set(f.get("jobs") or [])
+    if t == "project":
+        return row.get("id") in P
+    if t in ("shoot_day", "camera", "card", "drive_assign", "collection", "project_tree", "project_delivery", "gap_note", "track_name"):
+        return row.get("project_id") in P
+    if t == "report":
+        return row.get("project_id") in P or any(str(row.get("ref") or "").startswith("job%d" % j) for j in J)
+    if t == "job":
+        return row.get("id") in J or row.get("project_id") in P
+    if t in ("job_dest", "job_file", "job_file_dest", "clip", "slate_scan", "card_clearance", "copy_erased", "event"):
+        return row.get("job_id") in J
+    if t == "av_sync":
+        return row.get("vjob") in J
+    if t == "alert":
+        return row.get("job_id") in J or row.get("project_id") in P
+    if t == "drive_choice":
+        return (row.get("volume_uuid") or "").upper() in {u.upper() for u in f.get("roles") or []} and str(row.get("updated_at") or "") < str(f.get("before") or "")
+    return False
+
+
 class applying:
     """Mark this thread's connection as the sync applier: the log / stamp / history triggers stay silent."""
     def __enter__(self):
@@ -652,6 +678,8 @@ def apply_items(items, peer_slot, peer_now, recovering_rows=False):
     me = node.slot()
     horizon = _fmt_ms(_to_ms(peer_now) + SKEW_LIMIT_S * 1000) if peer_now else None
 
+    forget_spec = db.get_setting("forget_spec", None) or False          # read once per batch
+
     peer_ao = {}                                              # append-only rows (clearances, gap notes) newly applied from the other Mac: one compact audit line per batch (id + digest)
 
     def f(c):
@@ -667,6 +695,9 @@ def apply_items(items, peer_slot, peer_now, recovering_rows=False):
                 cnt["unknown"] = cnt.get("unknown", 0) + 1            # a table this build does not know (a newer peer): counted and shown, never silent (audit L6)
                 continue
             row = dict(it["row"])
+            if forget_spec and is_forgotten(t, row, forget_spec):
+                cnt["forgotten"] = cnt.get("forgotten", 0) + 1          # a clean slate removed it on this Mac: it is never brought back (dit/cleanslate.py)
+                continue
             lc = cols(t)
             if t == "report":
                 rel = row.pop("_rel", None)
