@@ -56,10 +56,11 @@ def test_second_copy_from_copy_a_when_card_is_gone(w):
 
 def test_no_drive_connected_nothing_starts_then_starts_by_itself(w):
     new_project(w); a = drive(w, "DRV_A", "A"); w.imgs.detach("DRV_A"); time.sleep(1.5)
+    db.set_setting("card_start", "auto")                                          # the existing setting: with it the card starts by itself once a drive is usable
     n = card(w, "CAMA_A001"); reg(w, n); plug(w, n)
-    j = fin(w, ("waiting",))
+    wait_for(lambda: any(v.get("no_target") for v in w.hub.vols.values()), 40, what="the card held: the assigned drive is not connected")
+    assert db.q("SELECT id FROM job") == [], "2026-11-10: no connected backup drive means NO job (a parked job made the card look offloaded)"
     assert db.one("SELECT COUNT(*) c FROM job_file_dest")["c"] == 0                  # nothing was copied or even planned
-    wait_for(lambda: any("no backup drive" in t for t in texts(w)), 30, what="no drive telegram")
     mp = w.imgs.attach("DRV_A")
     j = fin(w, ("one_copy", "done"))
     assert j["state"] == "one_copy"                                              # only A is assigned+connected -> one copy, flagged

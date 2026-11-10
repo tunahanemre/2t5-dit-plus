@@ -3,7 +3,7 @@ cards()        every offload (a copied card), newest first, as a short row for t
 card_files(id) the files of ONE copied card as the browser's file rows (same shape as the index rows: name, path, size, mtime, icon, facts, thumb, where_now)"""
 from __future__ import annotations
 import json, os, urllib.parse
-from . import db, mediafacts, visible
+from . import db, mediafacts, truth, visible
 
 MAX_FILES = 20000
 
@@ -11,17 +11,19 @@ MAX_FILES = 20000
 def cards(project=None, limit=300):
     limit = max(1, min(int(limit), 1000))
     args = []
-    sql = ("SELECT j.id job_id, j.state, j.card_label, j.source_name, j.roll, j.total_files, j.total_bytes, j.created, j.finished, j.project_id, p.name project, d.n day_n, d.date day_date, cam.label camera "
+    sql = ("SELECT j.id job_id, j.state, (CASE WHEN " + truth.copied_sql("j") + " THEN 1 ELSE 0 END) copied, j.card_label, j.source_name, j.roll, j.total_files, j.total_bytes, j.created, j.finished, j.project_id, p.name project, d.n day_n, d.date day_date, cam.label camera "
            "FROM job j JOIN project p ON p.id=j.project_id LEFT JOIN shoot_day d ON d.id=j.day_id LEFT JOIN camera cam ON cam.id=j.camera_id WHERE " + visible.live_job_sql("j"))
     if project not in (None, ""):
         sql += " AND j.project_id=?"; args.append(int(project))
     sql += " ORDER BY j.id DESC LIMIT ?"; args.append(limit)
-    out = []
+    out, pending = [], []
     for r in db.q(sql, args):
         r["name"] = r["card_label"] or r["source_name"] or ("Card %d" % r["job_id"])
         r["thumbs"] = None
-        out.append(r)
-    return {"cards": out}
+        r["copied"] = bool(r["copied"])
+        r["status"] = truth.state_label(r["state"], r["copied"])
+        (out if r["copied"] else pending).append(r)           # "Copied cards" holds ONLY a card with a verified copy; everything else shows its true state in its own group
+    return {"cards": out, "not_copied": [p for p in pending if p["state"] != "cancelled"]}
 
 
 def card_files(job_id):
