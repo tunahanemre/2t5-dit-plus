@@ -436,7 +436,7 @@ document.addEventListener('keydown', (e) => { if (e.key !== 'Escape') return; co
 document.addEventListener('change', async (e) => { const k = e.target.dataset && e.target.dataset.set; if (k) { await act('/settings', { [k]: e.target.checked }, 'Saved'); } });
 document.addEventListener('click', async (e) => {
   const b = e.target.closest('button'); if (!b) return; const a = b.dataset.a, id = b.dataset.id;
-  if (b.id === 'proj') return show('setup');
+  if (b.id === 'proj') return;                                                                  /* the project switcher (projswitch.js) opens the menu */
   if (b.id === 'theme' || b.dataset.themeSet) return;
   if (b.closest('#stat') && window.DITMacs && DITMacs.click(b)) return;                                  /* a Mac icon: the popup with its Tailscale details (macs.js) */
   if (b.closest('#stat') || b.id === 'cbmore') { return openStatus($('#stp').hidden); }
