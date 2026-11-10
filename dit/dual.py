@@ -541,6 +541,16 @@ def is_forgotten(t, row, f=None):
         from . import cleanslate
         cleanslate.migrate_spec()
         f = db.get_setting("forget_spec", None) or {}
+    if _family_forgotten(f, t, row):
+        return True
+    if t == "drive_choice":
+        return (row.get("volume_uuid") or "").upper() in {u.upper() for u in f.get("roles") or []} and str(row.get("updated_at") or "") < str(f.get("before") or "")
+    return False
+
+
+def _family_forgotten(f, t, row, jobs_by_project=False):
+    """The project / job identities of a forget spec ({id: created}) and everything that hangs off them (see is_forgotten). `jobs_by_project`: a job row is also refused when its project is a
+    removed identity (the purge, dit/purge.py: every job of a purged project goes with it)."""
     P = {int(k): v for k, v in (f.get("projects") or {}).items()}
     J = {int(k): v for k, v in (f.get("jobs") or {}).items()}
 
@@ -553,7 +563,7 @@ def is_forgotten(t, row, f=None):
     if t == "project":
         return row.get("id") in P and row.get("created") == P[row["id"]]
     if t == "job":
-        return row.get("id") in J and row.get("created") == J[row["id"]]
+        return (row.get("id") in J and row.get("created") == J[row["id"]]) or (jobs_by_project and parent_gone("project", row.get("project_id"), P))
     if t in ("shoot_day", "camera", "card", "drive_assign", "collection", "project_tree", "project_delivery", "gap_note", "track_name", "report"):
         if t == "report" and any(str(row.get("ref") or "").startswith("job%d" % j) for j in J):
             return any(str(row.get("ref") or "").startswith("job%d" % j) and parent_gone("job", j, J) for j in J)
@@ -564,8 +574,22 @@ def is_forgotten(t, row, f=None):
         return parent_gone("job", row.get("vjob"), J)
     if t == "alert":
         return parent_gone("job", row.get("job_id"), J) or parent_gone("project", row.get("project_id"), P)
-    if t == "drive_choice":
-        return (row.get("volume_uuid") or "").upper() in {u.upper() for u in f.get("roles") or []} and str(row.get("updated_at") or "") < str(f.get("before") or "")
+    return False
+
+
+def is_purged(t, row, f=None):
+    """True for a peer row that belongs to a project the PURGE removed on this Mac (setting purge_spec, dit/purge.py): by identity, never by a bare id. Besides the project / job family:
+    a drive row by id AND first_seen, and any alert created before the purge cut (the old alerts went with it)."""
+    f = f if f is not None else db.get_setting("purge_spec", None)
+    if not f:
+        return False
+    if _family_forgotten(f, t, row, jobs_by_project=True):
+        return True
+    if t == "drive":
+        D = {int(k): v for k, v in (f.get("drives") or {}).items()}
+        return row.get("id") in D and row.get("first_seen") == D[row["id"]]
+    if t == "alert":
+        return bool(f.get("alerts_before")) and str(row.get("created") or "") < str(f["alerts_before"])
     return False
 
 
@@ -696,6 +720,7 @@ def apply_items(items, peer_slot, peer_now, recovering_rows=False):
     horizon = _fmt_ms(_to_ms(peer_now) + SKEW_LIMIT_S * 1000) if peer_now else None
 
     forget_spec = db.get_setting("forget_spec", None) or False          # read once per batch
+    purge_spec = db.get_setting("purge_spec", None) or False
 
     peer_ao = {}                                              # append-only rows (clearances, gap notes) newly applied from the other Mac: one compact audit line per batch (id + digest)
 
@@ -712,8 +737,8 @@ def apply_items(items, peer_slot, peer_now, recovering_rows=False):
                 cnt["unknown"] = cnt.get("unknown", 0) + 1            # a table this build does not know (a newer peer): counted and shown, never silent (audit L6)
                 continue
             row = dict(it["row"])
-            if forget_spec and is_forgotten(t, row, forget_spec):
-                cnt["forgotten"] = cnt.get("forgotten", 0) + 1          # a clean slate removed it on this Mac: it is never brought back (dit/cleanslate.py)
+            if (forget_spec and is_forgotten(t, row, forget_spec)) or (purge_spec and is_purged(t, row, purge_spec)):
+                cnt["forgotten"] = cnt.get("forgotten", 0) + 1          # a clean slate / a purge removed it on this Mac: it is never brought back (dit/cleanslate.py, dit/purge.py)
                 continue
             lc = cols(t)
             if t == "report":

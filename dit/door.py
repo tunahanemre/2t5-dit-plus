@@ -17,7 +17,7 @@ READ_VERBS = {"whoami", "projects", "project", "days", "cameras", "drives", "job
 WRITE_VERBS = {
     "project.create": 0, "project.rename": 0, "day.create": 0, "day.rename": 0, "camera.expect": 0, "expect.set": 0, "drive.assign": 0, "report.build": 0,
     "job.second_copy": 0, "job.reverify": 0, "clip.poster": 0,
-    "report.delete": 1, "report.restore": 1, "project.delete": 1, "project.restore": 1, "drive.eject": 1, "drive_copy.unlock": 1, "drive_copy.lock": 1,
+    "report.delete": 1, "report.restore": 1, "project.delete": 1, "project.restore": 1, "project.purge": 1, "drive.eject": 1, "drive_copy.unlock": 1, "drive_copy.lock": 1,
     "card.clearance": 1, "clearance.withdraw": 1, "gap.explain": 1, "gap.reopen": 1, "group.invite": 1, "group.revoke": 1, "group.rotate": 1,
     "names.set": 0, "mc.regroup": 0, "mc.release": 0,           # track names and multicam groups: rows, audited with via='door:<agent>' (docs/AGENT-DOOR.md)
     "slate.claim": 0, "slate.fill": 0, "slate.skip": 0,        # agents fill unreadable slates (dit/slateagent.py, docs/slate-agents.md); fill never overwrites a value, "unsure" only suggests
@@ -222,7 +222,7 @@ def _do(hub, verb, a, agent=None):
         return {"result": hub.reverify([int(a["job_id"])], True), "summary": "re-verify of job %s" % a["job_id"]}, None
     if verb == "clip.poster":
         return {**clipmeta.set_poster(int(a["job_id"]), a["rel"], a.get("frame"), a.get("mark_in"), a.get("mark_out")), "summary": "poster of %s" % a["rel"]}, None
-    if verb in ("report.delete", "report.restore", "project.delete", "project.restore") and node.slot() < 0:
+    if verb in ("report.delete", "report.restore", "project.delete", "project.restore", "project.purge") and node.slot() < 0:
         raise ValueError("deleting (and restoring) reports and projects needs dual-active mode on this machine; this one is not a node")
     if verb == "report.delete":
         dual.delete_report(int(a["id"]))
@@ -233,6 +233,18 @@ def _do(hub, verb, a, agent=None):
     if verb == "project.delete":
         dual.delete_project(int(a["id"]))
         return {"summary": "deleted project %s" % a["id"]}, "/api/project/%s/restore" % a["id"]
+    if verb == "project.purge":
+        # PERMANENT, this Mac only (run it on each Mac): the projects, with everything tied to them, are removed and the sync is told never to bring them back (dit/purge.py). Nothing on any drive is
+        # touched. The projects must be soft-deleted (Setup > Deleted) unless include_live is true. A DB restore point and a JSON of every removed row are written first.
+        from . import purge
+        ids = [int(x) for x in (a.get("ids") or [])]
+        if not ids:
+            raise ValueError("ids: the project ids to purge")
+        r = purge.purge({i: None for i in ids}, hub=hub, include_live=bool(a.get("include_live")), alerts_all=bool(a.get("old_alerts")), drives=bool(a.get("stale_drives")))
+        if r.get("skipped"):
+            raise ValueError(r["skipped"])
+        return {"removed": r["removed"], "projects": r["projects"], "media_folders": r["media_folders"], "restore_file": r.get("restore_file"), "live_skipped": r.get("live_skipped"),
+                "summary": "purged %d project(s)" % len(r["projects"])}, None
     if verb == "project.restore":
         dual.restore_project(int(a["id"]))
         return {"summary": "restored project %s" % a["id"]}, None
