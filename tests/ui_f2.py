@@ -48,6 +48,7 @@ try:
         assert res["banner_replaced_by_alerts_bell"], res
         pg.click('.dc[data-key="c:U1"] [data-a="mkproxy"]'); pg.wait_for_selector(".px-tgt", timeout=8000); time.sleep(0.5)
         res["proxy_target_text"] = pg.inner_text(".px-tgt")
+        res["proxy_opens_dailies_page"] = pg.evaluate("S.view") == "dailies" and pg.locator(".dlg-bg").count() == 0
         res["proxy_start_enabled"] = pg.locator('[data-pxgo="now"]').is_enabled()
         res["console_errors"] = errs
         res["native_dialogs"] = dialogs

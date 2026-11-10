@@ -74,9 +74,9 @@ try:
         pg.click("[data-fb-ok]"); pg.wait_for_timeout(400); shot(pg, "export-dialog", "folder-chosen", theme, 1440)
         pg.keyboard.press("Escape"); pg.keyboard.press("Escape")
         # dailies dialog LUT row
-        go(pg, "dailies"); pg.click("[data-px-open]"); pg.wait_for_selector(".px-lutrow", timeout=15000); pg.wait_for_timeout(600)
-        pg.evaluate("document.querySelector('.px-lutset').scrollIntoView({block:'center'})"); pg.wait_for_timeout(300); shot(pg, "dailies-dialog", "lut-on", theme, 1440)      # the Review dailies preset starts with the LUT on
-        pg.click("[data-pxlut]"); pg.wait_for_timeout(500); pg.evaluate("document.querySelector('.px-lutset').scrollIntoView({block:'center'})"); shot(pg, "dailies-dialog", "lut-off", theme, 1440)
+        go(pg, "dailies"); pg.wait_for_selector(".px-lutrow", timeout=15000); pg.wait_for_timeout(600)
+        pg.evaluate("document.querySelector('[data-pxsec=\"lut\"]').scrollIntoView({block:'center'})"); pg.wait_for_timeout(300); shot(pg, "dailies-dialog", "lut-on", theme, 1440)      # the Review dailies preset starts with the LUT on
+        pg.click("[data-pxlut]"); pg.wait_for_timeout(500); pg.evaluate("document.querySelector('[data-pxsec=\"lut\"]').scrollIntoView({block:'center'})"); shot(pg, "dailies-dialog", "lut-off", theme, 1440)
         pg.keyboard.press("Escape")
         # 13 inch
         p13 = rig.page(1280, 720, theme, mock=mock); shot(p13, "rail", "fits-13-inch-no-scroll", theme, 1280); p13.context.close()
