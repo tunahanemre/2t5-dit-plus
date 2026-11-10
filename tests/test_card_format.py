@@ -63,7 +63,7 @@ def test_switch_off_a_cleared_card_is_refused_exactly_as_before(rig):
 
 def test_every_refusal_names_the_gate_and_the_next_step(rig):
     c = make_card(rig, on=False)
-    h = next(x for x in ev(rig, c.mp)["hits"] if x["code"].startswith("card_"))
+    h = ev(rig, c.mp)["hits"][0]                                          # a card image has no camera tells: not_eligible, worded for a stored Camera card
     assert "Allow formatting camera cards in the app" in h["text"] and h["fix"] == {"label": "Open Drives", "go": "drives"}      # switch off: how to allow it
     db.set_setting("card_format_allowed", True)
     _one_copy(rig, c)
@@ -366,7 +366,7 @@ def test_format_routes_refuse_an_agent_and_the_tailnet_for_a_card(web):
 def test_switch_off_the_api_refuses_a_card_with_a_clear_message(web):
     c = make_card(web.rig, on=False)
     s, r = web.call("POST", "/api/drive/format/review", {"drive": c.mp})
-    assert s == 200 and r["state"] == "refused" and r["refusals"][0]["code"].startswith("card_") and "camera" in r["message"].lower()
+    assert s == 200 and r["state"] == "refused" and r["refusals"][0]["code"] in ("not_eligible",) and "camera" in r["message"].lower() and "Allow formatting camera cards" in r["message"]
     s, r = web.call("GET", "/api/drive/format/eligible")
     assert s == 200 and c.mp not in [d["mount"] for d in r["drives"]]
     assert web.rig.erase_calls == []

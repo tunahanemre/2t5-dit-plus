@@ -1173,7 +1173,10 @@ def evaluate(ctx, v, rd=None, *, probe_busy=False, since=None, exempt_index=Fals
         return out
     if not elig:
         crow = _step([], "choice", lambda: choice.find({**v, "volume_uuid": f["volume_uuid"], "mount": f["mount"]}))
-        out["hits"] = [hit("card_remembered" if crow and crow["role"] == "card" else "not_eligible")]      # a stored Camera card says so, with the switch off
+        h = hit("not_eligible")                                         # the code stays as it was; a stored Camera card also gets the way to allow it
+        if crow and crow["role"] == "card":
+            h = {**h, "text": TEXT["card_remembered"] + CARD_ALLOW_STEP, "fix": {"label": "Open Drives", "go": "drives"}}
+        out["hits"] = [h]
         return out
     out["eligible"] = elig
     out["stage"] = 2
