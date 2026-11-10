@@ -12,7 +12,8 @@ from __future__ import annotations
 import hashlib, hmac, json, os, re, secrets, time
 from . import audit, config, db, dual, node, expect, guard, projects, reports, reports2, clipmeta, notify, live, volumes, visible
 
-READ_VERBS = {"whoami", "projects", "project", "days", "cameras", "drives", "jobs", "job", "live", "verify", "reports", "checks", "running", "alerts", "audit", "group", "door_log", "drives_pending", "clearance", "clearances", "decode", "gaps", "sync.card", "mc.groups", "names.list"}
+READ_VERBS = {"whoami", "projects", "project", "days", "cameras", "drives", "jobs", "job", "live", "verify", "reports", "checks", "running", "alerts", "audit", "group", "door_log", "drives_pending", "clearance", "clearances", "decode", "gaps", "sync.card", "mc.groups", "names.list",
+              "locate", "locate.search", "locate.settings", "locate.estimate"}              # the object finder (dit/locate_api.py): reads need no token
 # verb -> (rights needed, privileged). privileged = needs the dit token even though the read-only agent is also "read": same rule, listed for the page and the tests
 WRITE_VERBS = {
     "project.create": 0, "project.rename": 0, "day.create": 0, "day.rename": 0, "camera.expect": 0, "expect.set": 0, "drive.assign": 0, "report.build": 0,
@@ -20,6 +21,7 @@ WRITE_VERBS = {
     "report.delete": 1, "report.restore": 1, "project.delete": 1, "project.restore": 1, "project.purge": 1, "drive.eject": 1, "drive_copy.unlock": 1, "drive_copy.lock": 1,
     "card.clearance": 1, "clearance.withdraw": 1, "gap.explain": 1, "gap.reopen": 1, "group.invite": 1, "group.revoke": 1, "group.rotate": 1,
     "names.set": 0, "mc.regroup": 0, "mc.release": 0,           # track names and multicam groups: rows, audited with via='door:<agent>' (docs/AGENT-DOOR.md)
+    "locate.set": 0, "locate.analyze": 0, "locate.run": 0, "locate.pause": 0, "locate.resume": 0, "locate.stop": 0, "locate.schedule": 0,      # the object finder: settings of THIS Mac or one project, analyze, run, pause, schedule; never writes media, reads a card or sends a frame anywhere
     "slate.claim": 0, "slate.fill": 0, "slate.skip": 0,        # agents fill unreadable slates (dit/slateagent.py, docs/slate-agents.md); fill never overwrites a value, "unsure" only suggests
 }
 # Old verb names an existing agent may still send, from the launch file only: DIT_DOOR_VERB_ALIASES="old.name=new.name,..." (empty on any other install).
@@ -102,7 +104,7 @@ def act(hub, agent, rights, verb, args):
     try:
         res, undo = _do(hub, verb, args, agent)
     except Exception as e:                                   # a refusal of the slate-agent verbs (setting off, claimed ...) is logged too
-        if verb.startswith("slate."):
+        if verb.startswith(("slate.", "locate.")):
             _log(agent, verb, args, "refused: %s" % e)
         raise
     _log(agent, verb, args, "done " + str(res.get("summary", "")), undo)
@@ -161,7 +163,42 @@ def eject_volume(hub, mount):
     return {"ok": True, "ejected": v["name"]}
 
 
+LOCATE_SET_KEYS = {"project_id", "labels", "groups", "phrases", "every_s", "dedupe", "default"}      # model folder and Python are the owner's own settings: never through the door
+
+
+def _do_locate(verb, a):
+    """The object finder's write verbs (spec 8).  A refusal carries what to do about it."""
+    from . import locate_api as L
+    try:
+        if verb == "locate.set":
+            bad = sorted(set(a) - LOCATE_SET_KEYS)
+            if bad:
+                raise L.ApiError(400, "not settable through the door: %s. Use labels, groups, phrases, every_s, dedupe, project_id, default" % ", ".join(bad))
+            if a.get("default"):
+                r = L.settings_default(a)
+                return {**r, "summary": "project %s uses the Mac default" % a.get("project_id")}, None
+            r = L.settings_set(a)
+            return {**r, "summary": "settings changed: %s" % ", ".join(r["changed"])}, None
+        if verb == "locate.analyze":
+            r = L.analyze(a)
+            return {**r, "summary": "%d analyze run(s) started" % len(r.get("runs") or [])}, None
+        if verb == "locate.run":
+            r = L.run(a)
+            return {**r, "summary": "run: %s" % ", ".join("%s=%s" % kv for kv in r.items() if kv[0] in ("started", "queued", "confirm_needed"))}, None
+        if verb in ("locate.pause", "locate.resume", "locate.stop"):
+            r = L.control(verb.split(".", 1)[1])
+            return {**r, "summary": verb.split(".", 1)[1]}, None
+        if verb == "locate.schedule":
+            r = L.schedule_set(a)
+            return {**r, "summary": "schedule %s" % r["schedule"]["mode"]}, None
+    except L.ApiError as e:
+        raise Denied(e.message, e.status)
+    raise Denied("unhandled action %s" % verb)
+
+
 def _do(hub, verb, a, agent=None):
+    if verb.startswith("locate."):
+        return _do_locate(verb, a)
     if verb.startswith("slate."):
         from . import slateagent
         try:
@@ -348,4 +385,17 @@ def read(hub, what, q):
     if what == "names.list":
         from . import names
         return names.listing(int(q["project_id"]), q.get("recorder"), int(q["job_id"]) if q.get("job_id") else None)
+    if what.startswith("locate"):
+        from . import locate_api as L
+        try:
+            if what == "locate":
+                return L.state()
+            if what == "locate.search":
+                return L.search(q.get("q"), int(q["project"]) if q.get("project") else None)
+            if what == "locate.settings":
+                return L.settings_get(int(q["project"]) if q.get("project") else None)
+            if what == "locate.estimate":
+                return L.estimate(q)
+        except L.ApiError as e:
+            raise KeyError(e.message)                          # the route answers it as {"error": ...} with the fix in the text
     raise KeyError("no such read: %s" % what)

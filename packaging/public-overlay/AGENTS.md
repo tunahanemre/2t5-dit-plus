@@ -27,7 +27,7 @@ The token is printed once and stored only as a hash. Give it to the agent as `DI
 
 `bin/dit-door read VERB [key=value ...]`, or `GET /api/door/read/<verb>`:
 
-`whoami projects project days cameras drives drives_pending jobs job live verify reports checks running alerts audit group door_log clearance clearances decode gaps sync.card mc.groups names.list`
+`whoami projects project days cameras drives drives_pending jobs job live verify reports checks running alerts audit group door_log clearance clearances decode gaps sync.card mc.groups names.list locate locate.search locate.settings locate.estimate`
 
 `sync.card job_id=N` is the sound-sync status of one card (advisory: it never holds up clearing a card), `mc.groups project_id=N [day_id=N]` the multicam groups with their angles and sound lanes, `names.list project_id=N` the track names.
 
@@ -37,7 +37,7 @@ Exit code 0 is ok, 2 is refused or failed.
 
 `bin/dit-door act VERB '{"json":"args"}'`, or `POST /api/door/act`:
 
-`project.create project.rename day.create day.rename camera.expect expect.set drive.assign report.build job.second_copy job.reverify clip.poster slate.claim slate.fill slate.skip names.set mc.regroup mc.release`
+`project.create project.rename day.create day.rename camera.expect expect.set drive.assign report.build job.second_copy job.reverify clip.poster slate.claim slate.fill slate.skip names.set mc.regroup mc.release locate.set locate.analyze locate.run locate.pause locate.resume locate.stop locate.schedule`
 
 `names.set` renames a sound channel, camera angle, camera channel or multicam group (a row on the record, never a change to a media file; `name ""` resets it). `mc.regroup` makes a person's multicam group, `mc.release` hands it back to the automatic grouping. Every one is stamped `via door:<agent>` on the audit chain.
 
@@ -46,6 +46,14 @@ These are privileged. They need a token with `full` rights; use them only when t
 `project.purge` (args `{ids: [...], include_live?, old_alerts?, stale_drives?}`) removes projects for good on THIS Mac, with their days, jobs, files, clips, reports and alerts, and tells the sync never to bring them back. It is privileged and for the `dit` token only. It works only on soft-deleted projects (Setup, Deleted) unless `include_live` is true; run it on each Mac. A restore point and a JSON of every removed row are written first. It never touches a file on any drive.
 
 A token with `read` rights is refused on every write verb.
+
+## Finding objects in clips (the object finder)
+
+An optional background pass looks at sampled frames of each clip (from the player proxy or the verified copy, never the card) with a model on this Mac and stores labels and boxes per clip. It only exists when the person has added a model folder and switched it on; otherwise every verb below says so. Results are AI-estimated and not verified: a missing label means "not found", not "absent". Nothing here writes media, reads a card or sends a frame off this Mac.
+
+Reading (no token): `locate` (state, coverage, backlog), `locate.search q="steering wheel" [project=N]` (clips whose analyzed frames contain the label; colors are not indexed), `locate.settings [project=N]` (labels, frame interval, near-duplicate skip, schedule, model status), `locate.estimate [labels=full|standard|basic|custom] [groups=A,B] [every=1] [dedupe=on|off] [project=N]` (work per hour of footage on this Mac and the current backlog, from the one formula; no model call).
+
+Writing (token with `full` rights, all audited): `locate.set {labels, groups, phrases, every_s, dedupe, project_id?, default?}` changes this Mac's default or one project's override (`default: true` with `project_id` returns the project to the Mac default; a change applies to clips not yet started), `locate.analyze {clip|clips, labels?, groups?, phrases?, every_s?, dedupe?, quick?, reanalyze?, dry_run?}` analyzes or re-analyzes clips now with settings for that run only, `locate.run {project_id|day_id|job_id, reanalyze?, confirm?}` queues a project, day or job (without a scope it starts the queue; `reanalyze` counts the clips with other settings first and starts only with `confirm: true`), `locate.pause`, `locate.resume`, `locate.stop` (stop keeps what is done), `locate.schedule {mode: any|hours|manual, hours: [{from, to, days}]}` sets this Mac's schedule. A refusal says what to do next; do not retry it unchanged. The command line is `bin/dit-locate`.
 
 ## The calculator (no server, no token)
 
