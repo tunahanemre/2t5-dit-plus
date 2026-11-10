@@ -28,6 +28,7 @@
 <link rel="stylesheet" href="/folders.css"><!-- PROJECT FOLDERS: summary card, editor drawer, templates, card identity, Backup B choice -->
 <link rel="stylesheet" href="/lanes.css"><link rel="stylesheet" href="/clipbrowse.css"><link rel="stylesheet" href="/sync-tab.css"><!-- SYNC+ / Sync tab lanes page -->
 <link rel="stylesheet" href="/macs.css"><!-- MACS: header icons, tooltip, popup -->
+<link rel="stylesheet" href="/newcard.css">
 <link rel="stylesheet" href="/shell.css"><!-- UI2: header, rail, phone bar, spacing scale (last: wins over the older files) -->
 <script src="/theme.js"></script>
 </head>
@@ -69,6 +70,7 @@
     <div class="cbar calm dvbar" id="dvbar" role="status" aria-live="polite" hidden><span class="ctext" id="dvtext"></span><button type="button" class="btn pri" id="dvmore">Choose</button></div>
   </div>
   <div class="ro" id="rob" hidden>This page is read-only from here. Do it on the Mac the cards are plugged into.</div>
+  <div class="bars-gap" id="barsgap" aria-hidden="true"></div>
   <div class="phead" id="phead"></div>
   <main id="main"><div class="boot-mark" role="status"><span class="mk" aria-hidden="true"></span>Starting 2T5 DIT+</div><!-- BRAND: loading mark, replaced by the first screen --></main>
   <div class="undo" id="undo" role="status" aria-live="polite" hidden></div>
@@ -97,6 +99,7 @@
 <script src="/ready.js"></script>
 <script src="/drives.js"></script>
 <script src="/format.js"></script><!-- FORMAT A BACKUP DRIVE: before drives-tab.js (it asks DITFormat for the card menu) -->
+<script src="/newcard.js"></script><!-- "Copy this card" lands here: project + one explicit Start -->
 <script src="/drives-tab.js"></script><!-- DRIVES TAB (UI round 2): after app.js and drives.js -->
 <script src="/browser.js"></script><!-- FILE BROWSER: after drives-tab.js (shares its helpers) -->
 

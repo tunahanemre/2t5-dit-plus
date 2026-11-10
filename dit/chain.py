@@ -479,7 +479,7 @@ class Hub:
         with self.lock:
             out = [choice.pending_item(v) for v in self.vols.values() if v.get("kind") == "needs_choice" and not self.is_silent_system(v)]      # belt and braces: a system volume never waits for a choice
             for v in self.vols.values():
-                if v.get("kind") == "card" and self.card_awaiting(v) and v.get("drive_key"):
+                if v.get("kind") == "card" and self.card_awaiting(v) and v.get("drive_key") and not v.get("copy_chosen"):      # copy_chosen: he already answered "Copy this card"; Start is on the Offload page
                     it = choice.pending_item(v)
                     cam = db.one("SELECT cam.label FROM card c JOIN camera cam ON cam.id=c.camera_id WHERE c.volume_uuid=? ORDER BY c.id DESC LIMIT 1", (v.get("volume_uuid"),)) if v.get("volume_uuid") else None
                     it.update(kind="start", suggestion="card", why="A remembered camera card. Nothing is copied until you click.", camera=cam["label"] if cam else None)
@@ -509,10 +509,13 @@ class Hub:
                 raise ValueError("%s can never be a card: %s" % (v["name"], why))
             choice.remember(v, "card")
             notify.resolve("newdrive:" + key)
-            v.update(kind="card", family=v.get("family") or "chosen by you", card_hold=False)
+            v.update(kind="card", family=v.get("family") or "chosen by you", card_hold=True, copy_chosen=True)
             audit.log("drive_chosen", name=v["name"], key=key, role="card", mount=mount)
-            threading.Thread(target=self._safe, args=(self._on_card, v, True, True), daemon=True).start()       # "Copy this card" always means copy now
-            return {"ok": True, "role": "card", "copying": True}
+            # 2026-11-10 (fix/newdrive-copy-flow): the answer "this is a camera card" is remembered and the card is protected, but NOTHING is copied until the explicit Start on the Offload page
+            # The card waits there (awaiting_copy); copy_chosen keeps it out of the New drive popup.
+            threading.Thread(target=self._safe, args=(self._on_card, v, False, True), daemon=True).start()
+            proj = self.active_project()
+            return {"ok": True, "role": "card", "copying": False, "next": "offload", "card_key": key, "mount": mount, "project": bool(proj), "project_name": proj["name"] if proj else None}
         if role == "ignore":
             choice.remember(v, "ignore")
             notify.resolve("newdrive:" + key)
@@ -581,6 +584,10 @@ class Hub:
                 raise KeyError("no remembered card with key %s is plugged in" % key)
             waiting = [v for v in vs if v.get("awaiting_copy")]
             v = (waiting or vs)[0]
+            if not rolemod.may_offload():
+                raise ValueError("This Mac is not the primary (role: %s), so it cannot start a copy. Plug the card into the primary Mac." % rolemod.role())
+            if not self.active_project():
+                raise ValueError("No project is set. Pick or create the project on the Offload page first, then press Start. Nothing was copied.")
             was_waiting = self.card_awaiting(v)                    # read BEFORE the flag is taken: afterwards it is always False (a click on a truly waiting card must always start it)
             v.pop("awaiting_copy", None)                           # taken now, so the next click for the same key finds the other card
         audit.log("card_copy_clicked", name=v["name"], key=key)
@@ -737,7 +744,7 @@ class Hub:
             time.sleep(0.5)
             self.ignore[v["mount"]] = time.time() + 4         # swallow the unmount/mount churn we just caused, nothing longer
             nv = volumes.probe(v["mount"]) or v
-            nv.update(kind="card", why=v.get("why"), seen=db.now(), family=v.get("family"), ro_note=note, ro_ok=ok, drive_key=v.get("drive_key"), card_hold=v.get("card_hold"))
+            nv.update(kind="card", why=v.get("why"), seen=db.now(), family=v.get("family"), ro_note=note, ro_ok=ok, drive_key=v.get("drive_key"), card_hold=v.get("card_hold"), copy_chosen=v.get("copy_chosen"))
             v = nv
             self.vols[v["mount"]] = v
             if not ok:
@@ -765,7 +772,7 @@ class Hub:
             self.vols[v["mount"]] = v
             audit.log("card_waiting", name=v["name"], mount=v["mount"], note="mounted before the server started and already has a finished job: nothing copied until 'Copy this card'")
             return
-        v.pop("awaiting_copy", None); v.pop("card_hold", None)
+        v.pop("awaiting_copy", None); v.pop("card_hold", None); v.pop("copy_chosen", None)
         if v.get("drive_key"):
             notify.resolve("cardwait:%s" % v["drive_key"])
         if not rolemod.may_offload():                  # fenced / not primary: the card is protected (read-only) but no copy starts here

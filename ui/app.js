@@ -196,7 +196,7 @@ function patchCards(cards) {
 /* ---------- views ---------- */
 async function viewOffload() {
   const m = $('#main'); if (!S.st) await poll(); const st = S.st;
-  m.innerHTML = `<div class="pgh"><h1 style="margin:0;font-size:var(--t4)">Offload</h1><span class="chip sf-day" id="sf-day" title="Cards of this shooting day that are verified and signed off as cleared to format in the camera"></span><span class="pulse" id="pulse" role="status"><i></i><span id="pulse-t">Live</span></span></div><div id="livemain"></div><div id="banner"></div>
+  m.innerHTML = `<div class="pgh"><h1 style="margin:0;font-size:var(--t4)">Offload</h1><span class="chip sf-day" id="sf-day" title="Cards of this shooting day that are verified and signed off as cleared to format in the camera"></span><span class="pulse" id="pulse" role="status"><i></i><span id="pulse-t">Live</span></span></div><div id="livemain"></div><div id="newcard"></div><div id="banner"></div>
     <h2 class="sec" id="cards-h">Cards and drives</h2><div class="grid" id="grid"></div><h2 class="sec">Earlier offloads</h2><div class="muted small hid-line" id="hid-line" style="visibility:hidden"><span id="hid-t">&nbsp;</span> <button type="button" class="btn link" id="hid-b" data-a="hidtoggle" aria-controls="hid-rows" aria-expanded="false" tabindex="-1">Show</button></div><div id="hid-rows"></div><div id="recent"></div>`;
   $('#hid-b').onclick = hidToggle;
   S.sig.clear(); patchCards(st.cards); recent(st); banner(st); if (S.showHidden) hidRows();

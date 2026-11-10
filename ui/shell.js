@@ -90,3 +90,13 @@
   window.DITShell = { collapsed: () => ({ ...ST }), toggle: (h) => toggle(h), decorate, sheetOpen };
   decorate();
 })();
+
+/* the banner band: --bars-h follows the height of #bars (connection lost + drive question), so #barsgap and the sticky toolbars make room for it (shell.css) */
+(() => {
+  const bars = document.getElementById('bars'); if (!bars) return;
+  let last = -1;
+  const sync = () => { const h = bars.offsetHeight || 0; if (h !== last) { last = h; document.documentElement.style.setProperty('--bars-h', h + 'px'); } };
+  try { new ResizeObserver(sync).observe(bars); } catch (e) {}
+  new MutationObserver(sync).observe(bars, { attributes: true, childList: true, subtree: true, characterData: true });
+  window.addEventListener('resize', sync); sync();
+})();

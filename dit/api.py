@@ -161,7 +161,8 @@ def state(hub):
                 except Exception:
                     log.exception("replug sentence")
             if c["awaiting_copy"]:
-                c.update({"state": "waiting_copy", "label": "Remembered card: press Copy this card to start"})
+                c.update({"state": "waiting_copy", "copy_chosen": bool(v.get("copy_chosen")), "project_set": bool(proj),
+                          "label": ("No project is set: pick or create it on the Offload page, then press Start" if not proj else "Ready: press Start to copy this card") if v.get("copy_chosen") else "Remembered card: press Copy this card to start"})
             elif j:
                 pass
             elif v.get("pending_project") or not proj:

@@ -1,0 +1,8 @@
+/* Card ready panel on the Offload page ("Copy this card" lands here). Look A: radius 0, no one-sided stripe. */
+.nc{display:flex;flex-direction:column;gap:var(--s3);margin:0 0 var(--s4);padding:var(--s4);border:1px solid var(--line2);background:var(--surface);border-radius:0}
+.nc[data-selected]{outline:2px solid var(--accent);outline-offset:0}
+.nc-top{display:flex;align-items:baseline;gap:var(--s3);flex-wrap:wrap}
+.nc-h{margin:0}
+.nc-say{margin:0;font-size:var(--t2)}
+.nc-row{display:flex;align-items:flex-end;gap:var(--s2);flex-wrap:wrap}
+.nc .note{margin:0}
