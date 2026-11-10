@@ -64,6 +64,33 @@ def style(pg, sel, props, i=0):
     return pg.evaluate("([s,p,i]) => { const e = document.querySelectorAll(s)[i]; if (!e) return null; const cs = getComputedStyle(e); const o = {}; p.forEach(k => o[k] = cs[k]); return o; }", [sel, props, i])
 
 
+def opencol(pg):
+    """The Collections DRAWER: closed at first; the Collections button opens it. Opens it when it is not open."""
+    if not pg.evaluate("!!document.querySelector('#dx-col.on')"):
+        pg.click("#lcol"); pg.wait_for_selector("#dx-col.on"); pg.wait_for_timeout(350)
+
+
+def closecol(pg):
+    if pg.evaluate("!!document.querySelector('#dx-col.on')"):
+        pg.click("#colp .dw-x"); pg.wait_for_timeout(450)
+
+
+def colclick(pg, sel, **kw):
+    opencol(pg); pg.click(sel, **kw)
+
+
+def barclick(pg, sel):
+    closecol(pg); pg.click(sel)
+
+
+def ct(pg):
+    opencol(pg); return pg.inner_text("#colp")
+
+
+def ncol(pg):
+    opencol(pg); return pg.locator("#colp .col-it").count()
+
+
 def settle(pg, ms=450):
     pg.wait_for_timeout(ms)
 
@@ -73,7 +100,7 @@ def call_log(r, path):
 
 
 def open_clips(r, pg):
-    r.open_clips(pg); pg.wait_for_selector(".cc", timeout=10000); settle(pg, 900)
+    closecol(pg); r.open_clips(pg); pg.wait_for_selector(".cc", timeout=10000); settle(pg, 900)
 
 
 def look_a(pg, root_sel):
@@ -154,7 +181,7 @@ def run_checks_desktop(r, pg):
     r.mock.snds[4]["sound"]["ixml"] = {"scene": "12C", "take": "2"}; pg.fill("#lq", "x"); settle(pg, 700); pg.fill("#lq", ""); settle(pg, 900)
 
     # ---------------------------------------------------------------- 2. no jumps
-    sel = ".cc, .cc *, .lib-bar, .lib-bar > *, #colbar, #colp, #lib"
+    sel = ".cc, .cc *, .lib-bar, .lib-bar > *, #colbar, #lib"
     pg.evaluate("scrollTo(0, 0)"); a = snap(pg, sel)
     for i in (0, 3, 6):
         for b in range(3):
@@ -246,35 +273,38 @@ def run_checks_desktop(r, pg):
     pg.click("#lgrid"); settle(pg, 500)
 
     # ---------------------------------------------------------------- 6. collections
-    ck("collections panel beside the grid", pg.locator("#colp .col-it").count() == 8 and pg.evaluate("document.getElementById('libwrap').classList.contains('col-on')"), str(pg.locator("#colp .col-it").count()))
-    ck("grouped: Reports and Smart", "reports" in pg.inner_text("#colp").lower() and "smart" in pg.inner_text("#colp").lower())
+    ck("collections: a DRAWER on the right (560 px, like the Drives drawer), closed at first so the grid has the full width", not pg.evaluate("!!document.querySelector('#dx-col.on')") and abs(rect(pg, "#libwrap")["w"] - (rect(pg, "#main")["w"] - 52)) < 2, str(rect(pg, "#libwrap")))
+    opencol(pg); dp = rect(pg, "#colp"); ck("collections drawer: 560 wide, on the right edge, 8 rows", ncol(pg) == 8 and abs(dp["w"] - 560) < 1 and pg.evaluate("innerWidth") - dp["r"] <= 16, "%s %s" % (ncol(pg), dp))
+    ck("grouped: Reports and Smart", "reports" in ct(pg).lower() and "smart" in ct(pg).lower())
     shot(pg, "collections-panel")
-    lib_top_all = rect(pg, "#lib")["t"]; pg.click("#colp >> text=Report: Card B001"); settle(pg, 700)
+    lib_top_all = rect(pg, "#lib")["t"]; colclick(pg, "#colp >> text=Report: Card B001"); settle(pg, 700)
     ck("a report's collection filters the grid to its clips", pg.locator(".cc").count() == 7, str(pg.locator(".cc").count()))
     ck("collection bar names it, counts, offers Play / Export / Show all", all(x in pg.inner_text("#colbar") for x in ("Report: Card B001", "7 clips", "Play", "Export...", "Show all clips")), pg.inner_text("#colbar"))
     ck("NO JUMPS: the collection bar slot keeps its height (44) and the grid its top, in All clips and inside a collection", abs(rect(pg, "#colbar")["h"] - 44) < .1 and abs(rect(pg, "#lib")["t"] - lib_top_all) < .6, "%s %s" % (rect(pg, "#lib")["t"], lib_top_all))
-    pg.evaluate("(() => { window.__p = []; DITPlayer.open = (c) => { window.__p.push(c.name); }; })()"); pg.click("#colbar >> text=Play"); settle(pg, 200)
+    pg.evaluate("(() => { window.__p = []; DITPlayer.open = (c) => { window.__p.push(c.name); }; })()"); barclick(pg, "#colbar >> text=Play"); settle(pg, 200)
     ck("collection Play opens the first video clip in the player", pg.evaluate("window.__p") == ["DW0002C001_251020_142005_f2U8V.mxf"], str(pg.evaluate("window.__p")))
     shot(pg, "collection-open")
     pg.fill("#lq", "A007"); settle(pg, 900); ck("search filters inside the collection", pg.locator(".cc").count() == 2, str(pg.locator(".cc").count())); pg.fill("#lq", ""); settle(pg, 700)
-    pg.click("#colbar >> text=Export..."); pg.wait_for_selector(".dlg", timeout=8000); ck("Export... exports the collection as a group (opens the export dialog with its clips)", "clips chosen" in pg.inner_text(".dlg") and "7 clips" in pg.inner_text(".dlg"), pg.inner_text(".dlg")[:200]); pg.keyboard.press("Escape"); settle(pg, 300)
-    pg.click("#colbar >> text=Show all clips"); settle(pg, 700); ck("Show all clips returns to the library", pg.locator(".cc").count() == 17)
-    pg.click("#colp [data-colper]"); pg.wait_for_selector(".dlg"); shot(pg, "collection-per-dialog")
+    barclick(pg, "#colbar >> text=Export..."); pg.wait_for_selector(".dlg", timeout=8000); ck("Export... exports the collection as a group (opens the export dialog with its clips)", "clips chosen" in pg.inner_text(".dlg") and "7 clips" in pg.inner_text(".dlg"), pg.inner_text(".dlg")[:200]); pg.keyboard.press("Escape"); settle(pg, 300)
+    barclick(pg, "#colbar >> text=Show all clips"); settle(pg, 700); ck("Show all clips returns to the library", pg.locator(".cc").count() == 17)
+    colclick(pg, "#colp [data-colper]"); pg.wait_for_selector(".dlg"); shot(pg, "collection-per-dialog")
     pg.click(".dlg >> text=Make them"); settle(pg, 900)
     ck("'one per scene' posts /collections/per {by: scene}", any(c[1] == "/collections/per" and c[2] == {"by": "scene"} for c in r.mock.calls))
-    ck("one new collection per scene value appears in the list", all(c["name"] in pg.inner_text("#colp") for c in M.cols if c["id"] > 100) and any(c["id"] > 100 for c in M.cols) and pg.locator("#colp .col-it").count() == 1 + len(M.cols), "%s vs %d" % (pg.locator("#colp .col-it").count(), 1 + len(M.cols)))
+    ck("one new collection per scene value appears in the list", all(c["name"] in ct(pg) for c in M.cols if c["id"] > 100) and any(c["id"] > 100 for c in M.cols) and ncol(pg) == 1 + len(M.cols), "%s vs %d" % (ncol(pg), 1 + len(M.cols)))
     import re as _re
     ck("message with Undo", bool(_re.search(r"Made \d+ collections, one per scene", pg.inner_text("#undo"))), pg.inner_text("#undo"))
-    pg.click("#undo button"); settle(pg, 900); ck("Undo removes what was just made", pg.locator("#colp .col-it").count() == 8, str(pg.locator("#colp .col-it").count()))
-    pg.click("#colp [data-colnew]"); pg.wait_for_selector(".dlg"); pg.fill("[data-cf=scene]", "15"); pg.select_option("[data-cf=rating]", "3"); shot(pg, "collection-new-dialog"); pg.click(".dlg >> text=Make collection"); settle(pg, 900)
+    pg.click("#undo button"); settle(pg, 900); ck("Undo removes what was just made", ncol(pg) == 8, str(ncol(pg)))
+    colclick(pg, "#colp [data-colnew]"); pg.wait_for_selector(".dlg"); pg.fill("[data-cf=scene]", "15"); pg.select_option("[data-cf=rating]", "3"); shot(pg, "collection-new-dialog"); pg.click(".dlg >> text=Make collection"); settle(pg, 900)
     pc = [c for c in r.mock.calls if c[0] == "POST" and c[1] == "/collections" and c[2].get("filter")]
     ck("a smart collection posts name + filter {scene, rating}", pc and pc[-1][2]["filter"] == {"scene": "15", "rating": 3} and pc[-1][2]["name"], str(pc[-1:]))
     ck("the new collection opens by itself and filled itself (scene 15, 3+ stars = 1 clip)", pg.locator(".cc").count() == 1 and pg.locator("#colbar.on").count() == 1 and "1 clip" in pg.inner_text("#colbar"), "%d | %s" % (pg.locator(".cc").count(), pg.inner_text("#colbar")))
-    pg.click("#colbar >> text=Show all clips"); settle(pg, 600)
-    cnt = pg.locator("#colp .col-it").count(); pg.click("#colp [data-coldel='5']"); settle(pg, 700)
-    ck("delete = soft, list shrinks, Undo offered", pg.locator("#colp .col-it").count() == cnt - 1 and "Scene 14" not in pg.inner_text("#colp") and "deleted" in pg.inner_text("#undo"), pg.inner_text("#undo"))
-    pg.click("#undo button"); settle(pg, 800); ck("Undo restores it (POST restore)", "Scene 14" in pg.inner_text("#colp") and any(c[1].endswith("/restore") for c in r.mock.calls))
-    pg.click("#lcol"); settle(pg, 400); ck("Collections button hides the panel", not pg.evaluate("document.getElementById('libwrap').classList.contains('col-on')")); pg.click("#lcol"); settle(pg, 400)
+    barclick(pg, "#colbar >> text=Show all clips"); settle(pg, 600)
+    cnt = ncol(pg); colclick(pg, "#colp [data-coldel='5']"); settle(pg, 700)
+    ck("delete = soft, list shrinks, Undo offered", ncol(pg) == cnt - 1 and "Scene 14" not in ct(pg) and "deleted" in pg.inner_text("#undo"), pg.inner_text("#undo"))
+    pg.click("#undo button"); settle(pg, 800); ck("Undo restores it (POST restore)", "Scene 14" in ct(pg) and any(c[1].endswith("/restore") for c in r.mock.calls))
+    opencol(pg)
+    pg.keyboard.press("Escape"); settle(pg, 450); ck("Esc closes the collections drawer", pg.evaluate("document.getElementById('dx-col').hidden") and pg.evaluate("document.activeElement.id") == "lcol")
+    pg.click("#lcol"); settle(pg, 500); ck("the Collections button opens it again", pg.evaluate("!!document.querySelector('#dx-col.on')")); closecol(pg)
     ck("collection buttons: no native dialog used", not r.dialogs, str(r.dialogs))
 
     # ---------------------------------------------------------------- 7. NLE icons
@@ -292,7 +322,7 @@ def run_checks_desktop(r, pg):
     open_clips(r, pg); pg.locator(".cc.vid >> nth=0 >> .cc-sel input").check(); pg.click("#selcount"); pg.wait_for_selector(".sd.on"); settle(pg, 400)
     bad = look_a(pg, "#libwrap") + look_a(pg, "#seldrw") + look_a(pg, "#selbar"); ck("look A: radius 0 and no one-sided colored edge on cards, panel, bar, drawer", not bad, str(bad))
     pg.keyboard.press("Escape"); settle(pg, 300); pg.click("#selbar >> text=Clear")
-    pg.click("#colp [data-colnew]"); pg.wait_for_selector(".dlg"); bad = look_a(pg, ".dlg"); ck("look A in the new-collection dialog", not bad, str(bad)); pg.keyboard.press("Escape"); settle(pg, 300)
+    colclick(pg, "#colp [data-colnew]"); pg.wait_for_selector(".dlg"); bad = look_a(pg, ".dlg"); ck("look A in the new-collection dialog", not bad, str(bad)); pg.keyboard.press("Escape"); settle(pg, 300)
     # ---------------------------------------------------------------- 9. link an unlinked sound to a video by hand; camera audio from has_audio
     open_clips(r, pg); un = ".cc[data-k$='260226_0042.WAV']"
     ck("has_audio: a video with camera audio and no link says 'Camera audio only', one without says 'No sound'", st["DW0001C023_251020_133522_c5N2P.mxf"] == "Camera audio only" and st["DW0001C024_251020_134107_d7Q4R.mxf"] == "No sound")
@@ -336,9 +366,9 @@ def phone_checks(r, pg):
     pg.click("#selbar >> text=Set fields..."); pg.wait_for_selector(".sd.on"); settle(pg, 500)
     d = rect(pg, "#seldrw"); ck("390: the drawer is a bottom sheet", d["l"] <= 0.5 and d["r"] >= 389 and abs((d["b"] - pg.evaluate("scrollY")) - pg.evaluate("innerHeight")) < 2, str(d)); ck("390: sheet inside the screen", d["h"] <= 0.81 * pg.evaluate("innerHeight") + 2)
     shot(pg, "selection-drawer"); pg.keyboard.press("Escape"); settle(pg, 400); pg.click("#selbar >> text=Clear"); settle(pg, 300)
-    pg.click("#lcol"); settle(pg, 500); cp = rect(pg, "#colp"); ck("390: collections open as an overlay from the left, grid does not move", cp and cp["l"] >= -1 and cp["w"] <= 330, str(cp)); shot(pg, "collections-panel")
-    a = snap(pg, ".cc"); pg.click("#colp >> text=Report: Card A001"); settle(pg, 800); ck("390: choosing a collection closes the overlay and shows its clips", pg.locator(".cc").count() == 5 and not pg.evaluate("document.getElementById('libwrap').classList.contains('col-on')"), str(pg.locator(".cc").count()))
-    shot(pg, "collection-open"); pg.click("#colbar >> text=Show all clips"); settle(pg, 600)
+    a = snap(pg, ".cc"); pg.click("#lcol"); settle(pg, 500); cp = rect(pg, "#colp"); ck("390: collections open as a full-width drawer from the right, grid does not move", cp and cp["r"] >= 389 and cp["w"] >= 388 and not moved(a, snap(pg, ".cc")), str(cp)); shot(pg, "collections-panel")
+    colclick(pg, "#colp >> text=Report: Card A001"); settle(pg, 800); ck("390: choosing a collection shows its clips and the drawer stays open", pg.locator(".cc").count() == 5 and pg.evaluate("!!document.querySelector('#dx-col.on')"), str(pg.locator(".cc").count())); closecol(pg)
+    shot(pg, "collection-open"); barclick(pg, "#colbar >> text=Show all clips"); settle(pg, 600)
     c2 = ".cc[data-k$='DW0001C022_251020_132911_b3K9M.mxf']"; g1 = snap(pg, ".cc, #lib"); pg.click(c2 + " >> text=Details"); pg.wait_for_selector(".drw.on"); settle(pg, 500); ck("390: Details opens a sheet, cards stay put", not moved(g1, snap(pg, ".cc, #lib"))); shot(pg, "details-drawer"); pg.keyboard.press("Escape"); settle(pg, 400)
     ck("390: option B stacks keep the column width", pg.evaluate("[...document.querySelectorAll('.cc-stack')].filter(s => s.querySelector('.cs')).every(s => Math.abs(s.querySelector('.vid').getBoundingClientRect().width - s.querySelector('.cs').getBoundingClientRect().width) < .6)")); ck("390: B no horizontal scroll", pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth"))
 
@@ -386,11 +416,11 @@ def main():
         pg.click("#selbar >> text=Set fields..."); pg.wait_for_selector(".sd.on"); settle(pg, 500); shot(pg, "selection-drawer"); pg.keyboard.press("Escape"); settle(pg, 400); pg.click("#selbar >> text=Clear"); settle(pg, 300)
         pg.click(".cc.vid >> nth=1 >> text=Details"); pg.wait_for_selector(".drw.on"); settle(pg, 500); shot(pg, "details-drawer"); pg.keyboard.press("Escape"); settle(pg, 400)
         pg.click(".cc.vid >> nth=1 >> text=Edit"); pg.wait_for_selector(".drw.on"); settle(pg, 500); shot(pg, "edit-drawer"); pg.keyboard.press("Escape"); settle(pg, 400)
-        shot(pg, "collections-panel"); pg.click("#colp >> text=Report: Card B001"); settle(pg, 700); shot(pg, "collection-open")
-        pg.click("#colbar >> text=Show all clips"); settle(pg, 500)
-        pg.click("#colp [data-colper]"); pg.wait_for_selector(".dlg"); shot(pg, "collection-per-dialog"); pg.keyboard.press("Escape"); settle(pg, 300)
-        pg.click("#colp [data-colnew]"); pg.wait_for_selector(".dlg"); pg.fill("[data-cf=scene]", "15"); pg.select_option("[data-cf=rating]", "3"); shot(pg, "collection-new-dialog"); pg.keyboard.press("Escape"); settle(pg, 300)
-        pg.click('.tab[data-v="reports"]'); pg.wait_for_selector("#nle-open"); shot(pg, "nle-button"); pg.click("#nle-open"); pg.wait_for_selector(".nle-tiles"); settle(pg, 500); shot(pg, "nle-icons"); pg.keyboard.press("Escape"); pg.context.close()
+        shot(pg, "collections-panel"); colclick(pg, "#colp >> text=Report: Card B001"); settle(pg, 700); shot(pg, "collection-open")
+        barclick(pg, "#colbar >> text=Show all clips"); settle(pg, 500)
+        colclick(pg, "#colp [data-colper]"); pg.wait_for_selector(".dlg"); shot(pg, "collection-per-dialog"); pg.keyboard.press("Escape"); settle(pg, 300)
+        colclick(pg, "#colp [data-colnew]"); pg.wait_for_selector(".dlg"); pg.fill("[data-cf=scene]", "15"); pg.select_option("[data-cf=rating]", "3"); shot(pg, "collection-new-dialog"); pg.keyboard.press("Escape"); settle(pg, 300)
+        closecol(pg); pg.click('.tab[data-v="reports"]'); pg.wait_for_selector("#nle-open"); shot(pg, "nle-button"); pg.click("#nle-open"); pg.wait_for_selector(".nle-tiles"); settle(pg, 500); shot(pg, "nle-icons"); pg.keyboard.press("Escape"); pg.context.close()
         # phone, dark and light
         for th in ("dark", "light"):
             r.mock.reset(); CUR.update(w=390, t=th); pg = r.page(390, 844, th); open_clips(r, pg)
@@ -400,7 +430,7 @@ def main():
                 run_light_contrast(pg); scene_shots(r, pg)
                 pg.locator(".cc.vid >> nth=0 >> .cc-sel input").check(); pg.locator(".cc.vid >> nth=2 >> .cc-sel input").check(); settle(pg, 300); shot(pg, "selection-bar")
                 pg.click("#selbar >> text=Set fields..."); pg.wait_for_selector(".sd.on"); settle(pg, 500); shot(pg, "selection-drawer"); pg.keyboard.press("Escape"); settle(pg, 400); pg.click("#selbar >> text=Clear"); settle(pg, 300)
-                pg.click("#lcol"); settle(pg, 500); shot(pg, "collections-panel"); pg.click("#colp >> text=Report: Card A001"); settle(pg, 800); shot(pg, "collection-open"); pg.click("#colbar >> text=Show all clips"); settle(pg, 500)
+                pg.click("#lcol"); settle(pg, 500); shot(pg, "collections-panel"); colclick(pg, "#colp >> text=Report: Card A001"); settle(pg, 800); shot(pg, "collection-open"); barclick(pg, "#colbar >> text=Show all clips"); settle(pg, 500)
                 pg.click(".cc.vid >> nth=1 >> text=Details"); pg.wait_for_selector(".drw.on"); settle(pg, 500); shot(pg, "details-drawer"); pg.keyboard.press("Escape"); settle(pg, 400)
             if th == "dark":
                 scene_shots(r, pg)

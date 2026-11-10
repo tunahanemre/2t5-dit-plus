@@ -90,20 +90,20 @@
 .sd-act{display:flex;flex-wrap:wrap;gap:8px}.sd-act .btn.pri{flex:1 1 100%}
 .dk-fields .cl-f{display:grid;grid-template-columns:1fr 1fr;gap:10px}.dk-fields .f{min-width:0}.dk-fields .f input,.dk-fields .f select{width:100%}.dk-fields .fl{grid-column:1/-1}.dk-fields:focus{outline:none}
 
-/* ---------- collections ---------- */
-.lib-wrap{display:block}.colp:empty{display:none}
-.colp{display:none;flex-direction:column;background:var(--surface);min-height:0}
-.colp>header{flex:none;display:flex;justify-content:space-between;align-items:center;padding:8px 8px 4px 12px}.colp h3{margin:0;font:700 11.5px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
-.colp h4{margin:12px 12px 4px;font:700 10.5px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--faint)}
-.col-act{flex:none;display:flex;gap:6px;padding:4px 10px 8px}.col-act .btn{flex:1 1 0;min-width:0;padding:0 6px}
-.col-scroll{flex:1;overflow:auto;padding-bottom:10px;overscroll-behavior:contain}
-.col-list{list-style:none;margin:0;padding:0 6px}.col-list li{display:flex;align-items:stretch}
-.col-it{flex:1 1 auto;min-width:0;height:34px;display:flex;align-items:center;gap:8px;padding:0 8px;border:1px solid transparent;background:none;color:var(--ink);text-align:left;font:600 12.5px var(--sans)}
+/* ---------- collections: a drawer (ui/drawer.css family, same side and width as the Drives drawer; built in clipbrowse.js) ---------- */
+.lib-wrap{display:block}
+.col-body{padding:var(--s4) var(--s5) var(--s5)}
+.col-act{display:flex;flex-wrap:wrap;gap:var(--s3);margin:0 0 var(--s4)}
+.col-act .btn{flex:1 1 220px;min-width:0;height:auto;min-height:var(--tap);padding:8px var(--s4);white-space:normal;text-align:center;line-height:1.3}   /* full labels, never cut: they wrap or stack */
+.col-body h4{margin:var(--s5) 0 var(--s2);font:700 11px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--faint)}
+.col-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:var(--s1)}.col-list li{display:flex;align-items:stretch;gap:var(--s1)}
+.col-it{flex:1 1 auto;min-width:0;min-height:var(--tap);display:flex;align-items:center;gap:var(--s3);padding:8px var(--s3);border:1px solid transparent;background:none;color:var(--ink);text-align:left;font:600 14px/1.35 var(--sans)}
 .col-it:hover{background:var(--surface2)}.col-it[aria-pressed=true]{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
-.col-nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.col-it small{flex:none;font:700 10.5px var(--mono);color:var(--muted)}
-.col-x{flex:none;width:30px;border:1px solid transparent;background:none;color:var(--faint);font-size:17px;line-height:1;padding:0}
+.col-nm{flex:1;min-width:0;white-space:normal;overflow-wrap:anywhere}.col-it small{flex:none;font:700 12px var(--mono);color:var(--muted)}
+.col-x{flex:none;width:var(--tap);border:1px solid transparent;background:none;color:var(--faint);font-size:19px;line-height:1;padding:0}
 button.col-x:hover{color:var(--bad-text);background:var(--surface2)}
-.col-empty{margin:12px}
+.col-empty{margin:var(--s4) 0 0;line-height:1.5;max-width:var(--read-max)}
+body.dx-open .dlg-bg{z-index:160}   /* a dialog opened from a drawer (New smart collection...) sits above it */
 .colbar{display:flex;align-items:center;gap:var(--s2);height:44px;margin:0 0 var(--s2);padding:0 10px;border:1px solid transparent;min-width:0}
 .colbar.on{border-color:var(--accent);background:var(--accent-soft)}
 .cb-k{flex:none;font:700 10.5px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}.colbar.on .cb-k{color:var(--accent)}
@@ -111,15 +111,6 @@ button.col-x:hover{color:var(--bad-text);background:var(--surface2)}
 .cp-list{display:flex;flex-direction:column;gap:8px;margin:10px 0}
 .cp-it{display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--line2);background:var(--surface2);cursor:pointer}
 .cp-it:has(input:checked){border-color:var(--accent);background:var(--accent-soft)}.cp-it span{display:flex;flex-direction:column;gap:2px}.cp-it small{color:var(--muted);font-size:12px}
-@media (min-width:1100px){
-  .lib-wrap.col-on{display:grid;grid-template-columns:248px minmax(0,1fr);gap:var(--s4);align-items:start}
-  .lib-wrap.col-on .colp{display:flex;position:sticky;top:64px;max-height:calc(100dvh - 84px);border:1px solid var(--line)}
-  .colp .col-close{display:none}
-}
-@media (max-width:1099px){
-  .lib-wrap .colp{display:flex;position:fixed;top:0;left:0;bottom:0;z-index:85;width:min(320px,92vw);border-right:1px solid var(--line2);box-shadow:var(--shadow);transform:translateX(-104%);visibility:hidden;transition:transform .26s var(--ease),visibility 0s .26s;padding-bottom:var(--nav-h,0px)}
-  .lib-wrap.col-on .colp{transform:none;visibility:visible;transition:transform .26s var(--ease),visibility 0s}
-}
 
 /* ---------- real NLE app icons ---------- */
 .nle .nle-ic{display:block;width:46px;height:46px;margin-bottom:6px;object-fit:contain}
@@ -131,7 +122,7 @@ button.col-x:hover{color:var(--bad-text);background:var(--surface2)}
   .cc-sel,.cc-flag{width:36px;height:36px}.cc-stars button{width:26px;height:34px}.cc-strip{height:36px}.cc .cl-play{bottom:36px}
   .cc-dur{display:none}.cbtn{font-size:10px;letter-spacing:.02em}.cc-btn{gap:5px;padding:6px 6px 8px}.cc-nm{padding:0 6px}.cc-st{padding:0 6px}
   .cs-tg{width:34px;height:34px}.cs-ck{width:26px;height:26px}.cs-ck input{width:18px;height:18px}.selbar{padding:4px 6px}
-  .lsnd-l{display:none}.col-it{height:44px}.col-x{width:44px}
+  .lsnd-l{display:none}.col-it{min-height:44px}.col-x{width:44px}
   .sd{top:auto;left:0;right:0;width:auto;max-height:80dvh;border-left:0;border-top:1px solid var(--line2);transform:translateY(104%)}.sd.on{transform:none}
   .sd-grid,.dk-fields .cl-f{grid-template-columns:1fr 1fr}
   .colbar.on .cb-k,.colbar.on .cb-c{display:none}.colbar{height:44px}

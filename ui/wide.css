@@ -1,0 +1,35 @@
+/* WIDE LAYOUT (feat/wide-layout). Loaded LAST (after shell.css), layout only: widths and grids, no colours, no markup.
+   What it does, in order: (1) the page column grows from 1500 to 1800 px (still centred, ONE width for every tab, so nothing moves when you switch tabs or a banner appears); (2) Offload / Drives cards sit
+   in a grid with a FIXED number of columns (1 below 1600 px of window, 2 from 1600 px: the count depends on the window only, never on how many cards there are, so a card never changes width when data arrives);
+   (3) Clips grid fills the width (auto-fill tracks of 260 px minimum); (4) Settings, Reports and Offload sections stay on their own 12-column grid (two across, 880 px each at 1800); (5) long TEXT keeps a readable line (about 80 characters) however wide the page is.
+   Phone (max-width 760 px) is untouched: every width rule here is inside a min-width media query. Other branches own the markup of the cards (fix/no-target-no-copied), Dailies (ui_dailies_layout) and the alert colours: do not put those here. */
+:root{--page-max:1800px;--read-max:62ch}
+
+@media (min-width:761px){
+  main,.phead{max-width:var(--page-max)}
+}
+
+/* the card tiles: Offload "Cards and drives" (#grid) and the Drives tab (.dx-grid) */
+@media (min-width:761px){
+  .grid{grid-template-columns:minmax(0,1fr)}
+}
+@media (min-width:1600px){
+  .grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+
+/* Clips, grid view: as many 260 px tracks as fit (4 at 1280 and 1440, 6 from 1800); the track count follows the window, never the data */
+@media (min-width:1101px){
+  .lib-grid .lbody{grid-template-columns:repeat(auto-fill,minmax(260px,1fr))}
+}
+
+/* readable lines: prose never runs wider than about 85 characters (62ch); boxes, tables, grids and fields keep the full width */
+@media (min-width:761px){
+  #main p,#main .note,#main .where,#main .small.muted,#main dd,.lede,.rdy-need{max-width:var(--read-max)}
+  #main .note.wide,#main .sx>.note{max-width:var(--read-max)}
+  #main table p,#main table .where,#main table .note,#main .dc p,#main .dc .where,#main .dc .note,#main .dc dd,#main .calc p,#main .calc dd{max-width:none}
+}
+
+/* Reports: "Made reports" is one list, the whole width (the other pages keep their two-across sections) */
+@media (min-width:761px){
+  body[data-view="reports"] #main [data-sec][data-scope]:not([data-scope=job]){grid-column:1/-1}
+}
