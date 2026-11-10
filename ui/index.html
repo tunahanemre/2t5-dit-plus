@@ -29,15 +29,15 @@
 <link rel="stylesheet" href="/lanes.css"><link rel="stylesheet" href="/clipbrowse.css"><link rel="stylesheet" href="/sync-tab.css"><!-- SYNC+ / Sync tab lanes page -->
 <link rel="stylesheet" href="/macs.css"><!-- MACS: header icons, tooltip, popup -->
 <link rel="stylesheet" href="/newcard.css">
-<link rel="stylesheet" href="/modelpick.css">
+<link rel="stylesheet" href="/modelpick.css"><link rel="stylesheet" href="/projswitch.css">
 <link rel="stylesheet" href="/shell.css"><link rel="stylesheet" href="/wide.css"><!-- WIDE LAYOUT: page width, card grids, readable text (last) --><!-- UI2: header, rail, phone bar, spacing scale (last: wins over the older files) -->
-<script src="/theme.js"></script>
+<script src="/theme.js"></script><script src="/projswitch.js"></script>
 </head>
 <body>
 <div class="app">
   <header class="top">
     <!-- BRAND:begin (one element: 2T5 mark + DIT+ wordmark; opens About) --><button type="button" class="brand" id="brand" aria-label="2T5 DIT+ by 2T5 Film. About"><span class="mk" aria-hidden="true"></span><span class="b-txt">DIT+</span></button><!-- BRAND:end -->
-    <button class="chip" id="proj" title="Project and shooting day. Opens Setup."></button>
+    <button class="chip" id="proj" title="Active project. Click to switch project" aria-haspopup="menu" aria-expanded="false"></button>
     <span id="dayc" hidden></span>
     <span class="grow"></span>
     <div class="macs stat neutral" id="stat" role="group" aria-label="Macs in this team" data-count="0"></div><!-- MACS: one computer icon per Mac, drawn by macs.js from the team list -->

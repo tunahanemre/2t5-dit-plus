@@ -114,7 +114,7 @@ function driveCard(c) {
   if (assignable) ['A', 'B'].forEach((r) => { const h = ((S.st.cards || []).find((x) => x.type === 'drive' && x.role === r && x.drive_id !== c.drive_id)); btn.push(`<button class="btn${h ? '' : ' pri'}" data-a="assigntile" data-id="${c.drive_id}" data-role="${r}" title="${h ? 'Replaces ' + esc(h.name) + ' as Copy ' + r : 'Offloads are copied onto this drive'}">Use as Copy ${r}${h ? ' (replaces ' + esc(h.name) + ')' : ''}</button>`); });
   if (!S.ro && c.attached && c.mount && c.state !== 'Not attached') btn.push(ejectBtn(c.key, c.mount, c.name, 'Eject drive'));
   /* calc-layout: wide landscape card (dm = name + chips, ds = status, foot = actions), names on one line via nmHtml (layout.js) */
-  return `<article class="dc dr" data-key="${esc(c.key)}"><div class="dm"><h3><button class="grip" data-grip aria-label="Drag to reorder"><i></i><i></i><i></i></button>${nmHtml(c.name)}${c.role ? `<span class="chip ok">Copy ${esc(c.role)}</span>` : ''}<span class="chip">drive</span></h3></div>
+  return `<article class="dc dr" data-key="${esc(c.key)}"><div class="dm"><h3><button class="grip" data-grip aria-label="Drag to reorder"><i></i><i></i><i></i></button>${nmHtml(c.name)}<span class="dr-chips">${c.role ? `<span class="chip ok">Copy ${esc(c.role)}</span>` : ''}<span class="chip">drive</span></span></h3></div>
   <div class="ds"><div class="state ${tone}">${esc(c.state)}</div>
   ${pct != null ? `<span class="bar ${pct > 90 ? 'warn' : ''}" ${barA(pct, 'Space used on ' + c.name)}><i style="width:${pct}%"></i></span><div class="where">${fb(free)} free of ${fb(c.capacity)}${c.days_left != null ? ` · about ${c.days_left} shooting day${c.days_left === 1 ? '' : 's'} left${c.days_estimate ? ' (estimate)' : ''}` : ''}</div>` : ''}
   ${assignable ? '<div class="note info">This drive is not used yet. Choose Copy A or Copy B and every offload is copied onto it.</div>' : (c.state === 'Unassigned' && !S.ro && c.attached ? '<div class="note info">Pick or create a project in Setup, then choose Copy A or Copy B for this drive.</div>' : '')}
@@ -130,7 +130,7 @@ function otherCard(c) {
   const why = remembered ? 'Backup drive, not set up yet.' : (c.why || '') + '.';
   const tgtOff = c.target_allowed === false;
   const acts = S.ro ? '' : `${never || remembered ? '' : `<button class="btn" data-a="markcard" data-mount="${esc(c.mount)}">This is a camera card</button>`}<button class="btn" data-a="prepare" data-mount="${esc(c.mount)}"${tgtOff ? ' disabled' : ''}>${remembered ? 'Set up' : 'Use as backup drive'}</button>`;
-  return `<article class="dc dr" data-key="${esc(c.key)}"><div class="dm"><h3><button class="grip" data-grip aria-label="Drag to reorder"><i></i><i></i><i></i></button>${nmHtml(c.name)}<span class="chip">unknown drive</span></h3></div>
+  return `<article class="dc dr" data-key="${esc(c.key)}"><div class="dm"><h3><button class="grip" data-grip aria-label="Drag to reorder"><i></i><i></i><i></i></button>${nmHtml(c.name)}<span class="dr-chips"><span class="chip">unknown drive</span></span></h3></div>
   <div class="ds"><div class="where">${esc(why)} ${fb(c.capacity)}. Nothing was done to it.</div>${tgtOff ? `<div class="dv-block" role="note" data-tgt-why>${esc(c.target_blocked_why || 'This is a system drive, so it can never be a backup drive.')}</div>` : ''}</div>
   <div class="foot">${acts}</div></article>`;
 }
@@ -436,7 +436,7 @@ document.addEventListener('keydown', (e) => { if (e.key !== 'Escape') return; co
 document.addEventListener('change', async (e) => { const k = e.target.dataset && e.target.dataset.set; if (k) { await act('/settings', { [k]: e.target.checked }, 'Saved'); } });
 document.addEventListener('click', async (e) => {
   const b = e.target.closest('button'); if (!b) return; const a = b.dataset.a, id = b.dataset.id;
-  if (b.id === 'proj') return show('setup');
+  if (b.id === 'proj') return;                                                                  /* the project switcher (projswitch.js) opens the menu */
   if (b.id === 'theme' || b.dataset.themeSet) return;
   if (b.closest('#stat') && window.DITMacs && DITMacs.click(b)) return;                                  /* a Mac icon: the popup with its Tailscale details (macs.js) */
   if (b.closest('#stat') || b.id === 'cbmore') { return openStatus($('#stp').hidden); }
