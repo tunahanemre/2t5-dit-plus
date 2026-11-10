@@ -170,7 +170,7 @@ def _gzip(data):
 _pt = os.environ.get("DIT_PAGE_TOKEN")
 PAGE_TOKEN = None if _pt == "off" else (_pt or __import__("secrets").token_urlsafe(24))
 # Settings that decide where data goes or who may act: loopback owner only, even when 'remote actions' is on.
-OWNER_SETTINGS = {"nudge_on", "nudge_state", "drive_format_enabled", "card_format_allowed", "format_countdown_s", "tailnet_media", "slate_ai_provider", "slate_ai_mode", "slate_ai_base_url", "slate_ai_model", "slate_agent_fill", "drive_copy_enabled", "remote_actions", "export_folder",
+OWNER_SETTINGS = {"telegram_mode", "nudge_on", "nudge_state", "drive_format_enabled", "card_format_allowed", "format_countdown_s", "tailnet_media", "slate_ai_provider", "slate_ai_mode", "slate_ai_base_url", "slate_ai_model", "slate_agent_fill", "drive_copy_enabled", "remote_actions", "export_folder",
                   "assets_url", "group_rotate", "group_rotate_days",
                   "clearance_verify_max_hours", "day_close_requires_clearance", "decode_budget_min", "gap_alert_after_min", "timecode_mode", "sync_multicam", "media_mode"}      # card-safety knobs and the ones that change deliverables: this Mac's own window only
 _PAGE_PATH = re.compile(r"^/api/((project|report)/\d+/(delete|restore)|collections/\d+/(hide|restore))$")
@@ -1292,6 +1292,10 @@ def _rb(q, body, h):
     elif lvl == "shootday":
         d = db.one("SELECT project_id FROM shoot_day WHERE id=?", (int(body["id"]),))
         reports.issue(reports3.shootday_doc(int(body["id"]), opts=body.get("opts")), reports._roots_for_project(d["project_id"]))
+    try:                                                                       # only a report someone asked for in the app (this route) is a Telegram completion; automatic ones are not
+        notify.alert("report_built", "Report built (%s%s)." % (lvl, (" #%s" % body["id"]) if body.get("id") is not None else ""), level="ok", dedupe="reportbuilt:%s:%s" % (lvl, body.get("id", body.get("job_id"))))
+    except Exception:
+        pass
     return {"ok": True}
 
 @route("GET", "/api/export/options")
@@ -1642,6 +1646,7 @@ def _set(q, body, h):
             if k == "algo" and v not in chain.engine.ALGOS: raise ValueError("checksum type is one of: %s" % ", ".join(chain.engine.ALGOS))
             if k == "timecode_mode" and v not in ("jammed", "record-run", "hour-per-roll", "none"): raise ValueError("timecode_mode is jammed, record-run, hour-per-roll or none")
             if k == "sync_multicam" and not isinstance(v, bool): raise ValueError("sync_multicam is on or off")
+            if k == "telegram_mode" and v not in notify.MODES: raise ValueError("telegram_mode is 'important' (completions and failures only) or 'everything'")
             if k == "media_mode" and v not in ("raw", "dailies"): raise ValueError("media_mode is raw or dailies")
             if k == "day_close_requires_clearance" and not isinstance(v, bool): raise ValueError("day_close_requires_clearance is on or off")
             for nk, lo, hi, what in (("clearance_verify_max_hours", 0.5, 720, "hours, 0.5 to 720"), ("gap_alert_after_min", 1, 1440, "minutes, 1 to 1440"), ("decode_budget_min", 0, 240, "minutes, 0 to 240 (0 leaves the whole decode check to the idle worker)")):

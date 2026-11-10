@@ -3,6 +3,9 @@
 * send-only: this module never reads Telegram updates, takes no commands;
 * token + chat id come from the Telegram env file (DIT_TELEGRAM_ENV) (DIT_TG_TOKEN, DIT_TG_CHAT_ID, mode 600), never from code,
   never logged; until that file exists (or while offline) messages stay queued in the DB and go out in order when they can;
+* TIERS (2026-11-10): Telegram gets only completions (offload verified, day closed, card formatted, report built) and big fails (copy failed, verify/MHL
+  mismatch, drive unplugged or full mid-copy, server down, sync broken over 30 min). Everything else stays in the alert bell. Setting `telegram_mode`:
+  "important" (default) or "everything". See tg_tier() / wants_telegram();
 * one message per event, grouped per card via the dedupe key: the same condition never alerts twice while it is active;
 * a backlog of more than 5 queued messages goes out as ONE digest.
 """
@@ -16,11 +19,52 @@ _flush_lock = threading.Lock()
 _stats = {"configured": False, "last_ok": None, "last_error": None}
 
 
+# ---- which alerts go to Telegram
+# Every alert is always in the app's alert bell. Telegram carries only COMPLETIONS and BIG FAILS unless the setting `telegram_mode` is "everything".
+TG_COMPLETIONS = frozenset({
+    "safe",              # an offload done and verified (two verified copies)
+    "day_summary",       # a day closed
+    "card_formatted",    # a card formatted
+    "report_built",      # a report built because he asked for it
+})
+TG_FAILS = frozenset({
+    "card_halted", "blocked",                    # the copy stopped
+    "mhl_failed", "source_mismatch",             # MHL / source mismatch
+    "done_job_incomplete",                       # a job marked done that is not
+    "one_copy", "drive_missing", "card_removed",  # a drive or the card unplugged mid-copy
+    "internal_full",                             # the Mac's disk full
+    "server_down", "sync_broken",                # the server unreachable / replication broken for more than 30 min
+})
+TG_FAILS_IF_BAD = frozenset({"copy_error", "verification_failed"})   # a soft Drive-copy (role D) failure is level 'warn' and stays in the bell
+MODES = ("important", "everything")
+
+
+def tg_tier(kind, level):
+    """'completion' | 'fail' | 'bell': the tier of one alert. Pure; the tier mapping the tests pin."""
+    if kind in TG_COMPLETIONS:
+        return "completion"
+    if kind in TG_FAILS or (kind in TG_FAILS_IF_BAD and level == "bad"):
+        return "fail"
+    return "bell"
+
+
+def wants_telegram(kind, level, mode=None):
+    """Should this alert be sent to Telegram under `mode`? 'everything' sends every alert the caller allowed; anything else (the default) only completions and big fails."""
+    if mode == "everything":
+        return True
+    return tg_tier(kind, level) != "bell"
+
+
 def alert(kind, text, card_key=None, level="warn", dedupe=None, job_id=None, project_id=None, telegram=True):
     """Record an alert. Returns the id, or None when the same condition is already active (dedupe)."""
     if dedupe:
         if db.one("SELECT id FROM alert WHERE dedupe=? AND active=1", (dedupe,)):
             return None
+    if telegram:
+        t, _c = creds()
+        # with a Telegram bot set up, only the tiers above go to it; without one (a fresh install) the alert still goes to Notification Center as before
+        if t and not wants_telegram(kind, level, db.get_setting("telegram_mode", "important")):
+            telegram = False
     aid = db.run("INSERT INTO alert(dedupe,card_key,kind,level,text,created,tg_state,job_id,project_id) VALUES(?,?,?,?,?,?,?,?,?)",
                  (dedupe, card_key, kind, level, text, db.now(), "pending" if telegram else "off", job_id, project_id))
     _wake.set()
@@ -48,7 +92,7 @@ def creds():
 def status():
     t, c = creds()
     q = db.one("SELECT COUNT(*) n FROM alert WHERE tg_state='pending'")["n"]
-    return {"configured": bool(t), "channel": "telegram" if t else "mac", "queued": q, "last_ok": _stats["last_ok"], "last_error": _stats["last_error"]}
+    return {"configured": bool(t), "channel": "telegram" if t else "mac", "mode": db.get_setting("telegram_mode", "important"), "queued": q, "last_ok": _stats["last_ok"], "last_error": _stats["last_error"]}
 
 
 def _post(token, chat, text):

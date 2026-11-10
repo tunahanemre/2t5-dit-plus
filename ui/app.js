@@ -306,7 +306,12 @@ async function viewAlerts() {
   const vir = (window.DITAlerts && DITAlerts.virtual) ? DITAlerts.virtual() : [];                /* the link alert ("The other Mac is away") is raised here, not by the server */
   const row = (x, live) => `<tr><td>${esc(x.created)}</td><td>${esc(x.card_key || '')}</td><td>${esc(x.text)}</td><td>${live && !S.ro ? `<button class="btn" data-a="dismissa" data-id="${x.id}">Dismiss</button>` : ''}</td></tr>`;
   const vrow = (x) => `<tr data-virtual="${esc(x.kind)}"><td>${esc(x.created ? madeAt(x.created) : "now")}</td><td>${esc(x.card_key || "Link")}</td><td>${esc(x.text)}</td><td><button class="btn" data-a="linkdetails">Details</button></td></tr>`;
-  $('#main').innerHTML = `<div class="muted small" style="margin-bottom:8px">${a.telegram.configured ? `Telegram: on · ${a.telegram.queued} queued · last sent ${esc(a.telegram.last_ok || 'never')}${a.telegram.last_error ? ' · last error ' + esc(a.telegram.last_error) : ''}` : 'Alerts also appear in macOS Notification Center. Telegram is optional and not set up.'}</div>
+  const tgMode = a.telegram.mode;                                                              /* an older server does not send it: no switch */
+  const tgBox = tgMode === undefined ? '' : `<fieldset class="dv-fs" id="tg-mode-box"><legend>Telegram</legend>
+    <label class="chk"><input type="radio" name="tg-mode" value="important" ${tgMode !== 'everything' ? 'checked' : ''} ${S.ro ? 'disabled' : ''}> Completions and failures only (default)</label>
+    <label class="chk"><input type="radio" name="tg-mode" value="everything" ${tgMode === 'everything' ? 'checked' : ''} ${S.ro ? 'disabled' : ''}> Everything</label>
+    <div class="muted small">Completions: an offload verified, a day closed, a card formatted, a report built. Failures: a copy failed, a verify or MHL mismatch, a drive unplugged or full, the server down, sync broken for over 30 minutes. Everything else stays in this list.</div></fieldset>`;
+  $('#main').innerHTML = `${tgBox}<div class="muted small" style="margin-bottom:8px">${a.telegram.configured ?`Telegram: on · ${a.telegram.queued} queued · last sent ${esc(a.telegram.last_ok || 'never')}${a.telegram.last_error ? ' · last error ' + esc(a.telegram.last_error) : ''}` : 'Alerts also appear in macOS Notification Center. Telegram is optional and not set up.'}</div>
   ${act1.length || vir.length ? `<table><tr><th>When</th><th>Card</th><th>Alert</th><th></th></tr>${vir.map(vrow).join('')}${act1.map((x) => row(x, true)).join('')}</table>` : '<div class="panel list-empty">Nothing needs attention.</div>'}
   ${old.length ? `<details class="panel sec2" style="margin-top:12px"><summary>Earlier alerts (${old.length})</summary><table><tr><th>When</th><th>Card</th><th>Alert</th><th></th></tr>${old.map((x) => row(x, false)).join('')}</table></details>` : ''}`;
 }
@@ -477,6 +482,8 @@ document.addEventListener('toggle', (e) => { const t = e.target; if (t.matches &
 document.addEventListener('click', (e) => { $$('details.mm[open]').forEach((o) => { if (!o.contains(e.target)) o.open = false; }); });
 document.addEventListener('keydown', (e) => { if (e.key !== 'Escape') return; const o = document.querySelector('details.mm[open]'); if (!o) return; o.open = false; const s = o.querySelector('summary'); if (s) s.focus(); e.stopPropagation(); }, true);
 document.addEventListener('change', async (e) => { const k = e.target.dataset && e.target.dataset.set; if (k) { await act('/settings', { [k]: e.target.checked }, 'Saved'); } });
+/* Telegram tier: completions and failures only (default) or everything. The bell always shows every alert. */
+document.addEventListener('change', async (e) => { if (e.target.name !== 'tg-mode') return; const r = await act('/settings', { telegram_mode: e.target.value }, 'Saved'); if (!r) return show('alerts'); });
 document.addEventListener('click', async (e) => {
   const b = e.target.closest('button'); if (!b) return; const a = b.dataset.a, id = b.dataset.id;
   if (b.id === 'proj') return;                                                                  /* the project switcher (projswitch.js) opens the menu */

@@ -445,7 +445,39 @@ class Replicator(threading.Thread):
                 return False
         return True
 
+    BROKEN_AFTER_S = 30 * 60                      # sync broken for more than this long = a big fail (Telegram); shorter hiccups stay silent
+    BROKEN_STATES = ("offline", "version", "primary_gone", "stale_primary", "reseed", "error", "volume")
+
     def tick(self):
+        try:
+            self._tick()
+        finally:
+            self._broken_watch()
+
+    def _broken_watch(self, now=None):
+        """One alert when the link has been broken (primary unreachable or not applying) for more than 30 minutes; resolved when it is healthy again."""
+        try:
+            from . import notify
+            now = time.time() if now is None else now
+            st = self.st["state"]
+            if st in self.BROKEN_STATES:
+                since = getattr(self, "_broken_since", None) or now
+                self._broken_since = since
+                if now - since >= self.BROKEN_AFTER_S and not getattr(self, "_broken_alerted", False):
+                    kind = "server_down" if st == "offline" else "sync_broken"
+                    text = ("The primary DIT server has not answered for %d min (%s)." % ((now - since) // 60, self.st.get("detail") or "no answer")) if st == "offline" else \
+                           ("Sync with the primary has been broken for %d min: %s" % ((now - since) // 60, self.st.get("detail") or st))
+                    notify.alert(kind, text, card_key="Sync", level="bad", dedupe="syncbroken")
+                    self._broken_alerted = True
+            else:
+                self._broken_since = None
+                if getattr(self, "_broken_alerted", False):
+                    notify.resolve("syncbroken")
+                    self._broken_alerted = False
+        except Exception:
+            log.exception("sync broken watch")
+
+    def _tick(self):
         if not self.volume_ok():
             return
         try:

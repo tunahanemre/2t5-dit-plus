@@ -238,6 +238,7 @@ def test_static_no_delete_or_format_code_in_the_package():
 
 
 def test_unknown_card_is_copied_into_unresolved_then_resolved_without_recopy(w):
+    db.set_setting("telegram_mode", "everything")     # asserts the alert text reaches Telegram; by default this kind stays in the bell
     new_project(w, cams=(("Cam A", "Sony", "ILME-FX6", "SERIAL-A", "Ayse"), ("Cam B", "Sony", "ILME-FX6", "SERIAL-B", "Bora")))
     a = drive(w, "DRV_A", "A"); b = drive(w, "DRV_B", "B")
     n = card(w, "MYSTERY", serial="NOBODYS-SERIAL"); plug(w, n)
@@ -272,6 +273,7 @@ def test_files_alone_identify_an_unknown_card(w):
 
 
 def test_card_and_files_disagree_goes_to_unresolved_with_alert(w):
+    db.set_setting("telegram_mode", "everything")     # asserts the alert text reaches Telegram; by default this kind stays in the bell
     new_project(w, cams=(("Cam A", "Sony", "ILME-FX6", "4201234", "Ayse"), ("Cam B", "Sony", "ILME-FX6", "9999999", "Bora")))
     a = drive(w, "DRV_A", "A"); b = drive(w, "DRV_B", "B")
     n = card(w, "CAMA_A001", serial="4201234"); reg(w, n, "B02", "Cam B", "Bora")          # roster says Cam B, files say Cam A
@@ -323,6 +325,7 @@ def test_audit_log_is_chained_and_tamper_evident(w):
 
 def test_telegram_queue_offline_digest_and_token_never_leaks(w, caplog):
     new_project(w)
+    db.set_setting("telegram_mode", "everything")             # this test is about the queue and digest mechanics, with arbitrary alert kinds (tiers: test_telegram_tiers.py)
     w.tg.fail = True
     for i in range(7):
         notify.alert("t%d" % i, "queued message %d" % i, card_key="Cam A · A01", dedupe="q%d" % i)
