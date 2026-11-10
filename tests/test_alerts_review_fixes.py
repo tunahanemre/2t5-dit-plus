@@ -1,5 +1,5 @@
 """BC-3: Undo only brings back an alert a person dismissed, not one that ended by itself. dp-02: old failures stay in the page's alert list behind routine rows.
-dp-07: a waiting card is a warning."""
+dp-07: a waiting card is info, not a warning and never red; see test_alert_severity.py."""
 import json, urllib.request, urllib.error
 import pytest
 from dit import db, notify, api
