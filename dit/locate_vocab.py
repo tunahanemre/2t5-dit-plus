@@ -56,7 +56,7 @@ def norm_label(label):
 
 
 def clean_phrase(p):
-    s = re.sub(r"\s+", " ", re.sub(r"[<>\[\]{}|]", " ", str(p or "")).strip().lower())
+    s = re.sub(r"\s+", " ", re.sub(r"[\x00-\x1f\x7f<>\[\]{}|,]", " ", str(p or "")).strip().lower())
     if not s:
         return None
     if len(s) > MAX_PHRASE_LEN:

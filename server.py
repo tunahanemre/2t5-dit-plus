@@ -1619,6 +1619,8 @@ def _gi(q, body, h):
 
 @route("POST", "/api/settings")
 def _set(q, body, h):
+    if any(str(k).startswith("locate_") for k in body):
+        raise ValueError("locate settings use /api/locate/settings")
     unknown = sorted(k for k in body if k not in config.DEFAULTS and k != "active_project_id")       # active_project_id is handled below, it has no default
     if unknown: raise ValueError("no such setting: %s" % ", ".join(unknown))              # never 'Saved' for a name that saves nothing
     if h.read_only and OWNER_SETTINGS & set(body):
@@ -2119,9 +2121,7 @@ def _loc(fn, *a, **k):
 def _locate_changes(q, body, h):
     """The node route: the rows this Mac authored (or, with author = the requester's own slot, the copy it holds of the requester's rows). Signed in a group, bearer for the hand-made pair."""
     slot = _nauth(h); _need_node()
-    rs = slot if slot is not None else h.headers.get("X-DIT-Slot")
-    try: rs = int(rs) if rs not in (None, "") else None
-    except (TypeError, ValueError): rs = None
+    rs = int(slot) if slot is not None else ((1 - node.slot()) if node.slot() in (0, 1) else None)
     try: au = int(q["author"]) if q.get("author") not in (None, "") else None
     except ValueError: return 400, {"error": "author is a slot number"}
     return _loc(locate_sync.serve, int(q.get("after", 0) or 0), int(q.get("limit", locate_sync.PAGE) or locate_sync.PAGE), au, rs)
@@ -2130,7 +2130,11 @@ def _locate_changes(q, body, h):
 def _locate_state(q, body, h): return locate_api.state()
 
 @route("GET", "/api/locate/settings")
-def _locate_settings(q, body, h): return _loc(locate_api.settings_get, int(q["project"]) if q.get("project") not in (None, "") else None)
+def _locate_settings(q, body, h):
+    res = _loc(locate_api.settings_get, int(q["project"]) if q.get("project") not in (None, "") else None)
+    if h.read_only and isinstance(res, dict) and isinstance(res.get("model"), dict):
+        res = {**res, "model": {**res["model"], "dir": "", "python": ""}}
+    return res
 
 @route("GET", "/api/locate/clips")
 def _locate_clips(q, body, h): return _loc(locate_api.clips_by_id, [x for x in (q.get("ids") or "").split(",") if x][:300])
@@ -2145,7 +2149,13 @@ def _locate_boxes(q, body, h): return _loc(locate_api.boxes, q.get("clip") or ""
 def _locate_estimate(q, body, h): return _loc(locate_api.estimate, q)
 
 @route("GET", "/api/locate/doctor")
-def _locate_doctor(q, body, h): return locate_api.doctor()
+def _locate_doctor(q, body, h):
+    if h.read_only:
+        return 403, {"error": "loopback only"}
+    sfs = (h.headers.get("Sec-Fetch-Site") or "").lower()
+    if sfs and sfs not in ("same-origin", "none"):
+        return 403, {"error": "same-origin only"}
+    return locate_api.doctor()
 
 @route("GET", "/api/locate/search")
 def _locate_search(q, body, h): return _loc(locate_api.search, q.get("q"), int(q["project"]) if q.get("project") not in (None, "") else None)

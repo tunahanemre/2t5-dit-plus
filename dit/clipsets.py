@@ -342,16 +342,24 @@ def per_values(by, project_id=None):
 
 def _object_values(project_id=None, limit=40):
     """The labels the object finder found (on at least one clip), most clips first; with a project, only in that project's clips.  None found yet -> a plain refusal with the next step."""
-    rs = db.q("SELECT t.label, COUNT(*) n FROM locate_tag t JOIN job j ON j.id=t.job_id %s GROUP BY t.label ORDER BY n DESC, t.label LIMIT ?"
-              % ("WHERE j.project_id=?" if project_id is not None else ""), ((int(project_id), limit) if project_id is not None else (limit,)))
-    if not rs:
+    from . import locate_vocab as V, visible
+    dead = visible.deleted_project_ids()
+    rs = db.q("SELECT t.label, j.project_id FROM locate_tag t JOIN job j ON j.id=t.job_id %s"
+              % ("WHERE j.project_id=?" if project_id is not None else ""), ((int(project_id),) if project_id is not None else ()))
+    counts = {}
+    for r in rs:
+        if r["project_id"] in dead or r["label"] in V.OFF_LABELS:
+            continue
+        counts[r["label"]] = counts.get(r["label"], 0) + 1
+    if not counts:
         raise ValueError("no objects found yet. Press Find objects first; the collections can be made as soon as the first clips have results")
-    return [r["label"] for r in rs]
+    return [lab for lab, _n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:limit]]
 
 
 def create_per(by, project_id=None):
     """One smart collection per distinct value of scene | camera | day | card | object. A value that already has a live collection with the same filter is skipped.
     -> {"created": [...], "skipped": n}"""
+    from . import locate_vocab as V
     if by not in PER:
         raise ValueError("by is one of: " + ", ".join(PER))
     if project_id not in (None, ""):
@@ -371,7 +379,8 @@ def create_per(by, project_id=None):
         if (project_id, src) in live_existing:
             skipped += 1
             continue
-        nm = "%s %s" % (label, v) if by != "day" or not str(v).upper().startswith("D") else str(v)
+        suffix = " (possible)" if by == "object" and V.DISPLAY_GATE.get(str(v)) == "possible" else ""
+        nm = ("%s %s%s" % (label, v, suffix)) if by != "day" or not str(v).upper().startswith("D") else str(v)
         cid = db.run("INSERT INTO collection(name,kind,source_json,project_id,ckey,created) VALUES(?,?,?,?,?,?)", (_name(nm), "smart", src, project_id, None, db.now()))
         created.append(_public(get(cid), len(clip_rows(get(cid)))))
         live_existing.add((project_id, src))

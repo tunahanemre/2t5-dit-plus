@@ -8,6 +8,7 @@
   dit-locate pause | resume | stop
   dit-locate schedule [any | manual | hours "22:00-07:00" "13:00-14:00" [--days mon,tue,...]]
   dit-locate search "steering wheel" [--project 3]
+  dit-locate report [--project 3] [--html FILE]
   dit-locate doctor
 Reads need no token (loopback).  Writes go through the agent door and need DIT_DOOR_AGENT and DIT_DOOR_TOKEN like bin/dit-door.  It cannot reach the node routes.
 Environment: DIT_DOOR_URL (default http://127.0.0.1:2560).  Exit 0 ok, 2 refused or failed; a refusal prints what to do next."""

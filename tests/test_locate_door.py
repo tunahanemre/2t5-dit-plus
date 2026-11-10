@@ -4,16 +4,42 @@ import os
 import re
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 
 import pytest
 
-from test_door import srv, call           # noqa: F401  (the fixture and the HTTP helper of the door suite)
+import server
 from dit import db, door
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CLI = os.path.join(ROOT, "bin", "dit-locate")
 WRITE = ["locate.set", "locate.analyze", "locate.run", "locate.pause", "locate.resume", "locate.stop", "locate.schedule"]
 READ = ["locate", "locate.search", "locate.settings", "locate.estimate", "locate.index"]
+
+
+def call(port, method, path, body=None, agent=None, token=None):
+    h = {"Content-Type": "application/json"}
+    if token:
+        h["Authorization"] = "Bearer " + token
+        h["X-DIT-Agent"] = agent or ""
+    r = urllib.request.Request("http://127.0.0.1:%d%s" % (port, path), method=method, data=json.dumps(body).encode() if body is not None else None, headers=h)
+    try:
+        with urllib.request.urlopen(r, timeout=20) as x:
+            return x.status, json.loads(x.read().decode() or "{}")
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read().decode() or "{}")
+
+
+@pytest.fixture
+def srv(w):
+    server.HUB = w.hub
+    server.IDX = __import__("dit.diskindex", fromlist=["x"]).DiskIndex()
+    a = server.serve("127.0.0.1", 0, server.Handler)
+    b = server.serve("127.0.0.1", 0, server.RO)
+    yield a.server_address[1], b.server_address[1]
+    a.shutdown()
+    b.shutdown()
 
 
 def cli(port, *args, token=None, agent="dit"):
@@ -35,11 +61,11 @@ def test_the_verbs_exist_with_the_right_rights_and_a_read_agent_is_refused_on_ev
     assert set(READ) <= door.READ_VERBS and set(WRITE) <= set(door.WRITE_VERBS)
     assert all(door.WRITE_VERBS[v] == 0 for v in WRITE)                              # not privileged: audited as door:<agent>
     port, ro_port = srv
-    tok_r = door.issue("post-agent", "read")
+    tok_r = door.issue("reader", "read")
     for v in WRITE:
-        st, j = call(port, "POST", "/api/door/act", {"verb": v, "args": {}}, "post-agent", tok_r)
+        st, j = call(port, "POST", "/api/door/act", {"verb": v, "args": {}}, "reader", tok_r)
         assert st == 403 and "read only" in j["error"], v
-    rows = db.q("SELECT verb, outcome FROM door_log WHERE agent='post-agent'")
+    rows = db.q("SELECT verb, outcome FROM door_log WHERE agent='reader'")
     assert {r["verb"] for r in rows} >= set(WRITE) and all(r["outcome"].startswith("refused") for r in rows)       # every refusal is logged
     tok_f = door.issue("dit", "full")
     assert call(port, "POST", "/api/door/act", {"verb": "locate.set", "args": {"labels": "basic"}})[0] == 401      # no token

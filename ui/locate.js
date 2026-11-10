@@ -42,8 +42,9 @@
     if (st.on && st.state === 'off' && text && !/is off$/i.test(text)) return { btn: 'Fix it', act: 'start', pri: true, label: firstSentence(text), title: text, more: true };
     if (st.paused && back) return { btn: 'Resume', act: 'resume', pri: true, label: pr.label || 'Paused', bar: pr.pct, stop: true };
     if (back && st.state === 'waiting') {
+      const hard = /card copy|memory pressure|another program|model did not start|not known yet|retrying a frame|no verified copy|Waiting for the player proxy/i.test(text);
       const copy = /card copy/i.test(text);
-      return { btn: copy ? 'Pause' : 'Run now anyway', act: copy ? 'pause' : 'start', pri: !copy, label: copy ? 'Waiting: a card copy is running. It goes on by itself after the copy.' : text.replace(/^Waiting:\s*/i, 'Waiting: '), title: text, bar: pr.pct, stop: true };
+      return { btn: hard ? 'Pause' : 'Run now anyway', act: hard ? 'pause' : 'runnow', pri: !hard, label: copy ? 'Waiting: a card copy is running. It goes on by itself after the copy.' : text.replace(/^Waiting:\s*/i, 'Waiting: '), title: text, bar: pr.pct, stop: true };
     }
     if (back) return { btn: 'Pause', act: 'pause', label: pr.label || 'Analyzing', bar: pr.pct, stop: true };
     return { btn: 'Find objects', act: 'start', pri: true, label: scope && scope.clips ? '' : 'Finds people, cars, slates and more in every clip not analyzed yet.' };
@@ -64,14 +65,25 @@
   async function start(scope, opts) {
     opts = opts || {};
     try {
-      const r = await post(opts.consent ? '/locate/setup' : '/locate/start', { ...(scope || {}), ...(opts.consent ? { consent: true } : {}) });
+      const r = await post(opts.consent ? '/locate/setup' : '/locate/start', { ...(scope || {}), ...(opts.consent ? { consent: true } : {}), ...(opts.extra || {}) });
       if (r.state) ST.st = r.state; else await refresh();
       if (r.setup && (r.setup.running || r.setup.need)) { ST.fastUntil = Date.now() + 15 * 60e3; toast(r.setup.need ? 'The object finder needs one step from you: see the button.' : 'Setting up the object finder on this Mac. It starts by itself when ready.', 4000); }
       else if (r.queued) { ST.fastUntil = Date.now() + 60e3; toast(`Finding objects in ${r.queued} clip${r.queued > 1 ? 's' : ''}.`, 3000); }
       else nothingToStart(scope, r.skipped || {});
       paintAll(); kick(800);
       return r;
-    } catch (e) { refusal(e, () => start(scope, opts)); }
+    } catch (e) { refusal(e, (f) => start(scope, f ? { ...opts, extra: { ...(opts.extra || {}), [f]: true } } : opts)); }
+  }
+  async function runNow(scope) {
+    try {
+      let r = await post('/locate/start', scope || {});
+      if (!r.queued && !(r.setup && (r.setup.running || r.setup.need)) && scope && Object.keys(scope).length) r = await post('/locate/start', {});
+      if (r.state) ST.st = r.state; else await refresh();
+      if (r.setup && (r.setup.running || r.setup.need)) { ST.fastUntil = Date.now() + 15 * 60e3; toast(r.setup.need ? 'The object finder needs one step from you: see the button.' : 'Setting up the object finder on this Mac. It starts by itself when ready.', 4000); }
+      else { ST.fastUntil = Date.now() + 60e3; toast(r.queued ? `Finding objects in ${r.queued} clip${r.queued > 1 ? 's' : ''} now.` : 'Running now.', 3000); }
+      paintAll(); kick(500);
+      return r;
+    } catch (e) { refusal(e, (f) => runNow(f ? { ...(scope || {}), [f]: true } : scope)); }
   }
   function nothingToStart(scope, sk) {
     const one = scope && (scope.clip || (scope.clips && scope.clips.length === 1));
@@ -80,19 +92,21 @@
     else if (sk.done) askMsg(`Every clip here already has a result${sk.no_copy ? ` (${sk.no_copy} more have no verified copy on a connected drive)` : ''}. To look again with other settings, use Re-analyze with new settings.`, 'Open the settings', () => show('objects'));
     else toast('No video clips to look at here yet. They appear after the first offload.', 4500);
   }
+  const needsSetupErr = (e) => !!(e && e.message && /model|python|not on this Mac|not been checked|is off|set up/i.test(e.message));
   async function reanalyze(id, body) {
     try {
       const r = await post('/locate/analyze', { clip: id, reanalyze: true, ...(body || {}) });
       ST.fastUntil = Date.now() + 60e3; toast(r.note ? cap(r.note) + '.' : 'Re-analyzing. The earlier result stays in the clip\'s history.', 4000); kick(500); return r;
     } catch (e) {
-      if (e.message && /model|python|not on this Mac|set up/i.test(e.message)) askMsg(e.message, 'Set it up and start', () => start({ clips: [id] }, { consent: false }));
-      else refusal(e, () => reanalyze(id, body));
+      if (needsSetupErr(e)) askMsg(e.message, 'Set it up and start', () => start({ clips: [id] }, { consent: false }));
+      else refusal(e, (f) => reanalyze(id, f ? { ...(body || {}), [f]: true } : body));
     }
   }
   /* a refusal is never a dead end: the server's sentence carries the fix; a confirm flag the server names becomes the "do it anyway" button; else Try again */
   function refusal(e, again) {
-    if (e && e.confirm && !S.ro) { askMsg(e.message, e.confirmLabel || 'Do it anyway', again); return; }
-    askMsg(e && e.message ? cap(e.message) : 'That did not work.', 'Try again', again);
+    const flag = e && (e.confirm || (e.canForce ? 'force' : ''));
+    if (flag && !S.ro) { askMsg(e.message, e.confirmLabel || 'Do it anyway', () => again(flag)); return; }
+    askMsg(e && e.message ? cap(e.message) : 'That did not work.', 'Try again', () => again());
   }
   async function control(what, body) {
     try {
@@ -102,7 +116,7 @@
       else if (what === 'fix') toast('Restarted the object finder. It goes on with the next frame.', 3500);
       else toast(what === 'pause' ? 'Paused. Resume goes on where it stopped.' : 'Going on.', 2500);
       await refresh(); paintAll();
-    } catch (e) { refusal(e, () => control(what, body)); }
+    } catch (e) { refusal(e, (f) => control(what, f ? { ...(body || {}), [f]: true } : body)); }
   }
   async function showLog() {
     const d = KIT.drawer({ title: 'Object finder: details', sub: 'What it did and why it waits, on this Mac', html: '<p class="muted small">Loading...</p>', foot: '<button type="button" class="btn" data-loc="fix">Fix it</button><button type="button" class="btn" data-loc="doctor">Check this Mac</button><button type="button" class="btn pri" data-drw-x>Close</button>' });
@@ -134,14 +148,22 @@
         ${ok ? '' : '<p><button type="button" class="btn pri" data-loc="consent">Set it up on this Mac</button></p>'}`);
     } catch (e) { set(`<p class="note bad">The check did not run: ${esc(e.message)}</p><p><button type="button" class="btn" data-loc="doctor">Try again</button></p>`); }
   }
+  function filterByChip(lab) {
+    if (!lab) return;
+    const tok = /\s/.test(lab) ? `object:"${lab}"` : 'object:' + lab;
+    const lq = $('#main #lq'), L = window.DITSlate && DITSlate.L;
+    if (lq && L) { lq.value = tok; L.q = tok; DITSlate.reload(); }
+    else location.hash = '#library?q=' + encodeURIComponent(tok);
+  }
   document.addEventListener('click', (ev) => {
     const b = ev.target.closest && ev.target.closest('[data-loc]'); if (!b || b.disabled) return;
     const a = b.dataset.loc, host = b.closest('[data-loc-go]'), scope = host ? scopeOf(b) : {};
     const row = b.closest('[data-loc-id]'), id = row && row.dataset.locId;
-    if (['start', 'consent', 'setup', 'pause', 'resume', 'stop', 'fix', 'log', 'doctor', 'find', 'refind', 'stopclip', 'more', 'selfind', 'boxes', 'plfind', 'none'].indexOf(a) < 0) return;
+    if (['start', 'runnow', 'consent', 'setup', 'pause', 'resume', 'stop', 'fix', 'log', 'doctor', 'find', 'refind', 'stopclip', 'more', 'chip', 'selfind', 'boxes', 'plfind', 'none'].indexOf(a) < 0) return;
     ev.preventDefault(); ev.stopPropagation();
-    if (S.ro && !['log', 'doctor', 'more', 'boxes', 'none'].includes(a)) { toast(RO_WHY, 4000); return; }
+    if (S.ro && !['log', 'doctor', 'more', 'boxes', 'chip', 'none'].includes(a)) { toast(RO_WHY, 4000); return; }
     if (a === 'start') start(scope);
+    else if (a === 'runnow') runNow(scope);
     else if (a === 'consent') start(scope, { consent: true });
     else if (a === 'setup') post('/locate/setup', scope).then((r) => { ST.fastUntil = Date.now() + 15 * 60e3; if (r.state) ST.st = r.state; paintAll(); kick(500); }).catch((e) => refusal(e, () => b.click()));
     else if (['pause', 'resume', 'fix'].includes(a)) control(a);
@@ -152,13 +174,19 @@
     else if (a === 'refind') askMsg('Re-analyze this clip with the current settings? The result now stays in its history; the new one takes over once its first frames are done.', 'Re-analyze', () => reanalyze(id));
     else if (a === 'stopclip') control('stop', { clips: [id] });
     else if (a === 'more') moreLabels(b, id);
+    else if (a === 'chip') filterByChip(b.dataset.label);
     else if (a === 'selfind') selFind();
     else if (a === 'boxes') toggleBoxes(b);
     else if (a === 'plfind') { const c = ST.pl && ST.pl.c; if (c) start({ clips: [cid(c)] }); }
   }, true);
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Enter' && ev.key !== ' ') return;
+    const b = ev.target && ev.target.closest && ev.target.closest('[data-loc="chip"]'); if (!b) return;
+    ev.preventDefault(); ev.stopPropagation(); filterByChip(b.dataset.label);
+  }, true);
 
   /* ---------------------------------------------------------------- a card's objects row (fixed height; same row on every card so nothing moves) */
-  const chip = (l) => `<span class="loc-chip${GATE[l.label] === 'possible' ? ' maybe' : ''}" title="${esc(cap(l.label))}: found in ${l.frames} of ${l.of_frames} analyzed frames${GATE[l.label] === 'possible' ? ' (possible: this label is not proven yet)' : ''}. ${WORDING}">${esc(l.label)}${GATE[l.label] === 'possible' ? '?' : ''}</span>`;
+  const chip = (l) => `<span class="loc-chip${GATE[l.label] === 'possible' ? ' maybe' : ''}" role="button" tabindex="0" data-loc="chip" data-label="${esc(l.label)}" title="${esc(cap(l.label))}: found in ${l.frames} of ${l.of_frames} analyzed frames${GATE[l.label] === 'possible' ? ' (possible: this label is not proven yet)' : ''}. Click to filter. ${WORDING}">${esc(l.label)}${GATE[l.label] === 'possible' ? '?' : ''}</span>`;
   function rowInner(s) {
     s = s || { state: 'none', labels: [] };
     const labs = s.labels || [], pct = s.pct == null ? null : Math.round(s.pct);
@@ -188,11 +216,23 @@
   /* the list view: the same row inside the chips line */
   const listChips = (c) => (!c || c.kind === 'sound' ? '' : `<span class="loc-lrow" data-loc-k="${esc(KEY(c))}" data-loc-id="${esc(cid(c))}">${(c.locate && ST.sum.set(KEY(c), c.locate), rowInner(ST.sum.get(KEY(c))))}</span>`);
   function paintRows() {
-    $$('[data-loc-k]').forEach((el) => { const s = ST.sum.get(el.dataset.locK); if (!s) return; const h = rowInner(s); if (el.__h !== h) { el.innerHTML = h; el.__h = h; } });
+    $$('[data-loc-k]').forEach((el) => {
+      const s = ST.sum.get(el.dataset.locK); if (!s) return;
+      const h = rowInner(s);
+      if (el.__h !== h) {
+        const act = document.activeElement && el.contains(document.activeElement) ? { loc: document.activeElement.dataset.loc, lab: document.activeElement.dataset.label } : null;
+        el.innerHTML = h; el.__h = h;
+        if (act && act.loc) {
+          const q = act.lab ? `[data-loc="${CSS.escape(act.loc)}"][data-label="${CSS.escape(act.lab)}"]` : `[data-loc="${CSS.escape(act.loc)}"]`;
+          const f = el.querySelector(q) || el.querySelector('.loc-b');
+          if (f && !f.disabled) f.focus({ preventScroll: true });
+        }
+      }
+    });
   }
   function moreLabels(btn) {
     const el = btn.closest('[data-loc-k]'), s = el && ST.sum.get(el.dataset.locK), labs = (s && s.labels) || [];
-    KIT.pop(btn, `<b>Objects in this clip</b><ul class="loc-poplist">${labs.map((l) => `<li>${esc(l.label)} <small class="muted">found in ${l.frames} of ${l.of_frames} frames</small></li>`).join('')}</ul><small class="muted">${esc(WORDING)}</small>`);
+    KIT.pop(btn, `<b>Objects in this clip</b><ul class="loc-poplist">${labs.map((l) => `<li>${esc(l.label)}${GATE[l.label] === 'possible' ? ' (possible)' : ''} <small class="muted">found in ${l.frames} of ${l.of_frames} frames</small></li>`).join('')}</ul><small class="muted">${esc(WORDING)}</small>`);
   }
 
   /* ---------------------------------------------------------------- the selection: Find objects in the ticked clips */
@@ -202,7 +242,7 @@
     if (!ids.length) { toast('The ticked items are sound files: objects are found in video clips.', 3500); return; }
     start({ clips: ids });
   }
-  const selButton = () => '<button type="button" class="btn" data-loc="selfind" title="Find objects in the ticked clips, now, with the current settings">Find objects</button>';
+  const selButton = () => `<button type="button" class="btn" data-loc="selfind" ${S.ro ? `disabled title="${esc(RO_WHY)}"` : 'title="Find objects in the ticked clips, now, with the current settings"'}>Find objects</button>`;
 
   /* ---------------------------------------------------------------- the clip Details: objects, coverage, history, and "other settings for this run" */
   const drawerSection = (c) => (!c || c.kind === 'sound' ? '' : `<section class="drw-sec loc-dk" id="loc-dk" data-loc-id="${esc(cid(c))}" aria-label="Objects"><h3>Objects</h3><div class="loc-dkb"><p class="muted small">Loading...</p></div></section>`);
@@ -224,7 +264,22 @@
       det.addEventListener('toggle', () => { if (det.open) est(); });
       det.addEventListener('change', (e) => { syncRunForm(det); est(); });
       det.addEventListener('input', (e) => { if (e.target.matches('input[type=number],textarea')) { clearTimeout(det.__t); det.__t = setTimeout(est, 300); } });
-      $('[data-loc-r1go]', det).addEventListener('click', async () => { const o = readRun(det), had = has; if (had) await reanalyze(id, o); else { try { await post('/locate/analyze', { clip: id, ...o }); toast('Analyzing this clip with these settings.', 3000); kick(500); } catch (e) { refusal(e, () => post('/locate/analyze', { clip: id, ...o })); } } });
+      const goBtn = $('[data-loc-r1go]', det);
+      goBtn.addEventListener('click', async () => {
+        if (goBtn.disabled) return;
+        goBtn.disabled = true;
+        try {
+          const o = readRun(det), had = has;
+          if (had) await reanalyze(id, o);
+          else {
+            try { await post('/locate/analyze', { clip: id, ...o }); toast('Analyzing this clip with these settings.', 3000); kick(500); }
+            catch (e) {
+              if (needsSetupErr(e)) askMsg(e.message, 'Set it up and start', () => start({ clips: [id] }, { consent: false }));
+              else refusal(e, (f) => post('/locate/analyze', { clip: id, ...o, ...(f ? { [f]: true } : {}) }));
+            }
+          }
+        } finally { if (!S.ro) goBtn.disabled = false; }
+      });
       syncRunForm(det);
     } catch (e) { body.innerHTML = `<p class="small note">The objects of this clip did not load: ${esc(e.message)}</p>`; }
   }
@@ -284,7 +339,7 @@
     ST.pl = { c: P.c, on: false, data: null, root: P.root, last: -1 };
     const tools = $('.pl-tools', P.root); if (!tools || $('[data-loc=boxes]', tools)) return;
     tools.insertAdjacentHTML('beforeend', `<button type="button" class="btn" data-loc="boxes" aria-pressed="false" title="Show the objects found in the frame at the playhead">Objects</button><button type="button" class="btn" data-loc="plfind" ${S.ro ? 'disabled' : ''} title="Find objects in this clip now">Find objects</button>`);
-    const fr = $('#pl-frame', P.root); if (fr && !$('.loc-ov', fr)) fr.insertAdjacentHTML('beforeend', '<div class="loc-ov" hidden aria-hidden="true"></div><div class="loc-ovn" hidden></div>');
+    const fr = $('#pl-frame', P.root); if (fr && !$('.loc-ov', fr)) fr.insertAdjacentHTML('beforeend', '<div class="loc-ov" hidden aria-hidden="true"></div><div class="loc-ovn" role="status" aria-live="polite" hidden></div>');
   }
   async function toggleBoxes(b) {
     const p = ST.pl; if (!p || !document.contains(p.root)) return;
@@ -303,7 +358,7 @@
     if (!pick || tms - pick.t_ms > (p.data.span_ms || 1000) * 2) { if (p.last !== -1) { ov.innerHTML = ''; nt.textContent = 'No analyzed frame near the playhead.'; p.last = -1; } return; }
     if (p.last === pick.t_ms) return; p.last = pick.t_ms;
     const sec = pick.t_ms / 1000, mm = Math.floor(sec / 60), ss = Math.floor(sec % 60);
-    ov.innerHTML = pick.boxes.map((x) => `<span class="loc-box" style="left:${x[1] / 10}%;top:${x[2] / 10}%;width:${(x[3] - x[1]) / 10}%;height:${(x[4] - x[2]) / 10}%"><b>${esc(x[0])}</b></span>`).join('');
+    ov.innerHTML = pick.boxes.map((x) => `<span class="loc-box${x[2] < 40 ? ' flip' : ''}" style="left:${x[1] / 10}%;top:${x[2] / 10}%;width:${(x[3] - x[1]) / 10}%;height:${(x[4] - x[2]) / 10}%"><b>${esc(x[0])}${GATE[x[0]] === 'possible' ? '?' : ''}</b></span>`).join('');
     nt.textContent = `Boxes from the frame at ${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')} (not tracked)${p.data.note ? ' · ' + p.data.note : ''}`;
   }
   setInterval(() => { if (ST.pl && ST.pl.on) drawBoxes(); }, 250);
@@ -351,7 +406,7 @@
   function tradeHtml(o, scopeLbl) {
     const lab = o.labels || 'full', ev = +o.every_s || 1, custom = EVERY.indexOf(ev) < 0, G = (ST.set && ST.set.groups) || {};
     return `<div class="loc-f"><fieldset class="loc-fs"><legend>Labels</legend><div class="loc-opts">${LABELS.map(([v, l, t]) => `<label class="loc-opt"><input type="radio" name="loc-lab" value="${v}" ${lab === v ? 'checked' : ''}><span><b>${l}</b><small>${t}</small></span></label>`).join('')}</div></fieldset><span class="loc-tick" role="status"></span></div>
-      <div class="loc-f loc-cust" ${lab === 'custom' ? '' : 'hidden'}><fieldset class="loc-fs"><legend>Custom: the groups to ask <small class="muted" id="loc-pcount">${ST.est ? `(${ST.est.prompts_per_frame} prompt${ST.est.prompts_per_frame === 1 ? '' : 's'} per frame)` : ''}</small></legend><div class="loc-grps">${Object.entries(G).map(([g, x]) => `<label class="chk" title="${esc(x.labels.join(', '))}"><input type="checkbox" data-loc-g="${g}" ${(o.groups || []).includes(g) ? 'checked' : ''}> ${esc(cap(x.name))}</label>`).join('')}</div>
+      <div class="loc-f loc-cust" ${lab === 'custom' ? '' : 'hidden'}><fieldset class="loc-fs"><legend>Custom: the groups to ask <small class="muted" id="loc-pcount">${ST.est ? `(${ST.est.prompts_per_frame} prompt${ST.est.prompts_per_frame === 1 ? '' : 's'} per frame)` : ''}</small></legend><div class="loc-grps">${Object.entries(G).map(([g, x]) => `<label class="chk" title="${esc(x.labels.join(', '))}"><input type="checkbox" data-loc-g="${esc(g)}" ${(o.groups || []).includes(g) ? 'checked' : ''}> ${esc(cap(x.name))}</label>`).join('')}</div>
         <label class="f">Your own words, one per line (8 per prompt)<textarea id="loc-phr" rows="3" maxlength="4000" placeholder="red umbrella&#10;coffee cup">${esc((o.phrases || []).join('\n'))}</textarea></label></fieldset><span class="loc-tick" role="status"></span></div>
       <div class="loc-f"><fieldset class="loc-fs"><legend>One frame every</legend><div class="loc-opts row1">${EVERY.map((s) => `<label class="loc-opt sm"><input type="radio" name="loc-ev" value="${s}" ${!custom && ev === s ? 'checked' : ''}><span><b>${s} s</b></span></label>`).join('')}<label class="loc-opt sm"><input type="radio" name="loc-ev" value="c" ${custom ? 'checked' : ''}><span><b>Other</b></span></label><input type="number" id="loc-evc" class="loc-num" min="0.5" max="600" step="0.5" value="${ev}" aria-label="Seconds between frames" ${custom ? '' : 'disabled'}></div></fieldset><span class="loc-tick" role="status"></span></div>
       <div class="loc-f"><label class="chk"><input type="checkbox" id="loc-dd" ${o.dedupe !== false ? 'checked' : ''}> Skip near-duplicate frames (a frame that looks like the last analyzed one copies its result)</label><span class="loc-tick" role="status"></span></div>
@@ -399,7 +454,7 @@
         <label class="chk loc-on"><input type="checkbox" id="loc-on" ${s.on ? 'checked' : ''} ${dis}> Find objects in new clips by themselves (after their copy is verified)</label>
         <p class="small muted">Runs on this Mac only, on its own graphics chip. Nothing leaves this Mac. Card copies, verifies and the player always go first. ${esc(WORDING)}</p></div>
       <h2 class="sec" data-sec="objects-trade">What it looks for</h2>
-      <div class="panel" id="loc-trade"><div class="loc-scope"><label class="f">Settings for<select id="loc-proj" ${dis}><option value="">This Mac (every project)</option>${ST.projects.map((p) => `<option value="${p.id}" ${String(p.id) === String(pick) ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
+      <div class="panel" id="loc-trade"><div class="loc-scope"><label class="f">Settings for<select id="loc-proj" ${dis}><option value="">This Mac (every project)</option>${ST.projects.map((p) => `<option value="${esc(p.id)}" ${String(p.id) === String(pick) ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
         ${pick ? `<label class="chk"><input type="checkbox" id="loc-over" ${po ? 'checked' : ''} ${dis}> Use different settings for ${esc(pn)}</label>` : ''}</div>
         <div id="loc-tradeb" ${pick && !po ? 'class="loc-off"' : ''}>${tradeHtml(eff || {}, pick ? (po ? `${pn} uses its own settings on this Mac.` : `${pn} uses this Mac's settings. Tick the box above to give it its own.`) : 'These are this Mac\'s settings for every project without its own.')}</div>
         ${pick ? `<div class="loc-re"><button type="button" class="btn" id="loc-rean" ${dis}>Re-analyze with new settings...</button><span class="small muted" id="loc-reanm" role="status"></span></div>` : ''}</div>
@@ -481,11 +536,14 @@
       if (b.dataset.hrm !== undefined) { const r = b.closest('.loc-hr'), next = r.nextElementSibling || r.previousElementSibling; r.remove(); const f = next ? $('[data-hrm]', next) : $('#loc-hadd'); if (f) f.focus(); saveHours(); return; }
       if (b.id === 'loc-mdsave') { const tk = $('#loc-mdtick'); try { const r = await post('/locate/settings', { model_dir: $('#loc-md').value.trim(), worker_python: $('#loc-py').value.trim() }); ST.set = r.settings; tk.textContent = 'Saved. Checking the files (about a minute)...'; tk.className = 'loc-tick ok'; } catch (er) { tk.textContent = cap(er.message); tk.className = 'loc-tick bad'; } return; }
       if (b.id === 'loc-rref') {
+        if (b.dataset.busy) return;
+        b.dataset.busy = '1'; b.disabled = true;
         const tk = $('#loc-rreftick'), pidv = ST.proj || null;
         try {
           const r = await post('/locate/report/refresh', pidv ? { project_id: pidv } : {});
           if (tk) { tk.textContent = r.note || (r.files_written ? `Refreshed (${r.files_written} new report file${r.files_written === 1 ? '' : 's'}).` : 'Reports already hold the latest object results.'); tk.className = 'loc-tick ok'; }
         } catch (er) { if (tk) { tk.textContent = cap(er.message); tk.className = 'loc-tick bad'; } refusal(er, () => b.click()); }
+        finally { delete b.dataset.busy; if (!S.ro) b.disabled = false; }
         return;
       }
       if (b.id === 'loc-rean') {
@@ -497,7 +555,19 @@
         } catch (er) { m.textContent = cap(er.message); }
         return;
       }
-      if (b.id === 'loc-reango') { const m = $('#loc-reanm'); try { const r = await post('/locate/run', { project_id: ST.proj, reanalyze: true, confirm: true }); m.textContent = `Started ${r.started} clips. Each takes over from its old result once it has looked at as many frames.`; kick(500); } catch (er) { m.textContent = cap(er.message); } }
+      if (b.id === 'loc-reango') {
+        if (b.dataset.busy) return;
+        b.dataset.busy = '1'; b.disabled = true;
+        const m = $('#loc-reanm');
+        try {
+          const r = await post('/locate/run', { project_id: ST.proj, reanalyze: true, confirm: true });
+          m.textContent = `Started ${r.started} clips. Each takes over from its old result once it has looked at as many frames.`; kick(500);
+        } catch (er) {
+          delete b.dataset.busy; if (!S.ro) b.disabled = false;
+          if (needsSetupErr(er)) askMsg(er.message, 'Set it up and start', () => start({ project_id: ST.proj }, { consent: false }));
+          else m.textContent = cap(er.message);
+        }
+      }
     });
   }
   if (typeof VIEWS !== 'undefined') VIEWS.objects = viewObjects;
