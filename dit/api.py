@@ -322,9 +322,9 @@ def library_page(q=None, limit=300, offset=0, job=None):
     total = 0
     out = []
     if job is not None:
-        rows = db.q("SELECT c.job_id, c.rel, c.meta_json, c.thumb, j.project_id, j.source_uuid, j.card_label, j.source_name FROM clip c JOIN job j ON j.id=c.job_id WHERE c.job_id=? ORDER BY c.job_id DESC, c.rel LIMIT ?", (int(job), LIBRARY_MAX_ROWS))
+        rows = db.q("SELECT c.job_id, c.rel, c.meta_json, c.thumb, j.project_id, j.source_uuid, j.card_label, j.source_name FROM clip c JOIN job j ON j.id=c.job_id WHERE c.job_id=? AND %s ORDER BY c.job_id DESC, c.rel LIMIT ?" % visible.live_job_sql("j"), (int(job), LIBRARY_MAX_ROWS))        # a settled job of a soft-deleted project is not a clip anywhere
     else:
-        rows = db.q("SELECT c.job_id, c.rel, c.meta_json, c.thumb, j.project_id, j.source_uuid, j.card_label, j.source_name FROM clip c JOIN job j ON j.id=c.job_id ORDER BY c.job_id DESC, c.rel LIMIT ?", (LIBRARY_MAX_ROWS,))
+        rows = db.q("SELECT c.job_id, c.rel, c.meta_json, c.thumb, j.project_id, j.source_uuid, j.card_label, j.source_name FROM clip c JOIN job j ON j.id=c.job_id WHERE %s ORDER BY c.job_id DESC, c.rel LIMIT ?" % visible.live_job_sql("j"), (LIBRARY_MAX_ROWS,))
     truncated = len(rows) >= LIBRARY_MAX_ROWS
     metas = {(r["job_id"], r["rel"]): json.loads(r["meta_json"] or "{}") for r in rows}
     keep = takes.dedupe_by_card([{"card_key": takes.card_key(r), "rel": r["rel"], "job_id": r["job_id"], "checksum": (metas[(r["job_id"], r["rel"])].get("checksum") or {}).get("value"), "row": r} for r in rows])
