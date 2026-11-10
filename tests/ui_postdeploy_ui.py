@@ -85,7 +85,7 @@ try:
         ctx = b.new_context(viewport={"width": 1440, "height": 1000}); pg = ctx.new_page()
         pg.on("console", lambda m: m.type == "error" and errs.append(m.text)); pg.on("pageerror", lambda e: errs.append(str(getattr(e, "stack", e))[:300])); pg.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
         install(pg)
-        pg.add_init_script("try{sessionStorage.setItem('dit-ready-seen','1')}catch(e){}")
+        pg.add_init_script("try{sessionStorage.setItem('dit-ready-seen','1');localStorage.setItem('dit-sse','0')}catch(e){}")      # this script fakes /api/state in the page: it keeps polling (test-only switch of ui/instant.js)
         pg.goto("http://127.0.0.1:%d/" % PORT); pg.wait_for_selector(".tab")
         sl = lambda x: pg.wait_for_timeout(int(x * 1000))
         rect = lambda sel: pg.eval_on_selector(sel, "e=>{const r=e.getBoundingClientRect();return {t:Math.round(r.top*10)/10,h:Math.round(r.height*10)/10,w:Math.round(r.width*10)/10}}")
