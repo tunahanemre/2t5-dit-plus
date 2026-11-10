@@ -10,7 +10,7 @@ from __future__ import annotations
 import json, re, threading, time
 from . import api, db, dual, node
 
-FILTER_KEYS = ("scene", "take", "camera", "day", "card", "rating", "label", "flag", "circled", "synced", "kind", "project_id")
+FILTER_KEYS = ("scene", "take", "camera", "day", "card", "rating", "label", "flag", "circled", "synced", "kind", "project_id", "object", "objects_min")
 PER = {"scene": "scene", "camera": "camera", "day": "day", "card": "card"}
 _cache = {"at": 0.0, "key": None, "rows": None}
 _clock = threading.Lock()
@@ -61,8 +61,24 @@ def _any(want, have, norm):
     return any(norm(w) == h for w in ws)
 
 
-def matches(f, r):
-    """Does the clip row `r` pass the filter dict `f`? Every given key must pass. Unknown keys are refused when the collection is made, never silently ignored here."""
+def build_ctx(f):
+    """What a filter needs from the database, fetched ONCE per evaluation (matches() itself stays DB-free): the clip identities the object filter keeps.
+    `object` is a label or a list of labels (any of them; a leading '-' excludes it); `objects_min` is a number of distinct labels."""
+    ctx = {}
+    if f.get("object") or f.get("objects_min"):
+        from . import locate_store
+        want = f.get("object") or []
+        want = [want] if isinstance(want, str) else list(want)
+        ctx["object_ids"] = locate_store.clip_ids([x for x in want if not str(x).startswith("-")], [str(x)[1:] for x in want if str(x).startswith("-")], int(f.get("objects_min") or 0))
+    return ctx
+
+
+def matches(f, r, ctx=None):
+    """Does the clip row `r` pass the filter dict `f`? Every given key must pass. Unknown keys are refused when the collection is made, never silently ignored here.
+    `ctx` (from build_ctx) carries the prefetched object sets; without it the object keys are not applied (today's behavior)."""
+    oc = (ctx or {}).get("object_ids")
+    if oc is not None and (r.get("job_id"), r.get("rel")) not in oc:
+        return False
     for k, want in f.items():
         if want in (None, "", []):
             continue
@@ -109,7 +125,14 @@ def clean_filter(f):
     for k, v in f.items():
         if v in (None, "", []):
             continue
-        if k in ("rating", "project_id"):
+        if k == "objects_min":
+            try:
+                v = int(v)
+            except (TypeError, ValueError):
+                raise ValueError("objects_min is a whole number, 1 or more")
+            if v < 1:
+                raise ValueError("objects_min is a whole number, 1 or more")
+        elif k in ("rating", "project_id"):
             if isinstance(v, bool):
                 raise ValueError("%s is a whole number" % k)
             try:
@@ -212,7 +235,8 @@ def clip_rows(r, rs=None):
         ids = set(s.get("clips") or [])
         return [x for x in rs if x.get("clip_id") in ids]
     f = s.get("filter") or {}
-    return [x for x in rs if matches(f, x)]
+    ctx = build_ctx(f)                                   # once per evaluation
+    return [x for x in rs if matches(f, x, ctx)]
 
 
 def _public(r, n):

@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dit import syncplus, synclanes, syncroutes, syncexport, names
-from dit import changetoken, firstrun, player, proxy, dailies, luts, power, decoders, homecopy, config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, logos, reports3, slate, slatereader, slateagent, slateai, export, joblog, wildcards, ale, csvout, clipmeta, choice, door, group, avsync, nle, standalone, clipsets, filmstrip, nleicons, fsbrowse, mediafacts, browserapi, VERSION
+from dit import changetoken, firstrun, player, proxy, dailies, luts, power, decoders, homecopy, config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, logos, reports3, slate, slatereader, slateagent, slateai, export, joblog, wildcards, ale, csvout, clipmeta, choice, door, group, avsync, nle, standalone, clipsets, filmstrip, nleicons, fsbrowse, mediafacts, browserapi, activity, locate, locate_api, locate_sync, VERSION
 
 from dit import driveformat, formatselftest           # format a BACKUP drive (never a card): dit/driveformat.py is the only file with the erase call (docs/FORMAT-API.md)
 
@@ -172,11 +172,12 @@ PAGE_TOKEN = None if _pt == "off" else (_pt or __import__("secrets").token_urlsa
 # Settings that decide where data goes or who may act: loopback owner only, even when 'remote actions' is on.
 OWNER_SETTINGS = {"telegram_mode", "nudge_on", "nudge_state", "drive_format_enabled", "card_format_allowed", "format_countdown_s", "tailnet_media", "slate_ai_provider", "slate_ai_mode", "slate_ai_base_url", "slate_ai_model", "slate_agent_fill", "drive_copy_enabled", "remote_actions", "export_folder",
                   "assets_url", "group_rotate", "group_rotate_days",
-                  "clearance_verify_max_hours", "day_close_requires_clearance", "decode_budget_min", "gap_alert_after_min", "timecode_mode", "sync_multicam", "media_mode"}      # card-safety knobs and the ones that change deliverables: this Mac's own window only
+                  "clearance_verify_max_hours", "day_close_requires_clearance", "decode_budget_min", "gap_alert_after_min", "timecode_mode", "sync_multicam", "media_mode",
+                  "locate_model_dir", "locate_worker_python", "locate_worker_cmd"}      # card-safety knobs and the ones that change deliverables: this Mac's own window only
 _PAGE_PATH = re.compile(r"^/api/((project|report)/\d+/(delete|restore)|collections/\d+/(hide|restore))$")
 # What goes into client deliverables (track names, multicam groups, hand sync): window-only on this Mac's own address, never over the tailnet even with remote actions on,
 # refused on a fenced machine (not an owner path, so the fence check below still applies).
-_LOCAL_WRITE = re.compile(r"^/api/(foldertree/(project/\d+(/full|/legacy)?|templates(/[^/]+/hide)?)|camera/\d+/slug|job/\d+/choose|names|mc/(regroup|split|nudge|rename|release)|sync/(pair|unpair|nudge|release|track|ops))$")
+_LOCAL_WRITE = re.compile(r"^/api/(foldertree/(project/\d+(/full|/legacy)?|templates(/[^/]+/hide)?)|camera/\d+/slug|job/\d+/choose|names|mc/(regroup|split|nudge|rename|release)|sync/(pair|unpair|nudge|release|track|ops)|locate/(settings(/default)?|analyze|run|pause|resume|stop|schedule))$")
 # The answer to "what is this drive?" is a per-Mac note (nothing in it syncs and it starts no offload): taken on this Mac's own address, also while this Mac is a standby (it used to
 # answer 409 "not the primary" and the popup could never be closed). Over the tailnet it is refused with the owner sentence. Starting the copy stays primary-only.
 _DRIVE_LOCAL = re.compile(r"^/api/drives/(?:k[0-9a-f]+|d(?::|%3A)\d+)/(choose|forget|role)$")
@@ -596,10 +597,13 @@ def _thumb(jid, rel, q, body, h):
 def _play(cid, q, body, h): return player.play_doc(cid, request_proxy=False)       # a GET never queues work or writes: the Build button (POST /api/clips/<id>/proxy) starts a proxy
 
 @route("GET", "/api/clips/([^/]+)/media")
-def _media(cid, q, body, h): return _tailnet_media_refused(h) or player.media(cid, q.get("kind"))
+def _media(cid, q, body, h):
+    activity.touch("player")                                   # the object finder's governor: the player is in use, optional GPU work pauses between prompts
+    return _tailnet_media_refused(h) or player.media(cid, q.get("kind"))
 
 @route("GET", "/api/clips/([^/]+)/frame")
 def _frame(cid, q, body, h):
+    activity.touch("player")
     if _tailnet_media_refused(h): return _tailnet_media_refused(h)
     try: f = int(q["f"]); w = int(q.get("w") or 640)
     except (KeyError, ValueError): return 400, {"error": "f (frame number) and w (pixels) are whole numbers"}
@@ -2102,6 +2106,65 @@ def _nchoose(q, body, h):
 @route("GET", "/api/node/link")
 def _nlink(q, body, h): return dual.link_info(HUB)
 
+# ---------------- object finder (dit/locate*.py, spec 2026-11-10). Local routes: GET anywhere the page is; every POST is window-only on THIS Mac (_LOCAL_WRITE: never over the tailnet, refused on a fenced Mac).
+def _loc(fn, *a, **k):
+    try:
+        return fn(*a, **k)
+    except locate_api.ApiError as e:
+        return e.status, {"error": e.message}
+    except locate_sync.Refused as e:
+        return 403, {"error": str(e)}
+
+@route("GET", "/api/locate/changes")
+def _locate_changes(q, body, h):
+    """The node route: the rows this Mac authored (or, with author = the requester's own slot, the copy it holds of the requester's rows). Signed in a group, bearer for the hand-made pair."""
+    slot = _nauth(h); _need_node()
+    rs = slot if slot is not None else h.headers.get("X-DIT-Slot")
+    try: rs = int(rs) if rs not in (None, "") else None
+    except (TypeError, ValueError): rs = None
+    try: au = int(q["author"]) if q.get("author") not in (None, "") else None
+    except ValueError: return 400, {"error": "author is a slot number"}
+    return _loc(locate_sync.serve, int(q.get("after", 0) or 0), int(q.get("limit", locate_sync.PAGE) or locate_sync.PAGE), au, rs)
+
+@route("GET", "/api/locate/state")
+def _locate_state(q, body, h): return locate_api.state()
+
+@route("GET", "/api/locate/settings")
+def _locate_settings(q, body, h): return _loc(locate_api.settings_get, int(q["project"]) if q.get("project") not in (None, "") else None)
+
+@route("GET", "/api/locate/estimate")
+def _locate_estimate(q, body, h): return _loc(locate_api.estimate, q)
+
+@route("GET", "/api/locate/doctor")
+def _locate_doctor(q, body, h): return locate_api.doctor()
+
+@route("GET", "/api/locate/search")
+def _locate_search(q, body, h): return _loc(locate_api.search, q.get("q"), int(q["project"]) if q.get("project") not in (None, "") else None)
+
+@route("POST", "/api/locate/settings")
+def _locate_settings_post(q, body, h): return _loc(locate_api.settings_set, body)
+
+@route("POST", "/api/locate/settings/default")
+def _locate_settings_default(q, body, h): return _loc(locate_api.settings_default, body)
+
+@route("POST", "/api/locate/analyze")
+def _locate_analyze(q, body, h): return _loc(locate_api.analyze, body)
+
+@route("POST", "/api/locate/run")
+def _locate_run(q, body, h): return _loc(locate_api.run, body)
+
+@route("POST", "/api/locate/pause")
+def _locate_pause(q, body, h): return _loc(locate_api.control, "pause")
+
+@route("POST", "/api/locate/resume")
+def _locate_resume(q, body, h): return _loc(locate_api.control, "resume")
+
+@route("POST", "/api/locate/stop")
+def _locate_stop(q, body, h): return _loc(locate_api.control, "stop")
+
+@route("POST", "/api/locate/schedule")
+def _locate_schedule(q, body, h): return _loc(locate_api.schedule_set, body)
+
 @route("GET", "/api/node/macs")
 def _nmacs(q, body, h):
     """The team as a list (this Mac first) for the header icons. Loopback only: the tailnet listener never serves the roster."""
@@ -2220,6 +2283,7 @@ def _col_rest(cid, q, body, h):
 
 @route("GET", "/api/clip/([^/]+)/filmstrip")
 def _filmstrip(cid, q, body, h):
+    activity.touch("filmstrip")
     if _tailnet_media_refused(h): return _tailnet_media_refused(h)
     if (h.headers.get("Sec-Fetch-Site") or "same-origin") not in ("same-origin", "none"):      # a GET can start the ffmpeg build: never from another site's <img>/link
         return 403, {"error": "cross-site request refused"}
@@ -2228,6 +2292,7 @@ def _filmstrip(cid, q, body, h):
 
 @route("GET", "/api/clip/([^/]+)/filmstrip/(\\d+)\\.jpg")
 def _filmstrip_frame(cid, idx, q, body, h):
+    activity.touch("filmstrip")
     if _tailnet_media_refused(h): return _tailnet_media_refused(h)
     try: p = filmstrip.frame_file(cid, int(idx))
     except KeyError: p = None

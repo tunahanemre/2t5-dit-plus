@@ -1,6 +1,6 @@
 """Everything the page and agents see, as plain functions returning JSON-able data."""
 from __future__ import annotations
-import json, logging, os, shutil, time
+import json, logging, os, re, shutil, time
 from . import truth, choice, firstrun, config, db, guard, notify, audit, ident, gear as gearmod, projects, reports, chain, takes, visible, repl, node, dual, slate, VERSION
 
 log = logging.getLogger("dit.api")
@@ -293,6 +293,32 @@ def _detected(job_id):
         return None
 
 
+OBJECT_FILTERS = ("object", "objects_min")
+_OBJ_TOKEN = re.compile(r'(?:(?<=\s)|^)(-?object:"[^"]*"|-?object:\S+|objects_min:\S+)')
+
+
+def object_tokens(q):
+    """The object tokens of a search text, quote-aware, taken out BEFORE the whitespace split: `object:car`, `object:"steering wheel"`, `-object:person`, `objects_min:3` (several `object:` = any of).
+    -> (the rest of the text, {"any": [...], "none": [...], "min": n}).  Every other key is left to the existing split."""
+    out = {"any": [], "none": [], "min": 0}
+    text = q or ""
+
+    def take(m):
+        t = m.group(1)
+        neg = t.startswith("-")
+        key, _, val = t.lstrip("-").partition(":")
+        val = val.strip().strip('"').strip().lower()
+        if key == "objects_min":
+            try:
+                out["min"] = max(out["min"], int(val))
+            except ValueError:
+                pass
+        elif val:
+            (out["none"] if neg else out["any"]).append(val)
+        return " "
+    return _OBJ_TOKEN.sub(take, text).strip(), out
+
+
 SOUND_FILTERS =("kind", "scene", "take", "shot", "circled", "wild", "roomtone", "falsestart", "rate", "qc", "recorder", "tape", "state", "track", "locked")
 
 
@@ -354,6 +380,11 @@ def library_page(q=None, limit=300, offset=0, job=None):
     per = {}
     for k in keep:
         per.setdefault(k["job_id"], []).append(k["row"])
+    q, ofil = object_tokens(q)
+    oset = None
+    if ofil["any"] or ofil["none"] or ofil["min"]:
+        from . import locate_store
+        oset = locate_store.clip_ids(ofil["any"], ofil["none"], ofil["min"])        # ONE indexed query per request; rows are kept by membership
     ql = [t for t in (q or "").lower().split() if ":" not in t or t.split(":", 1)[0] not in SOUND_FILTERS]
     flt = [tuple(t.split(":", 1)) for t in (q or "").lower().split() if ":" in t and t.split(":", 1)[0] in SOUND_FILTERS]
     from . import avsync
@@ -376,6 +407,8 @@ def library_page(q=None, limit=300, offset=0, job=None):
             kind = avsync.kind_of(m)
             lk = ((lidx["video"] if kind == "video" else lidx["sound"]).get((jid, r["rel"])) or {"state": "unmatched" if kind == "sound" else "pending", "locked": False, "links": [], "cands": []}) if kind != "other" else None
             if flt and not all(_sound_filter(k_, v_, m, kind, lk) for k_, v_ in flt):
+                continue
+            if oset is not None and (jid, r["rel"]) not in oset:
                 continue
             total += 1
             if total <= offset or len(out) >= limit:                  # counted for 'N of M', but only the asked page is built
