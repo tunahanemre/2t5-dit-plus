@@ -41,6 +41,11 @@
   const URGENT_KINDS = ['card_removed', 'drive_missing', 'no_drive', 'card_waiting'];
   const urgent = (a) => a.level === 'bad' || URGENT_KINDS.includes(a.kind);
   const group = (a) => urgent(a) ? 'act' : a.level === 'warn' ? 'warn' : 'info';
+  /* THE COLOR of the marker.
+     Red (bad) is ONLY a real error or failure: a server level 'bad', or something unplugged mid-copy (RED_KINDS). Waiting and
+     "needs your choice" rows are info (blue/cyan), warnings amber, ok green. The group ("Needs action") no longer decides the color. */
+  const RED_KINDS = ['card_removed', 'drive_missing'];
+  const tone = (a) => a.level === 'bad' || RED_KINDS.includes(a.kind) ? 'bad' : a.level === 'warn' ? 'warn' : a.level === 'ok' ? 'ok' : 'info';
   const GROUPS = [['act', 'Needs action'], ['warn', 'Warnings'], ['info', 'Info']];
   const KIND_AGO = (iso) => (typeof KIT !== 'undefined' && KIT.ago ? KIT.ago(iso) : '');
   const ago = KIND_AGO;
@@ -130,7 +135,7 @@
   /* ---------- the drawer ---------- */
   function rowHtml(a) {
     const unread = !readIds.has(a.id), t = locate(a), src = a.card_key || kindTitle(a.kind);
-    return `<li class="al-row${unread ? ' unread' : ''}" data-id="${a.id}" data-lv="${group(a)}">
+    return `<li class="al-row${unread ? ' unread' : ''}" data-id="${a.id}" data-lv="${group(a)}" data-tone="${tone(a)}">
       <span class="al-sw" aria-hidden="true"></span>
       <div class="al-main">
         <div class="al-top"><b class="al-src">${esc(src)}</b>${a.card_key ? `<span class="al-kind">${esc(kindTitle(a.kind))}</span>` : ''}${window.delChip ? window.delChip(a) : ''}<span class="al-new">New</span><time class="al-t" datetime="${esc(a.created || '')}" title="${esc(a.created || '')}">${esc(ago(a.created))}</time></div>
@@ -229,7 +234,7 @@
     clearToast();
     list = list.slice().sort((p, q) => (q.level === 'bad') - (p.level === 'bad') || q.id - p.id);      /* the failure first, then the newest */
     const a = list[0], more = list.length - 1, src = a.card_key || kindTitle(a.kind);
-    const t = document.createElement('div'); t.className = 'al-toast'; t.setAttribute('role', 'alert');
+    const t = document.createElement('div'); t.className = 'al-toast'; t.dataset.tone = tone(a); t.setAttribute('role', 'alert');
     t.innerHTML = `<span class="al-sw" aria-hidden="true"></span><div class="al-tx"><b>${esc(kindTitle(a.kind))}${a.card_key ? ' · ' + esc(a.card_key) : ''}</b><span>${esc(a.text)}${more > 0 ? ` (+${more} more)` : ''}</span></div><button type="button" class="al-b" data-t="view">View</button><button type="button" class="al-x" data-t="x" aria-label="Close this message">&times;</button>`;
     document.body.appendChild(t); toastEl = t; requestAnimationFrame(() => t.classList.add('on'));
     t.addEventListener('click', (e) => { const k = e.target.closest('[data-t]'); if (!k) return; if (k.dataset.t === 'view') open(document.getElementById('alerts-btn')); else clearToast(); });
@@ -287,6 +292,6 @@
   /* poll(): every state refresh feeds the drawer. banner(): the old inline banners are gone; this removes the host element the Offload page still creates. */
   if (typeof poll === 'function') { const p0 = window.poll; window.poll = async function () { const r = await p0.apply(this, arguments); try { onState(); } catch (e) { console.error(e); } return r; }; }
   window.banner = function () { const b = document.getElementById('banner'); if (b) b.remove(); };
-  window.DITAlerts = { open: () => open(document.getElementById('alerts-btn')), close, items: () => items.slice(), virtual: () => (linkAlert ? [vrow()] : []), unread: () => items.filter((a) => !readIds.has(a.id)).length };
+  window.DITAlerts = { tone, group, open: () => open(document.getElementById('alerts-btn')), close, items: () => items.slice(), virtual: () => (linkAlert ? [vrow()] : []), unread: () => items.filter((a) => !readIds.has(a.id)).length };
   paintBell();
 })();
