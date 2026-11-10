@@ -12,7 +12,7 @@ import server
 def _remembered_card(w, name, uuid):
     m = _vol(w, name, dirs=["DCIM/100GOPRO"], uuid=uuid, serial="S-" + uuid)
     key = _plug(w, m)["drive_key"]
-    w.hub.choose_drive(key, "card"); wait_for(lambda: _jobs(), 20)
+    w.hub.choose_drive(key, "card"); wait_for(lambda: w.hub.vols[m].get("awaiting_copy"), 20); w.hub.copy_card(key); wait_for(lambda: _jobs(), 20)   # Copy this card = remember + protect; the Start is its own click
     return m, key
 
 

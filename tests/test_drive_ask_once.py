@@ -101,14 +101,16 @@ def test_state_lists_pending_and_hides_it_from_cards(ask):
     assert st["settings"]["card_start"] == "ask"
 
 
-def test_choose_card_copies_now_even_when_card_start_is_ask(ask):
+def test_choose_card_protects_and_waits_for_the_explicit_start(ask):
     w = ask
     m = _vol(w, "CARD_C", dirs=["DCIM/100GOPRO"], uuid="U-3", serial="S3")
     key = _plug(w, m)["drive_key"]
     r = w.hub.choose_drive(key, "card")
-    assert r["ok"] and r["copying"]
+    assert r["ok"] and r["copying"] is False and r["next"] == "offload"                      # fix/newdrive-copy-flow: the choice no longer starts the copy by itself
+    wait_for(lambda: w.hub.vols[m].get("awaiting_copy"), 20, what="card waits")
+    assert REMOUNTS == [m] and not _jobs() and not w.pop                                      # read-only remount (protection), no job
+    assert w.hub.copy_card(key)["ok"]                                                          # the Start on the Offload page
     wait_for(lambda: _jobs() and w.pop, 20, what="job created")
-    assert REMOUNTS == [m]                                                                   # the existing card flow: read-only remount + job
     assert db.one("SELECT role FROM drive_choice WHERE drive_key=?", (key,))["role"] == "card"
     assert w.hub.pending_drives() == []
     assert any(e.get("a") == "drive_chosen" and e.get("role") == "card" for e in audit.tail(50))
@@ -161,7 +163,7 @@ def test_remembered_card_waits_when_card_start_is_ask(ask):
     w = ask
     m = _vol(w, "CARD_D", dirs=["DCIM/100GOPRO"], uuid="U-8", serial="S8")
     key = _plug(w, m)["drive_key"]
-    w.hub.choose_drive(key, "card"); wait_for(lambda: _jobs(), 20)
+    w.hub.choose_drive(key, "card"); wait_for(lambda: w.hub.vols[m].get("awaiting_copy"), 20); w.hub.copy_card(key); wait_for(lambda: _jobs(), 20)   # Copy this card = remember + protect; the Start is its own click
     n_jobs = len(_jobs()); REMOUNTS.clear()
     _unplug(w, m); FACTS[m]["readonly_mount"] = False
     v = _plug(w, m)                                                                          # second insert, card_start = ask
@@ -184,7 +186,7 @@ def test_remembered_card_starts_by_itself_when_card_start_is_auto(ask):
     w = ask
     m = _vol(w, "CARD_E", dirs=["DCIM/100GOPRO"], uuid="U-9")
     key = _plug(w, m)["drive_key"]
-    w.hub.choose_drive(key, "card"); wait_for(lambda: _jobs(), 20)
+    w.hub.choose_drive(key, "card"); wait_for(lambda: w.hub.vols[m].get("awaiting_copy"), 20); w.hub.copy_card(key); wait_for(lambda: _jobs(), 20)   # Copy this card = remember + protect; the Start is its own click
     n = len(_jobs())
     db.set_setting("card_start", "auto")
     _unplug(w, m); FACTS[m]["readonly_mount"] = False

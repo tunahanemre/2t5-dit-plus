@@ -20,8 +20,10 @@
   const DONE = { card: 'will be copied as a camera card', target: 'will be used as a backup drive', ignore: 'is ignored. The app will not touch it' };
   const WORD = { card: 'Camera card', target: 'Backup drive', ignore: 'Ignored' };
   const BLOCK_DEFAULT = 'This is an archive drive, so it can never be a camera card.';
-  let list = [], later = false, lastCount = null, lastFetch = 0, busy = false, sigShown = '', opener = null, known = null, deferredSig = '', shownAt = 0;
+  let perr = '', list = [], later = false, lastCount = null, lastFetch = 0, busy = false, sigShown = '', opener = null, known = null, deferredSig = '', shownAt = 0;
   const isTyping = (el) => !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
+  /* The choice is taken on this Mac's own address. state.drive_choice (new) says so; an older server only has read_only. */
+  const roD = () => !!(S.st && 'drive_choice' in S.st ? S.st.drive_choice === false : S.ro);
   const ok = () => !!(S.st && 'drives_pending' in S.st);
   const cardOk = (d) => d.card_allowed !== false;
   const tgtOk = (d) => d.target_allowed !== false;                       /* absent field (older server) = allowed, as before */
@@ -45,7 +47,7 @@
     const r = root(), b = bar();
     const n = list.length;
     if (!n) { r.hidden = true; r.innerHTML = ''; sigShown = ''; if (b) b.hidden = true; document.body.classList.remove('dv-open'); if (opener && document.contains(opener)) { try { opener.focus(); } catch (e) {} } opener = null; return; }
-    const sig = list.map((d) => d.drive_key + (d.kind || '')).join('|');
+    const sig = list.map((d) => d.drive_key + (d.kind || '')).join('|') + '|' + (roD() ? 'ro' : '');
     if (sig !== deferredSig) { later = false; deferredSig = sig; }
     if (later) { r.hidden = true; document.body.classList.remove('dv-open'); sigShown = ''; if (b) { b.hidden = false; $('#dvtext', b).innerHTML = `<b>${n === 1 ? '1 drive is waiting' : n + ' drives are waiting'} for your choice.</b> Nothing is touched until you choose.`; } return; }
     if (b) b.hidden = true;
@@ -57,7 +59,8 @@
       <p id="dv-d" class="dv-why">${start ? '<b>You chose to copy this card before.</b> ' : (defOf(d) ? '<b>Suggestion: ' + ROLES[defOf(d)] + '.</b> ' : '<b>No suggestion.</b> ')}${esc(d.why || '')}</p>
       ${!cardOk(d) && !start ? `<p class="dv-block" role="note">${esc(d.card_blocked_why || BLOCK_DEFAULT)}</p>` : ''}
       ${!tgtOk(d) && !start ? `<p class="dv-block" role="note" data-tgt-why>${esc(d.target_blocked_why || TGT_DEFAULT)}</p>` : ''}
-      ${S.ro ? '<div class="note">This page is read-only from here. Choose on the Mac the drives are plugged into.</div>' : ''}
+      ${roD() ? '<div class="note" data-dv-ro>This page is read-only from here. Open DIT+ on the Mac this drive is plugged into to choose.</div>' : ''}
+      <p class="dv-err" role="alert" aria-live="assertive" id="dv-err">${esc(perr)}</p>
       <div class="dv-btns">${buttons(d)}</div>
       ${n > 1 ? `<div class="dv-next"><b>Waiting after this one</b><ul>${list.slice(1).map((x) => `<li>${esc(x.name)}<span>${esc(meta(x))}</span></li>`).join('')}</ul></div>` : ''}
       <div class="dv-hint">${defOf(d) ? 'Enter picks the suggested choice. ' : 'Pick one of the choices above. '}Nothing is changed on the drive.</div></div>`;
@@ -72,7 +75,7 @@
       if (dlg) dlg.setAttribute('tabindex', '-1');
       if (!typing) { const safe = f && f.dataset.dvRole !== 'card' ? f : dlg; if (safe) safe.focus({ preventScroll: true }); }
     }
-    $$('.dv-b', r).forEach((x) => { x.disabled = S.ro || busy || x.dataset.blocked === '1'; });
+    $$('.dv-b', r).forEach((x) => { x.disabled = roD() || busy || x.dataset.blocked === '1'; });
   }
 
   async function fetchPending() {
@@ -90,18 +93,21 @@
   document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
 
   async function choose(role) {
-    const d = list[0]; if (!d || busy || S.ro) return;
-    busy = true; paint();
+    const d = list[0]; if (!d || busy || roD()) return;
+    busy = true; perr = ''; const ee = $('#dv-err'); if (ee) ee.textContent = ''; paint();
+    let res = null;
     try {
       if (d.kind === 'start') { await api('/drives/' + encodeURIComponent(d.drive_key) + '/start', {}); toast(d.name + ': copying started'); }
       else {
-        await api('/drives/' + encodeURIComponent(d.drive_key) + '/choose', { role });
+        res = await api('/drives/' + encodeURIComponent(d.drive_key) + '/choose', { role });
         const key = d.drive_key, nm = d.name;
         undoMsg(nm + ' ' + DONE[role] + '.', async () => { await api('/drives/' + encodeURIComponent(key) + '/forget', {}); await refresh(); }, nm + ' is forgotten. It will ask again.', 8000);
       }
       list = list.filter((x) => x.drive_key !== d.drive_key); lastCount = Math.max(0, (S.st.drives_pending | 0) - 1);
-    } catch (e) { toast(e.message, 5000); }
-    busy = false; paint(); poll(); if (known) refreshKnown();
+    } catch (e) { perr = e.message || 'That did not work.'; toast(perr, 5000); }      /* the popup stays open and says why, in place: never a silent no-op */
+    busy = false; paint(); const ee2 = $('#dv-err'); if (ee2) ee2.textContent = perr;
+    if (!perr && res && res.role === 'card' && window.DITNewCard) { const k = res.card_key; poll().then(() => DITNewCard.go(k)); return; }      /* Copy this card -> the Offload page, that card selected */
+    poll(); if (known) refreshKnown();
   }
   async function refresh() { lastFetch = 0; lastCount = null; await poll(); await fetchPending(); if (known) refreshKnown(); }
 

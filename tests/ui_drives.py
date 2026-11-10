@@ -64,7 +64,7 @@ def install(pg):
         else:                                                   # "older server" phase: the merged server has the feature, so take it out of the answer the page sees
             j.pop("drives_pending", None); j.pop("pending_drives", None); j.get("settings", {}).pop("card_start", None)
         if M["ro"]:
-            j["read_only"] = True
+            j["read_only"] = True; j["drive_choice"] = False
         route.fulfill(json=j)
 
     def drives(route):

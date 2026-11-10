@@ -9,10 +9,10 @@
 .top .brand{padding:0 10px 0 4px}
 /* the Mac app window: if the title bar is ever drawn over the page (hidden inset), keep the brand clear of the traffic-light buttons */
 html.tl-inset .app>.top{padding-left:84px}
-.stp{position:fixed;top:calc(var(--hdr-h) + 4px);right:var(--s4);z-index:70}
-.lib-bar{top:var(--hdr-h)}
-.calc .out{top:calc(var(--hdr-h) + var(--s3))}
-html{scroll-padding-top:calc(var(--hdr-h) + var(--s3));scrollbar-gutter:stable}   /* NO JUMPS: the 15 px page scrollbar is always reserved, so a page that is taller or shorter than the window (Alerts vs Setup, Lanes vs Match) never shifts the header, the tab row or the content sideways */
+.stp{position:fixed;top:calc(var(--hdr-h) + var(--bars-h,0px) + 4px);right:var(--s4);z-index:70}
+.lib-bar{top:calc(var(--hdr-h) + var(--bars-h,0px))}
+.calc .out{top:calc(var(--hdr-h) + var(--bars-h,0px) + var(--s3))}
+html{scroll-padding-top:calc(var(--hdr-h) + var(--bars-h,0px) + var(--s3));scrollbar-gutter:stable}   /* NO JUMPS: the 15 px page scrollbar is always reserved, so a page that is taller or shorter than the window (Alerts vs Setup, Lanes vs Match) never shifts the header, the tab row or the content sideways */
 
 /* banners (connection lost, drive question) float under the header: they appear and go without moving the page */
 .bars{position:fixed;top:var(--hdr-h);left:var(--rail-w);right:0;z-index:64;display:flex;flex-direction:column;pointer-events:none}
@@ -127,3 +127,10 @@ body[data-view="dailies"] #main>h2.sec:first-child,body[data-view="dailies"] #ma
 /* Clips shows Video / Sound / All, Match lives on the Sync tab as its own page (the Sync tab has its own switch) */
 body[data-view="library"] #lkind [data-kind="match"]{display:none}
 body[data-view="match"] #lkind{display:none}
+
+/* ---------- the banner band (fix/newdrive-copy-flow, 2026-11-10): "1 drive is waiting" and "Lost connection" are drawn over the page title and the Clips toolbar ----------
+   .bars stays fixed under the header, and #barsgap (in the page column, before the page head) takes exactly its height, so the banners never cover a page header or toolbar.
+   shell.js sets --bars-h from the bars' own height; the gap eases over 120 ms (no jump), and sticky toolbars sit below the band. */
+.bars-gap{height:var(--bars-h,0px);transition:height .12s ease-out;pointer-events:none}
+@media (prefers-reduced-motion:reduce){.bars-gap{transition:none}}
+@media (min-width:761px){.lib-wrap.col-on .colp{top:calc(64px + var(--bars-h,0px))}.px-pvw{top:calc(var(--px-top,57px) + var(--bars-h,0px))}}

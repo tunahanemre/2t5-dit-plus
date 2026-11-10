@@ -177,6 +177,9 @@ _PAGE_PATH = re.compile(r"^/api/((project|report)/\d+/(delete|restore)|collectio
 # What goes into client deliverables (track names, multicam groups, hand sync): window-only on this Mac's own address, never over the tailnet even with remote actions on,
 # refused on a fenced machine (not an owner path, so the fence check below still applies).
 _LOCAL_WRITE = re.compile(r"^/api/(foldertree/(project/\d+(/full|/legacy)?|templates(/[^/]+/hide)?)|camera/\d+/slug|job/\d+/choose|names|mc/(regroup|split|nudge|rename|release)|sync/(pair|unpair|nudge|release|track|ops))$")
+# The answer to "what is this drive?" is a per-Mac note (nothing in it syncs and it starts no offload): taken on this Mac's own address, also while this Mac is a standby (it used to
+# answer 409 "not the primary" and the popup could never be closed). Over the tailnet it is refused with the owner sentence. Starting the copy stays primary-only.
+_DRIVE_LOCAL = re.compile(r"^/api/drives/k[0-9a-f]+/(choose|forget|role)$")
 _DECODE = threading.BoundedSemaphore(2)                    # at most two footage decodes at once for the GET routes (frames, audio previews, slate images)
 
 
@@ -337,14 +340,14 @@ class Handler(BaseHTTPRequestHandler):
             live = _live() or (role.role() == "fenced" and bool(re.match(r"^/api/job/\d+/pause$", path)))      # a fenced machine may still PAUSE a running copy, nothing else
             if path in TOKEN_POST or path.startswith("/api/standalone/") or path.startswith("/api/sp/"):       # finder-open: /api/standalone/* checks loopback + its own token inside dit/standalone.py; /api/sp/* the same, in dit/syncplus.py (no 409 "not live", no page cookie: the shell token is the credential)
                 pass
-            elif (_owner_path(path) or _LOCAL_WRITE.match(path)) and self.read_only:
+            elif (_owner_path(path) or _LOCAL_WRITE.match(path) or _DRIVE_LOCAL.match(path)) and self.read_only:
                 return self._send(403, {"error": "this is an owner action: do it on this machine itself (its own address), not over the tailnet"})
             elif not self.read_only and _page_path(path) and not self._page_ok():
                 return self._send(403, {"error": "this action is only taken from the 2T5 DIT+ window itself: reload the window and try again (an agent uses its door)"})
             else:
                 if self.read_only and not db.get_setting("remote_actions", False):
                     return self._send(403, {"error": "this address is read-only; do it on the Mac the cards are plugged into (or switch 'remote actions' on there)"})
-                if not live and (not _owner_path(path) or path in CARD_SAFETY_POST or path in FORMAT_POST or CARD_SAFETY_POST_RX.match(path)):     # a card-safety record is never written on a standby, fenced or unconfigured Mac
+                if not live and not _DRIVE_LOCAL.match(path) and (not _owner_path(path) or path in CARD_SAFETY_POST or path in FORMAT_POST or CARD_SAFETY_POST_RX.match(path)):     # a card-safety record is never written on a standby, fenced or unconfigured Mac
                     return self._send(409, {"error": "this machine is not the primary (role: %s): it is read-only and starts no offload" % role.role()})
         ctag = None
         if method == "GET" and COND_GET.match(path):
@@ -474,7 +477,7 @@ def _state(q, body, h):
     inm = h.headers.get("If-None-Match")
     if ctok and inm and _STATE_TAGS.get(ctok) == inm:
         return 304, b"", "application/json", [("ETag", inm)]
-    st = {**api.state(HUB), "read_only": bool((h.read_only and not db.get_setting("remote_actions", False)) or not _live()), "role": role.role(), "dual": node.configured()}
+    st = {**api.state(HUB), "read_only": bool((h.read_only and not db.get_setting("remote_actions", False)) or not _live()), "role": role.role(), "dual": node.configured(), "drive_choice": not h.read_only}
     # An unchanged screen answers 304 with no body (review speed-7: ~48 KB/s per idle window). The tag ignores the clock and the 'N s ago' link text, which change every second.
     lk = st.get("link") or {}
     # Free space on the internal disk moves by a few bytes all the time; only the rounded percent counts.

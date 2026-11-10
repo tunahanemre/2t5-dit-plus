@@ -45,3 +45,4 @@ body.dv-open{overflow:hidden}
 }
 /* system-drives line: one fixed 20px line, always rendered, so it never jumps */
 .dv-sys{height:20px;line-height:20px;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dv-err{margin:0;min-height:1.4em;font-size:var(--t2);font-weight:700;color:var(--bad)}
