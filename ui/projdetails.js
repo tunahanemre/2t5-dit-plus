@@ -1,5 +1,5 @@
 'use strict';
-/* PROJECT DETAILS.
+/* PROJECT DETAILS (2026-11-10; request: more production fields).
    Setup -> Project: an "Edit details" area for the active project and a "More details" area in the new-project row. Every field is optional; they are saved on the project row (replicated to the
    other Mac), printed in the header of every report and, for the DIT name and the location, written into the ASC MHL creator info.
    Editable at any time (never blocked by a running copy), no modal: both areas are <details> that expand in place and keep their size (no layout jump).
