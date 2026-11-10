@@ -86,7 +86,7 @@ def test_off_limits_is_never_read_and_cannot_be_prepared_or_proven(w, monkeypatc
 
 
 def test_ws01_and_ws02_are_ignored_by_default_and_the_boot_disk_is_refused(w):
-    assert guard.excluded_name("STUDIO-SYS-02") and guard.excluded_name("STUDIO-SYS-01")
+    assert guard.excluded_name("STUDIO-SYS-01") and guard.role_of(None, "STUDIO-SYS-02") == "ignore"          # STUDIO-SYS-02 is the Drive copy: its own lock decides, its default role is only shown
     assert guard.system_refusal("/", "Macintosh HD")                                                # the boot disk: by device class, not by name
     assert guard.system_refusal(None, "A001")                                                       # Off limits is refused as a target until he changes it
 
@@ -95,7 +95,7 @@ def test_every_drive_is_listed_plugged_unplugged_ignored_off_limits_and_system(w
     w.hub.vols["/Volumes/PLUGGED"] = {"name": "PLUGGED", "mount": "/Volumes/PLUGGED", "kind": "needs_choice", "volume_uuid": "AAAAAAAA-0000-0000-0000-000000000001", "capacity": 10**12, "drive_key": "kplugged00000001"}
     choice.remember({"name": "STUDIO-VAULT-B", "volume_uuid": SEAGATES["STUDIO-VAULT-B"], "capacity": 4 * 10**12}, "target")
     db.run("UPDATE drive_choice SET last_seen='2026-11-09T10:00:00' WHERE name='STUDIO-VAULT-B'")
-    lst = alldrives.listing(w.hub)["drives"]
+    lst = alldrives.listing(w.hub, lambda n, u, sr: driveformat.protected_name(n) or driveformat.protected_uuid(u, sr))["drives"]      # server.py hands the format check in (alldrives never imports driveformat)
     by = {d["name"]: d for d in lst}
     assert by["PLUGGED"]["role"] == "choose" and by["PLUGGED"]["plugged_in"] and by["PLUGGED"]["selectable_as_target"]
     sg = by["STUDIO-VAULT-B"]

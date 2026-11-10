@@ -37,10 +37,10 @@ def refresh_registry():
 def seed_roles():
     """ONCE per database (setting role_seed_v2): the defaults of today's rules, written as ordinary drive_choice rows that he can change in the app. Reads only the old env lists
     (DIT_EXCLUDED_VOLUMES / DIT_EXCLUDED_UUIDS / DIT_OFF_LIMITS_VOLUMES / DIT_DRIVE_COPY_VOLUME); touches no volume.
-      * the excluded STUDIO-SYS-01 volume ("STUDIO-SYS-01 is excluded always as a DIT target")  -> Ignore
-      * the Drive-copy volume STUDIO-SYS-02 (the live Google Drive mirror, Show only)   -> Ignore
-      * A001 ("a001 is off limits": never read, list, scan or write)             -> Off limits (by name and by the excluded UUID)
-    Everything else (the four Seagates, STUDIO-SYS-03, STUDIO-SYS-04, ARCH05 ...) is NOT seeded: the popup asks. A later choice of his is never overwritten: a row that exists is left alone, and the
+      * the excluded volume of DIT_EXCLUDED_VOLUMES ("excluded always as a DIT target")  -> Ignore
+      * the Drive-copy volume (the live cloud mirror)                                   -> Ignore
+      * the off-limits drive of DIT_OFF_LIMITS_VOLUMES ("off limits": never read, list, scan or write) -> Off limits (by name and by the excluded UUID)
+    Everything else is NOT seeded: the popup asks. A later choice of his is never overwritten: a row that exists is left alone, and the
     flag means this never runs again."""
     if db.one("SELECT value FROM setting WHERE key='role_seed_v2'"):
         refresh_registry()
@@ -71,7 +71,7 @@ def seed_roles():
 def repair_stale_system_ignores_once():
     """ONCE (setting role_repair_v2). Before this build a 2T5- name or a vault marker made a drive 'system, never a backup drive'; a click on Ignore at the popup (the only way out)
     left an Ignore row for it. Those rows are not his decision about the drive: delete the Ignore rows (source 'user') of drives named in the old DIT_SYSTEM_VOLUMES list so the app asks again
-    ("choose"). The SEEDED rows (STUDIO-SYS-01, STUDIO-SYS-02, A001) and every row of another role are untouched. Each deleted row goes in full to the audit log (restore: INSERT it back)."""
+    ("choose"). The SEEDED default rows and every row of another role are untouched. Each deleted row goes in full to the audit log (restore: INSERT it back)."""
     if db.one("SELECT value FROM setting WHERE key='role_repair_v2'"):
         return 0
     if not config.SYSTEM_VOLUMES:
@@ -141,7 +141,7 @@ def find(v):
             return r
     if v.get("name"):
         r = db.one("SELECT * FROM drive_choice WHERE source='default' AND volume_uuid IS NULL AND lower(name)=?", (_norm(v["name"]),))
-        if r:                                                 # a seeded default (STUDIO-SYS-01, STUDIO-SYS-02 ...) meets its drive for the first time: it learns the drive's UUID and serial, the role stays
+        if r:                                                 # a seeded default meets its drive for the first time: it learns the drive's UUID and serial, the role stays
             db.run("UPDATE drive_choice SET volume_uuid=?, serial=COALESCE(?,serial), size=?, fs=? WHERE drive_key=?", (v.get("volume_uuid"), v.get("hw_serial"), v.get("capacity"), v.get("fs"), r["drive_key"]))
             r = db.one("SELECT * FROM drive_choice WHERE drive_key=?", (r["drive_key"],))
             refresh_registry()
@@ -324,7 +324,7 @@ def cleanup_seeded_once():
         return 0
     n = 0
     for r in db.q("SELECT * FROM drive_choice WHERE source='seed'"):
-        if not (guard.system_volume_name(r["name"]) or guard.excluded_name(r["name"]) or guard.excluded_uuid(r["volume_uuid"])):
+        if not (guard.system_volume_name(r["name"]) or guard.legacy_excluded_name(r["name"]) or guard.legacy_excluded_uuid(r["volume_uuid"])):
             continue
         row = {k: r[k] for k in r.keys()}
         audit.log("drive_choice_cleanup", drive=r["name"], key=r["drive_key"], row=row, why="seeded as a backup drive by an old build; it is a system or excluded volume")

@@ -187,7 +187,7 @@
     const b = e.target.closest && e.target.closest('#dv-panel button'); if (!b || S.ro) return;
     if (b.dataset.dvSet) {
       if (b.getAttribute('aria-pressed') === 'true') return;
-      if (b.dataset.cur === 'off_limits' && b.dataset.confirmed !== '1') {                 /* leaving Off limits (A001): ONE plain warning line, then his second click takes his choice */
+      if (b.dataset.cur === 'off_limits' && b.dataset.confirmed !== '1') {                 /* leaving Off limits: ONE plain warning line, then his second click takes his choice */
         const w = $(`#dv-panel [data-dv-warn="${CSS.escape(b.dataset.key)}"]`);
         if (w) { w.hidden = false; w.textContent = b.dataset.name + ' is set to Off limits so the app never reads it. Changing this lets the app read it. Click ' + WORD[b.dataset.dvSet] + ' again to confirm.'; }
         b.dataset.confirmed = '1'; return;

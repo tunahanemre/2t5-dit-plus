@@ -291,6 +291,7 @@ def test_resolution_choices_keep_aspect_and_never_upscale():
 
 
 def test_destination_guard_refuses_ws01_ws02_and_the_boot_disk(monkeypatch):
+    monkeypatch.setattr(guard, "_REG", {"names": {"studio-sys-01": ("ignore", False), "studio-sys-02": ("ignore", True)}, "uuids": {}})      # the seeded default roles (the registry is the database's rows, loaded by the hub)
     assert ORIG_DEST_GUARD("/Volumes/STUDIO-SYS-01") is not None and ORIG_DEST_GUARD("/") is not None
     assert ORIG_PROVE("/Volumes/STUDIO-SYS-01") is not None and ORIG_PROVE("/") is not None
     monkeypatch.setattr(guard, "prove", lambda root, uuid_check=True: None)

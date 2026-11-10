@@ -177,6 +177,7 @@ class Hub:
             log.exception("sweep of finished jobs")
         while not self._stop.wait(20):
             try:
+                choice.refresh_registry()                  # the roles are his and replicate from the other Mac: read the current ones (also loaded at start and after every local change). Not in _attach: a database read there delayed a returning card.
                 self.low_space_check()
                 self.reconcile_jobs()
                 try:
@@ -348,15 +349,11 @@ class Hub:
             return
         if self.format_held(mount):
             return
-        try:
-            choice.refresh_registry()                              # roles are his and replicate from the other Mac: read the current ones before the first look at any drive
-        except Exception:
-            log.exception("role registry refresh")
         if guard.excluded_name(os.path.basename(mount.rstrip("/"))):
             nm0 = os.path.basename(mount.rstrip("/"))
             role0 = guard.role_of(None, nm0)
             if role0 == "off_limits":                              # off limits: ONE quiet line, never read, never listed, never probed
-                notify.alert("excluded_plugged", "%s was plugged in and is set to Off limits in the app. It is not read or touched." % guard.base_name(nm0),
+                notify.alert("excluded_plugged", "%s was plugged in and is ignored: off limits, as set in the app. It is not read or touched." % guard.base_name(nm0),
                              card_key=nm0, level="info", dedupe="excluded:%s" % guard.base_name(nm0), telegram=False)
             with self.lock:                                   # an Ignore / Off limits drive set by name: not probed, not classified, never read or written
                 self.vols[mount] = {"name": os.path.basename(mount), "mount": mount, "kind": "system", "why": "you set this drive to %s" % ("Off limits" if role0 == "off_limits" else "Ignore"), "role": role0, "seen": db.now()}

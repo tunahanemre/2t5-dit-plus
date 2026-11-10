@@ -218,7 +218,7 @@ def test_file_detail_probes_one_file_only_on_a_plugged_in_drive(lite):
 
 
 def test_a_protected_drive_is_never_probed(lite):
-    d, key, mnt = drive_with(lite.root, "STUDIO-SYS-04")
+    d, key, mnt = drive_with(lite.root, "STUDIO-SYS-02")                 # the locked Drive-copy volume (2026-11-10: a 2T5- name alone is no longer "protected")
     mk(mnt, {"a.txt": (b"x", 1)})
     run(d, key)
     r = d.file_detail(key, "a.txt", probe=True)

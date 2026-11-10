@@ -109,7 +109,7 @@ DRIVE_COPY_LOCKED_TEXT = "Drive copy (%s) is off, so this is not a backup drive.
 def silent_why(*names, uuid=None):
     """Which list silences this volume: 'system_list', 'excluded_list', 'drive_copy' or 'excluded_uuid', else None. Names and a UUID the caller already has: nothing is read from the volume."""
     if excluded_name(*names):
-        return "excluded_list"                      # a drive he set to Off limits (or the seeded Ignore of STUDIO-SYS-01 / STUDIO-SYS-02): kept under the old reason names so audit lines and tests keep their words
+        return "excluded_list"                      # a drive he set to Off limits (or a seeded default Ignore): kept under the old reason names so audit lines and tests keep their words
     if any(is_drive_copy(n) for n in names if n):
         return "drive_copy"
     if excluded_uuid(uuid):

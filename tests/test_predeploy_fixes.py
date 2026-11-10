@@ -17,22 +17,36 @@ def sysvols(monkeypatch):
     monkeypatch.setattr(config, "SYSTEM_VOLUMES", SYSTEM)
 
 
-# ---- 1. Prepare refuses a system volume ----------------------------------------------------------------------------------------------------
+# ---- 1. Prepare: no list refuses a drive any more; HIS role does (2026-11-10, branch feat/drive-roles-in-app) ---------------------------------------
+def _off_limits(name, uuid=None):
+    choice.remember({"name": name, "volume_uuid": uuid or "U-" + name, "capacity": 10 ** 12}, "off_limits")
+
+
 @pytest.mark.parametrize("name", ["STUDIO-ARCHIVE-A", "STUDIO-VAULT-B", "STUDIO-SYS-04", "ARCH05", "STUDIO-SYS-04 1", "studio-sys-04", "STUDIO-SYS-04 1 2", "ＳＴＵＤＩＯ-STUDIO-SYS-04"])
-def test_prepare_refuses_a_system_volume_and_writes_nothing(ask, sysvols, name):
+def test_prepare_works_on_the_old_system_names_because_no_list_decides_any_more(ask, sysvols, name):
     w = ask
     m = _vol(w, name, uuid="U-" + name)
+    w.hub.prepare_drive(m)                                                       # his click on a normal drive: the vault names are no reason to refuse
+    assert os.path.exists(os.path.join(m, config.DRIVE_SENTINEL))
+
+
+@pytest.mark.parametrize("name", ["STUDIO-SYS-04", "STUDIO-SYS-04 1", "studio-sys-04", "STUDIO-SYS-04 1 2", "ＳＴＵＤＩＯ-STUDIO-SYS-04"])
+def test_prepare_refuses_a_drive_he_set_to_off_limits_and_writes_nothing(ask, name):
+    w = ask
+    _off_limits("STUDIO-SYS-04")
+    m = _vol(w, name, uuid="U-" + name)
     before = sorted(os.listdir(m))
-    with pytest.raises(ValueError) as e:
+    with pytest.raises(ValueError, match="Off limits"):
         w.hub.prepare_drive(m)
-    assert SYSTEM_TEXT in str(e.value)
+    with pytest.raises(ValueError, match="Off limits"):
+        w.hub.prepare_drive(m, role_click=True)                                  # even a role click: Off limits needs its role changed first
     assert sorted(os.listdir(m)) == before and not os.path.exists(os.path.join(m, config.DRIVE_SENTINEL))
-    assert db.one("SELECT 1 FROM drive_choice WHERE name=?", (name,)) is None
 
 
-def test_the_low_level_writer_refuses_too(ask, sysvols):
+def test_the_low_level_writer_refuses_off_limits_too(ask):
+    _off_limits("STUDIO-ARCHIVE-B")
     m = _vol(ask, "STUDIO-ARCHIVE-B")
-    with pytest.raises(guard.GuardError, match="system drives"):
+    with pytest.raises(guard.GuardError, match="Off limits|off limits|excluded"):
         volumes.prepare_drive(m, "TOKEN")
     assert not os.path.exists(os.path.join(m, config.DRIVE_SENTINEL))
 
@@ -45,31 +59,31 @@ def test_the_low_level_writer_also_checks_it_is_a_mounted_root(ask, monkeypatch)
     assert os.listdir(sub) == [] and not os.path.exists(os.path.join(m, config.DRIVE_SENTINEL))
 
 
-def test_choose_and_rechoose_routes_refuse_a_system_volume(ask, monkeypatch):
+def test_choose_and_rechoose_routes_refuse_an_off_limits_drive_and_ask_for_the_role_change_first(ask):
     w = ask
     m = _vol(w, "LATE-SYS", uuid="UUID-S4", dirs=["Projects"])
-    w.hub.ignore.pop(m, None); w.hub._attach(m)                  # not (yet) a configured system volume: it asks, like any new drive
+    w.hub.ignore.pop(m, None); w.hub._attach(m)
     key = w.hub.vols[m].get("drive_key")
     assert key and w.hub.vols[m]["kind"] == "needs_choice"
-    monkeypatch.setattr(config, "SYSTEM_VOLUMES", SYSTEM + ("LATE-SYS",))       # ... and then the list knows it (a late-configured system drive)
-    with pytest.raises(ValueError, match="system drives"):
-        w.hub.choose_drive(key, "target")                       # the Prepare button of the new-drive ask
-    choice.remember(w.hub.vols[m], "ignore", "user")
-    with pytest.raises(ValueError, match="system drives"):
-        w.hub._rechoose(key, "target")                          # a remembered answer changed from Setup -> Drives, plugged in
-    assert db.one("SELECT role FROM drive_choice WHERE drive_key=?", (key,))["role"] == "ignore"
+    choice.remember(w.hub.vols[m], "off_limits", "user")                         # he sets it to Off limits in the app
+    with pytest.raises(ValueError, match="Off limits"):
+        w.hub._rechoose(key, "target")                                           # a straight Backup is refused: leave Off limits first
+    assert db.one("SELECT role FROM drive_choice WHERE drive_key=?", (key,))["role"] == "off_limits"
     assert not os.path.exists(os.path.join(m, config.DRIVE_SENTINEL))
+    w.hub._rechoose(key, "ignore")                                               # step 1: his explicit change away from Off limits
+    w.hub._rechoose(key, "target")                                               # step 2: Backup (Prepare on his click)
+    assert os.path.exists(os.path.join(m, config.DRIVE_SENTINEL))
 
 
-def test_rechoose_target_on_an_unplugged_system_drive_raises_and_the_role_stays(ask, sysvols):
-    """ops-1: the unplugged branch of _rechoose had no test (removing it left the suite green)."""
+def test_rechoose_target_on_an_unplugged_off_limits_drive_raises_and_the_role_stays(ask):
     w = ask
-    _choice_row("k-unplugged", "STUDIO-ARCHIVE-A", "user", role="ignore")
+    _choice_row("k-unplugged", "STUDIO-ARCHIVE-A", "user", role="off_limits")
+    choice.refresh_registry()
     assert not any(v.get("drive_key") == "k-unplugged" for v in w.hub.vols.values())
-    with pytest.raises(ValueError, match="system drives"):
+    with pytest.raises(ValueError, match="Off limits"):
         w.hub._rechoose("k-unplugged", "target")
-    assert db.one("SELECT role FROM drive_choice WHERE drive_key='k-unplugged'")["role"] == "ignore"
-    r = w.hub._rechoose("k-unplugged", "ignore")                           # other roles are not touched by the new guard
+    assert db.one("SELECT role FROM drive_choice WHERE drive_key='k-unplugged'")["role"] == "off_limits"
+    r = w.hub._rechoose("k-unplugged", "ignore")                           # other roles are his to set
     assert r["ok"]
 
 
@@ -81,7 +95,7 @@ def test_an_ordinary_drive_can_still_be_prepared(ask, sysvols):
 
 
 def test_a_real_backup_drive_named_4TEX01_or_2T5_something_can_be_prepared(ask, sysvols):
-    """His external backup drives are named 4TEX01, 4TEX02: the card-name regex must NOT block Prepare (only the configured system list and the system sentinels do)."""
+    """His external backup drives are named 4TEX01, 4TEX02: the card-name regex must NOT block Prepare."""
     w = ask
     for nm in ("4TEX01", "4TEX02", "2T5-OLD-BACKUP"):
         m = _vol(w, nm, uuid="U-" + nm)
@@ -101,20 +115,22 @@ def test_prepare_refuses_a_folder_inside_a_volume_and_a_dot_path(ask, sysvols):
     assert os.path.exists(os.path.join(m, config.DRIVE_SENTINEL))
 
 
-def test_a_dot_path_on_a_system_volume_is_still_refused(ask, sysvols):
+def test_a_dot_path_on_an_off_limits_volume_is_still_refused(ask):
     w = ask
+    _off_limits("STUDIO-SYS-04")
     m = _vol(w, "STUDIO-SYS-04", uuid="U-S4")
-    with pytest.raises(ValueError, match="system drives"):
+    with pytest.raises(ValueError, match="Off limits"):
         w.hub.prepare_drive(m + "/.")
     assert not os.path.exists(os.path.join(m, config.DRIVE_SENTINEL))
 
 
-def test_a_symlink_to_a_system_volume_is_resolved_and_refused(ask, sysvols):
+def test_a_symlink_to_an_off_limits_volume_is_resolved_and_refused(ask):
     w = ask
+    _off_limits("STUDIO-SYS-04")
     m = _vol(w, "STUDIO-SYS-04", uuid="U-S4")
     link = os.path.join(w.root, "Totally-Fine")
     os.symlink(m, link)
-    with pytest.raises(ValueError, match="system drives"):
+    with pytest.raises(ValueError, match="Off limits"):
         w.hub.prepare_drive(link)
     assert not os.path.exists(os.path.join(m, config.DRIVE_SENTINEL))
 
@@ -133,24 +149,21 @@ def test_the_server_route_passes_the_body_mount_to_the_guarded_writer():
     assert "HUB.prepare_drive(body[\"mount\"]" in src            # the guard lives in Hub.prepare_drive, not in the route
 
 
-# ---- sec-2: system sentinels, whatever the volume is called ----------------------------------------------------------------------------------
+# ---- sec-2: a vault marker is no reason any more ---------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("marker", [".system-mount-sentinel", ".system-vault-id"])
-def test_prepare_refuses_a_volume_that_carries_a_system_sentinel_even_when_renamed(ask, marker):
+def test_a_volume_that_carries_a_vault_marker_can_be_prepared_as_a_backup_drive(ask, marker):
     w = ask
-    m = _vol(w, "Untitled", uuid="U-REN", markers=[marker])      # nothing in any list: renamed STUDIO-SYS-04 / STUDIO-VAULT-A
-    with pytest.raises(ValueError, match="system drives"):
-        w.hub.prepare_drive(m)
-    assert not os.path.exists(os.path.join(m, config.DRIVE_SENTINEL))
-    with pytest.raises(guard.GuardError, match="system drives"):
-        volumes.prepare_drive(m, "T")
+    m = _vol(w, "Untitled", uuid="U-REN", markers=[marker])
+    w.hub.prepare_drive(m)                                       # 2026-11-10: the four Seagates carry .system-vault-id and are chosen as backup drives
+    assert os.path.exists(os.path.join(m, config.DRIVE_SENTINEL))
 
 
-# ---- sec-3 / cd-3: names are compared in a normalised form ----------------------------------------------------------------------------------
-@pytest.mark.parametrize("name", ["STUDIO-SYS-04", "studio-sys-04", " STUDIO-SYS-04 ", "STUDIO-SYS-04  ", "STUDIO-SYS-04 1", "STUDIO-SYS-04 1 2", "STUDIO-SYS-04 12", "ＳＴＵＤＩＯ-ＳＹＳ-04", "STUDIO-SYS-04 1"])
+# ---- sec-3 / cd-3: names are compared in a normalised form (the legacy env lists, kept for format protection and the seeds) --------------------------
+@pytest.mark.parametrize("name", ["STUDIO-SYS-04", "studio-sys-04", " STUDIO-SYS-04 ", "STUDIO-SYS-04  ", "STUDIO-SYS-04 1", "STUDIO-SYS-04 1 2", "STUDIO-SYS-04 12", "ＳＴＵＤＩＯ-ＳＹＳ-04", "STUDIO-SYS-04 1"])
 def test_system_and_excluded_names_are_matched_in_normalised_form(monkeypatch, name):
     monkeypatch.setattr(config, "SYSTEM_VOLUMES", ("STUDIO-SYS-04",))
     monkeypatch.setattr(config, "EXCLUDED_VOLUMES", ("STUDIO-SYS-04",))
-    assert guard.system_volume_name(name) and guard.excluded_name(name)
+    assert guard.system_volume_name(name) and guard.legacy_excluded_name(name)
 
 
 def test_normalisation_does_not_widen_the_match(monkeypatch):
@@ -161,62 +174,62 @@ def test_normalisation_does_not_widen_the_match(monkeypatch):
 
 
 # ---- cd-4: the probed volume label counts, not only the mount name ----------------------------------------------------------------------------
-def test_prepare_checks_the_probed_volume_label_not_just_the_mount_name(ask, sysvols):
+def test_prepare_checks_the_probed_volume_label_not_just_the_mount_name(ask):
     w = ask
+    _off_limits("STUDIO-ARCHIVE-A")
     m = _vol(w, "Untitled", uuid="U-LBL")
     FACTS[m]["volume_name"] = "STUDIO-ARCHIVE-A"                      # the mount folder says Untitled; the filesystem label says STUDIO-ARCHIVE-A
-    with pytest.raises(ValueError, match="system drives"):
+    with pytest.raises(ValueError, match="Off limits"):
         w.hub.prepare_drive(m)
     assert not os.path.exists(os.path.join(m, config.DRIVE_SENTINEL))
 
 
-# ---- dp-2: a system volume is never a destination -------------------------------------------------------------------------------------------
+# ---- dp-2: classification --------------------------------------------------------------------------------------------------------------------
 def _v(w, name, **kw):
     m = os.path.join(w.root, name)
     os.makedirs(m, exist_ok=True)
     return {"mount": m, "name": name, "volume_name": name, "internal": False, "disk_image": False, **kw}
 
 
-def test_a_system_volume_is_classified_system_even_with_a_drive_sentinel(ask, sysvols):
+def test_an_old_system_name_is_classified_as_a_normal_drive_and_a_sentinel_makes_it_a_drive(ask, sysvols):
     w = ask
     v = _v(w, "STUDIO-SYS-04")
-    kind, why = volumes.classify(v)                                                    # no sentinel: silently "system" (post-deploy 2026-11-09), never offered as a destination
-    assert kind == "system" and "never a card or a backup drive" in why and "Prepare" not in why
-    open(os.path.join(v["mount"], config.DRIVE_SENTINEL), "w").write("TOKEN\n")        # an old sentinel on it does not make it a drive
+    kind, why = volumes.classify(v)                                                    # 2026-11-10: unclassified (the popup asks), never a card
+    assert kind == "unclassified" and "never a card" in why
+    open(os.path.join(v["mount"], config.DRIVE_SENTINEL), "w").write("TOKEN\n")        # a prepared backup drive, whatever it is called
     kind, why = volumes.classify(v)
-    assert kind == "system" and "never a card or a backup drive" in why and "Prepare" not in why
-    v2 = _v(w, "Renamed STUDIO-SYS-04 1", volume_name="STUDIO-SYS-04")                              # the label counts too
+    assert kind == "drive"
+    v2 = _v(w, "Renamed STUDIO-SYS-04 1", volume_name="STUDIO-SYS-04")
     open(os.path.join(v2["mount"], config.DRIVE_SENTINEL), "w").write("TOKEN\n")
-    assert volumes.classify(v2)[0] == "system"
+    assert volumes.classify(v2)[0] == "drive"
 
 
 def test_the_drive_copy_volume_keeps_its_own_behaviour(ask, monkeypatch):
-    """The Drive-copy volume (STUDIO-SYS-02, role D) is a system volume by name AND the Drive copy: it keeps its lock (drive_copy_enabled) and its own refusal, as on 6220d28."""
+    """The Drive-copy volume (role D) keeps its lock (drive_copy_enabled) and its own refusal."""
     w = ask
     monkeypatch.setattr(config, "SYSTEM_VOLUMES", SYSTEM + ("DRV_D",))
     monkeypatch.setattr(config, "DRIVE_COPY_VOLUME", "DRV_D")
     m = _vol(w, "DRV_D", uuid="U-DRVD")
     db.set_setting("drive_copy_enabled", False)
-    assert guard.system_refusal(m, "DRV_D") and guard.system_refusal(m, "DRV_D 1")             # locked: refused with its own text (post-deploy 2026-11-09: target_allowed False before the click)
+    assert guard.system_refusal(m, "DRV_D") and guard.system_refusal(m, "DRV_D 1")             # locked: refused with its own text (target_allowed False before the click)
     assert "Drive copy (DRV_D) is off" in guard.system_refusal(m, "DRV_D")
-    assert not guard.system_refusal(m, "DRV_D") or "system drives" not in guard.system_refusal(m, "DRV_D")      # not the system-drive text
     db.set_setting("drive_copy_enabled", False)
-    with pytest.raises(ValueError, match=r"Drive copy \(DRV_D\) is off"):         # its own refusal, not the system text
+    with pytest.raises(ValueError, match=r"Drive copy \(DRV_D\) is off"):
         w.hub.prepare_drive(m)
     assert not os.path.exists(os.path.join(m, config.DRIVE_SENTINEL))
     kind, why = volumes.classify(_v(w, "DRV_D"))
-    assert kind == "system" and "Drive copy is switched off" in why                          # locked: silently system (post-deploy 2026-11-09), never asked, never a button
-    assert choice.target_blocked({"mount": m, "name": "DRV_D", "volume_name": "DRV_D"}) is not None      # ... and target_allowed is False before any click
+    assert kind == "system" and "Drive copy is switched off" in why
+    assert choice.target_blocked({"mount": m, "name": "DRV_D", "volume_name": "DRV_D"}) is not None
     db.set_setting("drive_copy_enabled", True)
     assert choice.target_blocked({"mount": m, "name": "DRV_D", "volume_name": "DRV_D"}) is None
     kind, why = volumes.classify(_v(w, "DRV_D"))
-    assert kind == "unclassified" and "Prepare it as a destination" in why                   # switched on: reachable for Prepare, as on 6220d28
+    assert kind == "unclassified" and "Prepare it as a destination" in why
     w.hub.prepare_drive(m)
     assert os.path.exists(os.path.join(m, config.DRIVE_SENTINEL))
     kind, why = volumes.classify(_v(w, "DRV_D"))
-    assert kind == "drive" and "drive sentinel" in why                                       # with the sentinel it is a drive again
+    assert kind == "drive" and "drive sentinel" in why
     v1 = _v(w, "DRV_D 1"); open(os.path.join(v1["mount"], config.DRIVE_SENTINEL), "w").write("T\n")
-    assert volumes.classify(v1)[0] == "drive"                                 # the ' N' suffix is still the same volume
+    assert volumes.classify(v1)[0] == "drive"
     assert choice.target_blocked({"mount": m, "name": "DRV_D", "volume_name": "DRV_D"}) is None
 
 
@@ -224,29 +237,27 @@ def test_the_drive_copy_volume_keeps_its_own_behaviour(ask, monkeypatch):
 def test_pending_remembered_and_state_rows_carry_target_allowed(ask, monkeypatch):
     w = ask
     ok = _vol(w, "BACKUP-OK", uuid="U-OK")
-    sysm = _vol(w, "LATE-SYS", uuid="U-S4", dirs=["Projects"])
-    for m in (ok, sysm):
+    off = _vol(w, "LATE-SYS", uuid="U-S4", dirs=["Projects"])
+    for m in (ok, off):
         w.hub.ignore.pop(m, None); w.hub._attach(m)
-    monkeypatch.setattr(config, "SYSTEM_VOLUMES", SYSTEM + ("LATE-SYS",))
     by = {p["name"]: p for p in w.hub.pending_drives()}
     assert by["BACKUP-OK"]["target_allowed"] is True and by["BACKUP-OK"]["target_blocked_why"] is None
-    assert "LATE-SYS" not in by                                   # a volume the list now knows is never listed as waiting (post-deploy 2026-11-09) ...
-    s = choice.pending_item(w.hub.vols[sysm])                     # ... but the row builder still carries the contract fields
+    choice.remember(w.hub.vols[off], "off_limits", "user")                    # he sets it to Off limits: the question is withdrawn ...
+    assert "LATE-SYS" not in {p["name"] for p in w.hub.pending_drives()}
+    s = choice.pending_item(w.hub.vols[off])                                  # ... and the row builder carries the contract fields
     assert s["target_allowed"] is False and s["target_blocked_why"] == guard.SYSTEM_DRIVE_TEXT % "LATE-SYS"
-    assert s["target_blocked_why"] == "LATE-SYS is one of your system drives: it is never a backup drive. Nothing was written to it. Choose Ignore, or use another drive."
     _choice_row("k-r1", "STUDIO-ARCHIVE-A", "user", role="ignore")
     _choice_row("k-r2", "BACKUP-Z", "user", role="target")
     rem = {r["name"]: r for r in choice.remembered(w.hub)}
-    assert "STUDIO-ARCHIVE-A" not in rem      # UI round 2: a system drive is never listed in the remembered list (hidden server-side), so no row can offer it as a backup
+    assert rem["STUDIO-ARCHIVE-A"]["target_allowed"] is True and rem["STUDIO-ARCHIVE-A"]["card_allowed"] is False      # every drive is listed; a vault name may be a backup, never a card
     assert rem["BACKUP-Z"]["target_allowed"] is True and rem["BACKUP-Z"]["target_blocked_why"] is None
-    # the per-volume rows of /api/state (the unclassified ones otherCard renders)
     from dit import api
     u = _vol(w, "MYSTERY", uuid="U-MY"); FACTS[u]["kind"] = None
     w.hub.vols[u] = {**FACTS[u], "kind": "unclassified", "why": "unknown drive"}
-    w.hub.vols[sysm] = {**FACTS[sysm], "kind": "unclassified", "why": "unknown drive"}
+    w.hub.vols[off] = {**FACTS[off], "kind": "unclassified", "why": "unknown drive"}
     rows = {c["name"]: c for c in api.state(w.hub)["cards"] if c["type"] == "unclassified"}
     assert rows["MYSTERY"]["target_allowed"] is True and rows["MYSTERY"]["target_blocked_why"] is None
-    assert rows["LATE-SYS"]["target_allowed"] is False and "system drives" in rows["LATE-SYS"]["target_blocked_why"]
+    assert rows["LATE-SYS"]["target_allowed"] is False and "Off limits" in rows["LATE-SYS"]["target_blocked_why"]
 
 
 # ---- 2. one-time cleanup of wrongly seeded backup drives ----------------------------------------------------------------------------------
@@ -352,10 +363,10 @@ def test_start_completes_when_the_cleanup_or_the_seeding_raises(w, monkeypatch):
     assert choice.cleanup_seeded_once() == 1                    # the next start would try again and succeed
 
 
-def test_drive_choice_is_local_to_each_mac():
-    """dual/repl do not replicate drive_choice, so each Mac cleans its own rows and nothing travels (checked in the source, not assumed)."""
-    for fn in ("repl.py", "dual.py"):
-        assert "drive_choice" not in open(os.path.join(ROOT, "dit", fn)).read(), fn
+def test_drive_choice_roles_replicate_through_the_dual_sync_but_not_the_old_primary_standby_pair():
+    """2026-11-10: the role of a drive is his and is the same on both Macs: drive_choice is in the dual-active table set (tests/test_drive_roles_sync.py proves it end to end)."""
+    assert "drive_choice" in open(os.path.join(ROOT, "dit", "dual.py")).read()
+    assert "drive_choice" not in open(os.path.join(ROOT, "dit", "repl.py")).read()
 
 
 # ---- 4. 2.35:1 first ------------------------------------------------------------------------------------------------------------------------
