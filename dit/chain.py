@@ -75,6 +75,7 @@ class Hub:
         self.keep = KeepAwake()
         self.watcher = None
         self.boot_mounts = set()
+        self._starting = set()                     # mounts whose _on_card is running for a release (resume_waiting): one at a time per card
         self._silenced = set()
         self.last_wake = None
         self.tasks = {}                       # reverify / index tasks
@@ -346,6 +347,54 @@ class Hub:
         for v in start:
             notify.resolve("cardnodrive:%s" % (v.get("drive_key") or v["name"]))
             threading.Thread(target=self._safe, args=(self._on_card, v, True, True), daemon=True).start()
+
+    def _run_start(self, v):
+        """_on_card for a release, one at a time per mount (a second reconcile pass must not start the same card twice)."""
+        m = v["mount"]
+        with self.lock:
+            if m in self._starting:
+                return
+            self._starting.add(m)
+        try:
+            self._on_card(v, True, True)
+        finally:
+            with self.lock:
+                self._starting.discard(m)
+
+    LIMBO_S = 30
+
+    def resume_waiting_cards(self):
+        """A card that sits in no state at all is never left there (first real offload, for ever).
+        1. waiting_project: the card was plugged with no active project; once a project is active it starts at once.
+        2. limbo: a card with no job, not waiting for anything and not being started (a cancelled job, a start that died) for LIMBO_S seconds is started again
+           (card_start auto) or handed to the Start button (card_start ask). Never touches a card that has a live or finished job."""
+        proj = self.active_project()
+        now = time.time()
+        go, hold = [], []
+        with self.lock:
+            for m, v in list(self.vols.items()):
+                if v.get("kind") != "card":
+                    continue
+                if v.get("waiting_project"):
+                    if proj:
+                        v.pop("waiting_project", None); go.append(v)
+                    continue
+                busy = v.get("awaiting_copy") or v.get("no_target") or v.get("pending_project") or m in self._starting
+                if busy or not proj or self.find_job_for(v, any_state=True):
+                    v.pop("limbo_since", None)
+                    continue
+                t0 = v.setdefault("limbo_since", now)
+                if now - t0 < self.LIMBO_S:
+                    continue
+                v.pop("limbo_since", None)
+                (go if (db.get_setting("card_start", "ask") == "auto" or v.get("copy_chosen")) else hold).append(v)
+        for v in hold:
+            v["awaiting_copy"] = True
+            v["awaiting_after_job"] = (db.one("SELECT MAX(id) m FROM job WHERE source_uuid=?", (v["volume_uuid"],))["m"] or 0) if v.get("volume_uuid") else 0
+            audit.log("card_waiting", name=v["name"], mount=v["mount"], note="card with no job and no state: handed to the Start button")
+        for v in go:
+            audit.log("card_released", name=v["name"], mount=v["mount"], note="card waiting for a project or in no state: started now that a project is active")
+            threading.Thread(target=self._safe, args=(self._run_start, v), daemon=True).start()
 
     def repair_phantom_jobs(self):
         """Idempotent. A job made earlier for a card with no backup drive (state 'waiting', nothing planned, nothing copied) is a phantom: it made the card look offloaded.
@@ -882,9 +931,13 @@ class Hub:
             return
         proj = self.active_project()
         if not proj:
+            v["waiting_project"] = True                    # 2026-11-10 (first real offload): the card was left in no state at all here, so choosing the project later never started it ("Identifying" for ever)
+            self.vols[v["mount"]] = v
             notify.alert("no_project", "A card (%s) was plugged in but no project is active. Pick or create the project on the page; the card will start by itself."
                          % v["name"], card_key=v["name"], level="warn", dedupe="noproj:" + v["name"])
             return
+        v.pop("waiting_project", None)
+        notify.resolve("noproj:" + v["name"])              # the condition no longer holds: the alert clears itself
         ready, nt_notes = self.backup_ready(proj["id"])
         if not ready:                                   # no backup drive chosen / connected: NO job, nothing copied; the card waits and the Card ready panel lets him choose the drives
             self._hold_no_target(v, nt_notes)
@@ -1750,6 +1803,7 @@ class Hub:
         try:
             self.repair_phantom_jobs()
             self.resume_no_target()
+            self.resume_waiting_cards()
         except Exception:
             log.exception("no-target repair / resume")
         for j in db.q("SELECT id,state FROM job WHERE state IN ('waiting','paused','blocked','one_copy','attention','queued') ORDER BY id"):

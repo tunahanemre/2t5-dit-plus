@@ -177,7 +177,7 @@ def state(hub):
             elif v.get("pending_project") or not proj:
                 c.update({"state": "waiting", "label": "No active project: pick one and it starts by itself" if not proj else "Identifying"})
             else:
-                c.update({"state": "queued", "label": "Identifying"})
+                c.update({"state": "queued", "label": "Starting: the copy begins in a moment"})      # no job, nothing it waits for: the housekeeping pass (resume_waiting_cards) starts it within seconds; never a bare "Identifying"
             cards.append(c)
         else:
             nc = _never_card({**v, "mount": m})                    # the same rule mark_card enforces: the page hides "Treat as a card" when it is set (2T5-*, 4TE##, system volume, any .2t5- marker)
