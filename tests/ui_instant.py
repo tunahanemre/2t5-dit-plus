@@ -52,7 +52,8 @@ try:
             ok("tab-%s-paints-under-%dms" % (v, LIMIT), r["ok"] and r["ms"] < LIMIT, "%s ms" % round(r["ms"]))
 
     # ---- 2. project switch + settings save against the real server
-    env.go("setup"); wait_for_js(env, "document.querySelectorAll('[data-a=activate]').length > 1")
+    env.go("setup"); env.settle(3000)
+    ok("setup-page-keeps-what-it-drew-while-slow-panels-load", pg.evaluate("document.querySelectorAll('[data-a=activate]').length > 1"), pg.evaluate("document.getElementById('main').innerHTML.length"))
     names = pg.evaluate("[...document.querySelectorAll('[data-a=activate]')].map(b => [b.dataset.id, b.textContent, b.classList.contains('pri')])")
     tgt = [n for n in names if not n[2]]
     r = env.measure("document.querySelector('[data-a=activate][data-id=\"%s\"]').click();" % tgt[0][0], "document.getElementById('proj').textContent.indexOf(%s) >= 0" % json.dumps(tgt[0][1][8:]))

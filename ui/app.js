@@ -339,11 +339,13 @@ async function show(v) {
   const my = ++navId; S.view = v; save(); closeStatus();
   $$('.tab').forEach((t) => t.setAttribute('aria-selected', String(t.dataset.v === TABOF[v]))); pageHead(v);
   document.body.dataset.view = v; document.body.dataset.tab = TABOF[v] || ''; document.dispatchEvent(new CustomEvent('dit-view', { detail: { view: v, tab: TABOF[v] } }));      /* shell.js: phone More button, collapsible groups; CSS hooks */
-  const m = $('#main'); let done = false;
-  const sk = setTimeout(() => { if (!done && my === navId) m.innerHTML = '<span class="skel"></span><span class="skel"></span><span class="skel"></span>'; }, 300);       /* nothing that takes under 300 ms shows a placeholder */
+  const m = $('#main'); let done = false, drawn = false;
+  /* the placeholder is only for a page that has drawn NOTHING yet: a page that painted at once (remembered data, instant.js) and is still waiting for a slow trailing panel keeps what it painted */
+  const seen = new MutationObserver(() => { drawn = true; }); seen.observe(m, { childList: true });
+  const sk = setTimeout(() => { seen.disconnect(); if (!done && my === navId && !drawn) m.innerHTML = '<span class="skel"></span><span class="skel"></span><span class="skel"></span>'; }, 300);       /* nothing that takes under 300 ms shows a placeholder */
   try { await VIEWS[v](); }
   catch (e) { if (my === navId) m.innerHTML = `<div class="note bad"><b>This page did not load.</b> <span class="muted">${esc(e.message)}</span> <button class="btn" data-a="retryview">Try again</button></div>`; }
-  finally { done = true; clearTimeout(sk); }
+  finally { done = true; clearTimeout(sk); seen.disconnect(); }
   stackify();
 }
 
