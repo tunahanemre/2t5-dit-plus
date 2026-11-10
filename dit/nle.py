@@ -214,6 +214,11 @@ def collect(scope, opts=None):
                 "notes": "; ".join(x for x in (slatem.get(m, "caption"), slatem.get(m, "comment"), ix.get("note")) if x), "circled": slatem.circled(m, ix.get("circled")),
                 "camera": (m.get("camera") or {}).get("label") or "", "roll": m.get("roll") or "", "reel": t.get("reel") or "", "tape": ix.get("tape") or "", "links": links,
                 "card": c["card"], "day": c["day_date"]}
+        try:
+            from . import locate_report
+            item["keywords"] = locate_report.clip_keywords(c["job_id"], c["rel"])
+        except Exception:
+            item["keywords"] = []
         item["scratch_only"] = not links                                                       # no recorder match: the camera's own sound stays ENABLED (a clip with no recorder is never silent)
         item["raw_path"] = item["path"]
         item["link_mode"], dpath = syncmedia.link_mode(t, c["job_id"], c["rel"], opts["media"])
@@ -409,6 +414,8 @@ def fcpxml(days, title="2T5 DIT+", groups=None):
                 nm = lk["ch_names"][ch - 1] if len(lk.get("ch_names") or []) >= ch else "Tr%d" % ch
                 on = lk["ch_on"][ch - 1] if len(lk.get("ch_on") or []) >= ch else True
                 ET.SubElement(a, "audio-channel-source", srcCh=str(ch), role=_role(nm), active="1" if on else "0")
+        if i.get("keywords"):
+            ET.SubElement(sc, "keyword", start=_t(start), duration=_t(Fraction(i["dur_frames"]) * fd), value=", ".join(i["keywords"]), note="AI-estimated, not verified")
         meta_of(sc, i)
         return sc
 
@@ -428,6 +435,8 @@ def fcpxml(days, title="2T5 DIT+", groups=None):
             start = Fraction(it["tc_frames"]) * fd
             ac = ET.SubElement(ang, "asset-clip", ref=asset_v(it), name=it["file"], offset=_t(off), start=_t(start), duration=_t(Fraction(it["dur_frames"]) * fd), tcStart=_t(start),
                                tcFormat="DF" if it["drop"] else "NDF", audioRole="dialogue.camera-scratch")
+            if it.get("keywords"):
+                ET.SubElement(ac, "keyword", start=_t(start), duration=_t(Fraction(it["dur_frames"]) * fd), value=", ".join(it["keywords"]), note="AI-estimated, not verified")
             on = g["no_recorder"] and k == 1
             if it["has_audio"]:
                 for ch in range(1, it["audio_ch"] + 1):
@@ -565,6 +574,8 @@ def xmeml(days, title="2T5 DIT+", groups=None, track_attr=False, opts=None):
         cm = ET.SubElement(ci, "comments")
         ET.SubElement(cm, "mastercomment1").text = i["angle"] if i.get("angle_renamed") else i["camera"]
         ET.SubElement(cm, "mastercomment2").text = "Scene %s Take %s" % (i["scene"], i["take"])
+        if i.get("keywords"):
+            ET.SubElement(cm, "mastercomment3").text = "Objects (AI-estimated): " + ", ".join(i["keywords"])
 
     for dl, items in days.items():
         fps = seq_rate(items)                                                       # the most common rate of the day, not the first clip's
@@ -798,6 +809,8 @@ def edl(days, title="2T5 DIT+", reelmap=None):
             n += 1
             out += ["%03d  %-8s V     C        %s %s %s %s" % (n, reel, src_in, src_out, rec_in, rec_out), "* FROM CLIP NAME: %s" % i["file"],
                     "* SCENE %s SHOT %s TAKE %s%s" % (i["scene"], i["shot"], i["take"], " CIRCLED" if i["circled"] else ""), ("* NOTES: " + i["notes"]) if i["notes"] else "* CAMERA: %s" % i["camera"]]
+            if i.get("keywords"):
+                out.append("* KEYWORDS: " + ", ".join(re.sub(r"[\r\n]", " ", k) for k in i["keywords"]))
             if i.get("mc"):
                 out.append("* MULTICAM GROUP %s ANGLE %s" % (re.sub(r"[\r\n]", " ", i["mc"]["group"]), re.sub(r"[\r\n]", " ", i["mc"]["angle"])))
             out.append("")
@@ -955,7 +968,7 @@ def run(spec):
         files.append(export._write(folder, "%s.edl" % stem, edl(days, reelmap=reel_map)))
         warns.append("EDL: video plus the first two channels of each sound lane as AA events, offsets rounded to frames")
     elif target == "avid":
-        data, w = ale.build(export.scope_jobs(spec["scope"])[0], {"groups": ["general", "slate", "format", "user", "audio", "file", "sync", "sound", "production"], "match": "source_file",
+        data, w = ale.build(export.scope_jobs(spec["scope"])[0], {"groups": ["general", "slate", "format", "user", "objects", "audio", "file", "sync", "sound", "production"], "match": "source_file",
                                                                     **({"only": {int(k): set(v) for k, v in (_only(spec["scope"]) or {}).items()}} if spec["scope"].get("kind") == "clip" else {})})
         files.append(export._write(folder, "%s.ale" % stem, data))
         warns += w
@@ -980,6 +993,7 @@ def run(spec):
     jd["reel_map"] = reel_map
     jd["sequence_start_tc"] = SEQ_START
     jd["clips"] = [{"file": i["file"], "angle": i["angle"], "fps": i["fps"], "link_mode": i.get("link_mode", "raw"), "reel": i.get("reel") or i.get("roll") or "", "scratch_only": bool(i.get("scratch_only")),
+                    "keywords": list(i.get("keywords") or []),
                     "sound": [{"file": lk["name"], "offset_frames": lk.get("offset_frames"), "offset_samples": lk.get("a_at_v0"), "method": lk.get("method")} for lk in i["links"]]} for v in days.values() for i in v]
     sidecar = export._write(folder, "%s - names and angles.json" % stem, json.dumps(jd, indent=1, ensure_ascii=False).encode("utf-8"))
     files.append(sidecar)

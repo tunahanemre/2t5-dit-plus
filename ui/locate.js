@@ -335,6 +335,13 @@
   function paintAll() { paintGo(); paintRows(); }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) kick(200); });
   document.addEventListener('dit-view', () => kick(400));
+  window.addEventListener('hashchange', async () => {
+    const h = location.hash || ''; if (h.indexOf('#library') !== 0) return;
+    const qm = h.indexOf('?'), q = qm >= 0 ? (new URLSearchParams(h.slice(qm + 1)).get('q') || '') : '';
+    if (typeof S !== 'undefined' && S.view !== 'library' && typeof show === 'function') { await show('library'); return; }
+    const lq = $('#main #lq'), L = window.DITSlate && DITSlate.L;
+    if (lq && L) { lq.value = q; L.q = q; DITSlate.reload(); }
+  });
   const mo = new MutationObserver(() => { decorateLibrary(); decorateProject(); });
   const mainEl = document.getElementById('main'); if (mainEl) mo.observe(mainEl, { childList: true, subtree: true });
 
@@ -408,6 +415,7 @@
       <h2 class="sec" data-sec="objects-more">More</h2>
       <div class="panel"><label class="chk"><input type="checkbox" id="loc-sum" ${s.summary ? 'checked' : ''} ${dis}> Send one summary line when a run of hours ends or the queue is empty</label>
         <label class="chk"><input type="checkbox" id="loc-rr" ${s.report_refresh ? 'checked' : ''} ${dis}> Refresh the card reports with the objects when they are ready</label>
+        <div class="loc-acts"><button type="button" class="btn" id="loc-rref" ${dis}>Refresh reports with objects</button><span class="loc-tick" id="loc-rreftick" role="status"></span></div>
         <details class="loc-mem"><summary>Memory (advanced)</summary><div class="loc-memg">
           <label class="f">Start when this much memory is free (GB)<input type="number" id="loc-m1" min="1" max="128" step="0.5" value="${esc(s.memory.min_avail_gb == null ? 9 : s.memory.min_avail_gb)}" ${dis}></label>
           <label class="f">Keep going above (GB)<input type="number" id="loc-m2" min="0.5" max="64" step="0.5" value="${esc(s.memory.keep_avail_gb == null ? 1.5 : s.memory.keep_avail_gb)}" ${dis}></label>
@@ -433,7 +441,7 @@
     return `<div class="loc-mrow">${state} <span class="small">${esc(md.ok ? 'The object model and its Python are on this Mac.' : (md.note || 'The object model is not on this Mac yet. It is a separate download of about 7.3 GB.'))}</span></div>
       <div class="loc-setupline" id="loc-setupline" role="status" aria-live="polite">${esc(su.line || '')}</div>
       <div class="loc-acts">${md.ok ? `<button type="button" class="btn" data-loc="setup" ${dis}>Check the files again</button>` : `<button type="button" class="btn pri" data-loc="consent" ${dis}>Set it up on this Mac</button>`}</div>
-      <p class="small muted">The model has a research, non-commercial licence; pressing Set it up is your agreement to it. It downloads once from its public page and stays on this Mac.</p>
+      <p class="small muted">The model has a research, non-commercial license; pressing Set it up is your agreement to it. It downloads once from its public page and stays on this Mac.</p>
       <details class="loc-adv"><summary>Use a model folder that is already on this Mac</summary><div class="loc-advg">
         <label class="f">Model folder<input id="loc-md" value="${esc(md.dir || '')}" placeholder="the folder that holds config.json and the weights" ${dis}></label>
         <label class="f">Python of its environment<input id="loc-py" value="${esc(md.python || '')}" placeholder="found by itself when empty" ${dis}></label>
@@ -472,6 +480,14 @@
       if (b.id === 'loc-hadd') { const rows = $('#loc-hrows'); if ($$('.loc-hr', rows).length >= 8) { $('#loc-htick').textContent = 'At most 8 ranges. Take one out first.'; $('#loc-htick').className = 'loc-tick bad'; return; } rows.insertAdjacentHTML('beforeend', hourRow({ from: '22:00', to: '07:00', days: 'all' })); const f = $('.loc-hr:last-child [data-h=from]', rows); if (f) f.focus(); saveHours(); return; }
       if (b.dataset.hrm !== undefined) { const r = b.closest('.loc-hr'), next = r.nextElementSibling || r.previousElementSibling; r.remove(); const f = next ? $('[data-hrm]', next) : $('#loc-hadd'); if (f) f.focus(); saveHours(); return; }
       if (b.id === 'loc-mdsave') { const tk = $('#loc-mdtick'); try { const r = await post('/locate/settings', { model_dir: $('#loc-md').value.trim(), worker_python: $('#loc-py').value.trim() }); ST.set = r.settings; tk.textContent = 'Saved. Checking the files (about a minute)...'; tk.className = 'loc-tick ok'; } catch (er) { tk.textContent = cap(er.message); tk.className = 'loc-tick bad'; } return; }
+      if (b.id === 'loc-rref') {
+        const tk = $('#loc-rreftick'), pidv = ST.proj || null;
+        try {
+          const r = await post('/locate/report/refresh', pidv ? { project_id: pidv } : {});
+          if (tk) { tk.textContent = r.note || (r.files_written ? `Refreshed (${r.files_written} new report file${r.files_written === 1 ? '' : 's'}).` : 'Reports already hold the latest object results.'); tk.className = 'loc-tick ok'; }
+        } catch (er) { if (tk) { tk.textContent = cap(er.message); tk.className = 'loc-tick bad'; } refusal(er, () => b.click()); }
+        return;
+      }
       if (b.id === 'loc-rean') {
         const m = $('#loc-reanm');
         try {

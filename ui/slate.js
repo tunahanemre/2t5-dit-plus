@@ -325,12 +325,14 @@
     const nb = $('[data-drawer]', r); if (nb) nb.focus({ preventScroll: true });
   }
   async function viewLibrary() {
-    L.q = ''; L.objq = ''; L.sel = new Set(); L.open = new Set(); L.wait = false;
+    let hq = '';
+    try { const h = location.hash || '', qm = h.indexOf('?'); if (h.indexOf('#library') === 0 && qm >= 0) hq = new URLSearchParams(h.slice(qm + 1)).get('q') || ''; } catch (e) {}
+    L.q = hq; L.objq = ''; L.sel = new Set(); L.open = new Set(); L.wait = false;
     try { L.kind = localStorage.getItem('dit-libkind') || 'all'; if (!KINDS.some((x) => x[0] === L.kind)) L.kind = 'all'; } catch (e) { L.kind = 'all'; }
     try { L.grid = localStorage.getItem('dit-libgrid') === '1'; } catch (e) { L.grid = false; }
     try { const g = await api('/group'); L.group = g.mode === 'group'; L.me = g.this_slot || 0; L.who = Object.fromEntries((g.members || []).map((m) => [m.slot, m.name])); } catch (e) { L.group = false; }
     const X = window.DITClips2 ? (DITClips2.reset(), DITClips2.bar()) : { col: '', snd: '', sel: '' };                       // CLIPS2: collections toggle, sound-card switch, selection bar
-    $('#main').innerHTML = `<div class="lib-bar">${X.sel}<input id="lq" type="search" aria-label="Search clips" placeholder="Search clips: name, camera, scene, caption, codec, checksum. Filters: kind:sound qc:clipping scene:12 take:3 circled:yes wild:yes state:unmatched" autocomplete="off"><span class="muted small" id="lcount" aria-live="polite"></span><button type="button" class="btn" id="lmore" hidden>Show more</button>
+    $('#main').innerHTML = `<div class="lib-bar">${X.sel}<input id="lq" type="search" value="${esc(L.q)}" aria-label="Search clips" placeholder="Search clips: name, camera, scene, caption, codec, checksum. Filters: kind:sound qc:clipping scene:12 take:3 circled:yes wild:yes state:unmatched" autocomplete="off"><span class="muted small" id="lcount" aria-live="polite"></span><button type="button" class="btn" id="lmore" hidden>Show more</button>
       <span class="subnav" id="lkind" role="group" aria-label="Show">${KINDS.map(([v, l]) => `<button type="button" data-kind="${v}" aria-pressed="${v === L.kind}">${l}</button>`).join('')}</span>
       <button type="button" class="btn" id="lwait" aria-pressed="false" hidden>Waiting for an agent (0)</button>
       ${X.col}<button class="btn" id="lgrid" aria-pressed="false">Grid</button>${X.snd}<button class="btn" id="lall">Select all</button><button class="btn pri" id="lexport">Export...</button></div>

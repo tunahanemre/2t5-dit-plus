@@ -749,6 +749,11 @@ class Engine:
         S.set_entry(e, "done")
         st = S.stats(run)
         self._tags(run, force=True)
+        try:
+            from . import locate_report
+            locate_report.maybe_auto_refresh(run["job_id"])
+        except Exception:                                                   # noqa: BLE001
+            log.exception("locate report refresh")
         if not S.entries_open(run["job_id"], run["rel"]):
             if st["failed"]:
                 S.clip_fail_bump(run["job_id"], run["rel"], self.clock())

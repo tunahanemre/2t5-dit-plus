@@ -612,3 +612,22 @@ def clips_by_id(ids):
 
 def doctor():
     return locate.doctor()
+
+
+def index(project_id=None):
+    from . import locate_report
+    try:
+        return locate_report.project_index(project_id)
+    except ValueError as e:
+        raise ApiError(404, str(e))
+
+
+def report_refresh(body):
+    from . import audit, locate_report
+    body = body or {}
+    try:
+        r = locate_report.refresh_reports(job_id=body.get("job_id"), day_id=body.get("day_id"), project_id=body.get("project_id"))
+    except ValueError as e:
+        raise ApiError(400, str(e))
+    audit.log("locate_report_refresh", jobs=r["jobs"], files=r["files_written"])
+    return r
