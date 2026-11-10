@@ -202,7 +202,9 @@ def test_the_dock_is_never_restarted_and_nothing_is_opened(tmp_path):
     try:
         rig = Rig(tmp_path, build=DUAL)
         rig.put_plist(_mini_env(h.port) | {"DIT_ROLE": "primary"})
-        r = rig.run(DIT_NO_DOCK=None, DIT_ROLE=None)     # primary: the launcher step RUNS (defaults is a shim)
+        built = tmp_path / "built" / "2T5 DIT+.app" / "Contents"      # the native window app (2026-11-10): a stand-in built bundle
+        built.mkdir(parents=True); (built / "Info.plist").write_text("x")
+        r = rig.run(DIT_NO_DOCK=None, DIT_ROLE=None, DIT_APP_BUILT=str(built.parent), DIT_NO_LSREGISTER="1")     # primary: the launcher step RUNS (defaults is a shim)
         assert r.returncode == 0, r.stdout + r.stderr
         c = rig.calls()
         assert "defaults write com.apple.dock persistent-apps" in c and "next login or Dock restart" in r.stdout

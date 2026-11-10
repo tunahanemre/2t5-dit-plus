@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -24,6 +26,8 @@ type App struct {
 	noLaunc   bool // sandbox / tests: never touch launchd
 	client    *http.Client
 	mu        sync.Mutex
+	ensureMu  sync.Mutex // one start attempt at a time (the window start-up and a "Try again" reload must not both kickstart)
+	foreign   bool       // the last health probe found another program on the port
 	lastErr   string
 	probe     *Prober                // tests only: a fake Mac
 	bundle    string                 // the .app this program runs from, when it holds the runtime (an installed or downloaded build); "" when run from a source checkout
@@ -41,6 +45,20 @@ func NewApp(port, label string, noLaunchd bool) *App {
 
 func (a *App) base() string { return "http://127.0.0.1:" + a.port }
 
+// foreignErr: something answers on the port but it is not the DIT+ service. The window never loads it (it could be any program's page or API).
+type foreignErr struct {
+	port string
+	code int
+}
+
+func (e foreignErr) Error() string {
+	return fmt.Sprintf("another program answers on port %s (HTTP %d), not the 2T5 DIT+ service. Nothing was loaded from it", e.port, e.code)
+}
+
+func (a *App) getCtx() context.Context { a.mu.Lock(); defer a.mu.Unlock(); return a.ctx }
+func (a *App) setForeign(v bool) { a.mu.Lock(); a.foreign = v; a.mu.Unlock() }
+func (a *App) isForeign() bool   { a.mu.Lock(); defer a.mu.Unlock(); return a.foreign }
+
 func (a *App) setErr(s string) { a.mu.Lock(); a.lastErr = s; a.mu.Unlock() }
 func (a *App) getErr() string  { a.mu.Lock(); defer a.mu.Unlock(); return a.lastErr }
 
@@ -54,8 +72,14 @@ func (a *App) Health() (map[string]any, error) {
 	b, _ := io.ReadAll(resp.Body)
 	var m map[string]any
 	if err := json.Unmarshal(b, &m); err != nil {
-		return nil, fmt.Errorf("health answered %d with something that is not JSON: %.120s", resp.StatusCode, string(b))
+		a.setForeign(true)
+		return nil, foreignErr{port: a.port, code: resp.StatusCode}
 	}
+	if _, has := m["ok"]; !has { // the DIT+ health answer always has "ok"; another program's JSON (e.g. a 401 {"error":"unauthorized"}) does not
+		a.setForeign(true)
+		return nil, foreignErr{port: a.port, code: resp.StatusCode}
+	}
+	a.setForeign(false)
 	if ok, _ := m["ok"].(bool); !ok {
 		why := fmt.Sprint(m["starting"])
 		if e, has := m["error"]; has {
@@ -73,11 +97,16 @@ func (a *App) launchctl(args ...string) (string, error) {
 
 // EnsureServer: attach if it answers; else bootstrap/kickstart the launchd job (never `kickstart -k`, which would kill a running offload) and wait up to wait.
 func (a *App) EnsureServer(wait time.Duration) error {
+	a.ensureMu.Lock()
+	defer a.ensureMu.Unlock()
 	if _, err := a.Health(); err == nil {
 		a.setErr("")
 		return nil
 	} else {
 		a.setErr(err.Error())
+		if errors.As(err, new(foreignErr)) { // starting launchd cannot fix a port another program holds
+			return err
+		}
 	}
 	if a.noLaunc {
 		return fmt.Errorf("the 2T5 DIT+ server does not answer at %s (%s). Starting it through launchd is switched off here", a.base(), a.getErr())
@@ -124,7 +153,7 @@ const errPage = `<!doctype html><meta charset=utf-8><meta name=viewport content=
 <style>:root{color-scheme:light dark}body{font:15px/1.5 system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:100vh}
 main{max-width:640px;padding:24px}h1{font-size:20px}pre{white-space:pre-wrap;background:rgba(127,127,127,.15);padding:12px;border-radius:0}
 button{font:inherit;padding:8px 14px;border-radius:0;border:1px solid rgba(127,127,127,.5);background:transparent;color:inherit}</style>
-<main><h1>The 2T5 DIT+ server does not answer</h1><p>Offloads run in the server, not in this window. The real reason:</p><pre>%s</pre>
+<main><h1>%s</h1><p>Offloads run in the server, not in this window. The real reason:</p><pre>%s</pre>
 <p><button onclick="location.reload()">Try again</button></p></main>`
 
 // Handler proxies everything to the local server (same origin for the page, the API and the live stream). When the server is down it shows the real error.
@@ -148,16 +177,61 @@ func (a *App) Handler() http.Handler {
 			fmt.Fprint(w, PrereqPage(ms, msg))
 			return
 		}
-		w.WriteHeader(http.StatusBadGateway)
-		fmt.Fprintf(w, errPage, html.EscapeString(msg))
+		a.writeErrPage(w, msg)
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/_native/open", a.openHandler)
 	mux.HandleFunc("/_native/install", a.installHandler)
 	mux.HandleFunc("/_native/shell", a.shellHandler) // REPORT-LINKS
 	mux.HandleFunc("/api/fs/choose", a.chooseHandler(p)) // the native folder chooser (UI round 2); in tests / a browser the server answers
-	mux.Handle("/", p)
+	mux.Handle("/", a.gate(p))
 	return mux
+}
+
+func (a *App) writeErrPage(w http.ResponseWriter, msg string) {
+	head := "The 2T5 DIT+ server does not answer"
+	if a.isForeign() {
+		head = "Another program is using the 2T5 DIT+ port"
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusBadGateway)
+	fmt.Fprintf(w, errPage, head, html.EscapeString(msg))
+}
+
+// isDocument: the page load itself (not an API call or a script).
+func isDocument(r *http.Request) bool {
+	if r.Method != http.MethodGet || strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/_native/") {
+		return false
+	}
+	return r.URL.Path == "/" || strings.Contains(r.Header.Get("Accept"), "text/html")
+}
+
+// gate runs in front of the proxy. Every page load verifies that the program on the port really is the DIT+ service (health carries "ok"); if the service is down it
+// asks launchd to start it (never -k) and tries again, so "Try again" on the error page really retries. Another program's answer is never loaded or shown raw.
+func (a *App) gate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isDocument(r) {
+			_, err := a.Health()
+			var fe foreignErr
+			if err != nil && !errors.As(err, &fe) && !a.noLaunc {
+				if need, _ := a.SetupNeeded(); !need {
+					if e2 := a.EnsureServer(20 * time.Second); e2 != nil {
+						a.setErr(e2.Error())
+					}
+					_, err = a.Health()
+				}
+			}
+			if errors.As(err, &fe) {
+				a.setErr(err.Error())
+				a.writeErrPage(w, err.Error())
+				return
+			}
+		} else if a.isForeign() {
+			a.writeErrPage(w, a.getErr())
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (a *App) prober() Prober {
