@@ -30,25 +30,12 @@ html.powersaver .pulse i,html.powersaver .live i,html.powersaver .ph.cur::before
 /* dialog */
 .px-tiles{margin:10px 0}
 .px-tile{min-height:92px}
-.px-two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-.px-two fieldset{margin:12px 0 0}
-/* the preview is pinned under the title bar: it stays visible at any scroll position (--px-top = the title bar height, set by proxies.js) */
-.px-pvw{position:sticky;top:var(--px-top,57px);z-index:1;background:var(--surface);border-bottom:1px solid var(--line);padding:8px 0 6px;margin:0 0 6px;--pvh:150px}
-.px-pvw[hidden]{display:none}
-.px-pv{display:flex;gap:10px;margin:0;justify-content:flex-start}.px-pvc{min-width:0;flex:none}
-.px-pvn{height:18px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;margin-top:4px}
-.px-fr{position:relative;width:calc(var(--pvh) * var(--par,1.7778));height:var(--pvh);background:#000;overflow:hidden;border:1px solid var(--line2);container-type:size}
-@media (max-width:760px){.px-pvw{--pvh:96px}}
 .px-fr img,.px-fr canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;display:block}
 .px-ov{position:absolute;inset:0;user-select:none}
 .px-it{position:absolute;white-space:nowrap;line-height:1.2;font-family:var(--mono);font-weight:700;cursor:move;touch-action:none;outline:1px dashed transparent}.px-it:hover{outline-color:rgba(255,255,255,.7)}
 .px-it.sel{outline:1px solid var(--accent)}.px-it:focus-visible{outline:2px solid var(--accent)}
 .px-rs{position:absolute;right:-5px;bottom:-5px;width:10px;height:10px;background:var(--accent);cursor:nwse-resize;border:1px solid #000}
 .px-snap{position:absolute;background:var(--accent);opacity:.9}.px-snap.v{top:0;bottom:0;width:1px}.px-snap.h{left:0;right:0;height:1px}
-.px-items{display:flex;flex-direction:column;gap:8px;margin-top:8px}
-.px-ir{border:1px solid var(--line);padding:8px 10px;background:var(--surface)}
-.px-num{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:flex-end;margin:6px 0}.px-num input[type=number]{width:72px}
-.px-cb{width:36px;height:var(--tap);border:1px solid var(--line2);background:var(--surface2);padding:4px}.px-cb i{display:block;width:100%;height:100%;border:1px solid rgba(128,128,128,.5)}
 .px-spots{display:inline-flex;gap:4px}.px-spots .btn{min-width:34px;padding:0}
 .sp{display:block;width:18px;height:12px;border:1px solid currentColor;position:relative}.sp::after{content:"";position:absolute;width:6px;height:4px;background:currentColor}
 .sp.tl::after{left:1px;top:1px}.sp.tc::after{left:5px;top:1px}.sp.tr::after{right:1px;top:1px}.sp.bl::after{left:1px;bottom:1px}.sp.bc::after{left:5px;bottom:1px}.sp.br::after{right:1px;bottom:1px}
@@ -58,8 +45,6 @@ html.powersaver .pulse i,html.powersaver .live i,html.powersaver .ph.cur::before
 .px-hr{border:0;border-top:1px solid var(--line);margin:14px 0}
 .px-set .row{margin:6px 0}
 @media (max-width:760px){
-  .px-two,.px-pv{grid-template-columns:1fr}
-  .px-num input[type=number]{width:64px}
   .px-cp{position:fixed;left:8px!important;right:8px;top:auto!important;bottom:8px;width:auto;z-index:130}
   .qcur{grid-template-columns:1fr}
   .qh .btn{min-height:44px}
@@ -68,3 +53,63 @@ html.powersaver .pulse i,html.powersaver .live i,html.powersaver .ph.cur::before
 /* the queue is a wide section; the LUT / watermark toggles use the same pressed style as the player's L toggle */
 .sx[data-sec][data-scope]:not([data-scope=job]):has(.qpanel){grid-column:1/-1}
 [data-pxlut][aria-pressed=true],[data-pxwm][aria-pressed=true],.px-set .btn[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+
+/* ====== The Dailies page: settings in labeled sections (left), Before | After preview (right, sticky in its OWN column), then the jobs. One page scroll, no popup. ======
+   Look A: radius 0, complete boxes, selected = solid cyan. ONE level of boxes (a section is a box; its rows are separated by rules, not boxes). Scoped to .pxp / .px-* so nothing else moves. */
+.pxp{position:relative}
+.pxp-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,540px);gap:var(--s4);align-items:start}
+.pxp-set{min-width:0;display:flex;flex-direction:column;gap:var(--s3)}
+.pxp-set>.panel{margin:0}
+.pxp-pv{min-width:0;align-self:stretch}
+.pxp-pvs{position:sticky;top:calc(var(--hdr-h) + var(--s3));z-index:1}     /* sticky inside the preview column only: it can never reach the settings column */
+@media (max-width:1099px){.pxp-grid{grid-template-columns:minmax(0,1fr)}.pxp-pv{order:-1}.pxp-pvs{position:static}}
+.pxp-sec{padding:var(--s4)}
+.pxp-h{margin:0 0 var(--s3);font:700 11.5px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+.pxp-n{margin:var(--s3) 0 0}
+.pxp-tgt{display:flex;align-items:center;flex-wrap:wrap;gap:var(--s2);padding:var(--s2) var(--s4);min-height:calc(var(--tap) + var(--s3))}
+.pxp-tgt .px-clr{min-height:var(--tap)}
+/* ONE grid for every control: the label above the field, one field height, one baseline per row */
+.pxp-g{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:var(--s3);align-items:start}
+.pxp-g:empty{display:none}
+.px-fld{min-width:0;margin:0;font-size:12px;line-height:16px;gap:var(--s1)}
+.px-fld>input:not([type=checkbox]):not([type=range]),.px-fld>select{width:100%;height:var(--tap);box-sizing:border-box}
+.px-fld.wf{grid-column:1/-1}
+.px-ctl{box-sizing:border-box;height:var(--tap);min-height:var(--tap)}
+.px-fld>.btn.px-ctl{width:100%}
+.chk.px-ctl{display:inline-flex;align-items:center;font-size:var(--t2);color:var(--ink)}
+.px-cb{width:100%;height:var(--tap);padding:4px}
+.pxp .seg{box-sizing:border-box;height:var(--tap);width:100%}
+.pxp .seg label{flex:1 1 0;align-items:stretch}
+.pxp .seg span{min-height:calc(var(--tap) - 2px);padding:0 var(--s2);justify-content:center;flex:1}
+.pxp-g .pl-sl{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:16px var(--tap);gap:var(--s1) var(--s2);align-items:start;align-content:start;margin:0}
+.pxp-g .pl-sl>span{grid-column:1;display:block;height:16px;line-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pxp-g .pl-sl>output{grid-column:2;display:block;height:16px;line-height:16px;min-width:0}
+.pxp-g .pl-sl input[type=range]{grid-column:1/-1;height:var(--tap);margin:0}
+.px-spots{display:inline-flex;gap:var(--s1);align-items:center}.px-spots .btn{height:100%;min-width:34px;padding:0}
+.px-items{margin-top:var(--s3)}
+.px-ir{padding:var(--s3) 0;border-top:1px solid var(--line)}
+.px-ir:last-child{padding-bottom:0}
+.px-ih{display:flex;align-items:center;min-height:var(--tap);margin:0 0 var(--s2);font-size:var(--t2)}
+.px-ih:only-child,.px-ir>.pxp-g:empty{margin:0}
+.px-ir.cur .px-ih b{color:var(--accent)}
+.pxp-go{display:flex;flex-direction:column;gap:var(--s2)}
+.pxp-go .px-est{margin:0;min-height:20px;line-height:20px}
+.pxp-why{min-height:var(--tap);display:flex;align-items:center;flex-wrap:wrap;gap:var(--s2);color:var(--warn);font-weight:600;font-size:var(--t2)}
+.pxp-acts{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2)}
+.pxp-acts .grow{flex:1}
+@media (max-width:560px){.pxp-acts .btn{flex:1 1 100%}.pxp-acts .grow{display:none}}
+/* the preview: one box, two equal frames (side by side; stacked on a phone), the note line reserved so nothing moves when the frame or the LUT note arrives */
+.px-pvw{background:var(--surface);border:1px solid var(--line);padding:var(--s3);margin:0}
+.px-pv{display:flex;gap:var(--s3);margin:0}
+.px-pvc{flex:1 1 0;min-width:0}
+.px-pvc>b{display:block;height:18px;line-height:18px;margin-bottom:var(--s1)}
+.px-fr{position:relative;width:100%;aspect-ratio:var(--par,1.7778);background:#000;overflow:hidden;border:1px solid var(--line2)}
+.px-fr.empty{background:var(--surface2)}
+.px-fr [hidden]{display:none!important}
+.px-ph{display:none;position:absolute;inset:0;flex-direction:column;align-items:center;justify-content:center;gap:var(--s2);color:var(--muted);font:700 11px var(--mono);letter-spacing:.1em;text-transform:uppercase;text-align:center}
+.px-ph svg{width:28px;height:28px;opacity:.7}
+.px-fr.empty .px-ph{display:flex}
+.px-fr.empty .px-ov{display:none}
+.px-pvn{min-height:32px;margin-top:var(--s2);line-height:16px;overflow:hidden}
+@media (max-width:560px){.px-pv{flex-direction:column}}
+.px-cb{border:1px solid var(--line2);background:var(--surface2)}.px-cb i{display:block;width:100%;height:100%;border:1px solid rgba(128,128,128,.5)}
+.pxp-g.g2{grid-template-columns:repeat(auto-fill,minmax(230px,1fr))}
