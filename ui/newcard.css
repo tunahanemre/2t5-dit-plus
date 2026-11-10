@@ -11,6 +11,14 @@
 .ch{display:grid;gap:var(--s2)}
 .ch-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:var(--s2)}
 .ch-box{border:1px solid var(--line);padding:var(--s2);display:grid;gap:var(--s2);align-content:start}
-.ch-opts{display:grid;gap:var(--s1)}
-.ch-b{display:flex;justify-content:space-between;align-items:baseline;gap:var(--s2);text-align:left}
+/* Alignment. One row = one flex line on one center line, one fixed height in every state (hover, focus, picked, not plugged in), one gap
+   token between rows. The row spans the box's inner width (negative inline margin = the box padding) and its 1px border + the rest of the padding put the NAME exactly on the box's content edge,
+   the same left edge as the title and the "No backup drive chosen" line. At rest the border is transparent, so it never doubles with the box border; hover/focus/picked only recolor it. */
+.ch-box{grid-template-columns:minmax(0,1fr)}      /* a long row never widens its box */
+.ch-opts{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s2)}
+.ch-b{display:flex;justify-content:space-between;align-items:center;gap:var(--s2);text-align:left;box-sizing:border-box;height:var(--tap);min-height:var(--tap);margin-inline:calc(-1 * var(--s2));padding:0 calc(var(--s2) - 1px);border-color:transparent;line-height:1.2}
+.ch-b:hover:not([disabled]),.ch-b:focus-visible,.ch-b[aria-pressed="true"]{border-color:var(--accent)}
+.ch-b>b{min-width:0;overflow:hidden;text-overflow:ellipsis;font-weight:700}
+.ch-b>.muted{flex:none;margin:0;max-width:60%;overflow:hidden;text-overflow:ellipsis;text-align:right}
 .ch p{margin:0}
+.ch>p{padding-inline:calc(var(--s2) + 1px)}      /* the footnotes start where the box content starts (box border 1px + box padding) */
