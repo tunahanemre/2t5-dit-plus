@@ -32,7 +32,7 @@ def call(method, path, body=None):
 PROJ = {"id": 7, "name": "2026-11-MOTOCYLE-DIARIES", "client": "", "status": "open"}
 CHOICES = [{"drive_id": 11, "name": "STUDIO-ARCHIVE-A", "plugged_in": True, "free": 3_200_000_000_000, "free_at": "2026-11-10T13:00:00", "free_is_last_known": False},
            {"drive_id": 12, "name": "STUDIO-VAULT-B", "plugged_in": False, "free": 1_800_000_000_000, "free_at": "2026-11-09T18:30:00", "free_is_last_known": True}]
-M = {"mode": "panel", "assigned": [], "calls": [], "assign_status": 200}
+M = {"mode": "panel", "assigned": [], "calls": [], "assign_status": 200, "project": PROJ, "ncards": []}
 
 
 def cards():
@@ -58,7 +58,7 @@ def cards():
 def install(pg):
     def state(route):
         r = route.fetch(); j = r.json()
-        j["project"] = PROJ; j["pending_drives"] = []; j["drives_pending"] = 0; j["drive_choice"] = True
+        j["project"] = M["project"]; j["pending_drives"] = []; j["drives_pending"] = 0; j["drive_choice"] = True
         j["cards"] = [c for c in j.get("cards", []) if c.get("type") not in ("card", "drive")] + cards()
         j.setdefault("settings", {})["card_start"] = "ask"
         j["alerts"] = []
@@ -75,6 +75,9 @@ def install(pg):
     def drives(route):
         req = route.request; M["calls"].append((req.method, req.url.split("/api/")[1]))
         route.fulfill(json={"ok": True})
+    def bcards(route):                                                       # what GET /api/browser/cards returns (not_copied now carries the live waiting cards, job_id None)
+        route.fulfill(json={"cards": [], "not_copied": M["ncards"]})
+    pg.route("**/api/browser/cards", bcards)
     pg.route("**/api/state", state); pg.route("**/api/drive/assign", assign); pg.route("**/api/drives/**", drives)
 
 
@@ -140,6 +143,23 @@ try:
         # ---- 4. a verified copy with an unresolved identity: the one place the word is true
         see("copied"); pg.wait_for_selector('article.dc[data-key="c:U1"]')
         assert "Copied, identity needs you" in pg.locator('article.dc[data-key="c:U1"]').inner_text()
+        # ---- 5. the Clips page (file browser), NO project: the waiting card is listed under "Not copied yet" with the real first blocker, never under "Copied cards"
+        M["project"] = None
+        M["ncards"] = [{"job_id": None, "name": "Untitled", "project": "", "status": "Waiting: no project picked", "state": "waiting_copy", "copied": False, "total_files": 0, "live": True}]
+        pg.evaluate("poll()"); pg.wait_for_timeout(800)
+        pg.evaluate("DITBrowser.open({ t: 'all' })"); pg.wait_for_selector("#bw-side [data-bw-notcopied]", timeout=15000)
+        side = pg.locator("#bw-side"); st = side.inner_text()
+        assert "not copied yet" in st.lower() and "Untitled" in st and "Waiting: no project picked" in st, st
+        under = pg.evaluate("(()=>{const it=document.querySelector('#bw-side [data-bw-nc]');let e=it&&it.previousElementSibling;while(e&&e.tagName!=='H3')e=e.previousElementSibling;return e?e.textContent:null})()")
+        assert under == "Not copied yet", under
+        assert "No card has been copied yet." in st, "the Copied cards group stays empty: " + st
+        for status in ("Waiting: no backup drive", "Not started: press Start"):                 # the other two blockers render the same way
+            M["ncards"][0]["status"] = status
+            pg.evaluate("DITBrowser.close()"); pg.evaluate("DITBrowser.open({ t: 'all' })"); pg.wait_for_selector("#bw-side [data-bw-nc]", timeout=15000)
+            assert status in pg.locator("#bw-side").inner_text(), status
+        if shots:
+            pg.screenshot(path=os.path.join(shots, "clips-not-copied.png"))
+        out["clips_not_copied"] = {"rendered": True, "chromium_instances": 1}
         assert not errs, errs[:3]
         assert not dialogs, dialogs
         out["ok"] = True
