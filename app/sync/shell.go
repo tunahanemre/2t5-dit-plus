@@ -451,6 +451,15 @@ func (s *Svc) Handler() http.Handler {
 			resp.Header.Del("Content-Length")
 			resp.ContentLength = -1
 		}
+		if p == "/sync-plus.html" && resp.StatusCode >= 400 && resp.StatusCode != 404 { // never raw JSON in the window (2026-11-10): say what is wrong, offer Try again
+			resp.Body.Close()
+			why := fmt.Sprintf("The SYNC+ service answered with an error (HTTP %d). If it says unauthorized, the service was restarted: choose Try again, or quit SYNC+ and open it again.", resp.StatusCode)
+			resp.Body = io.NopCloser(strings.NewReader(fmt.Sprintf(errPage, html.EscapeString("The SYNC+ service did not accept the window"), html.EscapeString(why))))
+			resp.StatusCode, resp.Status = http.StatusBadGateway, "502 Bad Gateway"
+			resp.Header.Set("Content-Type", "text/html; charset=utf-8")
+			resp.Header.Del("Content-Length")
+			resp.ContentLength = -1
+		}
 		if resp.Request.Method == http.MethodGet && strings.HasPrefix(p, "/api/sp/export/") && resp.StatusCode == 200 && !strings.HasSuffix(p, "/preview") {
 			b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 			resp.Body.Close()

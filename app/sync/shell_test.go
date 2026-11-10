@@ -543,3 +543,27 @@ func TestRemoveDataDeletesOnlyContents(t *testing.T) {
 		t.Fatal("must refuse a folder not called 2T5 SYNC+")
 	}
 }
+
+// 2026-11-10: a service that refuses the window's page must never show raw JSON in the window (the Player showed {"error": "unauthorized"}).
+func TestAServiceThatRefusesThePageIsAPlainPageNotJSON(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		w.WriteHeader(401)
+		io.WriteString(w, `{"error": "unauthorized"}`)
+	}))
+	defer srv.Close()
+	port := 0
+	_, p, _ := strings.Cut(strings.TrimPrefix(srv.URL, "http://"), ":")
+	for _, ch := range p {
+		port = port*10 + int(ch-'0')
+	}
+	c := &Child{Dir: t.TempDir(), Port: port}
+	os.WriteFile(c.TokenFile(), []byte("tok1"), 0o600)
+	c.done = make(chan struct{})
+	s := NewSvc(c)
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
+	body := w.Body.String()
+	if strings.Contains(body, `"error"`) || !strings.Contains(body, "Try again") || !strings.Contains(body, "did not accept the window") || w.Code != http.StatusBadGateway {
+		t.Fatalf("not a plain page (%d): %q", w.Code, body)
+	}
+}
