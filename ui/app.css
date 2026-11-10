@@ -77,9 +77,6 @@ main{padding:22px 26px 40px;max-width:1500px;width:100%;margin:0 auto}
 h2.sec{display:flex;align-items:center;margin:var(--s5) 0 10px;font:700 11.5px var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
 h2.sec:first-child{margin-top:var(--s2)}
 .pgh{display:flex;align-items:center;gap:var(--s3);flex-wrap:wrap;margin:0 0 var(--s3)}.pgh h1{margin:0;font:800 26px var(--sans);letter-spacing:-.01em}
-.subnav{display:inline-flex;border:1px solid var(--line2);background:var(--surface)}
-.subnav button{border:0;border-right:1px solid var(--line2);background:none;min-height:var(--tap);padding:0 var(--s4);font:700 12px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}.subnav button:last-child{border-right:0}
-.subnav button[aria-current=page]{background:var(--accent);color:var(--accent-ink);box-shadow:0 0 20px -4px var(--glow-a)}
 .back{border:0;background:none;color:var(--accent);font-weight:600;padding:0;min-height:var(--tap)}
 
 /* ---------- controls ---------- */

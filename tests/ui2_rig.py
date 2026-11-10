@@ -26,6 +26,12 @@ class Rig:
         wait_for(lambda: self.srv.poll() is None and self.call("GET", "/health").get("ok"), 60, what="server")
         self.pw = self.browser = self.ctx = None
 
+    @staticmethod
+    def launch_kw():
+        """DIT_CLASSIC_SCROLLBARS=1: the browser keeps its ordinary 15 px scrollbar (headless hides it by default). A page whose height crosses the window then gains or
+        loses a 15 px bar, which moves everything: the real cause of 'buttons and content jump' on a Mac with a mouse or 'always show scrollbars'."""
+        return {"ignore_default_args": ["--hide-scrollbars"], "args": ["--disable-features=OverlayScrollbar"]} if os.environ.get("DIT_CLASSIC_SCROLLBARS") else {}
+
     def call(self, method, path, body=None):
         r = urllib.request.Request("http://127.0.0.1:%d/api%s" % (self.port, path), method=method, data=json.dumps(body).encode() if body is not None else None,
                                    headers={"Content-Type": "application/json"})
@@ -35,7 +41,7 @@ class Rig:
         """A new page in the one browser. mock(page) may add page.route handlers before the first load."""
         from playwright.sync_api import sync_playwright
         if self.pw is None:
-            self.pw = sync_playwright().start(); self.browser = self.pw.chromium.launch(headless=True)
+            self.pw = sync_playwright().start(); self.browser = self.pw.chromium.launch(headless=True, **self.launch_kw())
         ctx = self.browser.new_context(viewport={"width": width, "height": height}, color_scheme=theme, reduced_motion="reduce")
         pg = ctx.new_page(); pg.errs = []; pg.dialogs = []
         pg.on("console", lambda m: m.type == "error" and pg.errs.append(m.text))

@@ -12,7 +12,7 @@ html.tl-inset .app>.top{padding-left:84px}
 .stp{position:fixed;top:calc(var(--hdr-h) + 4px);right:var(--s4);z-index:70}
 .lib-bar{top:var(--hdr-h)}
 .calc .out{top:calc(var(--hdr-h) + var(--s3))}
-html{scroll-padding-top:calc(var(--hdr-h) + var(--s3))}
+html{scroll-padding-top:calc(var(--hdr-h) + var(--s3));scrollbar-gutter:stable}   /* NO JUMPS: the 15 px page scrollbar is always reserved, so a page that is taller or shorter than the window (Alerts vs Setup, Lanes vs Match) never shifts the header, the tab row or the content sideways */
 
 /* banners (connection lost, drive question) float under the header: they appear and go without moving the page */
 .bars{position:fixed;top:var(--hdr-h);left:var(--rail-w);right:0;z-index:64;display:flex;flex-direction:column;pointer-events:none}
@@ -57,7 +57,9 @@ html{scroll-padding-top:calc(var(--hdr-h) + var(--s3))}
 .subnav button:last-child{border-right:1px solid var(--line2)}
 .subnav button:hover{color:var(--ink);background:var(--surface2);border-color:var(--faint)}
 .subnav button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.subnav button[aria-current=page],.subnav button[aria-pressed=true],.subnav button[aria-selected=true]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);box-shadow:0 0 20px -4px var(--glow-a)}
+.subnav button[aria-current=page],.subnav button[aria-pressed=true],.subnav button[aria-selected=true]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);box-shadow:none}   /* Look A: selected = flat solid cyan (no glow), same box as the others */
+/* the first block of every page starts at the same spot under the tab row, whatever it is (a panel, a note, a heading): its own top margin is dropped (the Dailies rule below keeps its own) */
+#main>:first-child{margin-top:0}
 #phead .pgh{margin-bottom:0}
 .lib-bar .subnav{margin:0}
 @media (max-width:520px){.subnav{display:flex;width:100%}.subnav button{flex:1 1 0;padding:0 4px;font-size:11px;letter-spacing:.02em}}
