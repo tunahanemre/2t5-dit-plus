@@ -26,8 +26,10 @@ from . import audit, config, db, dual
 log = logging.getLogger("dit.cleanslate")
 FLAG = "clean_slate_20261110"
 SPEC = {
-    "projects": [1099511627783],
-    "jobs": [1099511627797, 1099511627796],
+    # IDENTITY, NOT BARE IDS (2026-11-10: the ids were handed out again and his real project 1099511627783 / job 1099511627796 were taken for the removed ones): id -> created time of the row
+    # that was removed. A row matches only when BOTH are equal.
+    "projects": {1099511627783: "2026-11-10T17:20:38"},
+    "jobs": {1099511627797: "2026-11-10T17:28:59", 1099511627796: "2026-11-10T13:09:00"},
     "card_name": "Untitled",
     "card_uuid": "00000000-0000-0000-0000-000000000007",
     "role_uuids": [
@@ -67,10 +69,28 @@ PLAN = [
 ]
 
 
+def _live_ids(table, ident):
+    """The ids of `ident` ({id: created}) that exist HERE with that very created time: the only rows this clean slate may ever touch."""
+    out = []
+    for i, created in ident.items():
+        if db.one("SELECT 1 FROM %s WHERE id=? AND created=?" % table, (int(i), created)):
+            out.append(int(i))
+    return out
+
+
+_CTX = {}
+
+
+def _prepare():
+    """Snapshot, once per run, of the ids that match the removed IDENTITIES here (before anything is deleted, so the later statements keep seeing the same ids)."""
+    _CTX["P"] = _live_ids("project", SPEC["projects"])
+    _CTX["J"] = _live_ids("job", SPEC["jobs"])
+
+
 def _sql(where):
     ph = lambda xs: ",".join(str(int(x)) for x in xs)
-    R = " OR ".join("ref LIKE 'job%d%%'" % int(j) for j in SPEC["jobs"]) or "0"
-    return where.format(P=ph(SPEC["projects"]) or "0", J=ph(SPEC["jobs"]) or "0", U=",".join("'%s'" % u for u in SPEC["role_uuids"]) or "''", K=ph(SPEC["keep_drive_ids"]) or "0", R=R)
+    R = " OR ".join("ref LIKE 'job%d%%'" % int(j) for j in _CTX.get("J", [])) or "0"
+    return where.format(P=ph(_CTX.get("P", [])) or "0", J=ph(_CTX.get("J", [])) or "0", U=",".join("'%s'" % u for u in SPEC["role_uuids"]) or "''", K=ph(SPEC["keep_drive_ids"]) or "0", R=R)
 
 
 def _pk_text(table, row):
@@ -81,6 +101,7 @@ def _pk_text(table, row):
 def collect():
     """{table: [row dicts]} of everything this clean slate would remove on this Mac (read only)."""
     out = {}
+    _prepare()
     for t, where in PLAN:
         try:
             rows = db.q("SELECT * FROM %s WHERE %s" % (t, _sql(where)), {"card": SPEC["card_name"], "since": SPEC["drive_rows_since"]} if ":" in where else ())
@@ -95,7 +116,7 @@ def collect():
 def _busy(hub):
     if hub is not None and getattr(hub, "running", None):
         return True
-    return bool(db.one("SELECT 1 FROM job WHERE state='running' AND id IN (%s)" % ",".join(str(int(j)) for j in SPEC["jobs"])))
+    return bool(db.one("SELECT 1 FROM job WHERE state='running' AND id IN (%s)" % ",".join(str(int(j)) for j in (_live_ids("job", SPEC["jobs"]) or [0]))))   # a RUNNING job of the removed identity only
 
 
 def run(hub=None, force=False):
@@ -106,7 +127,8 @@ def run(hub=None, force=False):
         return {"removed": {}, "skipped": "a copy is running: nothing is removed while one runs (the next start tries again)"}
     # FIRST: from now on the sync refuses any peer row that belongs to these ids. Role rows of the six drives are refused only while OLDER than this moment (the answers he gives from
     # now on must replicate); projects and jobs are refused for good (their ids are never reused).
-    db.set_setting("forget_spec", {"projects": SPEC["projects"], "jobs": SPEC["jobs"], "roles": SPEC["role_uuids"], "before": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + ".000Z"})
+    db.set_setting("forget_spec", {"v": 2, "projects": {str(k): v for k, v in SPEC["projects"].items()}, "jobs": {str(k): v for k, v in SPEC["jobs"].items()}, "roles": SPEC["role_uuids"],
+                                   "before": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + ".000Z"})
     plan = collect()
     state_dir = os.path.dirname(config.db_path())
     stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -157,3 +179,82 @@ def run(hub=None, force=False):
     db.set_setting(FLAG, db.now())
     audit.log("clean_slate_done", removed=removed)
     return {"removed": removed, "skipped": None}
+
+
+# ---- the repair of the first version (bare ids) ---------------------------------------------------------------------------------------------------------------------------------------
+# What the first version removed, by table: the largest id of each, so no Mac ever hands them out again (the removed rows' ids were reused and his real project got one of them).
+REMOVED_MAX = {"project": 1099511627783, "job": 1099511627797, "shoot_day": 1099511627783, "drive": 1099511627789, "report": 1099511628079, "alert": 1099511627889, "av_sync": 1099511627960, "event": 1099511627796}
+OLD_IDENTITY = {"projects": {"1099511627783": "2026-11-10T17:20:38"}, "jobs": {"1099511627797": "2026-11-10T17:28:59", "1099511627796": "2026-11-10T13:09:00"}}
+REPAIR_FLAG = "forget_identity_20261110"
+SHIP = ("project", "shoot_day", "camera", "card", "drive_assign", "job", "job_dest", "job_file", "job_file_dest", "clip", "report", "alert", "event", "av_sync", "collection", "drive")
+
+
+def migrate_spec():
+    """A forget_spec written by the first version (bare id lists) becomes the identity form: the same ids, each with the created time of the row that was removed. Idempotent."""
+    f = db.get_setting("forget_spec", None)
+    if not f or f.get("v") == 2:
+        return False
+    f = {**f, "v": 2, "projects": dict(OLD_IDENTITY["projects"]), "jobs": dict(OLD_IDENTITY["jobs"])}
+    db.set_setting("forget_spec", f)
+    audit.log("forget_spec_identity", projects=f["projects"], jobs=f["jobs"])
+    return True
+
+
+def seed_hwm():
+    """Never hand out an id the clean slate removed: raise the id high-water mark of every table to what was removed (the largest ids of the first version, and every id in this Mac's
+    own restore file). Idempotent; never lowers a mark."""
+    db.ensure_id_hwm()
+    n = 0
+    for t, hi in REMOVED_MAX.items():
+        db.bump_id_hwm(t, hi >> 40, hi); n += 1
+    state_dir = os.path.dirname(config.db_path())
+    try:
+        for fn in os.listdir(state_dir):
+            if not fn.startswith("clean-slate-20261110-removed-"):
+                continue
+            with open(os.path.join(state_dir, fn)) as fh:
+                saved = json.load(fh)
+            for t, rows in saved.items():
+                if t not in dual.ID_TABLES:
+                    continue
+                for r in rows:
+                    if isinstance(r.get("id"), int):
+                        db.bump_id_hwm(t, r["id"] >> 40, r["id"]); n += 1
+    except (OSError, ValueError):
+        log.exception("clean slate: reading a restore file for the id marks")
+    return n
+
+
+def reship():
+    """ONCE: the rows of the projects and jobs that SURVIVED the clean slate (his real ones, which the other Mac refused while it matched by bare id) are queued for the sync again, so the other Mac
+    gets everything. Only rows whose parent is not an identity the clean slate removed."""
+    if db.get_setting(REPAIR_FLAG, None):
+        return 0
+    if not db.one("SELECT 1 FROM sqlite_master WHERE type='table' AND name='node_chg'"):
+        return 0
+    f = db.get_setting("forget_spec", None) or {}
+    old_p = {int(k): v for k, v in (f.get("projects") or {}).items()}
+    old_j = {int(k): v for k, v in (f.get("jobs") or {}).items()}
+    keep_p = [r["id"] for r in db.q("SELECT id,created FROM project") if r["id"] in old_p and r["created"] != old_p[r["id"]]]
+    keep_j = [r["id"] for r in db.q("SELECT id,created FROM job") if r["id"] in old_j and r["created"] != old_j[r["id"]]]
+    n = 0
+    c = db.conn()
+    with db._wlock, dual.applying():
+        for t, col, ids in (("project", "id", keep_p), ("shoot_day", "project_id", keep_p), ("camera", "project_id", keep_p), ("card", "project_id", keep_p), ("drive_assign", "project_id", keep_p),
+                            ("collection", "project_id", keep_p), ("report", "project_id", keep_p), ("alert", "project_id", keep_p), ("job", "id", keep_j), ("job_dest", "job_id", keep_j),
+                            ("job_file", "job_id", keep_j), ("job_file_dest", "job_id", keep_j), ("clip", "job_id", keep_j), ("event", "job_id", keep_j), ("alert", "job_id", keep_j), ("av_sync", "vjob", keep_j)):
+            if not ids or t not in dual.PK:
+                continue
+            for r in c.execute("SELECT * FROM %s WHERE %s IN (%s)" % (t, col, ",".join(str(int(i)) for i in ids))).fetchall():
+                pk = (chr(31)).join(str(r[k]) for k in dual.PK[t])
+                c.execute("INSERT OR IGNORE INTO node_chg(tbl,pk,cls) VALUES(?,?,?)", (t, pk, dual.CLS[t])); n += 1
+    db.set_setting(REPAIR_FLAG, db.now())
+    audit.log("forget_identity_reship", queued=n, projects=keep_p, jobs=keep_j)
+    return n
+
+
+def after_upgrade():
+    """Start-up step of the identity fix: spec to identity form, id marks, re-ship the survivors. Database rows and settings only."""
+    migrate_spec()
+    seed_hwm()
+    return reship()

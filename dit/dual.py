@@ -198,6 +198,7 @@ def migrate(backup_dir=None):
             c.execute("ROLLBACK")
             raise
     install_triggers()
+    db.ensure_id_hwm()                                   # a table rebuild above drops its triggers: put the id high-water marks back
     if not meta_get("db_id"):
         reseed()
     return done
@@ -527,26 +528,42 @@ def accept_peer(slot, uuid_):
 # applying a peer's rows
 # ======================================================================================================================
 def is_forgotten(t, row, f=None):
-    """True for a peer row that belongs to something this Mac was told to forget (dit/cleanslate.py, setting forget_spec): the sync must never bring it back. Projects and jobs are
-    refused for good; a role row of a listed drive only while it is older than the clean slate (the answers given afterwards replicate)."""
+    """True for a peer row that belongs to something this Mac was told to forget (dit/cleanslate.py, setting forget_spec): the sync must never bring it back. Matched by IDENTITY, never by a bare id
+    (2026-11-10: ids were reused and his real project was refused as a removed one):
+      * a project / job row is forgotten only when its id AND its created time equal what was removed;
+      * a row that hangs off a project / job (day, camera, card, assignment, report, alert, job_dest, job_file, clip, event, sync link ...) is forgotten only when its parent is NOT here with a
+        different created time: a parent present with another identity is a NEW row (accepted); a parent absent is the removed one (refused);
+      * a role row of a listed drive only while it is older than the clean slate (the answers given afterwards replicate)."""
     f = f if f is not None else db.get_setting("forget_spec", None)
     if not f:
         return False
-    P, J = set(f.get("projects") or []), set(f.get("jobs") or [])
+    if f.get("v") != 2:
+        from . import cleanslate
+        cleanslate.migrate_spec()
+        f = db.get_setting("forget_spec", None) or {}
+    P = {int(k): v for k, v in (f.get("projects") or {}).items()}
+    J = {int(k): v for k, v in (f.get("jobs") or {}).items()}
+
+    def parent_gone(table, pid, old):
+        if pid not in old:
+            return False
+        cur = db.one("SELECT created FROM %s WHERE id=?" % table, (pid,))
+        return cur is None or cur["created"] == old[pid]
+
     if t == "project":
-        return row.get("id") in P
-    if t in ("shoot_day", "camera", "card", "drive_assign", "collection", "project_tree", "project_delivery", "gap_note", "track_name"):
-        return row.get("project_id") in P
-    if t == "report":
-        return row.get("project_id") in P or any(str(row.get("ref") or "").startswith("job%d" % j) for j in J)
+        return row.get("id") in P and row.get("created") == P[row["id"]]
     if t == "job":
-        return row.get("id") in J or row.get("project_id") in P
+        return row.get("id") in J and row.get("created") == J[row["id"]]
+    if t in ("shoot_day", "camera", "card", "drive_assign", "collection", "project_tree", "project_delivery", "gap_note", "track_name", "report"):
+        if t == "report" and any(str(row.get("ref") or "").startswith("job%d" % j) for j in J):
+            return any(str(row.get("ref") or "").startswith("job%d" % j) and parent_gone("job", j, J) for j in J)
+        return parent_gone("project", row.get("project_id"), P)
     if t in ("job_dest", "job_file", "job_file_dest", "clip", "slate_scan", "card_clearance", "copy_erased", "event"):
-        return row.get("job_id") in J
+        return parent_gone("job", row.get("job_id"), J)
     if t == "av_sync":
-        return row.get("vjob") in J
+        return parent_gone("job", row.get("vjob"), J)
     if t == "alert":
-        return row.get("job_id") in J or row.get("project_id") in P
+        return parent_gone("job", row.get("job_id"), J) or parent_gone("project", row.get("project_id"), P)
     if t == "drive_choice":
         return (row.get("volume_uuid") or "").upper() in {u.upper() for u in f.get("roles") or []} and str(row.get("updated_at") or "") < str(f.get("before") or "")
     return False
