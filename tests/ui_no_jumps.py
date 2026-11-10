@@ -144,21 +144,25 @@ try:
     ok("fieldrow-hint-8px", 7.5 <= f["gap"] <= 12.5, f)
     pg.screenshot(path=os.path.join(shots, "fieldrow-dark-1440.png")) if shots else None
     pg.evaluate("document.getElementById('frt').remove()")
-    # 9. the proxies dialog LUT row: toggle and select on one line, same height; hint under; turning the LUT on moves nothing
-    pg.click('.tab[data-v="dailies"]'); pg.wait_for_timeout(800)
-    pg.click("[data-px-open]"); pg.wait_for_selector(".px-lutrow", timeout=15000); pg.wait_for_timeout(500)
+    # 9. the Dailies PAGE (the proxies / dailies settings live there since c7b1c68, no popup): the LUT row's toggle and select on one line, same height; hint under; turning the LUT on moves
+    #    nothing, neither the row nor any block of the page (section headings, the queue, the settings sections) nor the page width
+    pg.click('.tab[data-v="dailies"]'); pg.wait_for_selector("#px-page .px-lutrow", timeout=15000); pg.wait_for_timeout(900)
+    PGB = """(()=>[...document.querySelectorAll('#px-page > *, #main > h2.sec, #px-page .pxp-grid > *, #px-page h2.sec, #px-page .px-lutrow')].filter(e=>e.getBoundingClientRect().height>0).map(e=>{const r=e.getBoundingClientRect();return [e.tagName+'.'+(e.className||'').toString().slice(0,18),Math.round(r.x*10)/10,Math.round(r.y*10)/10,Math.round(r.width*10)/10]}))()"""
+    pgb0 = pg.evaluate(PGB)
     l0 = pg.evaluate("""(()=>{const r=document.querySelector('.px-lutrow'),b=r.querySelector('[data-pxlut]').getBoundingClientRect(),s=r.querySelector('select').getBoundingClientRect(),h=r.querySelector('.px-luth').getBoundingClientRect();return {bt:b.top,bh:b.height,st:s.top,sh:s.height,ht:h.top,hb:b.bottom,rect:JSON.stringify(r.getBoundingClientRect())}})()""")
     ok("lut-toggle-select-aligned", abs(l0["bt"] - l0["st"]) < .6 and abs(l0["bh"] - l0["sh"]) < .6, l0)
     ok("lut-hint-under", 7.5 <= l0["ht"] - l0["hb"] <= 12.5, l0)
     pg.screenshot(path=os.path.join(shots, "dialog-lut-row-dark-1440.png")) if shots else None
     pg.click("[data-pxlut]"); pg.wait_for_timeout(500)
+    ok("dailies-page-toggle-no-jump", len(pgb0) >= 3 and pg.evaluate(PGB) == pgb0, [pgb0[:3], pg.evaluate(PGB)[:3]])
     l1 = pg.evaluate("""(()=>{const r=document.querySelector('.px-lutrow');return JSON.stringify(r.getBoundingClientRect())})()""")
     ok("lut-toggle-no-move", l1 == l0["rect"] or abs(json.loads(l1)["height"] - json.loads(l0["rect"])["height"]) < 1.5, (l1, l0["rect"]))
-    # dialog: only the x stays while the dialog scrolls
-    pg.evaluate("document.querySelector('.dlg-bg').scrollTo(0,300)"); pg.wait_for_timeout(300)
-    xb = pg.evaluate("JSON.stringify(document.querySelector('.dlg [data-dlg-x]').getBoundingClientRect())")
-    tb = pg.evaluate("JSON.stringify(document.querySelector('.dlg>header h2').getBoundingClientRect())")
-    ok("dialog-x-pinned-title-scrolls", json.loads(xb)["top"] < 70 and json.loads(tb)["bottom"] < 0, (xb, tb))
+    # dialog: only the x stays while the dialog scrolls (a tall test dialog; the proxies popup that used to show this is gone)
+    pg.evaluate("window.__tallDlg = KIT.dialog({title: 'Tall test dialog', html: '<div style=\"height:1600px\">tall</div>'})"); pg.wait_for_selector(".dlg [data-dlg-x]"); pg.wait_for_timeout(300)
+    d0 = pg.evaluate("(()=>{const r=document.querySelector('.dlg').getBoundingClientRect(),x=document.querySelector('.dlg [data-dlg-x]').getBoundingClientRect();return [r.x,r.y,r.width,r.height,x.x,x.y]})()")
+    pg.evaluate("document.querySelector('.dlg-body').scrollTo(0,300)"); pg.wait_for_timeout(300)
+    d1 = pg.evaluate("(()=>{const r=document.querySelector('.dlg').getBoundingClientRect(),x=document.querySelector('.dlg [data-dlg-x]').getBoundingClientRect();return [r.x,r.y,r.width,r.height,x.x,x.y]})()")
+    ok("dialog-x-pinned-box-fixed-while-body-scrolls", pg.evaluate("document.querySelector('.dlg-body').scrollTop") > 100 and all(abs(a - b) < .6 for a, b in zip(d0, d1)), (d0, d1))
     pg.keyboard.press("Escape")
     ok("no-console-errors", not [e for e in pg.errs if "404" not in e], pg.errs[:3]);     # the seed clips have no media: their preview frame is a 404 by design ok("no-native-dialog", not pg.dialogs)
     # 10. phone: five slots, labels on one line, the More sheet floats, nothing moves
