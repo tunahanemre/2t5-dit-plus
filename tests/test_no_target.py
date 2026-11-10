@@ -144,3 +144,40 @@ def test_a_card_waiting_with_no_job_is_listed_under_not_copied_yet_with_its_true
     assert browserapi.live_waiting_cards(w.hub, project=w.pid + 999) == []                # another project's list does not show it
     assert "live_waiting_cards" in open(server.__file__).read()                           # the route adds it to not_copied
     assert browserapi.cards()["cards"] == []                                              # and it is never under "Copied cards"
+
+
+def _statuses(w):
+    return [(r["name"], r["job_id"], r["status"], r["copied"]) for r in browserapi.live_waiting_cards(w.hub)]
+
+
+def test_the_waiting_card_is_listed_with_NO_project_and_says_no_project_picked(w):
+    """2026-11-10 follow-up: live_waiting_cards returned nothing when no project was active (the mini). A plugged card without a job is always listed; the first blocker is the project."""
+    import server
+    assert w.hub.active_project() is None
+    n = card(w, "CAMA_A001")
+    plug(w, n)
+    wait_for(lambda: any(v.get("kind") == "card" for v in w.hub.vols.values()), 40, what="the card is seen")
+    assert db.q("SELECT id FROM job") == []
+    assert _statuses(w) == [("CAMA_A001", None, "Waiting: no project picked", False)]
+    r = browserapi.live_waiting_cards(w.hub)[0]
+    assert r["project"] == "" and r["project_id"] is None
+    assert browserapi.live_waiting_cards(w.hub, project=12345)[0]["name"] == "CAMA_A001"        # a project filter does not hide it while no project exists
+    assert "live_waiting_cards" in open(server.__file__).read() and browserapi.cards()["cards"] == []
+
+
+def test_the_three_blockers_in_order_no_project_then_no_drive_then_press_start(w):
+    n = card(w, "CAMA_A001")
+    plug(w, n)
+    wait_for(lambda: any(v.get("kind") == "card" for v in w.hub.vols.values()), 40, what="the card is seen")
+    assert _statuses(w)[0][2] == "Waiting: no project picked"                                    # 1. no project
+    new_project(w)
+    db.set_setting("card_start", "ask")
+    v = next(v for v in w.hub.vols.values() if v.get("kind") == "card")
+    w.hub._on_card(v, True, True)                                                                   # the project is picked: the page re-offers the card
+    wait_for(lambda: _held(w), 20, what="held for the lack of a drive")
+    assert _statuses(w)[0][2] == "Waiting: no backup drive"                                      # 2. a project, no backup drive
+    drive(w, "DRV_A", "A"); w.hub.reconcile_jobs()                                                  # card_start ask: the drive is chosen, nothing starts by itself
+    wait_for(lambda: not _held(w) and next(x for x in w.hub.vols.values() if x.get("kind") == "card").get("awaiting_copy"), 20, what="released and waiting for Start")
+    assert db.q("SELECT id FROM job") == []
+    assert _statuses(w)[0][2] == "Not started: press Start"                                      # 3. everything ready, waiting for the click
+    assert all(r[3] is False and r[1] is None for r in _statuses(w))

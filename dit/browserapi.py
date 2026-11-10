@@ -56,19 +56,27 @@ def card_files(job_id):
 
 
 def live_waiting_cards(hub, project=None):
-    """Cards plugged in right now that wait with NO job (held for the lack of a backup drive, or waiting for Start): rows for "Not copied yet" with their true state. job_id is None.
-    Reads the hub's in-memory volumes and the active project's name only; no card is touched."""
-    from . import truth
+    """Cards plugged in right now that have NO job and are not copied: rows for "Not copied yet" with the real first blocker, in this order:
+      1. no project picked      -> "Waiting: no project picked"
+      2. no backup drive chosen -> "Waiting: no backup drive"
+      3. otherwise              -> "Not started: press Start"
+    With or without an active project. job_id is None. Reads the hub's in-memory volumes only; no card is touched."""
     proj = hub.active_project()
-    if not proj or (project not in (None, "") and int(project) != proj["id"]):
+    if proj and project not in (None, "") and int(project) != proj["id"]:
         return []
+    ready = bool(proj and hub.backup_ready(proj["id"])[0])
     out = []
     with hub.lock:
         vols = list(hub.vols.values())
     for v in vols:
-        if v.get("kind") != "card" or not hub.card_awaiting(v):
+        if v.get("kind") != "card":
             continue
-        out.append({"job_id": None, "state": "waiting_copy", "card_label": None, "source_name": v.get("name"), "name": v.get("name"), "roll": None, "total_files": 0, "total_bytes": 0, "created": None, "finished": None,
-                    "project_id": proj["id"], "project": proj["name"], "day_n": None, "day_date": None, "camera": None, "thumbs": None, "copied": False,
-                    "status": "Waiting: no backup drive" if v.get("no_target") else "Not started: press Start", "live": True})
+        if hub.find_job_for(v):                                          # it has a job: the job rows carry its state
+            continue
+        if proj and not hub.card_awaiting(v):                            # a project is set and the card is being identified / started right now: not a waiting card yet
+            continue
+        status = "Waiting: no project picked" if not proj else ("Waiting: no backup drive" if not ready else "Not started: press Start")
+        out.append({"job_id": None, "state": "waiting_copy", "card_label": None, "source_name": v.get("name"), "name": v.get("name"), "roll": None, "total_files": 0, "total_bytes": 0, "created": None,
+                    "finished": None, "project_id": proj["id"] if proj else None, "project": proj["name"] if proj else "", "day_n": None, "day_date": None, "camera": None, "thumbs": None, "copied": False,
+                    "status": status, "live": True})
     return out
