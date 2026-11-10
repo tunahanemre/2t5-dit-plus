@@ -79,7 +79,7 @@
     }
   });
   /* the Offload page keeps polling: repaint (only when something changed) after every state answer */
-  setInterval(() => { if (S.view === 'offload' && S.st) render(false); }, 700);
+  setInterval(() => { if (S.view === 'offload' && S.st && !document.hidden) render(false); }, 700);      /* nothing is drawn for a hidden tab */
   document.addEventListener('dit-view', () => { sig = ''; if (S.view === 'offload') setTimeout(() => render(true), 0); });
   window.DITNewCard = { go, render };
 })();

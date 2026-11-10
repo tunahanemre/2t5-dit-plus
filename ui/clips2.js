@@ -101,10 +101,11 @@
       <div class="cs-w"><div class="cs-in">${btnRow(c)}</div></div></article>`;
   }
   /* the grid body: option A = one card after another (slate.js arranges a sound right after its first video); option B = a stack per video with its sound cards under it */
-  function body(view) {
-
+  function body(view, off) {
+    off = off || 0;                                  /* INSTANT: a slice of the list starts at position `off` in L.view (data-i stays the position in the whole list) */
     const U = LL().under, out = []; let cur = null;
-    view.forEach((c, i) => {
+    view.forEach((c, j) => {
+      const i = j + off;
       if (c.kind !== 'sound') { cur = { v: c, i, s: [] }; out.push(cur); } else if (U.has(key(c)) && cur) cur.s.push({ c, i }); else out.push({ solo: c, i });
     });
     return out.map((x) => (x.solo ? card(x.solo, x.i) : `<div class="cc-stack">${card(x.v, x.i)}${x.s.map((s) => sndB(s.c, s.i)).join('')}</div>`)).join('');
