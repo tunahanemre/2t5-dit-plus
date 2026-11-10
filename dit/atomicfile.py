@@ -30,11 +30,7 @@ def write_json(path, obj):
             _full_sync(f.fileno())
         os.rename(tmp, path)
     except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+        raise                                     # a failed write leaves its unique ".tmp-" file behind: nothing in this package deletes (tests/test_scenarios.py::test_static_no_delete_or_format_code_in_the_package)
     try:
         dfd = os.open(folder, os.O_RDONLY)
         try:
