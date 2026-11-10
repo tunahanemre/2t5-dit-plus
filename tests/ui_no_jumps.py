@@ -7,7 +7,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ui2_rig import Rig
 
 os.environ.setdefault("DIT_CLASSIC_SCROLLBARS", "1")      # the browser's ordinary 15 px scrollbar, as on a Mac with a mouse: a bar that comes or goes is a jump
-PORT = int(os.environ.get("UI_PORT", "2700"))
+def _free_port():
+    import socket
+    with socket.socket() as k:
+        k.bind(("127.0.0.1", 0)); return k.getsockname()[1]
+
+
+PORT = int(os.environ.get("UI_PORT") or _free_port())     # its own port: two runs at once (another agent's, a second terminal) used to share 2700 and read each other's server
 shots = sys.argv[1] if len(sys.argv) > 1 else None
 if shots:
     os.makedirs(shots, exist_ok=True)
@@ -22,6 +28,20 @@ def ok(name, cond, info=""):
 BOXES = """(sels) => Object.fromEntries(sels.map(s => { const e = document.querySelector(s); if (!e) return [s, null]; const r = e.getBoundingClientRect();
   return [s, [Math.round(r.x*10)/10, Math.round(r.y*10)/10, Math.round(r.width*10)/10, Math.round(r.height*10)/10]]; }))"""
 SHELL = [".app>.top", "#brand", "#stat", "#alerts-btn", "#theme", "#tabs", "#proj"]
+
+
+def settle(pg, ms=150, need=3, limit=8000):
+    """The page has finished drawing: #main's height is the same on `need` samples in a row and no skeleton is showing. A page that loads its sections one after the other (Setup does, after the
+    New Drive / Dailies merges) is measured only when it is still, so a slow machine cannot make a check read a half-drawn page."""
+    same_n, last, waited = 0, None, 0
+    while waited < limit:
+        pg.wait_for_timeout(ms); waited += ms
+        h = pg.evaluate("(()=>{const m=document.getElementById('main');return m&&!m.querySelector('.skel')?Math.round(m.getBoundingClientRect().height*10)+'/'+m.children.length:null})()")
+        same_n = same_n + 1 if (h is not None and h == last) else 0
+        last = h
+        if same_n >= need:
+            return True
+    return False
 
 
 def boxes(pg, sels):
@@ -101,7 +121,7 @@ try:
     ok("link-paused-label", "Sync paused: different versions" in st(), st())
     link.update(state="connected", tone="ok", text="Linked. Up to date.")
     # 4. sticky header: still at y=0 after the page scrolls, content moves under it
-    pg.click('.tab[data-v="settings"]'); pg.wait_for_timeout(900)
+    pg.click('.tab[data-v="settings"]'); settle(pg)
     pg.evaluate("window.scrollTo(0, 400)"); pg.wait_for_timeout(300)
     ok("header-sticky", abs(boxes(pg, [".app>.top"])[".app>.top"][1]) < 0.6 and pg.evaluate("window.scrollY") > 100, boxes(pg, [".app>.top"]))
     ok("rail-sticky", abs(boxes(pg, ["#tabs"])["#tabs"][1] - 60) < 1.5, boxes(pg, ["#tabs"]))
@@ -185,7 +205,7 @@ try:
     ROWS = [("settings", ["setup", "alerts", "group", "agents", "system"], "#phead .subnav"), ("sync", ["lanes", "match"], "#phead .subnav")]
     REC = """(rs) => { const row = document.querySelector(rs); if (!row) return null; const q = (e) => { const r = e.getBoundingClientRect(); return [Math.round(r.x*10)/10, Math.round(r.y*10)/10, Math.round(r.width*10)/10, Math.round(r.height*10)/10]; };
       const bs = [...row.querySelectorAll('button')]; const f = [...document.querySelectorAll('#main > *')].find(e => !e.classList.contains('skel') && e.getBoundingClientRect().height > 0);
-      return {row: q(row), btns: bs.map(q), first: f ? q(f).slice(0, 2) : null, sbw: Math.round(document.querySelector('main').getBoundingClientRect().width*10)/10,
+      return {row: q(row), btns: bs.map(q), first: f ? q(f).slice(0, 2) : null, bars: getComputedStyle(document.documentElement).getPropertyValue('--bars-h') + '|' + [...document.querySelectorAll('#bars > *')].filter(e => !e.hidden).map(e => e.id + ':' + Math.round(e.getBoundingClientRect().height)).join(','), sy: Math.round(scrollY), kids: [...document.querySelectorAll('#main > *')].slice(0, 4).map(e => { const q = e.getBoundingClientRect(); return e.tagName + '.' + String(e.className).slice(0, 16) + '#' + e.id + ' y' + Math.round(q.y) + ' h' + Math.round(q.height) + ' ' + getComputedStyle(e).position; }), gap: Math.round(document.getElementById('barsgap').getBoundingClientRect().height), ph: Math.round(document.getElementById('phead').getBoundingClientRect().height), sbw: Math.round(document.querySelector('main').getBoundingClientRect().width*10)/10,
         style: bs.map(b => { const c = getComputedStyle(b); return [c.borderTopWidth, c.borderRightWidth, c.borderBottomWidth, c.borderLeftWidth, c.paddingLeft, c.paddingRight, c.fontWeight, c.borderTopLeftRadius, Math.round(parseFloat(c.height)*10)/10].join('/'); }) }; }"""
     def walk(pg, label, first_view, pages, rowsel, setter):
         recs = []
@@ -194,9 +214,9 @@ try:
                 pg.evaluate("show('%s')" % p)
             else:
                 pg.click('%s [data-go="%s"]' % (rowsel, p))
-            pg.wait_for_timeout(1100)
+            settle(pg)
             if setter:
-                pg.evaluate(setter); pg.evaluate("show('%s')" % p); pg.wait_for_timeout(900)
+                pg.evaluate(setter); pg.evaluate("show('%s')" % p); settle(pg)
             recs.append((p, pg.evaluate(REC, rowsel)))
         base = recs[0][1]
         bad = []
@@ -204,7 +224,7 @@ try:
             if r is None or base is None or r["btns"] != base["btns"] or r["row"] != base["row"]:
                 bad.append((p, "row/buttons moved", base and base["btns"], r and r["btns"]))
             elif r["first"] and base["first"] and any(abs(a - b) > .6 for a, b in zip(r["first"], base["first"])):
-                bad.append((p, "first block moved", base["first"], r["first"]))
+                bad.append((p, "first block moved", base["first"], r["first"], base["bars"], r["bars"], base["sy"], r["sy"], base["kids"], r["kids"], base["gap"], r["gap"], base["ph"], r["ph"]))
             elif r["sbw"] != base["sbw"]:
                 bad.append((p, "page scrollbar came or went", base["sbw"], r["sbw"]))
         ok("tabrow-no-jump-" + label, not bad, bad[:2])
@@ -227,6 +247,20 @@ try:
         ok("tabrow-no-jump-clips-kind-" + w, len(kinds) >= 2 and not bad, [recs[0]["btns"], [recs[i]["btns"] for i in bad][:1], recs[0]["sbw"], [recs[i]["sbw"] for i in bad][:1]])
         ok("tabrow-same-metrics-clips-kind-" + w, len({s for r in recs for s in r["style"]}) == 1, {s for r in recs for s in r["style"]})
         ok("tabrow-no-errors-" + w, not [e for e in pgx.errs if "404" not in e], pgx.errs[:3])
+    # 12. THE BANNER BAND (the New Drive question / connection lost, reserved by #barsgap = --bars-h): with a banner showing, the header stays sticky, the banner covers nothing (the tab row starts
+    #     below it), and the tab rows still hold still across their pages at both widths. The band appears once, by design; switching pages never moves anything.
+    for w, h in ((1440, 900), (390, 844)):
+        pb = rig.page(w, h, "dark", mock=mock)
+        pb.evaluate("(()=>{document.getElementById('dvtext').textContent='A drive was plugged in. What is it?';document.getElementById('dvbar').hidden=false})()")
+        pb.wait_for_function("parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--bars-h')) > 20", timeout=8000); pb.wait_for_timeout(400)
+        pb.evaluate("show('setup')"); settle(pb)
+        g = pb.evaluate("(()=>{const b=document.getElementById('bars').getBoundingClientRect(),p=document.getElementById('phead').getBoundingClientRect(),t=document.querySelector('.app>.top').getBoundingClientRect(),g=document.getElementById('barsgap').getBoundingClientRect();return {barsTop:b.top,barsBottom:b.bottom,pheadTop:p.top,hdrBottom:t.bottom,gap:g.height,bh:parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--bars-h'))}})()")
+        ok("banner-band-reserves-no-overlap-%d" % w, g["barsTop"] >= g["hdrBottom"] - .6 and g["pheadTop"] >= g["barsBottom"] - .6 and abs(g["gap"] - g["bh"]) < .6, g)
+        pb.evaluate("window.scrollTo(0, 400)"); pb.wait_for_timeout(300)
+        ok("banner-band-header-sticky-%d" % w, abs(boxes(pb, [".app>.top"])[".app>.top"][1]) < .6 and pb.evaluate("window.scrollY") > 100 and abs(boxes(pb, ["#bars"])["#bars"][1] - 60) < 1.5, (boxes(pb, [".app>.top", "#bars"]), pb.evaluate("window.scrollY")))
+        pb.evaluate("window.scrollTo(0, 0)")
+        walk(pb, "settings-%d-banner" % w, "setup", ["setup", "alerts", "group", "agents", "system"], "#phead .subnav", None)
+        pb.context.close()
 finally:
     rig.close()
 fails = [k for k, v in T.items() if not v]
