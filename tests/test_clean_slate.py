@@ -28,7 +28,8 @@ def offloaded(w, monkeypatch):
     for i, u in enumerate(ROLE_UUIDS):
         choice.remember({"name": "ROLE-%d" % i, "volume_uuid": u, "capacity": 10 ** 12}, "target" if i == 0 else "ignore")
     choice.remember({"name": "CAMA_A001", "volume_uuid": "U-CARD", "capacity": 64 * 10 ** 9}, "card")
-    monkeypatch.setattr(cleanslate, "SPEC", {**cleanslate.SPEC, "projects": [w.pid], "jobs": [w.job], "card_name": "CAMA_A001", "card_uuid": "U-CARD", "role_uuids": ROLE_UUIDS + ["U-CARD"],
+    created = lambda t, i: db.one("SELECT created FROM %s WHERE id=?" % t, (i,))["created"]
+    monkeypatch.setattr(cleanslate, "SPEC", {**cleanslate.SPEC, "projects": {w.pid: created("project", w.pid)}, "jobs": {w.job: created("job", w.job)}, "card_name": "CAMA_A001", "card_uuid": "U-CARD", "role_uuids": ROLE_UUIDS + ["U-CARD"],
                                              "keep_drive_ids": [], "drive_rows_since": "2999-01-01"})
     w.other = other
     return w
@@ -93,21 +94,87 @@ def test_the_sync_refuses_peer_rows_of_the_removed_ids_but_takes_the_answers_giv
     w = offloaded
     cleanslate.run(w.hub)
     P, J = w.pid, w.job
-    for t, row in (("project", {"id": P}), ("job", {"id": J, "project_id": P}), ("job_file", {"job_id": J, "rel": "x"}), ("job_dest", {"job_id": J, "role": "A"}), ("clip", {"job_id": J, "rel": "x"}),
+    spec = db.get_setting("forget_spec", None)
+    pc, jc = spec["projects"][str(P)], spec["jobs"][str(J)]
+    for t, row in (("project", {"id": P, "created": pc}), ("job", {"id": J, "project_id": P, "created": jc}), ("job_file", {"job_id": J, "rel": "x"}), ("job_dest", {"job_id": J, "role": "A"}), ("clip", {"job_id": J, "rel": "x"}),
                    ("alert", {"id": 5, "job_id": J}), ("report", {"id": 7, "project_id": P, "ref": "job%d" % J}), ("shoot_day", {"id": 3, "project_id": P}), ("drive_assign", {"project_id": P, "role": "A"}),
                    ("av_sync", {"id": 9, "vjob": J}), ("drive_choice", {"volume_uuid": "U-ROLE-1", "updated_at": "2020-01-01T00:00:00.000Z"})):
         assert dual.is_forgotten(t, row), t
     assert not dual.is_forgotten("drive_choice", {"volume_uuid": "U-ROLE-1", "updated_at": "2999-01-01T00:00:00.000Z"})     # a role answered after the clean slate replicates
-    assert not dual.is_forgotten("project", {"id": w.other}) and not dual.is_forgotten("job", {"id": 424242, "project_id": w.other})
+    assert not dual.is_forgotten("project", {"id": w.other, "created": "x"}) and not dual.is_forgotten("job", {"id": 424242, "project_id": w.other, "created": "x"})
     assert not dual.is_forgotten("drive_choice", {"volume_uuid": "U-NOT-LISTED", "updated_at": "2020-01-01T00:00:00.000Z"})
     assert "is_forgotten(t, row, forget_spec)" in open(dual.__file__).read()                                       # and apply_items calls it for every peer row
 
 
 def test_the_live_spec_names_exactly_the_six_drives_the_card_and_the_ids_from_the_brief():
     s = cleanslate.SPEC
-    assert s["projects"] == [1099511627783] and 1099511627797 in s["jobs"]
+    assert s["projects"] == {1099511627783: "2026-11-10T17:20:38"} and s["jobs"] == {1099511627797: "2026-11-10T17:28:59", 1099511627796: "2026-11-10T13:09:00"}      # id AND created: never a bare id
     assert set(s["role_uuids"]) == {"00000000-0000-0000-0000-000000000008", "00000000-0000-0000-0000-000000000009", "00000000-0000-0000-0000-000000000003", "00000000-0000-0000-0000-000000000006",
                                     "00000000-0000-0000-0000-000000000005", "00000000-0000-0000-0000-000000000004", "00000000-0000-0000-0000-000000000007"}
     assert "00000000-0000-0000-0000-000000000001" not in s["role_uuids"]                              # A001 is never in it
     assert set(s["keep_drive_ids"]) == {1649267441664, 1649267441665, 1649267441666}                  # the three drive rows prepared on 2026-11-07 stay
     assert "cleanslate.run(self)" in open(__import__("dit.chain", fromlist=["x"]).__file__).read()    # it runs at start
+
+
+# ---- 2026-11-10 identity fix: his real project / job had the SAME ids as the removed ones ------------------------------------------------------------------------------
+def _node(monkeypatch, slot=1):
+    from dit import node
+    monkeypatch.setattr(node, "slot", lambda: slot)
+    monkeypatch.setattr(node, "id_range", lambda: (slot << 40, (slot + 1) << 40))
+
+
+def test_an_id_is_never_handed_out_again_after_a_clean_slate(w, monkeypatch):
+    _node(monkeypatch)
+    db.run("DELETE FROM setting WHERE key IN ('clean_slate_20261110','forget_spec')")
+    a = projects.create_project("2026-11-ZZZ-OLDONE")
+    old_created = db.one("SELECT created FROM project WHERE id=?", (a,))["created"]
+    j = db.run("INSERT INTO job(project_id,day_id,state,source_name,algo,created) VALUES(?,?,?,?,?,?)", (a, 0, "done", "OLD", "xxh64", "2026-11-10T10:00:00"))
+    monkeypatch.setattr(cleanslate, "SPEC", {**cleanslate.SPEC, "projects": {a: old_created}, "jobs": {j: "2026-11-10T10:00:00"}, "role_uuids": [], "keep_drive_ids": [], "drive_rows_since": "2999-01-01"})
+    assert cleanslate.run(w.hub)["removed"]["project"] == 1
+    assert db.one("SELECT COUNT(*) n FROM project WHERE id=?", (a,))["n"] == 0
+    b = projects.create_project("2026-11-ZZZ-NEWONE")
+    assert b > a, "the project id was handed out again (%s after %s)" % (b, a)                 # MAX(id)+1 alone would have given `a` back
+    j2 = db.run("INSERT INTO job(project_id,day_id,state,source_name,algo,created) VALUES(?,?,?,?,?,?)", (b, 0, "queued", "NEW", "xxh64", "2026-11-10T18:20:47"))
+    assert j2 > j
+
+
+def test_a_new_row_that_reuses_a_removed_id_is_kept_and_accepted(w, monkeypatch):
+    """His real project 1099511627783 and job 1099511627796 had the ids of the removed ones: matched by identity they stay, here, in a second run, and from a peer."""
+    _node(monkeypatch)
+    db.run("DELETE FROM setting WHERE key IN ('clean_slate_20261110','forget_spec')")
+    a = projects.create_project("2026-11-ZZZ-OLDTWO")
+    old_created = db.one("SELECT created FROM project WHERE id=?", (a,))["created"]
+    monkeypatch.setattr(cleanslate, "SPEC", {**cleanslate.SPEC, "projects": {a: old_created}, "jobs": {}, "role_uuids": [], "keep_drive_ids": [], "drive_rows_since": "2999-01-01"})
+    cleanslate.run(w.hub)
+    # the same id comes back with another identity (the bug), on this Mac and from the other Mac
+    db.run("INSERT INTO project(id,name,created,daily_gb) VALUES(?,?,?,?)", (a, "2026-11-ZZZ-HISREAL", "2026-11-10T18:19:25", 200))
+    db.run("INSERT INTO shoot_day(id,project_id,n,date) VALUES(?,?,1,'2026-11-10')", (a, a))
+    assert cleanslate.run(w.hub, force=True)["removed"] == {}, "a forced second run must not touch a row with another identity"
+    assert db.one("SELECT name FROM project WHERE id=?", (a,))["name"] == "2026-11-ZZZ-HISREAL" and db.one("SELECT COUNT(*) n FROM shoot_day WHERE project_id=?", (a,))["n"] == 1
+    assert dual.is_forgotten("project", {"id": a, "created": old_created}) is True                    # the removed identity stays refused
+    assert dual.is_forgotten("project", {"id": a, "created": "2026-11-10T18:19:25"}) is False         # his new row, same id: accepted
+    assert dual.is_forgotten("shoot_day", {"id": a, "project_id": a}) is False                        # its day: the parent is here with another identity
+    db.run("DELETE FROM shoot_day WHERE project_id=?", (a,)); db.run("DELETE FROM project WHERE id=?", (a,))
+    assert dual.is_forgotten("shoot_day", {"id": a, "project_id": a}) is True                         # no parent here: a stale child of the removed one
+
+
+def test_the_first_versions_bare_id_spec_is_converted_marks_are_raised_and_the_survivors_are_shipped_once(w, monkeypatch):
+    dual.migrate()
+    db.run("DELETE FROM setting WHERE key IN ('clean_slate_20261110','forget_identity_20261110')")
+    db.set_setting("forget_spec", {"projects": [1099511627783], "jobs": [1099511627797, 1099511627796], "roles": [], "before": "2026-11-10T15:00:00.000Z"})          # what the live Macs hold today
+    pid = 1099511627783
+    db.run("INSERT INTO project(id,name,created,daily_gb) VALUES(?,?,?,?)", (pid, "2026-11-MOTOCYLE-DIARIES-V2", "2026-11-10T18:19:25", 200))      # his real project
+    db.run("INSERT INTO shoot_day(id,project_id,n,date) VALUES(?,?,1,'2026-11-10')", (pid, pid))
+    db.run("INSERT INTO job(id,project_id,day_id,state,source_name,algo,created) VALUES(?,?,?,?,?,?,?)", (1099511627796, pid, pid, "running", "Untitled", "xxh64", "2026-11-10T18:20:47"))   # and his real job
+    db.run("DELETE FROM node_chg WHERE tbl IN ('project','shoot_day','job')")                           # the sync had refused them: nothing is queued any more
+    assert cleanslate.after_upgrade() > 0
+    f = db.get_setting("forget_spec", None)
+    assert f["v"] == 2 and f["projects"] == {"1099511627783": "2026-11-10T17:20:38"} and f["jobs"]["1099511627796"] == "2026-11-10T13:09:00"
+    for t, pk in (("project", str(pid)), ("shoot_day", str(pid)), ("job", "1099511627796")):
+        assert db.one("SELECT 1 FROM node_chg WHERE tbl=? AND pk=?", (t, pk)), t                      # shipped again: the other Mac gets everything
+    assert dual.is_forgotten("job", {"id": 1099511627796, "created": "2026-11-10T18:20:47"}) is False
+    assert dual.is_forgotten("job", {"id": 1099511627797, "created": "2026-11-10T17:28:59"}) is True
+    assert db.one("SELECT hi FROM id_hwm WHERE k='job|1'")["hi"] >= 1099511627797                    # the next job id is above the removed ones
+    again = db.q("SELECT COUNT(*) n FROM node_chg")[0]["n"]
+    assert cleanslate.after_upgrade() == 0 and db.q("SELECT COUNT(*) n FROM node_chg")[0]["n"] == again   # idempotent
+    assert db.one("SELECT running FROM (SELECT COUNT(*) running FROM job WHERE state='running')")["running"] == 1       # nothing touched his running job

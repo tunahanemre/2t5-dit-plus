@@ -190,6 +190,7 @@ def init(path=None):
             c.execute("ALTER TABLE %s ADD COLUMN expected_json TEXT" % t)
     if config.LEGACY_ASSETS_URL and c.execute("SELECT 1 FROM setting WHERE key='assets_url'").fetchone() is None and c.execute("SELECT 1 FROM gear WHERE origin='assets' LIMIT 1").fetchone():
         c.execute("INSERT INTO setting(key,value) VALUES('assets_url',?)", (json.dumps(config.LEGACY_ASSETS_URL),))      # an existing install keeps its gear source
+    ensure_id_hwm(c)
     c.commit()
 
 _conns = {}                       # thread ident -> (Thread, connection): a request thread that has ended must give its connection (3 file handles) back
@@ -256,7 +257,27 @@ def _with_id(sql):
         return sql
     lo, hi = node.id_range()
     t = m.group(1)
-    return "INSERT INTO %s(id,%s) VALUES((SELECT COALESCE(MAX(id)+1,%d) FROM %s WHERE id>=%d AND id<%d)," % (t, m.group(2), lo, t, lo, hi) + sql[m.end():]
+    # NEVER REUSE AN ID (2026-11-10: a clean slate deleted the newest rows, MAX(id)+1 handed their ids out again, and the other Mac refused his new project as "already forgotten").
+    # The next id is above BOTH the largest id present and the largest id this Mac ever allocated in its range (id_hwm, kept by an insert trigger and never lowered by a delete).
+    return ("INSERT INTO %s(id,%s) VALUES((SELECT MAX(COALESCE((SELECT MAX(id)+1 FROM %s WHERE id>=%d AND id<%d),%d), COALESCE((SELECT hi+1 FROM id_hwm WHERE k='%s|%d'),%d)))," %
+            (t, m.group(2), t, lo, hi, lo, t, lo >> 40, lo)) + sql[m.end():]
+
+
+def ensure_id_hwm(c=None):
+    """The persistent high-water mark of every id table, per Mac id range (key 'table|slot'). Idempotent; called at every start and after a table rebuild. A delete never lowers it."""
+    c = c or conn()
+    c.execute("CREATE TABLE IF NOT EXISTS id_hwm(k TEXT PRIMARY KEY, hi INTEGER NOT NULL)")
+    have = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    for t in _ID_TABLES:
+        if t not in have:
+            continue
+        c.execute("CREATE TRIGGER IF NOT EXISTS hwm_%s AFTER INSERT ON %s BEGIN INSERT INTO id_hwm(k,hi) VALUES('%s|'||(NEW.id>>40),NEW.id) ON CONFLICT(k) DO UPDATE SET hi=MAX(hi,NEW.id); END" % (t, t, t))
+        c.execute("INSERT INTO id_hwm(k,hi) SELECT '%s|'||(id>>40), MAX(id) FROM %s WHERE id IS NOT NULL GROUP BY id>>40 ON CONFLICT(k) DO UPDATE SET hi=MAX(hi,excluded.hi)" % (t, t))
+
+
+def bump_id_hwm(table, slot, hi):
+    """Raise (never lower) the mark of one table in one Mac's range: used for ids a clean slate removed."""
+    conn().execute("INSERT INTO id_hwm(k,hi) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET hi=MAX(hi,excluded.hi)", ("%s|%d" % (table, slot), int(hi)))
 
 
 def run(sql, args=()):

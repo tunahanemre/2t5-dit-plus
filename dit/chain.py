@@ -114,7 +114,7 @@ class Hub:
             raise RuntimeError("this machine's role is %r, not primary: it never starts the copier (see dit/role.py)" % rolemod.role())
         db.init()
         config.ensure_dirs()
-        for step in (lambda: cleanslate.run(self), choice.refresh_registry, choice.seed_roles, choice.repair_stale_system_ignores_once, choice.seed_once, choice.cleanup_seeded_once, choice.cleanup_system_prompts_once, foldertree.snapshot_legacy, foldertree.backfill_slugs):      # database rows only: touch no volume (see dit/choice.py). A failure here (audit log, a locked DB) must never keep the server down:
+        for step in (lambda: cleanslate.run(self), cleanslate.after_upgrade, choice.refresh_registry, choice.seed_roles, choice.repair_stale_system_ignores_once, choice.seed_once, choice.cleanup_seeded_once, choice.cleanup_system_prompts_once, foldertree.snapshot_legacy, foldertree.backfill_slugs):      # database rows only: touch no volume (see dit/choice.py). A failure here (audit log, a locked DB) must never keep the server down:
             try:                                                          # the step logs, start goes on, and its once-flag is not stamped, so the next start tries again
                 step()
             except Exception:
