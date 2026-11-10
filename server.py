@@ -786,7 +786,9 @@ def _ixfind(q, body, h):
 @route("GET", "/api/browser/cards")
 def _bwcards(q, body, h):
     """Copied cards (offloads), newest first, for the browser's sidebar. ?project=<id> &limit=. Reads DIT+'s database only."""
-    return browserapi.cards(_ix_int(q, "project"), _ix_int(q, "limit") or 300)
+    r = browserapi.cards(_ix_int(q, "project"), _ix_int(q, "limit") or 300)
+    r["not_copied"] = r.get("not_copied", []) + browserapi.live_waiting_cards(HUB, _ix_int(q, "project"))      # a plugged card that waits with NO job (no backup drive) is still "Not copied yet"
+    return r
 
 @route("GET", "/api/browser/card/(\\d+)/files")
 def _bwcard(jid, q, body, h):

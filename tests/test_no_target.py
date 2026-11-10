@@ -131,3 +131,16 @@ def test_the_waiting_alert_is_amber_and_never_says_nothing_was_copied_twice(w):
     assert not [a for a in db.q("SELECT * FROM alert WHERE kind='no_drive'")], "no job, so no job alert: the panel carries the one message"
     a = db.one("SELECT * FROM alert WHERE kind='card_waiting_drive' AND active=1")
     assert a and a["level"] == "warn" and "waiting for a backup drive" in a["text"].lower()
+
+
+def test_a_card_waiting_with_no_job_is_listed_under_not_copied_yet_with_its_true_state(w):
+    """Live check 2026-11-10: after the repair cancelled the phantom job the Clips list showed nothing for the waiting card. It must list it, from the hub, with no job."""
+    import server
+    mp, v = _plug_without_drives(w)
+    assert db.q("SELECT id FROM job") == []
+    rows = browserapi.live_waiting_cards(w.hub)
+    assert [(r["name"], r["job_id"], r["status"], r["copied"]) for r in rows] == [("CAMA_A001", None, "Waiting: no backup drive", False)]
+    assert rows[0]["project"] == w.hub.active_project()["name"]
+    assert browserapi.live_waiting_cards(w.hub, project=w.pid + 999) == []                # another project's list does not show it
+    assert "live_waiting_cards" in open(server.__file__).read()                           # the route adds it to not_copied
+    assert browserapi.cards()["cards"] == []                                              # and it is never under "Copied cards"
