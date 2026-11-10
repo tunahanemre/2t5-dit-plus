@@ -25,6 +25,15 @@
 .dv-next li span{color:var(--muted);font-family:var(--mono);font-size:var(--t1)}
 .dv-hint{font-size:var(--t1);color:var(--muted)}
 body.dv-open{overflow:hidden}
+/* a drive with no role: a tile in "Cards and drives" (no modal) */
+.dvt{display:flex;flex-direction:column;gap:var(--s2);min-width:0}
+.dvt-h{display:flex;flex-direction:column;gap:2px;min-width:0}
+.dvt-name{font-size:var(--t3);overflow-wrap:anywhere}
+.dvt-facts{overflow-wrap:anywhere}
+.dvt-why{margin:0}
+.dvt-btns{display:flex;flex-wrap:wrap;gap:var(--s2)}
+.dvt-ctl{display:flex;align-items:center;gap:var(--s2);flex-wrap:wrap;min-height:40px}
+.dvt-err .dv-err{margin:0 0 var(--s2)}
 .dvbar .btn{flex:none}
 /* Setup -> Drives */
 .dv-fs{border:1px solid var(--line);padding:var(--s3) var(--s4);margin:0 0 var(--s3);display:flex;flex-direction:column;gap:var(--s2)}

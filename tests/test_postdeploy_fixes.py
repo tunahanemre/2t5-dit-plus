@@ -40,7 +40,7 @@ def test_the_old_system_names_are_asked_about_like_any_drive_except_the_locked_d
     assert kinds["STUDIO-SYS-02"] == "system" and all(kinds[n] == "needs_choice" for n in SYSTEM_NAMES[1:]), kinds
     pend = {p["name"]: p for p in w.hub.pending_drives()}
     assert set(pend) == set(SYSTEM_NAMES[1:])
-    assert all(p["target_allowed"] is True and p["suggestion"] == "target" for p in pend.values())
+    assert all(p["target_allowed"] is True and p["suggestion"] is None for p in pend.values())      # 2026-11-10 fix pass: a system volume is suggested as Ignore, an archive (Seagate) drive may still be suggested as backup
     assert all(p["card_allowed"] is False for p in pend.values())                           # a camera card is what gets formatted: never
     st = api.state(w.hub)
     assert st["drives_pending"] == 4 and sorted(st["system_ignored"]) == ["Drive copy (off)"]
@@ -61,7 +61,7 @@ def test_an_ordinary_new_drive_still_asks_once(ask):
     w = ask
     m, = _attach_all(w, ("BACKUP-NEW",), dirs=["Projects"])
     assert w.hub.vols[m]["kind"] == "needs_choice"
-    assert [p["name"] for p in w.hub.pending_drives()] == ["BACKUP-NEW"] and len(_new_drive_alerts()) == 1
+    assert [p["name"] for p in w.hub.pending_drives()] == ["BACKUP-NEW"] and _new_drive_alerts() == []      # no alert for a plain drive (2026-11-10)
 
 
 def _seed_alerts():

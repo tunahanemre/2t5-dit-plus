@@ -17,6 +17,26 @@ except ImportError:      # without it every job ends in `attention` (no MHL) and
 import signal
 
 
+def pytest_sessionstart(session):
+    """Detach the test images EARLIER runs left attached (owner gone, folder gone or older than 20 minutes, under 00-SANDBOX/_tmp only; plain detach, never -force)."""
+    if os.environ.get("DIT_NO_IMAGE_SWEEP"):
+        return
+    try:
+        from helpers import sweep_stale_images
+        sweep_stale_images()
+    except Exception:
+        pass
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """Whatever a failed or timed-out test left attached by this run is detached here (the atexit hook in helpers.py is the second net)."""
+    try:
+        from helpers import detach_all_live
+        detach_all_live()
+    except Exception:
+        pass
+
+
 def pytest_collection_modifyitems(items):
     """Every test that uses the `w` fixture attaches real disk images: mark it, so the fast suite is `-m "not needs_images"`."""
     for it in items:
@@ -89,15 +109,19 @@ def w():
     repl.prepare_for_role("primary", 1)          # the whole suite runs WITH the change-log triggers on the primary's write path
     w.hub = chain.Hub(volumes_dir=w.imgs.vols)
     w.hub.start()
-    yield w
-    w.hub.stop()
-    w.hub.watcher.join(6)
-    w.hub.house.join(1)
-    w.tg.stop()
-    w.imgs.cleanup()
-    if os.environ.get("DIT_FD_LOG"):
-        open(os.environ["DIT_FD_LOG"], "a").write("%d fds, %d threads after teardown\n" % (len(os.listdir("/dev/fd")), threading.active_count()))
-    shutil.rmtree(root, ignore_errors=True)
+    try:
+        yield w
+    finally:                                   # runs when the test failed or timed out too: the images are ALWAYS detached (a stop() that raises must not skip the detach)
+        try:
+            w.hub.stop()
+            w.hub.watcher.join(6)
+            w.hub.house.join(1)
+            w.tg.stop()
+        finally:
+            w.imgs.cleanup()
+            if os.environ.get("DIT_FD_LOG"):
+                open(os.environ["DIT_FD_LOG"], "a").write("%d fds, %d threads after teardown\n" % (len(os.listdir("/dev/fd")), threading.active_count()))
+            shutil.rmtree(root, ignore_errors=True)
 
 
 def new_project(w, cams=(("Cam A", "Sony", "ILME-FX6", "4201234", "Ayse"),), name="2026-11-TEST-DIT"):

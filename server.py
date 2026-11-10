@@ -179,7 +179,7 @@ _PAGE_PATH = re.compile(r"^/api/((project|report)/\d+/(delete|restore)|collectio
 _LOCAL_WRITE = re.compile(r"^/api/(foldertree/(project/\d+(/full|/legacy)?|templates(/[^/]+/hide)?)|camera/\d+/slug|job/\d+/choose|names|mc/(regroup|split|nudge|rename|release)|sync/(pair|unpair|nudge|release|track|ops))$")
 # The answer to "what is this drive?" is a per-Mac note (nothing in it syncs and it starts no offload): taken on this Mac's own address, also while this Mac is a standby (it used to
 # answer 409 "not the primary" and the popup could never be closed). Over the tailnet it is refused with the owner sentence. Starting the copy stays primary-only.
-_DRIVE_LOCAL = re.compile(r"^/api/drives/k[0-9a-f]+/(choose|forget|role)$")
+_DRIVE_LOCAL = re.compile(r"^/api/drives/(?:k[0-9a-f]+|d(?::|%3A)\d+)/(choose|forget|role)$")
 _DECODE = threading.BoundedSemaphore(2)                    # at most two footage decodes at once for the GET routes (frames, audio previews, slate images)
 
 
@@ -376,11 +376,13 @@ class Handler(BaseHTTPRequestHandler):
                     except repl.Refused as e:
                         return self._send(409, {"error": str(e)})
                     except (projects.Refused, group.Refused) as e:
-                        return self._send(400, {"error": str(e)})
+                        return self._send(400, {"error": str(e), "can_force": True} if isinstance(e, projects.RefusedForce) else {"error": str(e)})
                     except KeyError as e:
                         a = e.args[0] if e.args else ""
                         return self._send(400, {"error": ("this request is missing '%s'" % a) if isinstance(a, str) and re.fullmatch(r"\w+", a) else str(a or e)})
                     except ValueError as e:
+                        if isinstance(e, choice.NeedsConfirm):
+                            return self._send(400, {"error": str(e), "confirm": e.flag, "confirm_label": e.label})
                         return self._send(400, {"error": str(e), "can_force": True} if isinstance(e, NeedsForce) else {"error": str(e)})
                     except Exception as e:
                         log.exception("route %s", path)
@@ -876,6 +878,10 @@ def _veject(q, body, h):
 @route("POST", "/api/drive/assign")
 def _da(q, body, h): projects.assign_drive(int(body["drive_id"]), int(body["project_id"]), body["role"], bool(body.get("force"))); HUB.reconcile_jobs(); return {"ok": True}
 
+@route("POST", "/api/drive/unassign")
+def _dua(q, body, h):
+    n = projects.unassign_drive(int(body["project_id"]), body["role"]); HUB.reconcile_jobs(); return {"ok": True, "drive": n}
+
 # ---- every new drive asks once (dit/choice.py; docs/DRIVE-ASK-ONCE.md) ----
 def _human_only(h):
     if h.headers.get("Authorization") or h.headers.get("X-DIT-Agent"):
@@ -897,10 +903,11 @@ def _dall(q, body, h):
 @route("GET", "/api/drives/remembered")
 def _drem(q, body, h): return {"drives": choice.remembered(HUB), "card_start": db.get_setting("card_start", "ask")}
 
-@route("POST", "/api/drives/(k[0-9a-f]+)/choose")
+@route("POST", "/api/drives/(k[0-9a-f]+|d(?::|%3A)\\d+)/choose")
 def _dchoose(key, q, body, h):
     _human_only(h)
-    try: return HUB.choose_drive(key, body.get("role"), body.get("project_id"), body.get("copy"), bool(body.get("confirm_card_layout")))
+    key = key.replace("%3A", ":")
+    try: return HUB.choose_drive(key, body.get("role"), body.get("project_id"), body.get("copy"), bool(body.get("confirm_card_layout")), bool(body.get("confirm_leave_off_limits")))
     except KeyError as e: return 404, {"error": e.args[0]}
 
 @route("POST", "/api/drives/(k[0-9a-f]+)/(?:copy|start)")
@@ -915,11 +922,12 @@ def _dforget(key, q, body, h):
     try: return HUB.forget_drive(key)
     except KeyError as e: return 404, {"error": e.args[0]}
 
-@route("POST", "/api/drives/(k[0-9a-f]+)/role")
+@route("POST", "/api/drives/(k[0-9a-f]+|d(?::|%3A)\\d+)/role")
 def _drole(key, q, body, h):
     """Setup -> Drives: change the remembered role. Never touches the volume; a drive that becomes 'target' still needs Prepare (POST /api/drive/prepare)."""
     _human_only(h)
-    try: return HUB._rechoose(key, body.get("role"), bool(body.get("confirm_card_layout")))                  # same as /choose on a remembered drive
+    key = key.replace("%3A", ":")
+    try: return HUB._rechoose(key, body.get("role"), bool(body.get("confirm_card_layout")), bool(body.get("confirm_leave_off_limits")))               # same as /choose on a remembered drive
     except KeyError as e: return 404, {"error": e.args[0]}
 
 @route("POST", "/api/volume/mark-card")

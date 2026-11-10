@@ -10,10 +10,25 @@ const CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke
 async function api(path, body) {
   const r = await fetch('/api' + path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) { if (r.status === 403) { S.ro = true; $('#rob').hidden = false; } const er = new Error(j.error || r.statusText); er.canForce = !!j.can_force; throw er; }
+  if (!r.ok) { if (r.status === 403) { S.ro = true; $('#rob').hidden = false; } const er = new Error(j.error || r.statusText); er.canForce = !!j.can_force; er.confirm = j.confirm || ''; er.confirmLabel = j.confirm_label || ''; throw er; }
   return j;
 }
-const act = async (path, body, msg) => { try { const r = await api(path, body || {}); if (msg) toast(msg); await poll(); return r; } catch (e) { toast(e.message, 5000); } };
+/* A refusal his own second step overrules (the server says so: confirm = the flag to send again, or can_force) is never a bare error: the message stays in the page with ONE button that sends the same request again with that flag. No native dialog. */
+const act = async (path, body, msg) => {
+  try { const r = await api(path, body || {}); if (msg) toast(msg); await poll(); return r; }
+  catch (e) {
+    const flag = e.confirm || (e.canForce ? 'force' : '');
+    if (flag && !S.ro) { askMsg(e.message, e.confirmLabel || 'Do it anyway', async () => { await api(path, { ...(body || {}), [flag]: true }); await poll(); }, msg || 'Done'); return; }
+    toast(e.message, 5000);
+  }
+};
+function askMsg(text, label, fn, done) {
+  const u = $('#undo'); clearTimeout(tt); $('#toast').classList.remove('on'); $('#toast').style.marginBottom = '';
+  u.hidden = false; u.innerHTML = `<span>${esc(text)}</span><button type="button" id="undo-go" data-ask>${esc(label)}</button><button type="button" id="undo-x" aria-label="Dismiss">&times;</button>`;
+  clearTimeout(ut); ut = setTimeout(() => { u.hidden = true; }, 30000);
+  $('#undo-x').onclick = () => { u.hidden = true; };
+  $('#undo-go').onclick = async () => { u.hidden = true; try { await fn(); toast(done || 'Done'); } catch (e) { toast(e.message, 5000); } };
+}
 
 /* ONE message at a time, bottom-left (full width on a phone): a new message replaces the old one. Plain message = toast; with a way back = undoMsg. */
 let tt, ut;

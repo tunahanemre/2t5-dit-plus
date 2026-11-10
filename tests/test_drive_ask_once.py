@@ -127,7 +127,7 @@ def test_choose_ignore_is_never_touched_again(ask):
     assert w.hub.vols[m]["kind"] == "ignored" and not REMOUNTS and not _jobs()
     _unplug(w, m)
     v = _plug(w, m)                                                                          # plugged in again: no question, no remount, no job
-    assert v["kind"] == "ignored" and w.hub.pending_drives() == [] and not REMOUNTS and not _jobs() and len(w.notes) == 1
+    assert v["kind"] == "ignored" and w.hub.pending_drives() == [] and not REMOUNTS and not _jobs() and len(w.notes) == 0
     assert [c for c in __import__("dit.api", fromlist=["x"]).state(w.hub)["cards"] if c.get("name") == "SOMETHING"] == []
 
 
@@ -135,7 +135,7 @@ def test_choose_target_prepares_and_assigns(ask):
     w = ask
     m = _vol(w, "BACKUP_1", dirs=["Old"], uuid="U-5", serial="S5", cap=2 * 10**12)
     v = _plug(w, m)
-    assert v["suggestion"] == "target"
+    assert v["suggestion"] is None      # 2026-11-10: only camera media is ever suggested
     key = v["drive_key"]
     assert not os.path.exists(os.path.join(m, config.DRIVE_SENTINEL))                       # nothing written before the click
     with pytest.raises(ValueError):
@@ -258,7 +258,7 @@ def test_names_that_can_never_be_cards_cannot_be_chosen_as_card(ask):
                    ("PLAINNAME", dict(dirs=["DCIM"], markers=[".2t5-volume"]))):
         m = _vol(w, nm, uuid="U-" + nm, **kw)
         v = _plug(w, m)
-        assert v["kind"] == "needs_choice" and v["suggestion"] in ("ignore", "target"), (nm, v["suggestion"])
+        assert v["kind"] == "needs_choice" and v["suggestion"] is None, (nm, v["suggestion"])
         it = [p for p in w.hub.pending_drives() if p["name"] == nm][0]
         assert it["card_allowed"] is False and it["card_blocked_why"], nm
         with pytest.raises(ValueError):

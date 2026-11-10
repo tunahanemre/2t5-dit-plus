@@ -9,6 +9,10 @@ class Refused(ValueError):
     pass
 
 
+class RefusedForce(Refused):
+    """A refusal his own second step overrules (the request again with force true): the route answers can_force and the page offers the button."""
+
+
 def create_project(name, client="", descr="", daily_gb=200):
     name = (name or "").strip().upper()
     if not PROJECT_RE.match(name):
@@ -110,19 +114,34 @@ def assign_drive(drive_id, pid, role, force=False):
     from . import config
     from . import guard
     if guard.excluded_name(d["name"]) or guard.excluded_uuid(d.get("volume_uuid")): raise Refused("%s is excluded: never a card, never a target" % d["name"])
+    from . import alldrives
+    rr = alldrives._row_by_identity({r["drive_key"]: r for r in db.q("SELECT * FROM drive_choice")}, d.get("volume_uuid"), d.get("hw_serial"), d["name"])
+    if rr and not guard.is_drive_copy(d["name"]) and rr["role"] in ("ignore", "off_limits", "card"):
+        raise Refused("%s is set to %s, so it is not offered as a backup drive. Open the Drives tab and set it to Backup drive, then choose it again." % (d["name"], {"ignore": "Ignore", "off_limits": "Off limits", "card": "Camera card"}[rr["role"]]))
     if (role == "D") != guard.is_drive_copy(d["name"]):
         raise Refused("role D (Drive copy) is for %s only, and %s can only be the Drive copy" % (config.DRIVE_COPY_VOLUME, config.DRIVE_COPY_VOLUME))
     if guard.is_drive_copy(d["name"]) and not db.get_setting("drive_copy_enabled", False):
         raise Refused("Drive copy is switched off: turn on 'drive_copy_enabled' in the settings to use it")
     other = db.one("SELECT p.name FROM drive_assign a JOIN project p ON p.id=a.project_id WHERE a.drive_id=? AND a.project_id!=?", (drive_id, pid))
     if other and not force:
-        raise Refused("%s belongs to %s. Assign it here anyway only if that project is finished (the reason is logged)." % (d["name"], other["name"]))
+        raise RefusedForce("%s belongs to %s. Assign it here anyway only if that project is finished (the reason is logged)." % (d["name"], other["name"]))
     mine = db.one("SELECT role FROM drive_assign WHERE drive_id=? AND project_id=?", (drive_id, pid))
-    if mine and mine["role"] != role:
-        raise Refused("%s is already Copy %s of this project" % (d["name"], mine["role"]))
+    if mine and mine["role"] != role:                      # moving a drive from Copy A to Copy B is his choice: the old slot is freed (a slot assignment, not media)
+        db.run("DELETE FROM drive_assign WHERE project_id=? AND drive_id=?", (pid, drive_id))
+        audit.log("drive_moved", drive=d["name"], project_id=pid, was=mine["role"], now=role)
     db.run("DELETE FROM drive_assign WHERE project_id=? AND role=?", (pid, role))        # a slot assignment, not media
     db.run("INSERT INTO drive_assign(drive_id,project_id,role,created) VALUES(?,?,?,?)", (drive_id, pid, role, db.now()))
     audit.log("drive_assigned", drive=d["name"], project_id=pid, role=role, forced=bool(other))
+
+
+def unassign_drive(pid, role):
+    """Take a drive out of Copy A / Copy B of a project (his undo of a wrong choice). Only the slot assignment goes; the drive, its role and every copied file stay. A copy that is running to it keeps its own destination."""
+    if role not in ("A", "B", "D"): raise Refused("role is A, B or D")
+    row = db.one("SELECT d.name FROM drive_assign a JOIN drive d ON d.id=a.drive_id WHERE a.project_id=? AND a.role=?", (pid, role))
+    if not row: raise Refused("Copy %s has no drive in this project" % role)
+    db.run("DELETE FROM drive_assign WHERE project_id=? AND role=?", (pid, role))
+    audit.log("drive_unassigned", drive=row["name"], project_id=pid, role=role)
+    return row["name"]
 
 
 def days_left(drive_id, pid, free_bytes):

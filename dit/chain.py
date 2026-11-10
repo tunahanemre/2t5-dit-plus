@@ -363,6 +363,36 @@ class Hub:
 
     LIMBO_S = 30
 
+    STALE_KINDS = ("no_project", "card_waiting_drive", "card_waiting", "ro_failed", "new_drive")
+
+    def sweep_stale_alerts(self):
+        """An alert whose condition no longer holds clears itself (first real offload, 2026-11-10: no_project and card_waiting_drive stayed after the project and drives were set).
+        Only this Mac's own alerts, judged by this Mac's own volumes (the other Mac's rows are its business). Returns how many were cleared."""
+        from . import node
+        proj = self.active_project()
+        with self.lock:
+            cards = {v.get("name"): dict(v) for v in self.vols.values() if v.get("kind") == "card"}
+            asking = {v.get("name") for v in self.vols.values() if v.get("kind") == "needs_choice"}
+        me = node.slot()
+        n = 0
+        for a in db.q("SELECT id,kind,card_key FROM alert WHERE active=1 AND kind IN (%s)" % ",".join("?" * len(self.STALE_KINDS)), self.STALE_KINDS):
+            if me >= 0 and node.slot_of(a["id"]) != me:
+                continue
+            v, k = cards.get(a["card_key"]), a["kind"]
+            if k == "no_project":
+                stale = bool(proj) or v is None
+            elif k == "card_waiting_drive":
+                stale = v is None or not v.get("no_target")
+            elif k == "card_waiting":
+                stale = v is None or not v.get("awaiting_copy")
+            elif k == "ro_failed":
+                stale = v is None or bool(v.get("readonly_mount"))
+            else:                                              # new_drive
+                stale = a["card_key"] not in asking
+            if stale:
+                db.run("UPDATE alert SET active=0 WHERE id=? AND active=1", (a["id"],)); n += 1
+        return n
+
     def resume_waiting_cards(self):
         """A card that sits in no state at all is never left there (first real offload, for ever).
         1. waiting_project: the card was plugged with no active project; once a project is active it starts at once.
@@ -387,7 +417,9 @@ class Hub:
                 if now - t0 < self.LIMBO_S:
                     continue
                 v.pop("limbo_since", None)
-                (go if (db.get_setting("card_start", "ask") == "auto" or v.get("copy_chosen")) else hold).append(v)
+                last = db.one("SELECT state, reason FROM job WHERE source_uuid=? ORDER BY id DESC LIMIT 1", (v["volume_uuid"],)) if v.get("volume_uuid") else None
+                by_user = bool(last and last["state"] == "cancelled" and not str(last.get("reason") or "").startswith("Nothing was copied: no backup drive"))      # a copy HE cancelled never restarts by itself: it waits for his Start
+                (go if ((db.get_setting("card_start", "ask") == "auto" or v.get("copy_chosen")) and not by_user) else hold).append(v)
         for v in hold:
             v["awaiting_copy"] = True
             v["awaiting_after_job"] = (db.one("SELECT MAX(id) m FROM job WHERE source_uuid=?", (v["volume_uuid"],))["m"] or 0) if v.get("volume_uuid") else 0
@@ -444,7 +476,9 @@ class Hub:
             raise ValueError("%s is set to %s: change its role in the Drives list first" % (nm, "Off limits" if guard.role_of(guard.volume_uuid(real), *names) == "off_limits" else "Ignore"))
         fam = volumes.camera_family(real)
         if (fam or volumes.read_card_id(real)) and not confirm_card_layout:
-            raise ValueError("%s looks like a camera card (%s). Nothing was written to it. Use it as a backup drive only if you are sure: ask again with confirm_card_layout" % (nm, fam or "it carries a card id file"))
+            like = (fam.split(" (")[0] if fam else "camera card"); like = like if like.lower().endswith("card") else like + " card"
+            like = like[0].lower() + like[1:] if like.split()[0] in ("Sound",) else like
+            raise choice.NeedsConfirm("%s has a folder layout like a %s. Nothing was written to it." % (nm, like), "confirm_card_layout", "Use it as a backup drive anyway")      # plain words only: the page shows the button, never a flag name
         if any(guard.is_drive_copy(n) for n in names if n) and not db.get_setting("drive_copy_enabled", False):
             raise ValueError("Drive copy (%s) is switched off: turn on 'drive_copy_enabled' in the settings to use it" % nm)
         tok = "2T5-DRIVE-" + uuid.uuid4().hex[:12]
@@ -465,7 +499,7 @@ class Hub:
             raise ValueError("%s is not attached (any more): nothing was marked. Plug it in and try again." % (os.path.basename(str(mount).rstrip("/")) or "that volume"))
         if v and (guard.system_volume_name(v.get("name")) or guard.excluded_name(v.get("name")) or guard.sentinel_of(mount) or guard.system_sentinel(mount)
                   or guard.never_card_reason(mount, v.get("name"), v.get("volume_name"))):
-            raise ValueError("%s is a system or drive volume: it can never be a card" % v.get("name"))
+            raise ValueError("%s is a system or drive volume: it can never be a card. If it is a backup drive, set its role to Backup drive in the Drives tab." % v.get("name"))
         if v:
             v["kind"] = "card"; v["family"] = "marked by you"
             audit.log("marked_card", mount=mount)
@@ -585,10 +619,11 @@ class Hub:
                 sug, sw = None, "%s. It is empty: choose Backup drive to use it again, or Ignore. %s" % (note, sw or "")       # never silently asked about as a card
             v.update(kind="needs_choice", suggestion=sug, sug_why=sw, was_kind=kind)
             audit.log("drive_needs_choice", name=v["name"], key=v["drive_key"], suggestion=sug, mount=mount)
-            aid = notify.alert("new_drive", "New drive: %s. Choose what it is: camera card, backup drive, or ignore. Nothing has been done to it." % v["name"],
-                               card_key=v["name"], level="info", dedupe="newdrive:" + v["drive_key"], telegram=False)
-            if aid:
-                choice.macos_notify(v["name"])
+            if sug == "card":                                  # only camera media is announced; any other drive just waits for its role in the Drives tab and Cards and drives
+                aid = notify.alert("new_drive", "New camera card: %s. Choose Copy this card, or what else it is. Nothing has been done to it." % v["name"],
+                                   card_key=v["name"], level="info", dedupe="newdrive:" + v["drive_key"], telegram=False)
+                if aid:
+                    choice.macos_notify(v["name"])
             return None
         choice.touch(row, v)
         notify.resolve("newdrive:" + v["drive_key"])
@@ -630,7 +665,7 @@ class Hub:
                     return v
         raise KeyError("no drive waiting for a choice with key %s (unplugged, or already answered)" % key)
 
-    def choose_drive(self, key, role, project_id=None, copy=None, confirm_card_layout=False):
+    def choose_drive(self, key, role, project_id=None, copy=None, confirm_card_layout=False, confirm_leave_off_limits=False):
         """The user's one click on a drive that has never been seen on this Mac. card = copy it now; target = Prepare it (writes the drive marker) and,
         with project_id + copy 'A'/'B', assign it; ignore = never touched again."""
         if role not in choice.ROLES:
@@ -638,12 +673,12 @@ class Hub:
         try:
             v = self._pending_by_key(key)
         except KeyError:
-            return self._rechoose(key, role, confirm_card_layout)  # not waiting: the same call changes the role of a remembered drive
+            return self._rechoose(key, role, confirm_card_layout, confirm_leave_off_limits)  # not waiting: the same call changes the role of a remembered drive
         mount = v["mount"]
         if role == "card":
             why = choice.card_blocked(v)
             if why:
-                raise ValueError("%s can never be a card: %s" % (v["name"], why))
+                raise ValueError("%s can never be a card: %s. Choose Backup drive or Ignore instead." % (v["name"], why))
             choice.remember(v, "card")
             notify.resolve("newdrive:" + key)
             v.update(kind="card", family=v.get("family") or "chosen by you", card_hold=True, copy_chosen=True)
@@ -676,12 +711,24 @@ class Hub:
             out["next"] = None; out["assigned"] = copy
         return out
 
-    def _rechoose(self, key, role, confirm_card_layout=False):
+    def _rechoose(self, key, role, confirm_card_layout=False, confirm_leave_off_limits=False):
         """Setup -> Drives: change a remembered answer. Plugged in: it applies at once (target = Prepare, on this click; card/ignore = the drive is looked at again, a card is protected
         and then waits for Copy or starts, per card_start). Not plugged in: it applies at the next plug-in."""
         if role not in choice.ROLES:
             raise ValueError("role is card, target, ignore or off_limits")
-        row = db.one("SELECT * FROM drive_choice WHERE drive_key=?", (key,))
+        adopt = None
+        if str(key).startswith("d:"):                           # a drive that has only an old drive-table row and no answer yet (listed in the Drives tab as "choose", maybe not plugged in): its role is his to set too
+            drow = db.one("SELECT * FROM drive WHERE id=?", (int(key[2:]) if key[2:].isdigit() else -1,))
+            if not drow:
+                raise KeyError("no drive with key %s is waiting or remembered" % key)
+            nk = choice.make_key({"volume_uuid": drow["volume_uuid"], "hw_serial": drow.get("hw_serial"), "name": drow["name"], "capacity": drow.get("capacity")})
+            row = db.one("SELECT * FROM drive_choice WHERE drive_key=?", (nk,))
+            if not row:
+                adopt = dict(drive_key=nk, role="target", name=drow["name"], serial=drow.get("hw_serial"), volume_uuid=drow["volume_uuid"], size=drow.get("capacity"))
+                row = dict(adopt, fs=None, family=None)
+            key = nk
+        else:
+            row = db.one("SELECT * FROM drive_choice WHERE drive_key=?", (key,))
         if not row:
             raise KeyError("no drive with key %s is waiting or remembered" % key)
         with self.lock:
@@ -692,12 +739,21 @@ class Hub:
         if role == "card":
             why = choice.card_blocked(v) if v else choice.name_blocked(row["name"])
             if why:
-                raise ValueError("%s can never be a card: %s" % (row["name"], why))
+                raise ValueError("%s can never be a card: %s. Choose Backup drive or Ignore instead." % (row["name"], why))
+        if role == "target" and row.get("role") == "off_limits":      # leaving Off limits for Backup in one go: his explicit second step (the page's button), then Ignore first (nothing read), then the normal Backup path
+            if not confirm_leave_off_limits:
+                raise choice.NeedsConfirm("%s is set to Off limits, so the app never reads it. Using it as a backup drive lets the app read it and write the backup marker to it." % row["name"],
+                                          "confirm_leave_off_limits", "Allow it and use it as a backup drive")
+            choice.set_role(key, "ignore")
+            row = dict(row, role="ignore")
         sysmsg = guard.system_refusal(m if v else None, row["name"], (v or {}).get("name"), (v or {}).get("volume_name"), uuid=row.get("volume_uuid") or (v or {}).get("volume_uuid")) if role == "target" else None
         if sysmsg:
             raise ValueError(sysmsg)       # off limits (change that first), this Mac's own disk, or the locked Drive copy
         if role == "target" and v is not None and v.get("kind") != "drive":
             self.prepare_drive(m, confirm_card_layout, role_click=True)             # raises (nothing written) for an excluded volume, a card layout or the locked Drive copy
+        if adopt:
+            db.run("INSERT INTO drive_choice(drive_key,role,name,serial,volume_uuid,size,fs,family,source,chosen_at,last_seen) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                   (adopt["drive_key"], "target", adopt["name"], adopt["serial"], adopt["volume_uuid"], adopt["size"], None, None, "user", db.now(), None))
         choice.set_role(key, role)
         applied = False
         if v is not None and role != "target":
@@ -1804,6 +1860,7 @@ class Hub:
             self.repair_phantom_jobs()
             self.resume_no_target()
             self.resume_waiting_cards()
+            self.sweep_stale_alerts()
         except Exception:
             log.exception("no-target repair / resume")
         for j in db.q("SELECT id,state FROM job WHERE state IN ('waiting','paused','blocked','one_copy','attention','queued') ORDER BY id"):

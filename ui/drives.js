@@ -31,103 +31,81 @@
   const defOf = (d) => d.kind === 'start' ? 'card' : ((d.suggestion === 'card' && !cardOk(d)) || (d.suggestion === 'target' && !tgtOk(d))) ? 'ignore' : (d.suggestion || '');
   const meta = (d) => [d.size != null ? fb(d.size) : '', d.fs || ''].filter(Boolean).join(' · ');
 
-  /* ---------- the prompt ---------- */
-  function root() {
-    let r = $('#dv-scrim');
-    if (!r) { r = document.createElement('div'); r.id = 'dv-scrim'; r.className = 'dv-scrim'; r.hidden = true; document.body.appendChild(r); }
-    return r;
+  /* ---------- drives without a role: tiles in "Cards and drives" ----------
+     A drive that has no role yet is a tile of its own in the Offload page's "Cards and drives" section: plain facts (name, size, format) and the role buttons right on it. Nothing is suggested, picked or
+     asked for it, except camera media (a drive the app detects as a camera card), which says so. When a role is set the tile stays where it is and its buttons become the role chip with Change
+     (no layout jump). A refusal he can overrule keeps its message ONCE in the tile with ONE button for the second step. */
+  const done = new Map();                                   /* key -> role set in this session: the tile stays as a chip until the page is reloaded */
+  const edit = new Set();                                   /* keys whose "Change" was pressed: buttons again */
+  const msg = new Map();                                    /* key -> { text, conf: {role, flag, label} } */
+  let sigTiles = '';
+  const tileBtns = (d) => (d.kind === 'start'
+    ? `<button type="button" class="btn pri" data-dvt-role="card" data-key="${esc(d.drive_key)}">Copy this card</button>`
+    : ['card', 'target', 'ignore', 'off_limits'].filter((r) => r !== 'card' || cardOk(d)).map((r) => `<button type="button" class="btn" data-dvt-role="${r}" data-key="${esc(d.drive_key)}"${r === 'target' && !tgtOk(d) ? ' disabled' : ''}>${WORD[r]}</button>`).join(''));
+  function tileHtml(d) {
+    const k = d.drive_key, role = done.get(k), m = msg.get(k);
+    const camera = d.suggestion === 'card' || d.kind === 'start';
+    const facts = [meta(d), d.mount ? '<span class="mono">' + esc(d.mount) + '</span>' : ''].filter(Boolean).join(' · ');
+    const why = camera ? `<p class="muted small dvt-why">${d.kind === 'start' ? 'A camera card you chose to copy before. Nothing is copied until you click.' : esc(d.why || 'It looks like a camera card.')}</p>` : '';
+    const blockT = !tgtOk(d) && d.kind !== 'start' ? `<p class="muted small" role="note" data-tgt-why>${esc(d.target_blocked_why || TGT_DEFAULT)}</p>` : '';
+    const blockC = !cardOk(d) && d.kind !== 'start' ? `<p class="muted small" role="note">${esc(d.card_blocked_why || BLOCK_DEFAULT)}</p>` : '';
+    const ctl = (role && !edit.has(k)) ? `<span class="chip ok">${esc(WORD[role] || role)}</span> <button type="button" class="btn ghost" data-dvt-change data-key="${esc(k)}">Change</button>`
+      : `<div class="dvt-btns" role="group" aria-label="Role of ${esc(d.name)}">${tileBtns(d)}</div>`;
+    const err = m ? `<p class="dv-err" role="alert">${esc(m.text)}</p>${m.conf ? `<button type="button" class="btn" data-dvt-confirm data-key="${esc(k)}">${esc(m.conf.label || 'Do it anyway')}</button>` : ''}` : '';
+    return `<div class="panel dvt" data-dvt="${esc(k)}"><div class="dvt-h"><b class="dvt-name">${esc(d.name)}</b><span class="muted small dvt-facts">${facts}</span></div>${why}${blockT}${blockC}<div class="dvt-ctl">${ctl}</div><div class="dvt-err" aria-live="polite">${err}</div>${roD() ? '<p class="muted small" data-dv-ro>This page is read-only from here. Open DIT+ on the Mac this drive is plugged into to choose.</p>' : ''}</div>`;
   }
-  function bar() { return $('#dvbar'); }
-  function buttons(d) {
-    if (d.kind === 'start') return `<button type="button" class="dv-b dv-def" data-dv-role="card" data-def="1"><b>Copy this card</b><span>Nothing has been copied yet. It starts when you click.</span></button>`;
-    const def = defOf(d);
-    return ['card', 'target', 'ignore', 'off_limits'].filter((r) => r !== 'card' || cardOk(d)).map((r) => `<button type="button" class="dv-b${r === def ? ' dv-def' : ''}" data-dv-role="${r}"${r === def ? ' data-def="1"' : ''}${r === 'target' && !tgtOk(d) ? ' disabled data-blocked="1"' : ''}><b>${ROLES[r]}</b>${r === def ? '<i class="dv-sug">Suggested</i>' : ''}<span>${SUB[r]}</span></button>`).join('');
+  function paintTiles() {
+    const h = $('#cards-h'); if (!h) return;
+    let box = $('#dv-tiles');
+    const items = list.slice();
+    const sig = items.map((d) => d.drive_key + '|' + (done.get(d.drive_key) || '') + '|' + (edit.has(d.drive_key) ? 'e' : '') + '|' + ((msg.get(d.drive_key) || {}).text || '')).join('~') + (roD() ? 'ro' : '');
+    if (!items.length && !done.size) { if (box) box.remove(); sigTiles = ''; return; }
+    if (!box) { box = document.createElement('div'); box.className = 'grid'; box.id = 'dv-tiles'; h.insertAdjacentElement('afterend', box); sigTiles = ''; }
+    if (sig === sigTiles) return;
+    sigTiles = sig;
+    const keep = items.map((d) => d.drive_key);
+    const stay = [...done.keys()].filter((k) => !keep.includes(k)).map((k) => (box.__last || {})[k]).filter(Boolean);      /* a tile whose role was just set stays in place as a chip */
+    const all = [...items, ...stay];
+    box.__last = Object.fromEntries(all.map((d) => [d.drive_key, d]));
+    box.innerHTML = all.map(tileHtml).join('');
   }
-  function paint() {
-    const r = root(), b = bar();
-    const n = list.length;
-    if (!n) { r.hidden = true; r.innerHTML = ''; sigShown = ''; if (b) b.hidden = true; document.body.classList.remove('dv-open'); if (opener && document.contains(opener)) { try { opener.focus(); } catch (e) {} } opener = null; return; }
-    const sig = list.map((d) => d.drive_key + (d.kind || '')).join('|') + '|' + (roD() ? 'ro' : '');
-    if (sig !== deferredSig) { later = false; deferredSig = sig; }
-    if (later) { r.hidden = true; document.body.classList.remove('dv-open'); sigShown = ''; if (b) { b.hidden = false; $('#dvtext', b).innerHTML = `<b>${n === 1 ? '1 drive is waiting' : n + ' drives are waiting'} for your choice.</b> Nothing is touched until you choose.`; } return; }
-    if (b) b.hidden = true;
-    const d = list[0], start = d.kind === 'start';
-    const html = `<div class="dv" role="alertdialog" aria-modal="true" aria-labelledby="dv-h" aria-describedby="dv-d">
-      <div class="dv-top"><span class="dv-count">${start ? 'A card is ready' : 'New drive'}${n > 1 ? ` · 1 of ${n}` : ''}</span><button type="button" class="dv-later" data-dv-later>Decide later</button></div>
-      <h2 id="dv-h" class="dv-name">${esc(d.name)}</h2>
-      <div class="dv-facts">${[esc(meta(d)), start && d.camera ? esc(d.camera) : '', d.mount ? '<span class="mono">' + esc(d.mount) + '</span>' : ''].filter(Boolean).join(' · ')}</div>
-      <p id="dv-d" class="dv-why">${start ? '<b>You chose to copy this card before.</b> ' : (defOf(d) ? '<b>Suggestion: ' + ROLES[defOf(d)] + '.</b> ' : '<b>No suggestion.</b> ')}${esc(d.why || '')}</p>
-      ${!cardOk(d) && !start ? `<p class="dv-block" role="note">${esc(d.card_blocked_why || BLOCK_DEFAULT)}</p>` : ''}
-      ${!tgtOk(d) && !start ? `<p class="dv-block" role="note" data-tgt-why>${esc(d.target_blocked_why || TGT_DEFAULT)}</p>` : ''}
-      ${roD() ? '<div class="note" data-dv-ro>This page is read-only from here. Open DIT+ on the Mac this drive is plugged into to choose.</div>' : ''}
-      <p class="dv-err" role="alert" aria-live="assertive" id="dv-err">${esc(perr)}</p>
-      <div class="dv-btns">${buttons(d)}</div>
-      ${n > 1 ? `<div class="dv-next"><b>Waiting after this one</b><ul>${list.slice(1).map((x) => `<li>${esc(x.name)}<span>${esc(meta(x))}</span></li>`).join('')}</ul></div>` : ''}
-      <div class="dv-hint">${defOf(d) ? 'Enter picks the suggested choice. ' : 'Pick one of the choices above. '}Nothing is changed on the drive.</div></div>`;
-    const first = r.hidden || sigShown !== sig;
-    if (first) {
-      const typing = isTyping(document.activeElement);
-      if (r.hidden) opener = document.activeElement;
-      r.innerHTML = html; sigShown = sig; shownAt = Date.now(); r.hidden = false; document.body.classList.add('dv-open');
-      /* A drive that mounts while someone types a slate must not take the keyboard, and Enter must never copy a whole drive by accident (review stranger-drives-player-04):
-         no focus move while typing; the dialog itself (not the Copy button) takes focus when the suggestion is "Camera card"; Enter is ignored for the first moment. */
-      const dlg = $('.dv', r), f = $('[data-def]', r) || $('[data-dv-later]', r) || $('button', r);
-      if (dlg) dlg.setAttribute('tabindex', '-1');
-      if (!typing) { const safe = f && f.dataset.dvRole !== 'card' ? f : dlg; if (safe) safe.focus({ preventScroll: true }); }
-    }
-    $$('.dv-b', r).forEach((x) => { x.disabled = roD() || busy || x.dataset.blocked === '1'; });
-  }
-
   async function fetchPending() {
     lastFetch = Date.now();
     try { const r = await fetch('/api/drives/pending'); if (!r.ok) throw 0; const j = await r.json(); list = (Array.isArray(j) ? j : j.drives || j.pending || []).slice().sort((a, b) => (a.seen_at || '').localeCompare(b.seen_at || '')); }
     catch (e) { return; }
-    paint();
+    paintTiles();
   }
   function tick() {
     if (!ok() || document.hidden) return;                  /* a hidden tab does not poll; visibilitychange below catches up at once */
     const n = S.st.drives_pending | 0;
-    if (n !== lastCount || (n > 0 && Date.now() - lastFetch > 8000)) { lastCount = n; fetchPending(); }
+    if (n !== lastCount || (n > 0 && Date.now() - lastFetch > 8000)) { lastCount = n; fetchPending(); } else paintTiles();
   }
   setInterval(tick, 1200);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
 
-  async function choose(role) {
-    const d = list[0]; if (!d || busy || roD()) return;
-    busy = true; perr = ''; const ee = $('#dv-err'); if (ee) ee.textContent = ''; paint();
-    let res = null;
+  async function setTile(key, role, flag) {
+    if (busy || roD()) return; busy = true; msg.delete(key); sigTiles = '';
+    const d = list.find((x) => x.drive_key === key) || ($('#dv-tiles') && $('#dv-tiles').__last || {})[key];
     try {
-      if (d.kind === 'start') { await api('/drives/' + encodeURIComponent(d.drive_key) + '/start', {}); toast(d.name + ': copying started'); }
+      if (d && d.kind === 'start') { await api('/drives/' + encodeURIComponent(key) + '/start', {}); toast(d.name + ': copying started'); }
       else {
-        res = await api('/drives/' + encodeURIComponent(d.drive_key) + '/choose', { role });
-        const key = d.drive_key, nm = d.name;
-        undoMsg(nm + ' ' + DONE[role] + '.', async () => { await api('/drives/' + encodeURIComponent(key) + '/forget', {}); await refresh(); }, nm + ' is forgotten. It will ask again.', 8000);
+        const res = await api('/drives/' + encodeURIComponent(key) + '/choose', flag ? { role, [flag]: true } : { role });
+        done.set(key, role); edit.delete(key);
+        if (d) undoMsg(d.name + ' ' + DONE[role] + '.', async () => { await api('/drives/' + encodeURIComponent(key) + '/forget', {}); done.delete(key); await refresh(); }, d.name + ' is forgotten. It will ask again.', 8000);
+        if (res && res.role === 'card' && window.DITNewCard) { busy = false; paintTiles(); poll().then(() => DITNewCard.go(res.card_key)); return; }
       }
-      list = list.filter((x) => x.drive_key !== d.drive_key); lastCount = Math.max(0, (S.st.drives_pending | 0) - 1);
-    } catch (e) { perr = e.message || 'That did not work.'; toast(perr, 5000); }      /* the popup stays open and says why, in place: never a silent no-op */
-    busy = false; paint(); const ee2 = $('#dv-err'); if (ee2) ee2.textContent = perr;
-    if (!perr && res && res.role === 'card' && window.DITNewCard) { const k = res.card_key; poll().then(() => DITNewCard.go(k)); return; }      /* Copy this card -> the Offload page, that card selected */
-    poll(); if (known) refreshKnown();
+    } catch (e) { msg.set(key, { text: e.message || 'That did not work.', conf: e.confirm ? { role, flag: e.confirm, label: e.confirmLabel } : null }); }      /* the message shows ONCE, in the tile; never a toast as well */
+    busy = false; paintTiles(); poll(); if (known) refreshKnown();
   }
   async function refresh() { lastFetch = 0; lastCount = null; await poll(); await fetchPending(); if (known) refreshKnown(); }
 
   document.addEventListener('click', (e) => {
-    const b = e.target.closest && e.target.closest('button'); if (!b) return;
-    if (b.dataset.dvRole && b.closest('#dv-scrim')) { e.preventDefault(); choose(b.dataset.dvRole); }
-    else if (b.hasAttribute('data-dv-later')) { later = true; paint(); const bb = bar(); if (bb) $('button', bb).focus(); }
-    else if (b.id === 'dvmore') { later = false; paint(); }
+    const b = e.target.closest && e.target.closest('#dv-tiles button'); if (!b) return;
+    e.preventDefault();
+    if (b.dataset.dvtRole) setTile(b.dataset.key, b.dataset.dvtRole, '');
+    else if (b.hasAttribute('data-dvt-change')) { edit.add(b.dataset.key); sigTiles = ''; paintTiles(); }
+    else if (b.hasAttribute('data-dvt-confirm')) { const m = msg.get(b.dataset.key); if (m && m.conf) setTile(b.dataset.key, m.conf.role, m.conf.flag); }
   });
-  document.addEventListener('keydown', (e) => {
-    const r = $('#dv-scrim'); if (!r || r.hidden) return;
-    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); later = true; paint(); const bb = bar(); if (bb) $('button', bb).focus(); return; }
-    if (e.key === 'Tab') { const f = $$('button:not([disabled])', r); if (!f.length) return; const i = f.indexOf(document.activeElement); if (e.shiftKey && (i <= 0)) { e.preventDefault(); f[f.length - 1].focus(); } else if (!e.shiftKey && (i === f.length - 1 || i < 0)) { e.preventDefault(); f[0].focus(); } return; }
-    if (e.key === 'Enter') {
-      if (Date.now() - shownAt < 800) { e.preventDefault(); e.stopPropagation(); return; }              /* a keystroke already in flight when the prompt opened */
-      const ae = document.activeElement;
-      if (isTyping(ae)) return;                                                                          /* Enter in a text field belongs to the field */
-      if (!(ae && ae.tagName === 'BUTTON')) { const d = $('[data-def]', r); if (d && !d.disabled) { e.preventDefault(); d.click(); } }
-    }
-  }, true);
 
   /* ---------- Setup -> Drives ---------- */
   const when = (t) => { try { const d = new Date(String(t).replace(' ', 'T')); return isNaN(d) ? (t || '') : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }); } catch (e) { return t || ''; } };
@@ -183,6 +161,22 @@
     if (e.target.name !== 'dv-cs') return;
     const v = e.target.value; await act('/settings', { card_start: v }, 'Saved'); const p = $('#dv-panel'); if (p && known) p.innerHTML = knownHtml();
   });
+  /* Any role, any time, plugged in or not. A refusal he can overrule (a card layout on a drive he wants as a backup drive) keeps its message in the row with ONE button for the second step;
+     any other refusal says exactly what to do (the server's words). No native dialog. */
+  async function setRole(key, role, flag) {
+    const warn = () => $(`#dv-panel [data-dv-warn="${CSS.escape(key)}"]`);
+    try {
+      await api('/drives/' + encodeURIComponent(key) + '/choose', flag ? { role, [flag]: true } : { role });
+      toast('Saved: ' + WORD[role]); await refreshKnown();
+      const nb = $(`#dv-panel [data-dv-set="${role}"][data-key="${CSS.escape(key)}"]`); if (nb) nb.focus();
+    } catch (er) {
+      const w = warn();
+      if (w) {
+        w.hidden = false; w.textContent = er.message + ' ';
+        if (er.confirm) { const bt = document.createElement('button'); bt.type = 'button'; bt.className = 'btn'; bt.textContent = er.confirmLabel || 'Do it anyway'; bt.dataset.dvConfirmKey = key; bt.dataset.dvConfirmRole = role; bt.dataset.dvConfirmFlag = er.confirm; w.appendChild(bt); }
+      } else toast(er.message, 5000);
+    }
+  }
   document.addEventListener('click', async (e) => {
     const b = e.target.closest && e.target.closest('#dv-panel button'); if (!b || S.ro) return;
     if (b.dataset.dvSet) {
@@ -192,8 +186,9 @@
         if (w) { w.hidden = false; w.textContent = b.dataset.name + ' is set to Off limits so the app never reads it. Changing this lets the app read it. Click ' + WORD[b.dataset.dvSet] + ' again to confirm.'; }
         b.dataset.confirmed = '1'; return;
       }
-      try { await api('/drives/' + encodeURIComponent(b.dataset.key) + '/choose', { role: b.dataset.dvSet }); toast('Saved: ' + WORD[b.dataset.dvSet]); await refreshKnown(); const nb = $(`#dv-panel [data-dv-set="${b.dataset.dvSet}"][data-key="${CSS.escape(b.dataset.key)}"]`); if (nb) nb.focus(); }
-      catch (er) { toast(er.message, 5000); }
+      await setRole(b.dataset.key, b.dataset.dvSet, (b.dataset.cur === 'off_limits' && b.dataset.dvSet === 'target') ? 'confirm_leave_off_limits' : '');      /* his second click on the Off limits warning IS the confirmation */
+    } else if (b.dataset.dvConfirmKey) {                                                  /* the second step of a refusal he can overrule */
+      await setRole(b.dataset.dvConfirmKey, b.dataset.dvConfirmRole, b.dataset.dvConfirmFlag);
     } else if (b.dataset.dvForget) {
       try { await api('/drives/' + encodeURIComponent(b.dataset.dvForget) + '/forget', {}); toast(b.dataset.name + ' is forgotten. It will ask again.'); await refresh(); }
       catch (er) { toast(er.message, 5000); }

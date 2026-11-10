@@ -31,10 +31,73 @@ def sh(*a, check=True):
     return r
 
 
+_LIVE_IMGS = []                 # every Imgs of this process: the exit hook detaches whatever a failed or timed-out test left attached
+
+
+def _whole(dev):
+    return "/dev/" + __import__("re").match(r"/dev/(disk\d+)", dev).group(1)
+
+
+def detach_all_live():
+    """Session end / interpreter exit: detach every image this process still has attached (a test that failed or timed out never ran its cleanup)."""
+    for im in list(_LIVE_IMGS):
+        for n in list(im.attached):
+            try:
+                im.detach(n)
+            except Exception:
+                pass
+
+
+import atexit
+atexit.register(detach_all_live)
+
+
+def _pid_alive(pid):
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def sweep_stale_images(max_age_s=20 * 60):
+    """Session start: detach images that EARLIER runs left attached. Only an image whose file lies under 00-SANDBOX/_tmp/, whose test folder is gone or older than 20 minutes,
+    and which no live process owns (the owner marker of its Imgs). Plain detach, never -force. Returns the number of images detached."""
+    n = 0
+    try:
+        info = plistlib.loads(subprocess.run(["hdiutil", "info", "-plist"], capture_output=True, timeout=60).stdout)
+    except Exception:
+        return 0
+    for im in info.get("images", []):
+        path = im.get("image-path") or ""
+        if "/00-SANDBOX/_tmp/" not in path:
+            continue
+        folder = os.path.dirname(path)                                   # .../<test folder>/img
+        marker = os.path.join(folder, ".owner-pid")
+        if os.path.isdir(folder):
+            try:
+                if os.path.exists(marker) and _pid_alive(open(marker).read().strip()):
+                    continue                                              # a live pytest owns it
+                if time.time() - os.stat(folder).st_mtime < max_age_s:
+                    continue                                              # too recent: a run that has not written its marker yet
+            except OSError:
+                continue
+        devs = [e.get("dev-entry") for e in im.get("system-entities", []) if e.get("dev-entry")]
+        if devs:
+            r = subprocess.run(["hdiutil", "detach", _whole(devs[0])], capture_output=True)
+            n += 1 if r.returncode == 0 else 0
+    return n
+
+
 class Imgs:
     def __init__(self, root):
         self.root = root
         os.makedirs(root, exist_ok=True)
+        try:
+            open(os.path.join(root, ".owner-pid"), "w").write(str(os.getpid()))
+        except OSError:
+            pass
+        _LIVE_IMGS.append(self)
         # mount points are empty directories; hdiutil refuses a mount root on the external volume, so they live on the internal temp dir
         self.vols = os.path.realpath(tempfile.mkdtemp(prefix="ditvols-"))
         self.stage = os.path.realpath(tempfile.mkdtemp(prefix="ditstage-"))
@@ -83,6 +146,8 @@ class Imgs:
             try: os.rmdir(d)
             except OSError: pass
         shutil.rmtree(self.root, ignore_errors=True)
+        if self in _LIVE_IMGS:
+            _LIVE_IMGS.remove(self)
 
 
 def tree_hash(root, skip=()):

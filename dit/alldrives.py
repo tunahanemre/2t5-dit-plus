@@ -53,6 +53,20 @@ def _fmt_protected(name, uuid, serial, fn=None):
         return None
 
 
+def _row_by_identity(rows, uuid, serial, name):
+    """The drive_choice row for this identity without changing anything: UUID first, then a usable serial with the same name."""
+    u = (uuid or "").upper()
+    if u:
+        for r in rows.values():
+            if (r.get("volume_uuid") or "").upper() == u:
+                return r
+    if choice.usable_serial(serial):
+        m = [r for r in rows.values() if r.get("serial") == serial and choice._norm(r.get("name")) == choice._norm(name)]
+        if len(m) == 1:
+            return m[0]
+    return None
+
+
 def listing(hub, fmt_protected=None):
     notes = db.get_setting(NOTE_KEY, {}) or {}
     rows = {r["drive_key"]: r for r in db.q("SELECT * FROM drive_choice")}
@@ -107,7 +121,7 @@ def listing(hub, fmt_protected=None):
                 "chosen_at": (row or {}).get("chosen_at"), "free": free, "free_at": free_at, "free_is_last_known": bool(free is not None and not mount),
                 "format_protected": prot, "last_seen": last_seen, "last_seen_mac": mac if mac else (("this Mac" if mount else None)),
                 "selectable_as_target": bool(selectable), "card_allowed": cb is None, "card_blocked_why": cb, "drive_id": (drow or {}).get("id"), "why": why, "uuid": None if off else uuid, "assigned": assigns.get((d or {}).get("id"), []),
-                "can_change_role": role != "system" and str(key).startswith("k"), "group": "main" if role in ("backup", "choose", "card") else "other"}
+                "can_change_role": role != "system" and str(key).startswith(("k", "d:")), "group": "main" if role in ("backup", "choose", "card") else "other"}
 
     # 1) what is plugged in right now
     for m, v in sorted(vols.items()):
@@ -115,6 +129,9 @@ def listing(hub, fmt_protected=None):
         uuid, serial = v.get("volume_uuid"), v.get("hw_serial")
         key = v.get("drive_key")
         row = rows.get(key) if key else None
+        if row is None:
+            row = _row_by_identity(rows, uuid, serial, name)       # a plugged-in drive whose volume has no key yet but whose remembered answer exists
+            key = row["drive_key"] if row else key
         if row is None and v.get("role") in ("ignore", "off_limits"):          # held by name before it was ever probed: find its seeded / chosen row by name
             row = next((r for r in rows.values() if r.get("name") and guard._norm(r["name"]) == guard._norm(name)), None)
             key = row["drive_key"] if row else key
@@ -146,6 +163,8 @@ def listing(hub, fmt_protected=None):
     for u, d in drives_by_uuid.items():
         if u in known_uuids or str(d["name"]).startswith("ZZZ-AUTO-DELETE"):
             continue
+        if _row_by_identity(rows, d["volume_uuid"], d.get("hw_serial"), d["name"]):
+            continue                          # it HAS a remembered role (listed above or in step 2): the stale drive-table row must not list it again as a drive with no answer
         e = entry(d["name"], "d:%s" % d["id"], d["volume_uuid"], d.get("hw_serial"), d.get("capacity"), "choose", None, None, {"last_seen": d.get("last_seen")}, None)
         # A row of the old drive table is NOT a chosen role: it only says this drive was prepared with a DIT marker (by an older build, or by the dit agent's tests). Showing it as "Backup"
         # claimed a choice nobody made (2026-11-10: the MacBook listed STUDIO-ARCHIVE-A / STUDIO-VAULT-B / STUDIO-SYS-04 as Backup while the mini, where they are plugged in, said "choose").

@@ -42,7 +42,7 @@ def test_a_seagate_with_the_vault_marker_is_a_normal_drive_he_can_set_to_backup(
         assert choice.target_blocked(v) is None
         assert not guard.silent_system(nm, uuid=uuid)                                               # the popup asks
         sug, why = choice.suggest({**v, "mount": None}, "unclassified", "unknown")
-        assert sug == "target" and "backup drive" in why                                            # never "Ignore: it is one of your system drives"
+        assert sug is None                                            # never "Ignore: it is one of your system drives"
     nm, uuid = "STUDIO-ARCHIVE-A", SEAGATES["STUDIO-ARCHIVE-A"]
     key = choice.remember({"name": nm, "volume_uuid": uuid, "capacity": 4 * 10**12}, "ignore")       # the stale 'Ignore' the old rule left behind
     assert w.hub._rechoose(key, "target")["role"] == "target"                                       # unplugged: remembered, applies at the next plug-in
@@ -165,4 +165,4 @@ def test_a_drive_table_row_without_a_role_is_choose_never_backup(w):
     row = next(d for d in alldrives.listing(w.hub)["drives"] if d["name"] == "STUDIO-ARCHIVE-A")
     assert row["role"] == "choose" and row["plugged_in"] is False and row["drive_id"] == did
     assert "earlier build" in row["why"] and "No role has been chosen" in row["why"] and "2026-11-07" in row["why"]
-    assert row["selectable_as_target"] is True and row["can_change_role"] is False
+    assert row["selectable_as_target"] is True and row["can_change_role"] is True      # 2026-11-10: its role is his to set, plugged in or not (key d:ID)

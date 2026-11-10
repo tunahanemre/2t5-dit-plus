@@ -21,6 +21,14 @@ log = logging.getLogger("dit.choice")
 ROLES = ("card", "target", "ignore", "off_limits")          # off_limits: the app never reads, scans, copies to or writes it (2026-11-10). Set only from the app window.
 
 
+class NeedsConfirm(ValueError):
+    """A refusal that his own second step overrules: the same request again with `flag` true. The route answers 400 {error, confirm: flag, confirm_label}; the page shows the label as a button
+    (never a native dialog). Nothing was written when this is raised. """
+    def __init__(self, msg, flag, label):
+        super().__init__(msg)
+        self.flag, self.label = flag, label
+
+
 def refresh_registry():
     """Load the roles that exclude a drive into guard (the in-memory view of this table): every Off limits row, and the default Ignore rows (source 'default', matched by name until the drive is
     first seen and adopts its UUID). A plain Ignore he chose for one card is matched by the normal remembered-drive logic (UUID / serial), never by name."""
@@ -178,20 +186,13 @@ def _root_names(m):
 
 def suggest(v, kind, why):
     """-> (suggestion, plain-words why). Shallow: root listing only."""
-    blocked = card_blocked(v)
-    if blocked:
-        return "target", "This looks like one of your own storage drives (%s), not a camera card. Use it as a backup drive, or choose Ignore." % blocked
+    # 2026-11-10: only camera media is ever suggested. Any other drive has NO suggestion and no explanation text:
+    # it shows its plain facts and the role buttons, and he sets the role when he wants to. A system volume or an archive drive is never suggested as Backup, Ignore or anything else.
+    if card_blocked(v):
+        return None, ""
     if kind == "card":
         return "card", "It has a camera card layout%s." % ((" (" + v["family"] + ")") if v.get("family") else "")
-    if kind == "drive":
-        return "target", "It has a DIT backup-drive marker, so it was prepared as a backup drive before."
-    names = _root_names(v.get("mount"))
-    cap = v.get("capacity") or 0
-    if names == [] and 0 < cap <= SMALL_CARD_MAX:
-        return None, "It is empty, so it could be a new camera card or a new backup drive. Choose which."      # no default: Enter must not pick for him
-    if cap >= 10**12:
-        return "target", "It is a large drive with no camera files: a backup drive?"
-    return "ignore", "No camera card files found at the top of this drive. Choose Card only if it is a camera or recorder card."
+    return None, ""
 
 
 def target_blocked(v):
