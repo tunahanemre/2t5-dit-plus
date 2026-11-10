@@ -113,15 +113,17 @@
   /* ---------- the drive cards ---------- */
   function cardHtml(d) {
     const key = esc(d.key), rm = !S.ro && !d.removed, kind = kindOf(d), l = d.last, nA = arcs(d.key).length;
-    const st = d.removed ? '<span class="chip">removed</span>' : `<span class="chip dx-kind">${esc(kind)}</span><span class="dx-pl"><i class="dot"${d.attached ? ' data-on="1"' : ''} aria-hidden="true"></i>${d.attached ? 'Plugged in' : 'Not plugged in' + (d.days_away ? ' · ' + days(d.days_away) : '')}</span>`;
+    const chip = d.removed ? '<span class="chip">removed</span>' : `<span class="chip dx-kind">${esc(kind)}</span>`;
+    const st2 = `<span class="dx-pl"><i class="dot"${d.attached ? ' data-on="1"' : ''} aria-hidden="true"></i>${d.attached ? 'Plugged in' : 'Not plugged in' + (d.days_away ? ' · ' + days(d.days_away) : '')}</span>`;
     const last = d.removed ? `Removed ${esc(when(d.removed_at, 1))}. Nothing on the drive was touched.` : l ? `Last indexed ${esc(when(l.finished, 1))}. ${esc(cap(changes(l)))}.` : 'Not indexed yet.';
     const meta = [files(d.files) + ' in the list', d.capacity ? fb(d.capacity) + ' drive' : '', nA ? nA + (nA === 1 ? ' archive' : ' archives') : ''].filter(Boolean).join(' · ');
     const act = d.removed ? (S.ro ? '' : `<button type="button" class="btn pri dx-one" data-dx="restore" data-key="${key}">Restore</button>`)
       : `<button type="button" class="btn" data-dx="browse" data-key="${key}">Browse</button><button type="button" class="btn" data-dx="history" data-key="${key}">History</button><button type="button" class="btn" data-dx="reindex" data-key="${key}" aria-haspopup="dialog" aria-expanded="false" ${d.attached && !S.ro && !d.running ? '' : 'disabled'} ${d.attached ? '' : 'title="Plug the drive in to index it again"'}>${d.last ? 'Re-index' : 'Index'}</button><button type="button" class="btn" data-dx="remove" data-key="${key}" ${S.ro ? 'disabled' : ''} aria-label="Remove ${esc(d.name)} from the index">Remove</button>`;
-    return `<article class="dc dx-card" data-key="${key}"><h3><span class="dx-nm" title="${esc(d.name)}">${esc(d.name)}</span>${window.DITFormat ? DITFormat.menuBtn(d) : ''}${rm ? `<label class="ixl dx-tick"><input type="checkbox" class="dxc" data-key="${key}" aria-label="Select ${esc(d.name)}"${DX.sel.has(d.key) ? ' checked' : ''}></label>` : ''}</h3>
-      <div class="dx-st">${st}</div><div class="dx-fa">${esc(meta)}</div><div class="dx-la">${last}</div>
-      <span class="dx-run${d.running ? ' on' : ''}" ${d.running ? `role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="Indexing ${esc(d.name)}"` : 'aria-hidden="true"'}><i></i></span>
-      <div class="dx-act">${act}</div></article>`;
+    const pl = d.removed ? '<span class="dx-pl">Not in the index</span>' : st2;
+    return `<article class="dc dr dx-card" data-key="${key}"><div class="dm"><h3><span class="dx-nm" title="${esc(d.name)}">${esc(d.name)}</span>${window.DITFormat ? DITFormat.menuBtn(d) : ''}${rm ? `<label class="ixl dx-tick"><input type="checkbox" class="dxc" data-key="${key}" aria-label="Select ${esc(d.name)}"${DX.sel.has(d.key) ? ' checked' : ''}></label>` : ''}<span class="dr-chips">${chip}</span></h3></div>
+      <div class="ds"><div class="dx-st">${pl}</div><div class="dx-fa">${esc(meta)}</div><div class="dx-la">${last}</div>
+      <span class="dx-run${d.running ? ' on' : ''}" ${d.running ? `role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="Indexing ${esc(d.name)}"` : 'aria-hidden="true"'}><i></i></span></div>
+      <div class="foot dx-act">${act}</div></article>`;
   }
   function paintCards() {
     const g = $('#dx-grid'); if (!g) return;

@@ -46,6 +46,11 @@ MEASURE = """() => [...document.querySelectorAll('#dctest .dc')].map((c) => {
           bar: bar ? [r(bar).left, r(bar).width] : null, free: free ? [r(free).left, r(free).width] : null, note: note ? [r(note).left, r(note).width] : null, btns,
           right: r(c).right, w: innerWidth, h: r(c).height};
 })"""
+DX_LIST = {"drives": [
+    {"key": "k1", "name": "STUDIO-VAULT-A", "attached": True, "capacity": 8e12, "files": 120345, "running": False, "kind": "backup drive", "last": {"finished": "2026-11-10T10:00:00", "added": 12}},
+    {"key": "k2", "name": "A-very-long-drive-name-STUDIO-ARCHIVE-B-extra-long", "attached": False, "days_away": 9, "capacity": 2e12, "files": 5, "running": False, "kind": "card"},
+    {"key": "k3", "name": "CARD-A001", "attached": True, "capacity": 5e11, "files": 800, "running": True, "kind": "card", "last": {"finished": "2026-11-09T10:00:00"}},
+    {"key": "k4", "name": "OLD", "attached": False, "removed": True, "removed_at": "2026-11-01T10:00:00", "capacity": 1e12, "files": 3, "kind": "drive"}]}
 rig = Rig(PORT)
 try:
     pg = rig.page(1440, 900, "dark")
@@ -79,6 +84,32 @@ try:
     if shots:
         pg.screenshot(path=os.path.join(shots, "drivecards-390.png"), clip={"x": 0, "y": 40, "width": 390, "height": 800})
     ok("no-page-errors", not [e for e in pg.errs if "404" not in e], pg.errs[:3])
+    # ---- the Drives tab (dx-card, ui/drives-tab.js): the SAME layout rules, with the list mocked
+    off_name_x = pg.evaluate("(() => { const c = document.querySelector('#dctest .dc'); return Math.round((c.querySelector('h3 .nm').getBoundingClientRect().left - c.getBoundingClientRect().left) * 10) / 10; })()")
+    pg.set_viewport_size({"width": 1440, "height": 1400})
+    pd = rig.page(1440, 1400, "dark", mock=lambda p: p.route("**/api/index/drives*", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(DX_LIST))))
+    pd.evaluate("show('drives')"); pd.wait_for_selector(".dx-card", timeout=15000); pd.wait_for_timeout(800)
+    DXM = """() => [...document.querySelectorAll('.dx-card')].map((c) => {
+      const r = (e) => e && e.getBoundingClientRect(), cy = (e) => { const b = r(e); return b.top + b.height / 2; };
+      const nm = c.querySelector('.dx-nm'), chip = c.querySelector('.dr-chips .chip'), st = c.querySelector('.dx-st'), first = c.querySelector('.dx-act .btn');
+      const btns = [...c.querySelectorAll('.dx-act .btn')].filter((b) => !b.classList.contains('dx-one')).map((b) => [Math.round(r(b).width * 10) / 10, Math.round(r(b).height * 10) / 10]);
+      return {nameC: cy(nm), stateC: cy(st), btnC: cy(first), nameL: r(nm).left - r(c).left, chipL: r(chip).left - r(nm).left, h: Math.round(r(c).height * 10) / 10, btns, one: !!c.querySelector('.dx-one'), faL: r(c.querySelector('.dx-fa')).left, laL: r(c.querySelector('.dx-la')).left, stL: r(st).left};
+    })"""
+    dx = pd.evaluate(DXM)
+    ok("dx-four-cards", len(dx) == 4, len(dx))
+    ok("dx-first-line-centers-within-1px", all(max(c["nameC"], c["stateC"], c["btnC"]) - min(c["nameC"], c["stateC"], c["btnC"]) <= 1 for c in dx), [(c["nameC"], c["stateC"], c["btnC"]) for c in dx])
+    ok("dx-chip-left-equals-name-left", all(abs(c["chipL"]) <= 1 for c in dx), [c["chipL"] for c in dx])
+    ok("dx-name-starts-at-same-x-on-every-card", len({round(c["nameL"]) for c in dx}) == 1, [c["nameL"] for c in dx])
+    ok("dx-name-x-equals-offload-card-name-x", abs(dx[0]["nameL"] - off_name_x) <= 1, (dx[0]["nameL"], off_name_x))
+    ok("dx-middle-column-one-left-edge", all(abs(c["faL"] - c["laL"]) <= 1 and abs(c["faL"] - c["stL"]) <= 1 for c in dx), [(c["stL"], c["faL"], c["laL"]) for c in dx])
+    ok("dx-buttons-same-size", len({tuple(b) for c in dx for b in c["btns"]}) == 1, [c["btns"] for c in dx])
+    ok("dx-button-height-equals-offload-button-height", {b[1] for c in dx for b in c["btns"]} == {cards[0]["btns"][0][1]}, ([c["btns"] for c in dx][:1], cards[0]["btns"][:1]))
+    ok("dx-every-card-same-height", len({c["h"] for c in dx}) == 1, [c["h"] for c in dx])
+    if shots:
+        pd.screenshot(path=os.path.join(shots, "dx-cards-1440.png"), clip={"x": 96, "y": 300, "width": 1344, "height": 820})
+    pd.set_viewport_size({"width": 390, "height": 844}); pd.wait_for_timeout(300)
+    ok("dx-phone-inside-page", pd.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), pd.evaluate("document.documentElement.scrollWidth"))
+    ok("dx-no-page-errors", not [e for e in pd.errs if "404" not in e], pd.errs[:3])
 finally:
     rig.close()
 fails = [k for k, v in T.items() if not v]
