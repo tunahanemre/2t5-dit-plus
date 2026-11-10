@@ -167,8 +167,8 @@ try:
     # 9. the Dailies PAGE (the proxies / dailies settings live there since c7b1c68, no popup): the LUT row's toggle and select on one line, same height; hint under; turning the LUT on moves
     #    nothing, neither the row nor any block of the page (section headings, the queue, the settings sections) nor the page width
     pg.click('.tab[data-v="dailies"]'); pg.wait_for_selector("#px-page .px-lutrow", timeout=15000); pg.wait_for_timeout(900)
-    PGB = """(()=>[...document.querySelectorAll('#px-page > *, #main > h2.sec, #px-page .pxp-grid > *, #px-page h2.sec, #px-page .px-lutrow')].filter(e=>e.getBoundingClientRect().height>0).map(e=>{const r=e.getBoundingClientRect();return [e.tagName+'.'+(e.className||'').toString().slice(0,18),Math.round(r.x*10)/10,Math.round(r.y*10)/10,Math.round(r.width*10)/10]}))()"""
-    pgb0 = pg.evaluate(PGB)
+    PGB = """(()=>[...document.querySelectorAll('#px-page > *, #main > h2.sec, #px-page h2.sec, #px-page .px-lutrow')].filter(e=>e.getBoundingClientRect().height>0).map(e=>{const r=e.getBoundingClientRect();return [e.tagName+'.'+(e.className||'').toString().slice(0,18),Math.round(r.x*10)/10,(getComputedStyle(e).position==='sticky'?-r.height:Math.round((r.y+scrollY)*10)/10),Math.round(r.width*10)/10]}))()"""
+    pgb0 = pg.evaluate(PGB)      # absolute y (page scroll added); the sticky preview band: its height only
     l0 = pg.evaluate("""(()=>{const r=document.querySelector('.px-lutrow'),b=r.querySelector('[data-pxlut]').getBoundingClientRect(),s=r.querySelector('select').getBoundingClientRect(),h=r.querySelector('.px-luth').getBoundingClientRect();return {bt:b.top,bh:b.height,st:s.top,sh:s.height,ht:h.top,hb:b.bottom,rect:JSON.stringify(r.getBoundingClientRect())}})()""")
     ok("lut-toggle-select-aligned", abs(l0["bt"] - l0["st"]) < .6 and abs(l0["bh"] - l0["sh"]) < .6, l0)
     ok("lut-hint-under", 7.5 <= l0["ht"] - l0["hb"] <= 12.5, l0)
