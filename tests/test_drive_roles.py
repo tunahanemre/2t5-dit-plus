@@ -155,3 +155,14 @@ def test_the_role_check_constraint_is_rebuilt_without_losing_rows(tmp_path):
     assert db.one("SELECT role FROM drive_choice WHERE drive_key='k2'")["role"] == "off_limits"
     db.init(p)                                                                                     # idempotent
     assert db.one("SELECT COUNT(*) n FROM drive_choice")["n"] == 2
+
+
+def test_a_drive_table_row_without_a_role_is_choose_never_backup(w):
+    """2026-11-10: the MacBook listed STUDIO-ARCHIVE-A / STUDIO-VAULT-B / STUDIO-SYS-04 as 'Backup' with no role row anywhere: they were only rows of the old drive table (prepared 2026-11-07). A listing must
+    never claim a role nobody chose. They read 'choose' (the popup asks when they are plugged in), carry a plain note, and stay offered as targets because they have a drive row."""
+    did = db.run("INSERT INTO drive(name,volume_uuid,sentinel_id,first_seen,last_seen) VALUES(?,?,?,?,?)", ("STUDIO-ARCHIVE-A", SEAGATES["STUDIO-ARCHIVE-A"], "2T5-DRIVE-x", "2026-11-07T17:36:37", "2026-11-07T17:40:36"))
+    assert db.q("SELECT * FROM drive_choice WHERE volume_uuid=?", (SEAGATES["STUDIO-ARCHIVE-A"],)) == []
+    row = next(d for d in alldrives.listing(w.hub)["drives"] if d["name"] == "STUDIO-ARCHIVE-A")
+    assert row["role"] == "choose" and row["plugged_in"] is False and row["drive_id"] == did
+    assert "earlier build" in row["why"] and "No role has been chosen" in row["why"] and "2026-11-07" in row["why"]
+    assert row["selectable_as_target"] is True and row["can_change_role"] is False

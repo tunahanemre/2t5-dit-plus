@@ -146,7 +146,11 @@ def listing(hub, fmt_protected=None):
     for u, d in drives_by_uuid.items():
         if u in known_uuids or str(d["name"]).startswith("ZZZ-AUTO-DELETE"):
             continue
-        out.append(entry(d["name"], "d:%s" % d["id"], d["volume_uuid"], d.get("hw_serial"), d.get("capacity"), "backup", None, None, {"last_seen": d.get("last_seen")}, None))
+        e = entry(d["name"], "d:%s" % d["id"], d["volume_uuid"], d.get("hw_serial"), d.get("capacity"), "choose", None, None, {"last_seen": d.get("last_seen")}, None)
+        # A row of the old drive table is NOT a chosen role: it only says this drive was prepared with a DIT marker (by an older build, or by the dit agent's tests). Showing it as "Backup"
+        # claimed a choice nobody made (2026-11-10: the MacBook listed STUDIO-ARCHIVE-A / STUDIO-VAULT-B / STUDIO-SYS-04 as Backup while the mini, where they are plugged in, said "choose").
+        e["why"] = "Registered as a backup drive on %s by an earlier build. No role has been chosen for it: plug it in and choose." % str(d.get("first_seen") or "")[:10]
+        out.append(e)
     order = {"backup": 0, "choose": 1, "card": 2, "ignore": 3, "off_limits": 4, "system": 5}
     out.sort(key=lambda x: (x["group"] != "main", order.get(x["role"], 9), not x["plugged_in"], (x["name"] or "").lower()))
     return {"drives": out, "mac": _mac(), "now": time.strftime("%Y-%m-%dT%H:%M:%S")}
