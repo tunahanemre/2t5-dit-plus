@@ -661,6 +661,28 @@ def _remember(pid, name):
     PIDS[str(pid)] = {"name": name, "start": _lstart(pid)}
 
 
+def register_pid(pid, name, tag=None):
+    """Public: record a child of this server so a later start can end it if this server dies (the object finder's model worker is a python process, which the ffmpeg-only name match below
+    never finds).  The record also carries the registering server's pid (`owner`): a tagged record is reaped only when that owner is dead."""
+    PIDS[str(pid)] = {"name": name, "start": _lstart(pid), "tag": tag, "owner": os.getpid()}
+    _write_pids()
+
+
+def unregister_pid(pid):
+    PIDS.pop(str(pid), None)
+    _write_pids()
+
+
+def _pid_alive(pid):
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except (PermissionError, ValueError):
+        return True
+
+
 PIDS = {}                                    # pid -> {"name": command name, "start": ps lstart}, of the children THIS process started (reaped at the next start when the server died)
 _pid_lock = threading.Lock()
 
@@ -689,6 +711,16 @@ def reap_orphans():
             started = rec.get("start") if isinstance(rec, dict) else None          # an older pid file has the name only
             if started and _lstart(pid) != started:
                 continue                                                           # same pid, different process: not ours
+            if isinstance(rec, dict) and rec.get("tag") == "locate_worker":        # the object finder's python worker: matched by tag + start time + its own command line, whatever its comm
+                owner = rec.get("owner")
+                if owner and _pid_alive(owner):
+                    continue                                                       # the registering server is still alive (a Hub rebuilt inside a running process, a role change): not an orphan
+                cmd = subprocess.run(["/bin/ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True, timeout=5).stdout
+                if started and "locate_worker.py" in cmd:
+                    os.kill(int(pid), signal.SIGCONT)
+                    os.kill(int(pid), signal.SIGKILL)
+                    n += 1
+                continue
             if comm and os.path.basename(comm) in ("ffmpeg", "braw2raw", "taskpolicy", "REDline", "art-cmd"):
                 os.kill(int(pid), signal.SIGCONT)
                 os.kill(int(pid), signal.SIGKILL)

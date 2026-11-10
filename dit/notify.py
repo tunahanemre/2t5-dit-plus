@@ -26,6 +26,7 @@ TG_COMPLETIONS = frozenset({
     "day_summary",       # a day closed
     "card_formatted",    # a card formatted
     "report_built",      # a report built because he asked for it
+    "locate",            # the object finder's summary at the end of a range or when its queue empties (spec 4.8)
 })
 TG_FAILS = frozenset({
     "card_halted", "blocked",                    # the copy stopped

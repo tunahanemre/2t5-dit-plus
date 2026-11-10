@@ -29,12 +29,13 @@ from dit import locate_lock                                    # noqa: E402
 # the seven prompts of spec 4.3 (groups A-G); label lists are fixed by T5
 GROUPS = {
     "A": ["person", "face", "hand", "dog", "cat", "horse", "bird"],
-    "B": ["clapperboard", "color chart", "gray card", "boom microphone", "light stand", "camera", "tripod"],
+    "B": ["clapperboard", "clap board", "color chart"],
     "C": ["car", "motorcycle", "bicycle", "truck", "bus", "steering wheel", "road", "street"],
     "D": ["phone", "laptop", "screen", "gun", "knife", "cigarette"],
     "E": ["glass", "bottle", "cup", "food", "book", "bag"],
     "F": ["table", "chair", "bed", "door", "window", "mirror", "stairs", "building"],
     "G": ["tree", "sky", "water", "sea", "mountain", "fire", "smoke"],
+    "H": ["boom microphone", "light stand", "camera", "tripod"],               # unproven, in no preset
 }
 PROMPTS = {g: "</c>".join(v) for g, v in GROUPS.items()}
 
@@ -158,7 +159,7 @@ def measure(a):
     def go(w, c):
         res = {"ready": w.ready, "footprint_after_load_mb": footprint_mb(w.p.pid), "knobs": {"empty_cache": a.empty_cache, "watermark": a.watermark, "max_new_tokens": a.max_new_tokens},
                "by_prompts": {}, "peak_footprint_mb": 0.0}
-        keys = list(PROMPTS)
+        keys = [g for g in PROMPTS if g != "H"]
         for n in [int(x) for x in a.prompts.split(",")]:
             rows = []
             for run in range(a.runs):

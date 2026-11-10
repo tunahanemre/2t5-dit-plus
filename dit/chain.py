@@ -133,6 +133,28 @@ class Hub:
         from . import dailies                       # proxies / dailies queue + the player proxy: background, battery-aware, never while a card copies
         self.dailies = dailies.Worker(self)
         self.dailies.start()
+        try:                                        # the object finder: one engine thread per Mac (it does nothing until the user switches it on and a model is chosen) and the small sync puller
+            from . import locate, locate_sync
+            self.locate = locate.Engine(copy_busy=self._locate_copy_busy, keep=self.keep)
+            locate.ENGINE = self.locate
+            self.locate_thread = threading.Thread(target=self.locate.run_forever, daemon=True, name="dit-locate")
+            self.locate_thread.start()
+            self.locate_sync = locate_sync.Puller(self._locate_peers, on_applied=self.locate.wake.set)
+            self.locate_sync.start()
+        except Exception:
+            log.exception("object finder did not start; carrying on")
+
+    def _locate_copy_busy(self):
+        """A card copy / verify / offload is running: the object finder sends no new prompt (spec 4.1)."""
+        return bool(self.running)
+
+    def _locate_peers(self):
+        try:
+            from . import dual
+            s = dual.SYNC
+            return [(p, p) for p in (s.peers if s is not None else [])]
+        except Exception:
+            return []
 
     def stop(self):
         """Used by tests and clean shutdown: stop the background threads (jobs in flight are paused, not abandoned)."""
@@ -141,6 +163,17 @@ class Hub:
             self.avsync.stop()
         if getattr(self, "dailies", None):
             self.dailies.stop()
+        if getattr(self, "locate", None):
+            self.locate.stop_ev.set()
+            self.locate.wake.set()
+            self.locate_sync.stop_ev.set()
+            try:
+                self.locate_thread.join(8)
+            except Exception:
+                pass
+            from . import locate as _loc
+            if _loc.ENGINE is self.locate:
+                _loc.ENGINE = None
         for r in list(self.running.values()):
             r["stop"].set()
         if self.watcher:
@@ -1530,6 +1563,12 @@ class Hub:
             self.keep.release()
             if getattr(self, "dailies", None):
                 self.dailies.wake()                    # the proxy / dailies queue resumes after an offload (it never runs while a card copies)
+            try:
+                if db.one("SELECT 1 FROM job WHERE id=? AND state IN ('done','one_copy')", (job_id,)):
+                    from . import locate as _locate
+                    _locate.on_job_complete(job_id)    # the finished copy's clips enter the object finder's queue, newest first (it runs after the proxies and never while a card copies)
+            except Exception:
+                log.exception("locate on_job_complete")
             threading.Thread(target=self._safe, args=(self.reconcile_jobs,), daemon=True).start()
 
     # ---- finishing -------------------------------------------------------
