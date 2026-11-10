@@ -36,7 +36,7 @@ def _on_battery():
 
 # table -> primary key columns
 SHARED = {"project": ["id"], "shoot_day": ["id"], "camera": ["id"], "camera_lens": ["camera_id", "gear_uid"], "card": ["id"],
-          "drive": ["id"], "drive_assign": ["project_id", "role"]}
+          "drive": ["id"], "drive_assign": ["project_id", "role"], "drive_choice": ["drive_key"]}      # drive_choice: the role of every drive (card / backup / ignore / off limits) is his and is the same on both Macs (2026-11-10)
 OWNED = {"job": ["id"], "job_dest": ["job_id", "role"], "job_file": ["job_id", "rel"], "job_file_dest": ["job_id", "rel", "role"],
          "clip": ["job_id", "rel"], "report": ["id"], "alert": ["id"], "event": ["id"], "av_sync": ["id"], "card_clearance": ["id"], "gap_note": ["id"], "copy_erased": ["id"], "project_delivery": ["id"], "track_name": ["id"], "collection": ["id"], "project_tree": ["id"], "folder_tpl": ["id"]}
 PK = {**SHARED, **OWNED}
@@ -44,7 +44,7 @@ OWNER_COL = {"job": "id", "job_dest": "job_id", "job_file": "job_id", "job_file_
 CLS = {**{t: 0 for t in SHARED}, "job": 1, "report": 1, "alert": 1, "event": 1, "av_sync": 1, "card_clearance": 1, "gap_note": 1, "copy_erased": 1, "project_delivery": 1, "track_name": 1, "collection": 1, "project_tree": 1, "folder_tpl": 1, "job_dest": 2, "job_file": 2, "job_file_dest": 2, "clip": 2}
 ID_TABLES = ("project", "shoot_day", "camera", "card", "drive", "job", "report", "alert", "event", "av_sync", "card_clearance", "gap_note", "copy_erased", "project_delivery", "track_name", "collection", "project_tree", "folder_tpl")
 APPEND_ONLY = ("card_clearance", "gap_note", "copy_erased", "project_delivery")      # applied insert-or-ignore: a row that exists is never rewritten
-STAMPED = ("project", "shoot_day", "camera", "camera_lens", "card", "drive", "drive_assign")
+STAMPED = ("project", "shoot_day", "camera", "camera_lens", "card", "drive", "drive_assign", "drive_choice")
 DELETABLE = ("project", "report")
 FK_PROJECT = ("shoot_day", "camera", "card", "job", "report", "alert", "drive_assign", "gap_note", "project_delivery", "track_name", "collection", "project_tree")
 STAMP_ONLY = ("report", "collection")          # owned rows whose only change after creation is the two delete stamps; the other Mac may stamp them (it sends the row back, stamps are merged)
@@ -191,6 +191,7 @@ def migrate(backup_dir=None):
                 c.execute("UPDATE %s SET updated_at='0', wslot=(id>>40) WHERE updated_at IS NULL" % t)
             c.execute("UPDATE camera_lens SET updated_at='0', wslot=(camera_id>>40) WHERE updated_at IS NULL")
             c.execute("UPDATE drive_assign SET updated_at='0', wslot=(project_id>>40) WHERE updated_at IS NULL")
+            c.execute("UPDATE drive_choice SET updated_at='0', wslot=0 WHERE updated_at IS NULL")          # roles that existed before: any real edit wins, on either Mac
             c.execute("UPDATE report SET rslot=(id>>40) WHERE rslot=0 AND id>>40>0")
             c.execute("COMMIT")
         except BaseException:
@@ -356,7 +357,7 @@ def changes(cls, after, limit=BATCH):
     return repl.serve_guard(go)
 
 
-RECOVERY_ORDER = ["project", "shoot_day", "camera", "camera_lens", "card", "drive", "drive_assign", "job", "report", "alert", "event", "job_dest", "job_file", "job_file_dest", "clip", "av_sync", "card_clearance", "gap_note", "copy_erased", "project_delivery", "track_name", "collection", "project_tree", "folder_tpl"]
+RECOVERY_ORDER = ["project", "shoot_day", "camera", "camera_lens", "card", "drive", "drive_assign", "drive_choice", "job", "report", "alert", "event", "job_dest", "job_file", "job_file_dest", "clip", "av_sync", "card_clearance", "gap_note", "copy_erased", "project_delivery", "track_name", "collection", "project_tree", "folder_tpl"]
 
 
 def recovery_rows(t, after_rowid, slot, limit=BATCH):

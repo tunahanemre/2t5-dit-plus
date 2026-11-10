@@ -45,16 +45,53 @@ def _in_list(n, lst):
     return bool(n) and _norm(n) in {_norm(x) for x in lst}
 
 
-def excluded_name(*names):
-    """True when any of the names (mount-point basename, VolumeName) is an excluded volume, ignoring case, Unicode form and the ' N' suffix (audit C2, review sec-3)."""
+# ---- ROLES ARE HIS, NOT A LIST (feat/drive-roles-in-app, 2026-11-10) ------------------------------------------------------------------------------------
+# No env or code list decides what a drive is any more. Each drive's role is set by him in the app window
+# (Camera card / Backup drive / Ignore / Off limits), stored in drive_choice and replicated to the other Mac. The registry below is that table, loaded into memory by
+# choice.refresh_registry(): role 'ignore' and 'off_limits' make a drive "excluded" (never a card, never a target, not browsed or exported to); only 'off_limits' means "never even read".
+# The env lists (DIT_EXCLUDED_*, DIT_OFF_LIMITS_VOLUMES, DIT_DRIVE_COPY_VOLUME) are read ONCE, by choice.seed_roles(), to give the first defaults; DIT_SYSTEM_VOLUMES and the legacy_* functions
+# below are kept only for FORMAT protection and the dedicated-folder rule, which stay independent of roles.
+_REG = {"names": {}, "uuids": {}}          # normalised name -> role ; UPPER uuid -> role   (roles: ignore | off_limits)
+
+
+def set_registry(names, uuids):
+    """names / uuids map to (role, is_drive_copy). The Drive-copy volume keeps its OWN lock (drive_copy_enabled, role D): its seeded Ignore row is shown, but the lock decides, so it is never 'excluded' here."""
+    _REG["names"], _REG["uuids"] = dict(names), dict(uuids)
+
+
+def role_of(uuid=None, *names):
+    """The excluding role ('ignore' / 'off_limits') the registry holds for this volume, by UUID first, else by name; None when he has not excluded it."""
+    u = (uuid or "").upper()
+    if u and u in _REG["uuids"]:
+        return _REG["uuids"][u][0]
+    for n in names:
+        if n and _norm(n) in _REG["names"]:
+            return _REG["names"][_norm(n)][0]
+    return None
+
+
+def excluded_name(*names, include_ignore=True):
+    """True when any of the names (mount-point basename, VolumeName) is a volume he set to Ignore or Off limits (ignoring case, Unicode form and the ' N' suffix). include_ignore=False:
+    only Off limits (used by the click that changes a role: an Ignore row must not block the very click that makes it a backup drive)."""
+    for n in names:
+        if n:
+            r = _REG["names"].get(_norm(n))
+            if r and not r[1] and (r[0] == "off_limits" or include_ignore):
+                return True
+    return False
+
+
+def legacy_excluded_name(*names):
+    """The OLD env list, kept ONLY for format protection (driveformat). Never decides a role."""
     return any(_in_list(n, config.EXCLUDED_VOLUMES) for n in names if n)
 
 
 def system_volume_name(*names):
+    """The old DIT_SYSTEM_VOLUMES list: now ONLY the 'never a camera card' rule, the dedicated-folder rule and format protection. It no longer makes a drive a system drive or a non-backup."""
     return any(_in_list(n, config.SYSTEM_VOLUMES) for n in names if n)
 
 
-SYSTEM_DRIVE_TEXT = "%s is one of your system drives: it is never a backup drive. Nothing was written to it. Choose Ignore, or use another drive."       # Prepare refuses a system volume with this (2026-11-09)
+SYSTEM_DRIVE_TEXT = "%s is this Mac's system disk or a drive you set to Ignore / Off limits: it is not used as a backup drive. Change its role in the Drives list first."       # Prepare refuses it with this
 
 
 def drive_copy_enabled():
@@ -71,10 +108,8 @@ DRIVE_COPY_LOCKED_TEXT = "Drive copy (%s) is off, so this is not a backup drive.
 
 def silent_why(*names, uuid=None):
     """Which list silences this volume: 'system_list', 'excluded_list', 'drive_copy' or 'excluded_uuid', else None. Names and a UUID the caller already has: nothing is read from the volume."""
-    if system_volume_name(*names):
-        return "system_list"
     if excluded_name(*names):
-        return "excluded_list"
+        return "excluded_list"                      # a drive he set to Off limits (or a seeded default Ignore): kept under the old reason names so audit lines and tests keep their words
     if any(is_drive_copy(n) for n in names if n):
         return "drive_copy"
     if excluded_uuid(uuid):
@@ -88,14 +123,26 @@ def silent_system(*names, uuid=None):
     return silent_why(*names, uuid=uuid) is not None
 
 
-def system_refusal(root, *names):
+def _is_boot(root):
+    """True when root is on the boot disk (its device is the device of /). Names of the macOS system volumes are refused as well."""
+    if not root:
+        return False
+    try:
+        return os.path.realpath(root) == "/" or dev(root) == dev("/")
+    except OSError:
+        return False
+
+
+def system_refusal(root, *names, uuid=None):
     """The refusal text when this volume is one of the system drives (by any of its names, or by a 2T5 system sentinel at its root), else None.
     The Drive-copy volume (role D) is a backup drive ONLY while its own lock (drive_copy_enabled) is off the table: while the lock is on it is refused with the
     locked text (so target_allowed is False before the click, not an error after it); once switched on it is None and Prepare works as before."""
     dc = next((n for n in names if n and is_drive_copy(n)), None)
     if dc:
         return None if drive_copy_enabled() else DRIVE_COPY_LOCKED_TEXT % base_name(dc)
-    hit = system_volume_name(*names) or bool(root and system_sentinel(root))
+    if root and not uuid and any(r[0] == "off_limits" for r in _REG["uuids"].values()):
+        uuid = volume_uuid(root)
+    hit = excluded_name(*names, include_ignore=False) or excluded_uuid(uuid, include_ignore=False) or _is_boot(root)          # Off limits and the boot / internal disk only: Ignore is changed by his click, a 2T5 name or marker is NOT a reason
     if not hit:
         return None
     shown = next((n for n in names if n), None) or os.path.basename((root or "").rstrip("/")) or "This volume"
@@ -153,7 +200,13 @@ def volume_uuid(root):
         return None
 
 
-def excluded_uuid(uuid):
+def excluded_uuid(uuid, include_ignore=True):
+    r = _REG["uuids"].get((uuid or "").upper())
+    return bool(r and not r[1] and (r[0] == "off_limits" or include_ignore))
+
+
+def legacy_excluded_uuid(uuid):
+    """The OLD env list, kept ONLY for format protection (driveformat)."""
     return bool(uuid) and uuid.upper() in config.EXCLUDED_UUIDS
 
 

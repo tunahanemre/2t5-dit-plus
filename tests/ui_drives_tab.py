@@ -65,7 +65,7 @@ def install(pg):
     def known(route):
         req = route.request; url = req.url.split("/api/drives/")[1]; M["calls"].append((req.method, url, req.post_data))
         if req.method == "GET":
-            return route.fulfill(json=M["known"] if url == "known" else [])
+            return route.fulfill(json=M["known"] if url in ("known", "all") else [])      # /all answers in the old shape here; the page maps it (the real all-drives shape has its own script, tests/ui_alldrives.py)
         key, act = url.split("/")
         if act == "forget":
             M["known"] = [x for x in M["known"] if x["drive_key"] != key]
@@ -191,7 +191,7 @@ try:
         ck(max(h) - min(h) <= 1, "all cards the same height " + str(h))
 
         # ---- 2. remembered choices + the system drives line moved with the content
-        ck(pg.locator("#dv-panel .dv-row").count() == 3 and pg.locator("#dv-panel [data-dv-sysnote].dv-sys").count() == 1, "remembered list and system line are on the Drives tab")
+        ck(pg.locator("#dv-panel .dv-row").count() == 3, "the remembered list is on the Drives tab (the old system-drives line is gone: no list decides a role any more)")
         ck("Forget" in pg.inner_text("#dv-panel") and "chosen Nov" in pg.inner_text("#dv-panel"), pg.inner_text("#dv-panel")[:300])
         ck(pg.locator("#dx-bk .dx-bk").count() >= 1 and "ARCH05" in pg.inner_text("#dx-bk"), pg.inner_text("#dx-bk"))        # the backup drives section
         ck("2026-10-OLD-SPOT" in pg.inner_text("#dx-arch") and pg.locator("#dx-arch .dx-ar").count() == 2, pg.inner_text("#dx-arch"))
@@ -379,9 +379,9 @@ try:
         shot("removed-view")
         rv.locator('[data-dx="restore"]').click(); pg.wait_for_timeout(900); ck(pg.locator(".dx-card").count() == 0, "Restore from the Removed view")
         pg.select_option("#dx-show", "live"); pg.wait_for_timeout(500); ck(pg.locator(".dx-card").count() == 5, "back to five")
-        n = pg.locator("#dv-panel .dv-row").count(); pg.locator('#dv-panel [data-dv-forget]').last.click(); pg.wait_for_timeout(900)
+        n = pg.locator("#dv-panel .dv-row").count(); pg.locator('#dv-panel [data-dv-forget]').first.click(); pg.wait_for_timeout(900)
         ck(pg.locator("#dv-panel .dv-row").count() == n - 1 and any(c[1].endswith("/forget") for c in M["calls"]), "Forget removes a remembered choice")
-        ck(pg.locator("#dx-root").count() == 1 and pg.locator("#dv-panel [data-dv-sysnote]").count() == 1, "still on the Drives tab")
+        ck(pg.locator("#dx-root").count() == 1 and pg.locator("#dv-panel").count() == 1, "still on the Drives tab")
 
         # ---- 7b. tick boxes and filters keep focus; the filters
         pg.evaluate("document.querySelector('#main').firstElementChild.__keep=1")

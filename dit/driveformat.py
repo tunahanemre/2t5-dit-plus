@@ -240,13 +240,13 @@ def protected_name(*names):
         s = guard._norm(n)
         if any(r.match(s) for r in _PROTECTED_RES) or s in {guard._norm(x) for x in PROTECTED_NAMES}:
             return True
-        if guard.excluded_name(n) or guard.system_volume_name(n):
+        if guard.legacy_excluded_name(n) or guard.system_volume_name(n):
             return True
     return False
 
 
 def protected_uuid(uuid, serial=None):
-    if uuid and (uuid.upper() in PROTECTED_UUIDS or guard.excluded_uuid(uuid)):
+    if uuid and (uuid.upper() in PROTECTED_UUIDS or guard.legacy_excluded_uuid(uuid)):
         return True
     return bool(serial) and any(str(serial).upper().startswith(p.upper()) for p in PROTECTED_SERIAL_PREFIXES if p)
 
@@ -289,7 +289,8 @@ def lists_missing():
         return True
     if not all(guard._norm(n) in sy for n in REQUIRED_SYSTEM):
         return True
-    return not all(u.upper() in {x.upper() for x in config.EXCLUDED_UUIDS} for u in PROTECTED_UUIDS)
+    # 2026-11-10: a protected UUID no longer has to be in an exclusion list (a drive can be a backup drive AND be format-protected). Fail closed on a malformed entry instead.
+    return not all(re.fullmatch(r"[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}", u.upper()) for u in PROTECTED_UUIDS)
 
 
 # ---- facts (stage 0b) -----------------------------------------------------------------------------------------------------------------------------------
@@ -1014,7 +1015,7 @@ def evaluate(ctx, v, rd=None, *, probe_busy=False, since=None, exempt_index=Fals
         if 0 < f["capacity"] <= CARD_SIZE_TELL and f["ejectable"]:
             perm.append(hit("card_sized"))
     row = _step(perm, "choice", lambda: choice.find({**v, "volume_uuid": f["volume_uuid"], "mount": mount}))
-    if row and row["role"] == "ignore":
+    if row and row["role"] in ("ignore", "off_limits"):
         perm.append(hit("kind_ignore"))
     sm = _step(perm, "system_marker", lambda: rd.dot2t5(mount))
     if sm:

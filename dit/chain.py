@@ -113,7 +113,7 @@ class Hub:
             raise RuntimeError("this machine's role is %r, not primary: it never starts the copier (see dit/role.py)" % rolemod.role())
         db.init()
         config.ensure_dirs()
-        for step in (choice.seed_once, choice.cleanup_seeded_once, choice.cleanup_system_prompts_once, foldertree.snapshot_legacy, foldertree.backfill_slugs):      # database rows only: touch no volume (see dit/choice.py). A failure here (audit log, a locked DB) must never keep the server down:
+        for step in (choice.refresh_registry, choice.seed_roles, choice.repair_stale_system_ignores_once, choice.seed_once, choice.cleanup_seeded_once, choice.cleanup_system_prompts_once, foldertree.snapshot_legacy, foldertree.backfill_slugs):      # database rows only: touch no volume (see dit/choice.py). A failure here (audit log, a locked DB) must never keep the server down:
             try:                                                          # the step logs, start goes on, and its once-flag is not stamped, so the next start tries again
                 step()
             except Exception:
@@ -177,6 +177,7 @@ class Hub:
             log.exception("sweep of finished jobs")
         while not self._stop.wait(20):
             try:
+                choice.refresh_registry()                  # the roles are his and replicate from the other Mac: read the current ones (also loaded at start and after every local change). Not in _attach: a database read there delayed a returning card.
                 self.low_space_check()
                 self.reconcile_jobs()
                 try:
@@ -289,7 +290,7 @@ class Hub:
             out[a["role"]] = a
         return out
 
-    def prepare_drive(self, mount, confirm_card_layout=False):
+    def prepare_drive(self, mount, confirm_card_layout=False, role_click=False):
         """Write the drive sentinel once, on the user's click, then classify the volume again. A volume that shows a camera card layout is refused unless the click says so twice."""
         import uuid
         # review sec-1/sec-2/cd-4 (2026-11-09): the caller's path is NOT trusted. Resolve it, and only a mounted volume ROOT that this hub knows (attached, or a direct child of
@@ -304,11 +305,12 @@ class Hub:
         nm = os.path.basename(real)
         pv = self.vols.get(mount) or self.vols.get(real) or volumes.probe(real)
         names = (nm, (pv or {}).get("name"), (pv or {}).get("volume_name"))
-        why = guard.system_refusal(real, *names)
+        why = guard.system_refusal(real, *names, uuid=(pv or {}).get("volume_uuid"))
         if why:
             raise ValueError(why)
-        if guard.excluded_name(*names) or guard.excluded_uuid(guard.volume_uuid(real)) or guard.excluded_uuid((pv or {}).get("volume_uuid")):
-            raise ValueError("%s is excluded: it is never a card and never a target" % nm)
+        ii = not role_click                  # a drive he set to Ignore is changed to Backup only by the role click itself (choose_drive / _rechoose); Off limits always needs its role changed first
+        if guard.excluded_name(*names, include_ignore=ii) or guard.excluded_uuid(guard.volume_uuid(real), include_ignore=ii) or guard.excluded_uuid((pv or {}).get("volume_uuid"), include_ignore=ii):
+            raise ValueError("%s is set to %s: change its role in the Drives list first" % (nm, "Off limits" if guard.role_of(guard.volume_uuid(real), *names) == "off_limits" else "Ignore"))
         fam = volumes.camera_family(real)
         if (fam or volumes.read_card_id(real)) and not confirm_card_layout:
             raise ValueError("%s looks like a camera card (%s). Nothing was written to it. Use it as a backup drive only if you are sure: ask again with confirm_card_layout" % (nm, fam or "it carries a card id file"))
@@ -349,11 +351,12 @@ class Hub:
             return
         if guard.excluded_name(os.path.basename(mount.rstrip("/"))):
             nm0 = os.path.basename(mount.rstrip("/"))
-            if not guard.system_volume_name(nm0):                  # a system volume is always there; any other excluded name gets ONE alert so a card with that label is not ignored in silence (audit N6)
-                notify.alert("excluded_plugged", "%s was plugged in and is ignored (excluded volume, off limits). If this is a camera card, rename its volume." % guard.base_name(nm0),
-                             card_key=nm0, level="warn", dedupe="excluded:%s" % guard.base_name(nm0), telegram=False)
-            with self.lock:                                   # the data volume is excluded ALWAYS: not probed, not classified, never read or written
-                self.vols[mount] = {"name": os.path.basename(mount), "mount": mount, "kind": "system", "why": "excluded volume (never a card, never a target)", "seen": db.now()}
+            role0 = guard.role_of(None, nm0)
+            if role0 == "off_limits":                              # off limits: ONE quiet line, never read, never listed, never probed
+                notify.alert("excluded_plugged", "%s was plugged in and is ignored: off limits, as set in the app. It is not read or touched." % guard.base_name(nm0),
+                             card_key=nm0, level="info", dedupe="excluded:%s" % guard.base_name(nm0), telegram=False)
+            with self.lock:                                   # an Ignore / Off limits drive set by name: not probed, not classified, never read or written
+                self.vols[mount] = {"name": os.path.basename(mount), "mount": mount, "kind": "system", "why": "you set this drive to %s" % ("Off limits" if role0 == "off_limits" else "Ignore"), "role": role0, "seen": db.now()}
             self._note_silent({"name": nm0, "mount": mount})
             return
         v = volumes.probe(mount)
@@ -458,6 +461,9 @@ class Hub:
             return None
         choice.touch(row, v)
         notify.resolve("newdrive:" + v["drive_key"])
+        if row["role"] == "off_limits":
+            v.update(kind="system", why="you set this drive to Off limits", role="off_limits")
+            return None
         if row["role"] == "ignore":
             v.update(kind="ignored", why="you chose to ignore this drive")
             return None
@@ -516,18 +522,18 @@ class Hub:
             threading.Thread(target=self._safe, args=(self._on_card, v, False, True), daemon=True).start()
             proj = self.active_project()
             return {"ok": True, "role": "card", "copying": False, "next": "offload", "card_key": key, "mount": mount, "project": bool(proj), "project_name": proj["name"] if proj else None}
-        if role == "ignore":
-            choice.remember(v, "ignore")
+        if role in ("ignore", "off_limits"):
+            choice.remember(v, role)
             notify.resolve("newdrive:" + key)
-            v.update(kind="ignored", why="you chose to ignore this drive")
-            audit.log("drive_chosen", name=v["name"], key=key, role="ignore", mount=mount)
-            return {"ok": True, "role": "ignore"}
+            v.update(kind="ignored" if role == "ignore" else "system", why="you chose to ignore this drive" if role == "ignore" else "you set this drive to Off limits", role=role)
+            audit.log("drive_chosen", name=v["name"], key=key, role=role, mount=mount)
+            return {"ok": True, "role": role}
         if copy and copy not in ("A", "B"):
             raise ValueError("copy is A or B")
         if project_id and not copy:
             raise ValueError("which copy: A or B?")
         existed = choice.find(v)
-        self.prepare_drive(mount, confirm_card_layout)             # raises (and writes nothing) for an excluded volume, a card layout or the locked Drive copy; remembers 'target'
+        self.prepare_drive(mount, confirm_card_layout, role_click=True)             # raises (and writes nothing) for an excluded volume, a card layout or the locked Drive copy; remembers 'target'
         notify.resolve("newdrive:" + key)
         nv = self.vols.get(mount) or {}
         audit.log("drive_chosen", name=v["name"], key=key, role="target", mount=mount, was_remembered=bool(existed))
@@ -543,22 +549,24 @@ class Hub:
         """Setup -> Drives: change a remembered answer. Plugged in: it applies at once (target = Prepare, on this click; card/ignore = the drive is looked at again, a card is protected
         and then waits for Copy or starts, per card_start). Not plugged in: it applies at the next plug-in."""
         if role not in choice.ROLES:
-            raise ValueError("role is card, target or ignore")
+            raise ValueError("role is card, target, ignore or off_limits")
         row = db.one("SELECT * FROM drive_choice WHERE drive_key=?", (key,))
         if not row:
             raise KeyError("no drive with key %s is waiting or remembered" % key)
         with self.lock:
             vm = [(m, v) for m, v in self.vols.items() if v.get("drive_key") == key]
+            if not vm and row.get("name"):                      # a drive set by name (Ignore / Off limits) is held as a quiet 'system' entry that has no key yet
+                vm = [(m, v) for m, v in self.vols.items() if v.get("kind") == "system" and v.get("role") and guard._norm(v.get("name")) == guard._norm(row["name"])]
         m, v = vm[0] if vm else (None, None)
         if role == "card":
             why = choice.card_blocked(v) if v else choice.name_blocked(row["name"])
             if why:
                 raise ValueError("%s can never be a card: %s" % (row["name"], why))
-        sysmsg = guard.system_refusal(m if v else None, row["name"], (v or {}).get("name"), (v or {}).get("volume_name")) if role == "target" else None
+        sysmsg = guard.system_refusal(m if v else None, row["name"], (v or {}).get("name"), (v or {}).get("volume_name"), uuid=row.get("volume_uuid") or (v or {}).get("volume_uuid")) if role == "target" else None
         if sysmsg:
-            raise ValueError(sysmsg)       # also for a drive that is not plugged in: it would only be remembered, but never as a backup drive
+            raise ValueError(sysmsg)       # off limits (change that first), this Mac's own disk, or the locked Drive copy
         if role == "target" and v is not None and v.get("kind") != "drive":
-            self.prepare_drive(m, confirm_card_layout)             # raises (nothing written) for an excluded volume, a card layout or the locked Drive copy
+            self.prepare_drive(m, confirm_card_layout, role_click=True)             # raises (nothing written) for an excluded volume, a card layout or the locked Drive copy
         choice.set_role(key, role)
         applied = False
         if v is not None and role != "target":

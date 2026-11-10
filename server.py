@@ -886,6 +886,12 @@ def _dpend(q, body, h): return HUB.pending_drives()                    # a bare 
 @route("GET", "/api/drives/known")
 def _dknown(q, body, h): return choice.remembered(HUB)                 # a bare list: Setup -> Drives
 
+@route("GET", "/api/drives/all")
+def _dall(q, body, h):
+    """EVERY drive the app knows (plugged in and remembered), with role, free space, format protection and the last-seen Mac. Read only; a drive set to Off limits shows name and role only."""
+    from dit import alldrives
+    return alldrives.listing(HUB, lambda n, u, s: driveformat.protected_name(n) or driveformat.protected_uuid(u, s))
+
 @route("GET", "/api/drives/remembered")
 def _drem(q, body, h): return {"drives": choice.remembered(HUB), "card_start": db.get_setting("card_start", "ask")}
 

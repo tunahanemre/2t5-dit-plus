@@ -29,7 +29,7 @@ CREATE TABLE IF NOT EXISTS drive(
   id INTEGER PRIMARY KEY, name TEXT, hw_serial TEXT, volume_uuid TEXT, capacity INTEGER, sentinel_id TEXT,
   first_seen TEXT NOT NULL, last_seen TEXT);
 CREATE TABLE IF NOT EXISTS drive_choice(
-  drive_key TEXT PRIMARY KEY, role TEXT NOT NULL CHECK(role IN ('card','target','ignore')), name TEXT, serial TEXT, volume_uuid TEXT, size INTEGER, fs TEXT, family TEXT,
+  drive_key TEXT PRIMARY KEY, role TEXT NOT NULL CHECK(role IN ('card','target','ignore','off_limits')), name TEXT, serial TEXT, volume_uuid TEXT, size INTEGER, fs TEXT, family TEXT,
   source TEXT NOT NULL DEFAULT 'user', chosen_at TEXT NOT NULL, last_seen TEXT);
 CREATE INDEX IF NOT EXISTS ix_drive_choice_uuid ON drive_choice(volume_uuid);
 CREATE INDEX IF NOT EXISTS ix_drive_choice_serial ON drive_choice(serial);
@@ -158,6 +158,20 @@ def init(path=None):
     config.makedirs(os.path.dirname(_path))
     c = conn()
     c.executescript(SCHEMA)
+    sql = (c.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='drive_choice'").fetchone() or [""])[0] or ""
+    if "off_limits" not in sql:                          # roles are his now (2026-11-10): the role CHECK gains 'off_limits'. SQLite cannot alter a CHECK, so the table is rebuilt once, rows kept as they are.
+        cols = [r[1] for r in c.execute("PRAGMA table_info(drive_choice)")]
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            c.execute("ALTER TABLE drive_choice RENAME TO drive_choice_old")
+            c.execute(sql.replace("'ignore'))", "'ignore','off_limits'))", 1).replace("CREATE TABLE drive_choice_old", "CREATE TABLE drive_choice").replace("CREATE TABLE \"drive_choice_old\"", "CREATE TABLE drive_choice"))
+            c.execute("INSERT INTO drive_choice(%s) SELECT %s FROM drive_choice_old" % (",".join(cols), ",".join(cols)))
+            c.execute("DROP TABLE drive_choice_old")
+            c.execute("COMMIT")
+        except BaseException:
+            c.execute("ROLLBACK")
+            raise
+        c.executescript(SCHEMA)                           # the two indexes come back
     have = {r[1] for r in c.execute("PRAGMA table_info(camera)")}
     for col, ddl in (("model_id", "TEXT"), ("rented", "INTEGER NOT NULL DEFAULT 0")):     # catalogue model + hired unit flag (2026-11-01)
         if col not in have:

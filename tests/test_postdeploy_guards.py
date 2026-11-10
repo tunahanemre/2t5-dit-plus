@@ -110,4 +110,4 @@ def test_system_ignored_labels_the_drive_copy_volume(ask):
     m1 = _vol(w, "STUDIO-SYS-02", uuid="U-A"); m2 = _vol(w, "STUDIO-SYS-04", uuid="U-B"); m3 = _vol(w, "STUDIO-SYS-03", uuid="U-C")
     for m in (m1, m2, m3):
         w.hub.ignore.pop(m, None); w.hub._attach(m)
-    assert w.hub.system_ignored() == sorted(["Drive copy (off)", "STUDIO-SYS-04", "STUDIO-SYS-03"])
+    assert w.hub.system_ignored() == ["Drive copy (off)"]          # 2026-11-10: STUDIO-SYS-03 / STUDIO-SYS-04 are ordinary drives the popup asks about; only the locked Drive copy (and the boot disk) is still silent

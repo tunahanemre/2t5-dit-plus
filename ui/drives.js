@@ -15,10 +15,10 @@
      POST /api/drives/{drive_key}/forget {}                             (Undo of a choice is this call)
    Look A: no radius, no one-sided stripe (drives.css). Keyboard: the suggested button has focus and Enter picks it; Tab stays inside; Esc = Decide later. */
 (() => {
-  const ROLES = { card: 'Copy this card', target: 'Use as a backup drive', ignore: 'Ignore this drive' };
-  const SUB = { card: 'Its files are copied to your backup drives. Nothing is written to the card.', target: 'Offloads are copied onto it.', ignore: 'The app will not touch it. You can change this later in Setup.' };
-  const DONE = { card: 'will be copied as a camera card', target: 'will be used as a backup drive', ignore: 'is ignored. The app will not touch it' };
-  const WORD = { card: 'Camera card', target: 'Backup drive', ignore: 'Ignored' };
+  const ROLES = { card: 'Copy this card', target: 'Use as a backup drive', ignore: 'Ignore this drive', off_limits: 'Off limits' };
+  const SUB = { card: 'Its files are copied to your backup drives. Nothing is written to the card.', target: 'Offloads are copied onto it.', ignore: 'The app will not touch it. You can change this later in Setup.', off_limits: 'The app never reads, scans, copies to or writes it.' };
+  const DONE = { card: 'will be copied as a camera card', target: 'will be used as a backup drive', ignore: 'is ignored. The app will not touch it', off_limits: 'is set to Off limits. The app never reads it' };
+  const WORD = { card: 'Camera card', target: 'Backup drive', ignore: 'Ignored', off_limits: 'Off limits' };
   const BLOCK_DEFAULT = 'This is an archive drive, so it can never be a camera card.';
   let perr = '', list = [], later = false, lastCount = null, lastFetch = 0, busy = false, sigShown = '', opener = null, known = null, deferredSig = '', shownAt = 0;
   const isTyping = (el) => !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
@@ -27,7 +27,7 @@
   const ok = () => !!(S.st && 'drives_pending' in S.st);
   const cardOk = (d) => d.card_allowed !== false;
   const tgtOk = (d) => d.target_allowed !== false;                       /* absent field (older server) = allowed, as before */
-  const TGT_DEFAULT = 'This is a system drive, so it can never be a backup drive.';
+  const TGT_DEFAULT = "This drive is Off limits or is this Mac's system disk, so it cannot be a backup drive. Change its role in the Drives tab first.";
   const defOf = (d) => d.kind === 'start' ? 'card' : ((d.suggestion === 'card' && !cardOk(d)) || (d.suggestion === 'target' && !tgtOk(d))) ? 'ignore' : (d.suggestion || '');
   const meta = (d) => [d.size != null ? fb(d.size) : '', d.fs || ''].filter(Boolean).join(' · ');
 
@@ -41,7 +41,7 @@
   function buttons(d) {
     if (d.kind === 'start') return `<button type="button" class="dv-b dv-def" data-dv-role="card" data-def="1"><b>Copy this card</b><span>Nothing has been copied yet. It starts when you click.</span></button>`;
     const def = defOf(d);
-    return ['card', 'target', 'ignore'].filter((r) => r !== 'card' || cardOk(d)).map((r) => `<button type="button" class="dv-b${r === def ? ' dv-def' : ''}" data-dv-role="${r}"${r === def ? ' data-def="1"' : ''}${r === 'target' && !tgtOk(d) ? ' disabled data-blocked="1"' : ''}><b>${ROLES[r]}</b>${r === def ? '<i class="dv-sug">Suggested</i>' : ''}<span>${SUB[r]}</span></button>`).join('');
+    return ['card', 'target', 'ignore', 'off_limits'].filter((r) => r !== 'card' || cardOk(d)).map((r) => `<button type="button" class="dv-b${r === def ? ' dv-def' : ''}" data-dv-role="${r}"${r === def ? ' data-def="1"' : ''}${r === 'target' && !tgtOk(d) ? ' disabled data-blocked="1"' : ''}><b>${ROLES[r]}</b>${r === def ? '<i class="dv-sug">Suggested</i>' : ''}<span>${SUB[r]}</span></button>`).join('');
   }
   function paint() {
     const r = root(), b = bar();
@@ -139,17 +139,37 @@
       <label class="chk"><input type="radio" name="dv-cs" value="auto" ${cs === 'auto' ? 'checked' : ''} ${dis}> Start copying automatically</label>
       <label class="chk"><input type="radio" name="dv-cs" value="ask" ${cs !== 'auto' ? 'checked' : ''} ${dis}> Wait until I click Copy</label>
       <div class="muted small">Waiting is safer on a busy set: nothing is copied until you click. Automatic is faster when you always use the same cards.</div></fieldset>`;
-    const rows = (known || []).map((d) => {
-      const key = esc(d.drive_key);
-      return `<div class="dv-row" data-key="${key}"><div class="dv-rn"><b>${esc(d.name)}</b><span class="muted small">${esc(meta(d))}${d.chosen_at ? ' · chosen ' + esc(when(d.chosen_at)) : ''} · ${d.attached ? 'plugged in' : 'not plugged in'}</span>${tgtOk(d) ? '' : `<span class="dv-block" role="note" data-tgt-why>${esc(d.target_blocked_why || TGT_DEFAULT)}</span>`}</div>
-        <div class="dv-role" role="group" aria-label="Role of ${esc(d.name)}">${['card', 'target', 'ignore'].map((r) => { const offT = r === 'target' && !tgtOk(d), off = (r === 'card' && !cardOk(d)) || offT; return `<button type="button" class="btn${d.role === r ? ' pri' : ''}" data-dv-set="${r}" data-key="${key}" aria-pressed="${d.role === r}" ${off || S.ro ? 'disabled' : ''} ${off ? `title="${esc(offT ? (d.target_blocked_why || TGT_DEFAULT) : (d.card_blocked_why || BLOCK_DEFAULT))}"` : ''}>${WORD[r]}</button>`; }).join('')}</div>
-        <button type="button" class="btn" data-dv-forget="${key}" data-name="${esc(d.name)}" ${S.ro ? 'disabled' : ''}>Forget</button></div>`;
-    }).join('');
-    return `${startBox}${rows ? `<div class="dv-list">${rows}</div>` : '<div class="muted">No drive is remembered yet. A new drive asks you once, then it is listed here.</div>'}<div class="muted small">Forget makes a drive ask again the next time it is plugged in.</div><div class="muted small dv-sys" data-dv-sysnote>${sysIgnored.length ? 'System drives are never a card or a backup drive. Ignored now: ' + sysIgnored.map(esc).join(', ') + '.' : 'System drives are never a card or a backup drive. None plugged in.'}</div>`;
+    /* every drive the app knows (GET /api/drives/all): plugged in and not, any role. An older server only has /drives/known (the old shape is mapped here). */
+    const API = { backup: 'target', card: 'card', ignore: 'ignore', off_limits: 'off_limits', choose: '', system: '' };
+    const norm = (d) => d.key !== undefined ? d : { key: d.drive_key, name: d.name, role: d.role === 'target' ? 'backup' : d.role, plugged_in: !!d.attached, capacity: d.size, free: null, last_seen: d.last_seen, group: d.role === 'ignore' ? 'other' : 'main',
+      card_allowed: d.card_allowed, card_blocked_why: d.card_blocked_why, selectable_as_target: d.target_allowed !== false, why: d.target_allowed === false ? d.target_blocked_why : null, can_change_role: true, format_protected: null, chosen_at: d.chosen_at };
+    const cardAllowed = (d) => d.card_allowed !== false;
+    const roleLine = (d) => {
+      const bits = [d.plugged_in ? 'Plugged in' : 'Not plugged in' + (d.last_seen ? ' · last seen ' + when(d.last_seen) + (d.last_seen_mac && d.last_seen_mac !== 'this Mac' ? ' on ' + d.last_seen_mac : '') : '')];
+      if (d.capacity) bits.push(fb(d.capacity));
+      if (d.chosen_at) bits.push('chosen ' + when(d.chosen_at));
+      if (d.free != null) bits.push(fb(d.free) + ' free' + (d.free_is_last_known ? ' when last seen' + (d.free_at ? ' ' + when(d.free_at) : '') : ''));
+      if (d.format_protected === true) bits.push('format-protected'); else if (d.format_protected === false) bits.push('can be formatted only by the Format steps');
+      if ((d.assigned || []).length) bits.push(d.assigned.join(', '));
+      return bits.join(' · ');
+    };
+    const rowHtml = (d) => {
+      const key = esc(d.key), label = { backup: 'Backup drive', card: 'Camera card', ignore: 'Ignored', off_limits: 'Off limits', system: "This Mac's system disk", choose: 'Choose' }[d.role] || d.role;
+      const btns = d.can_change_role === false ? '' : `<div class="dv-role" role="group" aria-label="Role of ${esc(d.name)}">${['card', 'target', 'ignore', 'off_limits'].map((r) => { const cur = (API[d.role] === r), off = r === 'card' && !cardAllowed(d); return `<button type="button" class="btn${cur ? ' pri' : ''}" data-dv-set="${r}" data-key="${key}" data-cur="${esc(d.role)}" data-name="${esc(d.name)}" aria-pressed="${cur}" ${off || S.ro ? 'disabled' : ''} ${off ? `title="${esc(d.card_blocked_why || BLOCK_DEFAULT)}"` : ''}>${WORD[r]}</button>`; }).join('')}</div>`;
+      return `<div class="dv-row" data-key="${key}" data-role="${esc(d.role)}"><div class="dv-rn"><b>${esc(d.name)}</b> <span class="chip${d.role === 'backup' ? ' ok' : ''}">${esc(label)}</span><span class="muted small">${esc(roleLine(d))}</span>${d.why ? `<span class="${d.role === 'off_limits' || d.role === 'system' ? 'muted small' : 'dv-block'}" role="note" data-why>${esc(d.why)}</span>` : ''}${d.role === 'off_limits' ? '<span class="muted small" data-offlimits>Off limits: nothing about this drive is read.</span>' : ''}</div>
+        ${btns}<span class="dv-warn small" data-dv-warn="${key}" hidden role="alert"></span>
+        ${d.can_change_role === false || !String(d.key).startsWith('k') ? '' : `<button type="button" class="btn" data-dv-forget="${key}" data-name="${esc(d.name)}" ${S.ro ? 'disabled' : ''}>Forget</button>`}</div>`;
+    };
+    const all = (known || []).map(norm), main = all.filter((d) => d.group !== 'other'), other = all.filter((d) => d.group === 'other');
+    const otherHtml = other.length ? `<details class="dv-other" data-dv-other${window.__dvOtherOpen ? ' open' : ''}><summary>Other drives (${other.length}): ignored, off limits and system disks. Visible, not offered as backup targets.</summary><div class="dv-list">${other.map(rowHtml).join('')}</div></details>` : '';
+    return `${startBox}${main.length ? `<div class="dv-list">${main.map(rowHtml).join('')}</div>` : '<div class="muted">No drive is remembered yet. A new drive asks you once, then it is listed here.</div>'}${otherHtml}<div class="muted small">Every role is yours to set here. Forget makes a drive ask again the next time it is plugged in.</div>`;
   }
   async function refreshKnown() {
     const p = $('#dv-panel'); if (!p) return;
-    try { const r = await fetch('/api/drives/known'); if (!r.ok) throw new Error(r.statusText); const j = await r.json(); known = Array.isArray(j) ? j : j.drives || j.pending || []; }
+    try {
+      let r = await fetch('/api/drives/all'); if (!r.ok) r = await fetch('/api/drives/known');
+      if (!r.ok) throw new Error(r.statusText); const j = await r.json(); known = Array.isArray(j) ? j : j.drives || j.pending || [];
+    }
     catch (e) { p.innerHTML = `<div class="note bad">The remembered list did not load. <span class="muted">${esc(e.message)}</span></div>`; return; }
     p.innerHTML = knownHtml();
   }
@@ -167,6 +187,11 @@
     const b = e.target.closest && e.target.closest('#dv-panel button'); if (!b || S.ro) return;
     if (b.dataset.dvSet) {
       if (b.getAttribute('aria-pressed') === 'true') return;
+      if (b.dataset.cur === 'off_limits' && b.dataset.confirmed !== '1') {                 /* leaving Off limits: ONE plain warning line, then his second click takes his choice */
+        const w = $(`#dv-panel [data-dv-warn="${CSS.escape(b.dataset.key)}"]`);
+        if (w) { w.hidden = false; w.textContent = b.dataset.name + ' is set to Off limits so the app never reads it. Changing this lets the app read it. Click ' + WORD[b.dataset.dvSet] + ' again to confirm.'; }
+        b.dataset.confirmed = '1'; return;
+      }
       try { await api('/drives/' + encodeURIComponent(b.dataset.key) + '/choose', { role: b.dataset.dvSet }); toast('Saved: ' + WORD[b.dataset.dvSet]); await refreshKnown(); const nb = $(`#dv-panel [data-dv-set="${b.dataset.dvSet}"][data-key="${CSS.escape(b.dataset.key)}"]`); if (nb) nb.focus(); }
       catch (er) { toast(er.message, 5000); }
     } else if (b.dataset.dvForget) {
@@ -174,5 +199,6 @@
       catch (er) { toast(er.message, 5000); }
     }
   });
-  window.DITDrives = { refresh, pending: () => list.slice(), mountKnown, known: () => (known || []).slice() };
+  document.addEventListener('toggle', (e) => { if (e.target && e.target.matches && e.target.matches('[data-dv-other]')) window.__dvOtherOpen = e.target.open; }, true);      /* the "Other drives" group stays as he left it across repaints */
+  window.DITDrives = { refresh, pending: () => list.slice(), mountKnown, known: () => (known || []).filter((d) => d.drive_key !== undefined || String(d.key).startsWith('k')).map((d) => d.drive_key !== undefined ? d : { drive_key: d.key, name: d.name, size: d.capacity, fs: null, role: d.role === 'backup' ? 'target' : d.role, chosen_at: null, attached: !!d.plugged_in, card_allowed: d.card_allowed, card_blocked_why: d.card_blocked_why, target_allowed: d.selectable_as_target !== false, target_blocked_why: d.why }) };
 })();

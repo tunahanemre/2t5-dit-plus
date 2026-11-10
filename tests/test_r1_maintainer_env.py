@@ -58,7 +58,7 @@ def test_loading_the_env_file_gives_exactly_the_old_defaults():
                     " 'SECRETS': config.SECRETS, 'REPL_TOKEN_FILE': config.REPL_TOKEN_FILE, 'WHEELHOUSE': config.WHEELHOUSE,"
                     " 'assets_url': config.DEFAULTS['assets_url'], 'legacy': config.LEGACY_ASSETS_URL,"
                     " 'company': reports2.HEADER_DEFAULT['company'], 'fps': config.flag_fps(), 'extra': drive_detect.DEFAULT_EXTRA_PATHS,"
-                    " 'ALIASES': door.ALIASES, 'a001': guard.excluded_name('A001'), 'decoders0': decoders.decoder_dirs()[0]}))")
+                    " 'ALIASES': door.ALIASES, 'a001': guard.legacy_excluded_name('A001'), 'decoders0': decoders.decoder_dirs()[0]}))")
     for k, v in OLD.items():
         if k == "assets_url":
             assert got["assets_url"] == v and got["legacy"] == v
@@ -82,7 +82,7 @@ def test_the_same_protections_hold_with_the_env_loaded(tmp_path):
                     " 'host_ts': config.host_name_ok('mini.tailnet-example.ts.net'), 'host_other': config.host_name_ok('evil.example.com'), 'host_local': config.host_name_ok('box.local'),"
                     " 'gd': config.on_google_drive('/Users/x/Library/CloudStorage/GoogleDriveACCOUNT/My Drive/x'), 'plain_drive': config.on_google_drive('/Volumes/CARD_A/x'),"
                     " 'comfy': mediafacts.probe('/Volumes/Z/ModelLibrary (GDrive)/a.mov'), 'off': syncplus.off_limits('/Volumes/A001/x'), 'sys': guard.system_volume_name('STUDIO-ARCHIVE-A'),"
-                    " 'exc': guard.excluded_name('STUDIO-SYS-01 1'), 'dc': guard.is_drive_copy('STUDIO-SYS-02 1')}))" % str(root))
+                    " 'exc': guard.legacy_excluded_name('STUDIO-SYS-01 1'), 'dc': guard.is_drive_copy('STUDIO-SYS-02 1')}))" % str(root))
     assert got["arch1"] == "named drive 2T5-STORE" and got["arch2"].startswith("named drive 4TEX01") and got["arch3"] is None
     assert got["marker"] == "carries the marker .system-vault-id" and got["sent"] == ".system-vault-id" and got["name_blocked"] == "named drive 2T5-X"
     assert got["host_ts"] is True and got["host_other"] is False and got["host_local"] is True

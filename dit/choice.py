@@ -11,14 +11,81 @@ Match rule (find): the UUID alone, or the serial plus the same name. So a card r
 same label) is still the remembered card; a drive reformatted under another label asks again. That is deliberate: asking again is cheap, taking
 the wrong volume for a card is not.
 
-This table is per Mac and is NOT in repl.TABLES: nothing here syncs (drives are plugged into one Mac at a time; the other Mac asks for itself).
+Since 2026-11-10 this table IS replicated between the Macs (dual.SHARED / STAMPED): the role of a drive is his and is the same on both. Roles are card / target (backup) / ignore / off_limits.
 """
 from __future__ import annotations
 import hashlib, logging, os, re, subprocess, time
 from . import audit, config, db, guard
 
 log = logging.getLogger("dit.choice")
-ROLES = ("card", "target", "ignore")
+ROLES = ("card", "target", "ignore", "off_limits")          # off_limits: the app never reads, scans, copies to or writes it (2026-11-10). Set only from the app window.
+
+
+def refresh_registry():
+    """Load the roles that exclude a drive into guard (the in-memory view of this table): every Off limits row, and the default Ignore rows (source 'default', matched by name until the drive is
+    first seen and adopts its UUID). A plain Ignore he chose for one card is matched by the normal remembered-drive logic (UUID / serial), never by name."""
+    names, uuids = {}, {}
+    for r in db.q("SELECT name, volume_uuid, role, source FROM drive_choice WHERE role='off_limits' OR (role='ignore' AND source='default')"):
+        dc = bool(r["name"]) and guard.is_drive_copy(r["name"])
+        if r["name"]:
+            names[_norm(r["name"])] = (r["role"], dc)
+        if r["volume_uuid"]:
+            uuids[r["volume_uuid"].upper()] = (r["role"], dc)
+    guard.set_registry(names, uuids)
+
+
+def seed_roles():
+    """ONCE per database (setting role_seed_v2): the defaults of today's rules, written as ordinary drive_choice rows that he can change in the app. Reads only the old env lists
+    (DIT_EXCLUDED_VOLUMES / DIT_EXCLUDED_UUIDS / DIT_OFF_LIMITS_VOLUMES / DIT_DRIVE_COPY_VOLUME); touches no volume.
+      * the excluded volume of DIT_EXCLUDED_VOLUMES ("excluded always as a DIT target")  -> Ignore
+      * the Drive-copy volume (the live cloud mirror)                                   -> Ignore
+      * the off-limits drive of DIT_OFF_LIMITS_VOLUMES ("off limits": never read, list, scan or write) -> Off limits (by name and by the excluded UUID)
+    Everything else is NOT seeded: the popup asks. A later choice of his is never overwritten: a row that exists is left alone, and the
+    flag means this never runs again."""
+    if db.one("SELECT value FROM setting WHERE key='role_seed_v2'"):
+        refresh_registry()
+        return 0
+    off = {x.lower() for x in config.OFF_LIMITS_VOLUMES}
+    n = 0
+
+    def add(key, role, name, uuid=None):
+        nonlocal n
+        if db.one("SELECT 1 FROM drive_choice WHERE drive_key=? OR (volume_uuid IS NOT NULL AND volume_uuid=?) OR (source='default' AND lower(name)=lower(?))", (key, uuid or "-", name or "-")):
+            return
+        db.run("INSERT INTO drive_choice(drive_key,role,name,serial,volume_uuid,size,fs,family,source,chosen_at,last_seen) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+               (key, role, name, None, uuid, 0, None, None, "default", db.now(), None))
+        n += 1
+    off_names = [x for x in config.EXCLUDED_VOLUMES if x.lower() in off]
+    for u in config.EXCLUDED_UUIDS:
+        add("k" + hashlib.sha1(("seed|uuid|" + u).encode()).hexdigest()[:14], "off_limits", off_names[0] if off_names else None, u)
+    for nm in config.EXCLUDED_VOLUMES:
+        add("k" + hashlib.sha1(("seed|name|" + _norm(nm)).encode()).hexdigest()[:14], "off_limits" if nm.lower() in off else "ignore", nm)
+    if config.DRIVE_COPY_VOLUME:
+        add("k" + hashlib.sha1(("seed|name|" + _norm(config.DRIVE_COPY_VOLUME)).encode()).hexdigest()[:14], "ignore", config.DRIVE_COPY_VOLUME)
+    db.set_setting("role_seed_v2", db.now())
+    audit.log("drive_roles_seeded", rows=n)
+    refresh_registry()
+    return n
+
+
+def repair_stale_system_ignores_once():
+    """ONCE (setting role_repair_v2). Before this build a 2T5- name or a vault marker made a drive 'system, never a backup drive'; a click on Ignore at the popup (the only way out)
+    left an Ignore row for it. Those rows are not his decision about the drive: delete the Ignore rows (source 'user') of drives named in the old DIT_SYSTEM_VOLUMES list so the app asks again
+    ("choose"). The SEEDED default rows and every row of another role are untouched. Each deleted row goes in full to the audit log (restore: INSERT it back)."""
+    if db.one("SELECT value FROM setting WHERE key='role_repair_v2'"):
+        return 0
+    if not config.SYSTEM_VOLUMES:
+        return 0
+    n = 0
+    for r in db.q("SELECT * FROM drive_choice WHERE role='ignore' AND source='user'"):
+        if guard.system_volume_name(r["name"]) and not guard.is_drive_copy(r["name"]) and not guard.legacy_excluded_name(r["name"]):
+            audit.log("drive_choice_repair", drive=r["name"], key=r["drive_key"], row={k: r[k] for k in r.keys()}, why="an Ignore left over from the old 'system drive' rule; the app asks again")
+            db.run("DELETE FROM drive_choice WHERE drive_key=?", (r["drive_key"],))
+            n += 1
+    db.set_setting("role_repair_v2", db.now())
+    audit.log("drive_roles_repaired", cleared=n)
+    refresh_registry()
+    return n
 SMALL_CARD_MAX = 512 * 10**9          # an empty volume up to this size is offered as a card; a bigger one as a backup drive
 
 
@@ -72,6 +139,13 @@ def find(v):
         r = db.one("SELECT * FROM drive_choice WHERE volume_uuid=?", (v["volume_uuid"],))
         if r:
             return r
+    if v.get("name"):
+        r = db.one("SELECT * FROM drive_choice WHERE source='default' AND volume_uuid IS NULL AND lower(name)=?", (_norm(v["name"]),))
+        if r:                                                 # a seeded default meets its drive for the first time: it learns the drive's UUID and serial, the role stays
+            db.run("UPDATE drive_choice SET volume_uuid=?, serial=COALESCE(?,serial), size=?, fs=? WHERE drive_key=?", (v.get("volume_uuid"), v.get("hw_serial"), v.get("capacity"), v.get("fs"), r["drive_key"]))
+            r = db.one("SELECT * FROM drive_choice WHERE drive_key=?", (r["drive_key"],))
+            refresh_registry()
+            return r
     if usable_serial(v.get("hw_serial")):
         rows = db.q("SELECT * FROM drive_choice WHERE serial=? AND lower(name)=?", (v["hw_serial"], _norm(v.get("name"))))
         if len(db.q("SELECT 1 FROM drive_choice WHERE serial=?", (v["hw_serial"],))) <= 1 and len(rows) == 1 and _layout_fits(rows[0], v):
@@ -106,7 +180,7 @@ def suggest(v, kind, why):
     """-> (suggestion, plain-words why). Shallow: root listing only."""
     blocked = card_blocked(v)
     if blocked:
-        return "ignore", "This looks like one of your own storage drives (%s), not a camera card." % blocked
+        return "target", "This looks like one of your own storage drives (%s), not a camera card. Use it as a backup drive, or choose Ignore." % blocked
     if kind == "card":
         return "card", "It has a camera card layout%s." % ((" (" + v["family"] + ")") if v.get("family") else "")
     if kind == "drive":
@@ -122,7 +196,7 @@ def suggest(v, kind, why):
 
 def target_blocked(v):
     """Why this volume can never be a backup drive (the system-drive text), or None. The UI contract: target_allowed / target_blocked_why (2026-11-09)."""
-    return guard.system_refusal(v.get("mount"), v.get("name"), v.get("volume_name"))
+    return guard.system_refusal(v.get("mount"), v.get("name"), v.get("volume_name"), uuid=v.get("volume_uuid"))
 
 
 def pending_item(v):
@@ -146,6 +220,7 @@ def remember(v, role, source="user"):
         db.run("INSERT INTO drive_choice(drive_key,role,name,serial,volume_uuid,size,fs,family,source,chosen_at,last_seen) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                (key, role, v.get("name"), v.get("hw_serial"), v.get("volume_uuid"), v.get("capacity"), v.get("fs"), v.get("family"), source, db.now(), db.now()))
     audit.log("drive_choice", drive=v.get("name"), key=key, role=role, source=source)
+    refresh_registry()
     return key
 
 
@@ -157,12 +232,13 @@ def touch(row, v):
 
 def set_role(key, role):
     if role not in ROLES:
-        raise ValueError("role is card, target or ignore")
+        raise ValueError("role is card, target, ignore or off_limits")
     r = db.one("SELECT * FROM drive_choice WHERE drive_key=?", (key,))
     if not r:
         raise KeyError("no remembered drive %s" % key)
     db.run("UPDATE drive_choice SET role=?, source='user', chosen_at=? WHERE drive_key=?", (role, db.now(), key))
     audit.log("drive_choice", drive=r["name"], key=key, role=role, source="user", was=r["role"])
+    refresh_registry()
     return r
 
 
@@ -172,21 +248,20 @@ def forget(key):
         raise KeyError("no remembered drive %s" % key)
     db.run("DELETE FROM drive_choice WHERE drive_key=?", (key,))        # a remembered answer, not media; the drive row and its project assignments stay as they were
     audit.log("drive_forgotten", drive=r["name"], key=key, was=r["role"])
+    refresh_registry()
     return r
 
 
 def remembered(hub=None):
     out = []
     for r in db.q("SELECT * FROM drive_choice ORDER BY name, drive_key"):
-        if guard.silent_system(r["name"], uuid=r["volume_uuid"]):      # a system, excluded or Drive-copy volume is never listed, even with a leftover row: it shows only in the quiet "System drives ..." note
-            continue
         att = None
         if hub is not None:
             for m, v in hub.vols.items():
                 if v.get("drive_key") == r["drive_key"]:
                     att = m
         av = hub.vols.get(att) if (hub is not None and att) else None
-        tb = target_blocked(av) if av else guard.system_refusal(None, r["name"])
+        tb = target_blocked(av) if av else guard.system_refusal(None, r["name"], uuid=r["volume_uuid"])
         out.append({"drive_key": r["drive_key"], "name": r["name"], "role": r["role"], "size": r["size"], "fs": r["fs"], "serial": r["serial"], "volume_uuid": r["volume_uuid"],
                     "source": r["source"], "chosen_at": r["chosen_at"], "last_seen": r["last_seen"], "attached": att is not None, "mount": att,
                     "card_allowed": name_blocked(r["name"]) is None, "card_blocked_why": name_blocked(r["name"]),
@@ -249,7 +324,7 @@ def cleanup_seeded_once():
         return 0
     n = 0
     for r in db.q("SELECT * FROM drive_choice WHERE source='seed'"):
-        if not (guard.system_volume_name(r["name"]) or guard.excluded_name(r["name"]) or guard.excluded_uuid(r["volume_uuid"])):
+        if not (guard.system_volume_name(r["name"]) or guard.legacy_excluded_name(r["name"]) or guard.legacy_excluded_uuid(r["volume_uuid"])):
             continue
         row = {k: r[k] for k in r.keys()}
         audit.log("drive_choice_cleanup", drive=r["name"], key=r["drive_key"], row=row, why="seeded as a backup drive by an old build; it is a system or excluded volume")

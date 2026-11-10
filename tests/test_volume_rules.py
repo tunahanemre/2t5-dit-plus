@@ -19,7 +19,7 @@ def test_ws01_decoy_is_excluded_never_probed_never_classified_never_a_job(w):
     m = _mkvol(w, "STUDIO-SYS-01", ".system-mount-sentinel")
     w.hub._attach(m)
     v = w.hub.vols[m]
-    assert v["kind"] == "system" and "excluded" in v["why"]
+    assert v["kind"] == "system" and v["role"] == "ignore" and "Ignore" in v["why"]                  # 2026-11-10: STUDIO-SYS-01 is a seeded default role (Ignore) that he can change in the app
     assert not db.q("SELECT id FROM job") and not db.q("SELECT id FROM drive")
     with pytest.raises(ValueError):
         w.hub.mark_card(m)
@@ -29,18 +29,21 @@ def test_ws01_decoy_is_excluded_never_probed_never_classified_never_a_job(w):
 
 
 def test_ws02_ws03_ws04_are_never_cards_even_when_they_look_like_one(w):
-    for nm in ("STUDIO-SYS-02", "STUDIO-SYS-03", "STUDIO-SYS-04"):
+    m = _mkvol(w, "STUDIO-SYS-02")
+    kind, why = volumes.classify({"mount": m, "name": "STUDIO-SYS-02", "internal": False, "disk_image": True})
+    assert kind == "system" and "Drive-copy" in why, (kind, why)                           # the Drive copy keeps its own lock (drive_copy_enabled), not a role
+    for nm in ("STUDIO-SYS-03", "STUDIO-SYS-04"):                                                  # 2026-11-10: ordinary drives the popup asks about (any external drive can be a backup by his click) ...
         m = _mkvol(w, nm)
         kind, why = volumes.classify({"mount": m, "name": nm, "internal": False, "disk_image": True})
-        assert kind == "system" and "never a card" in why, (nm, kind, why)                 # post-deploy 2026-11-09: silently "system" (it used to be "unclassified" and asked)
+        assert kind == "unclassified" and "never a card" in why, (nm, kind, why)             # ... and still NEVER a camera card (cards are what gets formatted)
         with pytest.raises(ValueError):
             w.hub.mark_card(m) if m in w.hub.vols else (_ for _ in ()).throw(ValueError("not attached"))
     m = _mkvol(w, "STUDIO-SYS-04", ".system-mount-sentinel")
     kind, _ = volumes.classify({"mount": m, "name": "STUDIO-SYS-04", "internal": False, "disk_image": True})
-    assert kind == "system"                                                                 # its own mount sentinel does NOT make it a drive; Prepare writes .2t5-dit-drive (STUDIO-SYS-04 may be a target, 2026-11-07)
+    assert kind == "unclassified"                                                           # its own mount sentinel does not make it a drive; Prepare (his click) writes .2t5-dit-drive
     m = _mkvol(w, "STUDIO-SYS-03", ".2t5-dit-drive")
     kind, _ = volumes.classify({"mount": m, "name": "STUDIO-SYS-03", "internal": False, "disk_image": True})
-    assert kind == "system"                                                                 # review dp-2 (2026-11-09): a system drive is never a destination, even with a stray .2t5-dit-drive; never a card either
+    assert kind == "drive"                                                                  # a prepared backup drive, whatever it is called
 
 
 def test_system_volumes_are_written_only_under_the_dedicated_folder(w):
@@ -75,7 +78,7 @@ def test_a001_is_off_limits_like_ws01_never_probed_classified_indexed_or_written
     m = _mkvol(w, "A001")                                                    # looks exactly like a camera card (DCIM/100GOPRO)
     w.hub._attach(m)
     v = w.hub.vols[m]
-    assert v["kind"] == "system" and "excluded" in v["why"] and "volume_uuid" not in v          # not probed: no diskutil facts were read
+    assert v["kind"] == "system" and v["role"] == "off_limits" and "volume_uuid" not in v          # not probed: no diskutil facts were read
     assert not db.q("SELECT id FROM job") and not db.q("SELECT id FROM drive")
     assert volumes.classify({"mount": m, "name": "A001", "internal": False, "disk_image": True})[0] == "system"
     with pytest.raises(ValueError):
