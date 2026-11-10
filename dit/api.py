@@ -155,7 +155,7 @@ def state(hub):
                 j = db.one("SELECT * FROM job WHERE source_uuid IS NULL AND (source_name=? OR source_name=?) ORDER BY id DESC LIMIT 1", (v["name"], chain.base_name(v["name"])))
             c = {"key": "c:%s" % (v.get("volume_uuid") or v["name"]), "type": "card", "name": v["name"], "serial": v.get("hw_serial"), "capacity": v.get("capacity"), "uuid": v.get("volume_uuid"),
                  "family": v.get("family"), "read_only": bool(v.get("readonly_mount")), "ro_note": v.get("ro_note"),
-                 "drive_key": v.get("drive_key"), "awaiting_copy": bool(hub.card_awaiting(v)), "mount": m}
+                 "drive_key": v.get("drive_key") or choice.make_key(v), "awaiting_copy": bool(hub.card_awaiting(v)), "mount": m}
             if j and j["state"] == "cancelled":
                 seen_jobs.add(j["id"])                                   # a cancelled job with nothing copied is not the card's story: the card shows its own waiting state
                 j = None
@@ -168,14 +168,14 @@ def state(hub):
                     log.exception("replug sentence")
             if c["awaiting_copy"]:
                 nt = bool(v.get("no_target"))
-                c.update({"state": "waiting_copy", "copied": False, "copy_chosen": bool(v.get("copy_chosen")), "project_set": bool(proj), "no_target": nt, "identity": None, "identity_reason": None, "can_resolve": False,
-                          "label": ("Waiting: no backup drive selected" if nt else "No project is set: pick or create it on the Offload page, then press Start" if not proj else "Ready: press Start to copy this card") if (v.get("copy_chosen") or nt) else "Remembered card: press Copy this card to start"})
-                if proj:
-                    c["backup_ready"] = bool(hub.backup_ready(proj["id"])[0])
+                br = bool(hub.backup_ready(proj["id"])[0]) if proj else False
+                lbl = ("Waiting: no backup drive selected" if nt else "No project is set: pick or create one below, then press Start offload" if not proj else "Ready: press Start offload to copy this card") if (v.get("copy_chosen") or nt) else ("No project is set: pick or create one below, then press Start offload" if not proj else ("Ready: press Start offload to copy this card" if br else "Waiting: choose a backup drive below, then press Start offload"))
+                c.update({"state": "waiting_copy", "copied": False, "copy_chosen": bool(v.get("copy_chosen")), "project_set": bool(proj), "no_target": nt, "backup_ready": br, "identity": None, "identity_reason": None, "can_resolve": False, "label": lbl})
             elif j:
                 pass
             elif v.get("pending_project") or not proj:
-                c.update({"state": "waiting", "label": "No active project: pick one and it starts by itself" if not proj else "Identifying"})
+                auto = db.get_setting("card_start", "ask") == "auto"
+                c.update({"state": "waiting", "copied": False, "backup_ready": False, "label": ("No active project: pick or create one below, choose a backup drive, and it starts by itself" if auto else "No active project: pick or create one below, choose a backup drive, then press Start offload") if not proj else "Identifying"})
             else:
                 c.update({"state": "queued", "label": "Starting: the copy begins in a moment"})      # no job, nothing it waits for: the housekeeping pass (resume_waiting_cards) starts it within seconds; never a bare "Identifying"
             cards.append(c)

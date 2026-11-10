@@ -161,10 +161,18 @@
   const card = (st, f) => (st.cards || []).find(f);
   function assignGuess(driveId, role) {
     return (st) => {
-      const d = card(st, (c) => c.type === 'drive' && String(c.drive_id) === String(driveId)); if (!d) throw new Error('not a tile');
+      let d = card(st, (c) => c.type === 'drive' && String(c.drive_id) === String(driveId));
+      if (!d) {
+        let bc = null;
+        (st.cards || []).forEach((c) => { if (!bc && Array.isArray(c.backup_choices)) bc = c.backup_choices.find((x) => String(x.drive_id) === String(driveId)); });
+        if (!bc) throw new Error('not a tile');
+        d = { key: 'd:' + bc.drive_id, type: 'drive', drive_id: bc.drive_id, name: bc.name, attached: !!bc.plugged_in, state: bc.plugged_in ? 'Assigned' : 'Not attached', role, free: bc.free };
+        st.cards = (st.cards || []).concat([d]);
+      }
       (st.cards || []).forEach((c) => { if (c.type === 'drive' && c !== d && c.role === role) { c.role = null; if (c.state === 'Assigned') c.state = 'Unassigned'; } });
       d.role = role; if (d.state === 'Unassigned') d.state = 'Assigned';
-      (st.cards || []).forEach((c) => { if (c.type === 'card' && Array.isArray(c.backup_choices)) { c.backup_ready = true; c._guess = role + driveId; } });
+      const anyReady = (st.cards || []).some((x) => x.type === 'drive' && (x.role === 'A' || x.role === 'B') && x.attached !== false);
+      (st.cards || []).forEach((c) => { if (c.type === 'card' && Array.isArray(c.backup_choices)) { c.backup_ready = anyReady; c._guess = role + driveId; } });
     };
   }
   const repaintNew = (p) => { if (p) p.then(() => { if (window.DITNewCard) DITNewCard.render(true); }); };
@@ -172,16 +180,16 @@
     const b = ev.target.closest && ev.target.closest('button'); if (!b || b.disabled || b.getAttribute('aria-disabled') === 'true') return;
     const d = b.dataset, a = d.a;
     if (a === 'assigntile') { const role = d.role; guess(assignGuess(d.id, role), (p) => p === '/drive/assign'); toast('Assigned as Copy ' + role); return; }
-    if (d.chAssign) { const role = d.chR; repaintNew(guess(assignGuess(d.chAssign, role), (p) => p === '/drive/assign')); toast('Copy ' + role + ' chosen'); return; }
+    if (d.chAssign && S.st && S.st.project) { const role = d.chR; repaintNew(guess(assignGuess(d.chAssign, role), (p) => p === '/drive/assign')); toast('Copy ' + role + ' chosen'); return; }
     if (a === 'pause' || a === 'retry') {
       const pause = a === 'pause', id = d.id;
       guess((st) => { const c = card(st, (x) => String(x.job_id) === String(id)); if (!c) throw new Error('gone'); c.state = pause ? 'paused' : 'running'; c.label = pause ? 'Pausing...' : 'Retrying...'; if (pause) c.progress = null; },
         (p) => p === '/job/' + id + '/' + a);
       toast(pause ? 'Pausing' : 'Retrying'); return;
     }
-    if (d.ncStart !== undefined && b.hasAttribute('data-nc-start')) {
-      const key = d.ncStart;
-      repaintNew(guess((st) => { const c = card(st, (x) => x.type === 'card' && x.drive_key === key); if (!c) throw new Error('gone'); c.awaiting_copy = false; c.state = 'running'; c.label = 'Starting...'; c.progress = { frac: 0, phase: 'Starting', speed: 0, eta: null, files_done: 0, files_total: 0 }; },
+    if ((d.ncStart !== undefined && b.hasAttribute('data-nc-start')) || (a === 'startcard' && d.driveKey)) {
+      const key = b.hasAttribute('data-nc-start') ? d.ncStart : d.driveKey, mount = d.mount || '';
+      repaintNew(guess((st) => { const c = card(st, (x) => x.type === 'card' && x.drive_key === key && (!mount || x.mount === mount)) || card(st, (x) => x.type === 'card' && x.drive_key === key); if (!c) throw new Error('gone'); c.awaiting_copy = false; c.state = 'running'; c.label = 'Starting...'; c.progress = { frac: 0, phase: 'Starting', speed: 0, eta: null, files_done: 0, files_total: 0 }; },
         (p) => p === '/drives/' + encodeURIComponent(key) + '/start'));
       return;
     }

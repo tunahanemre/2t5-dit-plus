@@ -961,7 +961,10 @@ def _veject(q, body, h):
     except (ValueError, KeyError) as e: return 400, {"error": str(e.args[0]) if e.args else str(e)}
 
 @route("POST", "/api/drive/assign")
-def _da(q, body, h): projects.assign_drive(int(body["drive_id"]), int(body["project_id"]), body["role"], bool(body.get("force"))); HUB.reconcile_jobs(); return {"ok": True}
+def _da(q, body, h):
+    projects.assign_drive(int(body["drive_id"]), int(body["project_id"]), body["role"], bool(body.get("force")))
+    if not body.get("defer_reconcile"): HUB.reconcile_jobs()
+    return {"ok": True}
 
 @route("POST", "/api/drive/unassign")
 def _dua(q, body, h):

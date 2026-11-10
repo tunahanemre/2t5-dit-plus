@@ -62,7 +62,7 @@
     } catch (e) { if (msg) msg.textContent = e.message || 'The details were not saved.'; }
     busy = false;
   }
-  document.addEventListener('toggle', (e) => { const t = e.target; if (t && t.id === 'pj-details') keep.open.pe = t.open; if (t && t.id === 'np-more') keep.open.pn = t.open; }, true);
+  document.addEventListener('toggle', (e) => { const t = e.target; if (t && t.id === 'pj-details') keep.open.pe = t.open; if (t && t.id === 'np-more') keep.open.pn = t.open; if (t && t.dataset && t.dataset.pdOpen) keep.open[t.dataset.pdOpen] = t.open; }, true);
   document.addEventListener('input', (e) => {
     const i = e.target; if (!i || !i.dataset || !i.dataset.pd) return;
     const g = i.closest('[data-pd-grid]'); if (g) (keep.draft[g.dataset.pdGrid] = keep.draft[g.dataset.pdGrid] || {})[i.dataset.pd] = i.value;
@@ -75,5 +75,6 @@
   });
   let t = null;
   new MutationObserver(() => { if (t) cancelAnimationFrame(t); t = requestAnimationFrame(() => { enhance().catch(() => {}); }); }).observe(document.body, { childList: true, subtree: true });
-  window.DITProjDetails = { read, enhance, FIELDS };
+  const clearDraft = (prefix) => { delete keep.draft[prefix]; delete keep.open[prefix]; };
+  window.DITProjDetails = { read, enhance, FIELDS, grid, loadDefaults, defaults: () => defaults || {}, keep, clearDraft };
 })();
