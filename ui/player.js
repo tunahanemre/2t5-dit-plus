@@ -134,6 +134,7 @@
     V.addEventListener('error', () => { if (P.mode === 'video') { P.mode = 'still'; stateBanner('The picture could not be played here. Showing exact frames instead.', 'warn'); showStill(P.frame); } });
     requestAnimationFrame(() => root.classList.add('on'));
     drawStatic(); loadInfo().then(() => { const b = $('[data-pl="play"]', root); if (b && !b.disabled) b.focus(); });
+    if (window.DITLocate && !c.standalone) DITLocate.player(P);                                   /* OBJECT FINDER: Objects (boxes on demand) and Find objects in the view tools (ui/locate.js) */
     return P;
   }
   function close(silent) {

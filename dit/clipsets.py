@@ -11,7 +11,7 @@ import json, re, threading, time
 from . import api, db, dual, node
 
 FILTER_KEYS = ("scene", "take", "camera", "day", "card", "rating", "label", "flag", "circled", "synced", "kind", "project_id", "object", "objects_min")
-PER = {"scene": "scene", "camera": "camera", "day": "day", "card": "card"}
+PER = {"scene": "scene", "camera": "camera", "day": "day", "card": "card", "object": "object"}
 _cache = {"at": 0.0, "key": None, "rows": None}
 _clock = threading.Lock()
 TTL = 2.0
@@ -326,6 +326,8 @@ def create_manual(name, clip_ids):
 def per_values(by, project_id=None):
     if by not in PER:
         raise ValueError("by is one of: " + ", ".join(PER))
+    if by == "object":
+        return _object_values(project_id)
     key = PER[by]
     vals = {}
     for x in rows():
@@ -338,8 +340,17 @@ def per_values(by, project_id=None):
     return sorted(vals.values(), key=lambda s: (len(s), s))
 
 
+def _object_values(project_id=None, limit=40):
+    """The labels the object finder found (on at least one clip), most clips first; with a project, only in that project's clips.  None found yet -> a plain refusal with the next step."""
+    rs = db.q("SELECT t.label, COUNT(*) n FROM locate_tag t JOIN job j ON j.id=t.job_id %s GROUP BY t.label ORDER BY n DESC, t.label LIMIT ?"
+              % ("WHERE j.project_id=?" if project_id is not None else ""), ((int(project_id), limit) if project_id is not None else (limit,)))
+    if not rs:
+        raise ValueError("no objects found yet. Press Find objects first; the collections can be made as soon as the first clips have results")
+    return [r["label"] for r in rs]
+
+
 def create_per(by, project_id=None):
-    """One smart collection per distinct value of scene | camera | day | card. A value that already has a live collection with the same filter is skipped.
+    """One smart collection per distinct value of scene | camera | day | card | object. A value that already has a live collection with the same filter is skipped.
     -> {"created": [...], "skipped": n}"""
     if by not in PER:
         raise ValueError("by is one of: " + ", ".join(PER))
@@ -349,7 +360,7 @@ def create_per(by, project_id=None):
             raise ValueError("unknown project")
     else:
         project_id = None
-    label = {"scene": "Scene", "camera": "Camera", "day": "Day", "card": "Card"}[by]
+    label = {"scene": "Scene", "camera": "Camera", "day": "Day", "card": "Card", "object": "Object"}[by]
     live_existing = {(r["project_id"], r["source_json"]) for r in db.q("SELECT * FROM collection WHERE kind='smart'") if _live(r)}
     created, skipped = [], 0
     for v in per_values(by, project_id):

@@ -77,7 +77,7 @@
   function card(c, i) {
     const k = key(c), snd = c.kind === 'sound', cl = camLetter(c.camera), l0 = linkOf(c);
     return `<article class="clr cc ${snd ? 'snd' : 'vid'}${cl && !snd ? ' cam-' + cl : ''}${l0 && snd ? ' ' + pcl(l0.group) : ''}${LL().sel.has(k) ? ' sel' : ''}${snd && c.link && c.link.links && c.link.links.some((x) => /^camera-wav/.test(x.method || '')) ? ' camwav' : ''}" data-k="${esc(k)}" data-i="${i}" data-kind="${esc(c.kind || 'video')}" data-cc>
-      ${thumb(c, true)}<div class="cc-nm">${nameBtn(c)}</div>${statusLine(c)}${btnRow(c)}</article>`;
+      ${thumb(c, true)}<div class="cc-nm">${nameBtn(c)}</div>${statusLine(c)}${window.DITLocate ? DITLocate.cardRow(c) : ''}${btnRow(c)}</article>`;
   }
 
   /* ---------- option B: the sound card under its video, folded or open ---------- */
@@ -98,6 +98,7 @@
         <button type="button" class="cs-tg" data-cstog aria-expanded="${o}" aria-label="${o ? 'Fold' : 'Unfold'} the sound card ${esc(nameOf(c))}" title="${o ? 'Fold' : 'Unfold'}">${CHEV}</button></div>
       <div class="cs-w inv"><div class="cs-in"><div class="cs-trk" title="${trackLine(c)}">${trackLine(c)}</div></div></div>
       <div class="cs-w"><div class="cs-in">${statusLine(c)}</div></div>
+      ${window.DITLocate ? '<div class="cs-w"><div class="cs-in"><div class="cc-ob" aria-hidden="true"></div></div></div>' : ''}
       <div class="cs-w"><div class="cs-in">${btnRow(c)}</div></div></article>`;
   }
   /* the grid body: option A = one card after another (slate.js arranges a sound right after its first video); option B = a stack per video with its sound cards under it */
@@ -123,7 +124,7 @@
     return {
       col: `<button type="button" class="btn" id="lcol" aria-pressed="${C.colOn}" hidden>Collections</button>`,
       snd: `<span class="lsnd" id="lsnd" role="group" aria-label="Sound cards (grid)"><span class="lsnd-l">Sound cards</span><span class="subnav" id="lsndfo" role="group" aria-label="Sound cards under video"><button type="button" data-fold="1" aria-pressed="${C.fold}">Folded</button><button type="button" data-fold="0" aria-pressed="${!C.fold}">Open</button></span></span>`,
-      sel: `<div class="selbar" id="selbar" role="region" aria-label="Selection" hidden><button type="button" class="selcount" id="selcount" data-seldrw aria-controls="seldrw" aria-expanded="false">0 selected</button><button type="button" class="btn" data-seldrw>Set fields...</button><button type="button" class="btn" data-bproxy>Make proxies...</button><button type="button" class="btn" data-bexport>Export...</button><button type="button" class="btn ghost" data-bnone>Clear</button></div>`
+      sel: `<div class="selbar" id="selbar" role="region" aria-label="Selection" hidden><button type="button" class="selcount" id="selcount" data-seldrw aria-controls="seldrw" aria-expanded="false">0 selected</button><button type="button" class="btn" data-seldrw>Set fields...</button><button type="button" class="btn" data-bproxy>Make proxies...</button>${window.DITLocate ? DITLocate.selButton() : ''}<button type="button" class="btn" data-bexport>Export...</button><button type="button" class="btn ghost" data-bnone>Clear</button></div>`
     };
   }
   /* the view option rows follow the grid switch; B's folded/open follows B */
@@ -153,7 +154,7 @@
     const el = document.createElement('aside'); el.className = 'sd'; el.id = 'seldrw'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'false'); el.setAttribute('aria-labelledby', 'sd-t');
     el.innerHTML = `<header><h2 id="sd-t" tabindex="-1">0 selected</h2><button type="button" class="btn ghost" data-sdx aria-label="Close the selection panel">&times;</button></header>
       <div class="sd-body">${formHtml()}</div>
-      <footer><div class="sd-slot"><div id="bmsg" class="note sd-msg" hidden role="status"></div></div><div class="sd-act"><button type="button" class="btn pri" data-bapply>Apply</button><button type="button" class="btn" data-bproxy>Make proxies...</button><button type="button" class="btn" data-bexport>Export these...</button><button type="button" class="btn ghost" data-bnone>Clear selection</button></div></footer>`;
+      <footer><div class="sd-slot"><div id="bmsg" class="note sd-msg" hidden role="status"></div></div><div class="sd-act"><button type="button" class="btn pri" data-bapply>Apply</button><button type="button" class="btn" data-bproxy>Make proxies...</button>${window.DITLocate ? DITLocate.selButton() : ''}<button type="button" class="btn" data-bexport>Export these...</button><button type="button" class="btn ghost" data-bnone>Clear selection</button></div></footer>`;
     document.body.appendChild(el); C.sd = el; syncSd();
     el.addEventListener('click', (e) => {
       const b = e.target.closest && e.target.closest('button'); if (!b) return;

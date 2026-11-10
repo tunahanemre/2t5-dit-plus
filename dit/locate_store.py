@@ -266,9 +266,14 @@ def rebuild_tags(job_id, rel):
 
     def go(c):
         c.execute("DELETE FROM locate_tag WHERE job_id=? AND rel=?", (job_id, rel))
+        c.execute("DELETE FROM locate_clip WHERE job_id=? AND rel=?", (job_id, rel))
         if not sh or sh[1]["failed"]:
+            if sh:
+                c.execute("INSERT INTO locate_clip(job_id,rel,run_id,state,pct,covered,frames_total,skip_pct,looked,ts) VALUES(?,?,?,?,?,?,?,?,?,?)", (job_id, rel, sh[0]["run_id"], "failed", 0, 0, sh[1]["frames_total"], 0, 0, db.now()))
             return 0
         run, st = sh
+        c.execute("INSERT INTO locate_clip(job_id,rel,run_id,state,pct,covered,frames_total,skip_pct,looked,ts) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                  (job_id, rel, run["run_id"], "complete" if st["complete"] else "partial", st["pct"], st["covered"], st["frames_total"], st["skip_pct"], st["covered"], db.now()))
         rows = unit_rows(run["run_id"])
         per_t, counts = {}, {}
         for r in rows:

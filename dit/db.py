@@ -156,6 +156,7 @@ CREATE TABLE IF NOT EXISTS locate_fail(
   run_id TEXT NOT NULL, t_ms INTEGER NOT NULL, grp TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0, last_err TEXT, next_try_ts REAL, PRIMARY KEY(run_id, t_ms, grp));
 CREATE TABLE IF NOT EXISTS locate_clip_fail(job_id INTEGER NOT NULL, rel TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0, next_try_ts REAL, PRIMARY KEY(job_id, rel));
 CREATE TABLE IF NOT EXISTS locate_tag(job_id INTEGER NOT NULL, rel TEXT NOT NULL, label TEXT NOT NULL, frames INTEGER NOT NULL, of_frames INTEGER NOT NULL, max_count INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS locate_clip(job_id INTEGER NOT NULL, rel TEXT NOT NULL, run_id TEXT, state TEXT, pct REAL, covered INTEGER, frames_total INTEGER, skip_pct REAL, looked INTEGER, ts TEXT, PRIMARY KEY(job_id, rel));
 CREATE TABLE IF NOT EXISTS locate_sync_cur(peer_uuid TEXT NOT NULL, author INTEGER NOT NULL, db_id TEXT, after INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(peer_uuid, author));
 CREATE TABLE IF NOT EXISTS locate_project_opt(project_id INTEGER PRIMARY KEY, opts TEXT, ts TEXT);
 CREATE INDEX IF NOT EXISTS ix_lf_slot_seq ON locate_frame(slot, seq);
