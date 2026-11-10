@@ -53,6 +53,7 @@ button.dx-res:hover{background:var(--surface2)}
 .dx-act .btn[disabled]{opacity:1;background:transparent;border-style:dashed;border-color:var(--line2);color:var(--faint);cursor:not-allowed}
 .dx-act .btn{height:var(--tap)}
 .dx-act .btn.dx-one{grid-column:1/-1}
+.dx-act .dx-role{grid-column:1/-1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--s2)}
 .dx-empty{grid-column:1/-1}
 .dx-slot{min-height:64px}
 .dx-slot2{min-height:96px}

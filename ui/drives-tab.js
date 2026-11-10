@@ -110,6 +110,28 @@
   }
   async function loadProject() { try { const p = S.st && S.st.project; DX.proj = p ? await get('/project/' + p.id) : null; } catch (e) { DX.proj = null; } paintBackup(); }
 
+  /* The role of the drive, changeable right on its card (the full-width .dx-one slot of the button grid): Card / Backup / Ignore / Off limits, plugged in or not, any time.
+     The row comes from DITDrives (GET /api/drives/all, matched by volume UUID); a card with no remembered row shows the same buttons disabled, so every card keeps one height. */
+  const RLAB = [['card', 'Card'], ['target', 'Backup'], ['ignore', 'Ignore'], ['off_limits', 'Off limits']];
+  const R2API = { backup: 'target', card: 'card', ignore: 'ignore', off_limits: 'off_limits' };
+  function roleGroup(d) {
+    if (!(window.DITDrives && DITDrives.rowFor)) return '';                              /* an older drives.js: no role buttons */
+    const rr = DITDrives.rowFor(d), cur = rr ? R2API[rr.role] : '', can = !!rr && rr.can_change_role !== false && !S.ro;
+    return `<div class="dx-one dx-role" role="group" aria-label="Role of ${esc(d.name)}">${RLAB.map(([r, w]) => {
+      const off = !can || (r === 'card' && rr && rr.card_allowed === false);
+      return `<button type="button" class="btn${cur === r ? ' pri' : ''}" data-dx="role" data-key="${esc(d.key)}" data-dkey="${esc(rr ? rr.key : '')}" data-role="${r}" data-cur="${esc(cur)}" data-name="${esc(d.name)}" aria-pressed="${cur === r}" ${off ? 'disabled' : ''}${!rr ? ' title="Not remembered yet: plug it in once to give it a role"' : (r === 'card' && rr.card_allowed === false ? ` title="${esc(rr.card_blocked_why || 'This drive can never be a camera card.')}"` : '')}>${w}</button>`;
+    }).join('')}</div>`;
+  }
+  async function setCardRole(b) {
+    const key = b.dataset.dkey, role = b.dataset.role, nm = b.dataset.name;
+    const go = async (flag) => { await api('/drives/' + encodeURIComponent(key) + '/choose', flag ? { role, [flag]: true } : { role }); await loadAll(); };
+    if (b.dataset.cur === 'off_limits') {                                                /* leaving Off limits: ONE plain warning with the button for his second step */
+      return askMsg(nm + ' is set to Off limits so the app never reads it. Changing this lets the app read it.', 'Change it anyway', () => go(role === 'target' ? 'confirm_leave_off_limits' : ''), 'Saved: ' + role);
+    }
+    try { await go(''); toast('Saved'); }
+    catch (er) { if (er.confirm) askMsg(er.message, er.confirmLabel || 'Do it anyway', () => go(er.confirm), 'Saved'); else toast(er.message, 6000); }      /* the message shows once; a refusal he can overrule has its button */
+  }
+
   /* ---------- the drive cards ---------- */
   function cardHtml(d) {
     const key = esc(d.key), rm = !S.ro && !d.removed, kind = kindOf(d), l = d.last, nA = arcs(d.key).length;
@@ -118,7 +140,7 @@
     const last = d.removed ? `Removed ${esc(when(d.removed_at, 1))}. Nothing on the drive was touched.` : l ? `Last indexed ${esc(when(l.finished, 1))}. ${esc(cap(changes(l)))}.` : 'Not indexed yet.';
     const meta = [files(d.files) + ' in the list', d.capacity ? fb(d.capacity) + ' drive' : '', nA ? nA + (nA === 1 ? ' archive' : ' archives') : ''].filter(Boolean).join(' · ');
     const act = d.removed ? (S.ro ? '' : `<button type="button" class="btn pri dx-one" data-dx="restore" data-key="${key}">Restore</button>`)
-      : `<button type="button" class="btn" data-dx="browse" data-key="${key}">Browse</button><button type="button" class="btn" data-dx="history" data-key="${key}">History</button><button type="button" class="btn" data-dx="reindex" data-key="${key}" aria-haspopup="dialog" aria-expanded="false" ${d.attached && !S.ro && !d.running ? '' : 'disabled'} ${d.attached ? '' : 'title="Plug the drive in to index it again"'}>${d.last ? 'Re-index' : 'Index'}</button><button type="button" class="btn" data-dx="remove" data-key="${key}" ${S.ro ? 'disabled' : ''} aria-label="Remove ${esc(d.name)} from the index">Remove</button>`;
+      : `<button type="button" class="btn" data-dx="browse" data-key="${key}">Browse</button><button type="button" class="btn" data-dx="history" data-key="${key}">History</button><button type="button" class="btn" data-dx="reindex" data-key="${key}" aria-haspopup="dialog" aria-expanded="false" ${d.attached && !S.ro && !d.running ? '' : 'disabled'} ${d.attached ? '' : 'title="Plug the drive in to index it again"'}>${d.last ? 'Re-index' : 'Index'}</button><button type="button" class="btn" data-dx="remove" data-key="${key}" ${S.ro ? 'disabled' : ''} aria-label="Remove ${esc(d.name)} from the index">Remove</button>${roleGroup(d)}`;
     const pl = d.removed ? '<span class="dx-pl">Not in the index</span>' : st2;
     return `<article class="dc dr dx-card" data-key="${key}"><div class="dm"><h3><span class="dx-nm" title="${esc(d.name)}">${esc(d.name)}</span>${window.DITFormat ? DITFormat.menuBtn(d) : ''}${rm ? `<label class="ixl dx-tick"><input type="checkbox" class="dxc" data-key="${key}" aria-label="Select ${esc(d.name)}"${DX.sel.has(d.key) ? ' checked' : ''}></label>` : ''}<span class="dr-chips">${chip}</span></h3></div>
       <div class="ds"><div class="dx-st">${pl}</div><div class="dx-fa">${esc(meta)}</div><div class="dx-la">${last}</div>
@@ -426,6 +448,7 @@
       case 'sclose': return closeSel(true);
       case 'back': return level(false);
       case 'remove': return remove([key]);
+      case 'role': if (b.getAttribute('aria-pressed') === 'true' || !b.dataset.dkey) return; return setCardRole(b);
       case 'restore': try { await post('/index/restore', { drives: [key] }); toast('Restored'); } catch (er) { toast(er.message, 5000); } return loadAll();
       case 'browse': if (window.DITBrowser) return DITBrowser.open({ t: 'drive', key, opener: b }); return openDrawer(key, 'files', b);          /* the file browser (ui/browser.js); the drawer stays for History and as the fallback */
       case 'history': return openDrawer(key, 'history', b);

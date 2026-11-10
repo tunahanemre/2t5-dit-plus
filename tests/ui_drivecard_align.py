@@ -92,7 +92,7 @@ try:
     DXM = """() => [...document.querySelectorAll('.dx-card')].map((c) => {
       const r = (e) => e && e.getBoundingClientRect(), cy = (e) => { const b = r(e); return b.top + b.height / 2; };
       const nm = c.querySelector('.dx-nm'), chip = c.querySelector('.dr-chips .chip'), st = c.querySelector('.dx-st'), first = c.querySelector('.dx-act .btn');
-      const btns = [...c.querySelectorAll('.dx-act .btn')].filter((b) => !b.classList.contains('dx-one')).map((b) => [Math.round(r(b).width * 10) / 10, Math.round(r(b).height * 10) / 10]);
+      const btns = [...c.querySelectorAll('.dx-act .btn')].filter((b) => !b.classList.contains('dx-one') && !b.closest('.dx-role')).map((b) => [Math.round(r(b).width * 10) / 10, Math.round(r(b).height * 10) / 10]);
       return {nameC: cy(nm), stateC: cy(st), btnC: cy(first), nameL: r(nm).left - r(c).left, chipL: r(chip).left - r(nm).left, h: Math.round(r(c).height * 10) / 10, btns, one: !!c.querySelector('.dx-one'), faL: r(c.querySelector('.dx-fa')).left, laL: r(c.querySelector('.dx-la')).left, stL: r(st).left};
     })"""
     dx = pd.evaluate(DXM)

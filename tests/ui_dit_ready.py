@@ -68,7 +68,7 @@ try:
         pg.keyboard.press("Enter"); pg.wait_for_timeout(300)
         assert not [c for c in M["calls"] if c[0] == "POST"], "Enter must not pick anything"
         rec = pg.locator('[data-dvt="k-rec"]')
-        print("TILES", pg.evaluate("[...document.querySelectorAll(\"[data-dvt]\")].map(e=>e.dataset.dvt)")); top0 = rec.bounding_box()["y"]
+        print("TILES", pg.evaluate("[...document.querySelectorAll(\"[data-dvt]\")].map(e=>e.dataset.dvt)")); pg.wait_for_timeout(2500); top0 = rec.bounding_box()["y"]
         rec.locator('[data-dvt-role="target"]').click()
         pg.wait_for_selector('[data-dvt="k-rec"] [data-dvt-confirm]', timeout=5000)
         out["tile_message"] = rec.locator(".dv-err").inner_text(); out["tile_button"] = rec.locator("[data-dvt-confirm]").inner_text()
@@ -79,7 +79,7 @@ try:
         sent = [c for c in M["calls"] if c[0] == "POST" and c[2] and c[2].get("confirm_card_layout")]
         assert sent and sent[0][2]["role"] == "target", M["calls"]
         assert rec.locator(".chip").inner_text() == "Backup drive" and rec.locator("[data-dvt-change]").count() == 1
-        assert abs(rec.bounding_box()["y"] - top0) < 1, ("the tile stays in place", top0, rec.bounding_box(), pg.evaluate("[scrollY, document.querySelector(\"#main\").scrollTop]"))
+        assert abs(rec.bounding_box()["y"] - top0) < 1, ("the tile stays in place", top0, rec.bounding_box(), pg.evaluate("[...document.querySelectorAll(\"#main > *, #main .pgh ~ *\")].slice(0,8).map(e=>e.tagName+\"#\"+e.id+\".\"+String(e.className).slice(0,30)+\":\"+Math.round(e.getBoundingClientRect().height))"))
         rec.locator("[data-dvt-change]").click(); assert rec.locator("[data-dvt-role]").count() >= 3
         # Drives tab: any role, with the second step
         M["all"] = [ROW]
@@ -91,6 +91,25 @@ try:
         pg.wait_for_timeout(800)
         sent2 = [c for c in M["calls"] if c[0] == "POST" and c[2] and c[2].get("confirm_leave_off_limits")]
         assert sent2 and sent2[0][2]["role"] == "target", M["calls"]
+        # the Drives-tab drive cards carry the role buttons in the .dx-one slot
+        M["all"] = [dict(ROW, key="k-bk", name="BACKUP-A", role="backup", uuid="U-1", plugged_in=True, group="main"), dict(ROW, key="k-off", name="OFF-DRIVE", role="off_limits", uuid="U-2", plugged_in=False)]
+        CARDS = [{"key": "U-1", "name": "BACKUP-A", "attached": True, "files": 10, "capacity": 4_000_000_000_000, "last": None},
+                 {"key": "U-2", "name": "OFF-DRIVE", "attached": False, "files": 5, "capacity": 1_000_000_000_000, "last": None}]
+        pg.route("**/api/index/drives**", lambda route: route.fulfill(json={"drives": CARDS}) if "/archives" not in route.request.url else route.continue_())
+        pg.evaluate("show(\"offload\")"); pg.wait_for_timeout(300); pg.evaluate("show(\"drives\")")
+        pg.wait_for_selector('.dx-card[data-key="U-1"] .dx-role', timeout=8000)
+        c1, c2 = pg.locator('.dx-card[data-key="U-1"]'), pg.locator('.dx-card[data-key="U-2"]')
+        assert c1.locator('.dx-role .btn.pri').inner_text() == "Backup" and c2.locator('.dx-role .btn.pri').inner_text() == "Off limits"
+        h1, h2 = c1.bounding_box()["height"], c2.bounding_box()["height"]
+        assert abs(h1 - h2) < 1, (h1, h2)
+        n0 = len([c for c in M["calls"] if c[0] == "POST"])
+        c1.locator('[data-role="ignore"]').click(); pg.wait_for_timeout(700)
+        post = [c for c in M["calls"] if c[0] == "POST"][n0:]
+        assert post and post[0][1] == "k-bk/choose" and post[0][2] == {"role": "ignore"}, post
+        c2.locator('[data-role="ignore"]').click(); pg.wait_for_selector("#undo-go[data-ask]", timeout=3000)       # Off limits: one plain warning, the button is his second step
+        assert "never reads it" in pg.inner_text("#undo")
+        pg.click("#undo-go"); pg.wait_for_timeout(700)
+        assert [c for c in M["calls"] if c[0] == "POST" and c[1] == "k-off/choose" and c[2].get("role") == "ignore"], M["calls"]
         assert not dialogs, dialogs
         assert not errs, errs
         out["ok"] = True
