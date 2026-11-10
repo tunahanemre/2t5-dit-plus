@@ -1,7 +1,7 @@
 """Everything the page and agents see, as plain functions returning JSON-able data."""
 from __future__ import annotations
 import json, logging, os, shutil, time
-from . import choice, firstrun, config, db, guard, notify, audit, ident, gear as gearmod, projects, reports, chain, takes, visible, repl, node, dual, slate, VERSION
+from . import truth, choice, firstrun, config, db, guard, notify, audit, ident, gear as gearmod, projects, reports, chain, takes, visible, repl, node, dual, slate, VERSION
 
 log = logging.getLogger("dit.api")
 
@@ -43,10 +43,13 @@ def job_card(hub, j):
     state = j["state"]
     label = {"done": "Verified: safe to eject", "one_copy": "ONE COPY ONLY: not safe to eject or format", "running": (prog or {}).get("phase", "working"), "waiting": "Waiting for a backup drive",
              "paused": "Paused", "blocked": "Blocked", "attention": "Needs attention: do not format the card", "mhl_error": "MHL error: copies verified, ASC MHL needs a retry", "failed": "Failed", "queued": "Starting", "cancelled": "Canceled (nothing was copied)"}.get(state, state)
-    return {"job_id": j["id"], "state": state, "label": label, "reason": j.get("reason"), "camera": cam["label"] if cam else None, "camera_model": ((cam or {}).get("brand") or "") + " " + ((cam or {}).get("model") or ""),
+    copied = truth.is_copied(j["id"])
+    if state == "done" and not copied:                        # nothing verified means nothing is "safe": never show a green card for a job without a verified copy
+        state, label = "failed", "Failed: no verified copy"
+    return {"job_id": j["id"], "copied": copied, "state": state, "label": label, "reason": j.get("reason"), "camera": cam["label"] if cam else None, "camera_model": ((cam or {}).get("brand") or "") + " " + ((cam or {}).get("model") or ""),
             "camera_code": gcam and gcam.get("code"), "operator": j.get("operator"), "card_label": j.get("card_label"), "roll": j.get("roll"), "source_name": j["source_name"],
             "identity": j["identity"], "identity_reason": j.get("identity_reason"), "evidence": ((g.get("evidence") or {}).get("items") or [])[:12], "decision": g.get("decision"),
-            "progress": prog, "files": j["total_files"], "bytes": j["total_bytes"], "copies": dests, "safe": state == "done", "unsafe": bool(j["unsafe"]),
+            "progress": prog, "files": j["total_files"], "bytes": j["total_bytes"], "copies": dests, "safe": state == "done" and copied, "unsafe": bool(j["unsafe"]),
             "source_verified": j["source_verified"], "alerts": alerts, "started": j.get("started"), "finished": j.get("finished"), "day_id": j["day_id"], "project_id": j["project_id"],
             "can_resolve": j["identity"] == "unresolved", "detected": _detected(j["id"]), **_folders(j), **_safety(j)}
 
@@ -153,6 +156,9 @@ def state(hub):
             c = {"key": "c:%s" % (v.get("volume_uuid") or v["name"]), "type": "card", "name": v["name"], "serial": v.get("hw_serial"), "capacity": v.get("capacity"), "uuid": v.get("volume_uuid"),
                  "family": v.get("family"), "read_only": bool(v.get("readonly_mount")), "ro_note": v.get("ro_note"),
                  "drive_key": v.get("drive_key"), "awaiting_copy": bool(hub.card_awaiting(v)), "mount": m}
+            if j and j["state"] == "cancelled":
+                seen_jobs.add(j["id"])                                   # a cancelled job with nothing copied is not the card's story: the card shows its own waiting state
+                j = None
             if j:
                 seen_jobs.add(j["id"]); c.update(job_card(hub, j))
                 try:
@@ -161,8 +167,11 @@ def state(hub):
                 except Exception:
                     log.exception("replug sentence")
             if c["awaiting_copy"]:
-                c.update({"state": "waiting_copy", "copy_chosen": bool(v.get("copy_chosen")), "project_set": bool(proj),
-                          "label": ("No project is set: pick or create it on the Offload page, then press Start" if not proj else "Ready: press Start to copy this card") if v.get("copy_chosen") else "Remembered card: press Copy this card to start"})
+                nt = bool(v.get("no_target"))
+                c.update({"state": "waiting_copy", "copied": False, "copy_chosen": bool(v.get("copy_chosen")), "project_set": bool(proj), "no_target": nt, "identity": None, "identity_reason": None, "can_resolve": False,
+                          "label": ("Waiting: no backup drive selected" if nt else "No project is set: pick or create it on the Offload page, then press Start" if not proj else "Ready: press Start to copy this card") if (v.get("copy_chosen") or nt) else "Remembered card: press Copy this card to start"})
+                if proj:
+                    c["backup_ready"] = bool(hub.backup_ready(proj["id"])[0])
             elif j:
                 pass
             elif v.get("pending_project") or not proj:
@@ -175,6 +184,19 @@ def state(hub):
             tb = choice.target_blocked({**v, "mount": m})              # UI contract: target_allowed / target_blocked_why (a system drive is never a backup drive; the page shows no Prepare button)
             cards.append({"key": "u:%s" % (v.get("volume_uuid") or v["name"]), "type": "unclassified", "name": v["name"], "serial": v.get("hw_serial"), "capacity": v.get("capacity"), "free": v.get("free"), "mount": m, "why": v.get("why"),
                           "never_card": nc is not None, "never_card_why": nc, "target_allowed": tb is None, "target_blocked_why": tb})
+    need = [c for c in cards if c.get("type") == "card" and c.get("state") in ("waiting", "waiting_copy") and not c.get("copied")]
+    if need:                                          # a card that waits for a backup drive carries the known backup drives, so its Copy A / Copy B choosers repaint by themselves
+        try:
+            from . import alldrives
+            lst = alldrives.listing(hub)["drives"]
+        except Exception:
+            log.exception("backup choices")
+            lst = []
+        ch = [{"drive_id": d["drive_id"], "name": d["name"], "plugged_in": d["plugged_in"], "free": d["free"], "free_at": d["free_at"], "free_is_last_known": d["free_is_last_known"]}
+              for d in lst if d["role"] in ("backup", "choose") and d.get("drive_id") and d["selectable_as_target"]]      # a drive with a drive row (it was prepared) that has no role yet is still assignable
+        other = len([d for d in lst if d["key"] != "boot" and not (d["role"] in ("backup", "choose") and d.get("drive_id"))])
+        for c in need:
+            c["backup_choices"], c["other_known"] = ch, other
     attached_ids = {v.get("drive_id") for v in hub.vols.values() if v.get("kind") == "drive"}
     if proj:
         for role, row in hub.assignments(proj["id"]).items():

@@ -55,7 +55,7 @@
 
   async function loadLists() {
     const [d, c] = await Promise.all([get('/index/drives?show=live').catch(() => ({ drives: [] })), get('/browser/cards').catch(() => ({ cards: [] }))]);
-    B.drives = d.drives || []; B.cards = c.cards || [];
+    B.drives = d.drives || []; B.cards = c.cards || []; B.notCopied = c.not_copied || [];
     await Promise.all(B.drives.map(async (x) => { try { const a = await get('/index/' + encodeURIComponent(x.key) + '/archives'); B.arch[x.key] = Array.isArray(a) ? a : a.archives || []; } catch (e) { B.arch[x.key] = []; } }));
   }
   async function loadCard(id) {
@@ -297,6 +297,10 @@
     h.push('<h3 class="bw-sh">Copied cards</h3>');
     if (!B.cards.length) h.push('<p class="bw-sm">No card has been copied yet.</p>');
     B.cards.forEach((c) => { const s = { t: 'card', id: String(c.job_id) }; h.push(sideItem(s, c.name, [c.project, c.day_n ? 'Day ' + c.day_n : '', files(c.total_files)].filter(Boolean).join(' · '), cur === SID(s), ico('video').replace('class="dx-ic', 'class="dx-ic'))); });
+    if ((B.notCopied || []).length) {                                                /* a card that is NOT copied (waiting for a backup drive, not started, copying, failed) shows its true state here, never under "Copied cards" */
+      h.push('<h3 class="bw-sh" data-bw-notcopied>Not copied yet</h3>');
+      B.notCopied.forEach((c) => h.push(`<div class="bw-si" style="--d:0" data-bw-nc="${esc(String(c.job_id))}"><span class="bw-sn"><b>${esc(c.name)}</b><small>${esc([c.project, c.status].filter(Boolean).join(' · '))}</small></span></div>`));
+    }
     const ae = document.activeElement, fk = ae && el.contains(ae) ? ae.dataset.s || ae.dataset.i : null;
     el.innerHTML = h.join('');
     if (fk != null) { const n = [...el.querySelectorAll('button')].find((b) => (b.dataset.s || b.dataset.i) === fk); if (n) n.focus({ preventScroll: true }); }

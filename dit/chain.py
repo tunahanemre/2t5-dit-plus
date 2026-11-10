@@ -290,6 +290,88 @@ class Hub:
             out[a["role"]] = a
         return out
 
+    NO_DRIVE_MSG = "No backup drive selected. Choose at least one backup drive for this project (Copy A or Copy B), then press Start. Nothing was copied."
+
+    def backup_ready(self, project_id):
+        """(ready roles, notes): which of Copy A / Copy B can take a copy RIGHT NOW (assigned to the project, connected, proven, not under Format). A card is never started,
+        and no job is made for it, while this list is empty (fix/no-target-no-copied, 2026-11-10: a card must never look copied when nothing was copied)."""
+        assign = self.assignments(project_id) if project_id else {"A": None, "B": None}
+        ready, notes = [], {}
+        for role in ("A", "B"):
+            row = assign.get(role)
+            if not row:
+                notes[role] = "Copy %s is not assigned to this project" % role
+                continue
+            v = self.vol_of_drive(row)
+            if not v:
+                notes[role] = "Copy %s drive (%s) is not connected" % (role, row["name"])
+                continue
+            if self.format_held(v["mount"], v):
+                notes[role] = "Copy %s drive %s is being formatted" % (role, row["name"])
+                continue
+            why = guard.prove(v["mount"])
+            if why:
+                notes[role] = "Copy %s drive %s: %s" % (role, row["name"], why)
+                continue
+            ready.append(role)
+        return ready, notes
+
+    def _hold_no_target(self, v, notes):
+        """A card that has no backup drive to go to: no job, no copy. It waits (the Card ready panel says why and lets him choose the drives) and starts by itself
+        once a drive is chosen when card_start is automatic."""
+        v["awaiting_copy"] = True
+        v["no_target"] = True
+        v["awaiting_after_job"] = (db.one("SELECT MAX(id) m FROM job WHERE source_uuid=?", (v["volume_uuid"],))["m"] or 0) if v.get("volume_uuid") else 0
+        self.vols[v["mount"]] = v
+        audit.log("card_waiting", name=v["name"], mount=v["mount"], note="no backup drive selected or connected: no job made, nothing copied")
+        notify.alert("card_waiting_drive", "%s is waiting for a backup drive. Nothing has been copied. Choose a backup drive on the Offload page." % v["name"],
+                     card_key=v["name"], level="warn", dedupe="cardnodrive:%s" % (v.get("drive_key") or v["name"]), telegram=False)
+
+    def resume_no_target(self):
+        """A drive became usable: every card held for the lack of one is released. Automatic card_start starts it; 'ask' leaves the Start button to him."""
+        proj = self.active_project()
+        if not proj:
+            return
+        ready, _ = self.backup_ready(proj["id"])
+        if not ready:
+            return
+        start = []
+        with self.lock:
+            for m, v in list(self.vols.items()):
+                if v.get("kind") == "card" and v.get("no_target"):
+                    v.pop("no_target", None)
+                    if db.get_setting("card_start", "ask") == "auto":
+                        v.pop("awaiting_copy", None)
+                        start.append(v)
+        for v in start:
+            notify.resolve("cardnodrive:%s" % (v.get("drive_key") or v["name"]))
+            threading.Thread(target=self._safe, args=(self._on_card, v, True, True), daemon=True).start()
+
+    def repair_phantom_jobs(self):
+        """Idempotent. A job made earlier for a card with no backup drive (state 'waiting', nothing planned, nothing copied) is a phantom: it made the card look offloaded.
+        It is cancelled through cancel_job (its own bookkeeping only; refuses anything with a copied file) and the card goes back to 'waiting for a backup drive'."""
+        n = 0
+        for j in db.q("SELECT * FROM job WHERE state IN ('waiting','queued') AND COALESCE(total_files,0)=0 ORDER BY id"):
+            jid = j["id"]
+            if jid in self.running or not str(j.get("reason") or "").startswith("no backup drive connected"):
+                continue
+            if db.one("SELECT 1 FROM job_file WHERE job_id=? LIMIT 1", (jid,)):
+                continue
+            ready, notes = self.backup_ready(j["project_id"])
+            if ready:
+                continue
+            try:
+                self.cancel_job(jid, "Nothing was copied: no backup drive was selected. The card waits for a backup drive.")
+            except (ValueError, KeyError):
+                continue
+            n += 1
+            notify.resolve("nodrive:%s" % jid)
+            with self.lock:
+                for m, v in list(self.vols.items()):
+                    if v.get("kind") == "card" and ((j.get("source_uuid") and v.get("volume_uuid") == j["source_uuid"]) or (not j.get("source_uuid") and v.get("name") == j["source_name"])):
+                        self._hold_no_target(v, notes)
+        return n
+
     def prepare_drive(self, mount, confirm_card_layout=False, role_click=False):
         """Write the drive sentinel once, on the user's click, then classify the volume again. A volume that shows a camera card layout is refused unless the click says so twice."""
         import uuid
@@ -596,6 +678,10 @@ class Hub:
                 raise ValueError("This Mac is not the primary (role: %s), so it cannot start a copy. Plug the card into the primary Mac." % rolemod.role())
             if not self.active_project():
                 raise ValueError("No project is set. Pick or create the project on the Offload page first, then press Start. Nothing was copied.")
+            if not self.find_job_for(v):
+                ready, nt_notes = self.backup_ready(self.active_project()["id"])
+                if not ready:
+                    raise ValueError(self.NO_DRIVE_MSG)             # refused in place; the card keeps waiting; no job is created
             was_waiting = self.card_awaiting(v)                    # read BEFORE the flag is taken: afterwards it is always False (a click on a truly waiting card must always start it)
             v.pop("awaiting_copy", None)                           # taken now, so the next click for the same key finds the other card
         audit.log("card_copy_clicked", name=v["name"], key=key)
@@ -798,6 +884,10 @@ class Hub:
         if not proj:
             notify.alert("no_project", "A card (%s) was plugged in but no project is active. Pick or create the project on the page; the card will start by itself."
                          % v["name"], card_key=v["name"], level="warn", dedupe="noproj:" + v["name"])
+            return
+        ready, nt_notes = self.backup_ready(proj["id"])
+        if not ready:                                   # no backup drive chosen / connected: NO job, nothing copied; the card waits and the Card ready panel lets him choose the drives
+            self._hold_no_target(v, nt_notes)
             return
         self.vols[v["mount"]]["pending_project"] = True
         ev = ident.read_evidence(v["mount"])
@@ -1146,7 +1236,7 @@ class Hub:
                 else:
                     reason = "no backup drive connected: " + "; ".join(notes.values())
                     db.run("UPDATE job SET state='waiting', reason=? WHERE id=?", (reason, job_id))
-                    notify.alert("no_drive", "Nothing was copied: no backup drive is connected. " + "; ".join(notes.values()) + ". It starts by itself when a drive is plugged in.",
+                    notify.alert("no_drive", "Waiting for a backup drive. " + "; ".join(notes.values()) + ". It starts by itself when one is connected.",
                                  card_key=key, level="warn", dedupe="nodrive:%s" % job_id, job_id=job_id)
                 return
             # card needed?
@@ -1447,6 +1537,9 @@ class Hub:
             state, unsafe = "attention", 1
             reason = ("%d file(s) on the card could not be read and were skipped once (not retried, to spare the card): %s. Everything else is copied and verified. "
                       "Do NOT format the card. Retry only after the card or reader has been checked." % (len(unread), "; ".join("%s (%s)" % (u["rel"].split("/")[-1], u["why"]) for u in unread[:6])))
+        if state in ("done", "one_copy", "mhl_error") and not comp:          # a job with no verified copy is never done, safe or copied, whatever the code above decided (fix/no-target-no-copied)
+            state, unsafe, reason = "failed", 1, "no copy verified"
+
         def commit_state():
             db.run("UPDATE job SET state=?, unsafe=?, reason=?, finished=? WHERE id=?", (state, unsafe, reason, db.now() if state == "done" else None, job_id))
             audit.log("job_" + state, job=job_id, copies=len(comp))
@@ -1654,6 +1747,11 @@ class Hub:
 
     # ---- reconcile / controls -------------------------------------------
     def reconcile_jobs(self):
+        try:
+            self.repair_phantom_jobs()
+            self.resume_no_target()
+        except Exception:
+            log.exception("no-target repair / resume")
         for j in db.q("SELECT id,state FROM job WHERE state IN ('waiting','paused','blocked','one_copy','attention','queued') ORDER BY id"):
             if j["id"] in self.running:
                 continue

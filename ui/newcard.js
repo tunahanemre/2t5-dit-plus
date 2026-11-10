@@ -6,7 +6,7 @@
 (() => {
   let sig = '', projects = null, err = {}, busy = false, want = null, sel = null, projErr = '';
   const waiting = () => ((S.st && S.st.cards) || []).filter((c) => c.type === 'card' && c.awaiting_copy && c.drive_key);
-  const mkSig = (ws) => ws.map((c) => c.drive_key + ':' + (c.mount || '')).join('|') + '|p' + ((S.st && S.st.project && S.st.project.id) || 0) + '|' + (busy ? 'b' : '') + '|' + JSON.stringify(err) + '|' + projErr + '|' + (S.ro ? 'ro' : '') + '|' + (projects ? projects.length : '-');
+  const mkSig = (ws) => ws.map((c) => c.drive_key + ':' + (c.mount || '')).join('|') + '|p' + ((S.st && S.st.project && S.st.project.id) || 0) + '|' + (busy ? 'b' : '') + '|' + JSON.stringify(err) + '|' + projErr + '|' + (S.ro ? 'ro' : '') + '|' + (projects ? projects.length : '-') + '|' + ws.map((c) => (c.backup_ready ? 'r' : 'n')).join('') + '|' + (window.DITChoosers ? DITChoosers.state().err : '') + ws.map((c) => (c.backup_choices || []).map((d) => d.drive_id + (d.plugged_in ? 'p' : 'u') + (d.free || 0)).join(',')).join('|') + '|' + ((S.st && S.st.cards) || []).filter((x) => x.type === 'drive').map((d) => d.role + ':' + d.drive_id + ':' + (d.attached ? 1 : 0)).join(',');
   const meta = (c) => [c.capacity != null ? fb(c.capacity) : '', c.family ? c.family : ''].filter(Boolean).join(' · ');
   async function loadProjects() {
     try { projects = (await api('/projects')).projects || []; } catch (e) { projects = []; projErr = 'The project list did not load: ' + e.message; }
@@ -20,13 +20,17 @@
         ${(projects || []).length ? `<div class="nc-row" role="group" aria-label="Existing projects">${projects.map((p) => `<button type="button" class="btn" data-nc-pick="${p.id}" ${dis}>${esc(p.name)}</button>`).join('')}</div>` : ''}
         <div class="nc-row"><label class="f">New project name<input id="nc-np" size="30" placeholder="2026-11-CLIENT-DESCRIPTION" ${dis}></label><button type="button" class="btn" data-nc-create ${dis}>Create and use</button></div>
       </div>` : `<p class="nc-say" data-nc-proj>Project: <b>${esc(proj.name)}</b>. Ready: nothing has been copied yet. It starts when you press Start.</p>`;
+    const noDrive = !noProj && c.backup_ready === false;
+    const noDriveMsg = noDrive ? `<div class="note warn" role="status" data-nc-nodrive><b>No backup drive selected.</b> Choose at least one backup drive for this project (Copy A or Copy B) below, then press Start. Nothing has been copied.</div>` : '';
     return `<section class="panel nc" data-nc-key="${esc(c.drive_key)}"${c.drive_key === sel ? ' data-selected="1"' : ''} aria-labelledby="nc-h-${esc(c.drive_key)}">
       <div class="nc-top"><h2 class="sec nc-h" id="nc-h-${esc(c.drive_key)}">Card ready: ${esc(c.name)}</h2><span class="muted small">${esc(meta(c))}</span></div>
       <p class="nc-say">You chose <b>Copy this card</b>. Its files are copied to your backup drives. Nothing is written to the card.</p>
       ${picker}
-      ${e ? `<div class="note bad" role="alert" data-nc-err>${esc(e)}</div>` : ''}
+      ${noDriveMsg}
+      ${!noProj && window.DITChoosers ? DITChoosers.html(c) : ''}
+      ${e ? `<div class="note ${/^No backup drive/.test(e) ? 'warn' : 'bad'}" role="${/^No backup drive/.test(e) ? 'status' : 'alert'}" data-nc-err>${esc(e)}</div>` : ''}
       ${S.ro ? '<div class="note" role="note">This page is read-only from here. Open DIT+ on the Mac the card is plugged into to start the copy.</div>' : ''}
-      <div class="nc-row"><button type="button" class="btn pri big" data-nc-start="${esc(c.drive_key)}" data-mount="${esc(c.mount || '')}" ${noProj ? 'disabled' : dis}>Start copying</button></div></section>`;
+      <div class="nc-row"><button type="button" class="btn pri big" data-nc-start="${esc(c.drive_key)}" data-mount="${esc(c.mount || '')}" ${noProj || noDrive ? 'disabled' : dis}${noDrive ? ' title="Choose a backup drive first"' : ''}>Start copying</button></div></section>`;
   }
   function render(force) {
     const host = $('#newcard'); if (!host) return;

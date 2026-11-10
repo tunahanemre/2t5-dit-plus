@@ -6,3 +6,11 @@
 .nc-say{margin:0;font-size:var(--t2)}
 .nc-row{display:flex;align-items:flex-end;gap:var(--s2);flex-wrap:wrap}
 .nc .note{margin:0}
+/* Copy A / Copy B choosers (choosers.js) and the amber waiting note. Look A: radius 0, no one-sided stripe. Amber = waiting, red = a real failure only. */
+.note.warn{border-color:color-mix(in srgb,var(--warn) 60%,var(--line));background:color-mix(in srgb,var(--warn) 13%,var(--surface))}
+.ch{display:grid;gap:var(--s2)}
+.ch-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:var(--s2)}
+.ch-box{border:1px solid var(--line);padding:var(--s2);display:grid;gap:var(--s2);align-content:start}
+.ch-opts{display:grid;gap:var(--s1)}
+.ch-b{display:flex;justify-content:space-between;align-items:baseline;gap:var(--s2);text-align:left}
+.ch p{margin:0}

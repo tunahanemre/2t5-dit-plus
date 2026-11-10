@@ -287,6 +287,7 @@ def test_backup_drive_marker_is_not_written_onto_a_camera_card(w, monkeypatch):
 def test_two_cards_with_one_key_are_copied_one_after_the_other(w, monkeypatch):
     new_project(w)
     started = []
+    monkeypatch.setattr(w.hub, "backup_ready", lambda pid: (["A"], {}))      # a backup drive is chosen (this test is about two cards sharing one key, not about the drives)
     monkeypatch.setattr(w.hub, "_on_card", lambda v, start=True, explicit=False: started.append(v["mount"]))
     for n, u in (("NO NAME", "U-A"), ("NO NAME 1", "U-B")):
         m = os.path.join(w.root, n)

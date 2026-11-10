@@ -62,7 +62,7 @@ function progHtml(c) {
 }
 function evidence(c) {
   const ev = (c.evidence || []);
-  const rows = [['Identity', c.identity === 'unresolved' ? 'copied, identity needs you' : 'resolved'], ['Why', c.identity_reason], ['Decision', c.decision && c.decision.reason]].concat(ev.map((e) => [e.kind + ' / ' + e.field, e.value + ' (' + e.source + ')']));
+  const rows = [['Identity', c.identity === 'unresolved' ? (c.copied ? 'copied, identity needs you' : 'not known yet (nothing copied)') : 'resolved'], ['Why', c.identity_reason], ['Decision', c.decision && c.decision.reason]].concat(ev.map((e) => [e.kind + ' / ' + e.field, e.value + ' (' + e.source + ')']));
   return `<details class="sec2" data-det="${esc(c.key)}"${S.det.has(c.key) ? ' open' : ''}><summary>Details</summary><dl class="kv">${rows.filter((r) => r[1]).map((r) => `<dt>${esc(r[0])}</dt><dd>${esc(r[1])}</dd>`).join('')}${window.DITFolders && c.card_info ? DITFolders.cardRows(c) : `<dt>Card</dt><dd>${esc(c.name)} ${c.serial ? '· ' + esc(c.serial) : ''} ${c.capacity ? '· ' + fb(c.capacity) : ''}</dd>`}<dt>Mounted</dt><dd>${c.read_only ? 'read-only' : 'read-write (could not be made read-only; it is only ever opened read-only)'}</dd></dl></details>`;
 }
 /* Eject with a short inline confirm (no native dialog): first click asks, second click ejects. The server refuses anything that is not safe. */
@@ -79,12 +79,12 @@ function cardCard(c) {
   if (c.state === 'mhl_error') notes += '<div class="note bad"><b>Do not format this card yet.</b> Both copies are verified. Only the MHL file needs redoing.</div>';
   else if (c.state === 'attention') notes += `<div class="note bad">${esc(c.reason || '')}</div>`;
   if (window.DITFolders && c.role_choice) notes += DITFolders.treeFail(c);                    /* Backup B could not create its folders: the Copy to A now / Wait for B question */
-  if (c.state === 'waiting') notes += `<div class="note">${esc(c.reason || 'Waiting for a backup drive')}. It starts by itself when one is plugged in.</div>`;
+  if (c.state === 'waiting') notes += '<div class="note warn" data-waiting><b>Waiting for a backup drive.</b> Nothing has been copied. It starts by itself when a backup drive is connected. Choose one below.</div>';
   if (c.state === 'paused' || c.state === 'blocked') notes += `<div class="note">${esc(c.reason || '')}</div>`;
   if (c.detected && c.detected.line) notes += detectedHtml(c.detected, c.family);
-  if (c.identity === 'unresolved') notes += `<div class="note"><b>Copied, identity needs you.</b> ${esc(c.identity_reason || '')} Filed under _UNRESOLVED on both drives until you choose.</div>`;
+  if (c.identity === 'unresolved' && c.copied) notes += `<div class="note"><b>Copied, identity needs you.</b> ${esc(c.identity_reason || '')} Filed under _UNRESOLVED on both drives until you choose.</div>`;
   /* the card-safety and sound-sync alert kinds live in the alerts drawer and in the tile's fixed row and chips: never as a note block (the tile must not grow or shrink when one is raised) */
-  const TILE_QUIET = ['one_copy', 'unresolved_identity', 'safe', 'decode_failed', 'decode_warn', 'clearance_withdrawn', 'clearance_invalid', 'gaps_open', 'gaps_at_close', 'sync_unmatched_picture', 'sync_unmatched_sound', 'sync_waiting', 'sync_sound_card', 'sync_drift', 'sync_tc_jam', 'sync_not_placed'];
+  const TILE_QUIET = ['one_copy', 'no_drive', 'unresolved_identity', 'safe', 'decode_failed', 'decode_warn', 'clearance_withdrawn', 'clearance_invalid', 'gaps_open', 'gaps_at_close', 'sync_unmatched_picture', 'sync_unmatched_sound', 'sync_waiting', 'sync_sound_card', 'sync_drift', 'sync_tc_jam', 'sync_not_placed'];
   (c.alerts || []).filter((a) => !TILE_QUIET.includes(a.kind)).forEach((a) => { notes += `<div class="note ${a.level === 'bad' ? 'bad' : ''}">${esc(a.text)}</div>`; });
   if (window.DITSafety) notes += DITSafety.replug(c);
   const decodePending = !!(c.decode && c.decode.pending > 0);
@@ -100,7 +100,7 @@ function cardCard(c) {
   const cl = camLetter(c.camera);
   return `<article class="dc ${cls(c)}" data-key="${esc(c.key)}"><h3><button class="grip" data-grip aria-label="Drag to reorder; Up and Down keys also move it"><i></i><i></i><i></i></button>${cl ? `<i class="sw lg cam-${cl}" title="Camera ${cl}"></i>` : ''}${title}<span class="chip">card</span>${delChip(c)}</h3>
   <div class="where">${esc(who)}${who ? ' · ' : ''}${esc(c.name)}${c.family ? ' · ' + esc(c.family) : ''}</div>${window.DITFolders ? DITFolders.cardLine(c) : ''}
-  <div class="state ${c.safe ? 'safe' : st}">${c.safe ? CHECK + 'Verified: safe to eject' : esc(c.label || '')}</div>${progHtml(c)}${c.copies && c.copies.length ? copiesHtml(c) : ''}${window.DITSafety ? DITSafety.tile(c) : ''}${notes}${evidence(c)}
+  <div class="state ${c.safe ? 'safe' : st}">${c.safe ? CHECK + 'Verified: safe to eject' : esc(c.label || '')}</div>${progHtml(c)}${c.state === 'waiting' && !c.copied && window.DITChoosers ? DITChoosers.html(c) : (c.copies && c.copies.length ? copiesHtml(c) : '')}${window.DITSafety ? DITSafety.tile(c) : ''}${notes}${evidence(c)}
   <div class="foot"><span class="grow">${c.files != null ? c.files + ' files · ' + fb(c.bytes) : ''}</span>${btn.join('')}</div>${S.form && S.form.key === c.key ? resolveForm(c) : ''}</article>`;
 }
 function driveCard(c) {
