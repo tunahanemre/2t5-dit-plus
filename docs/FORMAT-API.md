@@ -130,6 +130,36 @@ Labels: LTO tape ID · Cloud location · Post-house receipt · Other.
 
 `drive_formatted` (warn, Telegram on): "<new name> was formatted on <Mac> by <who>. Earlier file list kept." The alerts drawer needs a title for the kind (`Drive formatted`).
 
+## Camera cards: the opt-in (2026-11-10, branch `feat/card-format-optin`)
+
+Requirement: camera cards are formatted on the camera; a setting can allow it in the app.
+
+* **Setting** `card_format_allowed` (default **false**), Setup -> Drives, "Allow formatting camera cards in the app" with the line "Cards are normally formatted on the camera." It is an owner setting: `POST /api/settings` from this Mac's own window only. The read-only tailnet listener, a forwarded request, an `Authorization` / `X-DIT-Agent` header, a missing page cookie and any value that is not a JSON boolean are refused (403 / 400) and change nothing. Every change is in the audit log (`card_format_switch`).
+* **OFF** (the default, and any unreadable value): nothing about cards changes. The card is refused with the same codes as before (`card_kind`, `card_layout`, `card_remembered`, ...), `eligible` lists no card, the page draws no Format item. With the switch ON but no stored role, `card_role` says to mark the drive as a Camera card first.
+* **ON**: a drive is a card for Format only when its STORED role (Drives) is **Camera card**. A look-alike is never promoted. Then every gate below must hold. They are all reported (permanent ones first), never only the first:
+
+| code | gate |
+|---|---|
+| `card_role` / `kind_ignore` / `not_eligible` | the stored role is Camera card (Ignore and Off limits refuse; no answer refuses) |
+| `card_off_limits` | never a drive named A001, never an Off-limits drive (stored role, the launch list `DIT_OFF_LIMITS_VOLUMES`, or the UUID of an Off-limits row). Answered before anything else is read |
+| `protected_name` / `protected_uuid` / `sibling_protected` / `lists_missing` | the protected lists (names, regex, UUIDs, serials) work exactly as for a backup drive and run first |
+| `boot_internal` / `not_external` / `partition_model` / `not_mounted` | not the boot or an internal disk; one partition; mounted (a card the app protected is mounted read-only: that is accepted, an unmounted or hardware-locked card is not) |
+| `sentinel` | a card carrying the DIT+ backup-drive marker is a backup drive, not a card |
+| `card_id` | the card has a volume UUID, so its offloads can be found |
+| `card_never_copied` | at least one offload of this card exists (job.source_uuid = the card's UUID) |
+| `card_job_not_done` | every offload of this card is `done` and not `unsafe` |
+| `card_copy_running` (waits) | no offload of this card is queued, running or paused |
+| `card_copies` | **every file on the card** has >= 2 copies that are checksum-verified (`job_file_dest.state = verified`, a stored hash, equal to the source hash when there is one), on **2 different backup drives** (role A and B, never the Drive copy D; one physical drive by serial, else UUID), not flipped to erased, not marked by a failed re-verify |
+| `card_new_files` | the card as it is NOW (a live listing) holds nothing the offloads do not cover by name, size and time |
+| `in_use_job` / `in_use_index` / `peer_using` / `index_fresh` / `format_busy` / `in_use_app` | the same waiting checks as for a backup drive; the unmount probe puts the card back **read-only** |
+
+* **Re-checked, not only drawn:** `eligible` (the button) uses the cheap gates; `review` does the full set with the live listing; `arm` evaluates all of them again; `run` evaluates them once more, and the last full gate set runs a final time **inside the erase start hook, immediately before diskutil** (a failing gate there stops the erase, nothing is written to the audit log as started). Turning the switch off, changing the role or the offload between any two steps refuses the next one.
+* **Formats:** a card is offered exFAT only. Its name is kept when it is valid. The role survives the format: the stored row takes the new volume ID and name, so the emptied card is not asked about again and is not re-attached by this code.
+* **Confirm (in the page, no native dialog):** the session's `ticks` carry `card_clips`: "Erase card <name>: N clips. Each has 2 verified copies, on <drive> and <drive>." plus the typed current name and the server-timed countdown. `review.card` = `{volume, uuid, clips, files, bytes, drives, projects, jobs, card_ids, labels}`.
+* **Audit:** `card_format` rows, `phase: started` (written immediately before diskutil) and `phase: done`: `card_id` (card rows of the offloads), `card_label`, `volume`, `uuid`, `serial`, `clips`, `files`, `copy_drives` (the drives that verified it), `jobs`, `who`, `host`, `session`, `audit_ref`; the usual `drive_format_*` rows are written too.
+* **Telegram:** one line through the existing alert path: alert kind `card_formatted` (warn, `telegram` on): "Card <name> (N clips, verified on <A> and <B>) was formatted on <Mac> by <who>."
+* **Not covered by this code:** the app never formats a card by itself, an agent has no way to set the switch or format, and the gates cannot be turned off one by one.
+
 ## Not part of this contract
 
-No door verb, no `eraseDisk`, no whole-disk erase, no secure erase. The page never shows a Format item for a card.
+No door verb, no `eraseDisk`, no whole-disk erase, no secure erase. With the card switch OFF the page never shows a Format item for a card.

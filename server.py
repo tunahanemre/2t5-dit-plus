@@ -170,7 +170,7 @@ def _gzip(data):
 _pt = os.environ.get("DIT_PAGE_TOKEN")
 PAGE_TOKEN = None if _pt == "off" else (_pt or __import__("secrets").token_urlsafe(24))
 # Settings that decide where data goes or who may act: loopback owner only, even when 'remote actions' is on.
-OWNER_SETTINGS = {"nudge_on", "nudge_state", "drive_format_enabled", "format_countdown_s", "tailnet_media", "slate_ai_provider", "slate_ai_mode", "slate_ai_base_url", "slate_ai_model", "slate_agent_fill", "drive_copy_enabled", "remote_actions", "export_folder",
+OWNER_SETTINGS = {"nudge_on", "nudge_state", "drive_format_enabled", "card_format_allowed", "format_countdown_s", "tailnet_media", "slate_ai_provider", "slate_ai_mode", "slate_ai_base_url", "slate_ai_model", "slate_agent_fill", "drive_copy_enabled", "remote_actions", "export_folder",
                   "assets_url", "group_rotate", "group_rotate_days",
                   "clearance_verify_max_hours", "day_close_requires_clearance", "decode_budget_min", "gap_alert_after_min", "timecode_mode", "sync_multicam", "media_mode"}      # card-safety knobs and the ones that change deliverables: this Mac's own window only
 _PAGE_PATH = re.compile(r"^/api/((project|report)/\d+/(delete|restore)|collections/\d+/(hide|restore))$")
@@ -1563,10 +1563,16 @@ def _set(q, body, h):
     if unknown: raise ValueError("no such setting: %s" % ", ".join(unknown))              # never 'Saved' for a name that saves nothing
     if h.read_only and OWNER_SETTINGS & set(body):
         return 403, {"error": "these settings decide where data goes or who may act: change them on this machine itself, not over the tailnet (%s)" % ", ".join(sorted(OWNER_SETTINGS & set(body)))}
+    if "card_format_allowed" in body:                                       # the card switch is the person at this Mac's own window: never an agent, never a forwarded request (the tailnet listener is refused above, it is an OWNER setting)
+        if h.headers.get("Authorization") or h.headers.get("X-DIT-Agent"):
+            return 403, {"error": "Allowing card formats belongs to the person at the keyboard: an agent cannot change it.", "code": "agent"}
+        if _forwarded(h.headers):
+            return 403, {"error": "A forwarded request cannot change this setting.", "code": "forwarded"}
+        if not isinstance(body["card_format_allowed"], bool): raise ValueError("card_format_allowed is on or off")
     todo = []
     active_change = None
     for k, v in body.items():
-        if k == "active_project_id":                                    # null clears the active project; an id sets it (same checks as the project picker)
+        if k == "active_project_id":                                  # null clears the active project; an id sets it (same checks as the project picker)
             if v is not None and (isinstance(v, bool) or not isinstance(v, int)): raise ValueError("active_project_id is a project id, or null to clear it")
             active_change = (v,)                                          # applied after the whole body is valid: a refused save changes nothing
             continue
@@ -1617,6 +1623,7 @@ def _set(q, body, h):
             projects.set_active(active_change[0])
     for k, v in todo:                                                                        # the whole body was valid: now write it
         db.set_setting(k, v); audit.log("setting", key=k, value=v)
+        if k == "card_format_allowed": audit.log("card_format_switch", on=bool(v), host=socket.gethostname(), origin=h.headers.get("Origin"))
         if k == "slate_agent_fill" and v or k == "slate_ai_provider" and v != "none": slateagent.kick("setting-on")          # switched on / an AI chosen: clips that were waiting get their turn (debounced)
     return {"ok": True}
 

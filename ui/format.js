@@ -14,6 +14,8 @@
     warn: 'This erases everything on the drive. It cannot be undone.',
     list: 'The list of what is on this drive is saved first, as a read-only file list you can still browse and search. This saves names and sizes only. It does not save the files.',
     usedFor: 'This drive was used for:',
+    usedForCard: 'This card was used for:',
+    warnCard: 'This erases everything on the card. It cannot be undone.',
     reading: (n) => `Reading the drive for a fresh list… ${Number(n || 0).toLocaleString('en-US')} files so far (nothing is changed)`,
     canceled: 'Canceled. Nothing was erased.',
     canceledHidden: 'Canceled because the page was hidden. Nothing was erased.',
@@ -68,7 +70,7 @@
   function T_DU() { return 'A new drive macOS cannot write to. Initialize it in Disk Utility, then come back.'; }
   const refText = (r) => {
     const c = String(r.code || ''), a = r.args || {};
-    if (REF[c]) return REF[c];
+    if (REF[c] && !(r.text && /^card_/.test(c))) return REF[c];      /* a card refusal's text comes from the server: it carries the next step */
     if (c === 'in_use_app') return r.text || (a.app ? `${a.app} is using this drive. Close it, then try again.` : 'Something is using this drive. Close apps that use it.');
     if (c === 'project_open') return r.text || `This drive holds copies for ${a.project || 'a project'}, which is not marked Delivered or Archived. Mark it, or finish the project, first.`;
     if (c === 'keep_two') return r.text || `${a.n != null ? a.n : 'Some'} clips would have fewer than 2 copies. Copy them to another drive first, or mark the project Delivered/Archived.`;
@@ -84,6 +86,7 @@
   const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,10}$/;
   const protRe = () => { const s = F.rv && F.rv.choices && F.rv.choices.name_protected_re; try { return s ? new RegExp(s, "i") : null; } catch (e) { return null; } };      /* the protected-name pattern comes from the server (the launch file), never from this file */
   const nfc = (s) => String(s == null ? '' : s).normalize('NFC').trim();
+  const warnT = () => (F.rv && F.rv.isCard) ? T.warnCard : T.warn;      /* a camera card (the switch in Setup -> Drives) says "card"; the box does not change size */
   const N = (n) => Number(n || 0).toLocaleString('en-US');
   const sz = (n) => fb(n).replace(/(\.\d*?)0+ /, '$1 ').replace(/\.\s/, ' ');      /* fb() of app.js, without useless zeros ("214 GB", "2 TB", "1.5 TB") */
   const FSNAME = { 'JHFS+': 'HFS+ Journaled', APFS: 'APFS', ExFAT: 'exFAT' };
@@ -186,7 +189,7 @@
       drive: { name: h.name != null ? h.name : s.drive, capacity: h.capacity, fs: h.format, bus: h.bus, scheme: h.scheme, serial: h.serial, mount: h.mounted_at || s.mount },
       verdict: rv.verdict, contents: od ? { files: od.files, bytes: od.bytes, folders: od.top_folders || [], updated: 'just now' } : null,
       offloads: rv.offloads || [], projects: rv.projects || [], other: rv.other_copies || [], unknown: rv.unknown, ending: rv.ending || [],
-      ticks: s.ticks || [], refusals: s.refusals || [],
+      ticks: s.ticks || [], refusals: s.refusals || [], isCard: !!rv.card, projectGuess: ch.project_guess || '',
       choices: ch.formats ? { name_protected_re: ch.name_protected_re, suggestion: ch.suggested_name, current: ch.current_name, pattern: ch.name_pattern, formats: ch.formats.map((f) => ({ id: f.id, label: f.label, note: f.help, disabled: f.enabled === false, why: f.why_disabled, warning: f.warning, def: !!f.default })) } : null,
     };
   }
@@ -213,7 +216,7 @@
     const c = j.choices || {};
     F.fs = F.fs || (((c.formats || []).find((x) => x.def && !x.disabled) || {}).id) || 'JHFS+';
     if (!F.name) F.name = c.suggestion || '';
-    if (!F.project) F.project = ((j.projects || [])[0] || {}).project || (S.st && S.st.project && S.st.project.name) || '';
+    if (!F.project) F.project = (j.isCard && j.projectGuess) || ((j.projects || [])[0] || {}).project || (S.st && S.st.project && S.st.project.name) || '';
     paint();
   }
   const okToChoose = () => F.rv && F.rv.state === 'ready' && !(F.rv.refusals || []).length;
@@ -240,17 +243,17 @@
     if (!rs.length) return '';
     const open = (rv.projects || []).filter((p) => p.project_id != null && !p.delivery);
     return rs.map((r) => {
-      const sh = (r.short || r.list || []).slice(0, 10).map((x) => typeof x === 'string' ? x : `${x.rel || x.name || ''}${x.copies != null ? ` (${x.copies} of 2 copies${(x.on || []).length ? ', on ' + x.on.join(', ') : ''})` : ''}`);
-      return `<div class="fm-ref" role="alert" data-code="${esc(r.code)}"><b>${esc(refText(r))}</b>${sh.length ? `<ul>${sh.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}${r.code === 'keep_two' ? open.map((p) => `<br>${delivBtn(p)}`).join('') : ''}${r.clears_by_waiting ? '<br><button type="button" class="btn" data-fm="again">Check again</button>' : ''}</div>`;
+      const sh = (r.short || r.new || r.list || []).slice(0, 10).map((x) => typeof x === 'string' ? x : `${x.rel || x.name || ''}${x.copies != null ? ` (${x.copies} of 2 copies${(x.on || []).length ? ', on ' + x.on.join(', ') : ''})` : ''}`);
+      return `<div class="fm-ref" role="alert" data-code="${esc(r.code)}"><b>${esc(refText(r))}</b>${sh.length ? `<ul>${sh.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}${r.code === 'keep_two' ? open.map((p) => `<br>${delivBtn(p)}`).join('') : ''}${r.fix && r.fix.go ? `<br><button type="button" class="btn" data-fm="fix" data-go="${esc(r.fix.go)}">${esc(r.fix.label || 'Fix it')}</button>` : ''}${r.clears_by_waiting ? '<br><button type="button" class="btn" data-fm="again">Check again</button>' : ''}</div>`;
     }).join('');
   }
   function reviewBody() {
     const rv = F.rv || {};
-    if (rv.state === 'indexing') return `<h3 id="fm-s1" tabindex="-1">Review</h3><div class="fm-note">${esc(T.warn)}</div><div class="fm-verdict" aria-hidden="true">&nbsp;</div><p class="fm-count" id="fm-cnt" aria-live="off">${esc(T.reading((rv.counter || {}).files))}</p><div class="fm-skel" aria-hidden="true"></div>`;
+    if (rv.state === 'indexing') return `<h3 id="fm-s1" tabindex="-1">Review</h3><div class="fm-note">${esc(warnT())}</div><div class="fm-verdict" aria-hidden="true">&nbsp;</div><p class="fm-count" id="fm-cnt" aria-live="off">${esc(T.reading((rv.counter || {}).files))}</p><div class="fm-skel" aria-hidden="true"></div>`;
     const v = rv.verdict || {}, ok = rv.state === 'ready' && !(rv.refusals || []).length, vt = v.text || (ok ? 'Can be formatted: every clip keeps 2 copies.' : 'Cannot be formatted.');
     const d = rv.drive || {}, c = rv.contents || {};
     const facts = [['Drive', d.name], ['Capacity', d.capacity != null ? sz(d.capacity) : ''], ['Format now', d.fs], ['Bus', d.bus], ['Partition scheme', d.scheme], ['Serial', d.serial], ['Mounted at', d.mount]].filter((r) => r[1]);
-    let h = `<h3 id="fm-s1" tabindex="-1">Review</h3><div class="fm-note">${esc(T.warn)}</div><div class="fm-verdict ${ok ? 'ok' : 'no'}" role="status">${esc(vt)}</div>${refHtml(rv)}`;
+    let h = `<h3 id="fm-s1" tabindex="-1">Review</h3><div class="fm-note">${esc(warnT())}</div><div class="fm-verdict ${ok ? 'ok' : 'no'}" role="status">${esc(vt)}</div>${refHtml(rv)}`;
     if (facts.length) h += `<dl class="fm-kv">${facts.map((r) => `<dt>${esc(r[0])}</dt><dd>${esc(r[1])}</dd>`).join('')}</dl>`;
     if (c.files != null) h += `<h4>On this drive</h4><p>${esc(N(c.files))} files, ${esc(sz(c.bytes || 0))}. File list updated ${esc(c.updated || 'just now')}.</p>` + ((c.folders || []).length ? list(c.folders, 'fold', (f) => `<li><span>${esc(f.name)}</span><span class="fm-sz">${esc(N(f.files))} files · ${esc(sz(f.bytes || 0))}</span></li>`) : '');
     h += jobsHtml(rv);
@@ -264,8 +267,8 @@
   function chooseBody() {
     const rv = F.rv, c = rv.choices || {}, fmts = (c.formats && c.formats.length ? c.formats : FS).map((x) => Object.assign({}, FS.find((f) => f.id === x.id) || {}, Object.fromEntries(Object.entries(x).filter(([, v]) => v != null && v !== ''))));
     const sug = c.suggestion;
-    return `<h3 id="fm-s2" tabindex="-1">Choose</h3><div class="fm-note">${esc(T.warn)}</div><p>${esc(T.list)}</p>
-      ${DITFieldRow.html({ id: 'fm-project', label: T.usedFor, value: F.project, keep: true, hint: '', attrs: 'data-fm-in="project" maxlength="80"' })}
+    return `<h3 id="fm-s2" tabindex="-1">Choose</h3><div class="fm-note">${esc(warnT())}</div><p>${esc(T.list)}</p>
+      ${DITFieldRow.html({ id: 'fm-project', label: F.rv.isCard ? T.usedForCard : T.usedFor, value: F.project, keep: true, hint: '', attrs: 'data-fm-in="project" maxlength="80"' })}
       ${DITFieldRow.html({ id: 'fm-name', label: 'New name', value: F.name, keep: true, hint: esc(sug ? 'Suggested: ' + sug : 'Use letters, numbers, - and _, up to 11 characters.'), attrs: 'data-fm-in="name" maxlength="11" aria-describedby="fm-name-h"' })}
       <fieldset class="fm-fs"><legend>Format</legend>${fmts.map((f) => {
         const dis = !!f.disabled, id = 'fm-fs-' + f.id.replace(/\W/g, '');
@@ -298,7 +301,7 @@
   function confirmBody() {
     const d = F.rv.drive || {}, cur = curName(), fsl = FSNAME[F.fs] || F.fs;
     const small = [d.capacity != null ? sz(d.capacity) : '', d.serial ? 'serial ' + String(d.serial).slice(-6) : '', d.mount ? 'mounted at ' + d.mount : ''].filter(Boolean).join(' · ');
-    return `<h3 id="fm-s3" tabindex="-1">Confirm</h3><div class="fm-note red">${esc(T.warn)}</div>
+    return `<h3 id="fm-s3" tabindex="-1">Confirm</h3><div class="fm-note red">${esc(warnT())}</div>
       <div class="fm-sum"><b>${esc(cur)} will be erased and become ${esc(F.name)} (${esc(fsl)}).</b><small>${esc(small)}</small></div>
       <label class="fm-typed" for="fm-typed">Type the current name to continue: <b>${esc(cur)}</b></label>
       ${DITFieldRow.html({ id: 'fm-typed', value: F.typed, keep: true, hint: esc(T.typeHint), attrs: 'data-fm-in="typed" aria-describedby="fm-typed-h" autocapitalize="off"' })}
@@ -492,6 +495,7 @@
       case 'arm': return arm();
       case 'all': F.showAll[b.dataset.k] = !F.showAll[b.dataset.k]; { const sc = $('#fm-body').scrollTop; paintReviewBody(); $('#fm-body').scrollTop = sc; const nb = $(`[data-fm="all"][data-k="${b.dataset.k}"]`); if (nb) nb.focus({ preventScroll: true }); } return;
       case 'again': return review();
+      case 'fix': { const go = b.dataset.go; close(false); if (typeof show === 'function') show(go); return; }      /* the next step that fixes the refusal: leave the drawer, open that page */
       case 'deliver': F.dl = { pid: b.dataset.pid, pname: b.dataset.pname, state: 'delivered', where: '', ref: '', who: F.who || '', date: '' }; F.view = 'delivery'; return paint();
       case 'save': return saveDelivery();
       case 'prepare': return prepare();
