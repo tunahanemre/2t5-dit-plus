@@ -185,6 +185,8 @@ def init(path=None):
         for col, ddl in cols:
             if col not in have_t:
                 c.execute("ALTER TABLE %s ADD COLUMN %s %s" % (tbl, col, ddl))
+    if "details_json" not in {r[1] for r in c.execute("PRAGMA table_info(project)")}:       # production company, producer, director, DOP, DIT, 1st AC, location (2026-11-10): ONE column, replicated with the row
+        c.execute("ALTER TABLE project ADD COLUMN details_json TEXT")
     for t in ("project", "shoot_day", "camera"):            # expected recording settings per level (calculator wiring, 2026-11-07)
         if "expected_json" not in {r[1] for r in c.execute("PRAGMA table_info(%s)" % t)}:
             c.execute("ALTER TABLE %s ADD COLUMN expected_json TEXT" % t)

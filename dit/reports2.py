@@ -42,11 +42,30 @@ def presets():
     return {**PRESETS, **(db.get_setting("report_presets", {}) or {})}
 
 
+def apply_project_details(h, p):
+    """The project's own fields (Setup -> Project details) win over the Mac-wide report header: company, director, producer and the crew roles DOP, 1st AC, DIT and the location fill the
+    Production Info box and the header line of every report. A blank project field leaves the Mac-wide value alone."""
+    try:
+        pd = json.loads((p or {}).get("details_json") or "{}")
+    except ValueError:
+        pd = {}
+    roles = dict(h.get("roles") or {})
+    for src, role in (("director", "director"), ("dop", "cinematographer"), ("first_ac", "camera_assistant"), ("dit", "dit"), ("producer", "producer"), ("location", "location")):
+        if pd.get(src):
+            roles[role] = pd[src]
+    out = {**h, "roles": roles}
+    for k in ("company", "director", "producer"):
+        if pd.get(k):
+            out[k] = pd[k]
+    return out
+
+
 def header(project_id, rows=None):
     """Production header: the user's own fields from the `report_header` setting + project name + date range of the shoot. Logos are FILES the user names
     (paths in the setting); a missing file is skipped, nothing is bundled."""
     h = {**HEADER_DEFAULT, **(db.get_setting("report_header", {}) or {})}
     p = db.one("SELECT * FROM project WHERE id=?", (project_id,))
+    h = apply_project_details(h, p)
     days = db.q("SELECT date FROM shoot_day WHERE project_id=? ORDER BY date", (project_id,))
     logos = []
     for lp in h.get("logos") or []:

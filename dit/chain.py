@@ -1573,7 +1573,12 @@ class Hub:
                     known[ci] = engine.hash_file(ci, job["algo"])
                 except Exception:
                     log.exception("card info file")
-            mhl_path = mhl.write_generation(root, known, job["algo"], comment=cardinfo.mhl_comment(job, cardinfo.for_job(job)))
+            try:
+                from . import projects as _pj
+                _pd = _pj.details(job["project_id"])
+            except Exception:
+                _pd = {}
+            mhl_path = mhl.write_generation(root, known, job["algo"], comment=cardinfo.mhl_comment(job, cardinfo.for_job(job)), location=(_pd.get("location") or None), author=_pd.get("dit"))      # the project's DIT name and location go into the MHL creator info
             listed = mhl.entries(mhl_path) if mhl_path else set()
             lost = sorted(os.path.relpath(p, root) for p in known if os.path.relpath(p, root) not in listed)
             if not listed or lost:

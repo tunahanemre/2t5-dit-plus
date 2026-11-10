@@ -1,0 +1,10 @@
+
+/* Project details (projdetails.js): a 3 / 2 / 1 column grid, labels above, the same field look as the rest; both areas are <details> that expand in place. */
+.pd{margin-top:var(--s2)}
+.pd>summary{cursor:pointer}
+.pd-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s2);margin-top:var(--s2)}
+.pd-grid label.f input,.pd-grid label.f textarea{width:100%}
+.pd-grid .pd-wide{grid-column:1/-1}
+.pd-foot{display:flex;align-items:center;gap:var(--s2);flex-wrap:wrap}
+@media (max-width:900px){.pd-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:560px){.pd-grid{grid-template-columns:minmax(0,1fr)}}

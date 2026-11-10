@@ -13,13 +13,74 @@ class RefusedForce(Refused):
     """A refusal his own second step overrules (the request again with force true): the route answers can_force and the page offers the button."""
 
 
-def create_project(name, client="", descr="", daily_gb=200):
+# Project details: all optional, stored on the project row (details_json) so they replicate with it.
+# `client` and `notes` are the project's own columns; the cameras are the project's camera list (Setup -> Cameras), never copied here.
+DETAIL_FIELDS = ("company", "producer", "director", "dop", "dit", "first_ac", "location")
+DETAIL_LABELS = {"company": "Production company", "client": "Client", "producer": "Producer", "director": "Director", "dop": "DOP", "dit": "DIT", "first_ac": "1st AC / camera assistant",
+                 "location": "Location", "notes": "Notes"}
+REMEMBER = ("company", "dit", "dop")          # pre-filled as plain values in the next new project (no suggestion popup)
+MAX_LEN = {"notes": 2000}
+
+
+def _clean(v, key):
+    return " ".join(str(v or "").split())[: MAX_LEN.get(key, 200)] if key != "notes" else str(v or "").strip()[: MAX_LEN["notes"]]
+
+
+def clean_details(d):
+    """{company, producer, director, dop, dit, first_ac, location}: only the known keys, trimmed, blank allowed."""
+    d = d or {}
+    return {k: _clean(d.get(k), k) for k in DETAIL_FIELDS}
+
+
+def details(pid):
+    """Everything the project form shows: the seven detail fields plus client and notes (all strings, '' when empty)."""
+    import json as _json
+    p = db.one("SELECT client, notes, details_json FROM project WHERE id=?", (pid,))
+    if not p:
+        raise Refused("unknown project")
+    try:
+        d = _json.loads(p.get("details_json") or "{}")
+    except ValueError:
+        d = {}
+    out = {k: str(d.get(k) or "") for k in DETAIL_FIELDS}
+    out["client"], out["notes"] = p.get("client") or "", p.get("notes") or ""
+    return out
+
+
+def defaults():
+    """The values a NEW project form starts with: the last company, DIT and DOP that were saved on any project (this Mac)."""
+    return {k: str(db.get_setting("last_" + k, "") or "") for k in REMEMBER}
+
+
+def _remember(d):
+    for k in REMEMBER:
+        if d.get(k):
+            db.set_setting("last_" + k, d[k])
+
+
+def update_details(pid, fields):
+    """Edit at any time (never blocked by a running copy): the given keys change, the rest stay. Name never changes here. Replicates (the project row is a stamped shared row)."""
+    import json as _json
+    cur = details(pid)
+    new = {**cur, **{k: _clean(v, k) for k, v in (fields or {}).items() if k in DETAIL_FIELDS + ("client", "notes")}}
+    dj = _json.dumps({k: new[k] for k in DETAIL_FIELDS})
+    db.run("UPDATE project SET client=?, notes=?, details_json=? WHERE id=?", (new["client"][:200], new["notes"] or None, dj, pid))
+    _remember(new)
+    audit.log("project_details", project_id=pid, fields=sorted(k for k in new if new[k] != cur.get(k)))
+    return new
+
+
+def create_project(name, client="", descr="", daily_gb=200, details=None, notes=""):
     name = (name or "").strip().upper()
     if not PROJECT_RE.match(name):
         raise Refused("project names look like YYYY-MM-CLIENTCODE-DESCRIPTION, upper case, hyphens (for example 2026-11-ACME-COMMERCIAL)")
     if db.one("SELECT 1 FROM project WHERE name=?", (name,)):
         raise Refused("that project already exists")
-    pid = db.run("INSERT INTO project(name,client,descr,created,daily_gb) VALUES(?,?,?,?,?)", (name, client, descr, db.now(), float(daily_gb or 200)))
+    import json as _json
+    dd = clean_details(details)
+    pid = db.run("INSERT INTO project(name,client,descr,created,daily_gb,notes,details_json) VALUES(?,?,?,?,?,?,?)", (name, client, descr, db.now(), float(daily_gb or 200), _clean(notes, "notes") or None,
+                 _json.dumps(dd) if any(dd.values()) else None))
+    _remember(dd)
     audit.log("project_created", project=name)
     try:
         from . import foldertree

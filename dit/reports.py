@@ -28,7 +28,7 @@ def _safe(s):
 
 
 # ---------- document models -------------------------------------------------
-def card_doc(job_id):
+def _card_doc(job_id):
     j = db.one("SELECT * FROM job WHERE id=?", (job_id,))
     proj = db.one("SELECT * FROM project WHERE id=?", (j["project_id"],))
     day = db.one("SELECT * FROM shoot_day WHERE id=?", (j["day_id"],))
@@ -144,7 +144,7 @@ def card_doc(job_id):
             "subtitle": "%s · D%02d %s · %s" % (proj["name"], day["n"], day["date"], (cam or {}).get("label") or "camera not resolved"), "flags": flags, "sections": sec, "project_id": proj["id"]}
 
 
-def day_doc(day_id):
+def _day_doc(day_id):
     day = db.one("SELECT * FROM shoot_day WHERE id=?", (day_id,))
     proj = db.one("SELECT * FROM project WHERE id=?", (day["project_id"],))
     jobs = db.q("SELECT j.*, c.label camera FROM job j LEFT JOIN camera c ON c.id=j.camera_id WHERE j.day_id=? ORDER BY j.id", (day_id,))
@@ -188,7 +188,7 @@ def _day_stats(day_id):
         return []
 
 
-def project_doc(project_id):
+def _project_doc(project_id):
     proj = db.one("SELECT * FROM project WHERE id=?", (project_id,))
     days = db.q("SELECT d.*, (SELECT COUNT(*) FROM job j WHERE j.day_id=d.id) cards, (SELECT COALESCE(SUM(total_bytes),0) FROM job j WHERE j.day_id=d.id) b FROM shoot_day d WHERE project_id=? ORDER BY n", (project_id,))
     issues = [[a["created"], a["card_key"] or "", a["text"]] for a in db.q("SELECT * FROM alert WHERE project_id=? AND level IN ('warn','bad') ORDER BY id DESC LIMIT 80", (project_id,))]
@@ -201,7 +201,7 @@ def project_doc(project_id):
                          {"h": "Camera identification rules", "table": {"cols": ["Format", "Looks for", "Yields", "File systems", "Evidence"], "rows": [[r["name"], r["records"], r["yields"], r.get("fs", ""), r["verified"]] for r in ident.FORMAT_RULES]}}]}
 
 
-def clip_doc(job_id, rel):
+def _clip_doc(job_id, rel):
     c = db.one("SELECT * FROM clip WHERE job_id=? AND rel=?", (job_id, rel))
     m = json.loads(c["meta_json"]) if c and c["meta_json"] else {}
     t = m.get("technical") or {}
@@ -527,3 +527,37 @@ def handover(day_id, incomplete=None):
         written.append(d)
     audit.log("handover", day=day_id, folders=written)
     return written
+
+
+# ---- the project's own fields in the header of EVERY report (2026-11-10: production company, producer, director, DOP, DIT, 1st AC, location, client, notes) -----------------------------
+def production_section(project_id):
+    """A 'Production' block of the filled project fields (labels in US spelling), or None when none is filled."""
+    if not project_id:
+        return None
+    from . import projects
+    try:
+        d = projects.details(project_id)
+    except projects.Refused:
+        return None
+    kv = [(projects.DETAIL_LABELS[k], d[k]) for k in ("company", "client", "producer", "director", "dop", "dit", "first_ac", "location", "notes") if d.get(k)]
+    return {"h": "Production", "kv": kv} if kv else None
+
+
+def _with_production(doc):
+    sec = production_section(doc.get("project_id"))
+    if sec:
+        doc["sections"] = [sec] + list(doc.get("sections") or [])
+    return doc
+
+
+def card_doc(*a, **k):
+    return _with_production(_card_doc(*a, **k))
+
+def day_doc(*a, **k):
+    return _with_production(_day_doc(*a, **k))
+
+def project_doc(*a, **k):
+    return _with_production(_project_doc(*a, **k))
+
+def clip_doc(*a, **k):
+    return _with_production(_clip_doc(*a, **k))
