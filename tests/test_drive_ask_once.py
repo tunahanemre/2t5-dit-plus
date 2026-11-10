@@ -36,6 +36,7 @@ def ask(w, monkeypatch):
     monkeypatch.setattr(guard, "ismount", lambda p: os.path.realpath(p) in {os.path.realpath(x) for x in FACTS})      # ... and a fake volume counts as a mounted root
     monkeypatch.setattr(volumes, "remount_readonly", remount)
     monkeypatch.setattr(w.hub, "schedule", lambda jid: w.pop.append(jid))
+    monkeypatch.setattr(w.hub, "backup_ready", lambda pid: (["A"], {}))      # these tests fake the drives: a backup drive is "chosen and connected" unless a test says otherwise (tests/test_no_target.py covers the real check)
     new_project(w)
     return w
 

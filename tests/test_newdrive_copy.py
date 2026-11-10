@@ -65,9 +65,10 @@ def test_copy_choice_without_a_project_lands_on_the_page_and_start_says_why(ask,
     assert w.hub.vols[m].get("awaiting_copy") and not _jobs()                                   # refused, still waiting, nothing consumed
 
 
-def test_start_with_no_backup_drive_is_refused_in_words_and_makes_no_job(ask):
+def test_start_with_no_backup_drive_is_refused_in_words_and_makes_no_job(ask, monkeypatch):
     """2026-11-10 (fix/no-target-no-copied): Start with no backup drive chosen is refused with a plain sentence; the card keeps waiting; no job is made."""
     w = ask
+    monkeypatch.setattr(w.hub, "backup_ready", lambda pid: ([], {"A": "Copy A is not assigned to this project", "B": "Copy B is not assigned to this project"}))
     m = _untitled(w, "U-NO", "NO-SER-1")
     key = _plug(w, m)["drive_key"]
     w.hub.choose_drive(key, "card")
