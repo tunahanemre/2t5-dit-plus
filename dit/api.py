@@ -264,7 +264,7 @@ def _ai_keys():
 
 def project_detail(pid):
     p = db.one("SELECT * FROM project WHERE id=?", (pid,))
-    return {"project": p, "days": db.q("SELECT d.*, (SELECT COUNT(*) FROM job j WHERE j.day_id=d.id) cards FROM shoot_day d WHERE project_id=? ORDER BY n DESC", (pid,)),
+    return {"project": p, "details": projects.details(pid) if p else None, "days": db.q("SELECT d.*, (SELECT COUNT(*) FROM job j WHERE j.day_id=d.id) cards FROM shoot_day d WHERE project_id=? ORDER BY n DESC", (pid,)),
             "cameras": [{**c, "lenses": db.q("SELECT g.uid,g.code,g.name FROM camera_lens l JOIN gear g ON g.uid=l.gear_uid WHERE l.camera_id=?", (c["id"],)),
                          "gear": db.one("SELECT uid,code,name FROM gear WHERE uid=?", (c["gear_uid"],)) if c.get("gear_uid") else None} for c in db.q("SELECT * FROM camera WHERE project_id=? ORDER BY label", (pid,))],
             "cards": db.q("SELECT c.*, cam.label camera FROM card c LEFT JOIN camera cam ON cam.id=c.camera_id WHERE c.project_id=? ORDER BY c.card_label", (pid,)),

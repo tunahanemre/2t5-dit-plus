@@ -808,9 +808,17 @@ def _ixh(q, body, h): return {"snapshots": IDX.snapshots(q["drive"])}
 # ---------------- action routes (loopback, or tailnet when switched on) ------------
 @route("POST", "/api/project")
 def _pc(q, body, h):
-    pid = projects.create_project(body.get("name"), body.get("client", ""), body.get("descr", ""), body.get("daily_gb", 200))
+    pid = projects.create_project(body.get("name"), body.get("client", ""), body.get("descr", ""), body.get("daily_gb", 200), details=body.get("details"), notes=body.get("notes", ""))
     if body.get("activate", True): projects.set_active(pid)
     HUB.reconcile_jobs(); return {"id": pid}
+
+@route("GET", "/api/project/defaults")
+def _pdefaults(q, body, h): return projects.defaults()                  # the last company / DIT / DOP, as plain values for the new-project form
+
+@route("POST", "/api/project/(\\d+)/details")
+def _pdetails(pid, q, body, h):
+    """Edit the project's details at any time (production company, client, producer, director, DOP, DIT, 1st AC, location, notes). Never blocked by a running copy."""
+    return {"ok": True, "details": projects.update_details(int(pid), body or {})}
 
 @route("POST", "/api/project/active")
 def _pa(q, body, h): projects.set_active(int(body["id"])); HUB.reconcile_jobs(); return {"ok": True}

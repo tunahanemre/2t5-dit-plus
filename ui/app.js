@@ -491,7 +491,7 @@ document.addEventListener('click', async (e) => {
     case 'joblog': DITLinks.openPage('/api/job/' + id + '/log'); return;   /* REPORT-LINKS */
     case 'jobreport': { const j = await api('/reports'); const r = j.reports.filter((x) => x.ref === 'job' + id && x.fmt === 'html').sort((p, q) => q.rev - p.rev)[0]; if (r) DITLinks.openReport(r.id, 'html', r.name); else toast('No report yet');   /* REPORT-LINKS */ return; }
     case 'activate': await act('/project/active', { id: +id }, 'Active'); return show('setup');
-    case 'newproject': { const r = await act('/project', { name: v('#np'), client: v('#npc'), daily_gb: +v('#npg') }, 'Project created'); if (r) show('setup'); return; }
+    case 'newproject': { const r = await act('/project', { name: v('#np'), client: v('#npc'), daily_gb: +v('#npg'), details: window.DITProjDetails ? DITProjDetails.read('pn') : undefined }, 'Project created'); if (r) show('setup'); return; }
     case 'addday': { await act('/day', { project_id: S.st.project.id }, 'Day added'); return show('setup'); }
     case 'assign': { await act('/drive/assign', { drive_id: +v('#as-d'), project_id: S.st.project.id, role: v('#as-r') }, 'Assigned'); return show('setup'); }
     case 'addcam': { const g = v('#cm-g'); await act('/camera', { project_id: S.st.project.id, label: v('#cm-l'), gear_uid: g || null, brand: v('#cm-b'), model: v('#cm-m'), body_serial: v('#cm-s'), operator: v('#cm-o'), formats: v('#cm-f'), model_id: v('#cm-mod') || null, lenses: v('#cm-lens') ? [v('#cm-lens')] : [] }, 'Camera added'); return show('setup'); }

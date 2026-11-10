@@ -18,7 +18,7 @@ def available():
         return False
 
 
-def write_generation(root, known, algo="xxh64", comment=None, location=None):
+def write_generation(root, known, algo="xxh64", comment=None, location=None, author=None):
     """root: folder to seal. known: {absolute path: hexdigest}. Returns the new .mhl path, or raises."""
     from ascmhl import commands, hasher as _h
     real = commands.multiple_format_hash_file
@@ -34,7 +34,8 @@ def write_generation(root, known, algo="xxh64", comment=None, location=None):
     with _lock:
         commands.multiple_format_hash_file = lookup
         try:
-            commands.create_for_folder_subcommand(root, False, False, (algo,), False, "2T5 DIT+", None, None, "DIT",
+            # creatorinfo: the DIT's own name when the project has one (role DIT), else the tool name as before; the project's location fills the location slot
+            commands.create_for_folder_subcommand(root, False, False, (algo,), False, (author or "").strip() or "2T5 DIT+", None, None, "DIT",
                                                   location, comment, ("*.partial",), None)
         finally:
             commands.multiple_format_hash_file = real
