@@ -236,6 +236,10 @@ def group(files):
 
 
 def title(t):
+    gp = t.get("gopro")
+    if gp:                                                          # a GoPro take reads as ONE clip: "GoPro 8953 · 3 chapters" (the file names are in gp["line"], the proxy / thumbnail files never)
+        from . import gopro
+        return gopro.label(gp)
     base = os.path.basename(t["id"])
     if t["kind"] in ("single",) and not t["sidecars"]:
         return base

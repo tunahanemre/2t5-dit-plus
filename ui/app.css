@@ -118,6 +118,15 @@ th .u{text-transform:none}
 /* ONE table rule for the whole app (same as the reports): headers never wrap; a word is never broken (a column is as wide as its longest word, long text wraps only at spaces); no hyphenation */
 th{white-space:nowrap}
 td,th{overflow-wrap:normal;word-break:normal;hyphens:none}
+/* MADE REPORTS: day rows, offload header rows, report rows; fixed columns so the Open buttons line up in every row */
+.rtab{table-layout:auto}.rtab th:nth-child(2),.rtab td.rg-v{width:9em}.rtab th:nth-child(3),.rtab td:nth-child(3){white-space:nowrap}.rtab .rl-grp{flex-wrap:nowrap}.rtab td.mt{white-space:nowrap}
+.rtab tr.rg-day td{padding-top:var(--s4);background:var(--surface2);font:700 11.5px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+.rtab tr.rg-h td{padding:var(--s2) 10px;cursor:pointer;background:var(--surface)}.rtab tr.rg-h:hover td{background:var(--surface2)}
+.rtab .rg-n{border:0;background:none;padding:0;margin-right:14px;color:var(--ink);font:700 var(--t2) var(--sans);cursor:pointer;text-align:left}.rtab .rg-n:hover{text-decoration:underline}
+.rtab .rg-m{color:var(--muted);font-size:var(--t1)}.rtab .rg-m .nb+.nb:before{content:"\00b7";margin:0 7px}.rtab .nb{white-space:nowrap}
+.rtab tr.rg-r td.rg-t{padding-left:22px}.rtab .rv-t{border:0;background:none;padding:0 0 0 6px;color:var(--accent);font:600 var(--t1) var(--sans);cursor:pointer;white-space:nowrap}.rtab .rv-t:hover{text-decoration:underline}
+.rtab tr.rv-old td{color:var(--muted)}.rtab tr.rv-old td:first-child{padding-left:22px}
+tr.flash td{animation:offflash 2.2s var(--ease)}@keyframes offflash{0%,60%{background:var(--accent-soft,rgba(80,160,255,.18))}100%{background:transparent}}
 td.evs{min-width:16em}.evc{display:inline-block;white-space:nowrap;margin:0 6px 2px 0;padding:0 7px;border:1px solid var(--line);font:600 10.5px/18px var(--mono);color:var(--muted)}
 .evc.ev-ok{color:var(--ok-text,var(--ink))}
 @media (max-width:640px){

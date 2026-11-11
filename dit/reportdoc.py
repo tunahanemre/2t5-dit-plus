@@ -702,9 +702,7 @@ def render_pdf(doc):
             row.append("  ".join(("%s %s" % (esc(r), OKF)) if c.get("v_" + r) == "verified" else ("%s %s %s" % (esc(r), XF, esc(c.get("v_" + r) or "not verified"))) for r in roles))
             body.append(row)
         flow = []
-        if has_img:
-            ws_ = None
-        t = grid(heads, [[(x if not isinstance(x, str) else x) for x in r] for r in body], flex=[False] * (1 if has_img else 0) + [True] + [False] * (len(heads) - (2 if has_img else 1)))
+        t = grid(heads, body, flex=[False] * (1 if has_img else 0) + [True] + [False] * (len(heads) - (2 if has_img else 1)))
         flow.append(t)
         if uni:
             flow.append(Spacer(1, 3)); flow.append(P("Same on every %s: %s." % (g["name"].lower(), " · ".join("%s %s" % (LABEL[k].lower(), _v({k: v}, k)) for k, v in uni.items())), 6.8, textColor=C(MUT_)))

@@ -267,7 +267,7 @@ const OFF_HEAD = '<tr><th>Camera</th><th>Card</th><th>Roll</th><th>Files</th><th
 /* one row of the offload tables (Earlier offloads, and the read-only hidden ones) */
 function offRow(c, hidden) {
   const ro = hidden ? '' : (c.can_resolve && !S.ro ? `<button class="btn" data-a="resolve" data-id="${c.job_id}">Choose camera</button>` : '');
-  return `<tr${hidden ? ' data-hidden-row' : ''}><td>${esc(c.camera || 'UNRESOLVED')}</td><td>${esc(c.card_label || c.source_name)}${window.DITFolders ? DITFolders.cardCell(c) : ''}</td><td>${esc(c.roll || '')}</td><td>${c.files}</td><td>${fb(c.bytes)}</td><td>${esc(c.label)}${c.identity === 'unresolved' && !hidden ? ' · identity needs you' : ''}${hidden ? `<span class="chip del-chip" data-del-chip title="${esc(c.project_name ? 'Project ' + c.project_name + (c.deleted_at ? ', deleted ' + deletedWhen(c.deleted_at) : '') : 'Deleted project')}">Deleted project</span>` : delChip(c)}</td><td>${esc(c.clearance ? c.clearance.text : '')}</td><td>${ro}${c.clearance && c.clearance.state !== 'not_ready' ? `<button class="btn" data-a="clearance" data-id="${c.job_id}">Clearance</button>` : ''}<button class="btn" data-a="jobreport" data-id="${c.job_id}">Report</button></td></tr>`;
+  return `<tr data-offrow="${c.job_id}"${hidden ? ' data-hidden-row' : ''}><td>${esc(c.camera || 'UNRESOLVED')}</td><td>${esc(c.card_label || c.source_name)}${window.DITFolders ? DITFolders.cardCell(c) : ''}</td><td>${esc(c.roll || '')}</td><td>${c.files}</td><td>${fb(c.bytes)}</td><td>${esc(c.label)}${c.identity === 'unresolved' && !hidden ? ' · identity needs you' : ''}${hidden ? `<span class="chip del-chip" data-del-chip title="${esc(c.project_name ? 'Project ' + c.project_name + (c.deleted_at ? ', deleted ' + deletedWhen(c.deleted_at) : '') : 'Deleted project')}">Deleted project</span>` : delChip(c)}</td><td>${esc(c.clearance ? c.clearance.text : '')}</td><td>${ro}${c.clearance && c.clearance.state !== 'not_ready' ? `<button class="btn" data-a="clearance" data-id="${c.job_id}">Clearance</button>` : ''}<button class="btn" data-a="jobreport" data-id="${c.job_id}">Report</button></td></tr>`;
 }
 /* "2026-11-08T10:00:00.000Z" -> "8 Nov 2026, 10:00" in local time; an unreadable value is shown as it came */
 function deletedWhen(iso) { const t = Date.parse(iso); return t ? new Date(t).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) : String(iso || ''); }
@@ -301,15 +301,57 @@ function banner(st) {
 }
 /* "2026-11-08T18:19:14" -> "8 Nov, 18:19" (local time; the raw text stays in the tooltip) */
 function madeAt(iso) { const t = Date.parse(iso); return t ? new Date(t).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false }) : String(iso || ''); }
-async function viewReports() {
-  const j = await api('/reports'); const by = {};
+/* MADE REPORTS grouped by day, then by offload: the day's own reports at the day level; every offload has a header
+   (camera + card, start-end, Copy A / B drives, files and size) that jumps to Offload > Earlier offloads, with its card report, clip list and thumbnail sheet under it. A revision is "Rev 2" with the older
+   ones in an expandable row. */
+const REP_KIND = { card: 'Card report', thumbs: 'Thumbnail sheet', clips: 'Clip list', day: 'Day report', project: 'Project report', clip: 'Clip report', volume: 'Drive report', contact: 'Contact sheet' };
+const hhmm = (s) => { const m = /[T ](\d{2}:\d{2})/.exec(String(s || '')); return m ? m[1] : ''; };
+function repGroups(j) {
+  const jobs = j.jobs || {}, days = j.days || {}, by = {};
   j.reports.forEach((r) => { const k = r.level + ' · ' + r.ref; (by[k] = by[k] || []).push(r); });
+  const items = Object.entries(by).map(([k, rs]) => { const rev = Math.max(...rs.map((r) => r.rev)); const cur = rs.filter((r) => r.rev === rev); const olds = [...new Set(rs.filter((r) => r.rev < rev).map((r) => r.rev))].sort((a, b) => b - a);
+    return { k, rs, rev, cur, lr: cur[0], olds }; });
+  const G = {}, other = [];
+  items.forEach((it) => {
+    const jb = it.lr.job_id ? jobs[it.lr.job_id] : null, did = it.lr.day_id || (jb && jb.day_id);
+    if (!did || !days[did]) { other.push(it); return; }
+    const g = (G[did] = G[did] || { day: days[did], items: [], jobs: {} });
+    if (it.lr.job_id) (g.jobs[it.lr.job_id] = g.jobs[it.lr.job_id] || []).push(it); else g.items.push(it);
+  });
+  return { G, other, jobs };
+}
+function repRow(it) {
+  const lay = /\(([^)]+) layout\)/.exec(it.lr.title || ''), nm = (REP_KIND[it.lr.level] || it.lr.title || it.k) + (lay ? ' (' + lay[1] + ')' : '');
+  const full = it.lr.title || nm;
+  const rv = `<span class="rv-n">Rev ${it.rev}</span>${it.olds.length ? ` <button type="button" class="rv-t" data-a="revtoggle" data-k="${esc(it.k)}" aria-expanded="false" title="Show the earlier revisions (they are kept)">${it.olds.length} earlier</button>` : ''}`;
+  const old = it.olds.map((n) => `<tr class="rv-old" data-rvk="${esc(it.k)}" hidden><td class="mut">${esc(nm)}</td><td>Rev ${n}</td><td>${DITLinks.buttons(it.rs.filter((r) => r.rev === n), full + ' r' + n)}</td><td class="mt" title="${esc(it.rs.find((r) => r.rev === n).created)}">${esc(madeAt(it.rs.find((r) => r.rev === n).created))}</td><td></td></tr>`).join('');
+  return `<tr class="rg-r"><td class="rg-t"><b>${esc(nm)}</b></td><td class="rg-v">${rv}</td><td>${DITLinks.buttons(it.cur, full + ' r' + it.rev) /* REPORT-LINKS */}</td><td class="mt" title="${esc(it.cur[0].created)}">${esc(madeAt(it.cur[0].created))}</td><td>${delBtn('report', it.lr.id, full + ' r' + it.rev)}</td></tr>${old}`;
+}
+function repJobHead(jb) {
+  const who = [jb.camera, jb.card].filter(Boolean).join(' · ');
+  const t = hhmm(jb.started) && hhmm(jb.finished) ? hhmm(jb.started) + '–' + hhmm(jb.finished) : hhmm(jb.started);
+  const cp = (jb.copies || []).map((c) => `<span class="nb">Copy ${esc(c.role)} ${esc(c.drive || '')}</span>`).join(' ');
+  return `<tr class="rg-h" data-a="gotojob" data-id="${jb.id}"><td colspan="5"><button type="button" class="rg-n" data-a="gotojob" data-id="${jb.id}" title="Show this offload in Offload, Earlier offloads">${esc(who || 'Offload')}</button>
+    <span class="rg-m">${t ? `<span class="nb">${esc(t)}</span>` : ''}${cp}<span class="nb">${jb.files} files · ${esc(fb(jb.bytes))}</span></span></td></tr>`;
+}
+async function viewReports() {
+  const j = await api('/reports');
+  const { G, other, jobs } = repGroups(j);
   const proj = S.st.project, day = S.st.day;
-  const rows = Object.entries(by).map(([k, rs]) => { const rev = Math.max(...rs.map((r) => r.rev)); const lr = rs.find((r) => r.rev === rev); const nm = lr.title || k; return `<tr><td><b>${esc(nm)}</b></td><td>${rev > 1 ? 'Revision ' + rev + ' (earlier ones kept)' : 'First version'}</td><td>${DITLinks.buttons(rs.filter((r) => r.rev === rev), nm + ' r' + rev) /* REPORT-LINKS */}</td><td title="${esc(rs[0].created)}">${esc(madeAt(rs[0].created))}</td><td>${delBtn('report', lr.id, nm + ' r' + rev)}</td></tr>`; }).join('');
+  const dayIds = Object.keys(G).sort((a, b) => (G[b].day.date + String(G[b].day.n).padStart(4, '0')).localeCompare(G[a].day.date + String(G[a].day.n).padStart(4, '0')));
+  let rows = '';
+  dayIds.forEach((id) => {
+    const g = G[id], d = g.day;
+    rows += `<tr class="rg-day"><td colspan="5">D${String(d.n).padStart(2, '0')} · ${esc(d.date)}</td></tr>${g.items.map(repRow).join('')}`;
+    Object.keys(g.jobs).sort((a, b) => String(jobs[a].started || '').localeCompare(String(jobs[b].started || ''))).forEach((jid) => { rows += repJobHead(jobs[jid]) + g.jobs[jid].map(repRow).join(''); });
+  });
+  if (other.length) rows += `<tr class="rg-day"><td colspan="5">Project and other</td></tr>${other.map(repRow).join('')}`;
   $('#main').innerHTML = `<div class="row" style="margin-top:0">${S.ro ? '' : '<button class="btn pri big" id="mk-open" data-a="makereport">Make report</button><button class="btn big" id="nle-open" data-a="nle" title="Video + synced sound to Final Cut, Premiere, Resolve, Avid or an EDL">Export to NLE</button>'}${S.ro ? '' : `${day ? `<button class="btn big" data-a="closeday" data-id="${day.id}" title="Report, handover folder and summary for the day">Close day</button><button class="btn big" data-a="reverifyday" data-id="${day.id}" title="Read every verified file again and compare it with the MHL">Re-check day</button>` : ''}`}</div>
   <div id="mkres" class="mklist"></div><div class="muted" id="rvres" role="status"></div>
-  <h2 class="sec">Made reports</h2>${rows ? `<table><tr><th>Report</th><th>Revision</th><th>Open</th><th>Made</th><th></th></tr>${rows}</table>` : `<div class="panel list-empty">No reports yet. Press <b>Make report</b>, or offload a card: the first one builds a report by itself.</div>`}${await deletedList('reports')}`;
+  <h2 class="sec">Made reports</h2>${rows ? `<div class="tw"><table class="rtab"><thead><tr><th>Report</th><th>Revision</th><th>Open</th><th>Made</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : `<div class="panel list-empty">No reports yet. Press <b>Make report</b>, or offload a card: the first one builds a report by itself.</div>`}${await deletedList('reports')}`;
 }
+
+
 async function viewSetup() {
   /* Settings > Setup keeps only what is app-wide: this Mac, the gear list, the built-in camera models, guard rails. Everything about one project lives in the Project tab. */
   const gear = await api('/gear'); const cat = await api('/camera-catalogue');
@@ -512,7 +554,7 @@ document.addEventListener('change', async (e) => { const k = e.target.dataset &&
 /* Telegram tier: completions and failures only (default) or everything. The bell always shows every alert. */
 document.addEventListener('change', async (e) => { if (e.target.name !== 'tg-mode') return; const r = await act('/settings', { telegram_mode: e.target.value }, 'Saved'); if (!r) return show('alerts'); });
 document.addEventListener('click', async (e) => {
-  const b = e.target.closest('button'); if (!b) return; const a = b.dataset.a, id = b.dataset.id;
+  const b = e.target.closest('button') || e.target.closest('tr.rg-h'); if (!b) return; const a = b.dataset.a, id = b.dataset.id;          /* tr.rg-h: a report group header row jumps to its offload */
   if (b.id === 'proj') return;                                                                  /* the project switcher (projswitch.js) opens the menu */
   if (b.id === 'theme' || b.dataset.themeSet) return;
   if (b.closest('#stat') && window.DITMacs && DITMacs.click(b)) return;                                  /* a Mac icon: the popup with its Tailscale details (macs.js) */
@@ -552,6 +594,8 @@ document.addEventListener('click', async (e) => {
     case 'dismissa': { await act(`/alert/${id}/dismiss`, {}, 'Dismissed'); return show('alerts'); }
     case 'retryview': return show(S.view);
     case 'linkdetails': { if (window.DITMacs && DITMacs.openFor()) return; openStatus(true); const st = $('#stat'); const f = st && (st.querySelector('button') || st); if (f) f.focus(); return; }                  /* the link alert's Details: the same panel the header icon opens */
+    case 'revtoggle': { const rows = [...document.querySelectorAll('tr.rv-old')].filter((r) => r.dataset.rvk === b.dataset.k); const open = !!rows.length && rows[0].hidden; rows.forEach((r) => { r.hidden = !open; }); b.setAttribute('aria-expanded', String(open)); return; }
+    case 'gotojob': { await show('offload'); S.sig && S.sig.clear && S.sig.clear(); const r = document.querySelector(`tr[data-offrow="${id}"]`); if (r) { const dt = r.closest('details'); if (dt) dt.open = true; r.scrollIntoView({ block: 'center' }); r.classList.add('flash'); setTimeout(() => r.classList.remove('flash'), 2200); } else toast('That offload is not in the Earlier offloads list on this Mac.', 3500); return; }
     case 'makereport': return window.DITExport && window.DITExport.make().catch((e) => toast(e.message, 5000));
     case 'joblog': DITLinks.openPage('/api/job/' + id + '/log'); return;   /* REPORT-LINKS */
     case 'jobreport': { const j = await api('/reports'); const r = j.reports.filter((x) => x.ref === 'job' + id && x.fmt === 'html').sort((p, q) => q.rev - p.rev)[0]; if (r) DITLinks.openReport(r.id, 'html', r.name); else toast('No report yet');   /* REPORT-LINKS */ return; }

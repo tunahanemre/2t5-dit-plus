@@ -1,6 +1,7 @@
 """GoPro naming, grouping, identity and display (dit/gopro.py). A fixture tree of a real HERO8 Black card (GH, THM, WAV, GL, GOPR stills, MISC/version.txt), a HEVC (GX) card,
 the older GOPR / GP01 scheme and a burst. Naming rules are the ones in the module docstring (GoPro's own naming article + the sample card)."""
 import os
+from helpers_lite import lite
 import pytest
 from dit import gopro, ident, takes
 
@@ -102,3 +103,20 @@ def test_read_evidence_on_a_gopro_tree_has_no_canon_dcim_guess(tmp_path):
     vals = " | ".join(i["value"] for i in ev["items"])
     assert "Canon" not in vals and "Sound recorder" not in vals and "GoPro" in vals and "HERO8 Black" in vals
     assert ident.detect(ev["items"])["label"] == "GoPro HERO8 Black"
+
+
+def test_one_prefilled_step_offers_to_add_the_detected_camera(lite):
+    """A card whose own files name the camera, in a project with no camera: ONE offer 'Add GoPro HERO8 Black as Cam A and file this card under it'."""
+    import json
+    from helpers_lite import seed
+    from dit import db, projects, chain
+    jid = seed(lite, [{"rel": "DCIM/100GOPRO/GH018953.MP4", "size": 10, "tech": {}}])
+    db.run("UPDATE job SET camera_id=NULL, identity='unresolved', guess_json=? WHERE id=?", (json.dumps({"evidence": {"items": EVIDENCE}}), jid))
+    db.run("DELETE FROM camera WHERE project_id=(SELECT project_id FROM job WHERE id=?)", (jid,))
+    job = db.one("SELECT * FROM job WHERE id=?", (jid,))
+    offer = chain.Hub.detected_offer(None, job)
+    assert offer == {"label": "GoPro HERO8 Black", "camera_label": "Cam A", "maker": "GoPro", "model": "HERO8 Black"}
+    cid = projects.add_camera(job["project_id"], offer["camera_label"], offer["maker"], offer["model"])
+    assert projects.next_camera_label(job["project_id"]) == "Cam B" and db.one("SELECT model FROM camera WHERE id=?", (cid,))["model"] == "HERO8 Black"
+    db.run("UPDATE job SET identity='resolved' WHERE id=?", (jid,))
+    assert chain.Hub.detected_offer(None, db.one("SELECT * FROM job WHERE id=?", (jid,))) is None       # nothing to offer once it is filed

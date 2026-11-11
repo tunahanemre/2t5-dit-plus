@@ -33,7 +33,7 @@
     if (n.length <= t + 4) return `<span class="cc-n1">${esc(n)}</span>`;
     return `<span class="cc-n1">${esc(n.slice(0, n.length - t))}</span><span class="cc-n2">${esc(n.slice(n.length - t))}</span>`;
   }
-  const nameBtn = (c) => `<button type="button" class="nmb cc-nb" data-drawer title="${esc(nameOf(c))}" aria-label="${esc(nameOf(c))}: open the details"><span class="cc-nt" aria-hidden="true">${nameHtml(nameOf(c))}</span></button>`;
+  const nameBtn = (c) => `<button type="button" class="nmb cc-nb" data-drawer title="${esc(nameOf(c) + (c.sub ? ' · ' + c.sub : ''))}" aria-label="${esc(nameOf(c))}: open the details"><span class="cc-nt" aria-hidden="true">${nameHtml(nameOf(c))}</span></button>`;
 
   /* ---------- the ONE sound-status line ---------- */
   const linkOf = (c) => c.link && c.link.links && c.link.links[0];

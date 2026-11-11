@@ -782,7 +782,7 @@ def _reports(q, body, h):
         k = (r["level"], r["ref"])
         if k not in names: names[k] = api.report_title(*k)
         r["title"] = names[k]
-    return {"reports": rows}
+    return {"reports": rows, **api.report_groups(rows)}
 
 @route("GET", "/api/report/(\\d+)")
 def _report(rid, q, body, h):

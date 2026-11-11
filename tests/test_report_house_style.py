@@ -45,7 +45,7 @@ def text_of(frag):
     return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", frag))
 
 
-def test_goparo_identification_and_no_canon_guess_outside_the_appendix(gopro_card):
+def test_gopro_identification_and_no_canon_guess_outside_the_appendix(gopro_card):
     doc = reports.card_doc(gopro_card)
     assert dict(next(x for x in doc["sections"] if x["h"] == "Camera and card")["kv"])["Camera"].startswith("GoPro HERO8 Black")
     main, apx = split(reports.render_html(doc))
@@ -96,7 +96,6 @@ def test_times_are_local_and_readable_and_the_zone_is_said_once(gopro_card):
     main, apx = split(reports.render_html(reports.card_doc(gopro_card)))
     assert not re.search(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}", main)
     assert "11 Nov 2026, 12:26:23" in main and text_of(main).count("Times are local") == 1
-    assert "093554Z.mhl" not in text_of(main.replace("data-copy", "x")).split("Appendix")[0] or True
     dest = main[main.index("<h2>Destinations</h2>"):main.index("</table>", main.index("<h2>Destinations</h2>"))]
     assert "Z.mhl" not in re.sub(r'(title|data-full|data-copy|aria-label)="[^"]*"', "", dest)  # the UTC stamp in the file NAME is shown as a local time; the real name is the tooltip / what Copy copies
 
@@ -110,7 +109,6 @@ def test_paths_are_short_with_a_copy_button_and_the_full_paths_are_in_the_append
     assert shown and all(len(x) <= 56 and "…" in x or len(x) <= 56 for x in shown)
     assert "Full paths and names" in apx and "ascmhl/0001_CARD_2026-11-11_093554Z.mhl" in apx
     assert reportdoc.short_path("/Volumes/STUDIO-ARCHIVE-A/_DIT-OFFLOADS/P/_UNRESOLVED/20261111-122622-Untitled-2A69/CARD").startswith("STUDIO-ARCHIVE-A › …/")
-    assert "Copy" not in text_of(reports.render_pdf(reports.card_doc(gopro_card)).decode("latin-1")) or True
 
 
 def test_data_rate_ceiling_for_gopro_hero8_is_found_in_the_library(gopro_card):
