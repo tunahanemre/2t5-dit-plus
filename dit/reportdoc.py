@@ -312,13 +312,13 @@ GROUPS = {"video": {"cols": ["size", "duration", "tc", "fps", "codec", "res", "c
 LABEL = {"size": "Size", "duration": "Duration", "tc": "Timecode", "fps": "fps", "codec": "Codec", "res": "Resolution", "camera": "Camera", "lens": "Lens"}
 
 
-def _kv_clean(kv):
+def _kv_clean(kv, keep_empty=False):
     """Key/value rows for printing: an empty value is not printed; a value that repeats its own row name loses the repeat ('Decode check' / 'Decode check: 6 of 6 ...')."""
     out = []
     for k, v in kv:
-        if v in (None, ""):
+        if v in (None, "") and not keep_empty:
             continue
-        s = str(v)
+        s = str(v if v is not None else "")
         if s.lower().startswith(str(k).lower() + ": "):
             s = s[len(str(k)) + 2:]
         s = re.sub(r"([^.\s]) (Sound files:)", r"\1. \2", s)
@@ -420,7 +420,7 @@ def _section_html(s, out, rev_label=None):
     if s.get("links"):
         lks = [("<a href='%s'>%s %s</a>" % (html.escape(str(lk["href"]), quote=True), e(lk["label"]), e(lk["count"]))) if lk.get("href") else ("%s %s" % (e(lk["label"]), e(lk["count"]))) for lk in s["links"]]
         out.append("<p class=obj-idx><b>Clips with:</b> " + " · ".join(lks) + "</p>")
-    kv = _kv_clean(s.get("kv") or [])            # an empty row is never printed
+    kv = _kv_clean(s.get("kv") or [], s.get("keep_empty"))            # an empty row is never printed
     if kv:
         fm = s.get("kvfmt") or {}
         rows = []
@@ -731,7 +731,7 @@ def render_pdf(doc):
                 fl.append(P(p, 7.6))
         if s.get("links"):
             fl.append(P("Clips with: " + " · ".join("%s %s" % (lk["label"], lk["count"]) for lk in s["links"])))
-        kv = _kv_clean(s.get("kv") or [])
+        kv = _kv_clean(s.get("kv") or [], s.get("keep_empty"))
         if kv:
             fl.append(kvtab(kv, s.get("kvfmt")))
         if s.get("table"):

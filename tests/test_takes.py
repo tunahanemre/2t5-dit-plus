@@ -107,7 +107,7 @@ def test_report_and_library_show_a_take_once_with_every_file_listed(w):
     sec = next(s for s in doc["sections"] if s.get("clips") is not None)
     assert len(sec["clips"]) == 2                                          # 4 files -> 2 takes
     t = sec["clips"][0]
-    assert "2 chapters" in t["name"] and "1 sidecar" in t["name"] and t["size"] == 5.5e9 and t["duration"] and len(t["files_list"]) == 3 and t["v_A"] == "verified"
+    assert "2 chapters" in t["name"] and t["name_disp"] == "GoPro 0007" and "with low-res proxies and thumbnails" in t["sub"] and t["size"] == 5.5e9 and t["duration"] and len(t["files_list"]) == 3 and t["v_A"] == "verified"
     assert any(k == "Takes" and "2 (4 files" in str(v) for k, v in next(s for s in doc["sections"] if s["h"] == "Offload")["kv"])
     csv = reports.render_csv(doc).decode()
     assert "GH020007.MP4" in csv and "Files in this take" in csv

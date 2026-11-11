@@ -221,7 +221,7 @@ def _base(level, ref, project_id, title, subtitle, sections, flags=(), opts=None
     sections = list(sections)
     pi = (opts or {}).get("production_info")
     if pi or (pi is None and any(v for _, v in (hd.get("roles") or []))):
-        sections.insert(1 if sections and sections[0].get("h") == "Report Summary" else 0, {"h": "Production Info", "kv": hd["roles"]})
+        sections.insert(1 if sections and sections[0].get("h") == "Report Summary" else 0, {"h": "Production Info", "kv": hd["roles"], "keep_empty": True})
     kind, _, name = title.partition(" - ")
     parts = [x.strip() for x in str(subtitle).split(" · ")]
     meta = [("Project", p["name"])] + [(lab, v) for lab, v in zip(("Day", "Card"), parts) if v]

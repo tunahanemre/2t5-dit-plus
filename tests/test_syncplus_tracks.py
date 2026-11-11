@@ -215,7 +215,7 @@ def test_takes_are_grouped_per_the_players_rules(sp):
     S.make_video(os.path.join(sp.media, "GOPRO", "GH010008.MP4"), mic(x), R, 25, "11:00:00:00", "2026-11-07T11:00:00Z", fmt="mp4")
     add(sp, sp.media)
     tk = synclanes.takes_payload(sp.session)["takes"]
-    assert len(tk) == 1 and tk[0]["kind"] == "chapters" and len(tk[0]["members"]) == 2 and tk[0]["title"].startswith("GH010007.MP4 (2 chapters")
+    assert len(tk) == 1 and tk[0]["kind"] == "chapters" and len(tk[0]["members"]) == 2 and tk[0]["title"] == "GoPro 0007 · 2 chapters"
     blocks = {b["name"]: b for t in synclanes.lanes(sp.session)["tracks"]["video"] for b in t["clips"]}
     assert len(blocks) == 3 and blocks["GH010007.MP4"]["take"]["parts"] == 2 and blocks["GH010007.MP4"]["take"]["leader"] and not blocks["GH020007.MP4"]["take"]["leader"]
     assert blocks["GH010008.MP4"]["take"] is None
