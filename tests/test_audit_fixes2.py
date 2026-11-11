@@ -140,9 +140,9 @@ def test_n8_the_not_applied_notice_clears_after_ten_minutes():
         dual.SYNC = old
 
 
-def test_n10_black_a_is_written_under_the_dedicated_folder_not_the_root(w):
-    assert w.hub.dest_prefix({"name": "STUDIO-VAULT-A"}) == "_DIT-OFFLOADS/"
-    assert w.hub.dest_prefix({"name": "STUDIO-SYS-04"}) == "_DIT-OFFLOADS/"
+def test_n10_every_volume_gets_the_project_folder_at_its_root_no_wrapper(w):          # no _DIT-OFFLOADS wrapper on any volume
+    assert w.hub.dest_prefix({"name": "STUDIO-VAULT-A"}) == ""
+    assert w.hub.dest_prefix({"name": "STUDIO-SYS-04"}) == ""
     assert w.hub.dest_prefix({"name": "DRV_A"}) == ""
 
 

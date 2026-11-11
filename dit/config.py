@@ -108,7 +108,7 @@ DEFAULTS = {
 
     "assets_url": os.environ.get("DIT_ASSETS_URL", "").strip(),   # empty = no gear source: nothing is fetched or sent and the Gear card is hidden. The maintainer's Macs set DIT_ASSETS_URL in their launch file
     "gear_refresh_min": 30,
-    "system_volume_folder": "_DIT-OFFLOADS",   # the only folder written on the system volumes (default he can change); never the volume root
+    "system_volume_folder": "",   # RETIRED: the project folder is at the drive root; nothing reads this any more
     "report_header": {},                       # {"production","company","director","producer","contact","logos":[file paths]}
     "report_layouts": {},                      # extra named column layouts {"name": ["Clip","Duration",...]}
     "report_presets": {},                      # extra report presets {"name": {"kinds":["thumbs","clips","volume","card"],"layout":..,"formats":[..]}}

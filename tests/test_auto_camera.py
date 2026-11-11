@@ -141,19 +141,20 @@ def test_refiling_on_a_system_volume_stays_under_its_dedicated_folder(w):
         two_drives(w)
         db.set_setting("auto_camera_add", False)
         j = run_card(w, gopro_card(w, "HERO8_CARD"))
-        assert j["identity"] == "unresolved" and all(d["rel_dir"].startswith("_DIT-OFFLOADS/") and "/_UNRESOLVED/" in d["rel_dir"] for d in dest_dirs(j).values()), dest_dirs(j)
+        assert j["identity"] == "unresolved" and all(not d["rel_dir"].startswith("_DIT-OFFLOADS") and "/_UNRESOLVED/" in d["rel_dir"] for d in dest_dirs(j).values()), dest_dirs(j)
         db.set_setting("auto_camera_add", True)
         w.hub.auto_identity(j["id"])
         j2 = db.one("SELECT * FROM job WHERE id=?", (j["id"],))
         pname = db.one("SELECT name FROM project WHERE id=?", (w.pid,))["name"]
         for r, d in dest_dirs(j2).items():
-            assert d["rel_dir"].startswith("_DIT-OFFLOADS/") and "_UNRESOLVED" not in d["rel_dir"], d["rel_dir"]
+            assert d["rel_dir"].startswith(pname + "/") and "_UNRESOLVED" not in d["rel_dir"], d["rel_dir"]
             assert os.path.isdir(os.path.join(d["root"], d["rel_dir"]))
-            assert not os.path.exists(os.path.join(d["root"], pname))                                   # nothing was written at the volume root
+            assert not os.path.exists(os.path.join(d["root"], pname, "_UNRESOLVED"))                  # the _UNRESOLVED folder is gone once the card left it (empty folders only)
+            assert not os.path.exists(os.path.join(d["root"], "_DIT-OFFLOADS"))
             ok, text = mhl.official_check(os.path.join(d["root"], d["rel_dir"]))
             assert ok, text
         w.hub.undo_auto_camera(j["id"])
         j3 = db.one("SELECT * FROM job WHERE id=?", (j["id"],))
-        assert all(d["rel_dir"].startswith("_DIT-OFFLOADS/") and "/_UNRESOLVED/" in d["rel_dir"] for d in dest_dirs(j3).values())
+        assert all(not d["rel_dir"].startswith("_DIT-OFFLOADS") and "/_UNRESOLVED/" in d["rel_dir"] for d in dest_dirs(j3).values())
     finally:
         config.SYSTEM_VOLUMES = old

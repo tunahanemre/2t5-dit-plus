@@ -10,6 +10,7 @@ from dit import syncplus, synclanes, syncroutes, syncexport, names
 from dit import changetoken, firstrun, player, proxy, dailies, luts, power, decoders, homecopy, config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, logos, reports3, slate, slatereader, slateagent, slateai, export, joblog, wildcards, ale, csvout, clipmeta, choice, door, group, avsync, nle, standalone, clipsets, filmstrip, nleicons, fsbrowse, mediafacts, browserapi, activity, locate, locate_api, locate_sync, VERSION
 
 from dit import relink                                       # Relink Media
+from dit import projroot                                     # project folder at the drive root
 from dit import driveformat, formatselftest           # format a BACKUP drive (never a card): dit/driveformat.py is the only file with the erase call (docs/FORMAT-API.md)
 
 PORT = int(os.environ.get("DIT_PORT", "2560"))
@@ -1311,6 +1312,35 @@ def _undo_auto_camera(jid, q, body, h):
     except (ValueError, projects.Refused) as e:
         return 400, {"error": str(e.args[0]) if e.args else str(e)}
     return {"ok": True, "job": j["id"], "identity": j["identity"]}
+
+@route("GET", "/api/project-root")
+def _project_root_status(q, body, h):
+    """What is still in the old layout (_DIT-OFFLOADS wrapper, drive-level proxies) on the connected drives, and the last migration (for Undo). Read only."""
+    return {"old_layout": projroot.status(), "last": projroot.last_batch(), "busy": bool(HUB.running)}
+
+@route("POST", "/api/project-root/migrate")
+def _project_root_migrate(q, body, h):
+    """move the old layout to <drive>/<project>/{00-ASSETs/05-PROXIES, 01-DOCs/DIT-REPORTs} (same-volume renames only; a taken name stops that project). Body {"dry_run": true} only plans.
+    Refused while an offload runs. Human only."""
+    _human_only(h)
+    dry = bool((body or {}).get("dry_run"))
+    if HUB.running and not dry:
+        return 409, {"error": "an offload is running: wait until it is finished"}
+    try:
+        return {"ok": True, **projroot.migrate((body or {}).get("roots") or None, dry_run=dry)}
+    except (ValueError, OSError) as e:
+        return 400, {"error": str(e)}
+
+@route("POST", "/api/project-root/undo")
+def _project_root_undo(q, body, h):
+    """Put the last migration back (renames reversed, DB paths restored; nothing copied or deleted). Human only."""
+    _human_only(h)
+    if HUB.running:
+        return 409, {"error": "an offload is running: wait until it is finished"}
+    try:
+        return {"ok": True, **projroot.undo((body or {}).get("batch"))}
+    except (ValueError, OSError) as e:
+        return 400, {"error": str(e)}
 
 @route("POST", "/api/job/(\\d+)/refile")
 def _refile(jid, q, body, h):

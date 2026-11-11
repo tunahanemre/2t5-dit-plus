@@ -19,7 +19,7 @@ WHERE: `_DIT-PROXIES/<preset>/<roll>/<folders of the source>/` on Copy A (then B
 from __future__ import annotations
 import copy, glob, json, logging, os, re, resource, shutil, signal, subprocess, tempfile, threading, time
 from fractions import Fraction
-from . import config, db, guard, node, slate as slatem, tc as tcm, decoders, meta, luts, proxy, power, scratch
+from . import projroot, config, db, guard, node, slate as slatem, tc as tcm, decoders, meta, luts, proxy, power, scratch
 
 log = logging.getLogger("dit.dailies")
 TASKPOLICY = "/usr/sbin/taskpolicy"
@@ -739,9 +739,10 @@ def sweep_leftovers(min_age=600):
     Only files untouched for `min_age` seconds (an encode that is still writing keeps its file fresh); only names scratch.py accepts. -> number removed."""
     n, now = 0, time.time()
     for r in db.q("SELECT DISTINCT root FROM job_dest WHERE root IS NOT NULL AND role!='D' AND state='complete'"):
-        top = os.path.join(r["root"], proxy.FOLDER)
-        pre = (db.get_setting("system_volume_folder", "_DIT-OFFLOADS") or "_DIT-OFFLOADS").strip("/")
-        for base in (top, os.path.join(r["root"], pre, proxy.FOLDER)):
+        bases = [os.path.join(r["root"], proxy.FOLDER), os.path.join(r["root"], projroot.OLD_WRAPPER, proxy.FOLDER)]             # the old places (until migrated)
+        for pr in db.q("SELECT DISTINCT rel_dir FROM job_dest WHERE root=? AND rel_dir IS NOT NULL", (r["root"],)):
+            bases.append(os.path.join(r["root"], projroot.proxy_folder(projroot.project_of(pr["rel_dir"]))))
+        for base in dict.fromkeys(bases):
             if not os.path.isdir(base):
                 continue
             for dp, dn, fn in os.walk(base):
@@ -1204,7 +1205,7 @@ def out_path_for(pj, job_id, rel):
         d, root, folder = proxy.target_for(job_id)
         if d is None:
             return None, None, folder
-        return root, "/".join(x for x in (folder, "_player", d.get("rel_dir") or "", stem + ".mp4") if x), None
+        return root, "/".join(x for x in (projroot.player_dir(d.get("rel_dir")), stem + ".mp4") if x), None
     if dest.get("mode") == "custom" and dest.get("path"):
         root = mount_root(dest["path"])
         why = _dest_guard(root) or _custom_problem(dest["path"], [job_id])

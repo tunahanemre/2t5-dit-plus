@@ -1,9 +1,9 @@
 """Reports: per clip, card (one offload), shooting day and project, as HTML (one self-contained file), PDF, CSV and JSON,
 plus ALE and the Resolve handover folder. A report, once issued, is fixed: a correction is a new revision (_rN); an old
-revision file is never overwritten. Reports also go to _REPORTS/ on every complete copy drive."""
+revision file is never overwritten. Reports also go to <project>/01-DOCs/DIT-REPORTs/ on every complete copy drive."""
 from __future__ import annotations
 import base64, csv, hashlib, html, io, json, os, time
-from . import config, db, guard, ident, audit, takes, node, brand, categories, VERSION
+from . import projroot, config, db, guard, ident, audit, takes, node, brand, categories, VERSION
 
 ACCENT = "#2a56d4"
 THUMB_CAP_HTML = 150     # the card report embeds a picture for the first N clips only (file size); a note says so when more exist
@@ -436,14 +436,14 @@ def issue(doc, drive_roots=()):
         else:
             db.run("INSERT INTO report(level,ref,rev,fmt,path,sha256,created,project_id) VALUES(?,?,?,?,?,?,?,?)", (lvl, ref, rev, fmt, p, hashlib.sha256(data).hexdigest(), db.now(), doc.get("project_id")))
         out.append((fmt, p, rev))
-        for root, sub in drive_roots:                           # also on the copy drives: <drive>/<project>/_REPORTS/
+        for root, sub in drive_roots:                           # also on the copy drives: <drive>/<project>/01-DOCs/DIT-REPORTs/
             try:
                 nm = os.path.basename(root.rstrip("/"))
                 if guard.is_drive_copy(nm) and lvl in ("day", "project"):
                     continue                                 # the Drive-copy volume (Drive copy): only the job's own reports, once; no day / project revisions there
                 if guard.prove(root): continue
-                pre = ((db.get_setting("system_volume_folder", "_DIT-OFFLOADS") or "_DIT-OFFLOADS").strip("/") + "/") if guard.system_volume_name(nm) else ""
-                d = guard.safe_mkdirs(root, "%s%s/_REPORTS/%s" % (pre, doc["project"], lvl))
+                if projroot.old_layout_holds(root, doc["project"]): continue          # still in the old _DIT-OFFLOADS layout: no second project folder at the root
+                d = guard.safe_mkdirs(root, "%s/%s/%s" % (doc["project"], projroot.REPORTS_DIR, lvl))        # <drive>/<project>/01-DOCs/DIT-REPORTs/<level>/
                 tp = os.path.join(d, os.path.basename(p))
                 if not os.path.exists(tp):
                     with open(tp + ".partial", "wb") as f:
@@ -532,7 +532,7 @@ def _mhl_on_both(jobs):
 
 
 def handover(day_id, incomplete=None):
-    """<drive>/<project>/_HANDOVER/D01_date/ : ALE, CSV, report (PDF+HTML), media paths, MHL list. Written to every connected assigned drive."""
+    """<drive>/<project>/01-DOCs/DIT-HANDOVER/D01_date/ : ALE, CSV, report (PDF+HTML), media paths, MHL list. Written to every connected assigned drive."""
     day = db.one("SELECT * FROM shoot_day WHERE id=?", (day_id,))
     proj = db.one("SELECT * FROM project WHERE id=?", (day["project_id"],))
     doc = day_doc(day_id)
@@ -566,8 +566,8 @@ def handover(day_id, incomplete=None):
     files["mhl_files.txt"] = ("\n".join(mhls) + "\n").encode()
     written = []
     for root, _ in _roots_for_project(proj["id"]):
-        if guard.prove(root): continue
-        d = guard.safe_mkdirs(root, "%s/_HANDOVER/D%02d_%s" % (proj["name"], day["n"], day["date"]))
+        if guard.prove(root) or projroot.old_layout_holds(root, proj["name"]): continue
+        d = guard.safe_mkdirs(root, "%s/%s/D%02d_%s" % (proj["name"], projroot.HANDOVER_DIR, day["n"], day["date"]))
         for n, data in files.items():
             tp = os.path.join(d, n)
             if "/" in n:

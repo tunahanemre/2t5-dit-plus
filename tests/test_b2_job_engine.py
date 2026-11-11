@@ -258,8 +258,8 @@ def test_suffixed_system_volume_names_keep_their_rules(w, monkeypatch):
     monkeypatch.setattr(_g, "ismount", lambda p: os.path.dirname(os.path.realpath(p)) == os.path.realpath(w.root))
     new_project(w)
     assert guard.is_drive_copy("STUDIO-SYS-02") and guard.is_drive_copy("STUDIO-SYS-02 1") and not guard.is_drive_copy("STUDIO-SYS-020")
-    assert w.hub.dest_prefix({"name": "STUDIO-SYS-03"}) == "_DIT-OFFLOADS/"
-    assert w.hub.dest_prefix({"name": "STUDIO-SYS-03 1"}) == "_DIT-OFFLOADS/"
+    assert w.hub.dest_prefix({"name": "STUDIO-SYS-03"}) == ""
+    assert w.hub.dest_prefix({"name": "STUDIO-SYS-03 1"}) == ""
     assert w.hub.dest_prefix({"name": "CARD"}) == ""
     m = os.path.join(w.root, "STUDIO-SYS-02 1"); os.makedirs(m)
     with pytest.raises(ValueError, match="is off"):

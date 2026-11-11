@@ -13,10 +13,10 @@
 Setting `make_proxies` (default ON). Only jobs finished after the setting `proxy_since` are queued by themselves; older clips are built on request."""
 from __future__ import annotations
 import json, logging, os, re, subprocess, threading, time, urllib.parse
-from . import config, db, guard, node, takes, decoders, meta
+from . import config, db, guard, node, takes, decoders, meta, projroot
 
 log = logging.getLogger("dit.proxy")
-FOLDER = "_DIT-PROXIES"
+FOLDER = "_DIT-PROXIES"            # the OLD drive-level folder (proxies now sit in <project>/00-ASSETs/05-PROXIES); kept for the migration and the leftovers sweep
 NATIVE_EXT = {".mp4", ".m4v", ".mov"}
 NATIVE_AUDIO = {None, "aac", "mp3"}
 
@@ -162,9 +162,10 @@ def target_for(job_id):
         if guard.free_bytes(d["root"]) < 2 * 1024 ** 3:
             why_not.append("%s: under 2 GB free" % d["role"])
             continue
-        nm = os.path.basename(d["root"].rstrip("/"))
-        pre = (db.get_setting("system_volume_folder", "_DIT-OFFLOADS") or "_DIT-OFFLOADS").strip("/") + "/" if guard.system_volume_name(nm) else ""
-        return d, d["root"], pre + FOLDER
+        if projroot.old_layout_holds(d["root"], projroot.project_of(d.get("rel_dir"))):
+            why_not.append("%s: the project is still in the old _DIT-OFFLOADS layout on this drive" % d["role"])
+            continue
+        return d, d["root"], projroot.proxy_folder(projroot.project_of(d.get("rel_dir")))        # <project>/00-ASSETs/05-PROXIES
     return None, None, "no usable copy drive connected (%s)" % ("; ".join(why_not) or "none complete")
 
 
@@ -214,7 +215,7 @@ def build_player(job_id, rel, runner):
     if d is None:
         set_state(job_id, first, state="failed", reason=folder)
         return {"ok": False, "reason": folder}
-    out_rel = "/".join(x for x in (folder, "_player", d.get("rel_dir") or "", os.path.splitext(first)[0] + ".mp4") if x)
+    out_rel = "/".join(x for x in (projroot.player_dir(d.get("rel_dir")), os.path.splitext(first)[0] + ".mp4") if x)
     out = os.path.join(root, out_rel)
     try:
         guard.safe_mkdirs(root, os.path.dirname(out_rel))

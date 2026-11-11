@@ -46,11 +46,11 @@ def test_ws02_ws03_ws04_are_never_cards_even_when_they_look_like_one(w):
     assert kind == "drive"                                                                  # a prepared backup drive, whatever it is called
 
 
-def test_system_volumes_are_written_only_under_the_dedicated_folder(w):
-    assert w.hub.dest_prefix({"name": "STUDIO-SYS-03"}) == "_DIT-OFFLOADS/"
+def test_system_volumes_get_the_project_folder_at_the_root_too(w):          # the wrapper and its setting are gone
+    assert w.hub.dest_prefix({"name": "STUDIO-SYS-03"}) == ""
     assert w.hub.dest_prefix({"name": "DRV_A"}) == ""
-    db.set_setting("system_volume_folder", "MY-DIT")
-    assert w.hub.dest_prefix({"name": "STUDIO-SYS-04"}) == "MY-DIT/"
+    db.set_setting("system_volume_folder", "MY-DIT")                         # a stale setting changes nothing
+    assert w.hub.dest_prefix({"name": "STUDIO-SYS-04"}) == ""
 
 
 def test_drive_copy_role_d_is_locked_until_switched_on_and_only_for_ws02(w):

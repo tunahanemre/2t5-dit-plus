@@ -100,13 +100,13 @@ def test_drive_copy_is_cascaded_from_a_verified_copy_and_written_strictly(w, mon
     j = wait_for(lambda: (x := db.one("SELECT * FROM job WHERE id=?", (j["id"],))) and dest(x["id"], "D") and dest(x["id"], "D")["state"] == "complete" and x, 90, what="D complete")
     assert j["state"] == "done"
     drel = dest(j["id"], "D")["rel_dir"]
-    assert drel.startswith("_DIT-OFFLOADS/")
+    assert not drel.startswith("_DIT-OFFLOADS")          # the project folder is at the volume root
     assert tree_hash(os.path.join(a, dest(1, "A")["rel_dir"]), ("ascmhl",)) == tree_hash(os.path.join(d, drel), ("ascmhl", "_REPORT"))
     assert os.path.isdir(os.path.join(d, drel, "ascmhl")) and dest(j["id"], "D")["mhl_ok"] == 1          # media + MHL
     assert any(e["kind"] == "cascade" and "from" in e["text"] for e in db.q("SELECT kind,text FROM event WHERE job_id=?", (j["id"],)))       # copied from a verified copy, not the card
     # strict: only the dedicated folder and the sentinel at the volume root; no sidecar metadata, no database, no .partial left, reports once
-    assert sorted(os.listdir(d)) == sorted([".2t5-dit-drive", "_DIT-OFFLOADS"] + [x for x in os.listdir(d) if x in (".fseventsd", ".Spotlight-V100", ".Trashes", ".metadata_never_index")]), os.listdir(d)
-    walk = lambda: [os.path.join(r, f) for r, _, fs in os.walk(os.path.join(d, "_DIT-OFFLOADS")) for f in fs]
+    assert sorted(os.listdir(d)) == sorted([".2t5-dit-drive", drel.split("/")[0]] + [x for x in os.listdir(d) if x in (".fseventsd", ".Spotlight-V100", ".Trashes", ".metadata_never_index")]), os.listdir(d)
+    walk = lambda: [os.path.join(r, f) for r, _, fs in os.walk(os.path.join(d, drel.split("/")[0])) for f in fs]
     wait_for(lambda: any("_REPORT" in f for f in walk()), 90, what="card report copied once to the Drive copy")          # written after the reports are built: not part of "D complete"
     found = walk()
     assert not any(f.endswith(".partial") or f.endswith(".db") or "_METADATA" in f for f in found), found

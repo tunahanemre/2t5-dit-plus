@@ -13,6 +13,7 @@ import os, re
 
 OURS = (re.compile(r"\.part-\d+\.(mov|mp4|mxf)$"),
         re.compile(r"/_DIT-PROXIES/.+\.(mp4|list\.txt)$"),
+        re.compile(r"/00-ASSETs/05-PROXIES/_player/.+\.(mp4|list\.txt)$"),
         re.compile(r"/dit-(px|frame)-[^/]+/[^/]+$"),
         re.compile(r"/queue-pids\.json$"))
 
@@ -30,6 +31,46 @@ def drop(path):
         os.unlink(path)
     except FileNotFoundError:
         pass
+
+
+EMPTY_OK = ("_UNRESOLVED", "_DIT-PROXIES", "_DIT-OFFLOADS", "05-PROXIES", "01-DOCs", "DIT-REPORTs", "DIT-HANDOVER")
+
+
+def drop_empty_dirs(top, only_top=False):
+    """Remove EMPTY folders only (2026-11-11, project root migration / _UNRESOLVED lifecycle): `top` (its name must be one of EMPTY_OK) and every empty folder below it, deepest first.
+    A folder that holds any file (even a dot file) or a link is kept, and so is every folder above it. Links are never followed. -> the list of folders removed."""
+    top = os.path.abspath(str(top))
+    if os.path.basename(top) not in EMPTY_OK or os.path.islink(top):
+        raise ValueError("refusing to remove folders under %s: not a folder of ours" % top)
+    gone = []
+    def walk(d, is_top):
+        try:
+            with os.scandir(d) as it:
+                subs = [e.path for e in it if e.is_dir(follow_symlinks=False)]
+        except OSError:
+            return
+        if not only_top:
+            for s in sorted(subs):
+                walk(s, False)
+        try:
+            os.rmdir(d)                       # fails (and is ignored) when anything is still inside
+            gone.append(d)
+        except OSError:
+            pass
+    walk(top, True)
+    return gone
+
+
+def drop_empty_one(path):
+    """Remove ONE folder that is EMPTY and that the migration journal says we created (undo only). Never a link, never a non-empty folder."""
+    p = os.path.abspath(str(path))
+    if ".." in str(path).split("/") or os.path.islink(p) or not os.path.isdir(p):
+        return False
+    try:
+        os.rmdir(p)
+        return True
+    except OSError:
+        return False
 
 
 def drop_empty_dir(path):

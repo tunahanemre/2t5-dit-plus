@@ -10,7 +10,7 @@ Only an inactive project or no connected assigned drive holds a job back; it the
 """
 from __future__ import annotations
 import json, logging, os, re, subprocess, threading, time
-from . import config, db, guard, volumes, engine, ident, notify, audit, mhl, clipmeta, meta, gear, live, wildcards, slatereader, choice, visible, foldertree, cardinfo, cleanslate, purge, role as rolemod
+from . import projroot, scratch, config, db, guard, volumes, engine, ident, notify, audit, mhl, clipmeta, meta, gear, live, wildcards, slatereader, choice, visible, foldertree, cardinfo, cleanslate, purge, role as rolemod
 
 log = logging.getLogger("dit.chain")
 
@@ -1289,10 +1289,8 @@ class Hub:
         return out
 
     def dest_prefix(self, v):
-        """the system volumes are written only under ONE dedicated folder (setting system_volume_folder), never at the volume root (mount guard first)."""
-        if guard.system_volume_name(v.get("name")):
-            return (db.get_setting("system_volume_folder", "_DIT-OFFLOADS") or "_DIT-OFFLOADS").strip("/") + "/"
-        return ""
+        """The project folder sits at the volume root on every backup drive (no _DIT-OFFLOADS wrapper). The mount guard still runs before every write."""
+        return projroot.prefix(v.get("name"))
 
     def unique_rel_dir(self, job, root, want, own_rel):
         """A name clash never replaces anything: if <root>/<want> exists and is not this job's own, use -2, -3 ..."""
@@ -1967,6 +1965,19 @@ class Hub:
             db.run("UPDATE job_dest SET rel_dir=?, mhl_path=? WHERE job_id=? AND role=?", (tgt, (os.path.join(d["root"], tgt) + mp[len(old_abs):]) if mp and mp.startswith(old_abs) else mp, job_id, d["role"]))
             db.run("UPDATE job SET rel_dest=? WHERE id=?", (tgt, job_id))
             audit.log("move", job=job_id, role=d["role"], src=d["rel_dir"], dst=tgt, rechecked_checksums=False)
+            self.tidy_unresolved(d["root"], d["rel_dir"])
+
+    def tidy_unresolved(self, root, old_rel):
+        """_UNRESOLVED exists only while a card waits in it: when a card leaves, the folders it leaves behind are removed if they are EMPTY (never a file; scratch.drop_empty_dirs)."""
+        parts = (old_rel or "").split("/")
+        if "_UNRESOLVED" not in parts:
+            return
+        top = os.path.join(root, *parts[:parts.index("_UNRESOLVED") + 1])
+        try:
+            for g in scratch.drop_empty_dirs(top):
+                audit.log("unresolved_tidy", removed=os.path.relpath(g, root))
+        except (OSError, ValueError):
+            log.exception("tidy _UNRESOLVED")
 
     def undo_auto_camera(self, job_id):
         """Undo what the app did by itself: the card goes back to _UNRESOLVED (same-volume rename, nothing deleted, nothing re-copied); a camera the app added is removed again when nothing else uses it."""
@@ -2057,6 +2068,7 @@ class Hub:
                 db.run("UPDATE job_dest SET rel_dir=?, mhl_path=? WHERE job_id=? AND role=?", (tgt, (os.path.join(d["root"], tgt) + mp[len(old_abs):]) if mp and mp.startswith(old_abs) else mp, job_id, d["role"]))      # the MHL path moves with the folder
                 db.run("UPDATE job SET rel_dest=? WHERE id=?", (tgt, job_id))
                 audit.log("move", job=job_id, role=d["role"], src=d["rel_dir"], dst=tgt, rechecked_checksums=False)
+                self.tidy_unresolved(d["root"], d["rel_dir"])
             except (OSError, foldertree.TreeError, guard.GuardError) as e:
                 notify.alert("move_failed", "Could not file the card on %s: %s" % (d["role"], e), card_key=self.job_view_key(job_id), level="warn", dedupe="mv:%s:%s" % (job_id, d["role"]), job_id=job_id)
         if db.one("SELECT meta_done FROM job WHERE id=?", (job_id,))["meta_done"] == 0:

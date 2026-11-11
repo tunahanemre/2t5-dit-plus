@@ -35,7 +35,7 @@ def test_plug_in_alone_makes_two_verified_copies_and_a_report(w):
     reps = db.q("SELECT * FROM report WHERE level='card'")
     assert {r["fmt"] for r in reps} >= {"html", "pdf", "csv", "json"}
     proj = db.one("SELECT name FROM project")["name"]
-    assert os.path.isdir(os.path.join(a, proj, "_REPORTS", "card"))
+    assert os.path.isdir(os.path.join(a, proj, "01-DOCs", "DIT-REPORTs", "card"))
     # per-file metadata beside the camera folders, not inside
     meta_dir = os.path.join(a, os.path.dirname(d["A"]["rel_dir"]), "_METADATA", os.path.basename(d["A"]["rel_dir"]))
     assert any(f.endswith(".json") for _, _, fs in os.walk(meta_dir) for f in fs), meta_dir
