@@ -32,14 +32,14 @@ def test_only_drive_a_one_copy_then_b_completes_from_card(w):
     j = fin(w)
     assert j["state"] == "one_copy" and j["unsafe"] == 1
     assert dest(j["id"], "A")["state"] == "complete" and dest(j["id"], "B")["state"] == "missing"
-    wait_for(lambda: any("ONE COPY ONLY" in t and "Not safe to eject" in t for t in texts(w)), 30, what="one copy telegram")
-    assert any("Copy B drive" in t and "not connected" in t for t in texts(w))
+    wait_for(lambda: db.one("SELECT 1 FROM alert WHERE kind='one_copy'") and db.one("SELECT 1 FROM alert WHERE kind='drive_missing'"), 30, what="one copy and missing drive in the bell")
+    assert not any("ONE COPY ONLY" in t or "not connected" in t for t in texts(w))      # an interim state that completes by itself: the bell only (Telegram tiers, 2026-11-11)
     mpb = w.imgs.attach("DRV_B")                      # B arrives: the second copy runs by itself, from the card (still mounted)
     j = wait_for(lambda: (x := db.one("SELECT * FROM job WHERE id=?", (j["id"],))) and x["state"] == "done" and x, 90, what="second copy")
     assert j["unsafe"] == 0 and dest(j["id"], "B")["state"] == "complete" and dest(j["id"], "B")["mhl_ok"] == 1
     assert tree_hash(os.path.join(a, dest(j["id"], "A")["rel_dir"]), ("ascmhl",)) == tree_hash(os.path.join(mpb, dest(j["id"], "B")["rel_dir"]), ("ascmhl",))
-    wait_for(lambda: any("Safe to eject" in t for t in texts(w)), 30, what="safe telegram")
-    assert len(re.findall("ONE COPY ONLY", " ".join(t for t in texts(w) if "Safe" not in t))) >= 1
+    wait_for(lambda: any(t.startswith("✅ ") and "safe to eject" in t for t in texts(w)), 30, what="safe telegram")
+    assert len([t for t in texts(w) if "safe to eject" in t]) == 1 and not any("ONE COPY ONLY" in t or "⚠️" in t for t in texts(w))      # the ONE message of this offload
     assert db.one("SELECT MAX(rev) r FROM report WHERE level='card'")["r"] >= 2     # the report was reissued as a new revision
 
 
@@ -102,7 +102,8 @@ def test_drive_full_is_one_copy_with_reason(w):
     j = fin(w)
     assert j["state"] == "one_copy"
     assert "free space" in (dest(j["id"], "B")["reason"] or "") and dest(j["id"], "A")["state"] == "complete"
-    wait_for(lambda: any("ONE COPY ONLY" in t for t in texts(w)), 30, what="one copy telegram")
+    wait_for(lambda: db.one("SELECT 1 FROM alert WHERE kind='one_copy'"), 30, what="one copy in the bell")
+    assert not any("ONE COPY ONLY" in t for t in texts(w))
 
 
 def test_flipped_byte_is_caught_quarantined_and_recopied(w):

@@ -40,4 +40,4 @@ def test_plug_in_alone_makes_two_verified_copies_and_a_report(w):
     meta_dir = os.path.join(a, os.path.dirname(d["A"]["rel_dir"]), "_METADATA", os.path.basename(d["A"]["rel_dir"]))
     assert any(f.endswith(".json") for _, _, fs in os.walk(meta_dir) for f in fs), meta_dir
     # safe to eject message went out once
-    wait_for(lambda: any("Safe to eject" in t for t in w.tg.texts()), 30, what="telegram")
+    wait_for(lambda: any("safe to eject" in t and t.startswith("✅ ") for t in w.tg.texts()), 30, what="telegram")

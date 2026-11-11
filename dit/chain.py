@@ -1719,11 +1719,9 @@ class Hub:
             notify.resolve("onecopy:%s" % job_id) if state == "done" else None
             notify.resolve("nodrive:%s" % job_id)
             if state == "done":
-                tail = ""
-                if job["identity"] == "unresolved":
-                    tail = " Identity needs you: filed under _UNRESOLVED (%s)." % (job["identity_reason"] or "")
-                notify.alert("safe", "Safe to eject: 2 verified copies, %d files, %.1f GB.%s" % (job["total_files"], job["total_bytes"] / 1e9, tail), card_key=key,
-                             level="ok" if not tail else "warn", dedupe="safe:%s:%d" % (job_id, len(comp)), job_id=job_id)
+                # a completion is only a completion: an unresolved identity has its own bell alert ('unresolved_identity'), never a note on this one (Telegram tiers, 2026-11-11)
+                notify.alert("safe", "Safe to eject: 2 verified copies, %d files, %.1f GB." % (job["total_files"], job["total_bytes"] / 1e9), card_key=key,
+                             level="ok", dedupe="safe:%s:%d" % (job_id, len(comp)), job_id=job_id, project_id=job["project_id"])
                 notify.resolve_job(job_id, ("one_copy", "no_drive", "blocked", "card_removed", "copy_error"))
             elif state == "one_copy":
                 notify.alert("one_copy", reason + ". Not safe to eject or format yet.", card_key=key, level="bad", dedupe="onecopy:%s" % job_id, job_id=job_id)
