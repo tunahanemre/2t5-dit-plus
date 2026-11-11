@@ -1054,6 +1054,14 @@ class Hub:
                 v["name_hint"] = card["card_label"]
                 card, how = None, None
         dec = ident.decide(ev, cameras, card["camera_id"] if card else None)
+        auto = None
+        if card is None and dec["action"] == "ask" and self.auto_camera_ok(cameras, dec.get("detected")):         # the card's own files name the camera with confidence and the project has none of that model: add it
+            try:
+                cam_new = self.add_detected_camera(proj["id"], dec["detected"])
+                auto = {"camera_id": cam_new["id"], "camera": cam_new["label"], "label": dec["detected"]["label"], "how": "added", "basis": dec["detected"]["basis"][:2]}
+                dec = {"action": "start", "camera": cam_new, "level": "auto-added", "reason": "%s was added to the project as %s from the card's own files" % (dec["detected"]["label"], cam_new["label"])}
+            except Exception:
+                log.exception("auto camera")
         if card is None and dec["action"] == "start" and dec["camera"]:
             cam = dec["camera"]
             label = "auto-" + (v.get("volume_uuid") or v["name"])[-6:]
@@ -1069,6 +1077,8 @@ class Hub:
             cam_row = db.one("SELECT * FROM camera WHERE id=?", (card["camera_id"],))
         day = self.active_day(proj)
         jid = self.create_job(proj, day, v, card if resolved else None, cam_row if resolved else None, ev, dec, how, resolved)
+        if auto and resolved:
+            self.note_auto_camera(jid, auto, card)
         self.vols[v["mount"]].pop("pending_project", None)
         if not resolved:
             notify.alert("unresolved_identity", "Copying anyway into _UNRESOLVED: %s. Choose the camera on the page to file it (no re-copy)." % dec["reason"],
@@ -1850,6 +1860,100 @@ class Hub:
             self._settle(job_id, j, None, {})
         return db.one("SELECT * FROM job WHERE id=?", (job_id,))
 
+    # ---- the camera the card's own files name, added and filed by itself ----------------------------------------------------------------------------
+    @staticmethod
+    def same_model_cameras(cameras, det):
+        mm = ident.norm((det or {}).get("model") or "")
+        lab = ident.norm((det or {}).get("label") or "")
+        return [c for c in cameras if ident.norm(c.get("model") or "") and mm and (ident.norm(c["model"]) in lab or mm in ident.norm(c["model"]))]
+
+    def auto_camera_ok(self, cameras, det):
+        """True only for a CONFIDENT detection (sidecar model plus clip metadata or naming) in a project with NO camera of that model. Two cameras of one model, a weak or conflicting detection: ask as before."""
+        return bool(det and det.get("confident") and db.get_setting("auto_camera_add", True) and not self.same_model_cameras(cameras, det))
+
+    def add_detected_camera(self, project_id, det):
+        from . import projects
+        cid = projects.add_camera(project_id, projects.next_camera_label(project_id), det.get("maker") or "", det.get("model") or det["label"])
+        return db.one("SELECT * FROM camera WHERE id=?", (cid,))
+
+    def note_auto_camera(self, job_id, auto, card=None):
+        """Remember (in the job's own record, so the Undo and the report can say it) which camera was added or picked by itself, and audit-log it."""
+        job = db.one("SELECT guess_json, card_id FROM job WHERE id=?", (job_id,))
+        g = json.loads(job["guess_json"] or "{}")
+        g["auto_camera"] = {**auto, "card_id": (card or {}).get("id") or job.get("card_id"), "at": db.now()}
+        db.run("UPDATE job SET guess_json=? WHERE id=?", (json.dumps(g), job_id))
+        audit.log("auto_camera", job=job_id, camera=auto["camera"], detected=auto["label"], how=auto["how"])
+
+    def auto_identity(self, job_id):
+        """The same rule for a card that already sits in _UNRESOLVED (existing cards, run once after the deploy): the project's one camera of that model, or a new camera from the detection; the card is then
+        FILED by the normal re-file path (resolve_identity > sync_layout: a same-volume rename on every connected copy, checksums and MHL untouched, nothing re-copied). Ambiguous or weak: refused."""
+        job = db.one("SELECT * FROM job WHERE id=?", (job_id,))
+        if not job or job["identity"] != "unresolved":
+            raise ValueError("this job is not waiting for an identity")
+        g = json.loads(job.get("guess_json") or "{}")
+        det = ident.detect(((g.get("evidence") or {}).get("items")) or [])
+        if not det or not det.get("confident"):
+            raise ValueError("the card's files do not name the camera with enough confidence: choose the camera yourself")
+        cams = db.q("SELECT * FROM camera WHERE project_id=?", (job["project_id"],))
+        same = self.same_model_cameras(cams, det)
+        if len(same) > 1:
+            raise ValueError("this project has %d cameras of that model: choose the camera yourself" % len(same))
+        if same:
+            cam, how = same[0], "existing"
+        else:
+            if not db.get_setting("auto_camera_add", True):
+                raise ValueError("adding a camera by itself is switched off")
+            cam, how = self.add_detected_camera(job["project_id"], det), "added"
+        auto = {"camera_id": cam["id"], "camera": cam["label"], "label": det["label"], "how": how, "basis": det["basis"][:2]}
+        j = self.resolve_identity(job_id, cam["id"])
+        self.note_auto_camera(job_id, auto, db.one("SELECT * FROM card WHERE id=?", (j["card_id"],)) if j.get("card_id") else None)
+        return db.one("SELECT * FROM job WHERE id=?", (job_id,))
+
+    def move_to_layout(self, job_id):
+        """Move a job's folders on every connected copy to where self.layout(job) says (a same-volume rename; clip metadata folder with it; DB paths, MHL path and audit updated). Used by Undo."""
+        job = db.one("SELECT * FROM job WHERE id=?", (job_id,))
+        want = self.layout(job)
+        for d in db.q("SELECT * FROM job_dest WHERE job_id=? AND state='complete' AND root IS NOT NULL AND role!='D'", (job_id,)):
+            if d["rel_dir"] == want or guard.prove(d["root"]):
+                continue
+            tgt = self.unique_rel_dir(job, d["root"], want, None)
+            guard.safe_mkdirs(d["root"], os.path.dirname(tgt))
+            os.rename(os.path.join(d["root"], d["rel_dir"]), os.path.join(d["root"], tgt))
+            old_meta, new_meta = clipmeta.meta_rel(d["rel_dir"]), clipmeta.meta_rel(tgt)
+            if os.path.isdir(os.path.join(d["root"], old_meta)):
+                guard.safe_mkdirs(d["root"], os.path.dirname(new_meta))
+                os.rename(os.path.join(d["root"], old_meta), os.path.join(d["root"], new_meta))
+            mp = d.get("mhl_path")
+            old_abs = os.path.join(d["root"], d["rel_dir"])
+            db.run("UPDATE job_dest SET rel_dir=?, mhl_path=? WHERE job_id=? AND role=?", (tgt, (os.path.join(d["root"], tgt) + mp[len(old_abs):]) if mp and mp.startswith(old_abs) else mp, job_id, d["role"]))
+            db.run("UPDATE job SET rel_dest=? WHERE id=?", (tgt, job_id))
+            audit.log("move", job=job_id, role=d["role"], src=d["rel_dir"], dst=tgt, rechecked_checksums=False)
+
+    def undo_auto_camera(self, job_id):
+        """Undo what the app did by itself: the card goes back to _UNRESOLVED (same-volume rename, nothing deleted, nothing re-copied); a camera the app added is removed again when nothing else uses it."""
+        job = db.one("SELECT * FROM job WHERE id=?", (job_id,))
+        g = json.loads((job or {}).get("guess_json") or "{}")
+        auto = g.get("auto_camera")
+        if not job or not auto or auto.get("undone") or job_id in self.running:
+            raise ValueError("nothing to undo for this card")
+        if job["camera_id"] != auto["camera_id"]:
+            raise ValueError("this card has been changed since: undo is no longer possible")
+        db.run("UPDATE job SET identity='unresolved', identity_reason=?, camera_id=NULL, card_id=NULL, card_label=NULL, roll=NULL, operator=NULL, layout_json=NULL, meta_done=0 WHERE id=?",
+               ((g.get("decision") or {}).get("reason") or "undone: the camera was added by itself and is no longer assigned", job_id))
+        self.move_to_layout(job_id)
+        if auto.get("card_id") and not db.one("SELECT 1 x FROM job WHERE card_id=? LIMIT 1", (auto["card_id"],)):
+            db.run("DELETE FROM card WHERE id=?", (auto["card_id"],))
+        if auto["how"] == "added" and not db.one("SELECT 1 x FROM job WHERE camera_id=? LIMIT 1", (auto["camera_id"],)) and not db.one("SELECT 1 x FROM card WHERE camera_id=? LIMIT 1", (auto["camera_id"],)):
+            db.run("DELETE FROM camera_lens WHERE camera_id=?", (auto["camera_id"],))
+            db.run("DELETE FROM camera WHERE id=?", (auto["camera_id"],))
+        auto["undone"] = True
+        g["auto_camera"] = auto
+        db.run("UPDATE job SET guess_json=? WHERE id=?", (json.dumps(g), job_id))
+        audit.log("auto_camera_undo", job=job_id, camera=auto["camera"])
+        _gap_bump()
+        notify.alert("unresolved_identity", "Undone: %s is no longer assigned to this card. It is filed under _UNRESOLVED again." % auto["camera"], card_key=self.job_view_key(job_id), level="warn", dedupe="unres:%s" % job_id, job_id=job_id)
+        return db.one("SELECT * FROM job WHERE id=?", (job_id,))
+
     def detected_offer(self, job):
         """For a card whose own files name the camera but whose project has none for it: {label, camera_label, maker, model} (the ONE prefilled step), else None."""
         if not job or job["identity"] != "unresolved":
@@ -1908,7 +2012,8 @@ class Hub:
                 if os.path.isdir(os.path.join(d["root"], old_meta)):
                     guard.safe_mkdirs(d["root"], os.path.dirname(new_meta))
                     os.rename(os.path.join(d["root"], old_meta), os.path.join(d["root"], new_meta))
-                db.run("UPDATE job_dest SET rel_dir=? WHERE job_id=? AND role=?", (tgt, job_id, d["role"]))
+                mp, old_abs = d.get("mhl_path"), os.path.join(d["root"], d["rel_dir"])
+                db.run("UPDATE job_dest SET rel_dir=?, mhl_path=? WHERE job_id=? AND role=?", (tgt, (os.path.join(d["root"], tgt) + mp[len(old_abs):]) if mp and mp.startswith(old_abs) else mp, job_id, d["role"]))      # the MHL path moves with the folder
                 db.run("UPDATE job SET rel_dest=? WHERE id=?", (tgt, job_id))
                 audit.log("move", job=job_id, role=d["role"], src=d["rel_dir"], dst=tgt, rechecked_checksums=False)
             except (OSError, foldertree.TreeError, guard.GuardError) as e:

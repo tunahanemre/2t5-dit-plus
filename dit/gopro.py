@@ -173,4 +173,5 @@ def identity(items):
         return None
     over = [e for e in items if e.get("kind") == "folder/naming" and "gopro" not in str(e.get("value", "")).lower()]
     return {"maker": "GoPro", "model": (model or "")[6:] if model else None, "label": model or "GoPro", "basis": basis,
+            "confident": bool(model and (enc or named)),                       # the model from the card's own sidecar AND the clip metadata or the GoPro names agree: enough to add the camera by itself
             "overruled": ["%s (from %s)" % (e["value"], e["source"]) for e in over]}

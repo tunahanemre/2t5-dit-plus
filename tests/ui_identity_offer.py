@@ -24,9 +24,11 @@ def my_mock(pg):
                                    identity_offer={"label": "GoPro HERO8 Black", "camera_label": "Cam A", "maker": "GoPro", "model": "HERO8 Black"})
     b = card(2, "done"); b.update(identity="unresolved", copied=True, can_resolve=True, camera=None, identity_reason="two cameras claim this card", identity_offer=None)
 
+    c3 = card(3, "done"); c3.update(auto_camera={"label": "GoPro HERO8 Black", "camera": "Cam A", "how": "added"})
+
     def state(route):
         r = route.fetch(headers={k: v for k, v in route.request.headers.items() if k.lower() != "if-none-match"}); j = r.json()
-        j["cards"] = [c for c in j.get("cards", []) if c.get("type") not in ("card", "drive")] + [a, b, drive(1, "A"), drive(2, "B")]
+        j["cards"] = [c for c in j.get("cards", []) if c.get("type") not in ("card", "drive")] + [a, b, c3, drive(1, "A"), drive(2, "B")]
         route.fulfill(json=j)
     pg.route("**/api/state", state)
 
@@ -34,6 +36,11 @@ def my_mock(pg):
         posts.append(route.request.url)
         route.fulfill(status=200, content_type="application/json", body=json.dumps({"ok": True, "job": 901, "identity": "resolved"}))
     pg.route("**/api/job/901/resolve-detected", res)
+
+    def undo(route):
+        posts.append(route.request.url)
+        route.fulfill(status=200, content_type="application/json", body=json.dumps({"ok": True, "job": 903, "identity": "unresolved"}))
+    pg.route("**/api/job/903/undo-auto-camera", undo)
 
 
 rig = Rig(PORT)
@@ -48,7 +55,11 @@ try:
         ok("%d: ONE prefilled step with the camera name and model" % w, btn.count() == 1 and "Add GoPro HERO8 Black as Cam A and file this card under it" in btn.inner_text(), btn.inner_text() if btn.count() else "none")
         ok("%d: the other card (no detection) keeps its note, with a period before 'Filed under'" % w, "two cameras claim this card. Filed under _UNRESOLVED" in txt.replace("\n", " "), txt[:300])
         ok("%d: the button label is not cut" % w, pg.evaluate("(() => { const b = document.querySelector('button[data-a=resolvedet]'); return b.scrollWidth <= b.clientWidth + 1 && b.getBoundingClientRect().right <= document.documentElement.clientWidth })()"))
+        ok("%d: an auto-added camera is one line with Undo" % w, "Added GoPro HERO8 Black as Cam A and filed this card under it." in txt and pg.locator("button[data-a=undoauto]").count() == 1)
         if w == 1280:
+            pg.locator("button[data-a=undoauto]").click(); pg.wait_for_timeout(500)
+            ok("Undo posts to /api/job/903/undo-auto-camera", any(p_.endswith("/api/job/903/undo-auto-camera") for p_ in posts), str(posts))
+            posts.clear()
             btn.click(); pg.wait_for_timeout(600)
             ok("clicking it posts to /api/job/901/resolve-detected", len(posts) == 1 and posts[0].endswith("/api/job/901/resolve-detected"), str(posts))
         pg.context.close()

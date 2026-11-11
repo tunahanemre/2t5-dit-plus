@@ -1215,6 +1215,24 @@ def _cancel(jid, q, body, h):
 def _resume(jid, q, body, h):
     db.run("UPDATE job SET state='queued', reason=NULL WHERE id=? AND state='paused'", (int(jid),)); HUB.schedule(int(jid)); return {"ok": True}
 
+@route("POST", "/api/job/(\\d+)/auto-identity")
+def _auto_identity(jid, q, body, h):
+    """The rule 'add / pick the camera the card's own files name, then file the card' for a card already in _UNRESOLVED (also what runs once on the existing cards after the deploy). Human only."""
+    _human_only(h)
+    try:
+        j = HUB.auto_identity(int(jid))
+    except (ValueError, projects.Refused) as e:
+        return 400, {"error": str(e.args[0]) if e.args else str(e)}
+    return {"ok": True, "job": j["id"], "identity": j["identity"]}
+
+@route("POST", "/api/job/(\\d+)/undo-auto-camera")
+def _undo_auto_camera(jid, q, body, h):
+    try:
+        j = HUB.undo_auto_camera(int(jid))
+    except (ValueError, projects.Refused) as e:
+        return 400, {"error": str(e.args[0]) if e.args else str(e)}
+    return {"ok": True, "job": j["id"], "identity": j["identity"]}
+
 @route("POST", "/api/job/(\\d+)/resolve-detected")
 def _resolve_detected(jid, q, body, h):
     """'Add <detected camera> as Cam A and file this card under it': the one prefilled step when the card's own files name the camera but the project has none."""

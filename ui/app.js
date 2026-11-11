@@ -121,6 +121,7 @@ function cardCard(c) {
       ? `<div class="note"><b>Copied.</b> ${esc(c.identity_offer.label)} was detected from the card's own files; this project has no camera for it yet. Filed under _UNRESOLVED on both drives until you add it.</div>`
       : `<div class="note"><b>Copied, identity needs you.</b> ${esc(why)} Filed under _UNRESOLVED on both drives until you choose.</div>`;
   }
+  if (c.auto_camera) notes += `<div class="note" data-auto-camera><b>${c.auto_camera.how === 'added' ? 'Added ' + esc(c.auto_camera.label) + ' as ' + esc(c.auto_camera.camera) + ' and filed this card under it.' : 'Filed this card under ' + esc(c.auto_camera.camera) + ' (' + esc(c.auto_camera.label) + ').'}</b>${S.ro ? '' : ` <button class="btn" data-a="undoauto" data-id="${c.job_id}">Undo</button>`}</div>`;
   /* the card-safety and sound-sync alert kinds live in the alerts drawer and in the tile's fixed row and chips: never as a note block (the tile must not grow or shrink when one is raised) */
   const TILE_QUIET = ['one_copy', 'no_drive', 'unresolved_identity', 'safe', 'decode_failed', 'decode_warn', 'clearance_withdrawn', 'clearance_invalid', 'gaps_open', 'gaps_at_close', 'sync_unmatched_picture', 'sync_unmatched_sound', 'sync_waiting', 'sync_sound_card', 'sync_drift', 'sync_tc_jam', 'sync_not_placed'];
   (c.alerts || []).filter((a) => !TILE_QUIET.includes(a.kind)).forEach((a) => { notes += `<div class="note ${a.level === 'bad' ? 'bad' : ''}">${esc(a.text)}</div>`; });
@@ -572,6 +573,7 @@ document.addEventListener('click', async (e) => {
     case 'retry': return act(`/job/${id}/retry`, {}, 'Retrying');
     case 'resolve': { const j = S.st.cards.find((c) => c.job_id == id); S.form = j ? { key: j.key } : { key: 'job' + id, standalone: true, job: +id }; if (!S.proj) { const p = S.st.project; if (p) S.proj = await api('/project/' + p.id); } if (S.view !== 'offload') await show('offload'); S.sig.clear(); patchCards(S.st.cards); return; }
     case 'resolvedet': { const r = await act(`/job/${id}/resolve-detected`, {}, 'Camera added and card filed'); if (r) { S.form = null; S.sig.clear(); } return; }
+    case 'undoauto': { const r = await act(`/job/${id}/undo-auto-camera`, {}, 'Undone: the card is back under _UNRESOLVED'); if (r) { S.sig.clear(); } return; }
     case 'cancelform': S.form = null; S.sig.clear(); return patchCards(S.st.cards);
     case 'doresolve': { const r = await act(`/job/${id}/resolve`, { camera_id: +v('#rf-cam'), card_label: v('#rf-card'), operator: v('#rf-op'), write_id_file: $('#rf-id').checked }, 'Filed'); if (r) { S.form = null; S.sig.clear(); } return; }
     case 'rfaddcam': {

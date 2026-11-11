@@ -153,6 +153,8 @@ def _card_doc(job_id):
     serial_label = ("Reader serial" if ci.get("serial_kind") == "reader" else "Card serial") if ci.get("serial") else "Card serial (registered)"
     cam_rows = [("Camera", cam["label"] if cam else ((det["label"] + " (detected from the card's files)") if det else "not resolved")),
                 ("Identified from", "; ".join(det["basis"]) if (det and not cam) else ""),
+                ("Camera added", ("%s was %s and this card was filed under it by the app, from the card's own files (%s)." % (g["auto_camera"]["label"], "added to the project as " + g["auto_camera"]["camera"] if g["auto_camera"]["how"] == "added" else "found in the project as " + g["auto_camera"]["camera"], g["auto_camera"].get("at") or ""))
+                 if (g.get("auto_camera") and not g["auto_camera"].get("undone")) else ""),
                 ("Camera body", body), ("Camera asset", ((gcam or {}).get("code") or "") + (" / " + gcam["uid"] if gcam else "")), ("Body serial", (cam or {}).get("body_serial") or ""),
                 ("Lens", "; ".join(lenses)), ("Operator", j.get("operator") or ""), ("Card", j.get("card_label") or ""),
                 ("Card brand / model", (" ".join(x for x in (((card or {}).get("brand") or ci.get("brand") or ""), ((card or {}).get("model") or ci.get("model") or "")) if x))),
