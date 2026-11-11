@@ -57,7 +57,7 @@ html.powersaver .pulse i,html.powersaver .live i,html.powersaver .ph.cur::before
 /* ====== The Dailies page: the Before | After preview at the top (the content width, sticky under the header and the banner band), the settings scrolling beneath it, then Start and the jobs. One page scroll, no popup. ======
    Look A: radius 0, complete boxes, selected = solid cyan. ONE level of boxes (a section is a box; its rows are separated by rules, not boxes). Scoped to .pxp / .px-* so nothing else moves. */
 .pxp{position:relative}
-.pxp-pvs{position:sticky;top:calc(var(--hdr-h) + var(--bars-h,0px));z-index:5;margin:0 0 var(--s3)}      /* the preview: the page's full content width, fixed under the header and the banner band; the settings scroll beneath it */
+.pxp-pvs{margin:0 0 var(--s3)}      /* the preview: the page's full content width, at the top. It scrolls with the page (a 16:9 picture that wide is too tall to pin). */
 .pxp-set{min-width:0;display:flex;flex-direction:column;gap:var(--s3)}
 .pxp-set>.panel{margin:0}
 html:has(#px-page){scroll-padding-top:calc(var(--hdr-h) + var(--bars-h,0px) + var(--pxp-pvh,0px) + var(--s4))}      /* a focused or scrolled-to field stays below the sticky preview (--pxp-pvh = its height, set by proxies.js) */
@@ -65,7 +65,9 @@ html:has(#px-page){scroll-padding-top:calc(var(--hdr-h) + var(--bars-h,0px) + va
 .pxp-h{margin:0 0 var(--s3);font:700 11.5px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
 .pxp-n{margin:var(--s3) 0 0}
 .pxp-tgt{display:flex;align-items:center;flex-wrap:wrap;gap:var(--s2);padding:var(--s2) var(--s4);min-height:calc(var(--tap) + var(--s3))}
-.pxp-tgt .px-clr{min-height:var(--tap)}
+.pxp-tgt .px-clr{min-height:var(--tap);margin-left:auto}
+.pxp-tgt .px-tgt{display:flex;align-items:baseline;flex-wrap:wrap;gap:var(--s1) var(--s3);flex:1 1 240px;min-width:0;margin:0;overflow-wrap:anywhere}
+.px-tl{font:700 11.5px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--muted);flex:none}
 /* ONE grid for every control: the label above the field, one field height, one baseline per row */
 .pxp-g{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:var(--s3);align-items:start}
 .pxp-g:empty{display:none}
@@ -96,19 +98,27 @@ html:has(#px-page){scroll-padding-top:calc(var(--hdr-h) + var(--bars-h,0px) + va
 .pxp-acts .grow{flex:1}
 @media (max-width:560px){.pxp-acts .btn{flex:1 1 100%}.pxp-acts .grow{display:none}}
 /* the preview: one box, two equal frames (side by side; stacked on a phone), the note line reserved so nothing moves when the frame or the LUT note arrives */
-.px-pvw{--pvh:170px;display:flex;flex-wrap:wrap;gap:var(--s2) var(--s4);align-items:flex-start;background:var(--surface);border:1px solid var(--line);padding:var(--s3);margin:0}
-.px-pv{display:flex;gap:var(--s3);margin:0;flex:0 1 auto}
-.px-pvc{flex:0 1 auto;min-width:0}
-.px-pvc>b{display:block;height:18px;line-height:18px;margin-bottom:var(--s1)}
-.px-fr{position:relative;height:var(--pvh);width:calc(var(--pvh) * var(--par,1.7778));background:#000;overflow:hidden;border:1px solid var(--line2);box-sizing:border-box}   /* a fixed height: the band never changes size when a frame or its shape arrives */
+.px-pvw{display:block;background:var(--surface);border:1px solid var(--line);padding:var(--s3);margin:0}
+.px-pvh{display:flex;align-items:center;justify-content:space-between;gap:var(--s3);height:var(--tap);margin:0 0 var(--s1)}
+.px-pvh .px-zoom{height:var(--tap);min-height:var(--tap)}
+.px-pv{margin:0;min-width:0}
+/* ONE large preview: the full width of its box, the clip's shape (16:9 until the clip says otherwise). Its box is set by width and ratio, so nothing moves when the frame arrives. */
+.px-fr{position:relative;width:100%;aspect-ratio:var(--par,1.7778);background:#000;overflow:hidden;border:1px solid var(--line2);box-sizing:border-box}
+#px-after{cursor:zoom-in}#px-after .px-it{cursor:move}
 .px-fr.empty{background:var(--surface2)}
 .px-fr [hidden]{display:none!important}
 .px-ph{display:none;position:absolute;inset:0;flex-direction:column;align-items:center;justify-content:center;gap:var(--s2);color:var(--muted);font:700 11px var(--mono);letter-spacing:.1em;text-transform:uppercase;text-align:center}
 .px-ph svg{width:28px;height:28px;opacity:.7}
 .px-fr.empty .px-ph{display:flex}
 .px-fr.empty .px-ov{display:none}
-.px-pvn{flex:1 1 220px;min-width:0;min-height:32px;margin:0;padding-top:22px;line-height:16px;overflow:hidden}   /* the LUT note: its own reserved lines, beside the frames (below them on a phone) */
-@media (max-width:900px){.px-pvw{--pvh:120px}}
-@media (max-width:560px){.px-pvw{--pvh:88px}.px-pvn{padding-top:0;min-height:48px}}
+.px-pvn{min-width:0;min-height:40px;margin:var(--s2) 0 0;line-height:20px}   /* the LUT note: under the picture, room for two lines so nothing moves when it changes; never clipped */
+.px-pvn .px-chlut{display:inline;min-height:0;font-size:inherit}
+@media (max-width:560px){.px-pvn{min-height:60px}}
+/* the full size view: the picture fitted to the window, the burn-in drawn for that size */
+.px-lb{position:fixed;inset:0;z-index:400;background:rgba(0,0,0,.88);display:flex;align-items:center;justify-content:center;padding:52px 12px 12px;box-sizing:border-box;cursor:zoom-out}
+.px-lbf{flex:none;max-width:100%;border:0}
+.px-lbf .px-lbm{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;display:block}
+.px-lbx{position:absolute;top:8px;right:12px;min-height:var(--tap)}
+.px-it-static{cursor:inherit;pointer-events:none}
 .px-cb{border:1px solid var(--line2);background:var(--surface2)}.px-cb i{display:block;width:100%;height:100%;border:1px solid rgba(128,128,128,.5)}
 .pxp-g.g2{grid-template-columns:repeat(auto-fill,minmax(230px,1fr))}

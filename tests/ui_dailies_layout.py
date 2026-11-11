@@ -27,7 +27,7 @@ quiet_first_run(env["DIT_STATE_DIR"])
 srv = subprocess.Popen([py, os.path.join(here, "..", "server.py")], env=env, stdout=open(os.path.join(root, "srv.log"), "w"), stderr=subprocess.STDOUT)
 media = FX.make_media(os.path.join(root, "fxmedia"))
 CHK = open(os.path.join(here, "ui_dailies_checks.js")).read()
-CFG = {"host": "#px-page", "preview": "#px-pvw", "page": True, "sticky": True}
+CFG = {"host": "#px-page", "preview": "#px-pvw", "page": True, "sticky": False}
 results, errs, made = [], [], []
 
 
@@ -63,7 +63,7 @@ try:
                 ok("handoff-keeps-selection-" + tag, "1 clip selected" in pg.inner_text(".px-tgt") and pg.locator("[data-pxclear]").count() == 1, pg.inner_text(".px-tgt"))
                 ok("opening-starts-nothing-" + tag, not posts, posts)
                 # --- placeholder state (frame blocked)
-                ok("placeholder-shown-" + tag, ev("document.querySelectorAll('.px-fr.empty .px-ph').length") == 2 and "no frame yet" in pg.inner_text("#px-before").lower(), pg.inner_text("#px-before"))
+                ok("placeholder-shown-" + tag, ev("document.querySelectorAll('.px-fr.empty .px-ph').length") == 1 and "no frame yet" in pg.inner_text("#px-after").lower(), pg.inner_text("#px-after"))
                 A = ev("c=>DLC.boxes(c)", CFG)
                 pg.screenshot(path=os.path.join(OUT, "dailies-placeholder-%s.png" % tag)); made.append(tag)
                 # --- frame arrives (open the page again with the frame served)

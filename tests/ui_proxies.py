@@ -82,7 +82,7 @@ try:
         pg.select_option("[data-pxlm]", "upload"); sl(.3); ok("upload-field", pg.locator("[data-pxup]").count() == 1); pg.select_option("[data-pxlm]", "auto"); sl(.3)
         pg.click('[data-pxp="edit"]'); pg.click('[data-pxp="dailies"]'); sl(.4); ok("remembered-per-preset", pg.inner_text("[data-pxlut]") == "LUT on")
         # before / after preview with the LUT and the burn-in
-        ok("preview-two-frames", pg.locator("#px-before img").count() == 1 and pg.locator("#px-after canvas").count() == 1)
+        ok("preview-one-frame", pg.locator("#px-before").count() == 0 and pg.locator("#px-after canvas").count() == 1)
         # items are separate elements; clip name has its own X / Y, size, opacity
         ids = pg.eval_on_selector_all(".px-it", "n=>n.map(x=>x.dataset.it)"); ok("tc-and-name-separate", ids == ["tc", "name"], ids)
         ok("both-xy-fields", all(pg.locator('[data-pxit="%s:%s"]' % (i, k)).count() == 1 for i in ("tc", "name") for k in ("x", "y", "size", "op")))
@@ -95,7 +95,7 @@ try:
         st = pg.eval_on_selector('.px-it[data-it="tc"]', "e=>e.style.left+'|'+e.style.top"); ok("numeric-xy-moves", st == "50%|20%", st)
         pg.locator('.px-it[data-it="tc"]').focus(); out["dbg"] = pg.evaluate("()=>{const e=document.querySelector('.px-it[data-it=tc]');e.focus();return [e.outerHTML.slice(0,160),document.activeElement===e,document.querySelectorAll('.px-it').length,getComputedStyle(e).display,getComputedStyle(e).visibility]}"); pg.keyboard.press("ArrowRight"); sl(.2); ok("arrow-nudge", abs(float(val('[data-pxit="tc:x"]')) - 50.5) < .01, val('[data-pxit="tc:x"]')); pg.keyboard.press("Shift+ArrowDown"); ok("shift-nudge-10x", abs(float(val('[data-pxit="tc:y"]')) - 25) < .01, val('[data-pxit="tc:y"]'))
         # snap to the centre line while dragging
-        pg.fill('[data-pxit="tc:x"]', "30"); pg.dispatch_event('[data-pxit="tc:x"]', "input"); sl(.2); box = pg.locator('.px-it[data-it="tc"]').bounding_box(); w = box["width"]
+        pg.fill('[data-pxit="tc:x"]', "30"); pg.dispatch_event('[data-pxit="tc:x"]', "input"); sl(.2); pg.locator("#px-after").scroll_into_view_if_needed(); sl(.2); fr = pg.locator("#px-after").bounding_box(); box = pg.locator('.px-it[data-it="tc"]').bounding_box(); w = box["width"]
         pg.mouse.move(box["x"] + 5, box["y"] + 5); pg.mouse.down(); pg.mouse.move(box["x"] + 5 + (fr["width"] * .5 - w / 2 - (box["x"] - fr["x"])) + 2, box["y"] + 5, steps=5); snapped = pg.locator(".px-snap.v:not([hidden])").count(); pg.mouse.up(); sl(.2)
         ctr = float(val('[data-pxit="tc:x"]')); ok("snap-to-centre", snapped == 1 and abs((ctr + w / fr["width"] * 50) - 50) < 1.5, (ctr, w, snapped))
         # corner handle resizes, size field follows

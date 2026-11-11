@@ -247,10 +247,15 @@ const DITProxies = (() => {
   }
   const idOf = (c) => c.clip_id || `${c.job_id}~${encodeURIComponent(c.rel)}`;
   const tcOf = (c) => c.tc || '00:00:00:00';
+  /* the name burned in: the clip's clean display name. The shared GoPro naming module (fix/report-house-style, DITNaming.displayName) is used when it is loaded; until then the file name without "(3 chapters, +9 sidecars)" */
+  const cleanName = (c) => {
+    try { if (window.DITNaming && typeof DITNaming.displayName === 'function') { const n = DITNaming.displayName(c); if (n) return String(n); } } catch (e) { /* fall through to the plain name */ }
+    return String(c.name || String(c.rel || '').split('/').pop()).replace(/\s*\((?:\d+\s+(?:chapters?|parts?)|\+\d+\s+sidecars?)[^)]*\)\s*$/i, '');
+  };
   const itemText = (it, c, o) => {
     const u = (f) => ((c.user || {})[f] || {}).v || '';
     if (it.id === 'tc') return o.burn === 'frames' ? '000000' : o.burn === 'file' ? (o.tcfile === 'zero' ? '00:00:00:00' : o.tcfile === 'custom' ? (o.tcstart || '00:00:00:00') : tcOf(c)) : tcOf(c);
-    if (it.id === 'name') return c.name || String(c.rel || '').split('/').pop();
+    if (it.id === 'name') return cleanName(c);
     if (it.id === 'scene') return [u('scene') && 'Sc ' + u('scene'), u('take') && 'Tk ' + u('take')].filter(Boolean).join('  ') || 'Sc 12A  Tk 3';
     if (it.id === 'camera') return c.camera || 'Cam A';
     if (it.id === 'date') return new Date().toISOString().slice(0, 10);
@@ -259,7 +264,7 @@ const DITProxies = (() => {
   const hex2 = (h, a) => { const m = /^#?([0-9a-f]{6})$/i.exec(h || ''); if (!m) return `rgba(0,0,0,${a})`; const n = parseInt(m[1], 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; };
 
   function itemStyle(it, fh) {
-    const px = it.size / 100 * fh, bg = it.bg === 'none' ? 'transparent' : hex2(it.bgc, it.bgop / 100), pad = it.pad / 100 * fh;
+    const px = Math.max(10, it.size / 100 * fh), bg = it.bg === 'none' ? 'transparent' : hex2(it.bgc, it.bgop / 100), pad = it.pad / 100 * fh;
     const base = `left:${it.x}%;top:${it.y}%;font-size:${px.toFixed(1)}px;color:${hex2(it.color, it.op / 100)};background:${bg};padding:${pad.toFixed(1)}px ${(pad * 1.6).toFixed(1)}px;`;
     return base + (it.bg === 'bar' ? 'left:0;right:0;width:100%;box-sizing:border-box;' : '') + (it.outline ? 'text-shadow:0 0 2px #000,0 0 2px #000,1px 1px 2px #000;' : '');
   }
@@ -288,7 +293,7 @@ const DITProxies = (() => {
   /* ---- the Before | After preview: its own persistent box (page: the sticky band at the top; dialog: the top of the body). Empty boxes show a calm placeholder, not alt text. ---- */
   function pvHtml() {
     const ph = '<div class="px-ph" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"><rect x="3" y="5" width="18" height="14"/><path d="M3 15l5-4 4 3 3-2 6 4"/></svg><span>No frame yet</span></div>';
-    return `<div class="px-pvw" id="px-pvw"><div class="px-pv" id="px-pv"><div class="px-pvc"><b class="small muted">Before</b><div class="px-fr empty" id="px-before"><img alt="" hidden>${ph}</div></div><div class="px-pvc"><b class="small muted">After</b><div class="px-fr empty" id="px-after"><canvas hidden></canvas><img alt="" class="px-raw" hidden>${ph}<div class="px-ov" id="px-ov"></div></div></div></div><div class="small muted px-pvn" id="px-pvn">Looking for the first frame.</div></div>`;
+    return `<div class="px-pvw" id="px-pvw"><div class="px-pvh"><b class="small muted">Preview</b><button type="button" class="btn ghost px-zoom" data-pxzoom>Full size</button></div><div class="px-pv" id="px-pv"><div class="px-fr empty" id="px-after" title="Click for the full size view"><canvas hidden></canvas><img alt="" class="px-raw" hidden>${ph}<div class="px-ov" id="px-ov"></div></div></div><div class="small muted px-pvn" id="px-pvn" aria-live="polite">Looking for the first frame.</div></div>`;
   }
   const SEC = (id, title, body, note) => `<section class="panel pxp-sec" data-pxsec="${id}"><h3 class="pxp-h">${title}</h3>${body}${note ? `<p class="small muted pxp-n">${note}</p>` : ''}</section>`;
   const segHtml = (name, label, list, cur, key, dis) => `<div class="f px-fld wf"><span>${label}</span><span class="seg" role="radiogroup" aria-label="${label}">${list.map(([v, l]) => `<label><input type="radio" name="${name}" value="${v}" data-pxo="${key}" ${cur === v ? 'checked' : ''} ${dis && dis(v) ? 'disabled' : ''}><span>${l}</span></label>`).join('')}</span></div>`;
@@ -297,7 +302,7 @@ const DITProxies = (() => {
     const tile = (p) => `<button type="button" class="pcard px-tile" data-pxp="${esc(p.id)}" aria-pressed="${o.id === p.id}"><b>${esc(p.name)}</b><span class="ex">${esc(p.hint || HINT[p.id] || 'Saved preset')}</span></button>`;
     const lut = o.lut, lk = o.lockTc, ro = S.ro ? 'disabled' : '';
     const tgt = T.hook ? `<div class="px-tgt small muted">For <b>${esc(T.label)}</b></div>`
-      : `<section class="panel pxp-tgt"><div class="px-tgt">${T.clips.length ? `<b>${esc(T.label)}</b>${T.all ? ' <span class="muted">(nothing is selected on the Clips page)</span>' : ''}` : '<b>No video clips found yet.</b> <span class="muted">Offload a card first, or open Clips and select the clips you want.</span>'}</div>${T.all ? '' : ' <span class="muted">&middot;</span> <button type="button" class="btn ghost px-clr" data-pxclear>Clear</button>'}</section>`;
+      : `<section class="panel pxp-tgt"><div class="px-tgt">${T.clips.length ? `<span class="px-tl">Source</span><b>${esc(T.label)}</b>${T.all ? ' <span class="muted">(nothing is selected on the Clips page)</span>' : ''}` : '<span class="px-tl">Source</span><b>No video clips found yet.</b> <span class="muted">Offload a card first, or open Clips and select the clips you want.</span>'}</div>${T.all ? '' : '<button type="button" class="btn ghost px-clr" data-pxclear>Clear</button>'}</section>`;
     const out = SEC('output', T.hook ? 'Format, size and sound' : 'Output', `<div class="pxp-g g2">
         <label class="f px-fld">Resolution<select data-pxo="res">${RES.map(([v, l]) => `<option value="${v}" ${o.res === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         <label class="f px-fld">Codec<select data-pxo="codec">${CODECS.map(([v, l]) => `<option value="${v}" ${o.codec === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
@@ -312,7 +317,7 @@ const DITProxies = (() => {
         <div class="f px-fld"><span>Watermark</span><button type="button" class="btn px-ctl" data-pxwm aria-pressed="${o.wm.on}">${o.wm.on ? 'Watermark on' : 'Watermark off'}</button></div>
         <div class="f px-fld"><span>Link</span><label class="chk px-ctl"><input type="checkbox" data-pxlink ${o.link ? 'checked' : ''}> Move timecode and name together</label></div>
         <div class="f px-fld wf"><span>Quick place for <b id="px-qpl">${esc((o.items.find((x) => x.id === D.selItem) || {}).label || '')}</b></span><span class="px-spots px-ctl" role="group" aria-label="Quick place for the selected item">${SPOTS.map(([k, l]) => `<button type="button" class="btn" data-pxspot="${k}" title="${l}" aria-label="${l}"><i class="sp ${k}"></i></button>`).join('')}</span></div></div>
-        <div class="px-items" id="px-items">${itemsHtml(o)}</div>`, 'Burned-in timecode and the watermark are visible on the picture. Drag an item on the After picture, or type its position.');
+        <div class="px-items" id="px-items">${itemsHtml(o)}</div>`, 'Burned-in timecode and the watermark are visible on the picture. Drag an item on the picture, or type its position.');
     const est = inDialog ? '<div class="px-est small" id="px-est" aria-live="polite"></div>' : '';
     return `${tgt}${T.hook ? '' : SEC('preset', 'Preset', `<div class="pcards px-tiles">${D.presets.map(tile).join('')}</div>`, 'Same names, same frame rate and timecode as the source. Only the picture size, codec, sound, LUT and what is burned in change.')}${out}${lutS}${tcS}${bn}${T.hook ? T.hook.html(o, T) : ''}${est}`;   /* SOLO: the 2T5 DIT+ Player adds Range / Output groups here (ui/solo.js) */
   }
@@ -344,8 +349,7 @@ const DITProxies = (() => {
   /* The Dailies page: the Before | After preview at the top (the content width, sticky under the header), the settings scroll beneath it */
   async function page(host) {
     await build(P.sel); D.page = true; D.root = host;
-    host.innerHTML = `<div class="pxp-pvs" aria-label="Before and after preview">${pvHtml()}</div><div class="pxp-set" id="px-set"></div>`;
-    { const pv = $(".pxp-pvs", host), root = document.documentElement, put = () => { if (!document.contains(host)) { root.style.removeProperty("--pxp-pvh"); return false; } root.style.setProperty("--pxp-pvh", pv.offsetHeight + "px"); return true; }; put(); if (window.ResizeObserver) { const ro = new ResizeObserver(() => { if (!put()) ro.disconnect(); }); ro.observe(pv); } }
+    host.innerHTML = `<div class="pxp-pvs" aria-label="Preview">${pvHtml()}</div><div class="pxp-set" id="px-set"></div>`;
     bind(host); paint(); first(D.T.clips[0]);
   }
   /* The Player's export panel (standalone Player page only: it has no Dailies tab) */
@@ -389,18 +393,38 @@ const DITProxies = (() => {
     if (!it || it.dim === 1) return null; const key = it.id || it.name; if (D.lutKey === key) return D.lutParsed; try { const t = await (await fetch(it.url || it.src || '/api/luts/' + key + '.cube')).text(); D.lutKey = key; D.lutParsed = DITGL.parseCube(t); } catch (e) { D.lutParsed = null; } return D.lutParsed;
   }
   async function draw() {
-    if (!D || !D.root) return; const bf = $('#px-before img', D.root), af = $('#px-after', D.root); if (!af) return;
+    if (!D || !D.root) return; const af = $('#px-after', D.root); if (!af) return;
     { const pw = $('#px-pvw', D.root); if (pw) pw.style.setProperty('--par', String(D.par || 1.7778)); }          /* the preview has the clip's desqueezed shape (the player's squeeze choice) */
-    if (D.img && D.img.complete && D.img.naturalWidth) { bf.src = D.img.src; $('.px-raw', af).src = D.img.src; }
+    if (D.img && D.img.complete && D.img.naturalWidth) { $('.px-raw', af).src = D.img.src; }
     const cv = $('canvas', af), raw = $('.px-raw', af), note = $('#px-pvn', D.root); const lp = await lutFor(); if (!D || !D.root) return;
     let gl = D.gl; if (!gl || D.glc !== cv) { try { cv.width = 640; cv.height = 360; gl = D.gl = DITGL.create(cv); D.glc = cv; } catch (e) { gl = D.gl = null; } }
-    if (lp && gl && D.img && D.img.complete && D.img.naturalWidth) { gl.setLut(lp); gl.draw(D.img, { lut: true, mode: 'none', curve: 0 }); cv.hidden = false; raw.hidden = true; bf.hidden = false; $("#px-before", D.root).classList.remove("empty"); af.classList.remove("empty"); note.textContent = 'The preview shows the LUT and the burn-in as they will look.'; }
-    else { const has = !!(D.img && D.img.complete && D.img.naturalWidth); cv.hidden = true; raw.hidden = !has; bf.hidden = !has; $("#px-before", D.root).classList.toggle("empty", !has); af.classList.toggle("empty", !has); note.textContent = D.o.lut.on ? (gl ? 'The LUT for this clip could not be found, so the preview shows no LUT.' : 'The LUT preview needs WebGL2; the file is still made with the LUT.') : (D.img ? 'No LUT: the picture stays as recorded.' : 'No frame yet from the server for the preview.'); }
+    if (lp && gl && D.img && D.img.complete && D.img.naturalWidth) { gl.setLut(lp); gl.draw(D.img, { lut: true, mode: 'none', curve: 0 }); cv.hidden = false; raw.hidden = true; af.classList.remove("empty"); note.textContent = 'The preview shows the LUT and the burn-in as they will look.'; }
+    else { const has = !!(D.img && D.img.complete && D.img.naturalWidth); cv.hidden = true; raw.hidden = !has; af.classList.toggle("empty", !has);
+      if (D.o.lut.on && gl) note.innerHTML = 'The LUT for this clip could not be found, so the preview shows no LUT. <button type="button" class="linkbtn px-chlut" data-pxchoose>Choose LUT</button>';
+      else note.textContent = D.o.lut.on ? 'The LUT preview needs WebGL2; the file is still made with the LUT.' : (D.img ? 'No LUT: the picture stays as recorded.' : 'No frame yet from the server for the preview.'); }
     overlay();
   }
   function overlay() {
     const af = $('#px-after', D.root), ov = $('#px-ov', af), fh = af.clientHeight || 270, c = D.first || {}, o = D.o; { const q = $('#px-qpl', D.root), cur = o.items.find((x) => x.id === D.selItem); if (q && cur) q.textContent = cur.label; }
     ov.innerHTML = o.items.filter((it) => it.on && (it.id === 'tc' ? o.burn !== 'off' : o.wm.on)).map((it) => `<div class="px-it${D.selItem === it.id ? ' sel' : ''}" tabindex="0" data-it="${it.id}" style="${itemStyle(it, fh)}" role="button" aria-label="${it.label}: drag, or arrow keys to move">${esc(itemText(it, c, o))}${D.selItem === it.id ? '<i class="px-rs" data-rs aria-hidden="true"></i>' : ''}</div>`).join('') + '<i class="px-snap v" hidden></i><i class="px-snap h" hidden></i>';
+  }
+  /* the full size view: the same picture (a bigger frame from the server, the LUT on the GPU) and the burn-in drawn for that size, fitted to the window. Esc, a click or Close brings you back. */
+  async function zoom() {
+    if (!D || document.querySelector('.px-lb')) return; const af = $('#px-after', D.root); if (!af || af.classList.contains('empty')) return;
+    const back = document.activeElement, par = D.par || 1.7778, c = D.first || {}, o = D.o, bs = c.base || `/clips/${idOf(c)}`;
+    const lb = document.createElement('div'); lb.className = 'px-lb'; lb.setAttribute('role', 'dialog'); lb.setAttribute('aria-modal', 'true'); lb.setAttribute('aria-label', 'Preview, full size'); lb.tabIndex = -1;
+    lb.innerHTML = '<button type="button" class="btn px-lbx" data-lbx>Close</button><div class="px-fr px-lbf"><div class="px-ov"></div></div>';
+    document.body.appendChild(lb); const fr = $('.px-lbf', lb), ov = $('.px-ov', lb), x = $('[data-lbx]', lb); let gone = false;
+    const fit = () => { const w = Math.max(160, Math.min(lb.clientWidth - 24, (lb.clientHeight - 64) * par)), h = w / par; fr.style.width = w + 'px'; fr.style.height = h + 'px';
+      ov.innerHTML = o.items.filter((it) => it.on && (it.id === 'tc' ? o.burn !== 'off' : o.wm.on)).map((it) => `<div class="px-it px-it-static" style="${itemStyle(it, h)}">${esc(itemText(it, c, o))}</div>`).join(''); };
+    const close = () => { if (gone) return; gone = true; window.removeEventListener('resize', fit); document.removeEventListener('keydown', key, true); lb.remove(); if (back && back.focus && document.contains(back)) back.focus(); };
+    const key = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); close(); } else if (e.key === 'Tab') { e.preventDefault(); x.focus(); } };
+    document.addEventListener('keydown', key, true); window.addEventListener('resize', fit); lb.addEventListener('click', close); fit(); x.focus();
+    const big = new Image(); big.crossOrigin = 'anonymous'; const lp = await lutFor(); if (gone) return;
+    const put = (im) => { if (gone) return; let ok = false;
+      if (lp) { try { const cv = document.createElement('canvas'); cv.width = im.naturalWidth || 1280; cv.height = im.naturalHeight || 720; const g = DITGL.create(cv); if (g) { g.setLut(lp); g.draw(im, { lut: true, mode: 'none', curve: 0 }); cv.className = 'px-lbm'; fr.insertBefore(cv, ov); ok = true; } } catch (e) { /* the plain picture below */ } }
+      if (!ok) { im.className = 'px-lbm'; im.alt = ''; fr.insertBefore(im, ov); } fr.classList.remove('empty'); };
+    big.onload = () => put(big); big.onerror = () => { big.onerror = null; if (D && D.img && D.img.src) big.src = D.img.src; }; big.src = `/api${bs}/frame?f=0&w=1920`;
   }
   function estimate() {
     const e = $('#px-est', D.root); if (!e) return; const n = D.T.clips.length, P = DITPower.state, bat = P.pct != null && !P.charging ? ` On battery (${P.pct}%): ${P.pct < P.floor ? 'a heavy job waits below ' + P.floor + '% unless you press Start now in the queue.' : 'the queue shows the job\'s battery cost once it is running.'} Power saver mode ${DITPower.on() ? 'is on' : 'is off'}.` : '';
@@ -409,7 +433,10 @@ const DITProxies = (() => {
   const setIt = (id, k, v) => { const it = D.o.items.find((x) => x.id === id); if (!it) return; it[k] = v; };
   function remember() { lsSet('dit-px-opt-' + D.o.id, { res: D.o.res, codec: D.o.codec, audio: D.o.audio, tcfile: D.o.tcfile, tcstart: D.o.tcstart, burn: D.o.burn, link: D.o.link, lut: { on: D.o.lut.on, mode: D.o.lut.mode, file: D.o.lut.file }, wm: D.o.wm, items: D.o.items }); lsSet('dit-px-last', D.o.id); }
   function onClick(e) {
+    if (e.target.closest('#px-after') && !e.target.closest('.px-it')) return zoom();       /* a click on the picture opens the full size view (a click on a burn-in item selects it) */
     const b = e.target.closest('button'); if (!b) return; const o = D.o;
+    if (b.dataset.pxzoom !== undefined) return zoom();
+    if (b.dataset.pxchoose !== undefined) { const s = $('[data-pxlm]', D.root); if (s) { s.scrollIntoView({ block: 'center' }); s.focus(); try { if (s.showPicker) s.showPicker(); } catch (x) { /* the list opens on a key press */ } } return; }
     if (b.dataset.pxp) { const p = D.presets.find((x) => x.id === b.dataset.pxp); D.o = full(p); lsSet('dit-px-last', p.id); return paint(); }
     if (b.dataset.pxlut !== undefined) { o.lut.on = !o.lut.on; remember(); return paint(); }
     if (b.dataset.pxwm !== undefined) { o.wm.on = !o.wm.on; remember(); return paint(); }

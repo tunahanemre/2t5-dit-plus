@@ -99,8 +99,9 @@ window.DLC = (() => {
     const w = band.getBoundingClientRect().width, hw = host.getBoundingClientRect().width, tg = $('.pxp-tgt', host), tw = tg ? tg.getBoundingClientRect().width : hw;
     const first = Math.min(...$$(CONTROLS, host).filter(vis).map((e) => e.getBoundingClientRect().top)), above = band.getBoundingClientRect().bottom <= first + 0.5;
     const hdr = (document.querySelector('.app>.top') || { offsetHeight: 0 }).offsetHeight, bars = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--bars-h')) || 0;
+    /* the one large preview is NOT sticky any more (a 16:9 picture the page's full width is too tall to pin): it must scroll away with the page */
     X.set(Math.min(900, X.max)); const top = band.getBoundingClientRect().top; X.set(0);
-    return { ok: Math.abs(w - hw) <= 1 && Math.abs(w - tw) <= 1 && above && Math.abs(top - (hdr + bars)) <= 1.5 && getComputedStyle(band).position === 'sticky', w, hw, tw, above, stuckTop: top, want: hdr + bars };
+    return { ok: Math.abs(w - hw) <= 1 && Math.abs(w - tw) <= 1 && above && getComputedStyle(band).position !== 'sticky' && (X.max < 400 || top < hdr + bars - 1), w, hw, tw, above, stuckTop: top, want: hdr + bars };
   }
   return { scrollers, oneScroller, noOverlap, previewClear, reachable, band, baselines, boxes, diff, hSide };
 })();
