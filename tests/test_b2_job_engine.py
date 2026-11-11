@@ -142,9 +142,12 @@ def test_restart_with_offloaded_card_starts_nothing(w, monkeypatch):
     w.hub._on_card(v, True)
     assert not remounts and not sched
     assert db.one("SELECT COUNT(*) n FROM job")["n"] == 1
-    assert w.hub.vols[w.card].get("awaiting_copy")
-    # the explicit 'Copy this card' still copies it
+    assert w.hub.vols[w.card].get("already_copied") and not w.hub.vols[w.card].get("awaiting_copy")      # warned and stopped, never a Start prompt
+    # even an explicit start is refused now; only 'Copy again' with a typed reason copies it
     monkeypatch.setattr(volumes, "probe", lambda m: dict(v, mount=m))
+    w.hub._on_card(w.hub.vols[w.card], True, True)
+    assert db.one("SELECT COUNT(*) n FROM job")["n"] == 1 and not sched
+    w.hub.vols[w.card].update(copy_again_ok=True, copy_again_reason="test: a second copy was asked for")
     w.hub._on_card(w.hub.vols[w.card], True, True)
     assert db.one("SELECT COUNT(*) n FROM job")["n"] == 2 and sched
 
