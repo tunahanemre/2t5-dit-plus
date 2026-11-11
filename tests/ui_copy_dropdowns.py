@@ -327,10 +327,10 @@ try:
         po = newpage(1280, 900, mock=False)
         po.wait_for_selector(".dc.drv[data-role='A']", timeout=30000); po.wait_for_timeout(600)
         DRV_JS = """() => { const c = document.querySelector('.dc.drv[data-role="A"]'), r = (e) => e.getBoundingClientRect(), ej = c.querySelector('.foot .btn'), ds = c.querySelector('.ds'), nm = c.querySelector('h3 .nm'), ch = [...c.querySelectorAll('.dr-chips .chip')], det = c.querySelector('details');
-          return {ejC: r(ej).top + r(ej).height / 2, dsC: r(ds).top + r(ds).height / 2, ejTop: Math.round(r(ej).top - r(c).top), ejH: Math.round(r(ej).height), tap: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--tap')) || 0, nameC: r(nm).top + r(nm).height / 2, chipC: ch.map((e) => r(e).top + r(e).height / 2), chipTops: ch.map((e) => Math.round(r(e).top)), chipL: r(ch[0]).left, nameR: r(nm).right, txt: c.innerText, open: det.open, label: ej.textContent.trim()}; }"""
+          return {ejC: r(ej).top + r(ej).height / 2, dsC: r(ds).top + r(ds).height / 2, dsB: r(ds).bottom, ejT: r(ej).top, ejB: r(ej).bottom, detT: r(det).top, ejW: r(ej).width, cardW: r(c).width, ejTop: Math.round(r(ej).top - r(c).top), ejH: Math.round(r(ej).height), tap: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--tap')) || 0, nameC: r(nm).top + r(nm).height / 2, chipC: ch.map((e) => r(e).top + r(e).height / 2), chipTops: ch.map((e) => Math.round(r(e).top)), chipL: r(ch[0]).left, nameR: r(nm).right, txt: c.innerText, open: det.open, label: ej.textContent.trim()}; }"""
         d0 = po.evaluate(DRV_JS)
         ok("offload-eject-is-eject-drive", d0["label"] == "Eject drive", d0["label"])
-        ok("offload-eject-centered-in-the-summary-block", abs(d0["ejC"] - d0["dsC"]) <= 1.5, (d0["ejC"], d0["dsC"]))
+        ok("offload-eject-right-under-the-summary-and-before-the-details", d0["ejT"] >= d0["dsB"] - 1 and d0["detT"] >= d0["ejB"] - 1 and d0["ejW"] <= d0["cardW"], (d0["dsB"], d0["ejT"], d0["ejB"], d0["detT"]))
         ok("offload-eject-same-height-as-other-buttons", abs(d0["ejH"] - d0["tap"]) <= 1, (d0["ejH"], d0["tap"]))
         po.locator(".dc.drv[data-role='A'] summary").click(); po.wait_for_timeout(300)
         d1 = po.evaluate(DRV_JS)

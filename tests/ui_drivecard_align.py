@@ -42,7 +42,7 @@ MEASURE = """() => [...document.querySelectorAll('#dctest .dc')].map((c) => {
   const nm = c.querySelector('h3 .nm'), chip = c.querySelector('h3 .chip'), st = c.querySelector('.ds > .state, .ds > .where'), first = c.querySelector('.foot .btn');
   const ds = c.querySelector('.ds'), bar = ds.querySelector('.bar'), free = ds.querySelector('.bar + .where'), note = ds.querySelector('.note');
   const btns = [...c.querySelectorAll('.foot .btn')].map((b) => { const q = r(b); return [Math.round(q.width * 10) / 10, Math.round(q.height * 10) / 10, Math.round(q.top * 10) / 10, Math.round(q.bottom * 10) / 10]; });
-  return {key: c.dataset.key, nameC: cy(nm), stateC: cy(st), btnC: first ? cy(first) : null, nameL: r(nm).left, chipL: r(chip).left, chipT: r(chip).top, nameB: r(nm).bottom, nameR: r(nm).right, chipC: cy(chip), dsC: cy(ds), footC: c.querySelector('.foot') ? cy(c.querySelector('.foot')) : null, drv: c.classList.contains('drv'), chipR: r(chip).right, cardR: r(c).right,
+  return {key: c.dataset.key, nameC: cy(nm), stateC: cy(st), btnC: first ? cy(first) : null, nameL: r(nm).left, chipL: r(chip).left, chipT: r(chip).top, nameB: r(nm).bottom, nameR: r(nm).right, chipC: cy(chip), dsC: cy(ds), footC: c.querySelector('.foot') ? cy(c.querySelector('.foot')) : null, footT: c.querySelector('.foot') ? r(c.querySelector('.foot')).top : null, dsB: r(ds).bottom, drv: c.classList.contains('drv'), chipR: r(chip).right, cardR: r(c).right,
           bar: bar ? [r(bar).left, r(bar).width] : null, free: free ? [r(free).left, r(free).width] : null, note: note ? [r(note).left, r(note).width] : null, btns,
           right: r(c).right, w: innerWidth, h: r(c).height};
 })"""
@@ -60,7 +60,7 @@ try:
     for c in cards:
         k = c["key"]
         if c["drv"]:
-            ok("foot-centered-in-the-summary-block-" + k, abs(c["footC"] - c["dsC"]) <= 1.5, (c["footC"], c["dsC"]))
+            ok("foot-right-under-the-summary-" + k, c["footT"] >= c["dsB"] - 1, (c["footT"], c["dsB"]))
             ok("tags-sit-on-the-name-line-" + k, c["chipL"] >= c["nameR"] - 1 and abs(c["chipC"] - c["nameC"]) <= 3, (c["chipL"], c["nameR"], c["chipC"], c["nameC"]))
         if c["bar"]:
             edges = [x for x in (c["bar"], c["free"], c["note"]) if x]
@@ -75,7 +75,7 @@ try:
         pg.screenshot(path=os.path.join(shots, "drivecards-1440.png"), clip={"x": 80, "y": 50, "width": 1180, "height": 600})
     pg.evaluate(MOUNT, 640); pg.wait_for_timeout(250)
     mid = pg.evaluate(MEASURE)
-    ok("mid-width-buttons-and-centered-foot", all(len({(b[0], b[1]) for b in c["btns"]}) <= 1 and (not c["drv"] or abs(c["footC"] - c["dsC"]) <= 1.5) for c in mid), mid)
+    ok("mid-width-buttons-and-foot-under-the-summary", all(len({(b[0], b[1]) for b in c["btns"]}) <= 1 and (not c["drv"] or c["footT"] >= c["dsB"] - 1) for c in mid), mid)
     pg.set_viewport_size({"width": 390, "height": 844}); pg.evaluate(MOUNT, 340); pg.wait_for_timeout(250)
     ph = pg.evaluate(MEASURE)
     ok("phone-inside-page", all(c["right"] <= c["w"] + 1 for c in ph) and pg.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), [(c["right"], c["w"]) for c in ph])
