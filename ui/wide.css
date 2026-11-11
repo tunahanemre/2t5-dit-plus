@@ -1,8 +1,8 @@
-/* WIDE LAYOUT (feat/wide-layout). Loaded LAST (after shell.css), layout only: widths and grids, no colours, no markup.
+/* WIDE LAYOUT (feat/wide-layout). Loaded LAST (after shell.css), layout only: widths and grids, no colors, no markup.
    What it does, in order: (1) the page column grows from 1500 to 1800 px (still centred, ONE width for every tab, so nothing moves when you switch tabs or a banner appears); (2) Offload / Drives cards sit
    in a grid with a FIXED number of columns (1 below 1600 px of window, 2 from 1600 px: the count depends on the window only, never on how many cards there are, so a card never changes width when data arrives);
    (3) Clips grid fills the width (auto-fill tracks of 260 px minimum); (4) Settings, Reports and Offload sections stay on their own 12-column grid (two across, 880 px each at 1800); (5) long TEXT keeps a readable line (about 80 characters) however wide the page is.
-   Phone (max-width 760 px) is untouched: every width rule here is inside a min-width media query. Other branches own the markup of the cards (fix/no-target-no-copied), Dailies (ui_dailies_layout) and the alert colours: do not put those here. */
+   Phone (max-width 760 px) is untouched: every width rule here is inside a min-width media query. Other branches own the markup of the cards (fix/no-target-no-copied), Dailies (ui_dailies_layout) and the alert colors: do not put those here. */
 :root{--page-max:1800px;--read-max:62ch}
 
 @media (min-width:761px){

@@ -63,4 +63,4 @@ def test_group_and_disk_fields_have_names():
 def test_reports_time_is_readable_and_empty_cameras_have_no_header():
     js = rd("app.js")
     assert "function madeAt(" in js and "esc(madeAt(" in js
-    assert "No cameras yet." in js
+    assert "No cameras yet." in rd("project.js")      # moved here with the Project tab
