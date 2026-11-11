@@ -48,16 +48,41 @@ try:
             pg.on("pageerror", lambda e: errs.append(str(e))); pg.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
             pg.add_init_script("try{sessionStorage.setItem('dit-ready-seen','1')}catch(e){}")
             pg.goto("http://127.0.0.1:%d/" % PORT); pg.wait_for_selector("body[data-view]", state="attached", timeout=30000)
-            pg.evaluate("show('setup')"); pg.wait_for_selector("#np", timeout=20000)
+            pg.evaluate("show('project')"); pg.wait_for_selector("#np", timeout=20000); pg.wait_for_timeout(1200)
             ym = call("GET", "/project/name-check?name=x")["formatted"][:7]
+            sfx = "" if BROWSERS == 1 else "-" + eng[:2].upper()          # the first engine uses his exact name, the second one a variant (same server, names are unique)
+            TT, RD, RC, HS = "2026-11-TESTTEST" + sfx, "2026-11-REDRAWTEST" + sfx, "2026-11-RACETEST" + sfx, "2026-11-HEADERSW" + sfx
+            fresh = not names()
 
             def setup_try(text):
                 pg.fill("#np", text); pg.click('[data-a="newproject"]'); pg.wait_for_timeout(600)
 
+            def overflow():
+                return pg.evaluate("[document.documentElement.scrollHeight, document.documentElement.clientHeight, document.body.scrollHeight, document.body.clientHeight]")
+
+            # 0. The maintainer's bug 2: the EMPTY Project tab has nothing to scroll, so no scrollbar (scrollHeight <= clientHeight), and the same on every short tab
+            o = overflow(); ok(eng + ": empty Project tab has nothing to scroll", (o[0] <= o[1] and o[2] <= o[3]) if fresh else True, o)      # only the empty (No project) state is short
+            for vw in ("offload", "library"):
+                pg.evaluate("show('%s')" % vw); pg.wait_for_timeout(900); o = overflow()
+                ok(eng + ": %s tab short content, no phantom scroll" % vw, o[0] <= o[1], o)
+            pg.evaluate("show('project')"); pg.wait_for_selector("#np"); pg.wait_for_timeout(900)
+            # 0b. his exact flow: 2026-11-TESTTEST + Create and use -> created AND selected
+            n0 = len(names()); setup_try(TT); pg.wait_for_timeout(1200)
+            ok(eng + ": 2026-11-TESTTEST is created and selected", TT in names() and len(names()) == n0 + 1 and call("GET", "/state")["project"]["name"] == TT and "Type a project name" not in pg.inner_text("#toast"), (names(), pg.inner_text("#toast")))
+            # 0c. the cause: a redraw of the page between typing and the click must not empty the form
+            pg.evaluate("show('project')"); pg.wait_for_selector("#np"); pg.wait_for_timeout(900)
+            pg.fill("#np", RD); pg.evaluate("DITProject.view()"); pg.wait_for_timeout(2500)
+            ok(eng + ": a redraw keeps the typed name", pg.input_value("#np") == RD, pg.input_value("#np"))
+            pg.evaluate("(n)=>{const f=document.getElementById('np');f.value=n;window.__go=DITProject.view();}", RC)
+            pg.click('[data-a="newproject"]'); pg.wait_for_timeout(2500)
+            ok(eng + ": a redraw racing the click still creates the typed name", RC in names() and "Type a project name" not in pg.inner_text("#toast"), (names(), pg.inner_text("#toast")))
+            pg.evaluate("show('project')"); pg.wait_for_selector("#np"); pg.wait_for_timeout(600)
+            ok(eng + ": the form is empty again after a create", pg.input_value("#np") == "", pg.input_value("#np"))
+
             # 1. house style: straight through
             n0 = len(names()); setup_try("%s-ACME-SPOT-%s" % (ym, eng[:2].upper()))
             ok(eng + ": setup house-style name is created at once", len(names()) == n0 + 1 and not pg.query_selector(".pn-ask"))
-            pg.evaluate("show('setup')"); pg.wait_for_selector("#np")
+            pg.evaluate("show('project')"); pg.wait_for_selector("#np")
             # 2. a free lowercase name: one line, two buttons, nothing created yet
             n0 = len(names()); setup_try("my %s film" % eng)
             line = pg.query_selector(".pn-ask")
@@ -66,25 +91,30 @@ try:
             ok(eng + ": nothing was created before a button", len(names()) == n0)
             pg.click('.pn-ask [data-pn="use"]'); pg.wait_for_timeout(700)
             ok(eng + ": Use creates the formatted name", len(names()) == n0 + 1 and any(n.startswith(ym) and "-MY-" in n for n in names()), names())
-            pg.evaluate("show('setup')"); pg.wait_for_selector("#np")
+            pg.evaluate("show('project')"); pg.wait_for_selector("#np")
             # 3. Keep my name: exactly as typed
             n0 = len(names()); typed = "my %s own name" % eng
             setup_try(typed); pg.click('.pn-ask [data-pn="keep"]'); pg.wait_for_timeout(700)
             ok(eng + ": Keep my name creates exactly what he typed", typed in names() and len(names()) == n0 + 1, names())
-            pg.evaluate("show('setup')"); pg.wait_for_selector("#np")
+            pg.evaluate("show('project')"); pg.wait_for_selector("#np")
             # 4. an unusable folder name: the reason and ONE fix button
             n0 = len(names()); setup_try("bad/name %s" % eng)
             fix = pg.query_selector_all('.pn-ask [data-pn]')
             ok(eng + ": an unusable name shows the reason and ONE fix button", len(fix) == 1 and "cannot contain" in pg.inner_text(".pn-ask") and len(names()) == n0, pg.inner_text(".pn-ask") if pg.query_selector(".pn-ask") else "")
             pg.click('.pn-ask [data-pn="use"]'); pg.wait_for_timeout(700)
             ok(eng + ": the fix button creates the fixed name", "bad-name %s" % eng in names(), names())
-            pg.evaluate("show('setup')"); pg.wait_for_selector("#np")
+            pg.evaluate("show('project')"); pg.wait_for_selector("#np")
             # 5. empty
             n0 = len(names()); setup_try("")
             ok(eng + ": an empty name only asks for a name", len(names()) == n0 and not pg.query_selector(".pn-ask") and "Type a project name" in pg.inner_text("#toast"))
             # 6. the header switcher's New project... lands on this form
-            pg.click("#proj"); pg.wait_for_selector("[data-pj-new]"); pg.click("[data-pj-new]"); pg.wait_for_selector("#np", timeout=10000)
-            ok(eng + ": New project... from the header opens the same form", True)
+            pg.evaluate("show('offload')"); pg.wait_for_timeout(500)
+            pg.click("#proj .pj-caret"); pg.wait_for_selector("[data-pj-new]"); pg.click("[data-pj-new]"); pg.wait_for_selector("#np", timeout=10000)
+            ok(eng + ": New project... from the header opens the Project tab form", pg.evaluate("document.body.dataset.view") == "project")
+            n0 = len(names()); pg.fill("#np", HS); pg.click('[data-a="newproject"]'); pg.wait_for_timeout(1500)
+            ok(eng + ": a name typed in the form the header opened is created", HS in names() and len(names()) == n0 + 1, names())
+            pg.click("#proj .pj-go"); pg.wait_for_timeout(600)
+            ok(eng + ": the header project name opens the Project tab", pg.evaluate("document.body.dataset.view") == "project")
             # 7. the card tile (Offload page): a card waiting for Copy and no project
             call("POST", "/project/active", {"id": 0}) if False else None
             pg.click('#tabs [data-v="offload"]'); pg.wait_for_selector("#newcard", state="attached", timeout=20000)
@@ -95,6 +125,15 @@ try:
             pg.click('.pn-ask [data-pn="keep"]'); pg.wait_for_timeout(900)
             ok(eng + ": card tile Keep my name creates it as typed", "card tile %s job" % eng in names(), names())
             ok(eng + ": no native dialog, no page error", not dialogs and not errs, (dialogs, errs))
+            # 8. no phantom scrollbar at 1920x1080 and at 390 (short tabs): the page is never taller than the window unless the content is
+            for (vw, vh) in ((1920, 1080), (390, 800)):
+                p2 = br.new_context(viewport={"width": vw, "height": vh}).new_page()
+                p2.add_init_script("try{sessionStorage.setItem('dit-ready-seen','1')}catch(e){}")
+                p2.goto("http://127.0.0.1:%d/" % PORT); p2.wait_for_selector("body[data-view]", state="attached", timeout=30000)
+                for vw_name in ("offload", "library"):
+                    p2.evaluate("show('%s')" % vw_name); p2.wait_for_timeout(900)
+                    o = p2.evaluate("[document.documentElement.scrollHeight, document.documentElement.clientHeight]")
+                    ok(eng + ": %dx%d %s has no phantom scroll" % (vw, vh, vw_name), o[0] <= o[1], o)
             br.close()
 finally:
     srv.terminate()
