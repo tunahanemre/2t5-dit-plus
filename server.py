@@ -227,6 +227,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def _page_ok(self):
         if PAGE_TOKEN is None: return True
+        hv = self.headers.get("X-DIT-Page")                # the window credential as a header (ui/window-token.js): the cookie goes stale on a restart and a native window may not keep it
+        try:
+            if hv and __import__("hmac").compare_digest(hv.encode("utf-8", "replace"), PAGE_TOKEN.encode("utf-8")): return True
+        except Exception:
+            pass
         ck = self.headers.get("Cookie") or ""
         name = "dit_page_%d" % self.server.server_address[1]
         for part in ck.split(";"):
@@ -369,7 +374,7 @@ class Handler(BaseHTTPRequestHandler):
             elif (_owner_path(path) or _LOCAL_WRITE.match(path) or _DRIVE_LOCAL.match(path)) and self.read_only:
                 return self._send(403, {"error": "this is an owner action: do it on this machine itself (its own address), not over the tailnet"})
             elif not self.read_only and _page_path(path) and not self._page_ok():
-                return self._send(403, {"error": "this action is only taken from the 2T5 DIT+ window itself: reload the window and try again (an agent uses its door)"})
+                return self._send(403, {"error": "this action is only taken from the 2T5 DIT+ window itself (an agent uses its door)", "code": "window_token"})      # the window renews its credential and retries by itself (ui/window-token.js): nobody is asked to reload
             else:
                 if self.read_only and not db.get_setting("remote_actions", False):
                     return self._send(403, {"error": "this address is read-only; do it on the Mac the cards are plugged into (or switch 'remote actions' on there)"})
@@ -523,6 +528,20 @@ class RO(Handler):
 
 
 # ---------------- read routes ------------------------------------------------
+@route("GET", "/api/window")
+def _window_credential(q, body, h):
+    """The window credential, for the page itself (ui/window-token.js): handed out only to a caller on this Mac's own address that is not an agent (no Authorization, no X-DIT-Agent) and that says it is the page
+    (X-DIT-Window: 1, a header another site cannot send without a CORS preflight, which this server never grants). Same threat model as the cookie: a speed bump against the wrong route, not a wall against a same-user
+    process that deliberately asks. An agent keeps using its door (rights-checked, audit-logged). Also sets the cookie again, so a browser tab behaves as before."""
+    if h.read_only: return 403, {"error": "this address is read-only: the window credential is only given on this Mac itself", "code": "window_owner"}
+    if h.headers.get("Authorization") or h.headers.get("X-DIT-Agent") or h.headers.get("X-DIT-Window") != "1":
+        return 403, {"error": "the window credential is only given to the 2T5 DIT+ window itself (an agent uses its door)", "code": "window_agent"}
+    origin = h.headers.get("Origin")
+    if origin and urllib.parse.urlparse(origin).netloc != h.headers.get("Host"):
+        return 403, {"error": "cross-origin request refused", "code": "window_agent"}
+    if PAGE_TOKEN is None: return {"token": "", "off": True}
+    return 200, {"token": PAGE_TOKEN}, "application/json", [("Set-Cookie", "dit_page_%d=%s; Path=/; HttpOnly; SameSite=Strict" % (h.server.server_address[1], PAGE_TOKEN))]
+
 @route("GET", "/api/health")
 def _health(q, body, h):
     if config.SYNC_ONLY:
@@ -1096,7 +1115,7 @@ def _fmt_gate(h):
     if _forwarded(h.headers):
         raise driveformat.FormatError(403, "forwarded", "A forwarded request cannot format a drive.")
     if PAGE_TOKEN is not None and not h._page_ok():
-        raise driveformat.FormatError(403, "page", "This is only taken from the 2T5 DIT+ window itself: reload the window and try again.")
+        raise driveformat.FormatError(403, "page", "This is only taken from the 2T5 DIT+ window itself.")
     if h.headers.get("Authorization") or h.headers.get("X-DIT-Agent"):
         raise driveformat.FormatError(403, "agent", "Formatting a drive belongs to the person at the keyboard: an agent has no way to do it.")
     if FMT is None:
@@ -1629,6 +1648,24 @@ def _audio(jid, rel, q, body, h):
         b = min(b, len(data) - 1)
         return 206, data[a:b + 1], "audio/mpeg", [("Content-Range", "bytes %d-%d/%d" % (a, b, len(data))), ("Accept-Ranges", "bytes")]
     return 200, data, "audio/mpeg", [("Accept-Ranges", "bytes")]
+
+@route("GET", "/api/peaks/(\\d+)/(.+)")
+def _peaks(jid, rel, q, body, h):
+    """Min / max per bin per channel of a sound clip for the window the Sync lanes show (dit/peaks.py). t0, t1 in seconds (default the whole clip), n bins (default 600, at most 4000). Read-only."""
+    from dit import bwf, peaks
+    if _tailnet_media_refused(h): return _tailnet_media_refused(h)
+    p = avsync.media_path(int(jid), urllib.parse.unquote(rel))
+    if not p: return 404, {"error": "no connected verified copy to read from"}
+    info = bwf.read(p)
+    try:
+        t0, t1, n = float(q.get("t0") or 0), float(q.get("t1") or 1e9), int(q.get("n") or 600)
+    except ValueError:
+        return 400, {"error": "t0 and t1 are seconds, n is a whole number"}
+    try:
+        r = _decoding(h, lambda: peaks.window(p, info, t0, t1, n))
+    except ValueError as e:
+        return 404, {"error": str(e)}
+    return r if isinstance(r, tuple) else (200, r, "application/json", [("Cache-Control", "no-cache")])
 
 def _with_circled(u):
     """`circled` and `flag` are separate stored fields since 2026-11-08; the user dict already carries both under their own names."""

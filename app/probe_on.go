@@ -23,7 +23,7 @@ import (
 // what the page got back, and what the Go handler received for every request (Content-Length, Transfer-Encoding, bytes the body really held) BEFORE anything of ours touches the request.
 // Only ever point it at a TEST server (it creates a project): DIT_APP_PORT must be set explicitly.
 
-const probeHTML = `<!doctype html><meta charset=utf-8><title>probe</title><body>probe<script>
+const probeHTML = `<!doctype html><meta charset=utf-8><title>probe</title><body>probe<script>window.__raw = window.fetch.bind(window);</script><script src="/window-token.js"></script><script>
 const H = { 'Content-Type': 'application/json', 'X-DIT-Want-State': '1' };
 async function post(p, b, path, xh) { const r = await fetch(path || ('/api' + p), { method: 'POST', headers: Object.assign({}, H, xh || {}), body: JSON.stringify(b) }); let j = {}; try { j = await r.json(); } catch (e) {} return { status: r.status, j }; }
 (async () => {
@@ -40,6 +40,16 @@ async function post(p, b, path, xh) { const r = await fetch(path || ('/api' + p)
     out.steps.choose = await post('/drives/nosuchdrive/choose', { role: 'A' });
     out.steps.fschoose = await post('/fs/choose', { start: '/tmp' });
     out.steps.shell = await post('', { op: 'reveal', path: '/probe-not-granted' }, '/_native/shell', { 'X-DIT-Native': '1' });
+    /* WINDOW CREDENTIAL (fix/sync-zoom-window-token): the page load sets the cookie; does the scheme handler keep it? then the wrapper's renew path, then again after the server was restarted (new token) */
+    const rawPost = async () => { const r = await window.__raw('/api/settings', { method: 'POST', headers: H, body: JSON.stringify({ auto_open_day: false }) }); let j = {}; try { j = await r.json(); } catch (e) {} return { status: r.status, code: j.code || '', error: j.error || '' }; };
+    out.steps.cookiePage = (await window.__raw('/standalone.html')).status;
+    out.steps.cookieOnly = await rawPost();
+    const a = await post('/settings', { auto_open_day: false });
+    out.steps.guard1 = { status: a.status, renewed: window.DITWindow.renewed() };
+    await window.__raw('/__probe/gate');
+    out.steps.afterRestartRaw = await rawPost();
+    const b = await post('/settings', { keep_awake: false });
+    out.steps.guard2 = { status: b.status, renewed: window.DITWindow.renewed() };
   } catch (e) { out.error = String(e); }
   await fetch('/__probe/result', { method: 'POST', headers: H, body: JSON.stringify(out) });
 })();
@@ -77,6 +87,19 @@ func runProbe(a *App) (int, bool) {
 		if r.Method == http.MethodGet && r.URL.Path == "/" {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			io.WriteString(w, probeHTML)
+			return
+		}
+		if r.URL.Path == "/__probe/gate" { // the test restarts the server while the page waits here (DIT_PROBE_GATE = a file the test writes when it is done); without it, no wait
+			if g := os.Getenv("DIT_PROBE_GATE"); g != "" {
+				_ = os.WriteFile(g+".ready", []byte("1"), 0o644)
+				for i := 0; i < 600; i++ {
+					if _, err := os.Stat(g); err == nil {
+						break
+					}
+					time.Sleep(100 * time.Millisecond)
+				}
+			}
+			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		if r.URL.Path == "/__probe/result" {

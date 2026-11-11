@@ -706,28 +706,15 @@ def evaluate(v, pool, audio_ok=True, camwav=None, fam=None):
             lk = _mklink(v, a, off, method, conf, ev, extra)
             if lk["seg"][1] - lk["seg"][0] >= 0.5:
                 links.append(lk)
-    # a WAV the camera itself recorded next to the video (GoPro RAW Audio: same name, same folder): linked at once, offset 0, confirmed by the waveform when the camera has audio
+    # a WAV the camera itself recorded next to the video (GoPro RAW Audio: same name, same folder). It is the camera's own audio, recorded with the picture and sample-aligned
+    # with it by definition: paired by NAME, offset 0, locked, with NO analysis (no waveform search, no cross-correlation, nothing to wait for). Chapters pair one by one (GH01xxxx.MP4 with GH01xxxx.WAV ...).
     for a in (camwav or {}).get(_stem_key(v), []):
         s = a["m"].get("sound") or {}
         if not s.get("rate"):
             continue
-        off, method, conf, extra = 0, "camera-wav", 0.8, {"notes": ["camera WAV recorded next to the video: offset 0, not confirmed by the waveform"]}
-        apath = media_path(*a["key"]) if audio_ok else None
-        if vpath and apath and has_cam_audio:
-            try:
-                wv = local_align(v, vpath, a, apath)
-            except Exception:
-                wv = None
-            if wv and wv.get("conf", 0) >= MATCH_MIN and "a_at_v0" in wv:
-                off, method, conf = wv["a_at_v0"], "camera-wav+waveform", max(wv["conf"], 0.97)
-                extra = {"z": wv.get("z"), "notes": ["camera WAV confirmed by the waveform"] + ([] if abs(off) <= s["rate"] // 25 else ["the waveform puts it %.2f s from the video start" % (off / s["rate"])])}
-        elif not audio_ok and has_cam_audio:
-            pending = "deferred"
-        elif has_cam_audio and audio_ok and not (vpath and apath):
-            skipped = skipped or ("the %s is not on this Mac" % ("picture file" if not vpath else "sound file"))
-        lk = _mklink(v, a, off, method, conf, {}, extra)
+        lk = _mklink(v, a, 0, "camera-wav", 1.0, {}, {"notes": ["camera RAW audio, same file name: recorded with the picture, aligned at offset 0 (not analysed)"], "locked": True})
         links.append(lk)
-        cands.append({"ajob": a["job_id"], "arel": a["rel"], "aname": a["name"], "score": conf, "method": method, "offset": off, "evidence": {}})
+        cands.append({"ajob": a["job_id"], "arel": a["rel"], "aname": a["name"], "score": 1.0, "method": "camera-wav", "offset": 0, "evidence": {}})
     # choose: per recorder lane keep the non-overlapping best; a second recorder always gets its own lane
     links.sort(key=lambda l: -l["confidence"])
     chosen = []

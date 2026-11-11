@@ -104,7 +104,7 @@ def test_card_summary_line_and_the_cameras_own_wav_is_linked(lite):
     assert s["line"].startswith("Detected: GoPro HERO12 Black (fw H23.01.01.10.00)") and "chapters joined: 1 take from 2 files" in s["line"] and "1 camera WAV linked" in s["line"], s["line"]
     e = avsync.effective_all()[(jid, "DCIM/100GOPRO/GX010101.MP4")]
     lk = e["links"][0]
-    assert lk["method"] == "camera-wav+waveform" and abs(lk["a_at_v0"]) <= 100 and lk["aname"] == "GX010101.WAV" and lk["confidence"] >= 0.97
+    assert lk["method"] == "camera-wav" and lk["a_at_v0"] == 0 and lk["aname"] == "GX010101.WAV" and lk["confidence"] == 1.0
     # the WAV is attached to its video, not offered to the second chapter; chapter 2 has no sound of its own
     assert avsync.effective_all()[(jid, "DCIM/100GOPRO/GX020101.MP4")]["links"] == []
     lib = {c["name"] if c["parts"] == 1 else c["rel"].split("/")[-1]: c for c in api.library()}
