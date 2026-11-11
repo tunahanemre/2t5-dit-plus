@@ -68,15 +68,15 @@ try:
     # ---- 3. the actions that wait for the server, against a server that answers after 400 ms
     fk = Fake(pg, latency_ms=400)
     fk.cards = [drive_card(1), drive_card(2), waiting_card(1), running_card(1)]
-    env.go("offload"); wait_for_js(env, "!!document.querySelector('.dc[data-key=\"drv2\"]') && !!document.querySelector('[data-nc-key]')"); env.settle(1500)
+    env.go("offload"); wait_for_js(env, "!!document.querySelector('.dc[data-key=\"drv2\"]') && !!document.querySelector('.dc[data-key=\"wc1\"] [data-cs]')"); env.settle(1500)
     r = env.measure("document.querySelector('.dc[data-key=\"drv2\"] [data-a=assigntile][data-role=A]').click();",
                     "!!(document.querySelector('.dc[data-key=\"drv2\"] .dr-chips .chip.ok') && /Copy A/.test(document.querySelector('.dc[data-key=\"drv2\"] .dr-chips .chip.ok').textContent))")
     ok("role-button-paints-before-the-server-answers", r["ok"] and r["ms"] < LIMIT, "%s ms (the fake server answers after 400 ms)" % round(r["ms"]))
     ok("role-button-guess-became-the-server-answer", wait_for_js(env, "document.querySelector('.dc[data-key=\"drv2\"] .dr-chips .chip.ok') && /Copy A/.test(document.querySelector('.dc[data-key=\"drv2\"] .dr-chips .chip.ok').textContent)", 4000)
        and ("/drive/assign", {"drive_id": 102, "project_id": pg.evaluate("S.st.project.id"), "role": "A"}) in fk.posts)
     env.settle(1500)
-    r = env.measure("document.querySelector('[data-nc-key] [data-ch-assign=\"101\"][data-ch-r=\"B\"]').click();",
-                    "!!(document.querySelector('[data-nc-key] [data-ch-role=\"B\"] [data-ch-cur]') && /BACKUP-1/.test(document.querySelector('[data-nc-key] [data-ch-role=\"B\"] [data-ch-cur]').textContent))")
+    r = env.measure("document.querySelector('.dc[data-key=\"wc1\"] [data-ch-assign=\"101\"][data-ch-r=\"B\"]').click();",
+                    "!!(document.querySelector('.dc[data-key=\"wc1\"] [data-ch-role=\"B\"] [data-ch-cur]') && /BACKUP-1/.test(document.querySelector('.dc[data-key=\"wc1\"] [data-ch-role=\"B\"] [data-ch-cur]').textContent))")
     ok("copy-choose-paints-before-the-server-answers", r["ok"] and r["ms"] < LIMIT, "%s ms" % round(r["ms"]))
     env.settle(1500)
     r = env.measure("document.querySelector('.dc[data-key=\"rc1\"] [data-a=pause]').click();", "!!document.querySelector('.dc[data-key=\"rc1\"] [data-a=retry]') || /Pausing|Paused/.test(document.querySelector('.dc[data-key=\"rc1\"] .state').textContent)")
@@ -90,7 +90,7 @@ try:
         r = r2 if r2["ms"] < r["ms"] else r
     ok("retry-paints-before-the-server-answers", r["ok"] and r["ms"] < LIMIT, "%s ms" % round(r["ms"]))
     env.settle(1500)
-    r = env.measure("document.querySelector('[data-nc-start]').click();", "!!document.querySelector('.dc[data-key=\"wc1\"] [data-prog]')")
+    r = env.measure("document.querySelector('.dc[data-key=\"wc1\"] [data-a=startcard]').click();", "!!document.querySelector('.dc[data-key=\"wc1\"] [data-prog]')")
     ok("start-paints-the-running-card-before-the-server-answers", r["ok"] and r["ms"] < LIMIT, "%s ms" % round(r["ms"]))
     env.settle(1500)
 

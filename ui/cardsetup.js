@@ -7,7 +7,7 @@
   let projects = null, loadingProj = false, defaultsReady = false, loadingDef = false, busy = false;
   const drafts = {}, err = {};
   const slug = (k) => String(k || 'card').replace(/[^A-Za-z0-9_-]/g, '_');
-  const needs = (c) => !!(c && c.type === 'card' && !c.copied && !c.job_id && (c.state === 'waiting' || c.state === 'waiting_copy') && c.label !== 'Identifying' && !c.role_choice);
+  const needs = (c) => !!(c && c.type === 'card' && !c.copied && !c.job_id && !c.copy_chosen && (c.state === 'waiting' || c.state === 'waiting_copy') && c.label !== 'Identifying' && !c.role_choice);      /* a card he answered Copy this card for has the Card ready panel (newcard.js): never two Start buttons */
   const canStart = (c) => !!(needs(c) && !S.ro && !busy && S.st && S.st.project && (window.DITChoosers ? DITChoosers.hasReadyDrive(c) : c.backup_ready));
   const repaint = () => { if (S.st && S.view === 'offload' && typeof patchCards === 'function') patchCards(S.st.cards); };
 

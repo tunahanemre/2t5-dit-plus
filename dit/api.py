@@ -169,7 +169,7 @@ def state(hub):
             if c["awaiting_copy"]:
                 nt = bool(v.get("no_target"))
                 br = bool(hub.backup_ready(proj["id"])[0]) if proj else False
-                lbl = ("Waiting: no backup drive selected" if nt else "No project is set: pick or create one below, then press Start offload" if not proj else "Ready: press Start offload to copy this card") if (v.get("copy_chosen") or nt) else ("No project is set: pick or create one below, then press Start offload" if not proj else ("Ready: press Start offload to copy this card" if br else "Waiting: choose a backup drive below, then press Start offload"))
+                lbl = ("Waiting: no backup drive selected" if nt else "No project is set: pick or create it on the Offload page, then press Start" if not proj else "Ready: press Start to copy this card") if (v.get("copy_chosen") or nt) else ("No project is set: pick or create one below, then press Start offload" if not proj else ("Ready: press Start offload to copy this card" if br else "Waiting: choose a backup drive below, then press Start offload"))
                 c.update({"state": "waiting_copy", "copied": False, "copy_chosen": bool(v.get("copy_chosen")), "project_set": bool(proj), "no_target": nt, "backup_ready": br, "identity": None, "identity_reason": None, "can_resolve": False, "label": lbl})
             elif j:
                 pass
