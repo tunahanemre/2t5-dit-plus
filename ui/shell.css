@@ -123,8 +123,9 @@ h2.sec{margin:var(--sp-section) 0 var(--s3)}
 .px-lutrow{display:grid;grid-template-columns:auto minmax(0,1fr);gap:var(--s2) var(--s3);align-items:center;margin:var(--s2) 0 0}
 .px-lutrow>.btn{height:var(--tap);min-height:var(--tap);min-width:104px}
 .px-lutrow>select{width:100%;min-width:0;height:var(--tap)}
+select{max-width:100%;overflow:hidden;text-overflow:ellipsis}      /* WebKit adds a select's longest option to the scroll width of the page even when the select itself is narrower: Dailies (LUT list, 513 px) and Calculator (codec list, 622 px) scrolled sideways at 390 px. Clipped here, the page keeps its width. */
 .px-lutrow>.px-luth{grid-column:1/-1;margin:0;min-height:16px;line-height:16px}
-.px-lutrow>input[type=file]{grid-column:1/-1;height:auto;padding:var(--s1) 0;border:0;background:none}
+.px-lutrow>input[type=file]{grid-column:1/-1;height:auto;padding:var(--s1) 0;border:0;background:none;width:100%;min-width:0;max-width:100%}      /* WebKit gives a file input its label's width (about 480 px): the Dailies page scrolled sideways at 390 px */
 .px-lutset .px-lutrow>select[disabled]{opacity:.5}
 
 /* the Dailies page has no heading above the first section; the section label is the page title */

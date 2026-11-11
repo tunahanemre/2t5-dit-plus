@@ -7,7 +7,7 @@ import os, socket, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ui2_rig import Rig
 from wide_mock import card, drive, mock
-from nobreak_js import BROKEN
+from nobreak_js import BROKEN, TOPCELLS
 os.environ.setdefault("DIT_CLASSIC_SCROLLBARS", "1")
 os.environ.setdefault("DIT_NO_GUI_OPEN", "1")
 with socket.socket() as k:
@@ -50,6 +50,8 @@ try:
             r = pg.evaluate(BROKEN, ROOTS)
             total += r["cells"]
             ok("%d %s: no table word broken inside a cell (%d cells, %d words)" % (w, v, r["cells"], r["tokens"]), not r["bad"], str(r["bad"][:6]))
+            tp = pg.evaluate(TOPCELLS)
+            ok("%d %s: cell text is vertically centered (no top / baseline aligned cell or row)" % (w, v), not tp, str(tp[:6]))
             if v == "settings":
                 rows = pg.evaluate("[...document.querySelectorAll('#main details table tr')].slice(1).map(r => Math.round(r.getBoundingClientRect().height))")
                 ok("%d settings: the camera models table is there (%d rows)" % (w, len(rows)), len(rows) >= 20, str(len(rows)))

@@ -557,7 +557,7 @@ document.addEventListener('toggle', async (e) => {
     const j = await api('/project/' + t.dataset.pid + '/earlier');
     const when = (s) => s ? madeAt(s) : '';
     host.innerHTML = j.versions.length
-      ? `<p>These are versions that the other Mac replaced with a newer save. Nothing is lost. This list is read only: to bring a value back, type it into the project again.</p><table><tr><th>Replaced</th><th>Saved on the Mac</th><th>Name</th><th>Client</th><th>GB per day</th><th>Notes</th></tr>${j.versions.map((v) => `<tr><td>${esc(when(v.kept_at))}</td><td>${esc(v.wslot == null ? '' : 'Mac ' + v.wslot)}</td><td>${esc(v.row.name || '')}</td><td>${esc(v.row.client || '')}</td><td>${esc(v.row.daily_gb == null ? '' : v.row.daily_gb)}</td><td>${esc(v.row.descr || v.row.notes || '')}</td></tr>`).join('')}</table>`
+      ? `<p>These are versions that the other Mac replaced with a newer save. Nothing is lost. This list is read only: to bring a value back, type it into the project again.</p><div class="tw"><table><tr><th>Replaced</th><th>Saved on the Mac</th><th>Name</th><th>Client</th><th>GB per day</th><th>Notes</th></tr>${j.versions.map((v) => `<tr><td>${esc(when(v.kept_at))}</td><td>${esc(v.wslot == null ? '' : 'Mac ' + v.wslot)}</td><td>${esc(v.row.name || '')}</td><td>${esc(v.row.client || '')}</td><td>${esc(v.row.daily_gb == null ? '' : v.row.daily_gb)}</td><td>${esc(v.row.descr || v.row.notes || '')}</td></tr>`).join('')}</table></div>`
       : 'No earlier versions: nothing of this project was replaced by the other Mac.';
   } catch (err) { host.textContent = 'Could not load earlier versions: ' + err.message; }
 }, true);

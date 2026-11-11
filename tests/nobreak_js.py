@@ -34,3 +34,19 @@ CUTCELLS = r"""(roots) => {
   }
   return bad;
 }"""
+
+
+# no table cell and no list row is top / baseline aligned (part 2).
+TOPCELLS = r"""() => {
+  const bad = [];
+  document.querySelectorAll('td, th').forEach((e) => {
+    if (!e.getClientRects().length) return; const cs = getComputedStyle(e);
+    if (cs.display !== 'table-cell') return;                    /* the phone card tables (table.rt) are blocks: their rows are flex, checked below */
+    if (['top', 'baseline', 'text-top', 'super'].includes(cs.verticalAlign) && e.getBoundingClientRect().height > 0) bad.push(['cell', e.tagName + '.' + String(e.className).slice(0, 20), cs.verticalAlign, (e.textContent || '').trim().slice(0, 20)]);
+  });
+  document.querySelectorAll('.clr, .sn-row, .sf-w, .sf-gap, .fm-list li, .loc-doc li').forEach((e) => {
+    if (!e.getClientRects().length) return; const cs = getComputedStyle(e);
+    if (['flex-start', 'start', 'baseline', 'first baseline'].includes(cs.alignItems)) bad.push(['row', e.tagName + '.' + String(e.className).slice(0, 20), cs.alignItems, (e.textContent || '').trim().slice(0, 20)]);
+  });
+  return bad;
+}"""

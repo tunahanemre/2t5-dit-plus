@@ -398,7 +398,7 @@ def _standalone_index_html(d: dict) -> str:
         "h1{margin:0 0 4px}h2{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:#5f636c;margin:22px 0 8px}"
         ".ban{border-left:3px solid #b7791f;background:#fff8eb;padding:8px 12px;margin:10px 0}"
         "table{border-collapse:collapse;width:100%%;background:#fff;border:1px solid #e5e3de;font-size:13px}"
-        "th,td{padding:6px 10px;border-bottom:1px solid #e5e3de;text-align:left;vertical-align:top}th{color:#5f636c}"
+        "th,td{padding:6px 10px;border-bottom:1px solid #e5e3de;text-align:left;vertical-align:middle}th{color:#5f636c}"
         "dl{display:grid;grid-template-columns:220px 1fr;background:#fff;border:1px solid #e5e3de;margin:0}dt,dd{margin:0;padding:6px 10px;border-bottom:1px solid #e5e3de}dt{color:#5f636c}"
         ".muted{color:#5f636c;font-size:12.5px}a{color:#1d4ed8;text-decoration:none}a:hover{text-decoration:underline}</style></head><body>",
         "<h1>Object index · %s</h1>" % e(d["project"]),

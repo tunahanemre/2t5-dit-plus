@@ -6,7 +6,7 @@ usage: ~/.pyenv/versions/3.10.12/bin/python3 tests/ui_report_nobreak.py [SHOT_DI
 import os, sys, tempfile, threading
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from nobreak_js import BROKEN, CUTCELLS
+from nobreak_js import BROKEN, CUTCELLS, TOPCELLS
 from playwright.sync_api import sync_playwright
 from dit import config, db, role, node, reports
 
@@ -48,6 +48,7 @@ with sync_playwright() as p:
                 ok("%s %d: no word broken inside any cell (%d tokens in %d cells)" % (scheme, w, r["tokens"], r["cells"]), not r["bad"] and r["tokens"] > 200, str(r["bad"][:6]))
                 ok("%s %d: no sideways page scroll" % (scheme, w), pg.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1"), str(pg.evaluate("[document.documentElement.scrollWidth, document.documentElement.clientWidth]")))
                 ok("%s %d: no cell is cut" % (scheme, w), not pg.evaluate(CUTCELLS, ["td", "th", ".nm"]))
+                tp = pg.evaluate(TOPCELLS); ok("%s %d: cell text is vertically centered (no top / baseline aligned cell)" % (scheme, w), not tp, str(tp[:6]))
                 lg = pg.evaluate("(()=>{const v=[...document.querySelectorAll('.lg')].filter(e=>getComputedStyle(e).display!=='none');return v.map(e=>e.className)})()")
                 ok("%s %d: one logo shown, the %s one" % (scheme, w, "white" if scheme == "dark" else "ink"), lg == (["lg lg-white"] if scheme == "dark" else ["lg lg-ink"]), str(lg))
                 if w >= 1180:

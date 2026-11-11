@@ -114,7 +114,8 @@ dl.kv{margin:6px 0 0;display:grid;grid-template-columns:minmax(90px,34%) 1fr;fon
 
 /* ---------- tables (stack into cards on a phone) ---------- */
 .tw{overflow-x:auto}
-table{border-collapse:collapse;width:auto;max-width:100%;background:var(--surface);border:1px solid var(--line);font-size:var(--t1)}th,td{padding:var(--s2) 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;overflow-wrap:normal;word-break:normal;hyphens:none}
+#pj-earlier-body{min-width:0;max-width:100%;overflow-wrap:anywhere}#pj-earlier-body table td,#pj-earlier-body table th{overflow-wrap:anywhere;word-break:break-word}      /* the replaced versions print a saved value as one long string (a setting's JSON): it breaks anywhere instead of widening the page */
+table{border-collapse:collapse;width:auto;max-width:100%;background:var(--surface);border:1px solid var(--line);font-size:var(--t1)}th,td{padding:var(--s2) 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle;overflow-wrap:normal;word-break:normal;hyphens:none}
 th{white-space:nowrap;color:var(--muted);font:700 10.5px var(--mono);letter-spacing:.1em;text-transform:uppercase;background:var(--surface2)}
 td .btn{min-height:32px}
 main a:not([class]),.note a:not([class]){color:var(--accent);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
@@ -215,7 +216,7 @@ td.evs{min-width:16em}.evc{display:inline-block;white-space:nowrap;margin:0 6px 
 .lib-bar #lq{flex:1 1 240px;max-width:520px}
 .bulk{border:1px solid var(--accent);background:var(--accent-soft);padding:var(--s3);margin:var(--s1) 0 var(--s3)}
 .bulk h3{margin:0 0 4px;font-size:var(--t2)}.bulk .row{margin:6px 0}.bulk input{width:96px}.bulk input.w{width:200px}
-.clr{display:grid;grid-template-columns:26px 176px minmax(0,1fr) auto;gap:4px 18px;align-items:start;background:var(--surface);border:1px solid var(--line);box-shadow:inset 0 1px 0 var(--hi);padding:14px 16px;margin:0 0 var(--s2);cursor:pointer;position:relative}
+.clr{display:grid;grid-template-columns:26px 176px minmax(0,1fr) auto;gap:4px 18px;align-items:center;background:var(--surface);border:1px solid var(--line);box-shadow:inset 0 1px 0 var(--hi);padding:14px 16px;margin:0 0 var(--s2);cursor:pointer;position:relative}
 .clr:hover{border-color:var(--line2);box-shadow:0 8px 30px rgba(0,0,0,.18)}
 .clr.sel{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 6%,var(--surface))}
 .clr.open{border-color:var(--accent)}

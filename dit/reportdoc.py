@@ -139,7 +139,7 @@ dl.kv dd{min-width:0;overflow-wrap:break-word}
 .tw{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:3px;container-type:inline-size}
 table.t{width:100%;border-collapse:collapse;font-size:12.5px}
 table.t th{padding:8px 11px;text-align:left;font:600 10px/1.3 var(--sans);letter-spacing:.12em;text-transform:uppercase;color:var(--mut);background:var(--alt);white-space:nowrap;border-bottom:1px solid var(--line2)}
-table.t td{padding:8px 11px;border-top:1px solid var(--line);vertical-align:top;white-space:nowrap;hyphens:none}
+table.t td{padding:8px 11px;border-top:1px solid var(--line);vertical-align:middle;white-space:nowrap;hyphens:none}
 table.t tr:first-child td{border-top:0}
 table.t tr{break-inside:avoid;page-break-inside:avoid}
 table.t thead{display:table-header-group}

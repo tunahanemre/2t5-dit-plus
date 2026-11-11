@@ -44,7 +44,7 @@
 .loc-num{width:90px}
 .loc-log{margin:0;padding-left:18px;font-size:12px;max-height:50vh;overflow:auto}
 .loc-doc{list-style:none;margin:8px 0;padding:0;display:flex;flex-direction:column;gap:6px}
-.loc-doc li{display:grid;grid-template-columns:200px 90px 1fr;gap:8px;align-items:baseline}
+.loc-doc li{display:grid;grid-template-columns:200px 90px 1fr;gap:8px;align-items:center}
 .loc-doc li.ok span{color:var(--ok-text,var(--ok))}.loc-doc li.bad span{color:var(--bad-text,var(--bad))}
 /* ---- player: boxes of the nearest analyzed frame */
 .loc-ov{position:absolute;inset:0;pointer-events:none;z-index:3}
