@@ -351,6 +351,7 @@ const DITProxies = (() => {
     await build(P.sel); D.page = true; D.root = host;
     host.innerHTML = `<div class="pxp-pvs" aria-label="Preview">${pvHtml()}</div><div class="pxp-set" id="px-set"></div>`;
     bind(host); paint(); first(D.T.clips[0]);
+    if (window.DITRelink) DITRelink.dailiesNote(host, D.T.clips);
   }
   /* The Player's export panel (standalone Player page only: it has no Dailies tab) */
   async function openDialog(sel) {
@@ -383,7 +384,7 @@ const DITProxies = (() => {
     if (!c || !D) return; D.first = c;
     const bs = c.base || `/clips/${idOf(c)}`;               /* SOLO: a Player clip carries its own route base */
     try { const j = await api(`${bs}/play`); D.view_lut = j.view_lut; D.curve = j.camera_log; D.rec709 = !!j.rec709; D.baked = !!j.view_lut_baked; if (j.width && j.height) { const sq = window.DITPlayer ? DITPlayer.squeezeFor(j, c) : 1; D.par = Math.min(2.4, Math.max(1, j.width * sq / j.height)); } } catch (e) {}
-    const src = `/api${bs}/frame?f=0&w=640`; D.img = new Image(); D.img.crossOrigin = 'anonymous';
+    const src = c.offline && c.job_id != null ? `/api/thumb/${c.job_id}/${encodeURIComponent(c.rel)}` : `/api${bs}/frame?f=0&w=640`; D.img = new Image();      /* an offline clip previews as Media Offline, never a stale frame */ D.img.crossOrigin = 'anonymous';
     D.img.onload = () => { if (D) draw(); }; D.img.onerror = () => { if (D) { D.img = null; draw(); } }; D.img.src = src; draw();
   }
   /* before / after: the first frame as it is, and with the LUT and the burn-in (the LUT on the GPU, the burn-in as overlay items in % of the frame) */

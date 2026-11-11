@@ -286,12 +286,15 @@ def model(pid, day_id=None, roster=False):
                 changed = bool(f and str(f["src_hash"]).startswith("inplace:") and syncplus.inplace_token(path) != f["src_hash"])
         except Exception:
             pass
+        from . import relink
+        if path is None:
+            reason = relink.info(c["job_id"], c["rel"]).get("reason")            # Media Offline, with why (Drive X not plugged in / File not found at ...)
         blk = {"key": "%d|%s" % c["key"], "job_id": c["job_id"], "rel": c["rel"], "name": c["name"], "kind": kind, "track": None, "state": st, "state_text": STATE_TEXT[st], "reason": reason,
                "note": (e or {}).get("note") if e else None, "start_s": None, "dur_s": (float(t["duration"]) if t.get("duration") else (c["m"].get("sound") or {}).get("duration")),
                "tc": t.get("timecode") or (c["m"].get("sound") or {}).get("tc_label"), "fps": t.get("fps"), "folder": c.get("card"), "placed_by_hand": bool(hand) or bool(bound),
                "bound_to": names.angle(book, pid, bound) if bound else None, "offline": path is None, "changed": changed, "links": links, "group": gid,
                "scratch_only": bool(kind == "video" and t.get("audio") and not links), "not_confirmed": False, "camera_audio": [l["name"] for l in links if str(l.get("method") or "").startswith("camera-wav")],
-               "other_mac": False, "day": days.get(c["day_id"]), "channels": [], "take": None, "thumb": thumb_url(c["job_id"], c["rel"], thumbs.get(c["key"])), "name_refs": name_refs(c, kind, label)}
+               "other_mac": False, "day": days.get(c["day_id"]), "channels": [], "take": None, "thumb": thumb_url(c["job_id"], c["rel"], thumbs.get(c["key"]) or (True if path is None and kind == "video" else None)), "name_refs": name_refs(c, kind, label)}
         blk["film"], blk["peaks"] = media_urls(c["job_id"], c["rel"], kind)
         tk = tmap.get(c["key"])
         if tk and len(tk["members"]) > 1:                                                     # one recording in several files (chapters, segments, splits)
@@ -786,7 +789,7 @@ def browse(pid, q):
         rows.append({"key": key, "job_id": c["job_id"], "rel": c["rel"], "name": c["name"], "kind": c["kind"], "camera": cam, "card": c.get("card"), "day": c["day_date"], "scene": sc, "take": tk,
                      "rating": rating, "label": label, "flag": flag, "dur_s": t.get("duration") or (mm.get("sound") or {}).get("duration"), "tc": t.get("timecode") or (mm.get("sound") or {}).get("tc_label"),
                      "synced": st, "state_text": {"synced": "Matched", "candidates": "Candidates", "not_synced": "Not synced"}[st], "track": track_of.get(key),
-                     "thumb": thumb_url(c["job_id"], c["rel"], thumbs.get(c["key"]))})
+                     "thumb": thumb_url(c["job_id"], c["rel"], thumbs.get(c["key"]) or (True if path is None and kind == "video" else None))})
     rows.sort(key=lambda r: (r["day"] or "", r["card"] or "", r["name"]))
     lim = max(1, min(int(q.get("limit") or 300), 5000))
     off = max(0, int(q.get("offset") or 0))

@@ -34,7 +34,7 @@ const DITLanes = (() => {
     names: 'Track names can have 1 to 32 characters and cannot include / \\ : * ? " < > | % ; = [ ] , \' or .',
     undoWin: 'Undo covers this window session.'
   };
-  const STATE = { matched: 'Matched', locked: 'Locked', drift: 'Check drift', candidates: 'Candidates', pending: 'Matching', notsynced: 'Not synced', nomatch: 'No match', offline: 'Offline' };
+  const STATE = { matched: 'Matched', locked: 'Locked', drift: 'Check drift', candidates: 'Candidates', pending: 'Matching', notsynced: 'Not synced', nomatch: 'No match', offline: 'Media Offline' };
   const pl = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
   const hash = (g) => { let x = 0; for (const ch of String(g || '')) x = (x * 31 + ch.charCodeAt(0)) >>> 0; return x; };
   const pcOf = (g) => 'p' + (hash(g) % 8);
