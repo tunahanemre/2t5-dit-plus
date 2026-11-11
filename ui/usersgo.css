@@ -23,7 +23,8 @@
 .lv .numbers,.lv .phases,.lv .dks{position:relative;padding-right:32px}
 .lv .numbers>.sgrip.mini,.lv .phases>.sgrip.mini,.lv .dks>.sgrip.mini{display:inline-grid;position:absolute;top:0;right:0;margin:0;width:26px;height:26px;z-index:2}
 .lv>.sgrip.mini{display:inline-grid}
-@media (pointer:coarse){.lv .numbers,.lv .phases,.lv .dks{padding-right:40px}.lv .numbers>.sgrip.mini,.lv .phases>.sgrip.mini,.lv .dks>.sgrip.mini{width:34px;height:34px}}
+@media (max-width:700px){.lv .numbers,.lv .phases,.lv .dks{padding-right:0}.lv .numbers>.sgrip.mini,.lv .phases>.sgrip.mini,.lv .dks>.sgrip.mini{display:none}}      /* a phone keeps the width: the three parts of a panel are not re-ordered there (the panel and the section headings still are) */
+@media (pointer:coarse) and (min-width:701px){.lv .numbers,.lv .phases,.lv .dks{padding-right:40px}.lv .numbers>.sgrip.mini,.lv .phases>.sgrip.mini,.lv .dks>.sgrip.mini{width:34px;height:34px}}
 
 /* ---- 3. collapse + pinned strip ---- */
 .lv-t{display:inline-flex;align-items:center;justify-content:center;flex:none;width:28px;height:28px;padding:0;border:0;background:none;color:var(--muted)}
@@ -63,4 +64,6 @@ body[data-view="offload"] .hsum{display:none}
 #grid.grid>.dc.dr{order:3;align-self:stretch}
 #grid.grid>.dc.dr[data-role="A"]{order:1}
 #grid.grid>.dc.dr[data-role="B"]{order:2}
+#grid.grid>.dc.dr h3>.dr-chips{flex-wrap:nowrap;align-items:center}      /* "Copy A" and "drive" side by side on one line, never stacked */
+#grid.grid>.dc.dr h3>.dr-chips .chip{height:26px}
 @media (max-width:760px){#grid.grid{grid-template-columns:minmax(0,1fr)}}

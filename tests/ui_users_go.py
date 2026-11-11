@@ -90,7 +90,7 @@ def run_browser(pw, kind, errs):
                   for (const e of document.querySelectorAll('.fg,.dk,.spark,.ph,.chip,.bar,.cf,.muteline,.lv-t,.lv-sum,.lv-name,.sgrip,.grip,.tiles,.frames,.note')) {
                     if (e === g || e.contains(g) || g.contains(e)) continue; if (!e.getClientRects().length) continue; if (hit(gr, bx(e))) out.push((g.getAttribute('aria-label')||'grip') + ' x ' + e.className); } }
                 return {n: grips.length, out}; }""")
-            check("%s grips exist" % tag, ov["n"] >= 4, str(ov))
+            check("%s grips exist" % tag, ov["n"] >= (4 if w >= 700 else 2), str(ov))
             check("%s no grip over content" % tag, not ov["out"], str(ov["out"][:6]))
             # ---- collapse
             top0 = pg.evaluate("document.querySelector('.lv .lvh').getBoundingClientRect().top")

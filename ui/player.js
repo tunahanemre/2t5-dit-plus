@@ -67,7 +67,7 @@
         <button type="button" class="btn ghost" data-pl-x aria-label="Close player" title="Close (Esc)">&times;</button></header>
       <div class="pl-body">
         <div class="pl-main">
-          <div class="pl-stage" id="pl-stage"><div class="pl-frame" id="pl-frame"><video playsinline preload="auto" aria-label="Clip picture"></video><canvas class="pl-cv" hidden></canvas><img class="pl-still" alt="" hidden><div class="pl-guides" id="pl-guides"></div></div>
+          <div class="pl-stage" id="pl-stage"><div class="pl-frame" id="pl-frame"><video playsinline preload="auto" aria-label="Clip picture"></video><canvas class="pl-cv" hidden></canvas><img class="pl-still" alt="" hidden><div class="pl-guides" id="pl-guides"></div><div class="pl-wipe" id="pl-wipe" role="slider" tabindex="0" hidden aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" aria-label="Compare: move the split between the source and the LUT. Arrow keys move it, Enter centers it"><i class="pl-wl"></i><b class="pl-wh" aria-hidden="true"></b></div><span class="pl-wlab l" id="pl-wls" hidden>Source</span><span class="pl-wlab r" id="pl-wlr" hidden></span></div>
             <div class="pl-legend" id="pl-legend" hidden></div></div>
           <div class="pl-status" id="pl-status"><div id="pl-state" class="pl-state" hidden></div><div class="pl-badge" id="pl-badge" role="status" aria-live="polite"></div></div>
           <div class="pl-tl" id="pl-tl" aria-hidden="true"></div>
@@ -116,11 +116,11 @@
     P = { c, root, V, cv, img, back: document.activeElement, info: null, ready: false, mode: 'still', fps: +c.fps || 25, n: Math.max(1, Math.round((+c.duration || 0) * (+c.fps || 25))), w: 1920, h: 1080,
       frame: 0, playing: false, rate: 1, rev: 0, inF: null, outF: null, loop: false, exact: false, wantStills: !!vw.stills, tool: 'none', peak: false, pcol: vw.pcol || 'red', psens: vw.psens == null ? 1 : vw.psens, psv: vw.psv != null ? +vw.psv : [0, 60, 100][vw.psens == null ? 1 : vw.psens], z1: vw.z1 || .95, z2: !!vw.z2,
       sqSel: (ls('dit-pl-sq', {})[cam]) || 'auto', sq: 1, dock: Object.assign({ open: true, w: DOCK.def }, ls('dit-pl-dock', {})), film: { state: 'idle', slots: 0, frames: {} }, y0: window.scrollY,
-      split: false, fit: vw.fit !== false, lutOn: false, lutName: '', lutParsed: null, camName: cam, cam: { key: "cam", group: "camera", label: nameOf(c), mute: false }, rec: [], audio: [], chapters: [], srcSel: ls('dit-pl-aud', 'camera'), A: null, gl: null, menu: null, tok: 0, ovS: ls('dit-pl-ov', {})[projKey()] || { cfg: defCfg(), sets: [], idx: -1 }, curve: G.curveOf(null), lutTried: false, errs: 0 };
+      split: false, splitX: .5, fit: vw.fit !== false, lutOn: false, lutName: '', lutParsed: null, camName: cam, cam: { key: "cam", group: "camera", label: nameOf(c), mute: false }, rec: [], audio: [], chapters: [], srcSel: ls('dit-pl-aud', 'camera'), A: null, gl: null, menu: null, tok: 0, ovS: ls('dit-pl-ov', {})[projKey()] || { cfg: defCfg(), sets: [], idx: -1 }, curve: G.curveOf(null), lutTried: false, errs: 0 };
     if (!P.ovS.cfg) P.ovS = { cfg: defCfg(), sets: [], idx: -1 }; P.cfg = P.ovS.cfg; P.cfg.op = Object.assign(defCfg().op, P.cfg.op || {});
     try { P.gl = G.create(cv); } catch (e) { P.gl = null; }
     const me = { el: root, close: () => close() }; P.me = me; KIT.layers.push(me);
-    document.addEventListener('keydown', onKey, true); root.addEventListener('click', onClick); root.addEventListener('input', onInput); root.addEventListener('change', onInput);
+    document.addEventListener('keydown', onWipeKey, true); document.addEventListener('keydown', onKey, true); root.addEventListener('click', onClick); root.addEventListener('input', onInput); root.addEventListener('pointerdown', onWipeDown); root.addEventListener('dblclick', onWipeDbl); root.addEventListener('change', onInput);
     root.addEventListener('pointerdown', onPointer); root.addEventListener('dblclick', (e) => { if (e.target.closest('.pl-stage')) toggleMax(); });
     P.ro = new ResizeObserver(() => layout()); P.ro.observe($('#pl-stage', root));
     P.bro = new ResizeObserver(() => scrubLayout()); P.bro.observe($('#pl-bar', root));
@@ -141,7 +141,7 @@
     const p = P; P = null;
     pauseRaw(p); clearInterval(p.meterT); clearInterval(p.pollT); clearInterval(p.revT); clearTimeout(p.filmT); if (p.ro) p.ro.disconnect(); if (p.bro) p.bro.disconnect();
     window.removeEventListener('scroll', onPageScroll, true); document.documentElement.classList.remove('pl-open');
-    document.removeEventListener('keydown', onKey, true);
+    document.removeEventListener('keydown', onWipeKey, true); document.removeEventListener('keydown', onKey, true);
     const i = KIT.layers.indexOf(p.me); if (i >= 0) KIT.layers.splice(i, 1);
     try { if (p.A) p.A.ctx.close(); } catch (e) {}
     try { if (document.fullscreenElement) document.exitFullscreen(); } catch (e) {}
@@ -287,7 +287,7 @@
     const showImg = p.mode === 'still' || p.showStill;
     p.img.hidden = !showImg; p.V.style.opacity = (showImg || gl) ? 0 : 1; if (gl) p.img.style.opacity = 0; else p.img.style.opacity = 1;
     if (gl && s) {
-      const o = { lut: lutActive(), split: p.split && lutActive(), mode: (p.tool === 'false' && p.curve.unknown) ? 'none' : p.tool, curve: p.curve.i, z1: p.z1, skin2: p.z2, peak: p.peak, pcol: PEAK[p.pcol], pt: .30 - p.psv * .002, t: saver() ? 0 : performance.now() / 1000, fcA: p.cfg.op.fc / 100, zbA: p.cfg.op.zebra / 100, pkA: p.cfg.op.peak / 100 };
+      const o = { lut: lutActive(), split: p.split && lutActive(), splitX: p.splitX, mode: (p.tool === 'false' && p.curve.unknown) ? 'none' : p.tool, curve: p.curve.i, z1: p.z1, skin2: p.z2, peak: p.peak, pcol: PEAK[p.pcol], pt: .30 - p.psv * .002, t: saver() ? 0 : performance.now() / 1000, fcA: p.cfg.op.fc / 100, zbA: p.cfg.op.zebra / 100, pkA: p.cfg.op.peak / 100 };
       p.drawn = p.gl.draw(s, o);
     }
     legend(); badge();
@@ -548,7 +548,7 @@
     $('#pl-view', p.root).innerHTML = `
       <section class="pl-sec" data-g="lut"><div class="pl-gh">${ckh('lut', 'LUT on or off', 'LUT')}</div>
       <div class="fr" data-fr><label class="fr-l" for="pl-lutsel">View LUT</label><div class="fr-c"><select id="pl-lutsel" data-lutsel ${p.gl ? '' : 'disabled'}><option value="">${LUTS && LUTS.length ? 'No LUT chosen' : 'no LUTs found'}</option>${lutOpts}</select>
-        <button type="button" class="btn" data-pl="split" aria-pressed="${p.split}" ${p.gl ? '' : 'disabled'} title="Left half without the LUT, right half with it">Compare</button></div></div>
+        <button type="button" class="btn pl-tg" data-pl="split" aria-pressed="${p.split}" ${p.gl ? '' : 'disabled'} title="Compare: a split line on the picture, the source on the left, the LUT on the right (C)"><i class="ck" aria-hidden="true"></i><span>Compare</span></button></div></div>
       <div class="small muted">${p.baked ? 'This picture already went through the camera maker\'s own Rec.709 conversion, so it needs no LUT. ' : ''}${p.gl ? (p.autoLut ? `Picked for ${esc(p.curve.label)}: ${esc(p.autoLut)}.` : 'No LUT was picked for this clip.') : 'The view tools need WebGL2, which this browser does not have. The plain picture still plays.'} The choice is remembered per camera.</div></section>
       <section class="pl-sec" data-g="zebra"><div class="pl-gh">${ckh('zebra', 'Zebra on or off (Z)', 'Zebra')}</div>
       <div class="pl-vg"><label class="chk"><input type="checkbox" data-z2 ${p.z2 ? 'checked' : ''}> Skin zebra</label></div>
@@ -587,7 +587,7 @@
     const csig = JSON.stringify(p.chapters || []) + n; if (p.csig !== csig) { p.csig = csig; $('.pl-chs', r).innerHTML = (p.chapters || []).map((c, i) => `<b style="left:${n > 1 ? (+c.start_frame || 0) / (n - 1) * 100 : 0}%" title="Chapter ${i + 1}: ${esc(String(c.file || '').split('/').pop())}"></b>`).join(''); }
     set('[data-pl="loop"]', p.loop); set('[data-pl="false"]', p.tool === 'false'); set('[data-pl="zebra"]', p.tool === 'zebra'); set('[data-pl="peak"]', p.peak); $$('.pl-tools [data-pl="sq"]', r).forEach((e) => e.setAttribute('aria-pressed', String((p.sq || 1) > 1))); set('[data-pl="split"]', p.split);
     set('[data-pl="lut"]', lutActive() || (p.lutOn && !!p.lutName)); const lb = $('.pl-tools [data-pl="lut"]', r); lb.textContent = p.lutName || 'No LUT'; lb.title = (p.lutName ? `LUT: ${p.lutName}` : 'No LUT for this clip') + '. Click to choose (L)'; lb.setAttribute('aria-pressed', 'false'); $$('[data-pl="lut"]', r).forEach((e) => { e.disabled = !p.gl; });
-    const fsm = $('#pl-fsum', r), fl = frames().map((x) => x[0]).join(', '); if (fsm) fsm.textContent = fl;
+    const fsm = $('#pl-fsum', r), fl = frames().map((x) => x[0]).join(', '); if (fsm) fsm.textContent = fl; wipeSync();
     { const on = { lut: lutActive() || (p.lutOn && !!p.lutName), false: p.tool === 'false', zebra: p.tool === 'zebra', peak: !!p.peak };      /* the panel's check boxes follow the same state as the toolbar chips and the keys */
       $$('input[data-plck]', r).forEach((e) => { const s = !!on[e.dataset.plck]; e.checked = s; e.disabled = !p.gl; const sec = e.closest('.pl-sec'); if (sec) sec.toggleAttribute('data-off', !s); });
       $$('input[data-frck]', r).forEach((e) => { e.checked = !!fl; }); }
@@ -625,6 +625,29 @@
     if (b.dataset.ovdel !== undefined) { p.ovS.sets.splice(+b.dataset.ovdel, 1); p.ovS.idx = -1; saveOv(); renderMenu(); return; }
     if (b.dataset.ovsave !== undefined) { const nm = ($('#ov-nm', p.menu).value || '').trim() || 'Set ' + (p.ovS.sets.length + 1); p.ovS.sets.push({ name: nm, cfg: JSON.parse(JSON.stringify(p.cfg)) }); p.ovS.idx = p.ovS.sets.length - 1; saveOv(); renderMenu(); toast('Overlay set saved: ' + nm, 1800); return; }
     if (b.dataset.ovclear !== undefined) return setCfg((c) => { Object.assign(c, defCfg(), { op: c.op }); });
+  }
+  /* COMPARE as a wipe on the picture: a vertical line with a handle; left of it the source, right of it the LUT (the same GPU pass: uSplitX). Drag, arrow keys (Shift = 10 points), Enter or a double click centers it.
+     The zebra / false color / peaking passes measure the picture that is displayed on each side, so they stay consistent while comparing. */
+  function wipeSync() {
+    const p = P; if (!p) return; const w = $('#pl-wipe', p.root); if (!w) return;
+    const on = !!(p.split && lutActive()), x = Math.round(p.splitX * 1000) / 10;
+    w.hidden = !on; $('#pl-wls', p.root).hidden = !on; const r = $('#pl-wlr', p.root); r.hidden = !on; r.textContent = p.lutName || 'LUT';
+    if (on) { w.style.left = x + '%'; w.setAttribute('aria-valuenow', String(Math.round(x))); $('#pl-wls', p.root).style.maxWidth = Math.max(0, x) + '%'; r.style.maxWidth = Math.max(0, 100 - x) + '%'; }
+  }
+  function setSplitX(v) { const p = P; if (!p) return; p.splitX = clamp(v, .02, .98); wipeSync(); paint(); }
+  function onWipeDown(e) {
+    const p = P, h = e.target.closest && e.target.closest('#pl-wipe'); if (!p || !h || e.button > 0) return;
+    const fr = $('#pl-frame', p.root); h.setPointerCapture && h.setPointerCapture(e.pointerId); h.focus({ preventScroll: true }); e.preventDefault();
+    const mv = (ev) => { const r = fr.getBoundingClientRect(); setSplitX((ev.clientX - r.left) / Math.max(r.width, 1)); };
+    const up = () => { h.removeEventListener('pointermove', mv); h.removeEventListener('pointerup', up); h.removeEventListener('pointercancel', up); };
+    h.addEventListener('pointermove', mv); h.addEventListener('pointerup', up); h.addEventListener('pointercancel', up);
+  }
+  function onWipeDbl(e) { if (e.target.closest && e.target.closest('#pl-wipe')) setSplitX(.5); }
+  function onWipeKey(e) {
+    const p = P; if (!p || !e.target || e.target.id !== 'pl-wipe') return;
+    const step = e.shiftKey ? .1 : .02; let v = null;
+    if (e.key === 'ArrowLeft') v = p.splitX - step; else if (e.key === 'ArrowRight') v = p.splitX + step; else if (e.key === 'Home') v = .02; else if (e.key === 'End') v = .98; else if (e.key === 'Enter') v = .5;
+    if (v == null) return; e.preventDefault(); e.stopImmediatePropagation(); setSplitX(v);
   }
   /* the LUT chip and the L key: open the tools panel at the LUT section and put the list under the cursor (a list the browser can open is opened) */
   function openLut() {
@@ -724,7 +747,7 @@
     else if (K === 'j') shuttle(-1); else if (K === 'k') { pause(); } else if (K === 'l' && sh) shuttle(1);
     else if (K === 'l') act('lut'); else if (K === 'f') setTool('false'); else if (K === 'z') setTool('zebra'); else if (K === 'p') act('peak');
     else if ((K === 'o' && sh) || K === ']') act('out'); else if (K === 'o') ovCycle(); else if (K === 'i' || K === '[') act('in'); else if (K === 'r') act('loop');
-    else if (K === 'x') { p.inF = p.outF = null; p.loop = false; ui(); } else if (K === 'a') cycleSrc(); else if (K === 't') act('tools');
+    else if (K === 'c') act('split'); else if (K === 'x') { p.inF = p.outF = null; p.loop = false; ui(); } else if (K === 'a') cycleSrc(); else if (K === 't') act('tools');
     else if (k === 'ArrowUp' || k === 'ArrowDown' || k === 'PageUp' || k === 'PageDown') { const sc = scroller(); if (sc) sc.scrollTop += (k === 'ArrowUp' ? -48 : k === 'ArrowDown' ? 48 : (k === 'PageUp' ? -1 : 1) * sc.clientHeight * .85); }
     else used = false;
     if (used) { e.preventDefault(); e.stopPropagation(); }

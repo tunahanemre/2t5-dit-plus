@@ -112,7 +112,7 @@ try:
 
         # ---------------- status labels off the picture (a4)
         ok("badge-outside-picture", pg.locator("#pl-stage #pl-badge").count() == 0 and pg.locator("#pl-stage #pl-state").count() == 0 and pg.locator("#pl-status #pl-badge").count() == 1)
-        ok("picture-has-no-text", pg.evaluate("()=>[...document.querySelectorAll('#pl-frame *')].filter(e=>!e.closest('.pl-guides')&&(e.textContent||'').trim()).length") == 0)
+        ok("picture-has-no-text", pg.evaluate("()=>[...document.querySelectorAll('#pl-frame *')].filter(e=>!e.closest('.pl-guides')&&!e.classList.contains('pl-wlab')&&(e.textContent||'').trim()).length") == 0)
         base = snap(); hs = {}
         for sc, txt in (("ready", ""), ("building", "Building"), ("unsupported", "Cannot"), ("other_mac", "other Mac"), ("needs_decoder", "decoder")):
             closep(); ST["scenario"] = sc; ST["progress"] = .42; openp(); sn = snap()
@@ -198,6 +198,19 @@ try:
         ok("fit-always-there-lit-when-fitted", pg.evaluate("(() => { const b = document.querySelector('.pl-tools [data-pl=fit]'); return !!b && b.getClientRects().length > 0 && b.getAttribute('aria-pressed') === 'true'; })()"))
         pg.click('.pl-tools [data-pl="lut"]'); sl(.3)
         ok("lut-chip-opens-the-list", pg.evaluate("document.activeElement && document.activeElement.id") == "pl-lutsel")
+        # compare = a wipe on the picture
+        pg.evaluate("document.activeElement && document.activeElement.blur()")
+        if not S()["lut"]: pg.click('#pl-side input[data-plck="lut"]', force=True); sl(.3)
+        pg.click('#pl-side [data-pl="split"]', force=True); sl(.4)
+        wp = lambda: pg.evaluate("(() => { const w = document.getElementById('pl-wipe'); const r = w.getBoundingClientRect(), f = document.getElementById('pl-frame').getBoundingClientRect(); return {hid: w.hidden, now: +w.getAttribute('aria-valuenow'), frac: (r.left + r.width / 2 - f.left) / f.width, src: document.getElementById('pl-wls').textContent, lut: document.getElementById('pl-wlr').textContent, pressed: document.querySelector('#pl-side [data-pl=split]').getAttribute('aria-pressed')}; })()")
+        w0 = wp(); ok("wipe-shows-centered-with-labels", not w0["hid"] and abs(w0["frac"] - .5) < .02 and w0["src"] == "Source" and w0["lut"] and w0["pressed"] == "true", w0)
+        fb_ = pg.evaluate("(() => { const r = document.getElementById('pl-frame').getBoundingClientRect(); const h = document.getElementById('pl-wipe').getBoundingClientRect(); return [h.left + h.width / 2, h.top + h.height / 2, r.left + r.width * .25]; })()")
+        pg.mouse.move(fb_[0], fb_[1]); pg.mouse.down(); pg.mouse.move(fb_[2], fb_[1], steps=6); pg.mouse.up(); sl(.3)
+        w1 = wp(); ok("wipe-drag", abs(w1["frac"] - .25) < .03, w1)
+        pg.focus("#pl-wipe"); pg.keyboard.press("ArrowRight"); sl(.2); w2 = wp(); ok("wipe-arrow", w2["frac"] > w1["frac"] + .01, (w1, w2))
+        pg.dblclick("#pl-wipe"); sl(.3); w3 = wp(); ok("wipe-double-click-centers", abs(w3["frac"] - .5) < .02, w3)
+        pg.click('#pl-side [data-pl="split"]', force=True); sl(.3); ok("wipe-off-with-the-button", pg.evaluate("document.getElementById('pl-wipe').hidden"))
+        pg.evaluate("document.activeElement && document.activeElement.blur()"); pg.keyboard.press("c"); sl(.3); ok("wipe-key-c", not pg.evaluate("document.getElementById('pl-wipe').hidden")); pg.keyboard.press("c"); sl(.2)
         ok("pure-toggles-show-a-box", pg.locator(".pl-tools .pl-tg .ck").count() >= 3)
         before = snap(); pg.click('[data-src="both"]'); sl(.3); pg.click('[data-src="camera"]'); sl(.2); ok("sound-switch-no-shift", snap() == before)
 
