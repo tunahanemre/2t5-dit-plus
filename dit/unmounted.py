@@ -31,7 +31,7 @@ def _scope():
     return s or ["external", "physical"]
 
 
-def _plist(args, timeout=20):
+def _plist(args, timeout=45):
     try:
         r = subprocess.run([DISKUTIL] + list(args), capture_output=True, timeout=timeout)
         if r.returncode != 0:
@@ -70,11 +70,15 @@ _blocked_name = never_offer
 def scan():
     """Fresh scan -> [{device, name, uuid, fs, size}]. Read only."""
     lst = _plist(["list", "-plist"] + _scope())
+    if lst is None:
+        raise RuntimeError("diskutil list did not answer")        # NOT "nothing is connected": the caller keeps the last answer (a slow or busy diskutil must never flip a drive to Not plugged in)
     items = []
     for dev, name, content, size in _candidates(lst):
         if _blocked_name(name):                             # dropped before `diskutil info`: an Off limits drive is not even described
             continue
-        info = _plist(["info", "-plist", dev], 15) or {}
+        info = _plist(["info", "-plist", dev], 30)
+        if info is None:
+            raise RuntimeError("diskutil info did not answer for " + dev)
         if info.get("MountPoint") or info.get("Internal") or info.get("OSInternalMedia"):
             continue
         name = info.get("VolumeName") or name
@@ -141,7 +145,14 @@ def mount(device, expect_uuid=None, expect_name=None):
     if not _DEV.match(device or ""):
         return False, "That is not a volume the app can mount."
     invalidate()
-    items = scan()
+    items = None
+    for _try in range(2):                                         # a busy Mac can be slow to list its disks: look twice before giving up
+        try:
+            items = scan(); break
+        except RuntimeError:
+            continue
+    if items is None:
+        return False, "macOS did not list the disks in time. Try Mount again."
     with _lock:
         _cache["items"], _cache["at"] = items, time.time()
     hit = next((x for x in items if x["device"] == device), None)
@@ -159,8 +170,17 @@ def mount(device, expect_uuid=None, expect_name=None):
         cmd += ["-mountPoint", mp]
     cmd.append(device)
     try:
-        r = subprocess.run(cmd, capture_output=True, timeout=60)
-    except (subprocess.TimeoutExpired, OSError) as e:
+        r = subprocess.run(cmd, capture_output=True, timeout=30)
+    except subprocess.TimeoutExpired as e:
+        invalidate()                                                  # diskutil can be slow to exit while the volume is already up: look again before saying it failed
+        try: still = any(x["device"] == device for x in scan())
+        except RuntimeError: still = True
+        audit.log("drive_mount", name=hit["name"], device=device, ok=not still, note="mounted (diskutil was slow to report)" if not still else str(e)[:120])
+        invalidate()
+        if still:
+            return False, "macOS did not answer in time. Try Mount again."
+        return True, "%s is mounted." % hit["name"]
+    except OSError as e:
         audit.log("drive_mount", name=hit["name"], device=device, ok=False, note=str(e)[:120])
         return False, "macOS did not answer in time. Try Mount again."
     ok = r.returncode == 0

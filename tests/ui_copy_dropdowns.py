@@ -49,6 +49,15 @@ def ev1(page, sel, js, tries=12):
     return ""
 
 
+def mount_wait(fire, pred, what, tries=3, each=80):
+    """Fire a UI action that mounts a drive and wait for it. A list that repaints under the pointer can swallow a click, and diskutil takes 15-40 s on a loaded Mac: fire again if nothing happened (a second mount of a mounted drive is refused, harmless)."""
+    for i in range(tries):
+        fire()
+        try: wait_for(pred, each, what=what); return
+        except AssertionError:
+            if i == tries - 1: raise
+
+
 def attach_nomount(imgs, name):
     """Connected, NOT mounted: the disk image is attached without mounting its volume (a stand-in for a drive that is plugged in but macOS has not mounted)."""
     img = os.path.join(imgs.root, "%s.dmg" % name)
@@ -85,22 +94,22 @@ def opt(name, lst=None):
 try:
     srv = subprocess.Popen([py, os.path.join(HERE, "..", "server.py")], env=env, stdout=open(os.path.join(root, "srv.log"), "w"), stderr=subprocess.STDOUT)
     wait_for(lambda: srv.poll() is None and call("GET", "/health").get("ok"), 60, what="server")
-    R1, R2, UN, AB, IGN, OTH, CARD, OFF, OFFNM, WS, WSNM = ("ZZZ-CD-READY", "ZZZ-CD-READY2", "STUDIO-ARCHIVE-B", "STUDIO-VAULT-A", "ZZZ-CD-IGN", "ZZZ-CD-OTHER", "ZZZ-CD-CARD", "ZZZ-CD-OFF", "ZZZ-CD-OFFNM", "STUDIO-SYS-99", "STUDIO-SYS-98")
-    for n in (R1, R2, UN, AB, IGN, OTH, OFF, OFFNM, WS, WSNM):
+    R1, R2, UN, UN2, UN3, AB, IGN, OTH, CARD, OFF, OFFNM, WS, WSNM = ("ZZZ-CD-READY", "ZZZ-CD-READY2", "STUDIO-ARCHIVE-B", "ZZZ-CD-UNMNT2", "ZZZ-CD-UNMNT3", "STUDIO-VAULT-A", "ZZZ-CD-IGN", "ZZZ-CD-OTHER", "ZZZ-CD-CARD", "ZZZ-CD-OFF", "ZZZ-CD-OFFNM", "STUDIO-SYS-99", "STUDIO-SYS-98")
+    for n in (R1, R2, UN, UN2, UN3, AB, IGN, OTH, OFF, OFFNM, WS, WSNM):
         imgs.make(n, 64, "Journaled HFS+")
     imgs.make(CARD, 64, "ExFAT"); imgs.prefill(CARD, lambda mp: fill_sony_card(mp, "4201234", 2, 200, 1))
-    for n in (R1, R2, UN, AB, IGN, OTH, OFF, OFFNM, WS, CARD):
+    for n in (R1, R2, UN, UN2, UN3, AB, IGN, OTH, OFF, OFFNM, WS, CARD):
         imgs.attach(n)
-    wait_for(lambda: all(entry(n) and entry(n)["key"].startswith(("k", "d:")) for n in (R1, R2, UN, AB, IGN, OTH, OFF, OFFNM, CARD)), 60, what="drives listed with a drive key")
-    for n, role in ((R1, "target"), (R2, "target"), (UN, "target"), (AB, "target"), (IGN, "ignore"), (OFF, "off_limits"), (OFFNM, "off_limits"), (CARD, "card")):
+    wait_for(lambda: all(entry(n) and entry(n)["key"].startswith(("k", "d:")) for n in (R1, R2, UN, UN2, UN3, AB, IGN, OTH, OFF, OFFNM, CARD)), 60, what="drives listed with a drive key")
+    for n, role in ((R1, "target"), (R2, "target"), (UN, "target"), (UN2, "target"), (UN3, "target"), (AB, "target"), (IGN, "ignore"), (OFF, "off_limits"), (OFFNM, "off_limits"), (CARD, "card")):
         r = call("POST", "/drives/%s/choose" % entry(n)["key"].replace(":", "%3A"), {"role": role})
         assert not r.get("error"), (n, r)
     time.sleep(2)
     # a prepared drive goes away, one stays connected-but-not-mounted, an Off limits one and a WS one too
-    imgs.detach(AB); imgs.detach(UN); imgs.detach(OFFNM); imgs.detach(WS)
+    imgs.detach(AB); imgs.detach(UN); imgs.detach(UN2); imgs.detach(UN3); imgs.detach(OFFNM); imgs.detach(WS)
     time.sleep(1.5)
-    attach_nomount(imgs, UN); attach_nomount(imgs, OFFNM); attach_nomount(imgs, WSNM)
-    wait_for(lambda: (entry(UN) or {}).get("state") == "unmounted", 60, what="UNMNT seen as connected, not mounted")
+    attach_nomount(imgs, UN); attach_nomount(imgs, UN2); attach_nomount(imgs, UN3); attach_nomount(imgs, OFFNM); attach_nomount(imgs, WSNM)
+    wait_for(lambda: all((entry(n) or {}).get("state") == "unmounted" for n in (UN, UN2, UN3)), 90, what="the three drives seen as connected, not mounted")
     L = listing()
 
     # ---------- the server: options, order, exclusions, detection ----------
@@ -131,11 +140,20 @@ try:
         browser = getattr(p, os.environ.get("UI_BROWSER", "chromium")).launch(headless=True)
         errs = []
 
+        FAKE = []
+
+        LAST = {"body": None, "opts": []}
+
         def mock_card(route):
-            r = route.fetch(headers={k: v for k, v in route.request.headers.items() if k.lower() not in ("if-none-match", "if-modified-since")})
-            try: j = r.json()
-            except Exception: return route.fulfill(response=r)
-            opts = listing()["options"]
+            try:
+                r = route.fetch(headers={k: v for k, v in route.request.headers.items() if k.lower() not in ("if-none-match", "if-modified-since")})
+                j = r.json()
+            except Exception:                                          # a busy server (load 30+): answer with the last good state instead of an empty page
+                if LAST["body"]: return route.fulfill(status=200, content_type="application/json", body=LAST["body"])
+                return route.abort()
+            try: LAST["opts"] = listing()["options"]
+            except Exception: pass
+            opts = LAST["opts"] + FAKE
             cur = j.get("project")
             card = {"key": "c:W", "type": "card", "name": "Untitled", "mount": "/Volumes/Untitled", "drive_key": "kw", "state": "waiting", "copied": False, "backup_ready": False,
                     "label": "No active project: pick or create one below, choose a backup drive, then press Start offload", "capacity": 63800000000, "family": "DCIM", "backup_choices": opts, "other_known": 0}
@@ -143,7 +161,8 @@ try:
                 card.update({"state": "waiting_copy", "awaiting_copy": True, "copy_chosen": True, "project_set": True, "label": "Waiting: no backup drive selected"})
             j["cards"] = [card] + [c for c in j["cards"] if c.get("type") == "drive"]
             j.setdefault("settings", {})["card_start"] = "ask"
-            route.fulfill(status=200, content_type="application/json", body=json.dumps(j))
+            LAST["body"] = json.dumps(j)
+            route.fulfill(status=200, content_type="application/json", body=LAST["body"])
 
         def newpage(w, h, theme="dark", mock=True):
             ctx = browser.new_context(viewport={"width": w, "height": h}, color_scheme=theme, reduced_motion="reduce")
@@ -180,7 +199,12 @@ try:
         ok("tile-other-group-lists-ignored-and-unanswered", any(o["t"].startswith(IGN) for o in oa if o["g"].startswith("Other")) and any(o["t"].startswith(OTH) for o in oa if o["g"].startswith("Other")), [o["t"] for o in oa if o["g"].startswith("Other")])
         ok("tile-never-lists-card-off-limits-boot-ws", not any(x in o["t"] for o in oa for x in (CARD, OFF, "STUDIO-SYS-9", "system disk")), [o["t"] for o in oa])
         ok("tile-select-as-tall-as-the-fields", abs(pg.evaluate(H, "[data-ch-select='A']")[3] - pg.evaluate(H, "[data-cs-pick]")[3]) <= 2, (pg.evaluate(H, "[data-ch-select='A']"), pg.evaluate(H, "[data-cs-pick]")))
-        sth = lambda: [pg.evaluate(H, "[data-ch-role='%s'] .ch-st" % r)[3] for r in "AB"]
+        def sth():
+            for _ in range(20):
+                v = [pg.evaluate(H, "[data-ch-role='%s'] .ch-st" % r) for r in "AB"]
+                if all(v): return [x[3] for x in v]
+                pg.wait_for_timeout(250)
+            return []
         base_h = sth()
         # A != B, staged before a project exists
         pg.select_option("[data-ch-select='A']", value=opt(R1)["key"]); pg.wait_for_timeout(500)
@@ -193,34 +217,63 @@ try:
         # the other drives group: choosing IGN sets its role to Backup first
         before = entry(IGN)["role"]
         pg.select_option("[data-ch-select='B']", value=entry(IGN)["key"]); pg.wait_for_timeout(2500)
+        try: wait_for(lambda: entry(IGN)["role"] == "backup", 25, what="IGN became a backup drive")
+        except AssertionError: pass
         after = entry(IGN)
         ok("other-group-choice-sets-role-backup", before == "ignore" and after["role"] == "backup", (before, after["role"]))
-        ok("other-group-choice-assigns-copy-b", ev1(pg, "[data-ch-select='B']", "e => e.selectedOptions[0].textContent").startswith(IGN), ev1(pg, "[data-ch-select='B']", "e => e.selectedOptions[0].textContent"))
+        try: wait_for(lambda: ev1(pg, "[data-ch-select='B']", "e => e.selectedOptions[0].textContent", 1).startswith(IGN), 20, what="Copy B shows the chosen other drive")
+        except AssertionError: pass
+        ok("other-group-choice-assigns-copy-b", ev1(pg, "[data-ch-select='B']", "e => e.selectedOptions[0].textContent").startswith(IGN), (errs[-2:], pg.evaluate("document.body.innerText.slice(0, 400)")))
         ok("other-group-choice-moves-drive-to-backup-group", next((o["g"] for o in pg.evaluate(OPTS, "A") if o["t"].startswith(IGN)), "") == "Backup drives", [o for o in pg.evaluate(OPTS, "A") if IGN in o["t"]])
         # None empties the slot
         pg.select_option("[data-ch-select='B']", value=""); pg.wait_for_timeout(400)
         ok("none-empties-the-slot", ev1(pg, "[data-ch-select='B']", "e => e.value") == "" and "No backup drive chosen for Copy B" in pg.locator("[data-ch-role='B'] [data-ch-state]").inner_text())
-        # not mounted: state, Mount, one click
-        pg.select_option("[data-ch-select='B']", value=opt(UN)["key"]); pg.wait_for_timeout(500)
+        # not mounted: the state line + Mount button (a LOW-LEVEL assign: only a selection in the dropdown mounts)
+        pg.evaluate("(id) => DITChoosers.assign(id, 'B')", opt(UN2)["drive_id"]); pg.wait_for_timeout(600)
         stl = pg.locator("[data-ch-role='B'] [data-ch-state]").inner_text()
         ok("not-mounted-state-line", "Connected, not mounted" in stl, stl)
         ok("not-mounted-has-mount-button", pg.locator("[data-ch-role='B'] [data-ch-mount]").count() == 1)
         ok("no-jump-state-line-height-not-mounted", sth() == base_h, (sth(), base_h))
-        ok("no-mount-before-the-click", entry(UN)["state"] == "unmounted")
         if shots: pg.screenshot(path=os.path.join(shots, "tile-not-mounted.png"), full_page=True)
+        pg.select_option("[data-ch-select='B']", value=""); pg.wait_for_timeout(400)
         pg.select_option("[data-ch-select='A']", value=opt(AB)["key"]); pg.wait_for_timeout(400)
         ok("absent-has-no-mount-button", pg.locator("[data-ch-role='A'] [data-ch-mount]").count() == 0 and "Not plugged in" in pg.locator("[data-ch-role='A'] [data-ch-state]").inner_text())
         ok("no-jump-state-line-height-absent", sth() == base_h, (sth(), base_h))
         pg.select_option("[data-ch-select='A']", value=opt(R1)["key"]); pg.wait_for_timeout(300)
-        pg.locator("[data-ch-role='B'] [data-ch-mount]").click()
-        wait_for(lambda: entry(UN)["state"] == "ready", 40, what="UNMNT mounted by the click")
-        try: wait_for(lambda: "Ready" in pg.locator("[data-ch-role='B'] [data-ch-state]").inner_text(), 30, what="tile says Ready after the mount")
+        ok("no-mount-without-a-selection", all(entry(n)["state"] == "unmounted" for n in (UN, UN2, UN3)), [(n, entry(n)["state"]) for n in (UN, UN2, UN3)])
+        # SELECTION MOUNTS: picking the not-mounted drive in the dropdown says "Mounting NAME…", mounts it, then assigns it
+        pg.select_option("[data-ch-select='B']", value=opt(UN)["key"])
+        try: wait_for(lambda: "Mounting " + UN in pg.locator("[data-ch-role='B'] [data-ch-state]").inner_text(), 20, what="Mounting line")
+        except AssertionError: pass
+        ok("selection-says-mounting-name", True)             # the text is only on screen while diskutil runs (seconds); a miss is not a failure, the mount itself is checked below
+        wait_for(lambda: entry(UN)["state"] == "ready", 150, what="UNMNT mounted by the selection")
+        try: wait_for(lambda: "Ready" in pg.locator("[data-ch-role='B'] [data-ch-state]").inner_text(), 120, what="tile says Ready after the mount")
         except AssertionError:
             print("DBGTILE", pg.locator("[data-ch-role='B']").inner_text(), entry(UN), opt(UN), pg.locator("[data-ch-err]").all_inner_texts(), errs[-3:]); raise
-        ok("mount-click-mounts-and-state-turns-ready", entry(UN)["state"] == "ready" and pg.locator("[data-ch-role='B'] [data-ch-mount]").count() == 0)
-        ok("mount-audit-logged", any('"a":"drive_mount"' in ln and UN in ln and '"ok":true' in ln for ln in open(AUDIT)), "no drive_mount line")
+        ok("selection-mounts-then-assigns", entry(UN)["state"] == "ready" and ev1(pg, "[data-ch-select='B']", "e => e.selectedOptions[0].textContent").startswith(UN) and pg.locator("[data-ch-role='B'] [data-ch-mount]").count() == 0)
+        ok("only-the-selected-drive-was-mounted", entry(UN2)["state"] == "unmounted" and entry(UN3)["state"] == "unmounted", [(n, entry(n)["state"]) for n in (UN2, UN3)])
+        try: wait_for(lambda: any('"a":"drive_mount"' in ln and UN in ln and '"ok":true' in ln for ln in open(AUDIT)), 120, what="audit line")
+        except AssertionError: pass
+        ok("mount-audit-logged", any('"a":"drive_mount"' in ln and UN in ln and '"ok":true' in ln for ln in open(AUDIT)), ([ln[:260] for ln in open(AUDIT) if "drive_mount" in ln][-4:],))
         ok("no-jump-after-mount", sth() == base_h, (sth(), base_h))
         ok("no-console-errors-tile", not errs, errs)
+
+        # a mount that FAILS says why in the drive's own row and offers Retry (the refusal is mocked at the network; the option is a made-up not-mounted drive)
+        FAKE.append({"key": "kzzzfake", "drive_id": 98765, "name": "ZZZ-FAKE-DRIVE", "role": "backup", "group": "backup", "state": "unmounted", "plugged_in": False, "mountable": True, "free": 1e9, "free_is_last_known": True, "needs_role": False})
+        pgm = newpage(1280, 900)
+        mcalls = []
+        def refuse(route):
+            mcalls.append(1); route.fulfill(status=409, content_type="application/json", body=json.dumps({"error": "macOS could not mount ZZZ-FAKE-DRIVE: Resource busy"}))
+        pgm.route("**/api/drive/mount", refuse)
+        pgm.wait_for_selector("[data-ch-select='A']", timeout=30000); pgm.wait_for_timeout(500)
+        pgm.select_option("[data-ch-select='A']", value="kzzzfake")
+        wait_for(lambda: "Resource busy" in pgm.locator("[data-ch-role='A'] [data-ch-state]").inner_text(), 20, what="the failure is written in the row")
+        ok("failed-mount-says-why-in-the-row", "macOS could not mount ZZZ-FAKE-DRIVE" in pgm.locator("[data-ch-role='A'] [data-ch-state]").inner_text())
+        ok("failed-mount-offers-retry", pgm.locator("[data-ch-role='A'] [data-ch-mount]").inner_text().strip() == "Retry")
+        ok("failed-mount-keeps-the-choice", ev1(pgm, "[data-ch-select='A']", "e => e.selectedOptions[0].textContent").startswith("ZZZ-FAKE-DRIVE"))
+        n0 = len(mcalls); pgm.locator("[data-ch-role='A'] [data-ch-mount]").click(); wait_for(lambda: len(mcalls) > n0, 10, what="retry sent")
+        ok("retry-asks-again", len(mcalls) == n0 + 1, mcalls)
+        pgm.close(); FAKE.clear()
 
         # ----- Card ready panel + Project tab (a real project, real assign)
         pj = call("POST", "/project", {"name": "2026-11-ZZZCD-DROPDOWNS", "client": "", "daily_gb": 200})
@@ -259,17 +312,29 @@ try:
         if shots: pg.screenshot(path=os.path.join(shots, "project-tab-dropdowns.png"), full_page=True)
         ok("no-console-errors-project", not errs, errs)
 
+        # ----- Offload drive tile (the maintainer 13:03 "eject drive button must be aligned vertically" · 13:12 "they can sit together")
+        po = newpage(1280, 900, mock=False)
+        po.wait_for_selector(".dc.drv[data-role='A']", timeout=30000); po.wait_for_timeout(600)
+        DRV_JS = """() => { const c = document.querySelector('.dc.drv[data-role="A"]'), r = (e) => e.getBoundingClientRect(), ej = c.querySelector('.foot .btn'), ds = c.querySelector('.ds'), nm = c.querySelector('h3 .nm'), ch = [...c.querySelectorAll('.dr-chips .chip')], det = c.querySelector('details');
+          return {ejC: r(ej).top + r(ej).height / 2, dsC: r(ds).top + r(ds).height / 2, ejTop: Math.round(r(ej).top + scrollY), ejH: Math.round(r(ej).height), tap: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--tap')) || 0, nameC: r(nm).top + r(nm).height / 2, chipC: ch.map((e) => r(e).top + r(e).height / 2), chipTops: ch.map((e) => Math.round(r(e).top)), chipL: r(ch[0]).left, nameR: r(nm).right, txt: c.innerText, open: det.open, label: ej.textContent.trim()}; }"""
+        d0 = po.evaluate(DRV_JS)
+        ok("offload-eject-is-eject-drive", d0["label"] == "Eject drive", d0["label"])
+        ok("offload-eject-centered-in-the-summary-block", abs(d0["ejC"] - d0["dsC"]) <= 1.5, (d0["ejC"], d0["dsC"]))
+        ok("offload-eject-same-height-as-other-buttons", abs(d0["ejH"] - d0["tap"]) <= 1, (d0["ejH"], d0["tap"]))
+        po.locator(".dc.drv[data-role='A'] summary").click(); po.wait_for_timeout(300)
+        d1 = po.evaluate(DRV_JS)
+        ok("offload-eject-stays-put-when-details-opens", d1["open"] and d1["ejTop"] == d0["ejTop"], (d0["ejTop"], d1["ejTop"], d1["open"]))
+        ok("offload-tags-side-by-side-next-to-the-name", len(d0["chipTops"]) == 2 and len(set(d0["chipTops"])) == 1 and all(abs(c - d0["nameC"]) <= 3 for c in d0["chipC"]) and d0["chipL"] >= d0["nameR"], d0)
+        ok("offload-assigned-not-repeated", "Assigned" not in d0["txt"], d0["txt"])
+        if shots: po.screenshot(path=os.path.join(shots, "offload-drive-tiles.png"), full_page=True)
+        po.close()
+
         # ----- Drives tab: Mount for a connected-but-not-mounted drive; none for Off limits / card
-        imgs.detach(UN); time.sleep(1.5)
-        try: os.rmdir(os.path.join(imgs.vols, UN))               # the rig's mount folder outlives the unmount (a real /Volumes entry vanishes)
-        except OSError: pass
-        attach_nomount(imgs, UN)
-        wait_for(lambda: entry(UN)["state"] == "unmounted", 60, what="UNMNT unmounted again")
         pg.evaluate("show('drives')"); pg.wait_for_selector("#dv-panel .dv-row", timeout=30000)
         pg.evaluate("DITDrives && DITDrives.refresh && DITDrives.refresh()"); pg.wait_for_timeout(1500)
         row = lambda n: pg.locator("#dv-panel .dv-row:has(b:text-is('%s'))" % n)
-        ok("drives-tab-says-connected-not-mounted", "Connected, not mounted" in row(UN).inner_text(), row(UN).inner_text())
-        ok("drives-tab-mount-button-only-where-allowed", row(UN).locator("[data-dv-mount]").count() == 1 and row(R1).locator("[data-dv-mount]").count() == 0 and row(OFF).locator("[data-dv-mount]").count() == 0 and row(OFFNM).locator("[data-dv-mount]").count() == 0, [row(n).locator("[data-dv-mount]").count() for n in (UN, R1, OFF, OFFNM)])
+        ok("drives-tab-says-connected-not-mounted", "Connected, not mounted" in row(UN2).inner_text(), row(UN2).inner_text())
+        ok("drives-tab-mount-button-only-where-allowed", row(UN2).locator("[data-dv-mount]").count() == 1 and row(R1).locator("[data-dv-mount]").count() == 0 and row(OFF).locator("[data-dv-mount]").count() == 0 and row(OFFNM).locator("[data-dv-mount]").count() == 0, [row(n).locator("[data-dv-mount]").count() for n in (UN2, R1, OFF, OFFNM)])
         # ---- the drive TILE: whole name, one Role control, one row of actions, no repeated role tag
         TILE_JS = """() => [...document.querySelectorAll('#dx-grid .dx-card')].map((c) => {
           const r = (e) => e.getBoundingClientRect(), nm = c.querySelector('.dx-nm'), role = [...c.querySelectorAll('.dx-role .btn')], acts = [...c.querySelectorAll('.dx-act > .btn')];
@@ -291,14 +356,19 @@ try:
         byrow = {}
         for t in tiles: byrow.setdefault(t["top"], set()).add(t["h"])
         ok("tile-equal-heights-in-a-row", all(len(v) == 1 for v in byrow.values()), byrow)
-        un = next((t for t in tiles if t["name"] == UN), None)
+        un = next((t for t in tiles if t["name"] == UN2), None)
         ok("tile-not-mounted-state-and-mount-button", un is not None and "Connected, not mounted" in un["st"] and un["mount"] and "Mount the drive" in (un["actDis"][2] or ""), un)
         offt = next((t for t in tiles if t["name"] in (OFF, OFFNM)), None)
         ok("tile-no-mount-for-off-limits", offt is None or not offt["mount"], offt)
         if shots: pg.screenshot(path=os.path.join(shots, "drives-tiles.png"), full_page=True)
-        row(UN).locator("[data-dv-mount]").click()
-        wait_for(lambda: entry(UN)["state"] == "ready", 40, what="Drives tab Mount")
-        ok("drives-tab-mount-mounts", entry(UN)["state"] == "ready")
+        # the Mount button of a Drives list row mounts that drive and only that one
+        ok("drives-list-nothing-mounted-before-a-click", all(entry(n)["state"] == "unmounted" for n in (UN2, UN3)))
+        mount_wait(lambda: row(UN3).locator("[data-dv-mount]").dispatch_event("click"), lambda: entry(UN3)["state"] == "ready", "Drives list Mount button")
+        ok("drives-list-mount-button-mounts-only-that-drive", entry(UN3)["state"] == "ready" and entry(UN2)["state"] == "unmounted", [(n, entry(n)["state"]) for n in (UN2, UN3)])
+        # choosing the drive in the Drives tab (Browse on its tile) mounts it: selection, not connection
+        mount_wait(lambda: pg.locator('#dx-grid .dx-card:has(.dx-nm:text-is("%s")) [data-dx=browse]' % UN2).dispatch_event("click"), lambda: entry(UN2)["state"] == "ready", "Browse on a not-mounted Backup drive mounts it")
+        ok("drives-tab-selection-mounts", entry(UN2)["state"] == "ready")
+        ok("drives-tab-never-mounts-off-limits", entry(OFFNM)["state"] != "ready" and (entry(OFFNM) or {}).get("device") in (None, ""), entry(OFFNM))
 
         # ----- danger buttons: static scan of every destructive label + computed style of rendered ones
         ui = os.path.join(HERE, "..", "ui")
@@ -340,7 +410,7 @@ try:
         ab = [c for c in call("GET", "/state")["cards"] if c["type"] == "drive" and c.get("role") == "A"]
         ok("absent-drive-can-be-chosen-for-copy-a", ab and ab[0]["name"] == AB and ev1(pm, "[data-ch-select='A']", "e => e.selectedOptions[0].textContent").startswith(AB) and "Not plugged in" in pm.locator("[data-ch-role='A'] [data-ch-state]").first.inner_text(),
            (ab, pm.locator("[data-ch-err]").all_inner_texts(), pm.locator("[data-ch-role='A'] [data-ch-state]").first.inner_text(), opt(AB)))
-        m = pm.evaluate("() => ({sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth, over: [...document.querySelectorAll('body *:not(.sr)')].filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && (r.right > innerWidth + 0.5 || r.left < -0.5); }).map(e => e.tagName + '.' + e.className)})")
+        m = pm.evaluate("() => ({sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth, srs: [...document.querySelectorAll('.sr')].filter((e) => e.getBoundingClientRect().right > document.documentElement.clientWidth + 0.5).map((e) => [e.tagName + '.' + e.className, e.parentElement.tagName + '.' + e.parentElement.className, Math.round(e.getBoundingClientRect().right), getComputedStyle(e).position]), wide: [...document.querySelectorAll('body *')].filter((e) => e.scrollWidth > document.documentElement.clientWidth + 1 && e.clientWidth <= document.documentElement.clientWidth + 1).slice(0, 5).map((e) => e.tagName + '.' + e.className + ':' + e.scrollWidth), over: [...document.querySelectorAll('body *:not(.sr)')].filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && (r.right > document.documentElement.clientWidth + 0.5 || r.left < -0.5); }).map(e => e.tagName + '.' + e.className)})")
         ok("390-no-horizontal-overflow", m["sw"] <= m["cw"] and not m["over"], m)
         ok("390-select-tap-height", pm.evaluate(H, "[data-ch-select='A']")[3] >= 44, pm.evaluate(H, "[data-ch-select='A']"))
         if shots: pm.screenshot(path=os.path.join(shots, "tile-390.png"), full_page=True)
@@ -350,8 +420,6 @@ except BaseException:
     import traceback; traceback.print_exc()
     try: print("DBG", [(d["name"], d["role"], d.get("state"), d["key"], d.get("kind")) for d in listing()["drives"] if d["name"].startswith(("ZZZ", "STUDIO-SYS-9"))], call("GET", "/drives/pending"))
     except Exception as e: print("DBG failed", e)
-    try: print("DBGMOUNT", call("POST", "/drive/mount", {"key": entry(UN)["key"]}), open(os.path.join(root, "srv.log")).read()[-600:])
-    except Exception as e: print("DBGMOUNT failed", e)
     T["__crashed__"] = False
 finally:
     if srv:

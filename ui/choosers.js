@@ -8,7 +8,7 @@
    with the reason, so one drive is never both A and B. "None" empties the slot. NOTHING blocks: a drive that is not mounted can be chosen (for later) and, on his click, mounted (Mount button
    under the dropdown, POST /api/drive/mount). Assigning starts nothing by itself. Uses esc, fb, api, poll, toast, show, S (app.js). */
 (() => {
-  let err = '', busy = false, staged = { A: null, B: null }, note = {}, mounting = null;
+  let err = '', busy = false, staged = { A: null, B: null }, note = {}, mounting = null, mountErr = {};
   const STATE = { ready: 'Ready', unmounted: 'Connected, not mounted', absent: 'Not plugged in' };
   const proj = () => (S.st && S.st.project) || null;
   const assigned = (role) => ((S.st && S.st.cards) || []).find((x) => x.type === 'drive' && x.role === role) || null;
@@ -51,9 +51,10 @@
     const n = note[role];
     if (!cur) return `<span class="muted" data-ch-state>${esc(n || 'No backup drive chosen for Copy ' + role)}</span>`;
     const st = stOf(cur);
-    const msg = n || (mounting && mounting.key === idOf(cur) ? 'Mounting…' : STATE[st] + (cur.free != null && st !== 'unmounted' ? ' · ' + freeTxt(cur) : ''));
+    const isM = mounting && mounting.key === idOf(cur) && st !== 'ready', me = mountErr[idOf(cur)];
+    const msg = n || (isM ? 'Mounting ' + cur.name + '…' : me && st !== 'ready' ? me : STATE[st] + (cur.free != null && st !== 'unmounted' ? ' · ' + freeTxt(cur) : ''));
     const mnt = st === 'unmounted' && cur.mountable && !S.ro && !(mounting && mounting.key === idOf(cur))
-      ? `<button type="button" class="btn" data-ch-mount="${esc(cur.key)}" ${dis}>Mount</button>` : '';
+      ? `<button type="button" class="btn" data-ch-mount="${esc(cur.key)}" ${dis}>${me ? 'Retry' : 'Mount'}</button>` : '';
     return `<span class="ch-stt${st === 'ready' ? ' ok' : ''}" data-ch-state data-st="${st}">${esc(msg)}</span>${mnt}`;
   }
   function box(role, c, dis) {
@@ -118,25 +119,34 @@
       if (!fresh || !fresh.drive_id) { note[role] = d.name + ' is now a backup drive. It can be chosen for Copy ' + role + ' once it is plugged in and mounted.'; toast(d.name + ' is a backup drive now'); repaintTiles(); return; }
       d = fresh;
     }
+    if (stOf(d) === 'unmounted' && d.mountable && !S.ro) {                 /* choosing a connected-but-not-mounted drive mounts it, then assigns it: one step */
+      const r = await doMount(d.key);
+      const f2 = findChoice(idOf(d)); if (f2 && f2.drive_id) d = f2;
+      if (!r.ok && !d.drive_id) { repaintTiles(); return; }
+    }
     await assign(d.drive_id, role);
   }
   const cap = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(r, ms))]);             /* a slow poll never keeps "Mounting" on screen */
-  async function mount(key, btn) {
-    if (busy || mounting) return;
-    const d = findChoice(key) || choicesOf(null).find((x) => x.key === key);
-    mounting = { key: idOf(d || { key }) }; err = ''; repaintTiles();
-    try { const r = await api('/drive/mount', { key }); toast((r && r.text) || 'Mounted'); }
-    catch (e) { err = e.message || 'That drive could not be mounted.'; mounting = null; repaintTiles(); return; }
+  /* Mount one drive (POST /api/drive/mount, his selection or his click only). Says "Mounting NAME…" while it runs; a failure is written in the drive's own row with a Retry button. -> {ok, msg} */
+  async function doMount(key) {
+    if (mounting) return { ok: false, msg: 'Another drive is being mounted.' };
+    const d = findChoice(key) || choicesOf(null).find((x) => x.key === key), id = idOf(d || { key });
+    mounting = { key: id }; err = ''; delete mountErr[id]; repaintTiles();
+    let ok = true, msg = '';
+    try { const r = await api('/drive/mount', { key }); msg = (r && r.text) || 'Mounted'; toast(msg); }
+    catch (e) { ok = false; msg = e.message || 'That drive could not be mounted.'; mountErr[id] = msg; mounting = null; repaintTiles(); return { ok, msg }; }
     try {
-      for (let i = 0; i < 12; i++) {                      /* macOS mounts at once, the app notices on its next volume scan */
+      for (let i = 0; i < 6; i++) {                      /* macOS mounts at once, the app notices on its next volume scan */
         await new Promise((r) => setTimeout(r, 700)); await cap(poll(), 4000); await cap(fetchOptions(), 4000);
         const f = findChoice(key) || choicesOf(null).find((x) => x.key === key);
-      if (f && stOf(f) === 'ready') break;
+        if (f && stOf(f) === 'ready') break;
       }
     } catch (e) { /* a poll that failed once: the finally below still clears the "Mounting" line */ }
     finally { mounting = null; repaintTiles(); }
     if (window.DITDrives && DITDrives.refresh) { try { DITDrives.refresh(); } catch (x) {} }
+    return { ok, msg };
   }
+  async function mount(key) { if (busy) return; await doMount(key); }              /* the Mount / Retry button under a dropdown */
   async function clear(role) {                         /* his undo of a wrong choice: the slot is emptied, nothing on the drive is touched */
     if (busy) return;
     const p = proj();
@@ -182,5 +192,5 @@
   });
   const sig = () => (staged.A ? idOf(staged.A) : '') + ':' + (staged.B ? idOf(staged.B) : '') + ':' + err + ':' + (busy ? '1' : '0') + ':' + (mounting ? mounting.key : '') + ':' + (note.A || '') + (note.B || '');
   const driveIdOf = (val) => { const d = findChoice(val); return d && d.drive_id && !d.needs_role ? d.drive_id : null; };        /* the instant layer paints a guess for a drive that needs no role step */
-  window.DITChoosers = { driveIdOf, html, assign, pick, clear, mount, fetchOptions, flushToProject, slot, hasReadyDrive, sig, state: () => ({ err, busy, staged }) };
+  window.DITChoosers = { driveIdOf, html, assign, pick, clear, mount, doMount, fetchOptions, flushToProject, slot, hasReadyDrive, sig, state: () => ({ err, busy, staged }) };
 })();

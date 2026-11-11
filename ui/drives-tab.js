@@ -122,6 +122,19 @@
       return `<button type="button" class="btn${cur === r ? ' pri' : ''}" data-dx="role" data-key="${esc(d.key)}" data-dkey="${esc(rr ? rr.key : '')}" data-role="${r}" data-cur="${esc(cur)}" data-name="${esc(d.name)}" aria-pressed="${cur === r}" ${off ? 'disabled' : ''}${!rr ? ' title="Not remembered yet: plug it in once to give it a role"' : (r === 'card' && rr.card_allowed === false ? ` title="${esc(rr.card_blocked_why || 'This drive can never be a camera card.')}"` : '')}>${w}</button>`;
     }).join('')}</div>`;
   }
+  /* Mount a connected-but-not-mounted drive at the moment HE chooses it: Backup role chosen on its tile, Browse / the file browser opened on it, or its Mount button.
+     Never on connect, never for Off limits / Ignore / card drives (the server refuses those too). Says what it does; a failure says why. */
+  const mounting = new Set();
+  async function mountOnSelect(key) {
+    const d = (DX.cards || []).find((x) => x.key === key); if (!d || d.attached || S.ro || mounting.has(key)) return;
+    const rr = window.DITDrives && DITDrives.rowFor ? DITDrives.rowFor(d) : null;
+    if (!rr || rr.state !== 'unmounted' || !rr.mountable || rr.role !== 'backup') return;
+    mounting.add(key); toast('Mounting ' + d.name + '…', 4000);
+    try { const r = await post('/drive/mount', { key: rr.key }); toast((r && r.text) || (d.name + ' is mounted.')); }
+    catch (er) { toast(er.message, 7000); }
+    mounting.delete(key);
+    for (const ms of [900, 2200, 5000]) setTimeout(() => { syncRole().catch(() => {}); }, ms);
+  }
   async function setCardRole(b) {
     const key = b.dataset.dkey, role = b.dataset.role, nm = b.dataset.name;
     const go = async (flag) => {
@@ -129,6 +142,7 @@
       try { await api('/drives/' + encodeURIComponent(key) + '/choose', flag ? { role, [flag]: true } : { role }); }
       catch (er) { if (revert) revert(); throw er; }                                        /* a refusal puts the old paint back, the caller shows the reason */
       await syncRole();
+      if (role === 'target') mountOnSelect(b.dataset.key);                              /* Backup chosen on a connected-but-not-mounted drive: mount it */
     };
     if (b.dataset.cur === 'off_limits') {                                                /* leaving Off limits: ONE plain warning with the button for his second step */
       return askMsg(nm + ' is set to Off limits so the app never reads it. Changing this lets the app read it.', 'Change it anyway', () => go(role === 'target' ? 'confirm_leave_off_limits' : ''), 'Saved: ' + role);
@@ -395,11 +409,11 @@
   function paintBackup() {
     const h = $('#dx-bk'); if (!h) return;
     const byName = new Map();
-    (DX.known || []).filter((k) => k.role === 'target').forEach((k) => byName.set(k.name, { name: k.name, meta: [k.size != null ? fb(k.size) : '', k.fs || ''].filter(Boolean).join(' · '), attached: !!k.attached, copies: [] }));
+    (DX.known || []).filter((k) => k.role === 'target').forEach((k) => byName.set(k.name, { name: k.name, meta: [k.size != null ? fb(k.size) : '', k.fs || ''].filter(Boolean).join(' · '), attached: !!k.attached, unm: k.state === 'unmounted', copies: [] }));
     const att = new Map(((S.st && S.st.cards) || []).filter((c) => c.type === 'drive').map((c) => [c.name, c.attached]));
     ((DX.proj && DX.proj.drives) || []).forEach((p) => { const e = byName.get(p.name) || { name: p.name, meta: '', attached: !!att.get(p.name), copies: [] }; e.copies.push('Copy ' + p.role); byName.set(p.name, e); });
     const pj = S.st && S.st.project ? S.st.project.name : '';
-    h.innerHTML = byName.size ? [...byName.values()].map((e) => `<div class="dx-bk"><b>${esc(e.name)}</b><span class="muted small">${esc(e.meta)}</span><span class="dx-pl"><i class="dot"${e.attached ? ' data-on="1"' : ''} aria-hidden="true"></i>${e.attached ? 'Plugged in' : 'Not plugged in'}</span>${e.copies.map((c) => `<span class="chip ok">${esc(c)}${pj ? ' for ' + esc(pj) : ''}</span>`).join('')}</div>`).join('') + '<p class="muted small dx-note">Offloads are copied onto these. Pick Copy A or Copy B for a project in Setup.</p>'
+    h.innerHTML = byName.size ? [...byName.values()].map((e) => `<div class="dx-bk"><b>${esc(e.name)}</b><span class="muted small">${esc(e.meta)}</span><span class="dx-pl"><i class="dot"${e.attached ? ' data-on="1"' : ''} aria-hidden="true"></i>${e.attached ? 'Plugged in' : e.unm ? 'Connected, not mounted' : 'Not plugged in'}</span>${e.copies.map((c) => `<span class="chip ok">${esc(c)}${pj ? ' for ' + esc(pj) : ''}</span>`).join('')}</div>`).join('') + '<p class="muted small dx-note">Offloads are copied onto these. Pick Copy A or Copy B for a project in Setup.</p>'
       : '<p class="muted">No backup drive yet. Plug a drive in and choose “Use as a backup drive” when it asks.</p>';
     h.insertAdjacentHTML('beforeend', '<div id="fm-du">' + (window.DITFormat ? DITFormat.duHtml() : '') + '</div>');      /* FORMAT: the Disk Utility row (a new drive macOS cannot write to) */
   }
@@ -481,7 +495,7 @@
         return;
       }
       case 'restore': try { await post('/index/restore', { drives: [key] }); toast('Restored'); } catch (er) { toast(er.message, 5000); } return loadAll();
-      case 'browse': if (window.DITBrowser) return DITBrowser.open({ t: 'drive', key, opener: b }); return openDrawer(key, 'files', b);          /* the file browser (ui/browser.js); the drawer stays for History and as the fallback */
+      case 'browse': mountOnSelect(key); if (window.DITBrowser) return DITBrowser.open({ t: 'drive', key, opener: b }); return openDrawer(key, 'files', b);          /* the file browser (ui/browser.js); the drawer stays for History and as the fallback */
       case 'history': return openDrawer(key, 'history', b);
       case 'reindex': return openPop(b);
       case 'pop-cancel': return closePop(true);
@@ -529,5 +543,5 @@
   document.addEventListener('mousedown', (e) => { if (DX.pop && !e.target.closest('#dx-pop,[data-dx="reindex"]')) closePop(false); });
   addEventListener('resize', () => { if (DX.pop) place(); });
   addEventListener('scroll', () => { if (DX.pop) place(); }, true);
-  window.DITDrivesTab = { reload: loadAll, syncRole, applyOptimistic, state: DX, kindOf, paint: paintCards, util: { when, span, files, mc, ico, kindKey, KIND_WORD, KOF, F, res, fps, audio, dur, facts, thumbOf, typeImg, picOf, pd, N, cap, days, kindOf } };      /* the file browser (ui/browser.js) reuses these */
+  window.DITDrivesTab = { mountOnSelect, reload: loadAll, syncRole, applyOptimistic, state: DX, kindOf, paint: paintCards, util: { when, span, files, mc, ico, kindKey, KIND_WORD, KOF, F, res, fps, audio, dur, facts, thumbOf, typeImg, picOf, pd, N, cap, days, kindOf } };      /* the file browser (ui/browser.js) reuses these */
 })();
