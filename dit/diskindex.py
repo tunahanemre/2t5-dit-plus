@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS ix_cur(id INTEGER PRIMARY KEY, drive_key TEXT NOT NUL
 CREATE INDEX IF NOT EXISTS ix_cur_drive ON ix_cur(drive_key, path);
 CREATE INDEX IF NOT EXISTS ix_cur_ns ON ix_cur(name, size);
 CREATE VIRTUAL TABLE IF NOT EXISTS ix_fts USING fts5(name, path, content='ix_cur', content_rowid='id', tokenize="unicode61 remove_diacritics 2 tokenchars '-:./_'", prefix='2 3');
+CREATE TABLE IF NOT EXISTS ix_dir(drive_key TEXT NOT NULL, path TEXT NOT NULL, mtime INTEGER, user_created INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(drive_key, path)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS px_drive(slot INTEGER NOT NULL, key TEXT NOT NULL, peer TEXT, name TEXT, serial TEXT, uuid TEXT, capacity INTEGER, kind TEXT, last_seen TEXT, attached INTEGER, files INTEGER, snap_id INTEGER, snap_finished TEXT, pulled TEXT, PRIMARY KEY(slot,key));
 CREATE TABLE IF NOT EXISTS px_cur(slot INTEGER NOT NULL, drive_key TEXT NOT NULL, path TEXT NOT NULL, name TEXT NOT NULL, size INTEGER, mtime INTEGER, PRIMARY KEY(slot,drive_key,path)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS px_stage(slot INTEGER NOT NULL, drive_key TEXT NOT NULL, path TEXT NOT NULL, name TEXT NOT NULL, size INTEGER, mtime INTEGER);
@@ -418,6 +419,7 @@ class DiskIndex:
             c.execute("INSERT INTO ix_afts(rowid,name,path) SELECT id,name,path FROM ix_acur WHERE archive_id=?", (aid,))
             c.execute("INSERT INTO ix_fts(ix_fts,rowid,name,path) SELECT 'delete', id, name, path FROM ix_cur WHERE drive_key=?", (key,))
             c.execute("DELETE FROM ix_cur WHERE drive_key=?", (key,))
+            c.execute("DELETE FROM ix_dir WHERE drive_key=?", (key,))
             c.execute("UPDATE ix_drive SET project=NULL WHERE key=?", (key,))
             c.execute("COMMIT")
         except BaseException:
@@ -453,6 +455,7 @@ class DiskIndex:
             if empty_current:
                 c.execute("INSERT INTO ix_fts(ix_fts,rowid,name,path) SELECT 'delete', id, name, path FROM ix_cur WHERE drive_key=?", (key,))
                 c.execute("DELETE FROM ix_cur WHERE drive_key=?", (key,))
+                c.execute("DELETE FROM ix_dir WHERE drive_key=?", (key,))
             c.execute("COMMIT")
         except BaseException:
             try: c.execute("ROLLBACK")
@@ -478,6 +481,7 @@ class DiskIndex:
                 c.execute("BEGIN IMMEDIATE")
                 c.execute("INSERT INTO ix_fts(ix_fts,rowid,name,path) SELECT 'delete', id, name, path FROM ix_cur WHERE drive_key=?", (old_key,))
                 c.execute("DELETE FROM ix_cur WHERE drive_key=?", (old_key,))
+                c.execute("DELETE FROM ix_dir WHERE drive_key=?", (old_key,))
                 if new_key != old_key:
                     d = c.execute("SELECT removed_at, restored_at FROM ix_drive WHERE key=?", (old_key,)).fetchone()
                     if d is not None:
@@ -591,6 +595,7 @@ class DiskIndex:
                 if mode == "new_project":
                     archived = self._archive_current(key, d, project)
                 self.apply_stage(key, started, errors, extra={"mode": mode, "project_archived": project, "archive_id": archived} if mode == "new_project" else None)
+                self._prune_missing_dirs(key, mount)
         except Exception as ex:
             msg = "%s: %s" % (type(ex).__name__, ex)
             if archived:
@@ -804,10 +809,56 @@ class DiskIndex:
             row["probe"] = {"error": "the drive is not plugged in"}
         return row
 
+    # ---- manual folders in the saved index (ix_dir) ------------------------------------------------------------------------------
+    def add_folder(self, key, path, mtime=None, user_created=True):
+        """Record an empty / manually created folder in the drive's saved index so `/api/index/browse` shows it right away (and while unplugged)."""
+        rel = normalize_path(path)
+        if not key or not rel:
+            raise BadPath("a folder path inside the drive is required")
+        ts = int(mtime if mtime is not None else time.time())
+        with self.lock, self._c() as c:
+            c.execute("INSERT INTO ix_dir(drive_key,path,mtime,user_created) VALUES(?,?,?,?) ON CONFLICT(drive_key,path) DO UPDATE SET "
+                      "mtime=COALESCE(excluded.mtime,ix_dir.mtime), user_created=MAX(ix_dir.user_created,excluded.user_created)",
+                      (key, rel, ts, 1 if user_created else 0))
+        return {"drive_key": key, "path": rel, "name": rel.split("/")[-1], "mtime": ts, "user_created": bool(user_created)}
+
+    def is_user_folder(self, key, path):
+        """True when `path` on `key` was created manually in the browser (`ix_dir.user_created = 1`)."""
+        rel = normalize_path(path)
+        if not key or not rel:
+            return False
+        with self._c() as c:
+            r = c.execute("SELECT user_created FROM ix_dir WHERE drive_key=? AND path=?", (key, rel)).fetchone()
+        return bool(r and r["user_created"])
+
+    def rename_folder(self, key, old_path, new_path, mtime=None):
+        """Update `ix_dir` (and any nested saved folders) after a user-created folder is renamed."""
+        old_rel, new_rel = normalize_path(old_path), normalize_path(new_path)
+        if not key or not old_rel or not new_rel:
+            raise BadPath("both folder paths are required")
+        ts = int(mtime if mtime is not None else time.time())
+        old_pre, new_pre = old_rel + "/", new_rel + "/"
+        with self.lock, self._c() as c:
+            c.execute("UPDATE ix_dir SET path=?, mtime=? WHERE drive_key=? AND path=?", (new_rel, ts, key, old_rel))
+            subs = c.execute("SELECT path FROM ix_dir WHERE drive_key=? AND path>=? AND path<?", (key, old_pre, old_pre + "\U0010ffff")).fetchall()
+            for r in subs:
+                c.execute("UPDATE ix_dir SET path=? WHERE drive_key=? AND path=?", (new_pre + r["path"][len(old_pre):], key, r["path"]))
+
+    def _prune_missing_dirs(self, key, mount):
+        """During a refresh scan of an attached drive, keep saved `ix_dir` folders that still exist on disk (even if empty) and drop any that no longer exist."""
+        if not mount or not os.path.isdir(mount):
+            return
+        with self.lock, self._c() as c:
+            rows = c.execute("SELECT path FROM ix_dir WHERE drive_key=?", (key,)).fetchall()
+            gone = [r["path"] for r in rows if not os.path.isdir(os.path.join(mount, r["path"]))]
+            if gone:
+                c.executemany("DELETE FROM ix_dir WHERE drive_key=? AND path=?", [(key, p) for p in gone])
+
     # ---- browse and search (live list, one archive, or both) ----------------------------------------------------------------------
     def browse(self, key, path="", limit=500, archive=None, include_archives=False):
         path = normalize_path(path); pre = path + "/" if path else ""
         arch = None
+        dir_rows = ()
         with self._c() as c:
             if archive is not None:
                 a = c.execute("SELECT * FROM ix_archive WHERE id=?", (int(archive),)).fetchone()
@@ -818,6 +869,7 @@ class DiskIndex:
                 rows = c.execute("SELECT path,size,mtime FROM ix_acur WHERE archive_id=? AND path>=? AND path<?", (int(archive), pre, pre + "\U0010ffff")).fetchall()
             else:
                 rows = c.execute("SELECT path,size,mtime FROM ix_cur WHERE drive_key=? AND path>=? AND path<?", (key, pre, pre + "\U0010ffff")).fetchall()
+                dir_rows = c.execute("SELECT path,mtime,user_created FROM ix_dir WHERE drive_key=? AND path>=? AND path<?", (key, pre, pre + "\U0010ffff")).fetchall()
             d = c.execute("SELECT name, attached FROM ix_drive WHERE key=?", (key,)).fetchone()
         folders, files = {}, []
         for r in rows:
@@ -827,6 +879,17 @@ class DiskIndex:
             else:
                 files.append({"name": rest, "size": r["size"], "mtime": r["mtime"], "path": r["path"], "drive_key": key, "drive": d["name"] if d else None, "attached": bool(d["attached"]) if d else False,
                               "archived": arch is not None, **({"archive_id": arch["id"]} if arch else {})})
+        for r in dir_rows:
+            rest = r["path"][len(pre):]
+            if not rest:
+                continue
+            seg = rest.split("/")[0]
+            f = folders.setdefault(seg, {"name": seg, "files": 0, "bytes": 0})
+            if "/" not in rest:
+                if r["mtime"] and not f.get("mtime"):
+                    f["mtime"] = r["mtime"]
+                if r["user_created"]:
+                    f["user_created"] = True
         files = sorted(files, key=lambda x: x["name"])[:limit]
         out = {"path": path, "folders": sorted(folders.values(), key=lambda x: x["name"])[:limit], "files": self._decorate(files)}
         if arch:

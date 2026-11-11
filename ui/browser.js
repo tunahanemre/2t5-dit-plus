@@ -30,6 +30,7 @@
     view: ST.view === 'grid' ? 'grid' : 'list', pv: ST.pv !== false, cols: new Set(ST.cols || COLS.filter((c) => c.on).map((c) => c.k)), sort: ST.sort || 'name', order: ST.order === 'desc' ? 'desc' : 'asc',
     ftop: ST.ftop !== false, hid: !!ST.hid, inc: ST.inc !== false, favs: Array.isArray(ST.favs) ? ST.favs : [], q: '', scope: 'folder', flt: emptyFlt(), results: null, fac: null, total: 0, busy: false, seq: 0, nav: 0,
     typed: { s: '', t: 0 }, menu: null, fp: false, pvOpen: false, side: false, probing: null, err: '',
+    pol: {}, polRo: false, edit: null, bar: null,                          /* pol: what the server says per drive about creating a folder · edit: the inline name field · bar: the message / confirm line */
   };
   const flt = () => B.flt, filtersActive = () => !!(B.flt.kind || B.flt.ext || B.flt.smin || B.flt.smax || B.flt.from || B.flt.to);
   const flatMode = () => !!(B.q.trim() || filtersActive());
@@ -58,6 +59,10 @@
     B.drives = d.drives || []; B.cards = c.cards || []; B.notCopied = c.not_copied || [];
     await Promise.all(B.drives.map(async (x) => { try { const a = await get('/index/' + encodeURIComponent(x.key) + '/archives'); B.arch[x.key] = Array.isArray(a) ? a : a.archives || []; } catch (e) { B.arch[x.key] = []; } }));
   }
+  async function loadPolicy() {                                           /* the server decides which drive may take a folder; it re-checks every rule again on the write itself */
+    try { const j = await get('/fs/mkdir-policy'); B.pol = j.drives || {}; B.polRo = !!j.read_only; } catch (e) { /* keeps the last answer; the write is still checked by the server */ }
+    if (B.open) paintToolbar();
+  }
   async function loadCard(id) {
     if (B.cardData[id]) return B.cardData[id];
     const j = await get('/browser/card/' + encodeURIComponent(id) + '/files');
@@ -82,7 +87,7 @@
     const j = await get('/index/browse?' + qs({ drive: s.key, path, archive: s.t === 'archive' ? s.id : '' }));
     const pre = path ? path + '/' : '';
     const d = driveOf(s.key);
-    const entries = [...(j.folders || []).map((f) => ({ is_dir: true, name: f.name, path: pre + f.name, files: f.files, bytes: f.bytes, src: s })), ...(j.files || []).map((x) => ({ ...x, is_dir: false, path: x.path || pre + x.name, src: s }))];
+    const entries = [...(j.folders || []).map((f) => ({ is_dir: true, name: f.name, path: pre + f.name, files: f.files, bytes: f.bytes, mtime: f.mtime, user_created: !!f.user_created, src: s })), ...(j.files || []).map((x) => ({ ...x, is_dir: false, path: x.path || pre + x.name, src: s }))];
     return { entries, truncated: (j.folders || []).length >= 500 || (j.files || []).length >= 500, archive: j.archive || null, attached: d ? !!d.attached : null };
   }
   async function loadNode(s, path) {
@@ -127,13 +132,16 @@
     const walk = (s, p, depth) => {
       const list = visibleEntries(s, p), n = B.nodes[SID(s) + '|' + p];
       if (!list) { rows.push({ loading: true, depth }); return; }
+      const mkRow = B.edit && B.edit.mode === 'new' && depth === 0 && s === B.src && p === B.path;
+      if (mkRow) rows.push({ edit: B.edit, depth });                       /* the new folder's name field sits first in the list */
       list.forEach((e) => { rows.push({ e, depth }); if (e.is_dir && !e.root && B.view === 'list' && B.expanded.has(ekey(e))) walk(s, e.path, depth + 1); });
-      if (n.err) rows.push({ err: n.err, depth }); else if (!list.length) rows.push({ empty: p ? 'This folder is empty.' : 'Nothing here.', depth }); else if (n.truncated) rows.push({ note: 'Showing the first 500 folders and 500 files. Search or filter to reach the rest.', depth });
+      if (n.err) rows.push({ err: n.err, depth }); else if (!list.length && !mkRow) rows.push({ empty: p ? 'This folder is empty.' : 'Nothing here.', depth }); else if (n.truncated) rows.push({ note: 'Showing the first 500 folders and 500 files. Search or filter to reach the rest.', depth });
     };
     walk(B.src, B.path, 0);
     return (B.rows = rows);
   }
   const entryIdx = () => { const out = []; B.rows.forEach((r, i) => { if (r.e) out.push(i); }); return out; };
+  const nodeOf = (s, p) => B.nodes[SID(s) + '|' + p];
   function findEntry(k) { const r = B.rows.find((x) => x.e && ekey(x.e) === k); return r ? r.e : null; }
 
   /* ---------- search and filters (flat mode) ---------- */
@@ -186,6 +194,9 @@
   function clearSel() { B.sel = new Set(); B.cur = null; B.anchor = null; B.pvOpen = false; }
   async function go(s, path, push, opt) {
     const my = ++B.nav;
+    if (B.edit && B.edit.busy) { /* a write is in flight: it finishes on its own */ } else { B.edit = null; }
+    B.bar = null;
+    if (s.t === 'drive') loadPolicy();                                    /* plugged in or not can change between two folders */
     B.src = s; B.path = path || ''; B.q = ''; B.flt = emptyFlt(); B.results = null; B.fac = null; B.busy = false; B.err = ''; B.scope = s.t === 'all' ? 'all' : 'folder'; B.seq++; clearSel(); B.fp = false;
     if (push !== false) { B.hist = B.hist.slice(0, B.hi + 1); B.hist.push({ s, p: B.path }); B.hi = B.hist.length - 1; }
     paintAll();
@@ -272,7 +283,7 @@
   /* ---------- painting ---------- */
   const $b = (s) => B.root.querySelector(s);
   function paintAll(keepScroll) {
-    paintTitle(); paintSide(); paintToolbar(); paintCrumbs(); paintFilter(); paintRows(keepScroll); paintStatus(); paintPv();
+    paintTitle(); paintSide(); paintToolbar(); paintCrumbs(); paintFilter(); paintRows(keepScroll); paintStatus(); paintPv(); paintBar();
     if (B.open && !B.root.contains(document.activeElement)) focusList();      /* a repainted button must not drop the focus out of the dialog */
   }
   function paintTitle() { const t = $b('#bw-h'); if (t) t.textContent = B.src.t === 'all' ? 'Browse' : srcName(B.src) + (B.path ? ' / ' + B.path.split('/').pop() : ''); }
@@ -315,6 +326,8 @@
     r.querySelectorAll('[data-bw="scope"]').forEach((b) => { b.setAttribute('aria-pressed', String((B.src.t === 'all' ? 'all' : B.scope) === b.dataset.s)); b.disabled = B.src.t === 'all' && b.dataset.s !== 'all'; });
     const fb_ = r.querySelector('[data-bw="filter"]'); fb_.setAttribute('aria-pressed', String(B.fp)); fb_.setAttribute('aria-expanded', String(B.fp)); fb_.textContent = filtersActive() ? 'Filter ·' : 'Filter';
     r.querySelector('[data-bw="info"]').setAttribute('aria-pressed', String(B.pv));
+    const mk = r.querySelector('[data-bw="mk"]'), why = mkWhy(), mw = r.querySelector('#bw-mkwhy');
+    mk.disabled = !!why; mk.title = why || 'New folder (Shift+Cmd+N)'; mw.hidden = !why; mw.textContent = why;
     const q = r.querySelector('#bw-q'); if (document.activeElement !== q && q.value !== B.q) q.value = B.q;
     const star = r.querySelector('[data-bw="pin"]'); const cd = curEntry(); star.disabled = !(cd && cd.is_dir && !cd.root) && !(B.path); star.setAttribute('aria-pressed', String(isFav(...pinTarget())));
   }
@@ -387,7 +400,9 @@
       const cols = B.gcols, ch = TH + GAP, a = Math.max(0, Math.floor(st / ch) - 1) * cols, z = Math.min(B.rows.length, (Math.ceil((st + vh) / ch) + 1) * cols);
       for (let i = a; i < z; i++) html += tileHtml(B.rows[i], i, cols);
     }
+    const oe = lb.querySelector('.bw-ed'), hadFocus = !!oe && document.activeElement === oe, ss = hadFocus ? [oe.selectionStart, oe.selectionEnd] : null;
     lb.innerHTML = html;
+    if (hadFocus) { const ne = lb.querySelector('.bw-ed'); if (ne) { ne.focus({ preventScroll: true }); try { ne.setSelectionRange(ss[0], ss[1]); } catch (x) { /* not selectable */ } } }   /* a scroll repaint must not take the typing away */
     sc.setAttribute('role', grid ? 'listbox' : 'treegrid'); sc.setAttribute('aria-multiselectable', 'true'); lb.setAttribute('aria-rowcount', B.rows.length);
     const cr = B.cur && B.rows.findIndex((r) => r.e && ekey(r.e) === B.cur); if (cr >= 0) sc.setAttribute('aria-activedescendant', 'bw-r' + cr); else sc.removeAttribute('aria-activedescendant');
   }
@@ -399,16 +414,21 @@
     if (r.empty) return `<div class="bw-r bw-l" role="row" ${top}><div class="bw-c" style="padding-left:${pad(r.depth)}px">${esc(r.empty)}</div></div>`;
     if (r.note) return `<div class="bw-r bw-l" role="row" ${top}><div class="bw-c" style="padding-left:${pad(r.depth)}px">${esc(r.note)}</div></div>`;
     if (r.more) return `<div class="bw-r bw-l" role="row" ${top}><div class="bw-c" style="padding-left:${pad(r.depth)}px"><button type="button" class="bw-ch" data-bw="more">Show more (${N(B.results.length)} of ${N(B.total)})</button></div></div>`;
+    if (r.edit) return `<div class="bw-r sel cur" id="bw-r${i}" role="row" ${top} data-i="${i}" aria-selected="true">${cs.map((c) => (c.k === 'name' ? `<div class="bw-c bw-n" role="gridcell" style="padding-left:${8 + r.depth * 18}px"><span class="bw-dc"></span>${ico('folder')}${edInput()}</div>` : '<div class="bw-c" role="gridcell"></div>')).join('')}</div>`;
     const e = r.e, k = ekey(e), sel = B.sel.has(k), open = e.is_dir && !e.root && B.expanded.has(k), f = F(e);
+    const renaming = !!(B.edit && B.edit.mode === 'rename' && B.edit.key === k);
     const sub = narrow() ? `<small>${esc([kindWord(e), e.is_dir ? '' : sizeOf(e), e.mtime ? when(e.mtime) : '', e.is_dir ? files(e.files || 0) : ''].filter(Boolean).join(' · '))}</small>` : '';
     const cells = cs.map((c) => {
-      if (c.k === 'name') return `<div class="bw-c bw-n" role="gridcell" style="padding-left:${8 + r.depth * 18}px">${e.is_dir && !e.root && !flatMode() ? `<span class="bw-dc${open ? ' open' : ''}" data-bw="tw" aria-hidden="true"><svg viewBox="0 0 10 10" width="9" height="9"><path d="M2.4 1.1v7.8L8.2 5z" fill="currentColor"/></svg></span>` : '<span class="bw-dc"></span>'}${e.root && e.attached != null ? `<span class="bw-led">${SYM_LED(e.attached)}</span>` : ''}${pic(e)}<span class="bw-nm" title="${esc(e.name)}">${narrow() ? `<b>${esc(e.name)}</b>${sub}` : mc(e.name)}</span>${starHtml(e)}</div>`;
+      if (c.k === 'name') return `<div class="bw-c bw-n" role="gridcell" style="padding-left:${8 + r.depth * 18}px">${e.is_dir && !e.root && !flatMode() ? `<span class="bw-dc${open ? ' open' : ''}" data-bw="tw" aria-hidden="true"><svg viewBox="0 0 10 10" width="9" height="9"><path d="M2.4 1.1v7.8L8.2 5z" fill="currentColor"/></svg></span>` : '<span class="bw-dc"></span>'}${e.root && e.attached != null ? `<span class="bw-led">${SYM_LED(e.attached)}</span>` : ''}${pic(e)}${renaming ? edInput() : `<span class="bw-nm" title="${esc(e.name)}">${narrow() ? `<b>${esc(e.name)}</b>${sub}` : mc(e.name)}</span>`}${e.pending ? '' : starHtml(e)}</div>`;
       return `<div class="bw-c${c.num ? ' num' : ''}" role="gridcell"${c.k === 'where' || c.k === 'dir' ? ` title="${esc(cell(c, e))}"` : ''}>${esc(cell(c, e))}</div>`;
     }).join('');
     return `<div class="bw-r${sel ? ' sel' : ''}${B.cur === k ? ' cur' : ''}${i % 2 ? ' alt' : ''}" id="bw-r${i}" role="row" ${top} data-i="${i}" aria-selected="${sel}"${e.is_dir && !e.root && !flatMode() ? ` aria-expanded="${open}"` : ''} aria-level="${r.depth + 1}">${cells}</div>`;
   }
+  const edInput = () => `<input class="bw-ed" id="bw-ed" type="text" value="${esc(B.edit.val)}" aria-label="${B.edit.mode === 'new' ? 'Name of the new folder' : 'New name of the folder'}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="255">`;
   function tileHtml(r, i, cols) {
     const ch = TH + GAP, rr = Math.floor(i / cols), cc = i % cols, pos = `style="top:${PAD + rr * ch}px;left:${PAD + cc * ((B.gtw || TW) + GAP)}px;width:${B.gtw || TW}px;height:${TH}px"`;
+    if (r.edit) return `<div class="bw-t sel cur" id="bw-r${i}" role="option" ${pos} data-i="${i}" aria-selected="true"><div class="bw-tp">${pic({ is_dir: true, name: '' }, true)}</div>${edInput()}<small>New folder</small></div>`;
+    if (r.e && B.edit && B.edit.mode === 'rename' && B.edit.key === ekey(r.e)) return `<div class="bw-t sel cur" id="bw-r${i}" role="option" ${pos} data-i="${i}" aria-selected="true"><div class="bw-tp">${pic(r.e, true)}</div>${edInput()}<small>${esc(files(r.e.files || 0))}</small></div>`;
     if (!r.e) { const t = r.loading ? 'Loading…' : r.err || r.empty || r.note || (r.more ? '' : ''); return r.more ? `<div class="bw-t bw-l" ${pos}><button type="button" class="bw-ch" data-bw="more">Show more</button></div>` : `<div class="bw-t bw-l" ${pos}><span>${esc(t)}</span></div>`; }
     const e = r.e, k = ekey(e), sel = B.sel.has(k), f = F(e), line = e.is_dir ? (e.root ? (e.kindLabel || 'drive') : files(e.files || 0)) : [f.codec, f.duration != null && f.duration !== '' ? dur(f.duration) : '', sizeOf(e)].filter(Boolean).join(' · ');
     return `<div class="bw-t${sel ? ' sel' : ''}${B.cur === k ? ' cur' : ''}" id="bw-r${i}" role="option" ${pos} data-i="${i}" aria-selected="${sel}"><div class="bw-tp">${e.root && e.attached != null ? `<span class="bw-led">${SYM_LED(e.attached)}</span>` : ''}${pic(e, true)}</div><b class="bw-tn" title="${esc(e.name)}">${mc(e.name)}</b><small>${esc(line)}</small></div>`;
@@ -520,10 +540,13 @@
     const sel = selected(), items = [];
     if (e.is_dir) items.push({ label: 'Open', act: () => enter(e) }, { label: isFav(e.src, e.path) ? 'Unpin folder' : 'Pin folder', off: !!e.root, act: () => toggleFav(e) });
     else items.push({ label: 'Show details', act: () => showPv(true) }, ...(flatMode() ? [{ label: 'Show in its folder', act: () => toFile(e) }] : []));
+    if (e.is_dir && e.user_created) items.push({ label: 'Rename', off: !!mkWhy() || !!e.pending, act: () => startRename(e) });
+    items.push(...mkItems());
     items.push({ sep: 1 }, { label: 'Copy name', act: () => copy(e.name, 'Name copied') }, { label: 'Copy path', act: () => copy(srcName(e.src) + ' / ' + e.path, 'Path copied') });
     if (sel.length > 1) items.push({ sep: 1 }, { label: N(sel.length) + ' selected', off: true });
     openMenu(null, items.map((it) => it), { x, y });
   }
+  function mkItems() { const why = mkWhy(); return [{ sep: 1 }, { label: 'New folder', off: !!why, act: () => startNew() }, ...(why ? [{ label: why, off: true }] : [])]; }
   async function copy(t, msg) {
     try { await navigator.clipboard.writeText(t); } catch (e) { const a = document.createElement('textarea'); a.value = t; a.setAttribute('readonly', ''); a.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(a); a.select(); try { document.execCommand('copy'); } catch (x) { /* nothing to do */ } a.remove(); }
     toast(msg);
@@ -535,6 +558,83 @@
     keep(); paintSide(); paintRows(); paintToolbar();
   }
 
+  /* ---------- New folder and Rename (the only writes in the browser) ----------
+     The server decides and re-checks everything (POST /api/fs/mkdir and /api/fs/rename: card, Off-limits, boot disk, tailnet view, names, duplicates, Ignore confirm).
+     The page only mirrors that answer so the button says why it is off BEFORE anyone presses it. The name field is in the list (no native dialog, no modal); the folder shows at once. */
+  const edEl = () => $b('#bw-ed');
+  const focusEd = () => { const x = edEl(); if (x) { x.focus({ preventScroll: true }); x.select(); } };
+  function mkWhy() {
+    if (B.src.t !== 'drive') return B.src.t === 'archive' ? 'An archived list is read only' : B.src.t === 'card' ? 'A copied card is read only' : 'Open a drive to create a folder';
+    if (flatMode()) return 'Show the folder again to create a folder here';
+    const p = B.pol[B.src.key];
+    if (!p) return B.polRo ? 'This view cannot create folders' : 'Plug the drive in to create folders';
+    return p.ok ? '' : (p.why || 'Folders cannot be created on this drive');
+  }
+  function paintBar() {
+    const el = $b('#bw-bar'); if (!el) return;
+    const b = B.bar;
+    el.hidden = !b; el.classList.toggle('bad', !!(b && b.bad));
+    if (!b) { el.innerHTML = ''; return; }
+    el.innerHTML = `<span class="bw-bm">${esc(b.msg)}</span>${b.label ? `<button type="button" class="bw-ch pri" data-bw="baract">${esc(b.label)}</button>` : ''}<button type="button" class="bw-ch" data-bw="barx">${b.label ? 'Cancel' : 'OK'}</button>`;
+  }
+  const setBar = (b) => { B.bar = b; paintBar(); };
+  function cancelEdit(refocus) { B.edit = null; setBar(null); paintRows(true); paintStatus(); if (refocus !== false) focusList(); }
+  async function startNew() {
+    if (!B.open) return;
+    if (B.edit) return focusEd();
+    const why = mkWhy();
+    if (why) return setBar({ msg: why, bad: true });
+    const s = B.src, p = B.path;
+    await loadNode(s, p);
+    if (s !== B.src || p !== B.path || B.edit) return;
+    const names = new Set(((nodeOf(s, p) || {}).entries || []).map((e) => e.name.toLowerCase()));
+    let nm = 'New folder', i = 2; while (names.has(nm.toLowerCase())) nm = 'New folder (' + i++ + ')';
+    B.edit = { mode: 'new', val: nm, src: s, path: p, confirm: false, busy: false };
+    clearSel(); setBar(null); $b('#bw-ls').scrollTop = 0; paintAll(true); paintToolbar(); focusEd();
+  }
+  function startRename(e) {
+    if (!e || !e.is_dir || e.root || !e.user_created || e.pending || e.src.t !== 'drive' || mkWhy() || B.edit) return;
+    B.edit = { mode: 'rename', key: ekey(e), val: e.name, src: e.src, path: e.path, name: e.name, confirm: false, busy: false };
+    setBar(null); paintRows(true); focusEd();
+  }
+  async function post(path, body) {
+    try { const r = await fetch('/api' + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); return { ok: r.ok, status: r.status, j: await r.json().catch(() => ({})) }; }
+    catch (e) { return { ok: false, status: 0, j: { error: 'The server did not answer. Nothing was changed.' } }; }
+  }
+  async function commit(confirmIgnore) {
+    const ed = B.edit; if (!ed || ed.busy) return;
+    const val = ed.val, isNew = ed.mode === 'new';
+    if (!isNew && val === ed.name) return cancelEdit();
+    if (confirmIgnore) ed.confirm = true;
+    const s = ed.src, n = nodeOf(s, isNew ? ed.path : ed.path.split('/').slice(0, -1).join('/')), pre = isNew ? (ed.path ? ed.path + '/' : '') : '';
+    let opt = null;
+    if (isNew && n && n.entries) { opt = { is_dir: true, name: val, path: pre + val, files: 0, bytes: 0, mtime: Math.floor(Date.now() / 1000), user_created: true, pending: true, src: s }; n.entries.push(opt); }
+    ed.busy = true;
+    if (opt) { B.edit = null; setBar(null); selectOnly(opt); paintAll(true); ensureVisible(B.rows.findIndex((r) => r.e === opt)); }
+    const r = await post(isNew ? '/fs/mkdir' : '/fs/rename', { drive: s.key, path: ed.path, name: val, confirm_ignore: !!ed.confirm });
+    if (r.ok && r.j && r.j.folder) {
+      const f = r.j.folder, oldKey = opt ? ekey(opt) : ed.key, oldPath = isNew ? null : ed.path;
+      const tgt = opt || (n && n.entries.find((x) => ekey(x) === ed.key));
+      if (tgt) { Object.assign(tgt, { name: f.name, path: f.path, mtime: f.mtime, user_created: true }); delete tgt.pending; }
+      if (oldPath) delete B.nodes[SID(s) + '|' + oldPath];
+      B.edit = null; setBar(null);
+      if (tgt && (B.sel.has(oldKey) || !isNew)) selectOnly(tgt);
+      paintAll(true); if (tgt) ensureVisible(B.rows.findIndex((x) => x.e === tgt));
+      toast((isNew ? 'Created “' : 'Renamed to “') + f.name + '”');
+      return;
+    }
+    const j = r.j || {};
+    if (opt && n) { n.entries = n.entries.filter((x) => x !== opt); B.sel.delete(ekey(opt)); B.cur = null; }
+    ed.busy = false; B.edit = ed;
+    if (j.unplugged) { B.pol[s.key] = { ok: false, confirm: null, why: j.error }; B.edit = null; setBar({ msg: j.error, bad: true }); paintAll(true); return; }
+    if (r.status === 403 || r.status === 404) { B.edit = null; setBar({ msg: j.error || 'The folder was not created', bad: true }); if (r.status === 403) loadPolicy(); paintAll(true); return; }
+    if (j.confirm === 'confirm_ignore') setBar({ msg: j.error, label: j.confirm_label || 'Create anyway', apply: () => commit(true) });
+    else if (j.exists && j.suggestion) setBar({ msg: j.error, bad: true, label: 'Use “' + j.suggestion + '”', apply: () => { B.edit.val = j.suggestion; commit(); } });
+    else if (j.illegal && j.fix) setBar({ msg: j.error, bad: true, label: 'Use “' + j.fix + '”', apply: () => { B.edit.val = j.fix; commit(); } });
+    else setBar({ msg: j.error || 'The folder was not created', bad: true });
+    paintAll(true); focusEd();
+  }
+
   /* ---------- open / close ---------- */
   function build() {
     const r = document.createElement('div'); r.id = 'bw'; r.className = 'dwr bwr'; r.hidden = true;
@@ -544,13 +644,13 @@
         <div class="bw-t1"><button type="button" class="btn bw-ib bw-places" data-bw="places" aria-label="Show drives and cards" aria-expanded="false">Places</button><button type="button" class="btn bw-ib" data-bw="back" aria-label="Back" title="Back (Cmd+[)">&larr;</button><button type="button" class="btn bw-ib" data-bw="fwd" aria-label="Forward" title="Forward (Cmd+])">&rarr;</button><button type="button" class="btn bw-ib" data-bw="up" aria-label="Up one folder" title="Up one folder (Cmd+Up)">&uarr;</button>
           <div class="subnav bw-views" role="group" aria-label="View"><button type="button" data-bw="view" data-v="list" aria-pressed="true">List</button><button type="button" data-bw="view" data-v="grid" aria-pressed="false">Grid</button></div>
           <button type="button" class="btn" data-bw="sortmenu" aria-haspopup="menu" aria-expanded="false">Sort</button><button type="button" class="btn" data-bw="viewmenu" aria-haspopup="menu" aria-expanded="false">View</button>
-          <button type="button" class="btn" data-bw="filter" aria-pressed="false" aria-expanded="false" aria-controls="bw-fp">Filter</button><button type="button" class="btn" data-bw="pin" aria-pressed="false" title="Pin this folder (Ctrl+Cmd+T)">Pin</button><button type="button" class="btn" data-bw="info" aria-pressed="true" title="Show or hide the details pane (Space)">Details</button></div>
+          <button type="button" class="btn" data-bw="filter" aria-pressed="false" aria-expanded="false" aria-controls="bw-fp">Filter</button><button type="button" class="btn" data-bw="pin" aria-pressed="false" title="Pin this folder (Ctrl+Cmd+T)">Pin</button><button type="button" class="btn" data-bw="info" aria-pressed="true" title="Show or hide the details pane (Space)">Details</button><button type="button" class="btn" data-bw="mk" title="New folder (Shift+Cmd+N)">New folder</button><span class="bw-mkwhy" id="bw-mkwhy" role="status" hidden></span></div>
         <div class="bw-t2"><input id="bw-q" type="search" placeholder="Search names and folders" aria-label="Search" autocomplete="off" spellcheck="false">
           <div class="subnav bw-scopes" role="group" aria-label="Where to search"><button type="button" data-bw="scope" data-s="folder" aria-pressed="true">This folder</button><button type="button" data-bw="scope" data-s="drive" aria-pressed="false">This drive</button><button type="button" data-bw="scope" data-s="all" aria-pressed="false">Everything</button></div></div>
 
       </div>
       <div class="bw-pathrow"><div class="bw-cr" id="bw-cr" aria-label="Path"></div><span class="bw-note" id="bw-note" hidden></span></div>
-      <div class="bw-fpw"><div class="bw-fp" id="bw-fp" role="region" aria-label="Filters" hidden></div></div>
+      <div class="bw-fpw"><div class="bw-bar" id="bw-bar" role="alert" hidden></div><div class="bw-fp" id="bw-fp" role="region" aria-label="Filters" hidden></div></div>
       <div class="bw-main pv-on"><nav class="bw-side" id="bw-side" aria-label="Drives and cards"></nav><div class="bw-scr" data-bw="places"></div>
         <div class="bw-body"><div class="bw-ls" id="bw-ls" tabindex="0" aria-label="Files"><div class="bw-lh" id="bw-lh" role="row"></div><div class="bw-lb" id="bw-lb"></div></div></div>
         <aside class="bw-pv" id="bw-pv" aria-label="Details" aria-live="polite"></aside></div>
@@ -560,6 +660,7 @@
     let t;
     r.addEventListener('input', (ev) => {
       const id = ev.target.id;
+      if (id === 'bw-ed') { if (B.edit) B.edit.val = ev.target.value; if (B.bar && B.bar.bad) setBar(null); return; }
       if (id === 'bw-q') { B.q = ev.target.value; clearTimeout(t); t = setTimeout(() => { clearSel(); if (!B.q.trim() && !filtersActive()) { B.results = null; B.seq++; B.busy = false; paintAll(); } else loadResults(false); if (B.fp) { B.fac = null; needFacets(); } }, 220); return; }
       const m = { 'bw-smin': 'smin', 'bw-smax': 'smax', 'bw-dfrom': 'from', 'bw-dto': 'to' }[id];
       if (m) { B.flt[m] = ev.target.value; clearTimeout(t); t = setTimeout(changed, 350); }
@@ -567,7 +668,11 @@
     r.addEventListener('change', (ev) => { if (ev.target.id === 'bw-inc') { B.inc = ev.target.checked; keep(); changed(); } });
     r.addEventListener('click', onClick);
     r.addEventListener('dblclick', (ev) => { const row = ev.target.closest('[data-i]'); if (!row || ev.target.closest('button')) return; const e = B.rows[+row.dataset.i].e; if (e) { if (flatMode() && !e.is_dir) toFile(e); else enter(e); } });
-    r.addEventListener('contextmenu', (ev) => { const row = ev.target.closest('[data-i]'); if (!row) return; const x = B.rows[+row.dataset.i]; if (!x || !x.e) return; ev.preventDefault(); if (!B.sel.has(ekey(x.e))) selectOnly(x.e); rowMenu(x.e, ev.clientX, ev.clientY); });
+    r.addEventListener('contextmenu', (ev) => {
+      const row = ev.target.closest('[data-i]');
+      if (ev.target.closest('.bw-ed')) return;                              /* the name field keeps the system menu (paste) */
+      if (!row) { if (ev.target.closest('#bw-ls') && B.src.t !== 'all' && !ev.target.closest('.bw-lh')) { ev.preventDefault(); openMenu(null, mkItems().slice(1), { x: ev.clientX, y: ev.clientY }); } return; }
+      const x = B.rows[+row.dataset.i]; if (!x || !x.e) return; ev.preventDefault(); if (!B.sel.has(ekey(x.e))) selectOnly(x.e); rowMenu(x.e, ev.clientX, ev.clientY); });
     r.querySelector('#bw-ls').addEventListener('scroll', () => paintRows());
     r.addEventListener('keydown', onKey, true);
     document.addEventListener('mousedown', (ev) => { if (B.open && B.menu && !ev.target.closest('#bw-menu')) closeMenu(false); });
@@ -578,8 +683,12 @@
     const b = ev.target.closest('[data-bw]'), row = ev.target.closest('[data-i]');
     if (b && b.disabled) return;
     const a = b && b.dataset.bw;
+    if (B.edit && !B.edit.busy && !ev.target.closest('.bw-ed,#bw-bar') && a !== 'mk') cancelEdit(false);   /* a click anywhere else drops an unfinished name field */
     if (b) {
       switch (a) {
+        case 'mk': return startNew();
+        case 'baract': { const b0 = B.bar; return b0 && b0.apply && b0.apply(); }
+        case 'barx': { const had = !!B.edit; setBar(null); if (had) focusEd(); return; }
         case 'close': return close();
         case 'back': return histGo(B.hi - 1);
         case 'fwd': return histGo(B.hi + 1);
@@ -628,6 +737,8 @@
     if (ev.key === 'Escape') {
       ev.preventDefault(); ev.stopPropagation();
       if (B.menu) return closeMenu();
+      if (B.edit && !B.edit.busy) return cancelEdit();                      /* Esc drops the name field and keeps the drawer open */
+      if (B.bar) return setBar(null);
       if (B.fp) { B.fp = false; paintToolbar(); paintFilter(); return $b('[data-bw="filter"]').focus({ preventScroll: true }); }
       if (B.q) { B.q = ''; $b('#bw-q').value = ''; changed(); return focusList(); }
       if (ev.target && ev.target.id === 'bw-q') return focusList();           /* Esc in an empty search box goes back to the list; it does not close the drawer */
@@ -640,6 +751,8 @@
       if (f.length) { const i = f.indexOf(document.activeElement); if (ev.shiftKey && i <= 0) { ev.preventDefault(); f[f.length - 1].focus(); } else if (!ev.shiftKey && (i === f.length - 1 || i < 0)) { ev.preventDefault(); f[0].focus(); } }
       return;
     }
+    if (ev.target && ev.target.id === 'bw-ed') { if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); commit(); } return; }   /* the name field owns its keys (Tab still moves on) */
+    if (mod && ev.shiftKey && ev.key.toLowerCase() === 'n') { ev.preventDefault(); return startNew(); }
     if (B.menu) { const its = [...B.root.querySelectorAll('.bw-mi:not([disabled])')], i = its.indexOf(document.activeElement); if (ev.key === 'ArrowDown') { ev.preventDefault(); (its[i + 1] || its[0]).focus(); } else if (ev.key === 'ArrowUp') { ev.preventDefault(); (its[i - 1] || its[its.length - 1]).focus(); } return; }
     if (mod && ev.key.toLowerCase() === 'f') { ev.preventDefault(); const q = $b('#bw-q'); q.focus(); q.select(); return; }
     if (mod && ev.key === '[') { ev.preventDefault(); return histGo(B.hi - 1); }
@@ -667,6 +780,8 @@
     else if (k === 'End') { ev.preventDefault(); to(ix.length - 1, ev.shiftKey); }
     else if (k === 'PageDown') { ev.preventDefault(); to(pos < 0 ? vis : pos + vis, ev.shiftKey); }
     else if (k === 'PageUp') { ev.preventDefault(); to(pos < 0 ? 0 : pos - vis, ev.shiftKey); }
+    else if (k === 'F2') { ev.preventDefault(); startRename(curEntry()); }
+    else if (k === 'Enter' && !ev.altKey && (() => { const e = curEntry(); return e && e.is_dir && e.user_created && !e.pending && !e.files && !flatMode() && !mkWhy(); })()) { ev.preventDefault(); startRename(curEntry()); }   /* an empty folder you made yourself: Enter renames it (double click still opens it) */
     else if (k === 'Enter') { ev.preventDefault(); const e = curEntry(); if (e && flatMode() && !e.is_dir && ev.altKey) toFile(e); else enter(e); }
     else if (grid && k === 'ArrowRight') { ev.preventDefault(); to(pos < 0 ? 0 : pos + 1, ev.shiftKey); }
     else if (grid && k === 'ArrowLeft') { ev.preventDefault(); to(pos < 0 ? 0 : pos - 1, ev.shiftKey); }

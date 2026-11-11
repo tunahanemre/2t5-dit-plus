@@ -177,7 +177,7 @@ OWNER_SETTINGS = {"telegram_mode", "nudge_on", "nudge_state", "drive_format_enab
 _PAGE_PATH = re.compile(r"^/api/((project|report)/\d+/(delete|restore)|collections/\d+/(hide|restore))$")
 # What goes into client deliverables (track names, multicam groups, hand sync): window-only on this Mac's own address, never over the tailnet even with remote actions on,
 # refused on a fenced machine (not an owner path, so the fence check below still applies).
-_LOCAL_WRITE = re.compile(r"^/api/(foldertree/(project/\d+(/full|/legacy)?|templates(/[^/]+/hide)?)|camera/\d+/slug|job/\d+/choose|names|mc/(regroup|split|nudge|rename|release)|sync/(pair|unpair|nudge|release|track|ops)|locate/(settings(/default)?|analyze|run|start|setup|fix|pause|resume|stop|schedule|report/refresh))$")
+_LOCAL_WRITE = re.compile(r"^/api/(fs/(mkdir|rename)|foldertree/(project/\d+(/full|/legacy)?|templates(/[^/]+/hide)?)|camera/\d+/slug|job/\d+/choose|names|mc/(regroup|split|nudge|rename|release)|sync/(pair|unpair|nudge|release|track|ops)|locate/(settings(/default)?|analyze|run|start|setup|fix|pause|resume|stop|schedule|report/refresh))$")
 # The answer to "what is this drive?" is a per-Mac note (nothing in it syncs and it starts no offload): taken on this Mac's own address, also while this Mac is a standby (it used to
 # answer 409 "not the primary" and the popup could never be closed). Over the tailnet it is refused with the owner sentence. Starting the copy stays primary-only.
 _DRIVE_LOCAL = re.compile(r"^/api/drives/(?:k[0-9a-f]+|d(?::|%3A)\d+)/(choose|forget|role)$")
@@ -2378,6 +2378,46 @@ def _fs_browse(q, body, h):
 
 @route("POST", "/api/fs/choose")
 def _fs_choose(q, body, h): return fsbrowse.choose(body.get("start") or "")
+
+@route("GET", "/api/fs/mkdir-policy")
+def _fs_mkdir_policy(q, body, h):
+    ro = bool((h and h.read_only) or not _live())
+    drives = IDX.drives(show="live") if IDX is not None else []
+    return {"read_only": ro, "drives": {d["key"]: fsbrowse.mkdir_policy_for_drive(d, hub=HUB, read_only=ro) for d in drives}}
+
+def _fs_write_call(fn, body, h):
+    ro = bool(h and getattr(h, "read_only", False))
+    try:
+        return fn(
+            path=body.get("path") or "",
+            name=body.get("name") if "name" in body else body.get("new_name", ""),
+            drive=body.get("drive") or None,
+            confirm_ignore=bool(body.get("confirm_ignore")),
+            hub=HUB,
+            idx=IDX,
+            read_only=ro,
+        )
+    except fsbrowse.Protected as e:
+        out = {"error": str(e)}
+        if getattr(e, "read_only_view", False):
+            out["read_only_view"] = True
+        return 403, out
+    except fsbrowse.UnpluggedDrive as e:
+        return 409, {"error": str(e), "unplugged": True}
+    except fsbrowse.DuplicateFolderName as e:
+        return 409, {"error": str(e), "exists": True, "suggestion": e.suggestion}
+    except fsbrowse.BadFolderName as e:
+        return 400, {"error": str(e), "illegal": True, "fix": e.fix}
+    except FileNotFoundError as e:
+        return 404, {"error": str(e)}
+
+@route("POST", "/api/fs/mkdir")
+def _fs_mkdir(q, body, h):
+    return _fs_write_call(fsbrowse.mkdir, body, h)
+
+@route("POST", "/api/fs/rename")
+def _fs_rename(q, body, h):
+    return _fs_write_call(fsbrowse.rename, body, h)
 
 @route("GET", "/api/repl/link")
 def _rlink(q, body, h): return repl.link_info(HUB)

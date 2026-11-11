@@ -11,6 +11,8 @@
 .bw-views.subnav,.bw-scopes.subnav{margin:0;flex-wrap:nowrap}
 .bw-t2 input[type=search]{flex:1 1 220px;min-width:0;height:var(--tap)}
 .bw-t1 .btn[aria-pressed=true]{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
+.bw-mkwhy{flex:1 1 0%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--t1);color:var(--muted)}
+.bw-mkwhy[hidden]{display:none}
 .bw-pathrow{flex:none;display:flex;align-items:center;gap:var(--s3);height:40px;margin:0 var(--s4);padding:0 var(--s3);border:1px solid var(--line);background:var(--surface2);overflow:hidden}
 .bw-cr{flex:1;min-width:0;display:flex;align-items:center;gap:var(--s2);overflow:hidden;white-space:nowrap;font-size:var(--t2)}
 .bw-cn{overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
@@ -21,14 +23,20 @@
 .bw-cs{flex:none;color:var(--faint)}
 .bw-ch{flex:none;display:inline-flex;align-items:center;height:26px;padding:0 var(--s2);border:1px solid var(--line2);background:var(--surface);font:600 11px var(--mono);letter-spacing:.04em;color:var(--ink);white-space:nowrap}
 .bw-ch:hover{border-color:var(--accent)}
+.bw-ch.pri{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.bw-ch.pri:hover{filter:brightness(1.07)}
 .bw-clr{margin-left:auto;color:var(--accent)}
 .bw-note{flex:none;display:inline-flex;gap:var(--s2);align-items:center;font-size:var(--t1);color:var(--muted);white-space:nowrap;max-width:46%;overflow:hidden;text-overflow:ellipsis}
 .bw-led{display:inline-flex;width:14px;flex:none;align-items:center;justify-content:center}
 .bw-led .dot,.bw-note .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--faint);flex:none;margin:0;border:0}
 .bw-led .dot[data-on],.bw-note .dot[data-on]{background:var(--ok);box-shadow:0 0 8px var(--glow-ok)}
 
-/* filter panel: floats over the list */
+/* filter panel & inline action bar: float without moving the list */
 .bw-fpw{position:relative;flex:none;height:0;z-index:8}
+.bw-bar{position:absolute;left:var(--s4);right:var(--s4);top:-40px;min-height:40px;display:flex;align-items:center;gap:var(--s2);padding:4px var(--s3);border:1px solid var(--accent);background:var(--surface);box-shadow:var(--shadow)}
+.bw-bar[hidden]{display:none}
+.bw-bar.bad{border-color:var(--bad)}
+.bw-bm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--t2);color:var(--ink)}
 .bw-fp{position:absolute;left:var(--s4);right:var(--s4);top:4px;display:flex;flex-direction:column;gap:var(--s3);padding:var(--s3) var(--s4);border:1px solid var(--accent);background:var(--surface);box-shadow:var(--shadow)}
 .bw-fg{display:flex;flex-wrap:wrap;gap:var(--s2) var(--s3);align-items:center}
 .bw-gl{flex:none;width:88px;font:700 11px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
@@ -88,6 +96,8 @@ button.bw-ch2:hover{background:var(--surface);color:var(--ink)}
 .bw-n .dx-ti{width:22px;height:22px}
 .bw-nm{display:flex;min-width:0;flex:1;font:600 13px var(--mono)}
 .bw-nm b{font:600 13px var(--sans);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bw-r .bw-ed{flex:1;min-width:0;height:24px;min-height:24px;padding:0 6px;border:1px solid var(--accent);background:var(--surface2);color:var(--ink);font:600 13px var(--mono);border-radius:0;outline:none}
+.bw-t .bw-ed{width:100%;min-width:0;height:20px;min-height:20px;padding:0 4px;border:1px solid var(--accent);background:var(--surface2);color:var(--ink);font:600 12px var(--mono);border-radius:0;outline:none}
 .bw-st{flex:none;width:28px;height:28px;border:1px solid transparent;background:none;color:var(--faint);font-size:15px;visibility:hidden}
 .bw-r:hover .bw-st,.bw-r.cur .bw-st,.bw-st.on{visibility:visible}
 .bw-st.on{color:var(--warn)}
@@ -150,6 +160,11 @@ button.bw-ch2:hover{background:var(--surface);color:var(--ink)}
   .bw-fp{left:var(--s3);right:var(--s3);max-height:60dvh;overflow:auto}
   .bw-gl{width:100%}
   .bw-t1 .btn[data-bw=info]{display:none}
+  .bw-t1 .btn:not(.bw-ib):not(.bw-places){padding:0 9px}
+  .bw-mkwhy{display:none}
+  .bw-bar{left:var(--s3);right:var(--s3);flex-wrap:wrap}
+  .bw-bm{white-space:normal}
+  .bw-r .bw-ed{height:34px;min-height:34px}
   .bw-scopes.subnav button{padding:0 6px}
   .bw-views.subnav{display:inline-flex;width:auto}
   .bw-views.subnav button{flex:none;padding:0 var(--s3)}
