@@ -2820,6 +2820,11 @@ def boot():
         if mode == "node" and homecopy.home_dir():
             homecopy.HOME = homecopy.HomeCopy(homecopy.home_dir()); homecopy.HOME.start()
         HUB.start()
+        try:                                                  # ONE scan of the connected-but-not-mounted drives at start (one `diskutil list`, in the background): the event-driven scan has no event after a restart
+            from dit import unmounted as _unm
+            _unm.snapshot()
+        except Exception:
+            log.exception("start scan of unmounted drives")
         IDX = diskindex.DiskIndex()
         HUB.indexer = IDX
         orig = HUB._attach

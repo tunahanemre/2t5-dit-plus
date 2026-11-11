@@ -223,7 +223,7 @@ def state(hub):
             if c["awaiting_copy"]:
                 nt = bool(v.get("no_target"))
                 br = bool(hub.backup_ready(proj["id"])[0]) if proj else False
-                lbl = ("Waiting: no backup drive selected" if nt else "No project is set: pick or create it on the Offload page, then press Start" if not proj else "Ready: press Start to copy this card") if (v.get("copy_chosen") or nt) else ("No project is set: pick or create one below, then press Start offload" if not proj else ("Ready: press Start offload to copy this card" if br else "Waiting: choose a backup drive below, then press Start offload"))
+                lbl = ("Waiting: no backup drive selected" if nt else "No project is set: pick or create one below, then press Start" if not proj else "Ready: press Start to copy this card") if (v.get("copy_chosen") or nt) else ("No project is set: pick or create one below, then press Start offload" if not proj else ("Ready: press Start offload to copy this card" if br else "Waiting: choose a backup drive below, then press Start offload"))
                 c.update({"state": "waiting_copy", "copied": False, "copy_chosen": bool(v.get("copy_chosen")), "project_set": bool(proj), "no_target": nt, "backup_ready": br, "identity": None, "identity_reason": None, "can_resolve": False, "label": lbl})
             elif j:
                 pass
@@ -255,6 +255,17 @@ def state(hub):
         for role, row in hub.assignments(proj["id"]).items():
             if row and row["id"] not in attached_ids:
                 cards.append({"key": "d:%s" % row["id"], "type": "drive", **drive_card(hub, None, row)})
+    try:                                              # known backup drives that are connected but not mounted (e.g. STUDIO-VAULT-A/B): a tile with a Mount button, mounted only on his click (POST /api/drive/mount)
+        from . import unmounted as _unm
+        if _unm.snapshot():                           # the cached scan (never waits for diskutil, keeps its rate limits); an empty cache costs nothing
+            from . import alldrives
+            have = {c.get("drive_id") for c in cards if c.get("type") == "drive"} | {(c.get("name") or "").upper() for c in cards if c.get("type") == "drive"}
+            for d in alldrives.listing(hub)["drives"]:
+                if d.get("state") == "unmounted" and d.get("mountable") and d.get("role") in ("backup", "choose") and d.get("drive_id") not in have and (d.get("name") or "").upper() not in have:
+                    cards.append({"key": ("d:%s" % d["drive_id"]) if d.get("drive_id") else "m:%s" % d["key"], "type": "drive", "drive_id": d.get("drive_id"), "name": d["name"], "serial": None, "uuid": d.get("uuid"), "capacity": d.get("capacity"), "free": d.get("free"),
+                                  "attached": False, "mountable": True, "mount_key": d["key"], "role": None, "state": "Connected, not mounted", "used_by": [], "days_left": None, "days_estimate": None, "mount": None, "other_projects": []})
+    except Exception:
+        log.exception("unmounted drive tiles")
     recent = visible.tag_jobs([job_card(hub, j) for j in db.q("SELECT * FROM job j WHERE %s ORDER BY j.id DESC LIMIT 30" % visible.live_job_sql("j")) if j["id"] not in seen_jobs])       # SETTLED jobs of a soft-deleted project are not listed (display filter, post-deploy 2026-11-09); the others stay, tagged project_deleted
     # every active failure and warning always reaches the page; routine ok/info rows (a "safe to eject" per card) are capped, so an old failure never drops out behind them
     _cols = "id,kind,level,text,card_key,created,tg_state,job_id"

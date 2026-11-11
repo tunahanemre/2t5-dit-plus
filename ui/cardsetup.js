@@ -7,7 +7,7 @@
   let projects = null, loadingProj = false, defaultsReady = false, loadingDef = false, busy = false;
   const drafts = {}, err = {}, asks = {};
   const slug = (k) => String(k || 'card').replace(/[^A-Za-z0-9_-]/g, '_');
-  const needs = (c) => !!(c && c.type === 'card' && !c.copied && !c.job_id && !c.copy_chosen && (c.state === 'waiting' || c.state === 'waiting_copy') && c.label !== 'Identifying' && !c.role_choice);      /* a card he answered Copy this card for has the Card ready panel (newcard.js): never two Start buttons */
+  const needs = (c) => !!(c && c.type === 'card' && !c.copied && !c.job_id && (c.state === 'waiting' || c.state === 'waiting_copy') && c.label !== 'Identifying' && !c.role_choice);      /* a waiting card with no job ALWAYS carries its own setup (project, Copy A/B, Start), also when he answered Copy this card (copy_chosen): the "Card ready" panel below the grid was out of sight. Was: a card he answered Copy this card for has the Card ready panel (newcard.js): never two Start buttons */
   const canStart = (c) => !!(needs(c) && !S.ro && !busy && S.st && S.st.project && (window.DITChoosers ? DITChoosers.hasReadyDrive(c) : c.backup_ready));
   const repaint = () => { if (S.st && S.view === 'offload' && typeof patchCards === 'function') patchCards(S.st.cards); };
 

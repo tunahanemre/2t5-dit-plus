@@ -12,7 +12,7 @@
   const ls = { get: (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} } };
   const parse = (s) => { try { const v = JSON.parse(s); return v && typeof v === 'object' ? v : null; } catch (e) { return null; } };
   const clone = (v) => JSON.parse(JSON.stringify(v));
-  const empty = (kind) => (kind === 'rail' ? [] : kind === 'view' ? '' : {});          /* 'view': the id of the page he was on, a string */
+  const empty = (kind) => (kind === 'rail' || kind === 'tiles' ? [] : kind === 'view' ? '' : {});          /* 'view': the id of the page he was on, a string */
   const held = {};
   function user() {
     const u = st() && st().os_user;

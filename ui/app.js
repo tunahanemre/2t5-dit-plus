@@ -3,6 +3,8 @@ const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [..
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const S = { view: 'offload', st: null, ro: false, det: new Set(), form: null, order: [], dragging: false, sig: new Map(), okAt: 0, down: false };
 try { S.order = JSON.parse(localStorage.getItem('dit-order') || '[]'); S.det = new Set(JSON.parse(localStorage.getItem('dit-det') || '[]')); S.view = localStorage.getItem('dit-view') || 'offload'; } catch (e) {}
+/* follow-up (his 20:53): the order of the tiles in Cards and drives is kept per user per Mac in the layout store (never replicated); the browser copy is only the first paint */
+const saveTiles = () => { try { if (window.DITLayout) DITLayout.set('tiles', S.order); } catch (e) {} };
 const save = () => { try { localStorage.setItem('dit-order', JSON.stringify(S.order)); localStorage.setItem('dit-det', JSON.stringify([...S.det])); localStorage.setItem('dit-view', S.view); } catch (e) {} };
 const fb = (n) => { n = +n || 0; const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; while (n >= 1000 && i < 4) { n /= 1000; i++; } return (i ? n.toFixed(n < 10 ? 2 : 1) : n) + ' ' + u[i]; };
 const eta = (s) => s == null ? '' : s < 90 ? s + ' s' : Math.round(s / 60) + ' min';
@@ -163,19 +165,20 @@ function cardCard(c, inPanel) {
 }
 function driveCard(c) {
   const free = c.free != null ? c.free : null, pct = c.capacity && free != null ? Math.round((1 - free / c.capacity) * 100) : null;
-  const tone = c.state === 'Assigned' ? 'ok' : (c.state === 'Not attached' || c.state === 'Full' || c.state.startsWith('Belongs')) ? 'warn' : '';
+  const tone = c.state === 'Assigned' ? 'ok' : (c.state === 'Not attached' || c.state === 'Connected, not mounted' || c.state === 'Full' || c.state.startsWith('Belongs')) ? 'warn' : '';
   const btn = [];
   const tgtOff = c.target_allowed === false;                                    /* system drive: the server says it can never be a backup drive */
   if (!S.ro && c.attached && c.state.startsWith('Not proven')) btn.push(`<button class="btn" data-a="prepare" data-mount="${esc(c.mount)}"${tgtOff ? ' disabled' : ''}>Prepare drive</button>`);
   /* the next step after "Use as a backup drive": say which copy it is, right here (review ux-shoot-day-05) */
   const assignable = !S.ro && c.attached && c.state === 'Unassigned' && S.st && S.st.project;
   if (assignable) ['A', 'B'].forEach((r) => { const h = ((S.st.cards || []).find((x) => x.type === 'drive' && x.role === r && x.drive_id !== c.drive_id)); btn.push(`<button class="btn${h ? '' : ' pri'}" data-a="assigntile" data-id="${c.drive_id}" data-role="${r}" title="${h ? 'Replaces ' + esc(h.name) + ' as Copy ' + r : 'Offloads are copied onto this drive'}">Use as Copy ${r}${h ? ' (replaces ' + esc(h.name) + ')' : ''}</button>`); });
+  if (!S.ro && c.mountable && c.mount_key) btn.push(`<button class="btn pri" data-a="mountdrive" data-key="${esc(c.mount_key)}" data-name="${esc(c.name)}" title="Mounts the drive so it can be used. Nothing is written to it.">Mount</button>`);      /* connected but not mounted: mounted only on his click */
   if (!S.ro && c.attached && c.mount && c.state !== 'Not attached') btn.push(ejectBtn(c.key, c.mount, c.name, 'Eject drive'));
   /* calc-layout: wide landscape card (dm = name + chips, ds = status, foot = actions), names on one line via nmHtml (layout.js) */
   return `<article class="dc dr drv" data-key="${esc(c.key)}" data-role="${esc(c.role || '')}"><div class="dm"><h3><button class="grip" data-grip aria-label="Drag to reorder"><i></i><i></i><i></i></button>${nmHtml(c.name)}<span class="dr-chips">${c.role ? `<span class="chip ok">Copy ${esc(c.role)}</span>` : ''}<span class="chip">drive</span></span></h3></div>
   <div class="ds">${c.state === 'Assigned' && c.role && pct != null ? '' : `<div class="state ${tone}">${esc(c.state)}</div>`}
   ${pct != null ? `<span class="bar ${pct > 90 ? 'warn' : ''}" ${barA(pct, 'Space used on ' + c.name)}><i style="width:${pct}%"></i></span><div class="where">${fb(free)} free of ${fb(c.capacity)}${c.days_left != null ? ` · about ${c.days_left} shooting day${c.days_left === 1 ? '' : 's'} left${c.days_estimate ? ' (estimate)' : ''}` : ''}</div>` : ''}
-  ${assignable ? '<div class="note info">This drive is not used yet. Choose Copy A or Copy B and every offload is copied onto it.</div>' : (c.state === 'Unassigned' && !S.ro && c.attached ? '<div class="note info">Pick or create a project in Setup, then choose Copy A or Copy B for this drive.</div>' : '')}
+  ${assignable ? '<div class="note info">This drive is not used yet. Choose Copy A or Copy B and every offload is copied onto it.</div>' : (c.state === 'Unassigned' && !S.ro && c.attached ? '<div class="note info">Pick or create a project on the Project tab or in a card, then choose Copy A or Copy B for this drive.</div>' : '')}
   ${tgtOff ? `<div class="dv-block" role="note" data-tgt-why>${esc(c.target_blocked_why || 'This is a system drive, so it can never be a backup drive.')}</div>` : ''}
   ${c.state === 'Not attached' ? '<div class="note">Plug this drive in: it is assigned to the active project. Work that needs it waits or runs on the other copy.</div>' : ''}
   ${(c.other_projects || []).length ? `<div class="note">Belongs to ${esc(c.other_projects.join(', '))}. It is not used for this project.</div>` : ''}</div>
@@ -206,6 +209,7 @@ const render1 = (c, inPanel) => c.type === 'card' ? cardCard(c, inPanel) : c.typ
 const sigOf = (c) => { const o = JSON.parse(JSON.stringify(c)); delete o.clearance; delete o.decode_chip; delete o.gap_chip; o.hasSafety = !!c.clearance; if (o.decode) o.decode = { pending: o.decode.pending > 0 }; if (o.progress) { delete o.progress.frac; delete o.progress.speed; delete o.progress.eta; delete o.progress.files_done; delete o.progress.current; delete o.progress.bytes_copied; } const cs = window.DITCardSetup && DITCardSetup.needs(c) ? DITCardSetup.sig(c) + slotHolders() : ''; return JSON.stringify(o) + (S.form ? S.form.key : '') + S.ro + (S.ejectAsk === c.key ? 'E' : '') + (c.type === 'drive' ? slotHolders() : '') + cs + (S.form && S.form.key === c.key ? ((S.proj && S.proj.cameras) || []).length : ''); };
 const slotHolders = () => ((S.st && S.st.cards) || []).filter((x) => x.type === 'drive' && x.role).map((x) => x.role + x.drive_id).join(',') + ((S.st && S.st.project) ? 'p' + S.st.project.id : '');
 function orderCards(cards) {
+  try { const l = window.DITLayout && DITLayout.get('tiles'); if (Array.isArray(l) && l.length) S.order = l.slice(); } catch (e) {}
   const known = new Set(S.order);
   cards.forEach((c) => { if (!known.has(c.key)) S.order.push(c.key); });
   const idx = new Map(S.order.map((k, i) => [k, i]));
@@ -552,14 +556,14 @@ function initDrag() {
     const up = () => {
       document.removeEventListener('pointermove', move, true); document.removeEventListener('pointerup', up, true);
       if (!started) return; items.forEach((n) => { n.classList.remove('is-shift', 'is-lifted'); n.style.transform = ''; });
-      const keys = items.map((n) => n.dataset.key); const k = keys.splice(from, 1)[0]; keys.splice(to, 0, k); S.order = keys.concat(S.order.filter((x) => !keys.includes(x))); save(); S.dragging = false; patchCards(S.st.cards);
+      const keys = items.map((n) => n.dataset.key); const k = keys.splice(from, 1)[0]; keys.splice(to, 0, k); S.order = keys.concat(S.order.filter((x) => !keys.includes(x))); save(); saveTiles(); S.dragging = false; patchCards(S.st.cards);
     };
     document.addEventListener('pointermove', move, true); document.addEventListener('pointerup', up, true);
   });
   document.addEventListener('keydown', (e) => {
     const g = e.target.closest && e.target.closest('[data-grip]'); if (!g || !['ArrowUp', 'ArrowDown'].includes(e.key)) return; e.preventDefault();
     const key = g.closest('.dc').dataset.key, i = S.order.indexOf(key), j = i + (e.key === 'ArrowUp' ? -1 : 1); if (i < 0 || j < 0 || j >= S.order.length) return;
-    [S.order[i], S.order[j]] = [S.order[j], S.order[i]]; save(); patchCards(S.st.cards); const y = window.scrollY; const nb = $(`.dc[data-key="${CSS.escape(key)}"] [data-grip]`); if (nb) nb.focus({ preventScroll: true }); window.scrollTo(0, y);
+    [S.order[i], S.order[j]] = [S.order[j], S.order[i]]; save(); saveTiles(); patchCards(S.st.cards); const y = window.scrollY; const nb = $(`.dc[data-key="${CSS.escape(key)}"] [data-grip]`); if (nb) nb.focus({ preventScroll: true }); window.scrollTo(0, y);
   });
 }
 
@@ -632,6 +636,7 @@ document.addEventListener('click', async (e) => {
     case 'discarddup': return askMsg('Remove this copy from both drives? The original is checked file by file first, and nothing is removed if it does not match.', 'Remove this unfinished duplicate',
       async () => { try { await api('/job/' + id + '/discard-duplicate', {}); } finally { await poll(); } }, 'Duplicate removed');
     case 'ejectgo': { S.ejectAsk = null; const r = await act('/volume/eject', { mount: b.dataset.mount }, b.dataset.name + ' ejected. You can pull it out.'); S.sig.clear(); if (S.st) patchCards(S.st.cards); return r; }
+    case 'mountdrive': { b.disabled = true; try { const r = await api('/drive/mount', { key: b.dataset.key }); toast((r && r.text) || (b.dataset.name + ' is mounted.')); } catch (er) { toast(er.message, 6000); b.disabled = false; return; } for (const ms of [900, 2500, 6000]) setTimeout(() => { poll(); }, ms); return; }
     case 'prepare': return act('/drive/prepare', { mount: b.dataset.mount }, 'Drive prepared');
     case 'markcard': return act('/volume/mark-card', { mount: b.dataset.mount }, 'Treating it as a card');
     case 'dismiss': { for (const one of String(id).split(',')) { try { await api(`/alert/${one}/dismiss`, {}); } catch (e) { toast(e.message, 5000); } } return poll(); }

@@ -184,6 +184,9 @@
       <h3 class="rr-h3" id="rr-t2">Section order</h3>
       <p class="muted small">On Offload, Setup and Reports each section has a grip to drag; Arrow keys move it when the grip is focused.</p>
       <div class="row"><button type="button" class="btn" id="rr-reset-secs">Reset section order</button></div>
+      <h3 class="rr-h3" id="rr-t4">Drive and card tiles</h3>
+      <p class="muted small">On Offload, in Cards and drives, drag a tile by its grip, or focus the grip and press the Up and Down arrow keys. Mounted and not mounted drives move the same way.</p>
+      <div class="row"><button type="button" class="btn" id="rr-reset-tiles">Reset tile order</button></div>
       <h3 class="rr-h3" id="rr-t3">Column widths</h3>
       <p class="muted small">Drag the right edge of a column heading in any list or table to change its width, or focus the edge and press the Left and Right arrow keys. Right-click a heading to reset that list.</p>
       <div class="row"><button type="button" class="btn" id="rr-reset-cols">Reset column widths</button></div>
@@ -206,6 +209,10 @@
     if (e.target.closest && e.target.closest('#rr-reset-tabs')) { const was = resetOrder(); viewLayout('#rr-reset-tabs'); stat(was ? 'Tab order reset.' : 'Tab order is already the default.'); return; }
     if (e.target.closest && e.target.closest('#rr-reset-cols')) {
       const was = window.DITColResize ? window.DITColResize.resetAll() : false; stat(was ? 'Column widths reset.' : 'Column widths are already the default.'); return;
+    }
+    if (e.target.closest && e.target.closest('#rr-reset-tiles')) {
+      const was = DITLayout.isCustom('tiles'); DITLayout.reset('tiles'); S.order = []; try { localStorage.removeItem('dit-order'); } catch (x) {}
+      stat(was ? 'Tile order reset.' : 'Tile order is already the default.'); return;
     }
     if (e.target.closest && e.target.closest('#rr-reset-secs')) {
       const was = DITLayout.isCustom('sections'); if (window.__sections) window.__sections.reset(); else DITLayout.reset('sections');

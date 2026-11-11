@@ -93,7 +93,7 @@ os.makedirs(SANDBOX, exist_ok=True)
 root = tempfile.mkdtemp(prefix="uicd-", dir=SANDBOX)
 imgs = Imgs(os.path.join(root, "img"))
 py = os.environ.get("DIT_VENV_PY", SB + "/av-venv/bin/python")
-env = dict(os.environ, HOME=root, DIT_RESERVE_GB="0", DIT_NO_GUI_OPEN="1", DIT_NO_MACOS_NOTIFY="1", DIT_ROLE="primary", DIT_STATE_DIR=os.path.join(root, "state"), DIT_DATA=os.path.join(root, "data"),
+env = dict(os.environ, HOME=root, DIT_RESERVE_GB="0", DIT_NO_GUI_OPEN="1", DIT_UNMOUNTED_BACKGROUND_S="86400", DIT_NO_MACOS_NOTIFY="1", DIT_ROLE="primary", DIT_STATE_DIR=os.path.join(root, "state"), DIT_DATA=os.path.join(root, "data"),
            DIT_VOLUMES=imgs.vols, DIT_PORT=str(PORT), DIT_BIND_TAILNET="0", DIT_TELEGRAM_ENV=os.path.join(root, "none.env"), DIT_UNMOUNTED_SCOPE="virtual", DIT_MOUNT_ROOT=imgs.vols, DIT_DRIVE_ASK="1")
 quiet_first_run(env["DIT_STATE_DIR"])
 srv = None
