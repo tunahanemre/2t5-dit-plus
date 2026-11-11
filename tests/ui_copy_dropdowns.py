@@ -49,6 +49,14 @@ def ev1(page, sel, js, tries=12):
     return ""
 
 
+def present(page, sel, tries=20):
+    """The element is there (a poll may repaint the tile for a moment: look again before saying it is missing)."""
+    for _ in range(tries):
+        if page.locator(sel).count() >= 1: return True
+        page.wait_for_timeout(300)
+    return False
+
+
 def mounted_now(name):
     """The drive was mounted by the app's own mount call (audit `drive_mount` ok) or the hub already lists it ready. The audit is the proof of the mount: in this rig the mount folder has to exist BEFORE diskutil runs, so under a slow diskutil
     the hub can look at the empty folder first and never re-probe it (a rig artifact, a real /Volumes entry only appears when the volume does)."""
@@ -91,7 +99,7 @@ AUDIT = os.path.join(root, "data", "logs", "audit.jsonl")
 
 
 def listing():
-    return call("GET", "/drives/all")
+    return call("GET", "/drives/all?fresh=1")        # fresh=1: the server rescans on demand (at most every 10 s); there is no timer any more
 
 
 def entry(name, lst=None):
@@ -142,6 +150,20 @@ try:
     r = call("POST", "/drive/mount", {"key": entry(AB)["key"]})
     ok("mount-refused-for-a-drive-not-connected", r.get("_status") == 409, r)
     ok("no-mount-happened-by-itself", (entry(UN) or {}).get("state") == "unmounted", entry(UN))
+
+    # no scan loop: while nothing asks, the disks are not looked at (2026-11-11: a 12 s loop kept storagekitd busy). State polls and plain /drives/all calls do not scan.
+    for _ in range(8):                                                # the hub may still be reacting to the images attached a moment ago (an attach or a detach is a disk event: one scan): let it settle first
+        a = call("GET", "/health")["unmounted_diskutil"]["scans"]; time.sleep(12)
+        if call("GET", "/health")["unmounted_diskutil"]["scans"] == a: break
+    h0 = call("GET", "/health")["unmounted_diskutil"]
+    t_end = time.time() + 30
+    while time.time() < t_end:
+        call("GET", "/state"); call("GET", "/drives/all"); time.sleep(1.5)
+    h1 = call("GET", "/health")["unmounted_diskutil"]
+    ok("no-periodic-diskutil-scan", h1["scans"] - h0["scans"] <= h1["pokes"] - h0["pokes"], (h0, h1))       # every scan in a quiet half minute is explained by a disk event (poke), none by a timer
+    call("GET", "/drives/all?fresh=1"); time.sleep(2); call("GET", "/drives/all?fresh=1"); time.sleep(3)
+    h2 = call("GET", "/health")["unmounted_diskutil"]
+    ok("on-demand-scan-is-rate-limited", 1 <= h2["scans"] - h1["scans"] <= 1 and h2["list"] - h1["list"] <= 1, (h1, h2))
 
     # ---------- the page ----------
     from playwright.sync_api import sync_playwright
@@ -194,7 +216,7 @@ try:
         if shots: pg.screenshot(path=os.path.join(shots, "tile-dropdowns.png"), full_page=True)
 
         # ----- tile
-        ok("tile-two-selects", pg.locator("[data-ch-select='A']").count() == 1 and pg.locator("[data-ch-select='B']").count() == 1)
+        ok("tile-two-selects", present(pg, "[data-ch-select='A']") and present(pg, "[data-ch-select='B']"))
         ok("tile-no-drive-rows", pg.locator(".ch-b, .ch-opts").count() == 0)
         txt = pg.locator("[data-ch]").first.inner_text()
         ok("tile-no-other-drives-known-line", "other drives are known" not in txt and "not offered as backup targets" not in txt, txt)

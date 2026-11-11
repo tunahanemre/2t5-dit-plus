@@ -18,11 +18,17 @@ from . import audit, guard
 
 log = logging.getLogger("dit.unmounted")
 DISKUTIL = "/usr/sbin/diskutil"
-TTL = 12.0                                   # seconds between two scans; the page reads the cache, a scan runs in a background thread
+BACKGROUND = float(os.environ.get("DIT_UNMOUNTED_BACKGROUND_S", "300"))     # the ONLY periodic scan: every 5 minutes at most (2026-11-11: a 12 s loop kept storagekitd busy)
+MIN_GAP = 10.0                              # two scans are never closer than this, whatever asks (a disk event, a dropdown opened, the Drives tab)
+LIST_TIMEOUT, INFO_TIMEOUT = 8, 5            # one `diskutil list` per scan, `diskutil info` only for a new unmounted volume, each with a short timeout
+BAD_FOR = 600.0                              # a device whose info timed out is skipped for 10 minutes instead of being retried every scan
 _MOUNTABLE_CONTENT = ("Apple_HFS", "Apple_APFS", "Microsoft Basic Data", "Windows_NTFS", "DOS_FAT_32", "DOS_FAT_16", "Microsoft Reserved", "Apple_Boot")
 _SKIP_CONTENT = ("EFI", "Apple_partition_map", "Apple_APFS_ISC", "Apple_APFS_Recovery", "Apple_Boot", "Microsoft Reserved", "Apple_Free")
 _DEV = re.compile(r"^disk\d+s\d+$")
-_cache = {"at": 0.0, "items": [], "busy": False}
+_cache = {"at": 0.0, "items": [], "busy": False, "dirty": True}
+_info = {}                                  # device -> (name, size, item): what `diskutil info` said once; reused while the same volume sits on that device
+_bad = {}                                   # device -> time until which it is skipped (its info timed out)
+STATS = {"list": 0, "info": 0, "skipped_bad": 0, "scans": 0, "pokes": 0}      # exact count of the diskutil calls this module makes (GET /api/health shows it)
 _lock = threading.Lock()
 
 
@@ -32,6 +38,7 @@ def _scope():
 
 
 def _plist(args, timeout=45):
+    STATS["list" if args and args[0] == "list" else "info"] += 1
     try:
         r = subprocess.run([DISKUTIL] + list(args), capture_output=True, timeout=timeout)
         if r.returncode != 0:
@@ -67,26 +74,48 @@ def never_offer(name):
 _blocked_name = never_offer
 
 
-def scan():
-    """Fresh scan -> [{device, name, uuid, fs, size}]. Read only."""
-    lst = _plist(["list", "-plist"] + _scope())
+def scan(patient=False):
+    """Fresh scan -> [{device, name, uuid, fs, size}]. Read only. ONE `diskutil list` per scan; `diskutil info` only for an unmounted volume that was not described before (the answer is kept per
+    device), with a 5 s timeout; a device whose info timed out is skipped for 10 minutes."""
+    STATS["scans"] += 1
+    lst = _plist(["list", "-plist"] + _scope(), 30 if patient else LIST_TIMEOUT)          # patient: his Mount click waits longer than a background look
     if lst is None:
         raise RuntimeError("diskutil list did not answer")        # NOT "nothing is connected": the caller keeps the last answer (a slow or busy diskutil must never flip a drive to Not plugged in)
-    items = []
+    now = time.time()
+    items, present = [], set()
     for dev, name, content, size in _candidates(lst):
+        present.add(dev)
         if _blocked_name(name):                             # dropped before `diskutil info`: an Off limits drive is not even described
             continue
-        info = _plist(["info", "-plist", dev], 30)
+        known = _info.get(dev)
+        if known and known[0] == name and known[1] == size:       # the same volume on the same device: already described, nothing is asked again
+            if known[2]:
+                items.append(dict(known[2]))
+            continue
+        if not patient and _bad.get(dev, 0) > now:                            # its info timed out recently: not retried every scan
+            STATS["skipped_bad"] += 1
+            continue
+        info = _plist(["info", "-plist", dev], 30 if patient else INFO_TIMEOUT)
         if info is None:
-            raise RuntimeError("diskutil info did not answer for " + dev)
-        if info.get("MountPoint") or info.get("Internal") or info.get("OSInternalMedia"):
+            if not patient:
+                _bad[dev] = now + BAD_FOR
             continue
-        name = info.get("VolumeName") or name
-        if not name or _blocked_name(name) or guard.excluded_uuid(info.get("VolumeUUID"), include_ignore=False):
-            continue
-        if info.get("FilesystemType") in (None, "", "msdos") and content in ("Microsoft Basic Data",) and not info.get("VolumeUUID"):
-            continue
-        items.append({"device": dev, "name": name, "uuid": (info.get("VolumeUUID") or "").upper() or None, "fs": info.get("FilesystemType") or content, "size": info.get("TotalSize") or size})
+        item = None
+        if not (info.get("MountPoint") or info.get("Internal") or info.get("OSInternalMedia")):
+            nm = info.get("VolumeName") or name
+            skip = (not nm or _blocked_name(nm) or guard.excluded_uuid(info.get("VolumeUUID"), include_ignore=False)
+                    or (info.get("FilesystemType") in (None, "", "msdos") and content in ("Microsoft Basic Data",) and not info.get("VolumeUUID")))
+            if not skip:
+                item = {"device": dev, "name": nm, "uuid": (info.get("VolumeUUID") or "").upper() or None, "fs": info.get("FilesystemType") or content, "size": info.get("TotalSize") or size}
+        _info[dev] = (name, size, item)
+        if item:
+            items.append(dict(item))
+    for d in list(_info):                                     # a device that left the list is forgotten (a new disk on the same number is described again)
+        if d not in present:
+            _info.pop(d, None)
+    for d in list(_bad):
+        if d not in present and _bad[d] <= now:
+            _bad.pop(d, None)
     return items
 
 
@@ -99,15 +128,22 @@ def _refresh():
     with _lock:
         if items is not None:
             _cache["items"] = items
+            _cache["dirty"] = False
         _cache["at"] = time.time()
         _cache["busy"] = False
 
 
-def snapshot(wait=False):
-    """The last scan. A stale cache starts a background scan (the state build never waits for diskutil); wait=True blocks for the first one (tests, the mount route)."""
+def snapshot(wait=False, fresh=False):
+    """The last scan. NEVER periodic faster than every 5 minutes (BACKGROUND); a scan runs sooner only when `poke()` said a disk appeared or went away, or when `fresh=True` (he opened a Copy A/B
+    dropdown, the Drives tab or the file browser), and never closer than MIN_GAP seconds to the one before. A scan runs in a background thread (the state build never waits for diskutil);
+    wait=True blocks (tests, the mount route)."""
+    now = time.time()
     with _lock:
-        stale = time.time() - _cache["at"] > TTL
-        start = stale and not _cache["busy"]
+        if fresh:
+            _cache["dirty"] = True
+        age = now - _cache["at"]
+        due = (_cache["at"] == 0.0) or (_cache["dirty"] and age >= MIN_GAP) or age > BACKGROUND
+        start = due and not _cache["busy"]
         if start:
             _cache["busy"] = True
     if start:
@@ -119,9 +155,18 @@ def snapshot(wait=False):
         return [dict(x) for x in _cache["items"]]
 
 
+def poke():
+    """A disk appeared or went away (the volume watcher saw a mount change): the next snapshot scans, MIN_GAP after the last one."""
+    STATS["pokes"] += 1
+    with _lock:
+        _cache["dirty"] = True
+
+
 def invalidate():
     with _lock:
         _cache["at"] = 0.0
+        _cache["dirty"] = True
+        _info.clear()                                         # after a mount the volume has a mount point: describe it again, not from the memory
 
 
 def match(items, uuid=None, name=None):
@@ -148,7 +193,7 @@ def mount(device, expect_uuid=None, expect_name=None):
     items = None
     for _try in range(2):                                         # a busy Mac can be slow to list its disks: look twice before giving up
         try:
-            items = scan(); break
+            items = scan(patient=True); break
         except RuntimeError:
             continue
     if items is None:
@@ -173,7 +218,7 @@ def mount(device, expect_uuid=None, expect_name=None):
         r = subprocess.run(cmd, capture_output=True, timeout=30)
     except subprocess.TimeoutExpired as e:
         invalidate()                                                  # diskutil can be slow to exit while the volume is already up: look again before saying it failed
-        try: still = any(x["device"] == device for x in scan())
+        try: still = any(x["device"] == device for x in scan(patient=True))
         except RuntimeError: still = True
         audit.log("drive_mount", name=hit["name"], device=device, ok=not still, note="mounted (diskutil was slow to report)" if not still else str(e)[:120])
         invalidate()

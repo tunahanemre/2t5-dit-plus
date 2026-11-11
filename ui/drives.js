@@ -177,7 +177,7 @@
   async function refreshKnown() {
     const p = $('#dv-panel'); if (!p) return;
     try {
-      let r = await fetch('/api/drives/all', { cache: 'no-store' }); if (!r.ok) r = await fetch('/api/drives/known', { cache: 'no-store' });
+      let r = await fetch('/api/drives/all?fresh=1', { cache: 'no-store' }); if (!r.ok) r = await fetch('/api/drives/known', { cache: 'no-store' });
       if (!r.ok) throw new Error(r.statusText); const j = await r.json(); known = Array.isArray(j) ? j : j.drives || j.pending || [];
     }
     catch (e) { known = null; p.innerHTML = `<div class="note bad">The remembered list did not load. <span class="muted">${esc(e.message)}</span></div>`; return; }

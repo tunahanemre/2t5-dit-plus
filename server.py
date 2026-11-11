@@ -548,7 +548,7 @@ def _health(q, body, h):
     if config.SYNC_ONLY:
         return {"ok": bool(READY), "version": VERSION, **syncplus.health()}         # nothing else: no role, no volumes, no jobs
     if not READY: return {"ok": False, "starting": BOOT["why"] or True, "version": VERSION, "role": role.role()}
-    return {"ok": True, "version": VERSION, "role": role.role(), "live": bool(getattr(HUB, "live", True)), "epoch": role.get().get("epoch"), "now": db.now(), "watcher": HUB.watcher.is_alive(), "ascmhl": __import__("dit.mhl", fromlist=["x"]).available(), "volumes": len(HUB.vols), "running": list(HUB.running)}
+    return {"ok": True, "version": VERSION, "role": role.role(), "live": bool(getattr(HUB, "live", True)), "epoch": role.get().get("epoch"), "now": db.now(), "watcher": HUB.watcher.is_alive(), "ascmhl": __import__("dit.mhl", fromlist=["x"]).available(), "unmounted_diskutil": __import__("dit.unmounted", fromlist=["x"]).STATS, "volumes": len(HUB.vols), "running": list(HUB.running)}
 
 _STATE_TAGS: dict = {}          # state_token -> ETag of the full answer made at that token
 
@@ -1054,7 +1054,7 @@ def _dknown(q, body, h): return choice.remembered(HUB)                 # a bare 
 def _dall(q, body, h):
     """EVERY drive the app knows (plugged in and remembered), with role, free space, format protection and the last-seen Mac. Read only; a drive set to Off limits shows name and role only."""
     from dit import alldrives
-    return alldrives.listing(HUB, lambda n, u, s: driveformat.protected_name(n) or driveformat.protected_uuid(u, s))
+    return alldrives.listing(HUB, lambda n, u, s: driveformat.protected_name(n) or driveformat.protected_uuid(u, s), fresh=bool((q or {}).get("fresh")))      # ?fresh=1: he opened a dropdown, the Drives tab or the file browser (dit/unmounted.py rescans at most every 10 s)
 
 @route("POST", "/api/drive/mount")
 def _dmount(q, body, h):

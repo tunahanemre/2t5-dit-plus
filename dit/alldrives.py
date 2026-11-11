@@ -67,7 +67,7 @@ def _row_by_identity(rows, uuid, serial, name):
     return None
 
 
-def listing(hub, fmt_protected=None):
+def listing(hub, fmt_protected=None, fresh=False):
     notes = db.get_setting(NOTE_KEY, {}) or {}
     rows = {r["drive_key"]: r for r in db.q("SELECT * FROM drive_choice")}
     drives_by_uuid = {(d["volume_uuid"] or "").upper(): d for d in db.q("SELECT * FROM drive") if d.get("volume_uuid")}
@@ -77,7 +77,7 @@ def listing(hub, fmt_protected=None):
     with hub.lock:
         vols = {m: dict(v) for m, v in hub.vols.items()}
     try:
-        unm = unmounted.snapshot()                  # connected but not mounted (cache; a stale cache refreshes in the background, this call never waits for diskutil)
+        unm = unmounted.snapshot(fresh=fresh)                  # connected but not mounted (cache; a stale cache refreshes in the background, this call never waits for diskutil)
     except Exception:
         unm = []
     out, seen_keys = [], set()

@@ -808,6 +808,7 @@
   let loadedOnce = 0;
   async function open(o) {
     o = o || {};
+    if (window.DITFreshDrives) DITFreshDrives();                                  /* the file browser opened: look at the disks again (rate limited) */
     if (o.t === 'drive' && o.key && window.DITDrivesTab && DITDrivesTab.mountOnSelect) DITDrivesTab.mountOnSelect(o.key);      /* choosing a connected-but-not-mounted drive in the file browser mounts it (his selection); the saved list opens at once */
     if (!B.root) build();
     B.opener = o.opener || document.activeElement;

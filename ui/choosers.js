@@ -180,6 +180,11 @@
       }
     }
   }
+  /* Opening a Copy A/B dropdown (or the Drives tab, or the file browser) asks the server to look at the disks again: ?fresh=1, at most once per 20 s here and once per 10 s there (dit/unmounted.py). No timer does this. */
+  let freshAt = 0;
+  const kickFresh = () => { const n = Date.now(); if (n - freshAt < 20000) return; freshAt = n; try { fetch('/api/drives/all?fresh=1', { cache: 'no-store' }).catch(() => {}); } catch (e) { /* nothing to do */ } };
+  for (const ev of ['mousedown', 'focusin']) document.addEventListener(ev, (e) => { if (e.target && e.target.closest && e.target.closest('select[data-ch-select]')) kickFresh(); }, true);
+  window.DITFreshDrives = kickFresh;
   document.addEventListener('change', (ev) => {
     const s = ev.target; if (!s || !s.dataset || !s.dataset.chSelect) return;
     pick(s.dataset.chSelect, s.value);

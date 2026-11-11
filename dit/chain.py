@@ -38,6 +38,15 @@ def slug(s):
     return re.sub(r"[^A-Za-z0-9]+", "", (s or "").title()) or "X"
 
 
+def _poke_unmounted():
+    """A disk appeared or went away (the volume watcher's attach / detach): the connected-but-not-mounted list is rescanned soon, not on a timer (dit/unmounted.py)."""
+    try:
+        from . import unmounted
+        unmounted.poke()
+    except Exception:
+        pass
+
+
 class KeepAwake:
     """No idle sleep while a job runs (caffeinate -i -s: -s holds on AC power). A closed lid on battery still sleeps."""
     def __init__(self):
@@ -554,6 +563,7 @@ class Hub:
 
     # ---- mount events ----------------------------------------------------
     def _attach(self, mount):
+        _poke_unmounted()
         if self.ignore.get(mount, 0) > time.time():
             return
         if self.format_held(mount):
@@ -847,6 +857,7 @@ class Hub:
         return {"ok": True, "forgot": r["name"], "asks_again": "next time it is plugged in"}
 
     def _detach(self, mount):
+        _poke_unmounted()
         if self.ignore.get(mount, 0) > time.time():
             return
         if self.format_held(mount):                                 # a drive that is being formatted (or probed for it) is not "unplugged"

@@ -48,6 +48,70 @@ def test_mount_refuses_anything_that_is_not_a_volume_id():
     assert not ok
 
 
+def _reset():
+    unmounted._cache.update(items=[], at=0.0, busy=False, dirty=True)
+    unmounted._info.clear(); unmounted._bad.clear()
+    unmounted.STATS.update(list=0, info=0, skipped_bad=0, scans=0)
+
+
+def _fake_diskutil(monkeypatch, hang=()):
+    calls = []
+
+    def fake(args, timeout=45):
+        calls.append((args[0], args[-1], timeout))
+        unmounted.STATS["list" if args[0] == "list" else "info"] += 1
+        if args[0] == "list":
+            return PL
+        if args[-1] in hang:
+            return None                                               # `diskutil info` timed out
+        return {"VolumeName": {"disk10s2": "STUDIO-VAULT-A", "disk12s2": "STUDIO-SYS-77", "disk13s1": "Fast SSD"}[args[-1]], "VolumeUUID": args[-1].upper(), "FilesystemType": "hfs", "TotalSize": 1}
+    monkeypatch.setattr(unmounted, "_plist", fake)
+    return calls
+
+
+def test_one_list_per_scan_and_info_only_for_a_volume_not_described_before(monkeypatch):
+    _reset(); calls = _fake_diskutil(monkeypatch)
+    unmounted.scan()
+    assert [c[0] for c in calls].count("list") == 1 and [c[1] for c in calls if c[0] == "info"] == ["disk10s2", "disk13s1"], calls      # WS-77 is never described, the mounted volume is not a candidate
+    unmounted.scan()
+    assert [c[0] for c in calls].count("list") == 2 and len([c for c in calls if c[0] == "info"]) == 2, "the second scan asks nothing about a volume it already described"
+    assert all(c[2] <= 8 for c in calls), "short per-call timeouts"
+
+
+def test_a_device_whose_info_timed_out_is_skipped_for_ten_minutes(monkeypatch):
+    _reset(); calls = _fake_diskutil(monkeypatch, hang=("disk10s2",))
+    got = unmounted.scan()
+    assert [x["name"] for x in got] == ["Fast SSD"]
+    n = len([c for c in calls if c[1] == "disk10s2"])
+    unmounted.scan(); unmounted.scan()
+    assert len([c for c in calls if c[1] == "disk10s2"]) == n == 1, "not retried on every scan"
+    assert unmounted.STATS["skipped_bad"] == 2
+    unmounted._bad["disk10s2"] = 0                                    # ten minutes later
+    unmounted.scan()
+    assert len([c for c in calls if c[1] == "disk10s2"]) == 2
+
+
+def test_no_periodic_scan_faster_than_five_minutes_and_events_are_rate_limited(monkeypatch):
+    _reset(); n = {"scans": 0}
+    monkeypatch.setattr(unmounted, "scan", lambda: (n.__setitem__("scans", n["scans"] + 1), [])[1])
+    t = {"now": 1000.0}
+    monkeypatch.setattr(unmounted.time, "time", lambda: t["now"])
+    unmounted.snapshot(wait=True)
+    assert n["scans"] == 1                                            # the first look
+    for dt in (3, 30, 120, 290):                                       # a state poll every few seconds for five minutes: nothing is scanned
+        t["now"] = 1000.0 + dt; unmounted.snapshot(wait=True)
+    assert n["scans"] == 1
+    unmounted.poke(); t["now"] = 1000.0 + 295; unmounted.snapshot(wait=True)
+    assert n["scans"] == 2                                            # a disk event scans (after MIN_GAP)
+    unmounted.poke(); t["now"] += 4; unmounted.snapshot(wait=True)
+    assert n["scans"] == 2                                            # ... but never closer than 10 s to the last scan
+    unmounted.snapshot(fresh=True, wait=True); assert n["scans"] == 2
+    t["now"] += 11; unmounted.snapshot(fresh=True, wait=True)
+    assert n["scans"] == 3                                            # a dropdown opened: on demand
+    t["now"] += 301; unmounted.snapshot(wait=True)
+    assert n["scans"] == 4                                            # the 5-minute background scan
+
+
 def _row(name, role, **kw):
     d = {"key": "k" + name, "name": name, "role": role, "state": "absent", "plugged_in": False, "selectable_as_target": role in ("backup", "choose"), "drive_id": 1, "free": None, "free_at": None,
          "free_is_last_known": False, "mountable": False, "kind": None}
