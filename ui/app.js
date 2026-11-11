@@ -63,7 +63,7 @@ function detectedHtml(d, family) {
 }
 
 /* ---------- action cards ---------- */
-function cls(c) { return c.safe ? 'safe' : (c.state === 'one_copy' || c.state === 'attention' || c.state === 'mhl_error' || c.state === 'failed' || c.state === 'blocked') ? 'badc' : (c.state === 'paused' || c.state === 'waiting' || c.identity === 'unresolved') ? 'warnc' : ''; }
+function cls(c) { return c.safe ? 'safe' : (c.state === 'one_copy' || c.state === 'attention' || c.state === 'mhl_error' || c.state === 'failed' || c.state === 'blocked') ? 'badc' : (c.state === 'paused' || c.state === 'waiting' || c.state === 'waiting_copy' || c.identity === 'unresolved') ? 'warnc' : ''; }
 function copiesHtml(c) {
   return '<div class="copies">' + (c.copies || []).map((d) => {
     const ok = d.state === 'complete', bad = d.state === 'failed' || d.state === 'missing';
@@ -74,7 +74,7 @@ function copiesHtml(c) {
 const barA = (pct, label) => `role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}" aria-label="${esc(label)}"`;
 function progHtml(c) {
   const p = c.progress;
-  if (!p) return c.state === 'done' ? `<span class="bar ok" ${barA(100, 'Copy complete')}><i style="width:100%"></i></span>` : '';
+  if (!p) return c.state === 'done' ? `<span class="bar ok" ${barA(100, 'Copy complete')}><i style="width:100%"></i></span>` : (c.state === 'queued' ? `<span class="bar" ${barA(0, 'Starting offload')}><i data-prog style="width:0%"></i></span>` : '');
   return `<div><span class="bar" ${barA(p.frac * 100, (p.phase || 'Copy') + ' progress')}><i data-prog style="width:${Math.round(p.frac * 100)}%"></i></span><div class="where" data-ptxt>${esc(p.phase)} · ${Math.round(p.frac * 100)}% · ${fb(p.speed)}/s${p.eta != null ? ' · about ' + eta(p.eta) : ''} · file ${p.files_done}/${p.files_total}</div></div>`;
 }
 function evidence(c) {
@@ -90,13 +90,14 @@ function ejectBtn(key, mount, name, label, ask) {
 function cardCard(c) {
   const title = c.camera ? `${esc(c.camera)}${c.card_label ? ' · ' + esc(c.card_label) : ''}${c.roll ? ' · roll ' + esc(c.roll) : ''}` : esc(c.name);
   const who = [c.operator, c.camera_model && c.camera_model.trim(), c.camera_code].filter(Boolean).join(' · ');
+  const setup = !!(window.DITCardSetup && DITCardSetup.needs(c));
   const st = c.safe ? 'ok' : (c.unsafe || c.state === 'failed' || c.state === 'blocked') ? 'bad' : 'warn';
   let notes = '';
   if (c.state === 'one_copy') notes += `<div class="note bad"><b>One copy only. Not safe to eject or format yet.</b> ${esc(c.reason || '')} It completes by itself when the missing drive is plugged in.</div>`;
   if (c.state === 'mhl_error') notes += '<div class="note bad"><b>Do not format this card yet.</b> Both copies are verified. Only the MHL file needs redoing.</div>';
   else if (c.state === 'attention') notes += `<div class="note bad">${esc(c.reason || '')}</div>`;
   if (window.DITFolders && c.role_choice) notes += DITFolders.treeFail(c);                    /* Backup B could not create its folders: the Copy to A now / Wait for B question */
-  if (c.state === 'waiting') notes += '<div class="note warn" data-waiting><b>Waiting for a backup drive.</b> Nothing has been copied. It starts by itself when a backup drive is connected. Choose one below.</div>';
+  if (c.state === 'waiting' && !setup) notes += `<div class="note warn" data-waiting><b>Waiting for a backup drive.</b> Nothing has been copied. It starts by itself when a backup drive is connected.${(c.backup_choices || []).length ? ' Choose one below.' : ''}</div>`;
   if (c.state === 'paused' || c.state === 'blocked') notes += `<div class="note">${esc(c.reason || '')}</div>`;
   if (c.detected && c.detected.line) notes += detectedHtml(c.detected, c.family);
   if (c.identity === 'unresolved' && c.copied) notes += `<div class="note"><b>Copied, identity needs you.</b> ${esc(c.identity_reason || '')} Filed under _UNRESOLVED on both drives until you choose.</div>`;
@@ -107,17 +108,24 @@ function cardCard(c) {
   const decodePending = !!(c.decode && c.decode.pending > 0);
   const btn = [];
   if (!S.ro) {
-    if (c.state === 'running') btn.push(`<button class="btn" data-a="pause" data-id="${c.job_id}">Pause</button>`);
-    if (['paused', 'blocked', 'failed', 'one_copy', 'attention', 'mhl_error', 'waiting'].includes(c.state)) btn.push(`<button class="btn${c.state === 'mhl_error' ? ' pri' : ''}" data-a="retry" data-id="${c.job_id}">${c.state === 'mhl_error' ? 'Retry MHL' : 'Retry'}</button>`);
-    if (c.can_resolve) btn.push(`<button class="btn pri" data-a="resolve" data-id="${c.job_id}">Choose camera</button>`);
+    if (setup) {
+      const ok = DITCardSetup.canStart(c);
+      btn.push(`<button type="button" class="btn pri" data-a="startcard" data-drive-key="${esc(c.drive_key || '')}" data-mount="${esc(c.mount || '')}"${ok ? '' : ' disabled'}>Start offload</button>`);
+    } else {
+      if (c.state === 'running') btn.push(`<button class="btn" data-a="pause" data-id="${c.job_id}">Pause</button>`);
+      if (c.job_id && ['paused', 'blocked', 'failed', 'one_copy', 'attention', 'mhl_error', 'waiting'].includes(c.state)) btn.push(`<button class="btn${c.state === 'mhl_error' ? ' pri' : ''}" data-a="retry" data-id="${c.job_id}">${c.state === 'mhl_error' ? 'Retry MHL' : 'Retry'}</button>`);
+      if (c.can_resolve) btn.push(`<button class="btn pri" data-a="resolve" data-id="${c.job_id}">Choose camera</button>`);
+    }
   }
   if (c.job_id && !S.ro) btn.push(`<button class="btn" data-a="mkproxy" data-id="${c.job_id}" title="Make proxies or dailies of this card">Proxies</button>`);
   if (c.job_id) btn.push(`<button class="btn" data-a="jobreport" data-id="${c.job_id}">Report</button><button class="btn" data-a="joblog" data-id="${c.job_id}">Log</button>`);
   if (c.safe && c.mount && !S.ro) btn.push(ejectBtn(c.key, c.mount, c.name, 'Eject card', decodePending && window.SAFE_T ? SAFE_T.decodeEjectAsk : ''));      /* the last step of the shoot day: only on a verified card (review ux-shoot-day-04) */
   const cl = camLetter(c.camera);
+  const lbl = setup ? DITCardSetup.stateLine(c) : (c.label || '');
+  const setupOrCopies = setup ? DITCardSetup.html(c) : (c.state === 'waiting' && !c.copied && window.DITChoosers ? DITChoosers.html(c) : (c.copies && c.copies.length ? copiesHtml(c) : ''));
   return `<article class="dc ${cls(c)}" data-key="${esc(c.key)}"><h3><button class="grip" data-grip aria-label="Drag to reorder; Up and Down keys also move it"><i></i><i></i><i></i></button>${cl ? `<i class="sw lg cam-${cl}" title="Camera ${cl}"></i>` : ''}${title}<span class="chip">card</span>${delChip(c)}</h3>
   <div class="where">${esc(who)}${who ? ' · ' : ''}${esc(c.name)}${c.family ? ' · ' + esc(c.family) : ''}</div>${window.DITFolders ? DITFolders.cardLine(c) : ''}
-  <div class="state ${c.safe ? 'safe' : st}">${c.safe ? CHECK + 'Verified: safe to eject' : esc(c.label || '')}</div>${progHtml(c)}${c.state === 'waiting' && !c.copied && window.DITChoosers ? DITChoosers.html(c) : (c.copies && c.copies.length ? copiesHtml(c) : '')}${window.DITSafety ? DITSafety.tile(c) : ''}${notes}${evidence(c)}
+  <div class="state ${c.safe ? 'safe' : st}">${c.safe ? CHECK + 'Verified: safe to eject' : esc(lbl)}</div>${progHtml(c)}${setup ? notes + setupOrCopies : setupOrCopies + (window.DITSafety ? DITSafety.tile(c) : '') + notes}${setup && window.DITSafety ? DITSafety.tile(c) : ''}${evidence(c)}
   <div class="foot"><span class="grow">${c.files != null ? c.files + ' files · ' + fb(c.bytes) : ''}</span>${btn.join('')}</div>${S.form && S.form.key === c.key ? resolveForm(c) : ''}</article>`;
 }
 function driveCard(c) {
@@ -162,7 +170,7 @@ function resolveForm(c) {
   <div class="where">Filing renames the folders on both drives. Checksums stay; nothing is copied again.</div></div>`;
 }
 const render1 = (c) => c.type === 'card' ? cardCard(c) : c.type === 'drive' ? driveCard(c) : otherCard(c);
-const sigOf = (c) => { const o = JSON.parse(JSON.stringify(c)); delete o.clearance; delete o.decode_chip; delete o.gap_chip; o.hasSafety = !!c.clearance; if (o.decode) o.decode = { pending: o.decode.pending > 0 }; if (o.progress) { delete o.progress.frac; delete o.progress.speed; delete o.progress.eta; delete o.progress.files_done; delete o.progress.current; delete o.progress.bytes_copied; } return JSON.stringify(o) + (S.form ? S.form.key : '') + S.ro + (S.ejectAsk === c.key ? 'E' : '') + (c.type === 'drive' ? slotHolders() : '') + (S.form && S.form.key === c.key ? ((S.proj && S.proj.cameras) || []).length : ''); };
+const sigOf = (c) => { const o = JSON.parse(JSON.stringify(c)); delete o.clearance; delete o.decode_chip; delete o.gap_chip; o.hasSafety = !!c.clearance; if (o.decode) o.decode = { pending: o.decode.pending > 0 }; if (o.progress) { delete o.progress.frac; delete o.progress.speed; delete o.progress.eta; delete o.progress.files_done; delete o.progress.current; delete o.progress.bytes_copied; } const cs = window.DITCardSetup && DITCardSetup.needs(c) ? DITCardSetup.sig(c) + slotHolders() : ''; return JSON.stringify(o) + (S.form ? S.form.key : '') + S.ro + (S.ejectAsk === c.key ? 'E' : '') + (c.type === 'drive' ? slotHolders() : '') + cs + (S.form && S.form.key === c.key ? ((S.proj && S.proj.cameras) || []).length : ''); };
 const slotHolders = () => ((S.st && S.st.cards) || []).filter((x) => x.type === 'drive' && x.role).map((x) => x.role + x.drive_id).join(',') + ((S.st && S.st.project) ? 'p' + S.st.project.id : '');
 function orderCards(cards) {
   const known = new Set(S.order);
@@ -190,10 +198,11 @@ function patchCards(cards) {
       const t = document.createElement('div'); t.innerHTML = render1(c).trim(); const nn = t.firstChild;
       if (n) {
         if (S.dragging) return;
-        const fa = n.contains(document.activeElement) && document.activeElement.dataset ? document.activeElement : null;      /* keep keyboard focus on the same control after the tile is rebuilt */
-        const fk = fa ? (fa.dataset.a ? `[data-a="${fa.dataset.a}"]${fa.dataset.sec ? `[data-sec="${fa.dataset.sec}"]` : ''}` : fa.matches('summary') ? 'summary' : '') : '';
+        const fa = n.contains(document.activeElement) ? document.activeElement : null;      /* keep keyboard focus and cursor on the same control after the tile is rebuilt */
+        const fk = fa ? (fa.id ? `#${CSS.escape(fa.id)}` : (fa.dataset && fa.dataset.a ? `[data-a="${fa.dataset.a}"]${fa.dataset.sec ? `[data-sec="${fa.dataset.sec}"]` : ''}` : fa.matches('summary') ? 'summary' : '')) : '';
+        const selRange = fa && typeof fa.selectionStart === 'number' && /^(INPUT|TEXTAREA)$/.test(fa.tagName) ? [fa.selectionStart, fa.selectionEnd] : null;
         grid.replaceChild(nn, n);
-        if (fk) { const f2 = nn.querySelector(fk); if (f2) f2.focus({ preventScroll: true }); }
+        if (fk) { const f2 = nn.querySelector(fk); if (f2) { f2.focus({ preventScroll: true }); if (selRange && typeof f2.setSelectionRange === 'function') { try { f2.setSelectionRange(selRange[0], selRange[1]); } catch (e) {} } } }
       } else grid.appendChild(nn);
       n = nn; S.sig.set(c.key, sg);
     } else if (c.progress) {                                  // progress only: no re-render, no flicker

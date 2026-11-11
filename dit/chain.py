@@ -369,17 +369,19 @@ class Hub:
         ready, _ = self.backup_ready(proj["id"])
         if not ready:
             return
-        start = []
+        start, cleared = [], []
         with self.lock:
             for m, v in list(self.vols.items()):
                 if v.get("kind") == "card" and v.get("no_target"):
                     v.pop("no_target", None)
+                    cleared.append(v)
                     if db.get_setting("card_start", "ask") == "auto":
                         v.pop("awaiting_copy", None)
                         start.append(v)
-        for v in start:
+        for v in cleared:
             notify.resolve("cardnodrive:%s" % (v.get("drive_key") or v["name"]))
-            threading.Thread(target=self._safe, args=(self._on_card, v, True, True), daemon=True).start()
+        for v in start:
+            threading.Thread(target=self._safe, args=(self._run_start, v), daemon=True).start()
 
     def _run_start(self, v):
         """_on_card for a release, one at a time per mount (a second reconcile pass must not start the same card twice)."""
@@ -428,19 +430,22 @@ class Hub:
 
     def resume_waiting_cards(self):
         """A card that sits in no state at all is never left there (first real offload, for ever).
-        1. waiting_project: the card was plugged with no active project; once a project is active it starts at once.
+        1. waiting_project: the card was plugged with no active project; once a project is active it starts at once (when card_start is auto and a drive is ready) or holds for setup.
         2. limbo: a card with no job, not waiting for anything and not being started (a cancelled job, a start that died) for LIMBO_S seconds is started again
            (card_start auto) or handed to the Start button (card_start ask). Never touches a card that has a live or finished job."""
         proj = self.active_project()
+        ready, nt_notes = self.backup_ready(proj["id"]) if proj else ([], {})
+        auto = db.get_setting("card_start", "ask") == "auto"
         now = time.time()
-        go, hold = [], []
+        go, hold, hold_nt = [], [], []
         with self.lock:
             for m, v in list(self.vols.items()):
                 if v.get("kind") != "card":
                     continue
                 if v.get("waiting_project"):
                     if proj:
-                        v.pop("waiting_project", None); go.append(v)
+                        v.pop("waiting_project", None)
+                        (go if (auto and ready) else hold_nt if auto else hold).append(v)
                     continue
                 busy = v.get("awaiting_copy") or v.get("no_target") or v.get("pending_project") or m in self._starting
                 if busy or not proj or self.find_job_for(v, any_state=True):
@@ -452,12 +457,17 @@ class Hub:
                 v.pop("limbo_since", None)
                 last = db.one("SELECT state, reason FROM job WHERE source_uuid=? ORDER BY id DESC LIMIT 1", (v["volume_uuid"],)) if v.get("volume_uuid") else None
                 by_user = bool(last and last["state"] == "cancelled" and not str(last.get("reason") or "").startswith("Nothing was copied: no backup drive"))      # a copy HE cancelled never restarts by itself: it waits for his Start
-                (go if ((db.get_setting("card_start", "ask") == "auto" or v.get("copy_chosen")) and not by_user) else hold).append(v)
+                (go if ((auto or v.get("copy_chosen")) and not by_user and ready) else hold_nt if ((auto or v.get("copy_chosen")) and not by_user) else hold).append(v)
+        for v in hold_nt:
+            notify.resolve("noproj:" + v["name"])
+            self._hold_no_target(v, nt_notes)
         for v in hold:
+            notify.resolve("noproj:" + v["name"])
             v["awaiting_copy"] = True
             v["awaiting_after_job"] = (db.one("SELECT MAX(id) m FROM job WHERE source_uuid=?", (v["volume_uuid"],))["m"] or 0) if v.get("volume_uuid") else 0
             audit.log("card_waiting", name=v["name"], mount=v["mount"], note="card with no job and no state: handed to the Start button")
         for v in go:
+            notify.resolve("noproj:" + v["name"])
             audit.log("card_released", name=v["name"], mount=v["mount"], note="card waiting for a project or in no state: started now that a project is active")
             threading.Thread(target=self._safe, args=(self._run_start, v), daemon=True).start()
 
@@ -802,30 +812,32 @@ class Hub:
         return [j for j in list(self.running) if j not in self.post_phase]
 
     def copy_card(self, key, mount=None):
-        """The 'Copy this card' button for a remembered card that is waiting (card_start 'ask'). Two cards that share a reader serial and a label share a key:
+        """The 'Start offload' / 'Copy this card' button for a card that is waiting. Two cards that share a reader serial and a label share a key:
         `mount` picks one; without it the card still waiting for its click is taken, so a second click starts the second card (stranger-drives-player-02)."""
         with self.lock:
-            vs = [v for v in self.vols.values() if v.get("drive_key") == key and v.get("kind") == "card"]
+            vs = [v for v in self.vols.values() if (v.get("drive_key") or choice.make_key(v)) == key and v.get("kind") == "card"]
             if mount:
                 vs = [v for v in vs if v.get("mount") == mount]
             if not vs:
                 raise KeyError("no remembered card with key %s is plugged in" % key)
-            waiting = [v for v in vs if v.get("awaiting_copy")]
+            waiting = [v for v in vs if v.get("awaiting_copy") or v.get("waiting_project") or v.get("no_target")]
             v = (waiting or vs)[0]
             if not rolemod.may_offload():
                 raise ValueError("This Mac is not the primary (role: %s), so it cannot start a copy. Plug the card into the primary Mac." % rolemod.role())
             if not self.active_project():
-                raise ValueError("No project is set. Pick or create the project on the Offload page first, then press Start. Nothing was copied.")
+                raise ValueError("No project is set. Pick or create the project below first, then press Start offload. Nothing was copied.")
             if not self.find_job_for(v):
                 ready, nt_notes = self.backup_ready(self.active_project()["id"])
                 if not ready:
                     raise ValueError(self.NO_DRIVE_MSG)             # refused in place; the card keeps waiting; no job is created
-            was_waiting = self.card_awaiting(v)                    # read BEFORE the flag is taken: afterwards it is always False (a click on a truly waiting card must always start it)
+            was_waiting = self.card_awaiting(v) or bool(v.get("waiting_project") or v.get("no_target"))   # read BEFORE the flags are taken: afterwards it is always False (a click on a truly waiting card must always start it)
             v.pop("awaiting_copy", None)                           # taken now, so the next click for the same key finds the other card
+            v.pop("waiting_project", None)
+            v.pop("no_target", None)
         audit.log("card_copy_clicked", name=v["name"], key=key)
         if not was_waiting and self.find_job_for(v):
             return {"ok": True, "already": True}            # already copying: a second click must not start a second job
-        threading.Thread(target=self._safe, args=(self._on_card, v, True, True), daemon=True).start()
+        threading.Thread(target=self._safe, args=(self._run_start, v), daemon=True).start()
         return {"ok": True}
 
     def forget_drive(self, key):

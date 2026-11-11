@@ -9,12 +9,15 @@
 /* Copy A / Copy B choosers (choosers.js) and the amber waiting note. Look A: radius 0, no one-sided stripe. Amber = waiting, red = a real failure only. */
 .note.warn{border-color:color-mix(in srgb,var(--warn) 60%,var(--line));background:color-mix(in srgb,var(--warn) 13%,var(--surface))}
 .ch{display:grid;gap:var(--s2)}
-.ch-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:var(--s2)}
+.ch-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:var(--s2)}
 .ch-box{border:1px solid var(--line);padding:var(--s2);display:grid;gap:var(--s2);align-content:start}
 /* Alignment. One row = one flex line on one center line, one fixed height in every state (hover, focus, picked, not plugged in), one gap
    token between rows. The row spans the box's inner width (negative inline margin = the box padding) and its 1px border + the rest of the padding put the NAME exactly on the box's content edge,
    the same left edge as the title and the "No backup drive chosen" line. At rest the border is transparent, so it never doubles with the box border; hover/focus/picked only recolor it. */
 .ch-box{grid-template-columns:minmax(0,1fr)}      /* a long row never widens its box */
+.ch-cur{display:flex;align-items:center;justify-content:space-between;gap:var(--s2);min-height:var(--tap);min-width:0}
+.ch-cur-t{min-width:0;overflow-wrap:anywhere}
+.ch-cur>.btn{flex:none;height:var(--tap);min-height:var(--tap)}
 .ch-opts{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s2)}
 .ch-b{display:flex;justify-content:space-between;align-items:center;gap:var(--s2);text-align:left;box-sizing:border-box;height:var(--tap);min-height:var(--tap);margin-inline:calc(-1 * var(--s2));padding:0 calc(var(--s2) - 1px);border-color:transparent;line-height:1.2}
 .ch-b:hover:not([disabled]),.ch-b:focus-visible,.ch-b[aria-pressed="true"]{border-color:var(--accent)}
@@ -22,3 +25,10 @@
 .ch-b>.muted{flex:none;margin:0;max-width:60%;overflow:hidden;text-overflow:ellipsis;text-align:right}
 .ch p{margin:0}
 .ch>p{padding-inline:calc(var(--s2) + 1px)}      /* the footnotes start where the box content starts (box border 1px + box padding) */
+.ch .linkbtn{max-width:100%;white-space:normal}
+/* In-tile offload setup (cardsetup.js): Project box + Copy A/B choosers inside the card tile, same Look A box geometry, zero radius, no layout jump. */
+.cs-setup{display:grid;gap:var(--s2);min-width:0}
+.cs-proj{border:1px solid var(--line);padding:var(--s2);display:grid;gap:var(--s2);align-content:start;grid-template-columns:minmax(0,1fr);border-radius:0}
+.cs-proj>.fr{margin:0}
+.cs-proj .pd{margin-top:0}
+.cs-proj .pd>summary{display:flex;align-items:center;gap:var(--s1);flex-wrap:wrap;min-height:28px}

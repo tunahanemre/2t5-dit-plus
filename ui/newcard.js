@@ -5,7 +5,7 @@
    Uses $, $$, esc, api, poll, toast, S, show (app.js). Look A: radius 0, no one-sided stripe (newcard.css). */
 (() => {
   let sig = '', projects = null, err = {}, busy = false, want = null, sel = null, projErr = '', projAsk = null;
-  const waiting = () => ((S.st && S.st.cards) || []).filter((c) => c.type === 'card' && c.awaiting_copy && c.drive_key);
+  const waiting = () => ((S.st && S.st.cards) || []).filter((c) => c.type === 'card' && c.awaiting_copy && c.drive_key && !(window.DITCardSetup && DITCardSetup.needs(c)));      /* the card tile carries its own setup (cardsetup.js) unless he chose Copy this card */
   const mkSig = (ws) => ws.map((c) => c.drive_key + ':' + (c.mount || '')).join('|') + '|p' + ((S.st && S.st.project && S.st.project.id) || 0) + '|' + (busy ? 'b' : '') + '|' + JSON.stringify(err) + '|' + projErr + '|' + (S.ro ? 'ro' : '') + '|' + (projects ? projects.length : '-') + '|' + ws.map((c) => (c.backup_ready ? 'r' : 'n')).join('') + '|' + (window.DITChoosers ? DITChoosers.state().err : '') + ws.map((c) => (c.backup_choices || []).map((d) => d.drive_id + (d.plugged_in ? 'p' : 'u') + (d.free || 0)).join(',')).join('|') + '|' + ((S.st && S.st.cards) || []).filter((x) => x.type === 'drive').map((d) => d.role + ':' + d.drive_id + ':' + (d.attached ? 1 : 0)).join(',');
   const meta = (c) => [c.capacity != null ? fb(c.capacity) : '', c.family ? c.family : ''].filter(Boolean).join(' · ');
   async function loadProjects() {
