@@ -67,9 +67,10 @@ try:
         browser = getattr(p, os.environ.get("UI_BROWSER", "chromium")).launch(headless=True)
         errs = []
 
-        def newpage(w, h):
+        def newpage(w, h, mock=None):
             ctx = browser.new_context(viewport={"width": w, "height": h}, color_scheme="dark", reduced_motion="reduce")
             pg = ctx.new_page()
+            if mock: pg.route("**/api/state*", mock)
             pg.on("console", lambda m: m.type == "error" and "status of 4" not in m.text and errs.append(m.text))
             pg.on("pageerror", lambda e: errs.append(str(e)[:300]))
             pg.add_init_script("try{sessionStorage.setItem('dit-ready-seen','1');localStorage.setItem('dit-theme','dark')}catch(e){}")
@@ -160,10 +161,16 @@ try:
         # 390 px width
         errs.clear()
         # a second card state is needed: eject the started job's card is not possible, so use the page before Start through a fresh DB view: mock one waiting card
-        pg2 = newpage(390, 800)
-        pg2.evaluate("""() => { S.st = Object.assign({}, S.st, {project: null, settings: Object.assign({}, (S.st||{}).settings, {card_start: 'ask'}), cards: [{key: 'c:W', type: 'card', name: 'Untitled', mount: '/Volumes/Untitled', drive_key: 'kw', state: 'waiting', copied: false, backup_ready: false,
-          label: 'No active project: pick or create one below, choose a backup drive, then press Start offload', capacity: 63800000000, family: 'DCIM',
-          backup_choices: [{drive_id: 1, name: 'STUDIO-VAULT-A', plugged_in: true, free: 2.6e12}, {drive_id: 2, name: 'STUDIO-ARCHIVE-A', plugged_in: true, free: 2.6e12}, {drive_id: 3, name: 'STUDIO-ARCHIVE-B', plugged_in: false, free: 1.2e12, free_is_last_known: true}], other_known: 0}]}); S.sig = new Map(); patchCards(S.st.cards); }""")
+        MOCK_CARD = {"key": "c:W", "type": "card", "name": "Untitled", "mount": "/Volumes/Untitled", "drive_key": "kw", "state": "waiting", "copied": False, "backup_ready": False,
+                     "label": "No active project: pick or create one below, choose a backup drive, then press Start offload", "capacity": 63800000000, "family": "DCIM",
+                     "backup_choices": [{"drive_id": 1, "name": "STUDIO-VAULT-A", "plugged_in": True, "free": 2.6e12}, {"drive_id": 2, "name": "STUDIO-ARCHIVE-A", "plugged_in": True, "free": 2.6e12},
+                                        {"drive_id": 3, "name": "STUDIO-ARCHIVE-B", "plugged_in": False, "free": 1.2e12, "free_is_last_known": True}], "other_known": 0}
+
+        def mock_state(route):                      # every /api/state answer shows the same waiting card with no project, so a poll can never overwrite it (the page is otherwise real)
+            r = route.fetch(); j = r.json()
+            j["project"] = None; j["cards"] = [MOCK_CARD]; j.setdefault("settings", {})["card_start"] = "ask"
+            route.fulfill(status=200, content_type="application/json", body=json.dumps(j))
+        pg2 = newpage(390, 800, mock_state)
         pg2.wait_for_selector("[data-cs]", timeout=10000); pg2.wait_for_timeout(400)
         m = pg2.evaluate("() => ({sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth, over: [...document.querySelectorAll('[data-cs] *')].filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && (r.right > innerWidth + 0.5 || r.left < -0.5); }).map(e => e.tagName + '.' + e.className).slice(0, 5)})")
         ok("390-no-horizontal-overflow", m["sw"] <= m["cw"] and not m["over"], m)
@@ -176,6 +183,10 @@ try:
         ok("390-name-line-no-overflow", m2["sw"] <= m2["cw"], m2)
         ok("no-console-errors-390", not errs, errs)
         browser.close()
+except BaseException:
+    try: print("DBGSTATE", [{k: v for k, v in c.items() if k in ("state", "label", "job_id", "awaiting_copy", "copy_chosen", "copied", "role_choice")} for c in call("GET", "/state")["cards"] if c["type"] == "card"], call("GET", "/projects"))
+    except Exception as e: print("DBGSTATE failed", e)
+    raise
 finally:
     if srv:
         srv.terminate()
