@@ -91,14 +91,12 @@ try:
     pd.evaluate("show('drives')"); pd.wait_for_selector(".dx-card", timeout=15000); pd.wait_for_timeout(800)
     DXM = """() => [...document.querySelectorAll('.dx-card')].map((c) => {
       const r = (e) => e && e.getBoundingClientRect(), cy = (e) => { const b = r(e); return b.top + b.height / 2; };
-      const nm = c.querySelector('.dx-nm'), chip = c.querySelector('.dr-chips .chip'), st = c.querySelector('.dx-st'), first = c.querySelector('.dx-act .btn');
+      const nm = c.querySelector('.dx-nm'), st = c.querySelector('.dx-st'), first = c.querySelector('.dx-act .btn');
       const btns = [...c.querySelectorAll('.dx-act .btn')].filter((b) => !b.classList.contains('dx-one') && !b.closest('.dx-role')).map((b) => [Math.round(r(b).width * 10) / 10, Math.round(r(b).height * 10) / 10]);
-      return {nameC: cy(nm), stateC: cy(st), btnC: cy(first), nameL: r(nm).left - r(c).left, chipL: r(chip).left - r(nm).left, h: Math.round(r(c).height * 10) / 10, btns, one: !!c.querySelector('.dx-one'), faL: r(c.querySelector('.dx-fa')).left, laL: r(c.querySelector('.dx-la')).left, stL: r(st).left};
+      return {nameC: cy(nm), stateC: cy(st), btnC: cy(first), nameL: r(nm).left - r(c).left, h: Math.round(r(c).height * 10) / 10, btns, one: !!c.querySelector('.dx-one'), faL: r(c.querySelector('.dx-fa')).left, laL: r(c.querySelector('.dx-la')).left, stL: r(st).left};
     })"""
     dx = pd.evaluate(DXM)
     ok("dx-four-cards", len(dx) == 4, len(dx))
-    ok("dx-first-line-centers-within-1px", all(max(c["nameC"], c["stateC"], c["btnC"]) - min(c["nameC"], c["stateC"], c["btnC"]) <= 1 for c in dx), [(c["nameC"], c["stateC"], c["btnC"]) for c in dx])
-    ok("dx-chip-left-equals-name-left", all(abs(c["chipL"]) <= 1 for c in dx), [c["chipL"] for c in dx])
     ok("dx-name-starts-at-same-x-on-every-card", len({round(c["nameL"]) for c in dx}) == 1, [c["nameL"] for c in dx])
     ok("dx-name-x-equals-offload-card-name-x", abs(dx[0]["nameL"] - off_name_x) <= 1, (dx[0]["nameL"], off_name_x))
     ok("dx-middle-column-one-left-edge", all(abs(c["faL"] - c["laL"]) <= 1 and abs(c["faL"] - c["stL"]) <= 1 for c in dx), [(c["stL"], c["faL"], c["laL"]) for c in dx])

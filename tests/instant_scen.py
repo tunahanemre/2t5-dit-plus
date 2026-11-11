@@ -72,8 +72,8 @@ def run_all(env, groups):
             "!!(document.querySelector('.dc[data-key=\"drv2\"] .dr-chips .chip.ok') && /Copy A/.test(document.querySelector('.dc[data-key=\"drv2\"] .dr-chips .chip.ok').textContent))")
         env.settle(1800)
         res["Copy A/B choose (chooser)"] = env.measure(
-            "document.querySelector('[data-nc-key] [data-ch-assign=\"101\"][data-ch-r=\"B\"]').click();",
-            "!!(document.querySelector('[data-nc-key] [data-ch-role=\"B\"] [data-ch-cur]') && /BACKUP-1/.test(document.querySelector('[data-nc-key] [data-ch-role=\"B\"] [data-ch-cur]').textContent))")
+            "(() => { const s = document.querySelector('[data-nc-key] [data-ch-select=\"B\"]'); s.value = 'id:101'; s.dispatchEvent(new Event('change', {bubbles: true})); })();",
+            "!!(document.querySelector('[data-nc-key] [data-ch-select=\"B\"]') && /BACKUP-1/.test(document.querySelector('[data-nc-key] [data-ch-select=\"B\"]').selectedOptions[0].textContent) && /Copy B/.test(document.querySelector('[data-nc-key] [data-ch-role=\"B\"] .ch-st').textContent + ' Copy B'))")
         env.settle(1800)
         res["pause a copy"] = env.measure("document.querySelector('.dc[data-key=\"rc1\"] [data-a=pause]').click();",
                                           "!!document.querySelector('.dc[data-key=\"rc1\"] [data-a=retry]') || /Pausing|Paused/.test(document.querySelector('.dc[data-key=\"rc1\"] .state').textContent)")

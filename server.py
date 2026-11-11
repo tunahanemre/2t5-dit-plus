@@ -1056,6 +1056,25 @@ def _dall(q, body, h):
     from dit import alldrives
     return alldrives.listing(HUB, lambda n, u, s: driveformat.protected_name(n) or driveformat.protected_uuid(u, s))
 
+@route("POST", "/api/drive/mount")
+def _dmount(q, body, h):
+    """Mount a drive that is connected but not mounted (feat/copy-dropdowns, 2026-11-11). ONLY from his click: the person at the keyboard, audit-logged, never automatic. `diskutil mount <volume>`,
+    nothing else (no format, no repair, no SMART). Refused for camera cards, Off limits drives, this Mac's system disk and the STUDIO-SYS-* system drives."""
+    _human_only(h)
+    from dit import alldrives, unmounted
+    key = str((body or {}).get("key") or "").replace("%3A", ":")
+    d = next((x for x in alldrives.listing(HUB)["drives"] if x["key"] == key), None)
+    if not d:
+        return 404, {"error": "That drive is not in the list any more. Reload the page."}
+    if d["role"] in ("card", "off_limits", "system") or unmounted.never_offer(d["name"]):
+        return 403, {"error": "%s cannot be mounted from here." % d["name"]}
+    if d["state"] != "unmounted" or not d.get("mountable") or not d.get("device"):
+        return 409, {"error": "%s is not waiting to be mounted (it is %s)." % (d["name"], "already mounted" if d["state"] == "ready" else "not connected")}
+    ok, text = unmounted.mount(d["device"], d.get("uuid"), d["name"])
+    if not ok:
+        return 409, {"error": text}
+    return {"ok": True, "name": d["name"], "text": text}
+
 @route("GET", "/api/drives/remembered")
 def _drem(q, body, h): return {"drives": choice.remembered(HUB), "card_start": db.get_setting("card_start", "ask")}
 

@@ -16,6 +16,13 @@
    the same left edge as the title and the "No backup drive chosen" line. At rest the border is transparent, so it never doubles with the box border; hover/focus/picked only recolor it. */
 .ch-box{grid-template-columns:minmax(0,1fr)}      /* a long row never widens its box */
 .ch-cur{display:flex;align-items:center;justify-content:space-between;gap:var(--s2);min-height:var(--tap);min-width:0}
+/* Copy A / Copy B are DROPDOWNS (feat/copy-dropdowns): the select is as wide and as tall as every other field; under it ONE fixed-height state line (state text + Mount), so choosing never moves anything. */
+.ch-sel{flex:1 1 auto;width:100%;min-width:0;text-overflow:ellipsis}
+.ch-st{display:flex;align-items:center;justify-content:space-between;gap:var(--s2);height:var(--tap);min-width:0;overflow:hidden;font-size:var(--t1,13px);line-height:1.25}
+.ch-st>span{min-width:0;overflow-wrap:anywhere}
+.ch-st>.btn{flex:none;height:var(--tap);min-height:var(--tap)}
+.ch-stt.ok{color:var(--ok-text)}
+.ch-stt[data-st=unmounted]{color:var(--warn)}
 .ch-cur-t{min-width:0;overflow-wrap:anywhere}
 .ch-cur>.btn{flex:none;height:var(--tap);min-height:var(--tap)}
 .ch-opts{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s2)}

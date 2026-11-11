@@ -194,7 +194,7 @@ const DITFolders = (() => {
             <button type="button" class="btn" data-fo="add">Add folder</button><button type="button" class="btn" data-fo="sub">Add subfolder</button>
             <button type="button" class="btn" data-fo="up">Move up</button><button type="button" class="btn" data-fo="down">Move down</button>
             <button type="button" class="btn" data-fo="in">Indent</button><button type="button" class="btn" data-fo="out">Outdent</button>
-            <button type="button" class="btn" data-fo="del">Delete</button><button type="button" class="btn" data-fo="details">Folder details...</button>
+            <button type="button" class="btn dng" data-fo="del">Delete</button><button type="button" class="btn" data-fo="details">Folder details...</button>
           </div>
           <div class="fo-tree" id="fo-tree" role="tree" aria-label="Project folders" aria-describedby="fo-keys"></div>
           <p class="fo-keys small muted" id="fo-keys">Arrow keys move. Enter or F2 renames. Alt and the arrow keys reorder. Tab leaves the tree.</p>
@@ -206,7 +206,7 @@ const DITFolders = (() => {
           <div class="fo-pvb" id="fo-pvb"></div>
         </section>
       </div>
-      <footer class="dw-foot fo-foot"><button type="button" class="btn" data-fo="discard">Discard</button><span class="fo-st" id="fo-st" aria-live="polite"></span><button type="button" class="btn pri" id="fo-save" data-fo="save" aria-disabled="true" aria-describedby="fo-st">Save...</button></footer>
+      <footer class="dw-foot fo-foot"><button type="button" class="btn dng" data-fo="discard">Discard</button><span class="fo-st" id="fo-st" aria-live="polite"></span><button type="button" class="btn pri" id="fo-save" data-fo="save" aria-disabled="true" aria-describedby="fo-st">Save...</button></footer>
       <span class="sr" id="fo-sr" role="status" aria-live="polite"></span>`;
   }
   async function openEditor(pid, opener) {
@@ -420,7 +420,7 @@ const DITFolders = (() => {
   }
   async function guard() {
     if (!D || !dirty()) return true;
-    const c = await ask({ title: T.unsaved, html: '<p>Save them, discard them, or keep editing.</p>', buttons: [{ id: 'keep', label: 'Keep editing' }, { id: 'discard', label: 'Discard' }, { id: 'save', label: 'Save...', cls: 'pri' }], focus: '[data-ask="keep"]' });
+    const c = await ask({ title: T.unsaved, html: '<p>Save them, discard them, or keep editing.</p>', buttons: [{ id: 'keep', label: 'Keep editing' }, { id: 'discard', label: 'Discard', cls: 'dng' }, { id: 'save', label: 'Save...', cls: 'pri' }], focus: '[data-ask="keep"]' });
     if (c === 'discard') return true;
     if (c === 'save') return await saveFlow();
     return false;
@@ -635,7 +635,7 @@ const DITFolders = (() => {
     let sel = list.length ? list[0].id : null;
     const inner = `<header class="dw-head"><h2 id="fo-tpl-h">Start from template</h2><button type="button" class="dw-x" data-fo-x="fo-tpl" aria-label="Close">&times;</button></header>
       <div class="dw-body fo-tbody"><div class="fo-tl" id="fo-tl" role="listbox" aria-label="Templates"></div><div class="fo-tp" id="fo-tp" role="region" aria-label="Template preview" tabindex="0"></div></div>
-      <footer class="dw-foot fo-foot"><button type="button" class="btn" data-t="del" disabled>Delete</button><span class="grow"></span><button type="button" class="btn" data-t="copy">Make my own copy</button><button type="button" class="btn pri" data-t="use">Use</button></footer>`;
+      <footer class="dw-foot fo-foot"><button type="button" class="btn dng" data-t="del" disabled>Delete</button><span class="grow"></span><button type="button" class="btn" data-t="copy">Make my own copy</button><button type="button" class="btn pri" data-t="use">Use</button></footer>`;
     const P = panel('fo-tpl', 'fo-mid', inner, () => P.close());
     const paint = () => {
       $('#fo-tl', P.el).innerHTML = list.map((t) => `<button type="button" role="option" class="fo-ti" data-tid="${esc(t.id)}" aria-selected="${t.id === sel}"><b>${esc(t.name)}</b><span class="small">${t.builtin ? 'Built in' : 'Yours'} · ${folderCount(t.tree)} folders</span></button>`).join('') || '<p class="muted">No templates yet.</p>';
@@ -659,7 +659,7 @@ const DITFolders = (() => {
         if (!cr.ok) { toastIn(P, errText(cr)); return; }
         list.push({ id: cr.j.id, name: nm, builtin: false, tree: t.tree }); sel = cr.j.id; paint(); toastIn(P, 'Saved as ' + nm + '.');
       } else if (a.dataset.t === 'del') {
-        const c = await ask({ title: 'Delete this template?', html: `<p>${esc(t.name)} is removed from the list. Projects that started from it keep their folders.</p>`, buttons: [{ id: 'no', label: 'Cancel' }, { id: 'yes', label: 'Delete', cls: 'pri' }], focus: '[data-ask="no"]' });
+        const c = await ask({ title: 'Delete this template?', html: `<p>${esc(t.name)} is removed from the list. Projects that started from it keep their folders.</p>`, buttons: [{ id: 'no', label: 'Cancel' }, { id: 'yes', label: 'Delete', cls: 'dng' }], focus: '[data-ask="no"]' });
         if (c !== 'yes') return; const dr = await fx('POST', '/templates/' + encodeURIComponent(t.id) + '/hide', {}); if (!dr.ok) { toastIn(P, errText(dr)); return; }
         list.splice(list.indexOf(t), 1); sel = list.length ? list[0].id : null; paint(); toastIn(P, 'Template deleted.');
       }

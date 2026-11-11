@@ -14,7 +14,7 @@ choose    plugged in or seen, no answer yet                     yes (the popup a
 """
 from __future__ import annotations
 import json, os, time
-from . import choice, db, guard
+from . import choice, db, guard, unmounted
 
 NOTE_KEY = "drive_last_free"            # setting (this Mac only): {identity: {free, total, at, mac}}
 
@@ -76,6 +76,10 @@ def listing(hub, fmt_protected=None):
         assigns.setdefault(a["drive_id"], []).append("Copy %s of %s" % (a["role"], a["project"]))
     with hub.lock:
         vols = {m: dict(v) for m, v in hub.vols.items()}
+    try:
+        unm = unmounted.snapshot()                  # connected but not mounted (cache; a stale cache refreshes in the background, this call never waits for diskutil)
+    except Exception:
+        unm = []
     out, seen_keys = [], set()
     try:                                       # this Mac's own disk is always in the list, labelled, never selectable
         import shutil
@@ -117,7 +121,13 @@ def listing(hub, fmt_protected=None):
         cb = choice.name_blocked(name) if name else None
         drow = d
         selectable = role in ("backup", "choose") and not (kind == "system")
-        return {"key": key, "name": name, "role": role, "plugged_in": bool(mount), "mount": None if off else mount, "capacity": None if off else capacity,
+        state, device = ("ready" if mount else "absent"), None
+        if not mount and role not in ("off_limits", "system"):
+            hit = unmounted.match(unm, uuid, name)
+            if hit:
+                state, device = "unmounted", hit["device"]
+        mountable = state == "unmounted" and role in ("backup", "choose", "ignore") and not unmounted.never_offer(name)
+        return {"state": state, "mountable": bool(mountable), "device": device, "kind": kind, "key": key, "name": name, "role": role, "plugged_in": bool(mount), "mount": None if off else mount, "capacity": None if off else capacity,
                 "chosen_at": (row or {}).get("chosen_at"), "free": free, "free_at": free_at, "free_is_last_known": bool(free is not None and not mount),
                 "format_protected": prot, "last_seen": last_seen, "last_seen_mac": mac if mac else (("this Mac" if mount else None)),
                 "selectable_as_target": bool(selectable), "card_allowed": cb is None, "card_blocked_why": cb, "drive_id": (drow or {}).get("id"), "why": why, "uuid": None if off else uuid, "assigned": assigns.get((d or {}).get("id"), []),
@@ -172,4 +182,33 @@ def listing(hub, fmt_protected=None):
         out.append(e)
     order = {"backup": 0, "choose": 1, "card": 2, "ignore": 3, "off_limits": 4, "system": 5}
     out.sort(key=lambda x: (x["group"] != "main", order.get(x["role"], 9), not x["plugged_in"], (x["name"] or "").lower()))
-    return {"drives": out, "mac": _mac(), "now": time.strftime("%Y-%m-%dT%H:%M:%S")}
+    return {"drives": out, "options": backup_options(out), "mac": _mac(), "now": time.strftime("%Y-%m-%dT%H:%M:%S")}
+
+
+_STATE_ORDER = {"ready": 0, "unmounted": 1, "absent": 2}
+
+
+def backup_options(lst):
+    """What the Copy A / Copy B dropdowns list.
+
+    group 'backup'  every drive with the Backup role (or no answer yet but a drive row) that can be a target, ready first, then connected-not-mounted, then not plugged in.
+    group 'other'   known drives that are not Backup yet (no answer, or Ignore). Choosing one sets its role to Backup through the existing role route, then assigns it (needs_role).
+    Never offered: camera cards, Off limits, this Mac's system disk, the STUDIO-SYS-* system drives, the Drive-copy volume. Nothing here blocks: a drive that is not mounted is still
+    listed (with its state), so he can mount it, or choose it for later."""
+    out = []
+    for d in lst:
+        name, role = d.get("name"), d.get("role")
+        if d.get("key") == "boot" or role in ("card", "off_limits", "system") or unmounted.never_offer(name) or d.get("kind") == "system" and role != "ignore":
+            continue
+        if d.get("selectable_as_target") and (role == "backup" or role == "choose" and d.get("drive_id")):
+            group = "backup"                       # Backup role (or prepared, no answer yet): a drive row exists when it was plugged in as a drive
+        elif role in ("choose", "ignore", "backup"):
+            group = "other"
+        else:
+            continue
+        needs_role = bool(group == "other" or not d.get("drive_id"))
+        out.append({"key": d["key"], "drive_id": d.get("drive_id"), "name": name, "role": role, "group": group, "state": d.get("state") or ("ready" if d.get("plugged_in") else "absent"),
+                    "plugged_in": bool(d.get("plugged_in")), "mountable": bool(d.get("mountable")), "free": d.get("free"), "free_at": d.get("free_at"),
+                    "free_is_last_known": bool(d.get("free_is_last_known")), "needs_role": needs_role, "capacity": d.get("capacity")})
+    out.sort(key=lambda x: (x["group"] != "backup", _STATE_ORDER.get(x["state"], 3), (x["name"] or "").lower()))
+    return out

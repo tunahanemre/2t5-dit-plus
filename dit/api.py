@@ -220,15 +220,12 @@ def state(hub):
     if need:                                          # a card that waits for a backup drive carries the known backup drives, so its Copy A / Copy B choosers repaint by themselves
         try:
             from . import alldrives
-            lst = alldrives.listing(hub)["drives"]
+            ch = alldrives.listing(hub)["options"]
         except Exception:
             log.exception("backup choices")
-            lst = []
-        ch = [{"drive_id": d["drive_id"], "name": d["name"], "plugged_in": d["plugged_in"], "free": d["free"], "free_at": d["free_at"], "free_is_last_known": d["free_is_last_known"]}
-              for d in lst if d["role"] in ("backup", "choose") and d.get("drive_id") and d["selectable_as_target"]]      # a drive with a drive row (it was prepared) that has no role yet is still assignable
-        other = len([d for d in lst if d["key"] != "boot" and not (d["role"] in ("backup", "choose") and d.get("drive_id"))])
-        for c in need:
-            c["backup_choices"], c["other_known"] = ch, other
+            ch = []
+        for c in need:                                # the dropdown options (group backup / other, state ready | unmounted | absent): dit/alldrives.backup_options
+            c["backup_choices"], c["other_known"] = ch, len([x for x in ch if x["group"] == "other"])
     attached_ids = {v.get("drive_id") for v in hub.vols.values() if v.get("kind") == "drive"}
     if proj:
         for role, row in hub.assignments(proj["id"]).items():

@@ -40,7 +40,7 @@
         <label class="ai-opt"><input type="radio" name="ai-m" value="cli" ${m === 'cli' ? 'checked' : ''} ${dis}><span>Its command-line tool (CLI)</span></label>
         <label class="ai-opt"><input type="radio" name="ai-m" value="api_key" ${m === 'api_key' ? 'checked' : ''} ${dis}><span>An API key</span></label></div></fieldset>
         ${m === 'cli' ? cliHtml(p) : `<div class="ai-box"><label class="f">${esc(P[p].name)} API key<input id="ai-key" type="password" autocomplete="off" spellcheck="false" placeholder="${set ? 'A key is saved. Paste a new one to replace it.' : 'Paste your key'}" ${dis}></label>
-          <button type="button" class="btn pri" data-ai-save ${dis}>Save key</button>${set ? ' <button type="button" class="btn" data-ai-rm ' + dis + '>Remove key</button>' : ''}
+          <button type="button" class="btn pri" data-ai-save ${dis}>Save key</button>${set ? ' <button type="button" class="btn dng" data-ai-rm ' + dis + '>Remove key</button>' : ''}
           <p class="small muted">${set ? '<span class="chip ok">Key saved</span> ' : ''}The key is stored in this Mac's Keychain only. It is never written to a file or shown again.</p></div>`}
         <div class="ai-box"><label class="f">Model (optional)<input id="ai-model" value="${esc(s.slate_ai_model || '')}" placeholder="Leave empty for the default" maxlength="80" autocomplete="off" ${dis}></label></div>
         <div class="ai-box"><button type="button" class="btn" data-ai-test ${dis}>Test with a sample slate</button><span id="ai-res" class="ai-res small" role="status" aria-live="polite"></span></div>`}

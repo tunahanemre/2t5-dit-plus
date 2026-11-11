@@ -44,7 +44,7 @@ function undoMsg(text, fn, done, ms = 10000) {
 }
 /* delete that is soft on the server: Undo calls its restore route */
 const undoBar = (text, undoPath) => undoMsg(text, async () => { await api(undoPath, {}); await poll(); show(S.view); }, 'Restored');
-const delBtn = (kind, id, label) => (S.st && S.st.dual && !S.ro) ? `<button class="btn ghost" data-a="del${kind}" data-id="${id}" data-label="${esc(label)}">Delete</button>` : '';
+const delBtn = (kind, id, label) => (S.st && S.st.dual && !S.ro) ? `<button class="btn dng" data-a="del${kind}" data-id="${id}" data-label="${esc(label)}">Delete</button>` : '';
 async function deletedList(kind) {
   if (!(S.st && S.st.dual)) return '';
   const d = await api('/trash').catch(() => ({ projects: [], reports: [] }));

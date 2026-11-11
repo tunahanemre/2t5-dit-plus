@@ -22,7 +22,7 @@
       <div class="row" id="ex-fields">${FIELDS.map(([k, l, t, ph]) => `<label class="f">${l}<input id="ex-${k}" type="${t === 'number' ? 'text' : t}" inputmode="${t === 'number' ? 'decimal' : 'text'}" placeholder="${ph}" size="${k === 'cards' || k === 'codec' ? 16 : 9}"></label>`).join('')}
         <label class="chk"><input type="checkbox" id="ex-timecode"> timecode expected</label><label class="chk"><input type="checkbox" id="ex-cfr"> constant frame rate expected</label>
         <label class="f">Separate sound recorder<select id="ex-sound_recorder"><option value="">Not set</option><option value="yes">Yes</option><option value="no">No</option></select></label></div>
-      <div class="row"><button class="btn pri" id="ex-save" ${S.ro ? 'disabled' : ''}>Save for this level</button><button class="btn" id="ex-clear" ${S.ro ? 'disabled' : ''}>Clear this level</button></div>
+      <div class="row"><button class="btn pri" id="ex-save" ${S.ro ? 'disabled' : ''}>Save for this level</button><button class="btn dng" id="ex-clear" ${S.ro ? 'disabled' : ''}>Clear this level</button></div>
       <div class="muted" id="ex-eff"></div></div>`;
     main.appendChild(host);
     const refs = { project: [[cur.id, cur.name]], day: det.days.map((d) => [d.id, `D${String(d.n).padStart(2, '0')} ${d.date}`]), camera: det.cameras.map((c) => [c.id, c.label + ' ' + (c.model || '')]) };
@@ -73,13 +73,13 @@
         <ul class="lg-list" id="lg-list"></ul></div>
       <div class="row"><button class="btn pri" id="rh-save" ${S.ro ? 'disabled' : ''}>Save header</button></div></div>
       <div class="panel"><b>Column layouts</b>
-      <table><tr><th>Name</th><th>Columns, in order</th><th></th></tr>${Object.entries(f.layouts).map(([n, cols]) => `<tr><td>${esc(n)}${n in c.layouts ? '' : ' <span class="muted">built in</span>'}</td><td>${chips(cols)}</td><td>${n in c.layouts && !S.ro ? `<button class="btn" data-lay-rm="${esc(n)}">Remove</button> <button class="btn" data-lay-edit="${esc(n)}">Edit</button>` : ''}</td></tr>`).join('')}</table>
+      <table><tr><th>Name</th><th>Columns, in order</th><th></th></tr>${Object.entries(f.layouts).map(([n, cols]) => `<tr><td>${esc(n)}${n in c.layouts ? '' : ' <span class="muted">built in</span>'}</td><td>${chips(cols)}</td><td>${n in c.layouts && !S.ro ? `<button class="btn dng" data-lay-rm="${esc(n)}">Remove</button> <button class="btn" data-lay-edit="${esc(n)}">Edit</button>` : ''}</td></tr>`).join('')}</table>
       <div class="row"><label class="f">Layout name<input id="ly-name" size="16" placeholder="My layout"></label></div>
       <div class="row" id="ly-pick">${(f.columns || []).map((x) => `<label class="chk"><input type="checkbox" data-col="${esc(x)}"> ${esc(x)}</label>`).join('')}</div>
       <div class="row"><span class="muted">Order:</span><span id="ly-order"></span></div>
       <div class="row"><button class="btn pri" id="ly-save" ${S.ro ? 'disabled' : ''}>Save layout</button></div></div>
       <div class="panel"><b>Presets</b> <span class="muted">(what gets built together; the automatic one runs for every finished card)</span>
-      <table><tr><th>Name</th><th>Reports</th><th>Layout</th><th>Thumbnails</th><th>Formats</th><th></th></tr>${Object.entries(f.presets).map(([n, p]) => `<tr><td>${esc(n)}${n === f.auto ? ' <span class="chip ok">runs per card</span>' : ''}${n in c.presets ? '' : ' <span class="muted">built in</span>'}</td><td>${esc((p.kinds || []).join(', '))}</td><td>${esc(p.layout || '')}</td><td>${p.thumb_mode === 'p105090' ? '10 / 50 / 90 %' : 'first / poster / last'}</td><td>${esc((p.formats || []).join(', '))}</td><td>${n in c.presets && !S.ro ? `<button class="btn" data-pre-rm="${esc(n)}">Remove</button>` : ''}</td></tr>`).join('')}</table>
+      <table><tr><th>Name</th><th>Reports</th><th>Layout</th><th>Thumbnails</th><th>Formats</th><th></th></tr>${Object.entries(f.presets).map(([n, p]) => `<tr><td>${esc(n)}${n === f.auto ? ' <span class="chip ok">runs per card</span>' : ''}${n in c.presets ? '' : ' <span class="muted">built in</span>'}</td><td>${esc((p.kinds || []).join(', '))}</td><td>${esc(p.layout || '')}</td><td>${p.thumb_mode === 'p105090' ? '10 / 50 / 90 %' : 'first / poster / last'}</td><td>${esc((p.formats || []).join(', '))}</td><td>${n in c.presets && !S.ro ? `<button class="btn dng" data-pre-rm="${esc(n)}">Remove</button>` : ''}</td></tr>`).join('')}</table>
       <div class="row"><label class="f">Preset name<input id="pr-name" size="16" placeholder="My preset"></label>
       ${['card', 'thumbs', 'clips', 'contact', 'volume'].map((k) => `<label class="chk"><input type="checkbox" data-kind="${k}" ${k === 'thumbs' ? 'checked' : ''}> ${k}</label>`).join('')}
       <label class="f">Layout<select id="pr-layout">${Object.keys(f.layouts).map((n) => `<option>${esc(n)}</option>`).join('')}</select></label>
@@ -93,7 +93,7 @@
     paintOrder();
     /* logos: the list lives on the server (the upload route stores the picture and lists it); this only paints it */
     let logos = (h.logos || []).slice();
-    const paintLogos = () => { $('#lg-list').innerHTML = logos.map((p) => `<li><span class="mono" title="${esc(p)}">${esc(p.split('/').pop())}</span>${S.ro ? '' : `<button type="button" class="btn" data-lg-off="${esc(p)}">Remove</button>`}</li>`).join('') || '<li class="muted">No logo yet: reports show the title only.</li>'; };
+    const paintLogos = () => { $('#lg-list').innerHTML = logos.map((p) => `<li><span class="mono" title="${esc(p)}">${esc(p.split('/').pop())}</span>${S.ro ? '' : `<button type="button" class="btn dng" data-lg-off="${esc(p)}">Remove</button>`}</li>`).join('') || '<li class="muted">No logo yet: reports show the title only.</li>'; };
     paintLogos();
     const lgSay = (t, bad) => { const n = $('#lg-note'); n.hidden = !t; n.className = 'note ' + (bad ? 'bad' : 'ok'); n.textContent = t || ''; };
     const lgSend = async (file) => {

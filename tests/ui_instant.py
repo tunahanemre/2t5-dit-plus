@@ -75,8 +75,8 @@ try:
     ok("role-button-guess-became-the-server-answer", wait_for_js(env, "document.querySelector('.dc[data-key=\"drv2\"] .dr-chips .chip.ok') && /Copy A/.test(document.querySelector('.dc[data-key=\"drv2\"] .dr-chips .chip.ok').textContent)", 4000)
        and ("/drive/assign", {"drive_id": 102, "project_id": pg.evaluate("S.st.project.id"), "role": "A"}) in fk.posts)
     env.settle(1500)
-    r = env.measure("document.querySelector('.dc[data-key=\"wc1\"] [data-ch-assign=\"101\"][data-ch-r=\"B\"]').click();",
-                    "!!(document.querySelector('.dc[data-key=\"wc1\"] [data-ch-role=\"B\"] [data-ch-cur]') && /BACKUP-1/.test(document.querySelector('.dc[data-key=\"wc1\"] [data-ch-role=\"B\"] [data-ch-cur]').textContent))")
+    r = env.measure("(() => { const s = document.querySelector('.dc[data-key=\"wc1\"] [data-ch-select=\"B\"]'); s.value = 'id:101'; s.dispatchEvent(new Event('change', {bubbles: true})); })();",
+                    "!!(document.querySelector('.dc[data-key=\"wc1\"] [data-ch-select=\"B\"]') && /BACKUP-1/.test(document.querySelector('.dc[data-key=\"wc1\"] [data-ch-select=\"B\"]').selectedOptions[0].textContent))")
     ok("copy-choose-paints-before-the-server-answers", r["ok"] and r["ms"] < LIMIT, "%s ms" % round(r["ms"]))
     env.settle(1500)
     r = env.measure("document.querySelector('.dc[data-key=\"rc1\"] [data-a=pause]').click();", "!!document.querySelector('.dc[data-key=\"rc1\"] [data-a=retry]') || /Pausing|Paused/.test(document.querySelector('.dc[data-key=\"rc1\"] .state').textContent)")
