@@ -95,6 +95,7 @@ def main():
         if SHOTS:
             pg.screenshot(path=os.path.join(SHOTS, "real-collections-dark-1440.png"))
         # selection bar + drawer against the real bulk route
+        closecol(pg)      # ct(pg) above left the Collections drawer open; its scrim sits over the clip cards (since eeb5415 Collections are a drawer)
         pg.locator(".cc.vid >> nth=0 >> .cc-sel input").check(); pg.locator(".cs >> nth=0 >> .cs-ck input").check(); settle(pg, 300)
         pg.click("#selbar >> text=Set fields..."); pg.wait_for_selector(".sd.on"); pg.fill("[data-b=take]", "7"); pg.click("#seldrw [data-bapply]"); settle(pg, 900)
         lib = api("/library")["clips"]; ck("bulk apply went through the real /api/clip/fields/bulk to both selected clips", sum(1 for c in lib if (c["user"].get("take") or {}).get("v") == "7") == 2, str([c["user"] for c in lib]))

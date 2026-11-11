@@ -18,7 +18,7 @@
   const cache = new Map();                       /* path -> { s: JSON text, t } */
   const NOCACHE = /^\/(clips?\/|job\/\d+\/log|fs\/|index\/find|browser\/|standalone|sp\/|live|drive\/format|report\/\d+\/(file|open)|drives\/pending|queue|repl\/)/;      /* media, listings and anything a popup or a poll decides on: always asked */
   /* what an action can change in the remembered pages: clip edits touch the clip list only; a setting, a pause or a retry touches none of them; anything else (a project, a drive, a camera) may touch all */
-  const touched = (path) => (/^\/(clips?\/|sync\/|collections|slate)/.test(path) ? /^\/(library|collections|sync)/ : /^\/alert\//.test(path) ? /^\/alerts/ : /^\/(settings$|job\/|volume\/)/.test(path) ? null : /./);
+  const touched = (path) => (/^\/(clips?\/|sync\/|collections|slate)/.test(path) ? /^\/(library|collections|sync)/ : /^\/alert\//.test(path) ? /^\/alerts/ : /^\/settings$/.test(path) ? /^\/report\// : /^\/(job\/|volume\/)/.test(path) ? null : /./);      /* a setting changes the report furniture (layouts, presets, header): Save layout then Make preset must offer the new layout, not the remembered list */
   let vpaths = {}; try { vpaths = JSON.parse(localStorage.getItem('dit-vpaths') || '{}') || {}; } catch (e) {}
   const BASE = { project: ['/projects', '/project/defaults', '/gear', '/camera-catalogue', '/drives/all'], setup: ['/gear', '/group'], reports: ['/reports'], alerts: ['/alerts'], system: ['/health', '/camera-rules', '/audit?n=60'], library: ['/group', '/library?q=&limit=300'], drives: ['/index/drives?show=live', '/drives/known'] };
   let run = null;                                /* the show() in progress */

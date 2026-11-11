@@ -4,7 +4,7 @@
   const job = {job_id: 7, phase: 'copy', card: 'Cam A · A001 · roll A001', paused: false, overall: 0.43, elapsed: 312, eta: 410, mbs_now: 438.2, mbs_avg: 401.7,
     bytes: {done: 118e9, total: 275e9}, files: {done: 41, total: 96}, file: {name: 'CLIPS/A001_C042.mov', idx: 42, of: 96, size: 4.2e9, done: 1.9e9},
     data: {gb_per_min: 24.1, gb_per_min_now: 26.3, clip_bitrate_mbps: 880},
-    bottleneck: {text: 'reader 438 MB/s, limited by Copy B 212 MB/s', limiter: 'Copy B'},
+    bottleneck: {text: 'reader 438 MB/s, limited by Copy B 212 MB/s', limiter: 'Copy B', mbs: 212},
     phases: [ph('copy','active',0.43,438,410,312), ph('verify','active',0.21,520,300,120), ph('mhl','pending',0,null,null,0), ph('metadata','pending',0,null,null,0), ph('thumbs','pending',0,null,null,0), ph('reports','skipped',1,null,null,0)],
     dests: [{role:'A',name:'DRV-A SSD',written:118e9,of:275e9,write_dev_mbs:436,verify_mbs:512,verify_files:22,free_after:1.4e12,frac:.4},{role:'B',name:'DRV-B HDD',written:96e9,of:275e9,write_dev_mbs:212,verify_mbs:190,verify_files:14,free_after:61e9,frac:.3}],
     disks: [{label:'Card SONY_A001',dir:'read',bus:'USB 3.2',fs:'exFAT',now:438,avg:401,peak:512,series:ser(420,60),history_avg:395,history_runs:12,slow:false},

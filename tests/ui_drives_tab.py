@@ -239,6 +239,10 @@ try:
 
         # ---- 4. the drawer: Browse
         base = boxes()
+        for _ in range(20):                    # the repaint after the re-index above (a status line in the Backup drives panel) can land after this point: wait until the page stops changing, THEN measure
+            pg.wait_for_timeout(400); nb = boxes()
+            if nb == base: break
+            base = nb
         card("SONY-CARD-01").locator('[data-dx="browse"]').click(); pg.wait_for_selector("#dx-dr.on .dx-row"); pg.wait_for_timeout(450)
         same(base, boxes(), "the drawer slides over the page, nothing under it moves")
         rows = pg.locator("#dx-list .dx-row"); ck(rows.count() == 2 + 0 or rows.count() >= 2, rows.count())
@@ -286,7 +290,10 @@ try:
         ck("A001C002" in pg.inner_text("#dx-list").replace("\n", "") and pg.locator("#dx-list .dx-row").count() == 1, pg.inner_text("#dx-list"))
         pg.fill("#dx-ff", ""); pg.wait_for_timeout(500)
         # History in words
-        pg.click('[data-dx="dtab"][data-tab="history"]'); pg.wait_for_selector("#dx-hist .dx-hr"); ht = pg.inner_text("#dx-hist")
+        pg.click('[data-dx="dtab"][data-tab="history"]')
+        try: pg.wait_for_selector("#dx-hist .dx-hr", timeout=8000)
+        except Exception: print("DBG hist:", pg.wait_for_timeout(2500) or pg.evaluate("performance.getEntriesByType('resource').filter(r=>/snapshots/.test(r.name)).map(r=>[r.name,Math.round(r.duration)])"), pg.evaluate("[document.querySelector('#dx-hist')&&document.querySelector('#dx-hist').outerHTML.slice(0,600), [...document.querySelectorAll('[data-dx=dtab]')].map(b=>b.dataset.tab+':'+b.getAttribute('aria-selected'))]"), M["calls"][-6:], file=sys.stderr); raise
+        ht = pg.inner_text("#dx-hist")
         ck("files added" in ht and "Finished" in ht and "(+" not in ht, ht)
         shot("drawer-history")
         pg.keyboard.press("Escape"); pg.wait_for_timeout(450)
@@ -370,7 +377,11 @@ try:
         pg.click('[data-dx="rmsel"]'); pg.wait_for_selector("#dx-sd.on"); pg.wait_for_timeout(300); pg.mouse.click(20, 400); pg.wait_for_timeout(350); ck(pg.locator("#dx-sd.on").count() == 0, "a click on the dimmed page closes it")
         pg.click('[data-dx="rmsel"]'); pg.wait_for_selector("#dx-sd.on"); pg.wait_for_timeout(300); pg.click('#dx-sd [data-dx="rmgo"]'); pg.wait_for_selector("#undo:not([hidden])"); pg.wait_for_timeout(600)
         ck(pg.locator(".dx-card").count() == 3, pg.locator(".dx-card").count()); pg.click("#undo-go"); pg.wait_for_timeout(900)
-        pg.select_option("#dx-show", "removed"); pg.wait_for_timeout(500); ck(pg.locator(".dx-card").count() == 0 and "Nothing removed" in pg.inner_text("#dx-grid"), "removed view is empty after Undo")
+        for _ in range(40):                    # Undo is a real POST + reload of the lists: poll for the end result instead of a fixed wait (a loaded machine needs seconds)
+            pg.select_option("#dx-show", "removed"); pg.wait_for_timeout(500)
+            if pg.locator(".dx-card").count() == 0 and "Nothing removed" in pg.inner_text("#dx-grid"): break
+            pg.select_option("#dx-show", "live"); pg.wait_for_timeout(300)
+        ck(pg.locator(".dx-card").count() == 0 and "Nothing removed" in pg.inner_text("#dx-grid"), "removed view is empty after Undo: %s" % pg.inner_text("#dx-grid")[:200])
         pg.select_option("#dx-show", "live"); pg.wait_for_timeout(500)
         card("ZZZ-TEST-CARD-1").locator('[data-dx="remove"]').click(); pg.wait_for_selector("#undo:not([hidden])"); pg.wait_for_timeout(500)
         pg.select_option("#dx-show", "removed"); pg.wait_for_timeout(600)
@@ -378,7 +389,11 @@ try:
         ck(pg.locator(".dx-card").count() == 1 and rv.locator('[data-dx="restore"]').count() == 1 and rv.locator('[data-dx="browse"]').count() == 0 and "removed" in rv.inner_text().lower() and "Nothing on the drive was touched" in rv.inner_text(), rv.inner_text())
         shot("removed-view")
         rv.locator('[data-dx="restore"]').click(); pg.wait_for_timeout(900); ck(pg.locator(".dx-card").count() == 0, "Restore from the Removed view")
-        pg.select_option("#dx-show", "live"); pg.wait_for_timeout(500); ck(pg.locator(".dx-card").count() == 5, "back to five")
+        pg.select_option("#dx-show", "live")
+        for _ in range(30):                    # the list is asked from the server again: poll instead of a fixed wait (a loaded machine needs more than 500 ms)
+            pg.wait_for_timeout(300)
+            if pg.locator(".dx-card").count() == 5: break
+        ck(pg.locator(".dx-card").count() == 5, "back to five: %d" % pg.locator(".dx-card").count())
         n = pg.locator("#dv-panel .dv-row").count(); pg.locator('#dv-panel [data-dv-forget]').first.click(); pg.wait_for_timeout(900)
         ck(pg.locator("#dv-panel .dv-row").count() == n - 1 and any(c[1].endswith("/forget") for c in M["calls"]), "Forget removes a remembered choice")
         ck(pg.locator("#dx-root").count() == 1 and pg.locator("#dv-panel").count() == 1, "still on the Drives tab")

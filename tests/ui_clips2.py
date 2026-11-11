@@ -199,7 +199,7 @@ def run_checks_desktop(r, pg):
     ck("selecting shows the slim bar", vis); ck("selection bar text '3 selected'", pg.inner_text("#selcount").strip().lower() == "3 selected", pg.inner_text("#selcount"))
     ck("NO JUMPS: the toolbar row keeps its box when the bar appears", abs(tb0["h"] - tb1["h"]) < .1 and abs(tb0["t"] - tb1["t"]) < .1, str((tb0, tb1)))
     ck("NO JUMPS: no card moves when the bar appears", not moved(first0, snap(pg, ".cc, #lib")))
-    bar_btns = pg.evaluate("[...document.querySelectorAll('#selbar button')].map(b => b.textContent.trim())"); ck("bar: 27 selected . Set fields... . Make proxies... . Export... . Clear", bar_btns == ["3 selected", "Set fields...", "Make proxies...", "Export...", "Clear"], str(bar_btns))
+    bar_btns = pg.evaluate("[...document.querySelectorAll('#selbar button')].map(b => b.textContent.trim())"); ck("bar: 27 selected . Set fields... . Make proxies... . Find objects . Export... . Clear", bar_btns == ["3 selected", "Set fields...", "Make proxies...", "Find objects", "Export...", "Clear"], str(bar_btns))      # Find objects: a77e50f (Wave 4)
     ck("the toolbar under the bar is unreachable by keyboard (inert)", pg.evaluate("document.getElementById('lq').closest('[inert]') !== null"))
     ck("no inline set-fields form any more", pg.locator("#bulk, .bulk").count() == 0)
     shot(pg, "selection-bar")

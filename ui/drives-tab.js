@@ -70,6 +70,7 @@
   async function post(path, body) {
     const r = await fetch('/api' + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
     const j = await r.json().catch(() => ({}));
+    try { if (window.DITInstant && DITInstant.cache) for (const k of [...DITInstant.cache.keys()]) if (/^\/(index\/|drives\/known)/.test(k)) DITInstant.cache.delete(k); } catch (e) {}      /* this POST goes round api(): forget the remembered drive lists (instant.js) so the next draw (Removed after Undo) never shows the old ones */
     if (r.status === 403) { S.ro = true; const b = $('#rob'); if (b) b.hidden = false; }
     if (!r.ok) { const e = new Error(j.error || r.statusText); e.status = r.status; throw e; }
     return j;

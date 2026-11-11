@@ -52,6 +52,9 @@ try:
         b = p.chromium.launch(headless=True)
         errs, dialogs = [], []
         ctx = b.new_context(viewport={"width": 1440, "height": 900}); ctx.add_init_script("try{sessionStorage.setItem('dit-ready-seen','1')}catch(e){}")
+        # The state here is a MOCK (route handler), so the server's push stream never says "changed". Since INSTANT (0977c6f) the page polls only every 30 s while that stream is alive; without
+        # EventSource it polls every 1.5 s as before, which is what these checks (a new alert shows within a few seconds) are written for.
+        ctx.add_init_script("delete window.EventSource")
         pg = ctx.new_page()
         pg.on("console", lambda m: m.type == "error" and errs.append(m.text)); pg.on("pageerror", lambda e: errs.append("PAGEERROR " + str(getattr(e, "stack", e))[:300])); pg.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
 

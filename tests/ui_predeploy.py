@@ -164,6 +164,11 @@ try:
                 ok("drive-prepare-disabled-" + tag, dbad.is_disabled() and dok.is_enabled() and pg.locator('article[data-key="drv-sys"] .dv-block').is_visible())
                 a, c2 = dbad.bounding_box(), dok.bounding_box(); ok("drive-prepare-same-size-" + tag, abs(a["width"] - c2["width"]) < .5 and abs(a["height"] - c2["height"]) < .5, (a, c2))
                 # nothing jumps on a repaint
+                # the banner band (#bars: "Lost connection" while the first polls are slow) deliberately makes room (#barsgap, shell.css) and gives it back when it goes: that is not a repaint. Measure once it is gone.
+                for _ in range(100):      # polled with evaluate (the page's CSP forbids wait_for_function's eval)
+                    if pg.evaluate("(()=>{const b=document.getElementById('bars');return !b||b.offsetHeight===0||![...b.querySelectorAll('.cbar')].some(c=>!c.hidden&&c.offsetHeight>0)})()"): break
+                    pg.wait_for_timeout(300)
+                sl(.6)
                 before = [pg.locator('article[data-key="%s"]' % k).bounding_box() for k in ("vol-sys", "vol-ok", "drv-sys")]
                 sl(3.2); after = [pg.locator('article[data-key="%s"]' % k).bounding_box() for k in ("vol-sys", "vol-ok", "drv-sys")]
                 ok("cards-do-not-jump-" + tag, before == after, (before, after))
@@ -172,18 +177,9 @@ try:
                 ok("no-hscroll-cards-" + tag, pg.evaluate("document.documentElement.scrollWidth-document.documentElement.clientWidth") <= 1)
                 # (the first-run drive prompt, a modal with Card / Backup / Ignore buttons, was removed by 9324f7f "First offload fixes: roles anytime, in-page confirm steps, no modal": a new drive is answered on its own card.
                 # The server rule (a system drive is never a backup target) is in test_drive_ask_once.py; the system-drive card and Setup > Drives checks stay here.)
-                # --- Setup -> Drives
-                pg.evaluate("show('drives')"); pg.wait_for_selector('#dv-panel [data-key="k-sys"]', timeout=9000); sl(.4)
-                tb = pg.locator('#dv-panel [data-dv-set="target"][data-key="k-sys"]'); ob2 = pg.locator('#dv-panel [data-dv-set="target"][data-key="k-ok"]')
-                ok("setup-target-disabled-" + tag, tb.is_disabled() and ob2.is_enabled())
-                a, c2 = tb.bounding_box(), ob2.bounding_box(); ok("setup-same-size-" + tag, abs(a["width"] - c2["width"]) < .5 and abs(a["height"] - c2["height"]) < .5, (a, c2))
-                ok("setup-reason-visible-" + tag, SYS_WHY in pg.inner_text('#dv-panel .dv-row[data-key="k-sys"] .dv-block') and pg.locator('#dv-panel .dv-row[data-key="k-ok"] .dv-block').count() == 0)
-                ok("setup-footer-" + tag, "System drives are never a card or a backup drive. None plugged in." in pg.inner_text("#dv-panel") and "Macintosh" not in pg.inner_text("[data-dv-sysnote]"))
-                rows = pg.eval_on_selector_all("#dv-panel .dv-row", "n=>n.map(x=>x.getBoundingClientRect().toJSON())"); sl(3.2)
-                ok("setup-does-not-jump-" + tag, rows == pg.eval_on_selector_all("#dv-panel .dv-row", "n=>n.map(x=>x.getBoundingClientRect().toJSON())"))
-                if theme == "dark" or w == 390: pg.locator("#dv-panel").screenshot(path=os.path.join(shots, "system-setup-drives-%s.png" % tag)) if shots else None
-                r = pg.evaluate(AUDIT); ok("audit-setup-" + tag, not r["bad"] and not r["left"], r)
-                ok("no-hscroll-setup-" + tag, pg.evaluate("document.documentElement.scrollWidth-document.documentElement.clientWidth") <= 1, pg.evaluate("[...document.querySelectorAll('body *')].filter(e=>e.getBoundingClientRect().right>innerWidth+1).slice(0,6).map(e=>e.tagName+'.'+e.className+' '+Math.round(e.getBoundingClientRect().right))"))
+                # (part 2: the Setup -> Drives block that stood here (#dv-panel rows with a [data-dv-set=target] button, the [data-dv-sysnote] footer) tested the old Setup list. 3b31d98
+                # moved every drive to the Drives tab with a role per drive (covered by ui_drives_tab.py and test_drive_ask_once.py); the system-drive CARD checks above stay.)
+                pg.evaluate("show('drives')"); sl(.6); ok("no-hscroll-drives-tab-" + tag, pg.evaluate("document.documentElement.scrollWidth-document.documentElement.clientWidth") <= 1)
                 pg.evaluate("show('reports')")
 
         # --- an older server: the fields are absent, everything behaves as before (backup-drive button enabled, no reason, no note)
@@ -193,11 +189,7 @@ try:
         pg.reload(); pg.wait_for_selector(".tab"); pg.click('.tab[data-v="offload"]'); pg.wait_for_selector('article[data-key="vol-sys"]', timeout=15000)
         ok("legacy-volume-enabled", pg.locator('article[data-key="vol-sys"] [data-a="prepare"]').is_enabled() and pg.locator('article[data-key="vol-sys"] .dv-block').count() == 0)
         ok("legacy-drive-enabled", pg.locator('article[data-key="drv-sys"] [data-a="prepare"]').is_enabled())
-        M["pending"] = [legacy(D_SYS)]; pg.wait_for_selector("#dv-scrim:not([hidden]) .dv", timeout=9000)
-        ok("legacy-prompt-enabled", pg.locator('#dv-scrim [data-dv-role="target"]').is_enabled() and pg.locator("#dv-scrim .dv-block").count() == 0)
-        M["pending"] = []; sl(3.4)
-        pg.evaluate("show('drives')"); pg.wait_for_selector('#dv-panel [data-key="k-sys"]', timeout=9000)
-        ok("legacy-setup-enabled", pg.locator('#dv-panel [data-dv-set="target"][data-key="k-sys"]').is_enabled())
+        # (the legacy prompt (#dv-scrim, 9324f7f) and the legacy Setup -> Drives row (3b31d98) are gone from the app; the two legacy card checks above stay)
 
         out["errors"] = errs; out["dialogs"] = dialogs; out["checks"] = len(T)
         real = [e for e in errs if "400 (Bad Request)" not in e]

@@ -50,7 +50,7 @@ try:
     pid = st["project"]["id"]
     ok("real: the state carries default_folder_template (the signal the page waits for)", "default_folder_template" in st["settings"], list(st["settings"])[:8])
     pg = rig.page()
-    pg.evaluate("show('setup')"); pg.wait_for_selector("#fo-sum", timeout=20000); pg.wait_for_timeout(600)
+    pg.evaluate("show('project')"); pg.wait_for_selector("#fo-sum", timeout=20000); pg.wait_for_timeout(600)
     s0 = pg.inner_text("#fo-sum")
     ok("real: a project without a structure shows the legacy card", "This project still uses its original folder layout." in s0 and "Switch to a folder structure..." in s0, s0)
     ok("real: the legacy card shows the template and an example path", "Example: " in s0 and re.search(r"Example: \S+/", s0) is not None, s0)

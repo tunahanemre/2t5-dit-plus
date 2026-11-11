@@ -172,28 +172,17 @@ try:
             M.update(extra_recent=[], alerts=[], cards=[])
 
             # ======================= 1. the Setup -> Drives system line
-            geom = {}
-            for label, names in (("0", []), ("5", SYS5)):
-                M["sys"] = names
-                pg.click('.tab[data-v="offload"]'); sl(2.2); pg.evaluate("show('drives')"); pg.wait_for_selector("#dv-panel [data-dv-sysnote]", timeout=15000); sl(.5)
-                note = pg.inner_text("[data-dv-sysnote]"); g = rect("[data-dv-sysnote]"); pnl = rect("#dv-panel")
-                geom[label] = (g["h"], pnl["h"], pnl["t"])
-                ok("sys-one-element-" + label + "-" + theme, pg.locator("[data-dv-sysnote]").count() == 1 and pg.eval_on_selector("[data-dv-sysnote]", "e=>e.classList.contains('dv-sys')"))
-                ok("sys-20px-" + label + "-" + theme, g["h"] == 20, g)
-                ok("sys-nowrap-ellipsis-" + label + "-" + theme, pg.eval_on_selector("[data-dv-sysnote]", "e=>{const s=getComputedStyle(e);return s.whiteSpace==='nowrap'&&s.textOverflow==='ellipsis'&&s.overflow==='hidden'}"))
-                if label == "0":
-                    ok("sys-wording-0-" + theme, note == "System drives are never a card or a backup drive. None plugged in.", note)
-                else:
-                    ok("sys-wording-5-" + theme, note == "System drives are never a card or a backup drive. Ignored now: STUDIO-SYS-02, STUDIO-SYS-03, STUDIO-SYS-04, STUDIO-ARCHIVE-A, Drive copy (off).", note)
-                    ok("sys-full-list-in-dom-" + theme, all(n in pg.eval_on_selector("[data-dv-sysnote]", "e=>e.textContent") for n in SYS5))
-                    if shots:
-                        pg.locator("#dv-panel").screenshot(path=os.path.join(shots, "setup-drives-mock5-%s-1440.png" % theme))
-            ok("sys-panel-height-same-" + theme, geom["0"] == geom["5"], geom)
+            # (removed 2026-11-11, the one-line "System drives are never a card or a backup drive. Ignored now: ..." note ([data-dv-sysnote]) was taken out of the app by 3b31d98
+            # "every drive visible": system drives are rows in the Drives tab with the role Off limits. Its checks (20 px, nowrap, wording, same panel height) have no element left to look at.)
 
             # ======================= 4. Setup -> Deleted row
             M["trash"] = {"projects": [{"id": 77, "name": "ZZZ-GONE", "client": "ZZZ", "deleted_at": RAW_ISO, "hidden_offloads": 3, "unfinished_visible": 2},
                                        {"id": 78, "name": "ZZZ-CLEAN", "client": "ZZZ", "deleted_at": "2026-11-07T08:30:00.000Z", "hidden_offloads": 1, "unfinished_visible": 0}], "reports": []}
-            pg.click('.tab[data-v="offload"]'); sl(.4); pg.evaluate("show('setup')"); pg.wait_for_selector("[data-del-note]", timeout=15000); sl(.4)
+            pg.evaluate("window.DITInstant && DITInstant.cache.clear()")      # M["trash"] changed behind the page's back (a mock): the page remembers GET /trash since INSTANT, a real delete goes through api() and forgets it
+            pg.click('.tab[data-v="offload"]'); sl(.4); pg.evaluate("show('project')")
+            try: pg.wait_for_selector("[data-del-note]", timeout=45000)
+            except Exception: print("DBG del:", pg.evaluate("({v:S.view,kids:[...document.getElementById('main').children].map(e=>e.tagName+'#'+e.id+'.'+String(e.className).slice(0,15)),host:!!document.getElementById('pjdel-host'),pend:performance.getEntriesByType('resource').slice(-8).map(r=>r.name.split('/api')[1]+':'+Math.round(r.duration))})"), file=sys.stderr); raise
+            sl(.4)      # the Deleted list moved from Setup to the Project tab (project.js)
             rowtxt = pg.eval_on_selector_all("[data-del-note]", "n=>n.map(e=>e.parentElement.textContent)")
             ok("deleted-row-sentence-" + theme, len(rowtxt) == 2 and all("Its offloads are hidden until you restore it." in t for t in rowtxt), rowtxt)
             ok("deleted-row-unfinished-" + theme, "2 unfinished offloads are still shown." in rowtxt[0] and "unfinished" not in rowtxt[1], rowtxt)

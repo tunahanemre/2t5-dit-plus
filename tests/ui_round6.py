@@ -53,7 +53,7 @@ try:
         tabs = [t.get_attribute("data-v") for t in pg.query_selector_all(".tab")]
         check("eight_tabs", [t for t in tabs if t] == ["offload", "project", "library", "dailies", "sync", "drives", "reports", "calc", "settings"], tabs)
         wf(pg, "document.querySelector('#proj').textContent.includes('D01')")      # the project chip is filled after the first poll
-        check("header_quiet", pg.locator("#ver").count() == 0 and pg.locator("#tg").count() == 0 and "2026-11-DEMO-SPOT" in pg.inner_text("#proj") and "D01" in pg.inner_text("#proj"), (pg.locator("#ver").count(), pg.locator("#tg").count(), pg.inner_text("#proj")))
+        check("header_quiet", pg.locator("#ver").count() == 0 and pg.locator("#tg").count() == 0 and "2026-11-DEMO-SPOT" in pg.inner_text("#proj").replace("\n", "") and "D01" in pg.inner_text("#proj"), (pg.locator("#ver").count(), pg.locator("#tg").count(), pg.inner_text("#proj")))
         # the link is ONE icon per Mac now (ui/macs.js): icons only, no words, every icon a button that names its Mac and its state
         pg.wait_for_selector("#stat button[data-mac]", timeout=15000)
         check("status_icon_only", pg.inner_text("#stat").strip() == "" and pg.get_attribute("#stat", "aria-label") == "Macs in this team" and all(pg.get_attribute("#stat button[data-mac] >> nth=%d" % i, "aria-label") for i in range(pg.locator("#stat button[data-mac]").count())), pg.get_attribute("#stat", "aria-label"))
@@ -68,7 +68,8 @@ try:
         check("no_dest_boxes", pg.locator(".lv .copies").count() == 0 and pg.locator(".lv .dk").count() >= 4)
         check("disk_folded", "free after" in pg.inner_text(".lv[data-job='7'] .dks"))
         check("clip_bitrate_label", "Clip bitrate" in pg.inner_text(".lv .muteline") and pg.locator(".lv .fg:has-text('Clips')").count() == 0)
-        check("slowest_drive_line", "slowest drive: copy b (212 mb/s)" in pg.inner_text(".lv .bn").lower(), pg.inner_text(".lv .bn"))      # the line is upper-cased by CSS
+        # ab3a38a / 2026-11-11: no banner row any more; the slowest drive is "Limited by Copy B (212 MB/s)" in the stats line (.muteline), and a tag on the slowest device
+        check("slowest_drive_line", "limited by copy b (212 mb/s)" in pg.inner_text(".lv .muteline").lower(), pg.inner_text(".lv .muteline"))
         check("fin_one_line", pg.locator(".fin1").count() == 1 and pg.locator(".fin1 [data-live-retry]").count() == 1)
         check("progress_same_screen", pg.locator("#grid").count() == 1 and pg.locator(".lv").count() == 1)
         shot(pg, "offload-running-1440.png")
@@ -136,7 +137,7 @@ try:
         ale = [f for f in os.listdir(exports) if f.endswith(".ale")]; check("ale_written", len(ale) == 1 and "FPS\t25" in open(os.path.join(exports, ale[0])).read())
         pg.keyboard.press("Escape")
         # ---- more / setup ----
-        pg.evaluate("show('settings')"); pg.wait_for_selector("#phead .subnav"); check("settings_pages", pg.locator("#phead .subnav button").count() == 5)
+        pg.evaluate("show('settings')"); pg.wait_for_selector("#phead .subnav"); check("settings_pages", {"SETUP", "ALERTS", "GROUP", "AGENTS", "SYSTEM"} <= {t.strip().upper() for t in pg.locator("#phead .subnav button").all_inner_texts()}, pg.locator("#phead .subnav button").all_inner_texts())      # Objects and Layout pages were added (7 now)
         shot(pg, "settings-1440.png")
         pg.click('#phead [data-go="setup"]'); pg.wait_for_selector("#rules-host"); time.sleep(.6)
         check("models_folded", pg.locator("details:has(summary:has-text('models we know'))").count() == 1)

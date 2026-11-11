@@ -89,7 +89,9 @@ try:
         n = pg.evaluate("(()=>{const g=document.getElementById('grid');if(!g)return null;return {cards:g.children.length,cols:getComputedStyle(g).gridTemplateColumns.split(' ').length,w:Math.round(g.getBoundingClientRect().width)}})()")
         ok("%d offload: the card grid has tiles (mock)" % w, n and n["cards"] >= 3, str(n))
         if n:
-            ok("%d offload: %d column(s) of cards" % (w, 2 if w >= 1600 else 1), n["cols"] == (2 if w >= 1600 else 1), str(n))
+            # ab3a38a ("tiles fit"): #grid is repeat(auto-fill, minmax(300px, 1fr)) (ui/usersgo.css), so the column count follows the width instead of the old 1 / 2 columns
+            gap = pg.evaluate("parseFloat(getComputedStyle(document.getElementById('grid')).columnGap)||0"); want = max(1, int((n["w"] + gap) // (300 + gap)))
+            ok("%d offload: %d column(s) of cards (auto-fill, 300 px tiles)" % (w, want), n["cols"] == want, str(n))
         go(pg, "drives")
         n = pg.evaluate("(()=>{const g=document.getElementById('dx-grid');if(!g)return null;return {cols:getComputedStyle(g).gridTemplateColumns.split(' ').length}})()")
         if n:

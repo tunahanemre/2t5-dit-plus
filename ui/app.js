@@ -658,7 +658,7 @@ document.addEventListener('click', async (e) => {
       }
       return;
     }
-    case 'reverifyday': { $('#rvres').textContent = 'Reading every verified file again on every connected copy...'; const r = await act('/reverify', { day_id: +id }); $('#rvres').textContent = r ? `Checked ${r.checked} files: ${r.bad.length ? r.bad.length + ' problem(s): ' + r.bad.slice(0, 3).join('; ') : 'all match the recorded checksums'}${r.missing.length ? ' · ' + r.missing.join('; ') : ''}` : ''; return; }
+    case 'reverifyday': { $('#rvres').textContent = 'Reading every verified file again on every connected copy...'; const r = await act('/reverify', { day_id: +id }); $('#rvres').textContent = r ? `Checked ${r.checked} files: ${r.bad.length ? r.bad.length + ' problem(s): ' + r.bad.slice(0, 3).join('; ') : 'all match the recorded checksums'}${r.missing.length ? ' · ' + r.missing.join('; ') : ''}` : ''; return; }   /* read-ok: r is the server's answer (r.checked = a file count), not a form field */
   }
 });
 /* the rail: Up / Down on a desktop (it is a column), Left / Right on a phone (it is a row); only the tabs that are on screen */

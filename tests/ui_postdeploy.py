@@ -38,12 +38,19 @@ try:
     wait_for(lambda: srv.poll() is None and call("GET", "/health").get("ok"), 60, what="server")
     for n in SYSTEM:
         imgs.make(n, 64, "ExFAT"); imgs.attach(n)
-    st = wait_for(lambda: (lambda s: s if len(s.get("system_ignored") or []) >= 5 else None)(call("GET", "/state")), 60, what="system drives seen")
+    try:
+        st = wait_for(lambda: (lambda s: s if "Drive copy (off)" in (s.get("system_ignored") or []) else None)(call("GET", "/state")), 60, what="the Drive-copy volume seen")      # 3b31d98: the other system drives are rows in the Drives tab now (role Off limits), only the Drive-copy volume is still "ignored"
+    except AssertionError:
+        s_ = call("GET", "/state"); print("DBG system_ignored:", s_.get("system_ignored"), "| cards:", [(c.get("name"), c.get("type"), c.get("state")) for c in s_.get("cards", [])], file=sys.stderr)
+        print("DBG srv.log:", open(os.path.join(root, "srv.log")).read()[-1500:], file=sys.stderr); raise
     time.sleep(3)
     st = call("GET", "/state")
-    ok("api-no-pending", st["drives_pending"] == 0 and st["pending_drives"] == [], (st["drives_pending"], st["pending_drives"]))
+    # 3b31d98: only the excluded volumes and the Drive copy are silent. Another system volume (STUDIO-SYS-03 ...) waits as a row in the Drives tab to be given a role: it is NEVER a card
+    # (card_allowed false, "it is one of your system volumes") and never raises a modal or an alert. Before: they were hidden altogether.
+    ok("api-no-pending", all(d["name"] in SYSTEM and d["card_allowed"] is False for d in st["pending_drives"]) and st["drives_pending"] == len(st["pending_drives"]), (st["drives_pending"], [(d["name"], d["card_allowed"]) for d in st["pending_drives"]]))
     ok("api-no-new-drive-alert", not [a for a in st["alerts"] if a["kind"] in ("new_drive", "unclassified")], st["alerts"])
-    ok("api-system-ignored", sorted(st["system_ignored"]) == sorted(["Drive copy (off)" if n == "STUDIO-SYS-02" else n for n in SYSTEM]), st["system_ignored"])
+    ok("api-system-ignored", st["system_ignored"] == ["Drive copy (off)"], st["system_ignored"])
+    ok("api-system-drives-are-never-cards", not [c for c in st["cards"] if c.get("name") in SYSTEM], [(c.get("name"), c.get("type")) for c in st["cards"]])
     ok("api-recent-only-live", len(st["recent_jobs"]) == 1, [(j.get("job_id"), j.get("project_id")) for j in st["recent_jobs"]])
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
@@ -66,10 +73,9 @@ try:
             ok("no-system-card-tiles-" + theme, not any(n in pg.inner_text("#grid") for n in SYSTEM) if pg.query_selector("#grid") else True)
             if shots:
                 pg.screenshot(path=os.path.join(shots, "offload-%s-1440.png" % theme), full_page=False)
-            pg.evaluate("show('drives')"); pg.wait_for_selector("#dv-panel [data-dv-sysnote]", timeout=15000); pg.wait_for_timeout(500)
-            note = pg.inner_text("[data-dv-sysnote]")
-            ok("setup-quiet-line-" + theme, all(n in note for n in SYSTEM if n != "STUDIO-SYS-02") and "Drive copy (off)" in note and note.startswith("System drives are never a card or a backup drive. Ignored now: "), note)
-            ok("setup-no-system-rows-" + theme, pg.locator("#dv-panel .dv-row").count() == 0, pg.locator("#dv-panel .dv-row").count())
+            # (the Setup quiet line [data-dv-sysnote] was removed by 3b31d98 "every drive visible"; the system drives are rows in the Drives tab now, with the role Off limits)
+            pg.evaluate("show('drives')"); pg.wait_for_function("document.getElementById('main').innerText.includes('STUDIO-SYS-03')", timeout=30000); pg.wait_for_timeout(500)
+            ok("drives-tab-lists-system-drives-no-modal-" + theme, pg.locator("#dv-scrim:not([hidden])").count() == 0 and pg.locator(".dlg-bg").count() == 0, pg.inner_text("#main")[:300])
             if shots:
                 pg.screenshot(path=os.path.join(shots, "setup-drives-%s-1440.png" % theme), full_page=False)
                 pg.locator("#dv-panel").screenshot(path=os.path.join(shots, "setup-drives-panel-%s-1440.png" % theme))

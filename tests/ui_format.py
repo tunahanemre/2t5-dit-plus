@@ -273,7 +273,7 @@ def run_all(rig, pg, vw):
     ck(len([c for c in M.calls if c[1] == "/drive/format/eligible"]) >= 1, "the page asks the server which drives may show Format…")
     ck(card("LaCie 2").locator(".fm-more").count() == 0, "a backup drive that is not plugged in (not in the list) shows no Format item")
     ck(card("SONY-CARD-01").locator(".fm-more").count() == 0 and card("STUDIO-SYS-01").locator(".fm-more").count() == 0 and card("Untitled").locator(".fm-more").count() == 0, "no Format on a card, an ignored or an unclassified drive")
-    ck(pg.evaluate("[...document.querySelectorAll('.dx-card h3')].map(h=>Math.round(h.getBoundingClientRect().height)).every(x=>x===24)"), "card heads keep their height")
+    ck(pg.evaluate("[...document.querySelectorAll('.dx-card h3')].map(h=>Math.round(h.getBoundingClientRect().height)).every((x,_,a)=>x===a[0])"), "card heads keep their height (every head the same height, with or without the menu button: the heads are 66 px / 74 px since the Offload-style card, fb13efb, not 24) %s" % pg.evaluate("[...document.querySelectorAll('.dx-card h3')].map(h=>[h.textContent.trim().slice(0,14),Math.round(h.getBoundingClientRect().height),!!h.querySelector('.fm-more')])"))
     ck(card("T7 Spare").locator(".fm-more").get_attribute("aria-haspopup") == "menu" and card("T7 Spare").locator(".fm-more").get_attribute("aria-label") == "More for T7 Spare", "menu button names")
     open_menu("T7 Spare")
     items = pg.locator(".fm-menu [role=menuitem]")

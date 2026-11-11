@@ -204,7 +204,7 @@ try:
         ok("popup-round-trip-%s" % tag, "Round trip: 42 ms" in txt and "Not reported" not in txt, txt[:300])
         box0 = pg.evaluate("(()=>{const r=document.querySelector('.dlg.mx').getBoundingClientRect();return[r.width,r.height]})()")
         rows0 = pg.evaluate("[...document.querySelectorAll('.dlg.mx .mx-r')].map(r=>Math.round(r.getBoundingClientRect().top))")
-        exp_w = min(640, width - 32); exp_h = min(560, 900 - 32)
+        exp_h = min(560, 900 - 32); exp_w = min(640, pg.evaluate("document.documentElement.clientWidth") - 32)      # this script runs with the classic 15 px bar (line 122): the popup is the page's width minus 32, and the page is 15 px narrower than the window
         ok("popup-size-%s" % tag, abs(box0[0] - exp_w) < 0.6 and abs(box0[1] - exp_h) < 0.6, (box0, exp_w, exp_h))
         sh(pg, "popups", "popup-connected-%s.png" % tag)
         overlap_checks(pg, tag, "peer")

@@ -89,6 +89,7 @@ try:
         b = p.chromium.launch(headless=True)
         errs, dialogs = [], []
         ctx = b.new_context(viewport={"width": 1440, "height": 900}, user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) 2T5-DIT-Plus/1.0")
+        ctx.add_init_script("try{sessionStorage.setItem('dit-ready-seen','1')}catch(e){}")      # the "DIT+ is ready" first screen (ui_dit_ready.py) is shown once per session: this script is about the Offload page
         pg = ctx.new_page()
         pg.on("console", lambda m: m.type == "error" and "ERR_FAILED" not in m.text and "Failed to load resource" not in m.text and errs.append(m.text))
         pg.on("pageerror", lambda e: errs.append(str(getattr(e, "stack", e))[:300]))
@@ -101,7 +102,10 @@ try:
 
         # ---- 1. the Card ready panel with no backup drive
         M["assigned"] = []; M["calls"].clear(); see("panel")
-        pg.wait_for_selector('#newcard [data-nc-key="k-untitled"]', timeout=10000)
+        try:
+            pg.wait_for_selector('#newcard [data-nc-key="k-untitled"]', timeout=10000)
+        except Exception:
+            print("DBG", pg.evaluate("({v:S.view,es:typeof EventSource,cards:(S.st&&S.st.cards||[]).map(c=>[c.name,c.type,c.awaiting_copy,c.drive_key,c.copy_chosen,c.state]),nc:(document.getElementById('newcard')||{}).outerHTML,needs:window.DITCardSetup&&S.st.cards.map(c=>DITCardSetup.needs(c))})"), file=sys.stderr); raise
         sec = pg.locator('[data-nc-key="k-untitled"]'); txt = sec.inner_text()
         assert sec.locator("[data-nc-nodrive]").count() == 1 and "No backup drive selected" in txt, txt
         assert txt.count("No backup drive selected") == 1, "ONE message, not three: " + txt

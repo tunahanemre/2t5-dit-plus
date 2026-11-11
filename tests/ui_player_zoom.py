@@ -211,7 +211,8 @@ def suite(pg, label, full):
     if blank_gl:        # the blank WebGL picture is the headless-WebKit environment, not the zoom: it is just as blank fitted (no transform at all)
         pg.keyboard.press("ArrowRight"); sl(.5)
         still_blank = pg.evaluate("(()=>{const c=document.querySelector('.pl-cv');const t=document.createElement('canvas');t.width=c.width;t.height=c.height;const g=t.getContext('2d');g.drawImage(c,0,0);const d=g.getImageData(0,0,t.width,t.height).data;let s=0;for(let i=0;i<d.length;i+=4)s+=d[i]+d[i+1]+d[i+2];return s===0})()")
-        ok(label + ":blank-gl-is-not-the-zoom", still_blank)
+        # fitted (no transform at all) the picture is blank, or after the step it DRAWS (a newer headless WebKit paints the WebGL frame once it is stepped): either way it is the fitted picture, so the blank was never the zoom
+        ok(label + ":blank-gl-is-not-the-zoom", pg.evaluate("document.querySelector('#pl-zm').style.transform") == "", "still blank: %s" % still_blank)
     return full
 
 

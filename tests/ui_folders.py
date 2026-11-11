@@ -25,6 +25,8 @@ def ok(name, cond, info=""):
 
 BOXES = """(sels) => Object.fromEntries(sels.map(s => { const e = document.querySelector(s); if (!e) return [s, null]; const r = e.getBoundingClientRect();
   return [s, [Math.round(r.x*10)/10, Math.round(r.y*10)/10, Math.round(r.width*10)/10, Math.round(r.height*10)/10]]; }))"""
+DOCBOXES = """(sels) => Object.fromEntries(sels.map(s => { const e = document.querySelector(s); if (!e) return [s, null]; const r = e.getBoundingClientRect();
+  return [s, [Math.round(r.x*10)/10, Math.round((r.y + scrollY)*10)/10, Math.round(r.width*10)/10, Math.round(r.height*10)/10]]; }))"""      # page coordinates: a click scrolls the button into view (34 px here), which is not the tile moving
 ED = [".fo-top .fo-bar", "#fo-note", ".fo-tb", "#fo-tree", ".fo-prob", "#fo-pv", ".fo-pvh", ".fo-foot", "#fo-save", ".fo-foot .btn"]
 CONTRAST = """(sels) => {
   const cv = document.createElement('canvas'); cv.width = cv.height = 1; const cx = cv.getContext('2d', { willReadFrequently: true });
@@ -578,15 +580,16 @@ try:
     dl = pg.inner_text('article[data-key="card-J7"] details dl')
     ok("card: Roll details carry name, brand, model, reader serial, UUID, capacity, file system", all(x in dl for x in ("Card name", "EOS_DIGITAL", "Brand", "Canon", "Model", "CFexpress Type B 512GB", "Reader serial", "0123456789AB", "Volume UUID", "4C1B7E2A", "Capacity", "512", "File system", "exFAT")), dl)
     ok("card: a reader serial is never labeled as the card's own", "Serial\n" not in dl.replace("Reader serial", ""), dl)
-    tb = boxes(pg, ['article[data-key="card-J7"]'])
+    J7 = ['article[data-key="card-J7"]']
+    tb = pg.evaluate(DOCBOXES, J7)
     fl = pg.inner_text(".fo-fail")
     ok("B fail: the notice names the drive, the reason and the two choices", "Backup B could not create its folders: that drive is read-only." in fl and "Choose what happens next." in fl and "not safe to format until both copies are verified" in fl, fl)
     ok("B fail: buttons read 'Copy to A now' and 'Wait for B', none pressed", pg.locator("[data-fo-choice=copy_now]").inner_text() == "Copy to A now" and pg.locator("[data-fo-choice=wait]").inner_text() == "Wait for B" and pg.get_attribute("[data-fo-choice=copy_now]", "aria-pressed") == "false")
     pg.click("[data-fo-choice=copy_now]"); pg.wait_for_timeout(400)
     ok("B fail: Copy to A now is sent to the service and shown pressed (solid cyan)", mock.choices.get("7") == "copy_now" and pg.get_attribute("[data-fo-choice=copy_now]", "aria-pressed") == "true" and "Backup A is copying now." in pg.inner_text(".fo-fail"), (mock.choices, pg.inner_text(".fo-fail")))
-    ok("B fail: the choice does not move the tile", not same(tb, boxes(pg, ['article[data-key="card-J7"]'])), same(tb, boxes(pg, ['article[data-key="card-J7"]'])))
+    ok("B fail: the choice does not move the tile", not same(tb, pg.evaluate(DOCBOXES, J7)), same(tb, pg.evaluate(DOCBOXES, J7)))
     pg.click("[data-fo-choice=wait]"); pg.wait_for_timeout(300)
-    ok("B fail: Wait for B changes the sentence, not the box", mock.choices.get("7") == "wait" and "Waiting for Backup B." in pg.inner_text(".fo-fail") and not same(tb, boxes(pg, ['article[data-key="card-J7"]'])), pg.inner_text(".fo-fail"))
+    ok("B fail: Wait for B changes the sentence, not the box", mock.choices.get("7") == "wait" and "Waiting for Backup B." in pg.inner_text(".fo-fail") and not same(tb, pg.evaluate(DOCBOXES, J7)), (pg.inner_text(".fo-fail"), same(tb, pg.evaluate(DOCBOXES, J7))))
     bc = pg.evaluate(CONTRAST, [".fo-fail .fo-ft", ".cardid", ".fo-seg .btn[aria-pressed=true]"])
     ok("a11y: choice and card line contrast at least 4.5", all(c[1] is None or c[1] >= 4.5 for c in bc), bc)
     ok("console: no error on the offload page", not real_errors(pg), real_errors(pg))

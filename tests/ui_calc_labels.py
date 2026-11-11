@@ -54,7 +54,7 @@ try:
         ctx = b.new_context(viewport={"width": 1440, "height": 900}); ctx.add_init_script("try{sessionStorage.setItem('dit-ready-seen','1')}catch(e){}")
         pg = ctx.new_page()
         pg.on("console", lambda m: m.type == "error" and errs.append(m.text)); pg.on("pageerror", lambda e: errs.append("PAGEERROR " + str(e)[:300]))
-        pg.goto("http://127.0.0.1:%d/" % PORT)
+        pg.goto("http://127.0.0.1:%d/" % PORT); pg.wait_for_selector("body[data-view]", state="attached", timeout=30000)      # boot.js draws the first page: wait for it, or its late draw redraws Calculator over the picks below (the form resets to ARRI)
         pg.evaluate("show('calc')"); pg.wait_for_selector("#c-out .big", timeout=20000)
         res = pg.evaluate(SWEEP)
         out["cameras"], out["options"] = res["stat"]["cameras"], res["stat"]["options"]

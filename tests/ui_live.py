@@ -48,8 +48,9 @@ try:
         m = b.new_context(viewport={"width": 390, "height": 800}); mp_ = m.new_page(); mp_.goto("http://127.0.0.1:%d/" % PORT); time.sleep(1.5)
         out["phone_hscroll"] = mp_.evaluate("document.documentElement.scrollWidth > document.documentElement.clientWidth"); mp_.screenshot(path=os.path.join(root, "live-phone.png"))
         out["console_errors"], out["dialogs"] = errs, dialogs
+        no_bn = not pg.query_selector(".lv .bn")        # asked here: the page is gone once the browser is closed ("Event loop is closed")
         b.close()
-    out["ok"] = not errs and not dialogs and out["verdict"] and out["phases"] >= 6 and out["frames_per_s"] >= 4 and not out["phone_hscroll"] and "limited by" in out["bottleneck"].lower() and not pg.query_selector(".lv .bn")      # look A shows the line in capitals (CSS text-transform)
+    out["ok"] = not errs and not dialogs and out["verdict"] and out["phases"] >= 6 and out["frames_per_s"] >= 4 and not out["phone_hscroll"] and "limited by" in out["bottleneck"].lower() and no_bn    # look A shows the line in capitals (CSS text-transform)
 finally:
     srv.terminate(); time.sleep(1)
     print(json.dumps(out, indent=1)); print("screens:", root)
