@@ -1805,6 +1805,16 @@ class Hub:
             build_meta(); commit_state(); build_reports(); announce()
         self.sync_layout(job_id)
 
+    @staticmethod
+    def model_agrees(cam, models):
+        """True when the camera model the clips name fits the camera: a model that contains the other, an ffmpeg 'lavf' tag, or a GoPro's encoder name ("GoPro AVC encoder" is the ENCODER, it names no model) on a GoPro."""
+        import re
+        gp = "gopro" in ident.norm((cam.get("brand") or "") + (cam.get("model") or "")) or ident.norm(cam.get("model") or "").startswith(("hero", "max"))
+        ms = [m for m in (models or ()) if not (gp and re.match(r"(?i)^gopro (avc|hevc) encoder", str(m)))]
+        if not ms:
+            return True
+        return any(ident.norm(cam["model"]) in ident.norm(m) or ident.norm(m) in ident.norm(cam["model"]) or str(m).lower().startswith("lav") for m in ms)
+
     def _camera_agreement(self, job_id, recs):
         job = db.one("SELECT * FROM job WHERE id=?", (job_id,))
         cam = db.one("SELECT * FROM camera WHERE id=?", (job["camera_id"],)) if job.get("camera_id") else None
@@ -1820,7 +1830,7 @@ class Hub:
         bad = []
         if cam.get("body_serial") and serials and any(ident.norm(s) != ident.norm(cam["body_serial"]) for s in serials):
             bad.append("clips carry serial %s but %s is %s" % (", ".join(sorted(serials)), cam["label"], cam["body_serial"]))
-        if cam.get("model") and models and not any(ident.norm(cam["model"]) in ident.norm(m) or ident.norm(m) in ident.norm(cam["model"]) for m in models) and not any(str(m).lower().startswith("lav") for m in models):
+        if cam.get("model") and not self.model_agrees(cam, models):
             bad.append("clips say %s but %s is %s" % (", ".join(sorted(models)), cam["label"], cam["model"]))
         if bad:
             notify.alert("camera_mismatch", "The clips on this card seem to come from a different camera than assigned: " + "; ".join(bad), card_key=self.job_view_key(job_id),

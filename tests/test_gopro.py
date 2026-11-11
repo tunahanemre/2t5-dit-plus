@@ -120,3 +120,13 @@ def test_one_prefilled_step_offers_to_add_the_detected_camera(lite):
     assert projects.next_camera_label(job["project_id"]) == "Cam B" and db.one("SELECT model FROM camera WHERE id=?", (cid,))["model"] == "HERO8 Black"
     db.run("UPDATE job SET identity='resolved' WHERE id=?", (jid,))
     assert chain.Hub.detected_offer(None, db.one("SELECT * FROM job WHERE id=?", (jid,))) is None       # nothing to offer once it is filed
+
+
+def test_a_gopro_encoder_name_is_not_a_camera_mismatch():
+    """Live was raised for the very camera the card names. The encoder string names no model."""
+    from dit import chain
+    cam = {"brand": "GoPro", "model": "HERO8 Black"}
+    assert chain.Hub.model_agrees(cam, {"GoPro AVC encoder"}) and chain.Hub.model_agrees(cam, {"GoPro HEVC encoder", "HERO8 Black"})
+    assert not chain.Hub.model_agrees({"brand": "Sony", "model": "ILME-FX6"}, {"GoPro AVC encoder"})                 # a Sony card whose clips say GoPro is still a mismatch
+    assert not chain.Hub.model_agrees(cam, {"Canon EOS R5"}) and chain.Hub.model_agrees(cam, {"Lavf59"})
+
