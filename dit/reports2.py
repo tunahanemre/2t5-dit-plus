@@ -225,6 +225,13 @@ def _base(level, ref, project_id, title, subtitle, sections, flags=(), opts=None
     kind, _, name = title.partition(" - ")
     parts = [x.strip() for x in str(subtitle).split(" · ")]
     meta = [("Project", p["name"])] + [(lab, v) for lab, v in zip(("Day", "Card"), parts) if v]
+    if hd.get("production") and hd["production"] != p["name"]:
+        meta.append(("Production", hd["production"]))                      # the header facts the old page showed above the title: kept, in the title block
+    for lab, key in (("Company", "company"), ("Client", "client"), ("Director", "director"), ("Producer", "producer"), ("Contact", "contact")):
+        if hd.get(key):
+            meta.append((lab, hd[key]))
+    if hd.get("date_from"):
+        meta.append(("Shoot dates", hd["date_from"] if hd["date_from"] == hd.get("date_to") else "%s to %s" % (hd["date_from"], hd.get("date_to"))))
     return {"level": level, "ref": ref, "project": p["name"], "title": title, "kind": kind, "name": name or subtitle, "meta": meta, "subtitle": subtitle, "flags": list(flags), "sections": sections,
             "project_id": project_id, "header": hd}
 
