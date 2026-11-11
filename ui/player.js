@@ -513,7 +513,7 @@
     const p = P, cams = ls('dit-pl-lut', {}), sv = cams[p.camName];
     if (!LUTS) { try { const j = await api('/luts'); LUTS = (Array.isArray(j) ? j : j.luts || []).filter((x) => !(x && x.dim === 1)).map((x) => (typeof x === 'string' ? { name: x } : { ...x, src: x.src || x.url })); } catch (e) { LUTS = []; } }
     if (P !== p) return; let auto = p.info && p.info.view_lut; if (auto && typeof auto === 'object') auto = auto.name || auto.id || auto.src;
-    const it = LUTS.find((l) => l.id === auto || l.name === auto); p.baked = !!(p.info && p.info.view_lut_baked);
+    const it = LUTS.find((l) => l.id === auto || l.name === auto); p.baked = !!(p.info && p.info.view_lut_baked); p.rec709 = !!(p.info && p.info.rec709);
     p.autoLut = it ? it.name : (auto || ''); p.lutName = (sv && sv.name) || p.autoLut; p.lutOn = sv ? !!sv.on : !!p.autoLut;
     if (p.lutName && !LUTS.some((l) => l.name === p.lutName)) LUTS.push({ name: p.lutName, src: typeof (p.info && p.info.view_lut) === 'object' ? p.info.view_lut.src : undefined });
     await loadLut(); drawStatic(); ui();
@@ -620,7 +620,7 @@
       <section class="pl-sec" data-g="lut"><div class="pl-gh">${ckh('lut', 'LUT on or off', 'LUT')}</div>
       <div class="fr" data-fr><label class="fr-l" for="pl-lutsel">View LUT</label><div class="fr-c"><select id="pl-lutsel" data-lutsel ${p.gl ? '' : 'disabled'}><option value="">${LUTS && LUTS.length ? 'No LUT chosen' : 'no LUTs found'}</option>${lutOpts}</select>
         <button type="button" class="btn pl-tg" data-pl="split" aria-pressed="${p.split}" ${p.gl ? '' : 'disabled'} title="Compare: a split line on the picture, the source on the left, the LUT on the right (C)"><i class="ck" aria-hidden="true"></i><span>Compare</span></button></div></div>
-      <div class="small muted">${p.baked ? 'This picture already went through the camera maker\'s own Rec.709 conversion, so it needs no LUT. ' : ''}${p.gl ? (p.autoLut ? `Picked for ${esc(p.curve.label)}: ${esc(p.autoLut)}.` : 'No LUT was picked for this clip.') : 'The view tools need WebGL2, which this browser does not have. The plain picture still plays.'} The choice is remembered per camera.</div></section>
+      <div class="small muted">${p.baked ? 'This picture already went through the camera maker\'s own Rec.709 conversion, so it needs no LUT. ' : ''}${p.gl ? (p.autoLut ? `Picked for ${esc(p.curve.label)}: ${esc(p.autoLut)}.` : p.rec709 ? 'This clip is already Rec.709 (the file says so), so it needs no LUT. You can still pick one.' : 'No LUT was picked for this clip: the file does not say which log it is. Pick one if it is log.') : 'The view tools need WebGL2, which this browser does not have. The plain picture still plays.'} The choice is remembered per camera.</div></section>
       <section class="pl-sec" data-g="zebra"><div class="pl-gh">${ckh('zebra', 'Zebra on or off (Z)', 'Zebra')}</div>
       <div class="pl-vg"><label class="chk"><input type="checkbox" data-z2 ${p.z2 ? 'checked' : ''}> Skin zebra</label></div>
       <label class="pl-sl"><span>Level</span><input type="range" min="50" max="100" step="1" value="${Math.round(p.z1 * 100)}" data-zl aria-label="Zebra level in percent"><output>${Math.round(p.z1 * 100)}%</output></label>

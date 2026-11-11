@@ -170,25 +170,8 @@ try:
                 if theme == "dark" or w == 390: shot("system-volume-card-%s" % tag)
                 r = pg.evaluate(AUDIT); ok("audit-cards-" + tag, not r["bad"] and not r["left"], r)
                 ok("no-hscroll-cards-" + tag, pg.evaluate("document.documentElement.scrollWidth-document.documentElement.clientWidth") <= 1)
-                # --- first-run prompt, enabled drive first, then the system drive: same button size, only the disabled state differs
-                M["pending"] = [dict(D_OKD)]; pg.wait_for_selector("#dv-scrim:not([hidden]) .dv", timeout=9000); sl(.9)
-                s_ok = pg.locator('#dv-scrim [data-dv-role="target"]').bounding_box(); ok("prompt-ok-target-enabled-" + tag, pg.locator('#dv-scrim [data-dv-role="target"]').is_enabled() and pg.locator("#dv-scrim .dv-block").count() == 0)
-                pg.evaluate("document.querySelector('#dv-scrim').hidden=true"); M["pending"] = []; sl(3.2)
-                M["pending"] = [dict(D_SYS)]; pg.wait_for_selector("#dv-scrim:not([hidden]) .dv", timeout=9000); sl(.9)
-                t = pg.locator('#dv-scrim [data-dv-role="target"]'); s_bad = t.bounding_box()
-                ok("prompt-target-disabled-" + tag, t.is_disabled() and pg.locator('#dv-scrim [data-dv-role="card"]').is_enabled() and pg.locator('#dv-scrim [data-dv-role="ignore"]').is_enabled())
-                ok("prompt-reason-visible-" + tag, SYS_WHY in pg.inner_text("#dv-scrim .dv-block") and pg.locator("#dv-scrim .dv-block").is_visible())
-                # the blocked target button is the same width as the enabled one and as its two neighbours (the suggested one is taller by its "Suggested" chip, so heights are compared inside this dialog below)
-                ws = pg.eval_on_selector_all("#dv-scrim .dv-b", "n=>n.map(x=>Math.round(x.getBoundingClientRect().width))")
-                ok("prompt-same-button-size-" + tag, abs(s_ok["width"] - s_bad["width"]) < .5 and len(set(ws)) == 1, (s_ok, s_bad, ws))
-                ok("prompt-default-not-target-" + tag, pg.evaluate("document.querySelector('#dv-scrim [data-def]').dataset.dvRole") == "ignore")
-                heights = pg.eval_on_selector_all("#dv-scrim .dv-b", "n=>n.map(x=>Math.round(x.getBoundingClientRect().height))"); ok("prompt-buttons-equal-height-" + tag, len(set(heights)) == 1 if w > 700 else min(heights) >= 72, heights)   # phone: the buttons stack at their own text height, never below the minimum
-                pb = pg.locator("#dv-scrim .dv").bounding_box(); sl(3.4); ok("prompt-does-not-jump-" + tag, pg.locator("#dv-scrim .dv").bounding_box() == pb)
-                if theme == "dark" or w == 390: shot("system-first-run-prompt-%s" % tag)
-                M["posts"].clear(); pg.wait_for_timeout(900); pg.keyboard.press("Enter"); sl(.4)                # Enter picks the suggestion, which is never the disabled target
-                ok("enter-does-not-pick-target-" + tag, M["posts"] and all("target" not in (b or "") for _, b in M["posts"]) and "k-sys/choose" in M["posts"][0][0], M["posts"])
-                r = pg.evaluate(AUDIT); ok("audit-prompt-" + tag, not r["bad"] and not r["left"], r)
-                M["pending"] = []; sl(3.4)
+                # (the first-run drive prompt, a modal with Card / Backup / Ignore buttons, was removed by 9324f7f "First offload fixes: roles anytime, in-page confirm steps, no modal": a new drive is answered on its own card.
+                # The server rule (a system drive is never a backup target) is in test_drive_ask_once.py; the system-drive card and Setup > Drives checks stay here.)
                 # --- Setup -> Drives
                 pg.evaluate("show('drives')"); pg.wait_for_selector('#dv-panel [data-key="k-sys"]', timeout=9000); sl(.4)
                 tb = pg.locator('#dv-panel [data-dv-set="target"][data-key="k-sys"]'); ob2 = pg.locator('#dv-panel [data-dv-set="target"][data-key="k-ok"]')

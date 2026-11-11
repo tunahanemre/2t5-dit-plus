@@ -59,7 +59,7 @@ def play_doc(cid, request_proxy=True):
     frames = [proxy.frames_of(proxy.member_tech(jid, x, metas)) or 0 for x in members]
     doc = {"clip_id": proxy.clip_id(jid, first), "job_id": jid, "rel": first, "name": os.path.basename(first), "status": "unsupported", "src": None, "kind": None, "fps": tech.get("fps"),
            "tc_start": tech.get("timecode"), "duration_frames": sum(frames) or None, "width": tech.get("width"), "height": tech.get("height"), "codec": tech.get("codec"), "camera_log": log_name,
-           "camera_log_basis": basis, "view_lut": None if baked else luts.lut_ref(log_name), "view_lut_baked": baked, "audio": [], "chapters": [], "decoder_note": None, "on_other_mac": where == "other_mac",
+           "camera_log_basis": basis, "view_lut": None if baked else luts.lut_ref(log_name), "view_lut_baked": baked, "rec709": luts.is_rec709(tech, log_name, baked), "audio": [], "chapters": [], "decoder_note": None, "on_other_mac": where == "other_mac",
            "location": where, "proxy_state": st.get("state"), "frame_numbering": "0-based from the first frame of the take, chapters included", "family": fam, "can_build_proxy": False, "progress": None}
     sq = meta.squeeze_fields(tech)
     if sq["pixel_aspect"] is None and p0 and fam == "ffmpeg":                      # clips offloaded before the SAR was stored: ask ffprobe once for this file (cached in memory)

@@ -29,6 +29,6 @@
 	<key>NSRemovableVolumesUsageDescription</key>
 	<string>2T5 DIT+ reads your camera cards and copies them to your backup drives.</string>
 	<key>NSHumanReadableCopyright</key>
-	<string>Copyright (c) 2026 2T5 Film. MIT licence. Includes ffmpeg (GPL v3), run as a separate program.</string>
+	<string>2t5.co. MIT licence. Includes ffmpeg (GPL v3), run as a separate program.</string>
 </dict>
 </plist>

@@ -69,7 +69,9 @@ def test_cross_origin_post_refused_and_tailnet_listener_is_read_only(w, srv):
     assert json.loads(req(pb, "GET", "/api/state")[1])["read_only"] is True
     code, body, _ = req(pa, "POST", "/api/project", {"name": "2026-11-ACME-X", "client": "ACME"})
     assert code == 200 and db.one("SELECT 1 FROM project WHERE name='2026-11-ACME-X'")
-    assert req(pa, "POST", "/api/project", {"name": "bad name"})[0] == 400
+    # Since 2026-11-11 any usable name is accepted as typed ("bad name" is fine); only a name that cannot be a folder is refused (a slash)
+    assert req(pa, "POST", "/api/project", {"name": "a/b"})[0] == 400
+    assert req(pa, "POST", "/api/project", {"name": "bad name"})[0] == 200
     db.set_setting("remote_actions", True)
     assert req(pb, "POST", "/api/project/active", {"id": 1})[0] == 200
 

@@ -29,7 +29,7 @@
 	<key>NSRemovableVolumesUsageDescription</key>
 	<string>2T5 SYNC+ syncs sound to picture from files on your drives and cards. It only reads them.</string>
 	<key>NSHumanReadableCopyright</key>
-	<string>Copyright (c) 2026 2T5 Film</string>
+	<string>2t5.co</string>
 	<key>UTImportedTypeDeclarations</key>
 	<array>
 		<dict>

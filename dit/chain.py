@@ -69,6 +69,7 @@ class Hub:
         self.vols = {}
         self.running = {}
         self.post_phase = set()          # job ids whose state is committed 'done' and that are only building thumbnails / metadata / reports (still in `running`)
+        self.card_back_while_running = set()      # job ids whose card was plugged back while the job was still finishing (state settled, thread not yet gone): schedule() was a no-op then, so the run looks again when it ends (audit N1)
         self.hooks = hooks or {}
         self.lock = threading.RLock()
         self.ignore = {}
@@ -1028,6 +1029,9 @@ class Hub:
             db.run("UPDATE job SET source_path=? WHERE id=?", (v["mount"], old["id"]))
             audit.log("card_returned", job=old["id"])
             notify.resolve("cardgone:%s" % old["id"])
+            with self.lock:
+                if old["id"] in self.running:
+                    self.card_back_while_running.add(old["id"])       # the job is still finishing (thumbnails, reports): schedule() below does nothing, so _run_job looks again when it ends
             self.schedule(old["id"])
             return
         proj = self.active_project()
@@ -1580,9 +1584,14 @@ class Hub:
                 live.record_speeds(job_id, prog)
             except Exception:
                 log.exception("live final")
-            self.running.pop(job_id, None)
+            with self.lock:
+                self.running.pop(job_id, None)
+                again = job_id in self.card_back_while_running
+                self.card_back_while_running.discard(job_id)
             self.post_phase.discard(job_id)
             self.keep.release()
+            if again:                                  # the card came back with more on it while this run was ending: schedule() reopens the copies for the new files (audit N1)
+                threading.Thread(target=self._safe, args=(self.schedule, job_id), daemon=True).start()
             if getattr(self, "dailies", None):
                 self.dailies.wake()                    # the proxy / dailies queue resumes after an offload (it never runs while a card copies)
             try:

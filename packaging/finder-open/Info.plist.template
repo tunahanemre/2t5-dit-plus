@@ -29,7 +29,7 @@
 	<key>NSRemovableVolumesUsageDescription</key>
 	<string>2T5 DIT+ Player plays video and RAW files that you open from your camera cards and drives. It only reads them.</string>
 	<key>NSHumanReadableCopyright</key>
-	<string>Copyright (c) 2026 2T5 Film</string>
+	<string>2t5.co</string>
 	<key>UTImportedTypeDeclarations</key>
 	<array>
 		<dict>

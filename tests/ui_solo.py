@@ -182,6 +182,9 @@ try:
         pg.click("[data-sfa=a2]"); pg.wait_for_timeout(1500); ok("sound_candidate_attached", any(c[0] == "sound" and c[1].get("aid") == "a2" for c in ST["calls"]) and "CAND_0002.wav" in pg.inner_text("#pl-tracks"), pg.inner_text("#pl-tracks")[:300])
         ok("sound_nudge_for_manual", pg.locator("[data-sfo]").count() == 1)
         pg.keyboard.press("l"); pg.wait_for_timeout(300); ok("lut_key", pg.evaluate("DITPlayer.state().lut") in (True, False))
+        # L now opens the LUT chooser and puts the focus in it (a select takes typed letters, so F / Z / P are not tool keys while it has the focus): leave it first
+        until(pg, "document.activeElement && document.activeElement.id === 'pl-lutsel'", 3000)
+        ok("lut_key_opens_chooser", pg.evaluate("document.activeElement.id") == "pl-lutsel", pg.evaluate("document.activeElement.outerHTML.slice(0,120)")); pg.evaluate("document.activeElement.blur()")
         pg.keyboard.press("f"); pg.wait_for_timeout(300); ok("false_colour", pg.evaluate("DITPlayer.state().tool") == "false"); pg.keyboard.press("f")
         pg.keyboard.press("z"); pg.wait_for_timeout(200); ok("zebra", pg.evaluate("DITPlayer.state().tool") == "zebra"); pg.keyboard.press("z")
         pg.keyboard.press("p"); pg.wait_for_timeout(200); ok("peaking", pg.evaluate("DITPlayer.state().peak") is True); pg.keyboard.press("p")

@@ -426,7 +426,7 @@ def play_doc(sid):
     frames = [_frames(x) or 0 for x in c["mtech"]]
     doc = {"clip_id": sid, "id": sid, "standalone": True, "job_id": None, "rel": c["name"], "name": c["name"], "path_name": c["name"], "status": "unsupported", "src": None, "kind": None, "fps": t.get("fps"),
            "tc_start": t.get("timecode"), "duration_frames": sum(frames) or None, "width": t.get("width"), "height": t.get("height"), "codec": t.get("codec"), "camera_log": log_name,
-           "camera_log_basis": basis, "view_lut": None if baked else luts.lut_ref(log_name), "view_lut_baked": baked, "audio": [], "chapters": [], "decoder_note": None, "on_other_mac": False,
+           "camera_log_basis": basis, "view_lut": None if baked else luts.lut_ref(log_name), "view_lut_baked": baked, "rec709": luts.is_rec709(t, log_name, baked), "audio": [], "chapters": [], "decoder_note": None, "on_other_mac": False,
            "location": "missing" if c.get("missing") else "here", "proxy_state": None, "frame_numbering": "0-based from the first frame of the take, chapters included", "family": fam,
            "can_build_proxy": False, "progress": None, "needs": None, "probe": probe_doc(c), "exports": [j for j in _jobs_for(sid)]}
     start = 0

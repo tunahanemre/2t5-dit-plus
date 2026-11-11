@@ -66,4 +66,6 @@ body[data-view="offload"] .hsum{display:none}
 #grid.grid>.dc.dr[data-role="B"]{order:2}
 #grid.grid>.dc.dr h3>.dr-chips{flex-wrap:nowrap;align-items:center}      /* "Copy A" and "drive" side by side on one line, never stacked */
 #grid.grid>.dc.dr h3>.dr-chips .chip{height:26px}
-@media (max-width:760px){#grid.grid{grid-template-columns:minmax(0,1fr)}}
+/* a drive tile here is only ~300-400 px wide (auto-fill tracks of 300): calc.css's three landscape columns (name | status | buttons) left the status column 51 px wide at 1920 and 76 px at 1680, so
+   "2.51 TB free of 8.00 TB · about 11 shooting days left" broke into 5-9 one-word lines and looked cut off. In a tile the three parts stack in ONE column. */
+#grid.grid>.dc.dr{grid-template-columns:minmax(0,1fr);grid-template-areas:"m" "s" "f";row-gap:var(--s2)}@media (max-width:760px){#grid.grid{grid-template-columns:minmax(0,1fr)}}

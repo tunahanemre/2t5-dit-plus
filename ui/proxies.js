@@ -319,7 +319,7 @@ const DITProxies = (() => {
         <div class="f px-fld wf"><span>Quick place for <b id="px-qpl">${esc((o.items.find((x) => x.id === D.selItem) || {}).label || '')}</b></span><span class="px-spots px-ctl" role="group" aria-label="Quick place for the selected item">${SPOTS.map(([k, l]) => `<button type="button" class="btn" data-pxspot="${k}" title="${l}" aria-label="${l}"><i class="sp ${k}"></i></button>`).join('')}</span></div></div>
         <div class="px-items" id="px-items">${itemsHtml(o)}</div>`, 'Burned-in timecode and the watermark are visible on the picture. Drag an item on the picture, or type its position.');
     const est = inDialog ? '<div class="px-est small" id="px-est" aria-live="polite"></div>' : '';
-    return `${tgt}${T.hook ? '' : SEC('preset', 'Preset', `<div class="pcards px-tiles">${D.presets.map(tile).join('')}</div>`, 'Same names, same frame rate and timecode as the source. Only the picture size, codec, sound, LUT and what is burned in change.')}${out}${lutS}${tcS}${bn}${T.hook ? T.hook.html(o, T) : ''}${est}`;   /* SOLO: the 2T5 DIT+ Player adds Range / Output groups here (ui/solo.js) */
+    return `${tgt}${SEC('preset', 'Preset', `<div class="pcards px-tiles">${D.presets.map(tile).join('')}</div>`, 'Same names, same frame rate and timecode as the source. Only the picture size, codec, sound, LUT and what is burned in change.')}${out}${lutS}${tcS}${bn}${T.hook ? T.hook.html(o, T) : ''}${est}`;   /* SOLO: the 2T5 DIT+ Player adds Range / Output groups here (ui/solo.js) */
   }
   /* the Start box: the only thing that starts a job */
   function goHtml() {
@@ -382,7 +382,7 @@ const DITProxies = (() => {
   async function first(c) {
     if (!c || !D) return; D.first = c;
     const bs = c.base || `/clips/${idOf(c)}`;               /* SOLO: a Player clip carries its own route base */
-    try { const j = await api(`${bs}/play`); D.view_lut = j.view_lut; D.curve = j.camera_log; if (j.width && j.height) { const sq = window.DITPlayer ? DITPlayer.squeezeFor(j, c) : 1; D.par = Math.min(2.4, Math.max(1, j.width * sq / j.height)); } } catch (e) {}
+    try { const j = await api(`${bs}/play`); D.view_lut = j.view_lut; D.curve = j.camera_log; D.rec709 = !!j.rec709; D.baked = !!j.view_lut_baked; if (j.width && j.height) { const sq = window.DITPlayer ? DITPlayer.squeezeFor(j, c) : 1; D.par = Math.min(2.4, Math.max(1, j.width * sq / j.height)); } } catch (e) {}
     const src = `/api${bs}/frame?f=0&w=640`; D.img = new Image(); D.img.crossOrigin = 'anonymous';
     D.img.onload = () => { if (D) draw(); }; D.img.onerror = () => { if (D) { D.img = null; draw(); } }; D.img.src = src; draw();
   }
@@ -400,7 +400,8 @@ const DITProxies = (() => {
     let gl = D.gl; if (!gl || D.glc !== cv) { try { cv.width = 640; cv.height = 360; gl = D.gl = DITGL.create(cv); D.glc = cv; } catch (e) { gl = D.gl = null; } }
     if (lp && gl && D.img && D.img.complete && D.img.naturalWidth) { gl.setLut(lp); gl.draw(D.img, { lut: true, mode: 'none', curve: 0 }); cv.hidden = false; raw.hidden = true; af.classList.remove("empty"); note.textContent = 'The preview shows the LUT and the burn-in as they will look.'; }
     else { const has = !!(D.img && D.img.complete && D.img.naturalWidth); cv.hidden = true; raw.hidden = !has; af.classList.toggle("empty", !has);
-      if (D.o.lut.on && gl) note.innerHTML = 'The LUT for this clip could not be found, so the preview shows no LUT. <button type="button" class="linkbtn px-chlut" data-pxchoose>Choose LUT</button>';
+      if (D.o.lut.on && gl && D.o.lut.mode === 'auto' && (D.rec709 || D.baked)) note.textContent = D.baked ? 'This clip already went through the camera maker\'s own Rec.709 conversion, so it needs no LUT. The picture stays as it is.' : 'This clip is already Rec.709 (the file says so), so it needs no LUT. The picture stays as recorded.';
+      else if (D.o.lut.on && gl) note.innerHTML = 'The LUT for this clip could not be found, so the preview shows no LUT. <button type="button" class="linkbtn px-chlut" data-pxchoose>Choose LUT</button>';
       else note.textContent = D.o.lut.on ? 'The LUT preview needs WebGL2; the file is still made with the LUT.' : (D.img ? 'No LUT: the picture stays as recorded.' : 'No frame yet from the server for the preview.'); }
     overlay();
   }

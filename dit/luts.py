@@ -281,6 +281,17 @@ TOKENS = [(r"\blog[\s-]?c[\s-]?4\b", "LogC4"), (r"\blog[\s-]?c\b", "LogC3"), (r"
 RAW_LOG = {"braw": "BMD Film Gen5", "r3d": "RED Log3G10", "arri": "LogC4"}
 
 
+REC709_TRANSFERS = ("bt709", "smpte170m", "bt470bg", "iec61966-2-1", "iec61966-2-4", "bt1361e")
+
+
+def is_rec709(tech, log_name=None, baked=False):
+    """True when the file itself says it is a normal display picture (transfer bt709 / sRGB / BT.601 class) and no log was detected. Such a clip needs no LUT, which is not the same as
+    'no LUT was found' (a GoPro HERO8 in its standard profile, most phones and cameras in a Rec.709 profile). A missing transfer tag proves nothing, so it stays False."""
+    if baked or log_name:
+        return False
+    return str((tech or {}).get("transfer") or "").strip().lower() in REC709_TRANSFERS
+
+
 def detect_log(tech, fam="ffmpeg", profile_id=None):
     """-> (log name or None, basis). Only what the file or the camera really says; the page can still pick any LUT by hand."""
     t = tech or {}

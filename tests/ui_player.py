@@ -130,10 +130,10 @@ try:
         dis = pg.locator('[data-src="recorder"]').is_disabled(); why = pg.get_attribute('[data-src="recorder"]', "title"); ok("recorder-disabled-with-reason", dis and "recorder" in why.lower(), why); ok("fallback-to-camera", S()["src"] == "camera"); closep(); ST["scenario"] = "ready"
 
         # ---------------- LUT on / No LUT, remembered per camera
-        openp("thumb"); wait("DITPlayer.state().gl"); ok("lut-auto-on", S()["lut"] and pg.inner_text('.pl-tools [data-pl="lut"]').lower() == "lut on", pg.inner_text('.pl-tools [data-pl="lut"]'))
+        openp("thumb"); wait("DITPlayer.state().gl"); ok("lut-auto-on", S()["lut"] and "contrast warm" in pg.inner_text('.pl-tools [data-pl="lut"]').lower() and pg.is_checked('input[data-plck="lut"]'), pg.inner_text('.pl-tools [data-pl="lut"]'))      # today the toolbar button NAMES the LUT; the check box in the tools drawer is the switch
         pg.keyboard.press("Home"); sl(.5); a = px(".pl-cv", 220, 40); pg.click('input[data-plck="lut"]', force=True); sl(.4); bl = pg.evaluate("()=>{const v=document.querySelector('.pl-win video'),t=document.createElement('canvas');t.width=v.videoWidth;t.height=v.videoHeight;const g=t.getContext('2d');g.drawImage(v,0,0);return Array.from(g.getImageData(137,25,1,1).data)}")
         ok("lut-changes-the-picture", bl is not None and a != bl and sum(abs(x - y) for x, y in zip(a[:3], bl[:3])) > 12, (a, bl))
-        ok("no-lut-label", not S()["lut"] and pg.inner_text('.pl-tools [data-pl="lut"]').lower() == "no lut" and "No LUT" in pg.inner_text("#pl-badge"))
+        ok("no-lut-label", not S()["lut"] and not pg.is_checked('input[data-plck="lut"]') and "No LUT" in pg.inner_text("#pl-badge"))
         pg.click('input[data-plck="lut"]', force=True); sl(.3); ok("lut-back-on", S()["lut"])
         stored = json.loads(pg.evaluate("localStorage.getItem('dit-pl-lut')")); ok("lut-remembered-per-camera", any(v.get("on") is True for v in stored.values()), stored)
         pg.click('input[data-plck="lut"]', force=True); closep(); openp("thumb"); wait("DITPlayer.state().gl"); sl(.5); ok("lut-off-remembered", not S()["lut"]); pg.click('input[data-plck="lut"]', force=True)
@@ -189,8 +189,8 @@ try:
         cv2_ = pg.evaluate("""()=>{const c=document.querySelector('.pl-cv'),t=document.createElement('canvas');t.width=c.width;t.height=c.height;const g=t.getContext('2d');g.drawImage(c,0,0);const d=g.getImageData(0,0,t.width,t.height).data;let gr=0;for(let i=0;i<d.length;i+=4){if(d[i+1]>230&&d[i]<60&&d[i+2]<90)gr++}return gr}""")
         ok("peak-colour-green", cv2_ > 50, cv2_)
         sens = {}
-        for k in (0, 2):
-            pg.check('[data-psens="%d"]' % k, force=True); sl(.3)
+        for k in (0, 2):         # peaking sensitivity is a slider (0..100 %) since the users-go round; the old Low / Medium / High steps map to 0 / 60 / 100
+            pg.eval_on_selector('[data-psv]', "(e,v)=>{e.value=v;e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}))}", (0, 60, 100)[k]); sl(.3)
             sens[k] = pg.evaluate("""()=>{const c=document.querySelector('.pl-cv'),t=document.createElement('canvas');t.width=c.width;t.height=c.height;const g=t.getContext('2d');g.drawImage(c,0,0);const d=g.getImageData(0,0,t.width,t.height).data;let n=0;for(let i=0;i<d.length;i+=4){if(d[i+1]>230&&d[i]<60&&d[i+2]<90)n++}return n}""")
         ok("peak-sensitivity-steps", sens[2] > sens[0], sens); pg.keyboard.press("p")
         # LUT split (side by side)
@@ -211,7 +211,7 @@ try:
         slm = pg.locator('.pl-menu [data-op="mask"]'); slm.focus(); v0 = int(slm.input_value()); pg.keyboard.press("ArrowRight"); v1 = int(slm.input_value()); pg.keyboard.press("Shift+ArrowRight"); v2 = int(slm.input_value()); pg.keyboard.press("ArrowLeft"); v3 = int(slm.input_value())
         ok("slider-arrow-5-shift-1", (v1 - v0, v2 - v1, v3 - v2) == (5, 1, -5), (v0, v1, v2, v3)); ok("slider-readout", pg.inner_text('.pl-menu [data-op="mask"] ~ output') == "%d%%" % v3)
         ok("mask-alpha-follows", abs(float(pg.eval_on_selector(".ov-mask", "e=>e.style.getPropertyValue('--ma')")) - v3 / 100) < .001)
-        ok("six-sliders", len(set(pg.eval_on_selector_all("[data-op]", "n=>n.map(x=>x.dataset.op)"))) == 6)
+        ok("five-opacity-sliders", sorted(set(pg.eval_on_selector_all("[data-op]", "n=>n.map(x=>x.dataset.op)"))) == ["fc", "grid", "lines", "mask", "zebra"])      # peaking has its Sensitivity slider instead of an opacity one (users-go round: one control per setting)
         sq = pg.eval_on_selector('[data-op="mask"]', "e=>[getComputedStyle(e).borderRadius,getComputedStyle(e,'::-webkit-slider-thumb').borderRadius]"); ok("slider-square", all(float(x.replace('px', '') or 0) == 0 for x in sq), sq)
         pg.fill("#ov-nm", "Social 16:9 + 9:16"); pg.click("[data-ovsave]"); sl(.2); pg.keyboard.press("Escape"); ok("menu-esc-closes-menu-only", pg.locator(".pl-menu").count() == 0 and pg.locator(".plyr.on").count() == 1)
         pg.keyboard.press("o"); sl(.3); ok("O-cycles-to-off", pg.locator(".ov-fr").count() == 0); pg.keyboard.press("o"); sl(.3); ok("O-cycles-to-set", pg.locator(".ov-fr").count() == 2)
@@ -249,7 +249,8 @@ try:
                 r = pg.evaluate(AUDIT); audits["%s:%d:menu" % (theme, w)] = r; ok("audit-%s-%d-menu" % (theme, w), not r["bad"] and not r["left"], r)
                 pg.keyboard.press("Escape"); r = pg.evaluate(AUDIT); ok("audit-%s-%d" % (theme, w), not r["bad"] and not r["left"], r)
                 if w == 390:
-                    box = pg.locator(".pl-win").bounding_box(); ok("phone-sheet-%s" % theme, box["width"] >= 389 and box["y"] >= 0 and box["height"] > 600, box)
+                    box = pg.locator(".pl-win").bounding_box(); cw = pg.evaluate("document.querySelector('.plyr').getBoundingClientRect().width")      # the page keeps a stable scrollbar gutter (shell.css, no jumps): a fixed sheet fills the viewport MINUS that gutter (375 of 390 with a classic scrollbar, 390 with overlay ones)
+                    ok("phone-sheet-%s" % theme, box["width"] >= cw - 1 and cw >= 374 and box["y"] >= 0 and box["height"] > 600, (box, cw))
                     ok("phone-large-controls", pg.locator('[data-pl="play"]').bounding_box()["height"] >= 48 and pg.locator('[data-src="camera"]').bounding_box()["height"] >= 44)
                     ok("phone-no-hscroll", pg.evaluate("document.documentElement.scrollWidth-document.documentElement.clientWidth") <= 1)
                 pg.keyboard.press("f"); pg.keyboard.press("p"); closep()

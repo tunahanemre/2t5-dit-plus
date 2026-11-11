@@ -271,24 +271,22 @@ try:
         pg.click('.pl-tools [data-pl="sq"]'); pg.mouse.click(60, 300); sl(.2); ok("squeeze-menu-click-outside", pg.locator(".pl-sqm").count() == 0)
         pg.select_option("[data-sqsel]", "1.33"); sl(.2); pg.click('.pl-tools [data-pl="sq"]'); ok("squeeze-drawer-choice-in-menu", pg.get_attribute('.pl-sqm [data-sqopt="1.33"]', "aria-checked") == "true"); pg.keyboard.press("Escape")
         # the dailies preview follows the same choice (1.33x chosen above for this camera)
-        pg.click("[data-pl-proxy]"); pg.wait_for_selector(".dlg #px-pvw"); sl(.8); pr = R("#px-after"); ok("dailies-preview-desqueezed", abs(pr["w"] / pr["h"] - 640 * 1.33 / 360) < .1, pr); pg.keyboard.press("Escape"); sl(.3)
+        pg.click("[data-pl-proxy]"); pg.wait_for_selector("#px-pvw"); sl(.8); pr = R("#px-after"); ok("dailies-preview-desqueezed", abs(pr["w"] / pr["h"] - 640 * 1.33 / 360) < .1, pr); pg.keyboard.press("Escape"); sl(.3)
         pg.evaluate("localStorage.removeItem('dit-pl-sq')"); ok("proxies-closes-player", pg.locator(".plyr").count() == 0)
         ST["extra"] = {"duration_frames": 4500}
 
-        # ---------------- Make proxies / dailies: preview stays visible (i)
+        # ---------------- Make proxies / dailies from the player: it opens the Proxies page (no dialog since fix/proxies-dialog), the preview is ONE large, NOT sticky picture (the pinned-in-a-dialog checks that stood here
+        # were replaced by tests/ui_proxies_dialog.py); here: it opens, the preview is whole inside the window when scrolled to it, at both widths
         for w, h in ((1440, 760), (390, 844)):
-            pg.set_viewport_size({"width": w, "height": h}); sl(.3); openp()
+            pg.set_viewport_size({"width": w, "height": h}); sl(.3); clips(); openp()
             if w == 390: pg.evaluate("document.querySelector('.pl-body').scrollTop=99999"); sl(.2)
-            pg.click("[data-pl-proxy]"); pg.wait_for_selector(".dlg #px-pvw"); sl(.8)
-            bg = pg.evaluate("document.querySelector('.dlg-bg')");
-            top = pg.evaluate("()=>{const bg=document.querySelector('.dlg-bg');bg.scrollTop=0;const r=document.querySelector('#px-pvw').getBoundingClientRect();return [r.top,r.bottom]}")
-            pg.evaluate("document.querySelector('.dlg-bg').scrollTop=999999"); sl(.3)
-            r = pg.evaluate("()=>{const p=document.querySelector('#px-pvw').getBoundingClientRect(),h=document.querySelector('.dlg>header').getBoundingClientRect();return {t:p.top,b:p.bottom,hb:h.bottom,vh:innerHeight,sh:document.querySelector('.dlg-bg').scrollTop,fr:document.querySelector('#px-after').getBoundingClientRect().height}}")
-            ok("dialog-scrolled-to-bottom-%d" % w, r["sh"] > 200, r)
-            ok("dialog-preview-visible-at-bottom-%d" % w, r["t"] >= r["hb"] - 1 and r["b"] <= r["vh"] and r["fr"] > 60, r)
-            shot("dialog-preview-pinned-bottom", "scrolled", "dark", w)
-            pg.evaluate("document.querySelector('.dlg-bg').scrollTop=0"); sl(.2)
-            pg.keyboard.press("Escape"); sl(.3); closep()
+            pg.click("[data-pl-proxy]"); pg.wait_for_selector("#px-pvw"); sl(.8)
+            pg.evaluate("document.querySelector('#px-pvw').scrollIntoView({block:'center'})"); sl(.3)
+            r = pg.evaluate("()=>{const p=document.querySelector('#px-pvw').getBoundingClientRect();return {t:p.top,b:p.bottom,l:p.left,r:p.right,vh:innerHeight,vw:innerWidth,fr:document.querySelector('#px-after').getBoundingClientRect().height}}")
+            ok("proxies-page-preview-fits-the-width-%d" % w, r["l"] >= 0 and r["r"] <= r["vw"] and r["fr"] > 60, r)      # one large preview: as wide as the page allows, so at a short window it is taller than the window (not sticky, by design)
+            ok("proxies-page-has-no-dialog-%d" % w, pg.locator(".dlg").count() == 0 and pg.locator(".plyr").count() == 0)
+            shot("proxies-page-preview", "centered", "dark", w)
+        clips()
         pg.set_viewport_size({"width": 1440, "height": 760})
 
         # ---------------- screenshots + look A audit, Dark + Light, 1440 + 390

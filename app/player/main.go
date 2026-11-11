@@ -188,7 +188,7 @@ func main() {
 		},
 		Mac: &mac.Options{
 			TitleBar:   mac.TitleBarDefault(),
-			About:      &mac.AboutInfo{Title: "2T5 DIT+ Player", Message: "Plays video and RAW files from Finder. Reads only; part of 2T5 DIT+."},
+			About:      &mac.AboutInfo{Title: "2T5 DIT+ Player", Message: "Plays video and RAW files from Finder. Reads only; part of 2T5 DIT+.\n2t5.co"},
 			Appearance: mac.DefaultAppearance,
 			OnFileOpen: onOpen,
 		},
