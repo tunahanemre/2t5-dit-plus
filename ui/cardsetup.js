@@ -137,9 +137,10 @@
     const raw = (chosen || (inp && inp.value) || drafts[key] || '').trim();
     if (!raw && Date.now() - (justMade[key] || 0) < 5000) return;     /* the project was just created from this tile: an echo of the same gesture is not "no name" */
     if (raw) creating.add(key);
-    try { await createProject2(host, key, pdPrefix, raw, chosen); } finally { creating.delete(key); }
+    const det = window.DITProjDetails && DITProjDetails.read ? (DITProjDetails.read(pdPrefix) || {}) : {};      /* every typed value is read NOW, in the click: the name check below is a network call and the tile is drawn again meanwhile */
+    try { await createProject2(host, key, pdPrefix, raw, chosen, det); } finally { creating.delete(key); }
   }
-  async function createProject2(host, key, pdPrefix, raw, chosen) {
+  async function createProject2(host, key, pdPrefix, raw, chosen, det) {
     if (!raw) {
       err[key] = 'Type a project name first (for example 2026-11-CLIENT-DESCRIPTION).';
       repaint();
@@ -152,7 +153,6 @@
       if (!c.ok || !c.house) { asks[key] = c; repaint(); return; }
     }
     busy = true; delete err[key]; repaint();
-    const det = window.DITProjDetails && DITProjDetails.read ? (DITProjDetails.read(pdPrefix) || {}) : {};
     try {
       const r = await api('/project', { name: raw, client: det.client || '', notes: det.notes || '', daily_gb: 200, details: det });
       const pid = r && r.id;

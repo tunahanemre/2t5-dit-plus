@@ -203,7 +203,9 @@ function patchCards(cards) {
         const fa = n.contains(document.activeElement) ? document.activeElement : null;      /* keep keyboard focus and cursor on the same control after the tile is rebuilt */
         const fk = fa ? (fa.id ? `#${CSS.escape(fa.id)}` : (fa.dataset && fa.dataset.a ? `[data-a="${fa.dataset.a}"]${fa.dataset.sec ? `[data-sec="${fa.dataset.sec}"]` : ''}` : fa.matches('summary') ? 'summary' : '')) : '';
         const selRange = fa && typeof fa.selectionStart === 'number' && /^(INPUT|TEXTAREA)$/.test(fa.tagName) ? [fa.selectionStart, fa.selectionEnd] : null;
+        const kept = window.DITKeep ? DITKeep.snap(n) : null;                                   /* what he typed in this tile (camera name, model, card label, project name) survives its redraw */
         grid.replaceChild(nn, n);
+        if (kept && window.DITKeep) DITKeep.restore(nn, kept);
         if (fk) { const f2 = nn.querySelector(fk); if (f2) { f2.focus({ preventScroll: true }); if (selRange && typeof f2.setSelectionRange === 'function') { try { f2.setSelectionRange(selRange[0], selRange[1]); } catch (e) {} } } }
       } else grid.appendChild(nn);
       n = nn; S.sig.set(c.key, sg);
@@ -351,7 +353,8 @@ async function show(v) {
   /* the placeholder is only for a page that has drawn NOTHING yet: a page that painted at once (remembered data, instant.js) and is still waiting for a slow trailing panel keeps what it painted */
   const seen = new MutationObserver(() => { drawn = true; }); seen.observe(m, { childList: true });
   const sk = setTimeout(() => { seen.disconnect(); if (!done && my === navId && !drawn) m.innerHTML = '<span class="skel"></span><span class="skel"></span><span class="skel"></span>'; }, 300);       /* nothing that takes under 300 ms shows a placeholder */
-  try { await VIEWS[v](); }
+  const pj0 = String(S.st && S.st.project ? S.st.project.id : ''), again = m.dataset.pv === v && m.dataset.pj === pj0 && window.DITKeep ? DITKeep.snap(m) : null;      /* never carried to another project */                  /* the same page drawn again (a revalidation, a second tab click): what he typed comes back */
+  try { await VIEWS[v](); if (again && my === navId) DITKeep.restore(m, again); m.dataset.pv = v; m.dataset.pj = pj0; }
   catch (e) { if (my === navId) m.innerHTML = `<div class="note bad"><b>This page did not load.</b> <span class="muted">${esc(e.message)}</span> <button class="btn" data-a="retryview">Try again</button></div>`; }
   finally { done = true; clearTimeout(sk); seen.disconnect(); }
   stackify();
@@ -509,10 +512,12 @@ document.addEventListener('click', async (e) => {
     case 'cancelform': S.form = null; S.sig.clear(); return patchCards(S.st.cards);
     case 'doresolve': { const r = await act(`/job/${id}/resolve`, { camera_id: +v('#rf-cam'), card_label: v('#rf-card'), operator: v('#rf-op'), write_id_file: $('#rf-id').checked }, 'Filed'); if (r) { S.form = null; S.sig.clear(); } return; }
     case 'rfaddcam': {
-      const nm = (v('#rf-new') || '').trim(); if (!nm) { toast('Type a camera name first, for example Cam A', 3500); return; }
+      /* EVERY value is read NOW, in the click, before the first await (fix/form-read-wt, 2026-11-11). An empty name takes the suggestion the field shows as its placeholder (Cam A, Cam B ...): that grey text looks typed. */
+      const nmEl = $('#rf-new'), nm = ((nmEl && nmEl.value) || '').trim() || ((nmEl && nmEl.placeholder) || '').trim(); if (!nm) { toast('Type a camera name first, for example Cam A', 3500); return; }
       const p = S.st.project; if (!p) { toast('Pick a project in the Project tab first', 3500); return; }
       const pk = window.DITModelPick ? DITModelPick.read($('#rf-newm')) : { model_id: null, brand: '', model: (v('#rf-newm') || '').trim() };      /* picked from the list = its id is stored; typed text is kept as the model */
       const r = await act('/camera', { project_id: p.id, label: nm, gear_uid: null, brand: pk.brand, model: pk.model, body_serial: '', operator: '', formats: '', model_id: pk.model_id, lenses: [] }, 'Camera added');
+      if (r && window.DITKeep) DITKeep.clear('rf-new', 'rf-newm');
       if (r) { S.proj = await api('/project/' + p.id); S.sig.clear(); patchCards(S.st.cards); const f = $('#rf-cam'); if (f) f.focus(); }
       return;
     }
@@ -549,10 +554,10 @@ document.addEventListener('click', async (e) => {
     case 'addday': { await act('/day', { project_id: S.st.project.id }, 'Day added'); return show('project'); }
     case 'assign': { await act('/drive/assign', { drive_id: +v('#as-d'), project_id: S.st.project.id, role: v('#as-r') }, 'Assigned'); return show('project'); }
     case 'addcam': {
-      const g = v('#cm-g');
+      const g = v('#cm-g'), lab = (v('#cm-l') || '').trim() || (($('#cm-l') || {}).placeholder || '').trim(), ids = ['cm-l', 'cm-mp', 'cm-g', 'cm-s', 'cm-o', 'cm-f', 'cm-lens'], ser = v('#cm-s'), opr = v('#cm-o'), fmt = v('#cm-f'), lens = v('#cm-lens');      /* all read in the click; an empty name takes the placeholder suggestion */
       const pk = $('#cm-mp') && window.DITModelPick ? DITModelPick.read($('#cm-mp')) : { model_id: v('#cm-mod') || null, brand: v('#cm-b') || '', model: v('#cm-m') || '' };
-      const r = await act('/camera', { project_id: S.st.project.id, label: v('#cm-l'), gear_uid: g || null, brand: pk.brand, model: pk.model, body_serial: v('#cm-s'), operator: v('#cm-o'), formats: v('#cm-f'), model_id: pk.model_id, lenses: v('#cm-lens') ? [v('#cm-lens')] : [] }, 'Camera added');
-      if (r) show('project');
+      const r = await act('/camera', { project_id: S.st.project.id, label: lab, gear_uid: g || null, brand: pk.brand, model: pk.model, body_serial: ser, operator: opr, formats: fmt, model_id: pk.model_id, lenses: lens ? [lens] : [] }, 'Camera added');
+      if (r) { if (window.DITKeep) DITKeep.clear(...ids); show('project'); }
       return;
     }
     case 'gearrefresh': { const r = await act('/gear/refresh', {}); toast(r && r.ok ? r.n + ' gear items loaded' : 'The gear list could not be reached: using the saved one'); return show('setup'); }

@@ -109,7 +109,7 @@
       if (diff && S.view === view && navId === nav && !busy() && VIEWS[view]) {                      /* the server knows something the remembered answer did not: draw once more, from what it just said */
         const again = { view, mode: 'cache', served: new Map(), bg: [], learn: new Set() };
         run = again;
-        try { document.dispatchEvent(new CustomEvent('dit-view', { detail: { view, tab: TABOF[view] } })); await VIEWS[view](); stackify(); } catch (e) { /* the first draw stays */ } finally { if (run === again) run = null; }
+        try { const m = $('#main'), kept = window.DITKeep && m.dataset.pj === String(S.st && S.st.project ? S.st.project.id : '') ? DITKeep.snap(m) : null; document.dispatchEvent(new CustomEvent('dit-view', { detail: { view, tab: TABOF[view] } })); await VIEWS[view](); if (kept && navId === nav) DITKeep.restore(m, kept); stackify(); } catch (e) { /* the first draw stays */ } finally { if (run === again) run = null; }
       }
     }
   };
