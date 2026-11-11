@@ -369,6 +369,11 @@ def _under_private_root(path):
         r = os.environ.get(k)
         if r and os.path.realpath(r) not in ("/", "/Volumes") and (real == os.path.realpath(r) or real.startswith(os.path.realpath(r).rstrip("/") + "/")):
             return True
+    for base in (tempfile.gettempdir(), os.environ.get("DIT_TEST_ROOT", ""), __import__("tempfile").gettempdir() + "/dit-sandbox"):      # a test mounts its own image anywhere in its temp / sandbox folders (hdiutil -mountpoint)
+        if base:
+            b = os.path.realpath(base).rstrip("/")
+            if b and real.startswith(b + "/"):
+                return True
     return False
 
 
@@ -383,8 +388,13 @@ def discover(mount):
             if mount.startswith(r + "/"):
                 top = os.path.join(r, mount[len(r) + 1:].split("/", 1)[0])
                 break
-    if not os.path.ismount(top):
-        return None
+    if not os.path.ismount(top):                              # a mount point somewhere in the test's temp / sandbox folders: the nearest mounted folder above the path
+        up = mount
+        while up not in ("/", "") and not os.path.ismount(up):
+            up = os.path.dirname(up)
+        if up in ("/", "") or not _under_private_root(up):
+            return None
+        top = up
     t_end = time.time() + 3
     while True:                                               # the test registers its own image right after `hdiutil attach` returns (about 0.5 s), and the app's own mount registers it when diskutil mount ends (up to 40 s on a busy Mac): wait for that, do not ask diskutil
         rec, _k = _find(top)
