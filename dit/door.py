@@ -225,9 +225,9 @@ def _do(hub, verb, a, agent=None):
         pid = int(a["id"])
         if db.one("SELECT 1 FROM job WHERE project_id=?", (pid,)):
             raise projects.Refused("a project that already has offloads keeps its name: its folders are on the drives")
-        new = (a["name"] or "").strip().upper()
-        if not projects.PROJECT_RE.match(new):
-            raise projects.Refused("project names look like YYYY-MM-CLIENTCODE-DESCRIPTION")
+        new = projects.validate_project_name(a.get("name"))
+        if db.one("SELECT 1 FROM project WHERE lower(name)=lower(?) AND id!=?", (new, pid)):
+            raise projects.Refused("that project already exists")
         db.run("UPDATE project SET name=? WHERE id=?", (new, pid))
         return {"summary": "renamed project %s to %s" % (pid, new)}, None
     if verb == "day.create":

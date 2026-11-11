@@ -868,6 +868,18 @@ def _pc(q, body, h):
     if body.get("activate", True): projects.set_active(pid)
     HUB.reconcile_jobs(); return {"id": pid}
 
+@route("GET", "/api/project/name-check")
+def _pnamecheck(q, body, h):
+    """What the new-project form needs before it creates anything: is the typed name usable as a folder (ok / error), is it already house style, and the auto-formatted version to offer."""
+    raw = q.get("name") or ""
+    out = {"name": raw.strip(), "house": False, "formatted": projects.house_format_name(raw) if raw.strip() else "", "ok": True, "error": None}
+    try:
+        n = projects.validate_project_name(raw); out["house"] = bool(projects.PROJECT_RE.match(n))
+    except projects.Refused as e:
+        out["ok"] = False; out["error"] = str(e); out["fix"] = projects.sanitize_project_name(raw) if raw.strip() else ""
+    return out
+
+
 @route("GET", "/api/project/defaults")
 def _pdefaults(q, body, h): return projects.defaults()                  # the last company / DIT / DOP, as plain values for the new-project form
 

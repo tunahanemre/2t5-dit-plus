@@ -124,12 +124,31 @@
   }
   async function setCardRole(b) {
     const key = b.dataset.dkey, role = b.dataset.role, nm = b.dataset.name;
-    const go = async (flag) => { await api('/drives/' + encodeURIComponent(key) + '/choose', flag ? { role, [flag]: true } : { role }); await loadAll(); };
+    const go = async (flag) => {
+      const revert = (window.DITDrives && DITDrives.optimisticRole) ? DITDrives.optimisticRole(key, role) : null;      /* paints the clicked button at once, in both role UIs; the card stays where it is */
+      try { await api('/drives/' + encodeURIComponent(key) + '/choose', flag ? { role, [flag]: true } : { role }); }
+      catch (er) { if (revert) revert(); throw er; }                                        /* a refusal puts the old paint back, the caller shows the reason */
+      await syncRole();
+    };
     if (b.dataset.cur === 'off_limits') {                                                /* leaving Off limits: ONE plain warning with the button for his second step */
       return askMsg(nm + ' is set to Off limits so the app never reads it. Changing this lets the app read it.', 'Change it anyway', () => go(role === 'target' ? 'confirm_leave_off_limits' : ''), 'Saved: ' + role);
     }
     try { await go(''); toast('Saved'); }
     catch (er) { if (er.confirm) askMsg(er.message, er.confirmLabel || 'Do it anyway', () => go(er.confirm), 'Saved'); else toast(er.message, 6000); }      /* the message shows once; a refusal he can overrule has its button */
+  }
+
+  /* After a saved role: re-read the remembered list and the cards WITHOUT blanking either (the old loadAll cleared the list first, so the card re-rendered with no row and lost its buttons). */
+  async function syncRole() {
+    try { if (window.DITDrives && DITDrives.refreshKnown) { await DITDrives.refreshKnown(); DX.known = DITDrives.known(); } } catch (e) { /* keep what is painted */ }
+    try { await loadCards(); } catch (e) { paintCards(); }
+    paintBackup();
+  }
+  function applyOptimistic(dkey, apiRole) {
+    const bs = $$(`#dx-grid button[data-dx="role"][data-dkey="${CSS.escape(dkey)}"]`); if (!bs.length) return null;
+    const prev = bs.map((b) => [b.classList.contains('pri'), b.getAttribute('aria-pressed'), b.dataset.cur || '']);
+    bs.forEach((b) => { const on = b.dataset.role === apiRole; b.classList.toggle('pri', on); b.setAttribute('aria-pressed', String(on)); b.dataset.cur = apiRole; });
+    DX.sig = '';                                                                          /* the next paint compares against real markup, not this paint */
+    return () => { $$(`#dx-grid button[data-dx="role"][data-dkey="${CSS.escape(dkey)}"]`).forEach((b, i) => { const p = prev[i]; if (!p) return; b.classList.toggle('pri', p[0]); b.setAttribute('aria-pressed', p[1]); b.dataset.cur = p[2]; }); };
   }
 
   /* ---------- the drive cards ---------- */
@@ -409,7 +428,7 @@
 
   /* ---------- the page ---------- */
   async function viewDrives() {
-    DX.sig = ''; DX.arch = {}; DX.known = null; DX.dr && closeDrawer();
+    DX.sig = ''; DX.arch = {}; DX.known = null; if (window.DITDrives && DITDrives.beginVisit) DITDrives.beginVisit(); DX.dr && closeDrawer();
     const opt = (v, l, cur) => `<option value="${esc(v)}"${cur === v ? ' selected' : ''}>${esc(l)}</option>`;
     $('#main').innerHTML = `<div class="dx" id="dx-root">
       <h2 class="sec">Find a file</h2>
@@ -498,5 +517,5 @@
   document.addEventListener('mousedown', (e) => { if (DX.pop && !e.target.closest('#dx-pop,[data-dx="reindex"]')) closePop(false); });
   addEventListener('resize', () => { if (DX.pop) place(); });
   addEventListener('scroll', () => { if (DX.pop) place(); }, true);
-  window.DITDrivesTab = { reload: loadAll, state: DX, kindOf, paint: paintCards, util: { when, span, files, mc, ico, kindKey, KIND_WORD, KOF, F, res, fps, audio, dur, facts, thumbOf, typeImg, picOf, pd, N, cap, days, kindOf } };      /* the file browser (ui/browser.js) reuses these */
+  window.DITDrivesTab = { reload: loadAll, syncRole, applyOptimistic, state: DX, kindOf, paint: paintCards, util: { when, span, files, mc, ico, kindKey, KIND_WORD, KOF, F, res, fps, audio, dur, facts, thumbOf, typeImg, picOf, pd, N, cap, days, kindOf } };      /* the file browser (ui/browser.js) reuses these */
 })();

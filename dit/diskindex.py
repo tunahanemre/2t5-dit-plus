@@ -50,7 +50,7 @@ _NEW_SNAP_COLS = (("moved", "INTEGER"), ("renamed", "INTEGER"), ("snap_path", "T
 _DRIVE_COLS = (("removed_at", "TEXT"), ("restored_at", "TEXT"), ("removed_by", "TEXT"), ("project", "TEXT"))      # project (UI round 2): the project the drive's CURRENT list belongs to, when a person said so
 _PX_COLS = (("removed_at", "TEXT"), ("restored_at", "TEXT"))
 LIVE_D = "(d.removed_at IS NULL OR (d.restored_at IS NOT NULL AND d.restored_at >= d.removed_at))"       # SQL: the drive aliased d is not removed
-KIND_LABELS = ("card", "backup drive", "ignored", "unknown")
+KIND_LABELS = ("card", "backup drive", "ignored", "off limits", "unknown")
 STAGE_SCHEMA ="CREATE TABLE files_stage(path TEXT PRIMARY KEY, name TEXT NOT NULL, size INTEGER NOT NULL DEFAULT 0, mtime INTEGER) WITHOUT ROWID"
 ATOMIC_MAX_ROWS = 150000          # a swap that changes at most this many rows runs as ONE transaction (all or nothing)
 
@@ -130,10 +130,12 @@ def is_removed(r):
 
 
 def kind_label(row, role=None):
-    """What the index card says the volume IS NOW: card / backup drive / ignored / unknown. `role` is the remembered ask-once answer (card, target, ignore) when there is one;
+    """What the index card says the volume IS NOW: card / backup drive / ignored / off limits / unknown. `role` is the remembered ask-once answer (card, target, ignore, off_limits) when there is one;
     it wins over what the volume was when it was indexed. A 2T5-* / 4TE## name (or a system volume) can NEVER show 'card', whatever was stored then or chosen since."""
     blocked = choice.name_blocked(row.get("name"))
     role = role or remembered_role(row)                  # a remembered answer is used even where the caller did not look it up (peer rows, exports)
+    if role == "off_limits":
+        return "off limits"
     if role == "ignore":
         return "ignored"
     if role == "target":
@@ -144,6 +146,26 @@ def kind_label(row, role=None):
     if blocked:
         return "backup drive" if k == "drive" else "unknown"
     return {"card": "card", "drive": "backup drive"}.get(k, "unknown")
+
+
+def remembered_drive_key(row):
+    """The drive_key in /api/drives/all for an indexed drive (drive_choice first, then a name-only choice row, then drive table d:<id>), or None. Never raises."""
+    try:
+        r = choice.find({"volume_uuid": row.get("uuid"), "hw_serial": row.get("serial"), "name": row.get("name"), "capacity": row.get("capacity")})
+        if r and r.get("drive_key"):
+            return r["drive_key"]
+        from . import db as _db
+        if row.get("name"):
+            r2 = _db.one("SELECT drive_key FROM drive_choice WHERE volume_uuid IS NULL AND lower(name)=?", (choice._norm(row["name"]),))
+            if r2 and r2.get("drive_key"):
+                return r2["drive_key"]
+        if row.get("uuid"):
+            d = _db.one("SELECT id FROM drive WHERE upper(volume_uuid)=upper(?)", (row["uuid"],))
+            if d:
+                return "d:%s" % d["id"]
+    except Exception:
+        pass
+    return None
 
 
 def remembered_role(row):
@@ -263,6 +285,7 @@ class DiskIndex:
                     continue
                 role = self.role_lookup(r) if self.role_lookup else None
                 r["role"] = role
+                r["drive_key"] = remembered_drive_key(r) if self.role_lookup is remembered_role else None
                 r["kind_label"] = kind_label(r, role)
                 r["never_card"] = choice.name_blocked(r.get("name")) is not None
                 r["days_away"] = None if r["attached"] else _days_since(r.get("last_seen"), now)

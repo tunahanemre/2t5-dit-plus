@@ -4,7 +4,7 @@
    and ONE explicit Start. Nothing is copied before Start. Every refusal from the server is written in the panel itself, never only in a toast.
    Uses $, $$, esc, api, poll, toast, S, show (app.js). Look A: radius 0, no one-sided stripe (newcard.css). */
 (() => {
-  let sig = '', projects = null, err = {}, busy = false, want = null, sel = null, projErr = '';
+  let sig = '', projects = null, err = {}, busy = false, want = null, sel = null, projErr = '', projAsk = null;
   const waiting = () => ((S.st && S.st.cards) || []).filter((c) => c.type === 'card' && c.awaiting_copy && c.drive_key);
   const mkSig = (ws) => ws.map((c) => c.drive_key + ':' + (c.mount || '')).join('|') + '|p' + ((S.st && S.st.project && S.st.project.id) || 0) + '|' + (busy ? 'b' : '') + '|' + JSON.stringify(err) + '|' + projErr + '|' + (S.ro ? 'ro' : '') + '|' + (projects ? projects.length : '-') + '|' + ws.map((c) => (c.backup_ready ? 'r' : 'n')).join('') + '|' + (window.DITChoosers ? DITChoosers.state().err : '') + ws.map((c) => (c.backup_choices || []).map((d) => d.drive_id + (d.plugged_in ? 'p' : 'u') + (d.free || 0)).join(',')).join('|') + '|' + ((S.st && S.st.cards) || []).filter((x) => x.type === 'drive').map((d) => d.role + ':' + d.drive_id + ':' + (d.attached ? 1 : 0)).join(',');
   const meta = (c) => [c.capacity != null ? fb(c.capacity) : '', c.family ? c.family : ''].filter(Boolean).join(' · ');
@@ -19,6 +19,7 @@
         ${projErr ? `<div class="note bad" role="alert">${esc(projErr)}</div>` : ''}
         ${(projects || []).length ? `<div class="nc-row" role="group" aria-label="Existing projects">${projects.map((p) => `<button type="button" class="btn" data-nc-pick="${p.id}" ${dis}>${esc(p.name)}</button>`).join('')}</div>` : ''}
         <div class="nc-row"><label class="f">New project name<input id="nc-np" size="30" placeholder="2026-11-CLIENT-DESCRIPTION" ${dis}></label><button type="button" class="btn" data-nc-create ${dis}>Create and use</button></div>
+        ${window.DITProjName ? DITProjName.lineHtml('nc', projAsk) : ''}
       </div>` : `<p class="nc-say" data-nc-proj>Project: <b>${esc(proj.name)}</b>. Ready: nothing has been copied yet. It starts when you press Start.</p>`;
     const noDrive = !noProj && c.backup_ready === false;
     const noDriveMsg = noDrive ? `<div class="note warn" role="status" data-nc-nodrive><b>No backup drive selected.</b> Choose at least one backup drive for this project (Copy A or Copy B) below, then press Start. Nothing has been copied.</div>` : '';
@@ -72,12 +73,20 @@
     if (b.hasAttribute('data-nc-create')) {
       const name = ($('#nc-np') || {}).value || '';
       if (!name.trim()) { projErr = 'Type a project name first.'; render(true); const i = $('#nc-np'); if (i) i.focus(); return; }
-      busy = true; projErr = ''; render(true);
-      try { const r = await api('/project', { name: name.trim(), client: '', daily_gb: 200 }); if (r && r.id) { try { await api('/project/active', { id: r.id }); } catch (x) {} } projects = null; }
-      catch (e) { projErr = e.message; }
-      busy = false; await poll(); render(true);
+      projErr = ''; projAsk = null;
+      const c = window.DITProjName ? await DITProjName.check(name) : { ok: true, house: true };
+      if (!c.ok || !c.house) { projAsk = c; render(true); return; }               /* not house style / unusable: ONE line with the formatted name and the buttons */
+      createProject(name.trim());
     }
   });
+  async function createProject(name) {
+    busy = true; projErr = ''; projAsk = null; render(true);
+    try { const r = await api('/project', { name: String(name).trim(), client: '', daily_gb: 200 }); if (r && r.id) { try { await api('/project/active', { id: r.id }); } catch (x) {} } projects = null; }
+    catch (e) { projErr = e.message; }
+    busy = false; await poll(); render(true);
+  }
+  if (window.DITProjName) DITProjName.on.nc = createProject;
+  document.addEventListener('input', (e) => { if (e.target && e.target.id === 'nc-np' && projAsk) { projAsk = null; if (window.DITProjName) DITProjName.clear('nc'); } });
   /* the Offload page keeps polling: repaint (only when something changed) after every state answer */
   setInterval(() => { if (S.view === 'offload' && S.st && !document.hidden) render(false); }, 700);      /* nothing is drawn for a hidden tab */
   document.addEventListener('dit-view', () => { sig = ''; if (S.view === 'offload') setTimeout(() => render(true), 0); });

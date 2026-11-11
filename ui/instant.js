@@ -27,6 +27,7 @@
   document.addEventListener('input', () => { lastInput = Date.now(); }, true);
   document.addEventListener('keydown', () => { lastInput = Date.now(); }, true);
   document.addEventListener('pointerdown', () => { lastInput = Date.now(); }, true);
+  document.addEventListener('click', () => { lastInput = Date.now(); }, true);
 
   /* ---------- 4. remembered GETs ---------- */
   async function fetchGet(path, keep) {
@@ -92,7 +93,7 @@
     }
     return fetch0(input, init);
   };
-  const fetchRaw = (path) => fetch0('/api' + path).then(async (r) => { if (r.ok) cache.set(path, { s: await r.text(), t: Date.now() }); }).catch(() => null);
+  const fetchRaw = (path) => fetch0('/api' + path, { cache: 'no-store' }).then(async (r) => { if (r.ok) cache.set(path, { s: await r.text(), t: Date.now() }); }).catch(() => null);
 
   /* ---------- 4. tab switches ---------- */
   const busy = () => { const a = document.activeElement, m = $('#main'); return (a && m && m.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) || Date.now() - lastInput < 1500; };

@@ -108,6 +108,11 @@
   });
 
   /* ---------- Setup -> Drives ---------- */
+  const normName = (s) => String(s || '').trim().replace(/\s+/g, ' ').toUpperCase();
+  const API2UI = { target: 'backup', card: 'card', ignore: 'ignore', off_limits: 'off_limits' };
+  const UI_LABEL = { backup: 'Backup drive', card: 'Camera card', ignore: 'Ignored', off_limits: 'Off limits', system: "This Mac's system disk", choose: 'Choose' };
+  let visitPin = null;                                      /* keeps rows in place (even Off limits / Ignore) until the next visit to the Drives tab */
+  function beginVisit() { visitPin = null; }
   const when = (t) => { try { const d = new Date(String(t).replace(' ', 'T')); return isNaN(d) ? (t || '') : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }); } catch (e) { return t || ''; } };
   function knownHtml() {
     const cs = S.st && S.st.settings && S.st.settings.card_start;
@@ -136,30 +141,101 @@
       return bits.join(' · ');
     };
     const rowHtml = (d) => {
-      const key = esc(d.key), label = { backup: 'Backup drive', card: 'Camera card', ignore: 'Ignored', off_limits: 'Off limits', system: "This Mac's system disk", choose: 'Choose' }[d.role] || d.role;
+      const key = esc(d.key), label = UI_LABEL[d.role] || d.role;
       const btns = d.can_change_role === false ? '' : `<div class="dv-role" role="group" aria-label="Role of ${esc(d.name)}">${['card', 'target', 'ignore', 'off_limits'].map((r) => { const cur = (API[d.role] === r), off = r === 'card' && !cardAllowed(d); return `<button type="button" class="btn${cur ? ' pri' : ''}" data-dv-set="${r}" data-key="${key}" data-cur="${esc(d.role)}" data-name="${esc(d.name)}" aria-pressed="${cur}" ${off || S.ro ? 'disabled' : ''} ${off ? `title="${esc(d.card_blocked_why || BLOCK_DEFAULT)}"` : ''}>${WORD[r]}</button>`; }).join('')}</div>`;
       return `<div class="dv-row" data-key="${key}" data-role="${esc(d.role)}"><div class="dv-rn"><b>${esc(d.name)}</b> <span class="chip${d.role === 'backup' ? ' ok' : ''}">${esc(label)}</span><span class="muted small">${esc(roleLine(d))}</span>${d.why ? `<span class="${d.role === 'off_limits' || d.role === 'system' ? 'muted small' : 'dv-block'}" role="note" data-why>${esc(d.why)}</span>` : ''}${d.role === 'off_limits' ? '<span class="muted small" data-offlimits>Off limits: nothing about this drive is read.</span>' : ''}</div>
         ${btns}<span class="dv-warn small" data-dv-warn="${key}" hidden role="alert"></span>
         ${d.can_change_role === false || !String(d.key).startsWith('k') ? '' : `<button type="button" class="btn" data-dv-forget="${key}" data-name="${esc(d.name)}" ${S.ro ? 'disabled' : ''}>Forget</button>`}</div>`;
     };
-    const all = (known || []).map(norm), main = all.filter((d) => d.group !== 'other'), other = all.filter((d) => d.group === 'other');
+    const allRaw = (known || []).map(norm);
+    if (!visitPin && allRaw.length) {
+      visitPin = { group: new Map(), order: new Map(), byName: new Map() };
+      allRaw.forEach((d, idx) => {
+        const g = d.group === 'other' ? 'other' : 'main';
+        visitPin.group.set(d.key, g); visitPin.order.set(d.key, idx);
+        const nm = normName(d.name); if (nm && !visitPin.byName.has(nm)) visitPin.byName.set(nm, { group: g, order: idx });
+      });
+    }
+    const grpOf = (d) => {
+      if (!visitPin) return d.group === 'other' ? 'other' : 'main';
+      if (visitPin.group.has(d.key)) return visitPin.group.get(d.key);
+      const byN = visitPin.byName.get(normName(d.name));
+      return byN ? byN.group : (d.group === 'other' ? 'other' : 'main');
+    };
+    const ordOf = (d, idx) => {
+      if (!visitPin) return idx;
+      if (visitPin.order.has(d.key)) return visitPin.order.get(d.key);
+      const byN = visitPin.byName.get(normName(d.name));
+      return byN ? byN.order : 1e6 + idx;
+    };
+    const all = allRaw.map((d, idx) => ({ d, idx })).sort((a, b) => ordOf(a.d, a.idx) - ordOf(b.d, b.idx)).map((x) => x.d);
+    const main = all.filter((d) => grpOf(d) !== 'other'), other = all.filter((d) => grpOf(d) === 'other');
     const otherHtml = other.length ? `<details class="dv-other" data-dv-other${window.__dvOtherOpen ? ' open' : ''}><summary>Other drives (${other.length}): ignored, off limits and system disks. Visible, not offered as backup targets.</summary><div class="dv-list">${other.map(rowHtml).join('')}</div></details>` : '';
     return `${startBox}${cardFmtBox}${main.length ? `<div class="dv-list">${main.map(rowHtml).join('')}</div>` : '<div class="muted">No drive is remembered yet. A new drive asks you once, then it is listed here.</div>'}${otherHtml}<div class="muted small">Every role is yours to set here. Forget makes a drive ask again the next time it is plugged in.</div>`;
   }
   async function refreshKnown() {
     const p = $('#dv-panel'); if (!p) return;
     try {
-      let r = await fetch('/api/drives/all'); if (!r.ok) r = await fetch('/api/drives/known');
+      let r = await fetch('/api/drives/all', { cache: 'no-store' }); if (!r.ok) r = await fetch('/api/drives/known', { cache: 'no-store' });
       if (!r.ok) throw new Error(r.statusText); const j = await r.json(); known = Array.isArray(j) ? j : j.drives || j.pending || [];
     }
-    catch (e) { p.innerHTML = `<div class="note bad">The remembered list did not load. <span class="muted">${esc(e.message)}</span></div>`; return; }
+    catch (e) { known = null; p.innerHTML = `<div class="note bad">The remembered list did not load. <span class="muted">${esc(e.message)}</span></div>`; return; }
     p.innerHTML = knownHtml();
   }
   /* UI round 2: the remembered list moved from Setup to the Drives tab (drives-tab.js renders <div id="dv-panel"> and calls mountKnown). */
   async function mountKnown() {
     const p = $('#dv-panel'); if (!p) return;
     if (!ok()) { p.innerHTML = '<div class="muted">Remembered choices need the updated server.</div>'; return; }
-    known = null; await refreshKnown();
+    await refreshKnown();
+  }
+  function paintDvRow(key, uiRole, apiRole) {
+    const row = $(`#dv-panel .dv-row[data-key="${CSS.escape(key)}"]`);
+    if (!row) return null;
+    const prevRole = row.dataset.role || '';
+    const chip = $('.dv-rn .chip', row), prevChip = chip ? [chip.textContent, chip.className] : null;
+    const warn = $(`[data-dv-warn="${CSS.escape(key)}"]`, row), prevWarn = warn ? [warn.hidden, warn.innerHTML] : null;
+    const btns = $$('button[data-dv-set]', row);
+    const prevBtns = btns.map((bt) => [bt.classList.contains('pri'), bt.getAttribute('aria-pressed'), bt.dataset.cur || '', bt.dataset.confirmed || '']);
+    row.dataset.role = uiRole;
+    if (chip) { chip.textContent = UI_LABEL[uiRole] || uiRole; chip.classList.toggle('ok', uiRole === 'backup'); }
+    if (warn) { warn.hidden = true; warn.textContent = ''; }
+    btns.forEach((bt) => {
+      const on = bt.dataset.dvSet === apiRole;
+      bt.classList.toggle('pri', on);
+      bt.setAttribute('aria-pressed', String(on));
+      bt.dataset.cur = uiRole;
+      delete bt.dataset.confirmed;
+    });
+    return () => {
+      const r2 = $(`#dv-panel .dv-row[data-key="${CSS.escape(key)}"]`); if (!r2) return;
+      r2.dataset.role = prevRole;
+      const c2 = $('.dv-rn .chip', r2); if (c2 && prevChip) { c2.textContent = prevChip[0]; c2.className = prevChip[1]; }
+      const w2 = $(`[data-dv-warn="${CSS.escape(key)}"]`, r2); if (w2 && prevWarn) { w2.hidden = prevWarn[0]; w2.innerHTML = prevWarn[1]; }
+      $$('button[data-dv-set]', r2).forEach((bt, i) => {
+        const pv = prevBtns[i]; if (!pv) return;
+        bt.classList.toggle('pri', pv[0]); bt.setAttribute('aria-pressed', pv[1]); bt.dataset.cur = pv[2];
+        if (pv[3]) bt.dataset.confirmed = pv[3]; else delete bt.dataset.confirmed;
+      });
+    };
+  }
+  function optimisticRole(key, apiRole) {
+    const uiRole = API2UI[apiRole] || apiRole;
+    let revertKnown = null;
+    if (Array.isArray(known)) {
+      const idx = known.findIndex((x) => (x.key !== undefined ? x.key : x.drive_key) === key);
+      if (idx >= 0) {
+        const prev = Object.assign({}, known[idx]);
+        known[idx] = Object.assign({}, prev, { role: prev.key !== undefined ? uiRole : apiRole });
+        revertKnown = () => { if (Array.isArray(known) && known[idx]) known[idx] = prev; };
+      }
+    }
+    const revertDv = paintDvRow(key, uiRole, apiRole);
+    const revertCard = (window.DITDrivesTab && DITDrivesTab.applyOptimistic) ? DITDrivesTab.applyOptimistic(key, apiRole) : null;
+    return () => {
+      if (revertKnown) revertKnown();
+      if (revertDv) revertDv();
+      if (revertCard) revertCard();
+    };
   }
   document.addEventListener('change', async (e) => {
     if (e.target.name === 'dv-cf') {                                                           /* the card-format switch: the person's click only; a refusal puts the box back and says why */
@@ -173,11 +249,15 @@
      any other refusal says exactly what to do (the server's words). No native dialog. */
   async function setRole(key, role, flag) {
     const warn = () => $(`#dv-panel [data-dv-warn="${CSS.escape(key)}"]`);
+    const p = $('#dv-panel'), hadFocus = !!(p && document.activeElement && p.contains(document.activeElement));
+    const revert = optimisticRole(key, role);
     try {
       await api('/drives/' + encodeURIComponent(key) + '/choose', flag ? { role, [flag]: true } : { role });
       toast('Saved: ' + WORD[role]); await refreshKnown();
-      const nb = $(`#dv-panel [data-dv-set="${role}"][data-key="${CSS.escape(key)}"]`); if (nb) nb.focus();
+      if (window.DITDrivesTab && DITDrivesTab.syncRole) await DITDrivesTab.syncRole();
+      if (hadFocus) { const nb = $(`#dv-panel [data-dv-set="${role}"][data-key="${CSS.escape(key)}"]`); if (nb) nb.focus({ preventScroll: true }); }
     } catch (er) {
+      revert();
       const w = warn();
       if (w) {
         w.hidden = false; w.textContent = er.message + ' ';
@@ -198,11 +278,29 @@
     } else if (b.dataset.dvConfirmKey) {                                                  /* the second step of a refusal he can overrule */
       await setRole(b.dataset.dvConfirmKey, b.dataset.dvConfirmRole, b.dataset.dvConfirmFlag);
     } else if (b.dataset.dvForget) {
-      try { await api('/drives/' + encodeURIComponent(b.dataset.dvForget) + '/forget', {}); toast(b.dataset.name + ' is forgotten. It will ask again.'); await refresh(); }
+      try {
+        await api('/drives/' + encodeURIComponent(b.dataset.dvForget) + '/forget', {});
+        if (visitPin) { visitPin.group.delete(b.dataset.dvForget); visitPin.order.delete(b.dataset.dvForget); visitPin.byName.delete(normName(b.dataset.name)); }
+        toast(b.dataset.name + ' is forgotten. It will ask again.'); await refresh();
+        if (window.DITDrivesTab && DITDrivesTab.syncRole) await DITDrivesTab.syncRole();
+      }
       catch (er) { toast(er.message, 5000); }
     }
   });
   document.addEventListener('toggle', (e) => { if (e.target && e.target.matches && e.target.matches('[data-dv-other]')) window.__dvOtherOpen = e.target.open; }, true);      /* the "Other drives" group stays as he left it across repaints */
-  const rowFor = (d) => { if (!Array.isArray(known)) return null; if ((known.length && known[0].key === undefined)) return undefined; const k = String(d.key || "").toUpperCase(); return known.find((x) => x.uuid && String(x.uuid).toUpperCase() === k) || (d.uuid ? known.find((x) => x.uuid && String(x.uuid).toUpperCase() === String(d.uuid).toUpperCase()) : null) || null; };
-  window.DITDrives = { refresh, rowFor, pending: () => list.slice(), mountKnown, known: () => (known || []).filter((d) => d.drive_key !== undefined || String(d.key).startsWith('k')).map((d) => d.drive_key !== undefined ? d : { drive_key: d.key, name: d.name, size: d.capacity, fs: null, role: d.role === 'backup' ? 'target' : d.role, chosen_at: null, attached: !!d.plugged_in, card_allowed: d.card_allowed, card_blocked_why: d.card_blocked_why, target_allowed: d.selectable_as_target !== false, target_blocked_why: d.why }) };
+  const rowFor = (d) => {
+    if (!Array.isArray(known)) return null;
+    if (known.length && known[0].key === undefined) return undefined;
+    if (d.drive_key) { const byDk = known.find((x) => x.key === d.drive_key); if (byDk) return byDk; }
+    const k = String(d.key || '');
+    if (k) { const byKey = known.find((x) => x.key === k); if (byKey) return byKey; }
+    const ku = k.toUpperCase(), du = d.uuid ? String(d.uuid).toUpperCase() : '';
+    const byUuid = (ku && known.find((x) => x.uuid && String(x.uuid).toUpperCase() === ku))
+      || (du && known.find((x) => x.uuid && String(x.uuid).toUpperCase() === du));
+    if (byUuid) return byUuid;
+    const dn = normName(d.name);
+    if (dn) { const byName = known.find((x) => !x.uuid && x.role !== 'system' && normName(x.name) === dn); if (byName) return byName; }
+    return null;
+  };
+  window.DITDrives = { refresh, refreshKnown, beginVisit, optimisticRole, rowFor, pending: () => list.slice(), mountKnown, known: () => (known || []).filter((d) => d.drive_key !== undefined || String(d.key).startsWith('k')).map((d) => d.drive_key !== undefined ? d : { drive_key: d.key, name: d.name, size: d.capacity, fs: null, role: d.role === 'backup' ? 'target' : d.role, chosen_at: null, attached: !!d.plugged_in, card_allowed: d.card_allowed, card_blocked_why: d.card_blocked_why, target_allowed: d.selectable_as_target !== false, target_blocked_why: d.why }) };
 })();

@@ -1,8 +1,50 @@
 """Projects, shooting days, cameras, the card roster, drive assignment. Plain functions over the database; each change is audited."""
 from __future__ import annotations
-import re, time
+import re, time, unicodedata
 from . import db, audit
 from .chain import PROJECT_RE
+
+ILLEGAL_FOLDER_RE = re.compile(r"[/\\:*?\"<>|\x00-\x1f\x7f]")
+RESERVED_FOLDER_RE = re.compile(r"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$", re.IGNORECASE)
+_INTERNAL_FOLDERS = {"_REPORTS", "_HANDOVER", "_REPORT", "_QUARANTINE", "_player", "_UNRESOLVED", "_METADATA", "_DIT-OFFLOADS"}
+_TR_UPPER = str.maketrans({"ç": "C", "Ç": "C", "ğ": "G", "Ğ": "G", "ı": "I", "İ": "I", "ö": "O", "Ö": "O", "ş": "S", "Ş": "S", "ü": "U", "Ü": "U"})
+
+
+def sanitize_project_name(raw, ym=None):
+    """Clean a raw string into a legal macOS/exFAT folder name while keeping the user's words and casing."""
+    s = unicodedata.normalize("NFC", str(raw or ""))
+    s = "".join("-" if ILLEGAL_FOLDER_RE.match(c) or unicodedata.category(c) in ("Cf", "Cc") else c for c in s)
+    s = re.sub(r"\s+", " ", s).strip(" .")[:120].strip(" .")
+    if s and (RESERVED_FOLDER_RE.match(s) or s in _INTERNAL_FOLDERS):
+        s = (s[:118] + "-1").strip(" .")
+    return s or ("%s-PROJECT" % (ym or time.strftime("%Y-%m")))
+
+
+def house_format_name(raw, ym=None):
+    """Auto-format into 2T5 house style: YYYY-MM-UPPER-HYPHENS."""
+    s = str(raw or "").translate(_TR_UPPER)
+    s = "".join(ch for ch in unicodedata.normalize("NFKD", s) if not unicodedata.combining(ch)).upper().strip()
+    m = re.match(r"^(\d{4})[-_\s]+(0[1-9]|1[0-2])(?:[-_\s]+(.*))?$", s)
+    prefix = "%s-%s" % (m.group(1), m.group(2)) if m else (ym or time.strftime("%Y-%m"))
+    rest = (m.group(3) or "") if m else s
+    rest = re.sub(r"[^A-Z0-9]+", "-", rest).strip("-") or "PROJECT"
+    return ("%s-%s" % (prefix, rest))[:120].rstrip("-")
+
+
+def validate_project_name(raw):
+    """Accept any name usable as a folder on macOS and exFAT, keeping the user's casing and spaces. Reject only truly unusable folder names."""
+    s = unicodedata.normalize("NFC", str(raw or "")).strip()
+    if not s:
+        raise Refused("Type a project name first.")
+    if s in (".", "..") or s.startswith(".") or s.endswith("."):
+        raise Refused("Folder names cannot start or end with a dot. Try %s." % sanitize_project_name(s))
+    if ILLEGAL_FOLDER_RE.search(s) or any(unicodedata.category(c) in ("Cf", "Cc") for c in s):
+        raise Refused("Folder names cannot contain / \\ : * ? \" < > |. Try %s." % sanitize_project_name(s))
+    if RESERVED_FOLDER_RE.match(s) or s in _INTERNAL_FOLDERS:
+        raise Refused("%s is a reserved folder name. Try %s." % (s, sanitize_project_name(s)))
+    if len(s) > 120 or len(s.encode("utf-8")) > 200:
+        raise Refused("Project name is too long (120 characters at most).")
+    return s
 
 
 class Refused(ValueError):
@@ -71,11 +113,11 @@ def update_details(pid, fields):
 
 
 def create_project(name, client="", descr="", daily_gb=200, details=None, notes=""):
-    name = (name or "").strip().upper()
-    if not PROJECT_RE.match(name):
-        raise Refused("project names look like YYYY-MM-CLIENTCODE-DESCRIPTION, upper case, hyphens (for example 2026-11-ACME-COMMERCIAL)")
-    if db.one("SELECT 1 FROM project WHERE name=?", (name,)):
-        raise Refused("that project already exists")
+    name = validate_project_name(name)
+    ex = db.one("SELECT * FROM project WHERE lower(name)=lower(?)", (name,))
+    if ex:
+        is_del = bool(ex.get("deleted_at") and (not ex.get("restored_at") or ex["restored_at"] < ex["deleted_at"]))
+        raise Refused("that project already exists (in Deleted projects: restore it below)" if is_del else "that project already exists")
     import json as _json
     dd = clean_details(details)
     pid = db.run("INSERT INTO project(name,client,descr,created,daily_gb,notes,details_json) VALUES(?,?,?,?,?,?,?)", (name, client, descr, db.now(), float(daily_gb or 200), _clean(notes, "notes") or None,
