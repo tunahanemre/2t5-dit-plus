@@ -1,0 +1,28 @@
+/* RAIL ORDER (feat/rail-reorder): drag placeholder, floating copy, right-click menu, Settings > Layout. Look A: zero radius, no left accents. */
+.tab.rr-ph{opacity:.35;outline:1px dashed var(--faint);outline-offset:-3px}                 /* the slot the dragged tab will land in: same size, so nothing around it moves */
+.tab.rr-ph *{visibility:hidden}
+.rr-ghost{position:fixed;left:0;top:0;z-index:300;margin:0;pointer-events:none;box-sizing:border-box;background:var(--surface2);border:1px solid var(--accent);color:var(--ink);box-shadow:var(--shadow);opacity:.96}
+body.rr-sorting{user-select:none;-webkit-user-select:none;cursor:grabbing}
+body.rr-sorting .tab{cursor:grabbing}
+@media (max-width:760px){.tab:not(.tab-more){touch-action:none}}
+@media (prefers-reduced-motion:reduce){.rr-ghost{box-shadow:none}}
+
+.rr-menu{position:fixed;z-index:310;min-width:190px;display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--line2);box-shadow:var(--shadow)}
+.rr-menu button{display:flex;align-items:center;height:40px;padding:0 var(--s4);border:0;border-bottom:1px solid var(--line);background:none;color:var(--ink);font:700 12px var(--mono);letter-spacing:.05em;text-align:left;text-transform:uppercase;white-space:nowrap}
+.rr-menu button:last-child{border-bottom:0}
+.rr-menu button:hover:not(:disabled),.rr-menu button:focus-visible{background:var(--surface2);outline:0}
+.rr-menu button:focus-visible{box-shadow:inset 0 0 0 2px var(--accent)}
+.rr-menu button:disabled{color:var(--faint);cursor:default}
+
+.rr-page{max-width:640px}
+.rr-h{margin:0 0 var(--s2);font-size:var(--t4,20px)}
+.rr-h3{margin:var(--s5) 0 var(--s1);font:700 12px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.rr-list{list-style:none;margin:var(--s3) 0;padding:0;border:1px solid var(--line2)}
+.rr-row{display:grid;grid-template-columns:28px 24px minmax(0,1fr) var(--tap) var(--tap);align-items:center;gap:var(--s2);min-height:calc(var(--tap) + 8px);padding:4px var(--s2);border-bottom:1px solid var(--line)}
+.rr-row:last-child{border-bottom:0}
+.rr-row .ic{width:20px;height:20px;color:var(--muted)}
+.rr-n{font:700 11px var(--mono);color:var(--faint);text-align:right}
+.rr-l{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rr-b{padding:0;min-width:var(--tap)}
+.rr-b:disabled{opacity:.35}
+.rr-st{min-height:1.5em;margin:var(--s3) 0 0;color:var(--muted)}
