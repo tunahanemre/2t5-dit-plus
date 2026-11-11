@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -185,7 +186,32 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("/_native/shell", a.shellHandler) // REPORT-LINKS
 	mux.HandleFunc("/api/fs/choose", a.chooseHandler(p)) // the native folder chooser (UI round 2); in tests / a browser the server answers
 	mux.Handle("/", a.gate(p))
-	return mux
+	return fixBody(mux)
+}
+
+// maxBody is the largest request body the window forwards (the server's own caps are lower: 2 MB, a 20 MB LUT).
+const maxBody = 32 << 20
+
+// fixBody: NATIVE POST-BODY (2026-11-11). Wails' macOS scheme handler hands the handler a request whose body is a stream of unknown length (ContentLength -1). httputil.ReverseProxy then forwards it as
+// Transfer-Encoding: chunked, and the Python server only ever read Content-Length, so EVERY POST from the window reached it EMPTY ("Type a project name first." with the name typed; project switch,
+// drive roles, settings and the rest silently did nothing). The window never lost the body: the server did not read chunked. Here the body is read whole and forwarded with a real Content-Length, so the
+// server (which now also reads chunked) sees exactly what the page sent, and /_native/* and the folder chooser read the same bytes.
+func fixBody(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Body != nil && r.Body != http.NoBody && r.ContentLength < 0 && r.Method != http.MethodGet && r.Method != http.MethodHead {
+			b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+			if err != nil {
+				http.Error(w, `{"error":"the request body could not be read: `+strings.ReplaceAll(err.Error(), `"`, `'`)+`"}`, http.StatusRequestEntityTooLarge)
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(b))
+			r.ContentLength = int64(len(b))
+			r.TransferEncoding = nil
+			r.Header.Del("Transfer-Encoding")
+			r.Header.Set("Content-Length", strconv.Itoa(len(b)))
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (a *App) writeErrPage(w http.ResponseWriter, msg string) {
