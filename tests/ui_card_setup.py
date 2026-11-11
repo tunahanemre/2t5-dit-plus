@@ -169,6 +169,11 @@ try:
         ok("390-no-horizontal-overflow", m["sw"] <= m["cw"] and not m["over"], m)
         if shots:
             pg2.screenshot(path=os.path.join(shots, "card-setup-390.png"), full_page=True)
+        pg2.fill("[data-cs-np]", "Moto trip day one"); pg2.locator("[data-cs-create]").click(); pg2.wait_for_selector("[data-cs] .pn-ask", timeout=8000)
+        ask = pg2.locator("[data-cs] .pn-ask")
+        ok("free-form-name-gets-one-in-tile-line-with-both-buttons", ask.count() == 1 and ask.locator("[data-pn=keep]").count() == 1 and ask.locator("[data-pn=use]").count() == 1, ask.inner_text())
+        m2 = pg2.evaluate("() => ({sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth})")
+        ok("390-name-line-no-overflow", m2["sw"] <= m2["cw"], m2)
         ok("no-console-errors-390", not errs, errs)
         browser.close()
 finally:

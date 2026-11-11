@@ -5,7 +5,7 @@
    In-page, no modal, no layout jumps, US spelling; every sentence points to a control visible right inside the tile. */
 (() => {
   let projects = null, loadingProj = false, defaultsReady = false, loadingDef = false, busy = false;
-  const drafts = {}, err = {};
+  const drafts = {}, err = {}, asks = {};
   const slug = (k) => String(k || 'card').replace(/[^A-Za-z0-9_-]/g, '_');
   const needs = (c) => !!(c && c.type === 'card' && !c.copied && !c.job_id && !c.copy_chosen && (c.state === 'waiting' || c.state === 'waiting_copy') && c.label !== 'Identifying' && !c.role_choice);      /* a card he answered Copy this card for has the Card ready panel (newcard.js): never two Start buttons */
   const canStart = (c) => !!(needs(c) && !S.ro && !busy && S.st && S.st.project && (window.DITChoosers ? DITChoosers.hasReadyDrive(c) : c.backup_ready));
@@ -102,6 +102,7 @@
             <button type="button" class="btn${cur ? '' : ' pri'}" data-cs-create ${dis}>Create and use</button>
           </div>
         </div>
+        ${window.DITProjName && asks[c.key] ? DITProjName.lineHtml('cs', asks[c.key]) : ''}
         ${more}
         ${e ? `<div class="note bad" role="alert" data-cs-err>${esc(e)}</div>` : ''}
       </div>
@@ -127,26 +128,30 @@
     busy = false; await poll(); repaint();
   }
 
-  async function createProject(host) {
+  async function createProject(host, chosen) {
     if (!host || busy) return;
     const key = host.dataset.cs, pdPrefix = host.dataset.pdPrefix;
     const inp = $('[data-cs-np]', host);
-    const raw = ((inp && inp.value) || drafts[key] || '').trim();
+    const raw = (chosen || (inp && inp.value) || drafts[key] || '').trim();
     if (!raw) {
       err[key] = 'Type a project name first (for example 2026-11-CLIENT-DESCRIPTION).';
       repaint();
       const f = $(`.dc[data-key="${CSS.escape(key)}"] [data-cs-np]`); if (f) f.focus();
       return;
     }
+    delete asks[key];
+    if (!chosen && window.DITProjName) {                  /* any usable name is accepted: a name that is not house style gets ONE in-tile line with the formatted version (projname.js) */
+      const c = await DITProjName.check(raw);
+      if (!c.ok || !c.house) { asks[key] = c; repaint(); return; }
+    }
     busy = true; delete err[key]; repaint();
     const det = window.DITProjDetails && DITProjDetails.read ? (DITProjDetails.read(pdPrefix) || {}) : {};
     try {
       const r = await api('/project', { name: raw, client: det.client || '', notes: det.notes || '', daily_gb: 200, details: det });
       const pid = r && r.id;
-      delete drafts[key];
+      delete drafts[key]; delete asks[key];
       if (window.DITProjDetails && DITProjDetails.clearDraft) DITProjDetails.clearDraft(pdPrefix);
-      const upper = raw.toUpperCase();
-      projects = [{ id: pid, name: upper }].concat((projects || []).filter((p) => p.id !== pid));
+      projects = null;
       defaultsReady = false;
       if (pid && window.DITChoosers && DITChoosers.flushToProject) await DITChoosers.flushToProject(pid);
       toast('Project created');
@@ -177,6 +182,7 @@
     const i = ev.target; if (!i || !i.hasAttribute || !i.hasAttribute('data-cs-np')) return;
     const host = i.closest('[data-cs]'); if (!host) return;
     drafts[host.dataset.cs] = i.value;
+    if (asks[host.dataset.cs]) { delete asks[host.dataset.cs]; if (window.DITProjName) DITProjName.clear('cs'); }
   });
   document.addEventListener('keydown', (ev) => {
     const i = ev.target; if (ev.key !== 'Enter' || !i || !i.hasAttribute || !i.hasAttribute('data-cs-np')) return;
@@ -198,8 +204,9 @@
     const cs = (S.st && S.st.settings && S.st.settings.card_start) || 'ask';
     const pl = projects === null ? 'loading' : projects.map((x) => x.id + ':' + x.name).join(',');
     const ch = window.DITChoosers && DITChoosers.sig ? DITChoosers.sig() : '';
-    return [p ? p.id + ':' + p.name : 'none', cs, pl, defaultsReady ? '1' : '0', busy ? '1' : '0', err[c.key] || '', ch].join('|');
+    return [p ? p.id + ':' + p.name : 'none', cs, pl, defaultsReady ? '1' : '0', busy ? '1' : '0', err[c.key] || '', asks[c.key] ? (asks[c.key].formatted || asks[c.key].error || 'ask') : '', ch].join('|');
   }
 
+  if (window.DITProjName) DITProjName.on.cs = (name) => createProject($('[data-cs]'), name);
   window.DITCardSetup = { needs, canStart, stateLine, html, sig, invalidateProjects: () => { projects = null; } };
 })();
