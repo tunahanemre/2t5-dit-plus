@@ -84,6 +84,12 @@ h2.sec:first-child{margin-top:var(--s2)}
 .btn:hover{background:var(--surface);border-color:var(--faint)}.btn.pri{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);box-shadow:0 0 22px -4px var(--glow-a)}.btn.pri:hover{filter:brightness(1.07)}
 .btn.ghost{border-color:transparent;background:transparent}.btn.ghost:hover{background:var(--surface2)}.btn[disabled]{opacity:.5;cursor:not-allowed}
 .btn.big{min-height:44px;padding:0 var(--s5);font-size:var(--t3);font-weight:700}
+/* DANGER buttons: Remove, Delete, Forget, Discard, Clear this level... every button that takes something away has class "dng": a solid red background, white text (>= 5.9:1
+   in both themes), a visible focus ring, and the height of every other button (it is a .btn: nothing here sets a height). tests/ui_copy_dropdowns.py audits every .dng and every destructive label. */
+:root{--dng-bg:#B8281C;--dng-bg-h:#9E2016;--dng-ink:#FFFFFF}
+.btn.dng,.btn.ghost.dng,.btn.pri.dng{background:var(--dng-bg);border-color:var(--dng-bg);color:var(--dng-ink);box-shadow:none}
+.btn.dng:hover:not([disabled]),.btn.ghost.dng:hover:not([disabled]),.btn.pri.dng:hover:not([disabled]){background:var(--dng-bg-h);border-color:var(--dng-bg-h);filter:none}
+.btn.dng:focus-visible{outline:2px solid var(--ink);outline-offset:2px;box-shadow:0 0 0 5px var(--dng-bg)}
 input,select,textarea{height:var(--tap);padding:0 10px;border:1px solid var(--line2);background:var(--surface2);min-width:0;border-radius:0}textarea{height:auto;padding:var(--s2)}
 input:focus,select:focus,textarea:focus{border-color:var(--accent);outline:0;box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 22%,transparent)}
 label.f,div.f{display:flex;flex-direction:column;gap:var(--s1);font-size:var(--t1);color:var(--muted)}

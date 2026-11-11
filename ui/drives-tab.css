@@ -23,7 +23,7 @@ button.dx-res:hover{background:var(--surface2)}
 .dx-th{width:36px;height:24px;object-fit:cover;background:var(--track);display:block}
 
 /* drive cards: left-aligned, fixed rows */
-.dx-grid{align-items:stretch}
+.dx-grid{align-items:stretch;grid-auto-rows:1fr}      /* every row as tall as the tallest tile: equal tile heights */
 /* 2026-11-10: the SAME landscape layout as the Offload drive cards (calc.css .dc.dr: left = name + chip, middle = status / facts / last indexed, right = actions), so every drive card in the app
    looks alike. The tick box takes the drag handle's slot, the name starts at the same x on every card, the chip sits under the name, the buttons are one size in two columns. Rows inside the middle
    column keep fixed heights, so every card is the same height (the old rule: no jump when a state changes). */
@@ -138,3 +138,24 @@ button.dx-res:hover{background:var(--surface2)}
   .dx-act .btn{font-size:13px}
   .dx-sel{grid-column:1/-1;min-width:0;margin-left:0;min-height:44px;justify-content:flex-start}
 }
+
+/* DRIVE TILE, redesigned 2026-11-11 (name cut to "STUDIO-VAULT...", eight buttons in two columns, "Off limits" clipped, the role said twice).
+   ONE column: name (always whole, wraps), state line (+ Mount when connected but not mounted), facts (wrap, never cut), Role control (4 equal buttons, current one lit),
+   then ONE row of actions: Browse, History, Re-index, Remove (red). Every disabled action says why in its tooltip. Fixed rows keep tiles equal in height. */
+.dc.dr.dx-card{grid-template-columns:minmax(0,1fr);grid-template-areas:"m" "s" "f";row-gap:var(--s3);column-gap:0;align-content:start}
+.dc.dr.dx-card>.dm,.dc.dr.dx-card>.ds,.dc.dr.dx-card>.foot{min-width:0}
+.dc.dr.dx-card h3{grid-template-columns:26px minmax(0,1fr) auto;grid-template-rows:auto auto;align-items:start}
+.dx-card h3 .dx-nm{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;word-break:normal;line-height:1.25;min-height:var(--tap);display:flex;align-items:center}
+.dx-card h3 .dx-tick,.dx-card h3 .fm-more{align-self:start;min-height:var(--tap);display:inline-flex;align-items:center}
+.dx-st{flex-wrap:wrap;white-space:normal;justify-content:space-between;gap:var(--s2)}
+.dx-st .dx-mnt{height:var(--tap);min-height:var(--tap);width:auto;margin-left:auto}
+.dx-pl .dot[data-mid]{background:var(--warn)}
+.dx-fa{white-space:normal;overflow:visible;text-overflow:clip;min-height:40px;height:auto}
+.dc.dr.dx-card>.foot.dx-act{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--s2);align-content:start}
+.dc.dr.dx-card>.foot.dx-act .dx-one{grid-column:1/-1}
+.dc.dr.dx-card>.foot.dx-act .btn{padding:0 var(--s1);font-size:13px;overflow:visible;text-overflow:clip}
+.dc.dr.dx-card>.foot.dx-act .dx-role{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--s2);align-items:center}
+.dx-role .dx-rl{grid-column:1/-1;font:600 11px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.dc.dr.dx-card>.foot.dx-act .dx-role .btn{padding:0 2px;font-weight:600}
+.dc.dr.dx-card>.foot.dx-act .dx-role .btn.pri{font-weight:800}
+@media (max-width:360px){.dc.dr.dx-card>.foot.dx-act .dx-role{grid-template-columns:repeat(2,minmax(0,1fr))}}

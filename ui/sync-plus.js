@@ -122,7 +122,7 @@
   /* ---------- Settings: Remove SYNC+ data (the shell stops the service and deletes the folder's contents) ---------- */
   function openSettings() {
     DITLanes.menu($('#sp-gear'), [{ label: 'Remove SYNC+ data...', id: 'rmdata', act: () => {
-      const d = KIT.dialog({ title: 'Remove SYNC+ data', html: '<p class="sp-p">This deletes all SYNC+ sessions, results and cached previews on this Mac. Your media files and your exports are never touched.</p><p class="sp-p" id="sp-rm-r" role="status"></p><div class="dlg-foot"><button type="button" class="btn" data-x>Cancel</button><button type="button" class="btn pri" data-ok>Remove SYNC+ data</button></div>' });
+      const d = KIT.dialog({ title: 'Remove SYNC+ data', html: '<p class="sp-p">This deletes all SYNC+ sessions, results and cached previews on this Mac. Your media files and your exports are never touched.</p><p class="sp-p" id="sp-rm-r" role="status"></p><div class="dlg-foot"><button type="button" class="btn" data-x>Cancel</button><button type="button" class="btn dng" data-ok>Remove SYNC+ data</button></div>' });
       $('[data-x]', d.el).addEventListener('click', () => d.close());
       $('[data-ok]', d.el).addEventListener('click', async (e) => {
         const s = sh(); if (!s || !s.RemoveData) { $('#sp-rm-r', d.el).textContent = 'Open SYNC+ as an app to remove its data.'; return; }

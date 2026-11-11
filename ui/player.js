@@ -589,8 +589,8 @@
         <label class="f">Safe areas<select data-ovsafe><option value="off" ${cfg.safe === 'off' ? 'selected' : ''}>Off</option><option value="93/90" ${cfg.safe === '93/90' ? 'selected' : ''}>Action 93% / Title 90%</option><option value="90/80" ${cfg.safe === '90/80' ? 'selected' : ''}>Action 90% / Title 80%</option></select></label></div>
       ${['mask', 'lines', 'grid'].map((k) => slider(k, OPS.find((o) => o[0] === k)[1], cfg.op[k])).join('')}
       <h4>Saved sets <small>(O cycles them)</small></h4>
-      <div class="row">${P.ovS.sets.map((s, i) => `<span class="pl-set"><button type="button" class="btn" data-ovset="${i}" aria-pressed="${P.ovS.idx === i}">${esc(s.name)}</button><button type="button" class="btn ghost" data-ovdel="${i}" aria-label="Delete set ${esc(s.name)}">&times;</button></span>`).join('') || '<span class="small muted">None yet. Set up the overlays, then save them.</span>'}</div>
-      ${DITFieldRow.html({ id: 'ov-nm', label: 'Name', placeholder: 'Social 9:16', buttons: [{ label: 'Save this set', cls: 'pri', attrs: 'data-ovsave' }, { label: 'Clear all', attrs: 'data-ovclear' }] })}</div>`;
+      <div class="row">${P.ovS.sets.map((s, i) => `<span class="pl-set"><button type="button" class="btn" data-ovset="${i}" aria-pressed="${P.ovS.idx === i}">${esc(s.name)}</button><button type="button" class="btn dng" data-ovdel="${i}" aria-label="Delete set ${esc(s.name)}">&times;</button></span>`).join('') || '<span class="small muted">None yet. Set up the overlays, then save them.</span>'}</div>
+      ${DITFieldRow.html({ id: 'ov-nm', label: 'Name', placeholder: 'Social 9:16', buttons: [{ label: 'Save this set', cls: 'pri', attrs: 'data-ovsave' }, { label: 'Clear all', cls: 'dng', attrs: 'data-ovclear' }] })}</div>`;
   }
   function renderMenu() { const m = P.menu; if (!m) return; const keepName = ($('#ov-nm', m) || {}).value; m.innerHTML = menuHtml(); if (keepName) $('#ov-nm', m).value = keepName; }
   /* the Squeeze menu (one click from the toolbar): the same choice as the Anamorphic squeeze select in the tools drawer; one SQUEEZES list for both, the Player window and the dailies preview */

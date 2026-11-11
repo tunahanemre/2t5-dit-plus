@@ -132,7 +132,7 @@
       card_allowed: d.card_allowed, card_blocked_why: d.card_blocked_why, selectable_as_target: d.target_allowed !== false, why: d.target_allowed === false ? d.target_blocked_why : null, can_change_role: true, format_protected: null, chosen_at: d.chosen_at };
     const cardAllowed = (d) => d.card_allowed !== false;
     const roleLine = (d) => {
-      const bits = [d.plugged_in ? 'Plugged in' : 'Not plugged in' + (d.last_seen ? ' · last seen ' + when(d.last_seen) + (d.last_seen_mac && d.last_seen_mac !== 'this Mac' ? ' on ' + d.last_seen_mac : '') : '')];
+      const bits = [d.plugged_in ? 'Plugged in' : d.state === 'unmounted' ? 'Connected, not mounted' : 'Not plugged in' +(d.last_seen ? ' · last seen ' + when(d.last_seen) + (d.last_seen_mac && d.last_seen_mac !== 'this Mac' ? ' on ' + d.last_seen_mac : '') : '')];
       if (d.capacity) bits.push(fb(d.capacity));
       if (d.chosen_at) bits.push('chosen ' + when(d.chosen_at));
       if (d.free != null) bits.push(fb(d.free) + ' free' + (d.free_is_last_known ? ' when last seen' + (d.free_at ? ' ' + when(d.free_at) : '') : ''));
@@ -145,7 +145,8 @@
       const btns = d.can_change_role === false ? '' : `<div class="dv-role" role="group" aria-label="Role of ${esc(d.name)}">${['card', 'target', 'ignore', 'off_limits'].map((r) => { const cur = (API[d.role] === r), off = r === 'card' && !cardAllowed(d); return `<button type="button" class="btn${cur ? ' pri' : ''}" data-dv-set="${r}" data-key="${key}" data-cur="${esc(d.role)}" data-name="${esc(d.name)}" aria-pressed="${cur}" ${off || S.ro ? 'disabled' : ''} ${off ? `title="${esc(d.card_blocked_why || BLOCK_DEFAULT)}"` : ''}>${WORD[r]}</button>`; }).join('')}</div>`;
       return `<div class="dv-row" data-key="${key}" data-role="${esc(d.role)}"><div class="dv-rn"><b>${esc(d.name)}</b> <span class="chip${d.role === 'backup' ? ' ok' : ''}">${esc(label)}</span><span class="muted small">${esc(roleLine(d))}</span>${d.why ? `<span class="${d.role === 'off_limits' || d.role === 'system' ? 'muted small' : 'dv-block'}" role="note" data-why>${esc(d.why)}</span>` : ''}${d.role === 'off_limits' ? '<span class="muted small" data-offlimits>Off limits: nothing about this drive is read.</span>' : ''}</div>
         ${btns}<span class="dv-warn small" data-dv-warn="${key}" hidden role="alert"></span>
-        ${d.can_change_role === false || !String(d.key).startsWith('k') ? '' : `<button type="button" class="btn" data-dv-forget="${key}" data-name="${esc(d.name)}" ${S.ro ? 'disabled' : ''}>Forget</button>`}</div>`;
+        ${d.mountable && d.state === 'unmounted' ? `<button type="button" class="btn" data-dv-mount="${key}" data-name="${esc(d.name)}" ${S.ro ? 'disabled' : ''}>Mount</button>` : ''}
+        ${d.can_change_role === false || !String(d.key).startsWith('k') ? '' : `<button type="button" class="btn dng" data-dv-forget="${key}" data-name="${esc(d.name)}" ${S.ro ? 'disabled' : ''}>Forget</button>`}</div>`;
     };
     const allRaw = (known || []).map(norm);
     if (!visitPin && allRaw.length) {
@@ -277,6 +278,11 @@
       await setRole(b.dataset.key, b.dataset.dvSet, (b.dataset.cur === 'off_limits' && b.dataset.dvSet === 'target') ? 'confirm_leave_off_limits' : '');      /* his second click on the Off limits warning IS the confirmation */
     } else if (b.dataset.dvConfirmKey) {                                                  /* the second step of a refusal he can overrule */
       await setRole(b.dataset.dvConfirmKey, b.dataset.dvConfirmRole, b.dataset.dvConfirmFlag);
+    } else if (b.dataset.dvMount) {                                                       /* mount a drive that is connected but not mounted: only on this click */
+      b.disabled = true;
+      try { const r = await api('/drive/mount', { key: b.dataset.dvMount }); toast((r && r.text) || (b.dataset.name + ' is mounted.')); }
+      catch (er) { toast(er.message, 5000); }
+      setTimeout(() => { refresh(); }, 900); setTimeout(() => { refresh(); }, 2500);
     } else if (b.dataset.dvForget) {
       try {
         await api('/drives/' + encodeURIComponent(b.dataset.dvForget) + '/forget', {});

@@ -117,10 +117,23 @@
   function roleGroup(d) {
     if (!(window.DITDrives && DITDrives.rowFor)) return '';                              /* an older drives.js: no role buttons */
     const rr = DITDrives.rowFor(d), cur = rr ? R2API[rr.role] : '', can = !!rr && rr.can_change_role !== false && !S.ro;
-    return `<div class="dx-one dx-role" role="group" aria-label="Role of ${esc(d.name)}">${RLAB.map(([r, w]) => {
+    return `<div class="dx-one dx-role" role="group" aria-label="Role of ${esc(d.name)}"><span class="dx-rl" aria-hidden="true">Role</span>${RLAB.map(([r, w]) => {
       const off = !can || (r === 'card' && rr && rr.card_allowed === false);
       return `<button type="button" class="btn${cur === r ? ' pri' : ''}" data-dx="role" data-key="${esc(d.key)}" data-dkey="${esc(rr ? rr.key : '')}" data-role="${r}" data-cur="${esc(cur)}" data-name="${esc(d.name)}" aria-pressed="${cur === r}" ${off ? 'disabled' : ''}${!rr ? ' title="Not remembered yet: plug it in once to give it a role"' : (r === 'card' && rr.card_allowed === false ? ` title="${esc(rr.card_blocked_why || 'This drive can never be a camera card.')}"` : '')}>${w}</button>`;
     }).join('')}</div>`;
+  }
+  /* Mount a connected-but-not-mounted drive at the moment HE chooses it: Backup role chosen on its tile, Browse / the file browser opened on it, or its Mount button.
+     Never on connect, never for Off limits / Ignore / card drives (the server refuses those too). Says what it does; a failure says why. */
+  const mounting = new Set();
+  async function mountOnSelect(key) {
+    const d = (DX.cards || []).find((x) => x.key === key); if (!d || d.attached || S.ro || mounting.has(key)) return;
+    const rr = window.DITDrives && DITDrives.rowFor ? DITDrives.rowFor(d) : null;
+    if (!rr || rr.state !== 'unmounted' || !rr.mountable || rr.role !== 'backup') return;
+    mounting.add(key); toast('Mounting ' + d.name + '…', 4000);
+    try { const r = await post('/drive/mount', { key: rr.key }); toast((r && r.text) || (d.name + ' is mounted.')); }
+    catch (er) { toast(er.message, 7000); }
+    mounting.delete(key);
+    for (const ms of [900, 2200, 5000]) setTimeout(() => { syncRole().catch(() => {}); }, ms);
   }
   async function setCardRole(b) {
     const key = b.dataset.dkey, role = b.dataset.role, nm = b.dataset.name;
@@ -129,6 +142,7 @@
       try { await api('/drives/' + encodeURIComponent(key) + '/choose', flag ? { role, [flag]: true } : { role }); }
       catch (er) { if (revert) revert(); throw er; }                                        /* a refusal puts the old paint back, the caller shows the reason */
       await syncRole();
+      if (role === 'target') mountOnSelect(b.dataset.key);                              /* Backup chosen on a connected-but-not-mounted drive: mount it */
     };
     if (b.dataset.cur === 'off_limits') {                                                /* leaving Off limits: ONE plain warning with the button for his second step */
       return askMsg(nm + ' is set to Off limits so the app never reads it. Changing this lets the app read it.', 'Change it anyway', () => go(role === 'target' ? 'confirm_leave_off_limits' : ''), 'Saved: ' + role);
@@ -154,12 +168,17 @@
   /* ---------- the drive cards ---------- */
   function cardHtml(d) {
     const key = esc(d.key), rm = !S.ro && !d.removed, kind = kindOf(d), l = d.last, nA = arcs(d.key).length;
-    const chip = d.removed ? '<span class="chip">removed</span>' : `<span class="chip dx-kind">${esc(kind)}</span>`;
-    const st2 = `<span class="dx-pl"><i class="dot"${d.attached ? ' data-on="1"' : ''} aria-hidden="true"></i>${d.attached ? 'Plugged in' : 'Not plugged in' + (d.days_away ? ' · ' + days(d.days_away) : '')}</span>`;
+    /* 2026-11-11: the role is shown ONCE, by the Role control; the old role tag repeated it, so it is screen-reader-only now (the kind is still said to assistive tech). */
+    const chip = d.removed ? '<span class="chip">removed</span>' : `<span class="dx-kind sr">${esc(kind)}</span>`;
+    const rr = window.DITDrives && DITDrives.rowFor ? DITDrives.rowFor(d) : null;
+    const unm = !d.attached && !!rr && rr.state === 'unmounted';                      /* connected, not mounted: the disk is there, macOS has not mounted the volume */
+    const mnt = unm && rr.mountable && !S.ro ? `<button type="button" class="btn dx-mnt" data-dx="mount" data-key="${key}" data-dkey="${esc(rr.key)}" data-name="${esc(d.name)}" title="Mount ${esc(d.name)} so DIT+ can use it (macOS mounts it; nothing on the drive is changed)">Mount</button>` : '';
+    const st2 = `<span class="dx-pl"><i class="dot"${d.attached ? ' data-on="1"' : unm ? ' data-mid="1"' : ''} aria-hidden="true"></i>${d.attached ? 'Plugged in' : unm ? 'Connected, not mounted' : 'Not plugged in' + (d.days_away ? ' · ' + days(d.days_away) : '')}</span>${mnt}`;
+    const whyRe = S.ro ? 'This page is read-only from here' : d.running ? 'Indexing is already running on this drive' : unm ? 'Mount the drive to re-index it' : !d.attached ? 'Plug the drive in to re-index it' : '';
     const last = d.removed ? `Removed ${esc(when(d.removed_at, 1))}. Nothing on the drive was touched.` : l ? `Last indexed ${esc(when(l.finished, 1))}. ${esc(cap(changes(l)))}.` : 'Not indexed yet.';
     const meta = [files(d.files) + ' in the list', d.capacity ? fb(d.capacity) + ' drive' : '', nA ? nA + (nA === 1 ? ' archive' : ' archives') : ''].filter(Boolean).join(' · ');
     const act = d.removed ? (S.ro ? '' : `<button type="button" class="btn pri dx-one" data-dx="restore" data-key="${key}">Restore</button>`)
-      : `<button type="button" class="btn" data-dx="browse" data-key="${key}">Browse</button><button type="button" class="btn" data-dx="history" data-key="${key}">History</button><button type="button" class="btn" data-dx="reindex" data-key="${key}" aria-haspopup="dialog" aria-expanded="false" ${d.attached && !S.ro && !d.running ? '' : 'disabled'} ${d.attached ? '' : 'title="Plug the drive in to index it again"'}>${d.last ? 'Re-index' : 'Index'}</button><button type="button" class="btn" data-dx="remove" data-key="${key}" ${S.ro ? 'disabled' : ''} aria-label="Remove ${esc(d.name)} from the index">Remove</button>${roleGroup(d)}`;
+      : `${roleGroup(d)}<button type="button" class="btn" data-dx="browse" data-key="${key}">Browse</button><button type="button" class="btn" data-dx="history" data-key="${key}">History</button><button type="button" class="btn" data-dx="reindex" data-key="${key}" aria-haspopup="dialog" aria-expanded="false" ${d.attached && !S.ro && !d.running ? '' : 'disabled'} ${whyRe ? `title="${esc(whyRe)}"` : ''}>${d.last ? 'Re-index' : 'Index'}</button><button type="button" class="btn dng" data-dx="remove" data-key="${key}" ${S.ro ? 'disabled title="This page is read-only from here"' : `title="Remove ${esc(d.name)} from the index (nothing on the drive is touched)"`} aria-label="Remove ${esc(d.name)} from the index">Remove</button>`;
     const pl = d.removed ? '<span class="dx-pl">Not in the index</span>' : st2;
     return `<article class="dc dr dx-card" data-key="${key}"><div class="dm"><h3><span class="dx-nm" title="${esc(d.name)}">${esc(d.name)}</span>${window.DITFormat ? DITFormat.menuBtn(d) : ''}${rm ? `<label class="ixl dx-tick"><input type="checkbox" class="dxc" data-key="${key}" aria-label="Select ${esc(d.name)}"${DX.sel.has(d.key) ? ' checked' : ''}></label>` : ''}<span class="dr-chips">${chip}</span></h3></div>
       <div class="ds"><div class="dx-st">${pl}</div><div class="dx-fa">${esc(meta)}</div><div class="dx-la">${last}</div>
@@ -390,11 +409,11 @@
   function paintBackup() {
     const h = $('#dx-bk'); if (!h) return;
     const byName = new Map();
-    (DX.known || []).filter((k) => k.role === 'target').forEach((k) => byName.set(k.name, { name: k.name, meta: [k.size != null ? fb(k.size) : '', k.fs || ''].filter(Boolean).join(' · '), attached: !!k.attached, copies: [] }));
+    (DX.known || []).filter((k) => k.role === 'target').forEach((k) => byName.set(k.name, { name: k.name, meta: [k.size != null ? fb(k.size) : '', k.fs || ''].filter(Boolean).join(' · '), attached: !!k.attached, unm: k.state === 'unmounted', copies: [] }));
     const att = new Map(((S.st && S.st.cards) || []).filter((c) => c.type === 'drive').map((c) => [c.name, c.attached]));
     ((DX.proj && DX.proj.drives) || []).forEach((p) => { const e = byName.get(p.name) || { name: p.name, meta: '', attached: !!att.get(p.name), copies: [] }; e.copies.push('Copy ' + p.role); byName.set(p.name, e); });
     const pj = S.st && S.st.project ? S.st.project.name : '';
-    h.innerHTML = byName.size ? [...byName.values()].map((e) => `<div class="dx-bk"><b>${esc(e.name)}</b><span class="muted small">${esc(e.meta)}</span><span class="dx-pl"><i class="dot"${e.attached ? ' data-on="1"' : ''} aria-hidden="true"></i>${e.attached ? 'Plugged in' : 'Not plugged in'}</span>${e.copies.map((c) => `<span class="chip ok">${esc(c)}${pj ? ' for ' + esc(pj) : ''}</span>`).join('')}</div>`).join('') + '<p class="muted small dx-note">Offloads are copied onto these. Pick Copy A or Copy B for a project in Setup.</p>'
+    h.innerHTML = byName.size ? [...byName.values()].map((e) => `<div class="dx-bk"><b>${esc(e.name)}</b><span class="muted small">${esc(e.meta)}</span><span class="dx-pl"><i class="dot"${e.attached ? ' data-on="1"' : ''} aria-hidden="true"></i>${e.attached ? 'Plugged in' : e.unm ? 'Connected, not mounted' : 'Not plugged in'}</span>${e.copies.map((c) => `<span class="chip ok">${esc(c)}${pj ? ' for ' + esc(pj) : ''}</span>`).join('')}</div>`).join('') + '<p class="muted small dx-note">Offloads are copied onto these. Pick Copy A or Copy B for a project in Setup.</p>'
       : '<p class="muted">No backup drive yet. Plug a drive in and choose “Use as a backup drive” when it asks.</p>';
     h.insertAdjacentHTML('beforeend', '<div id="fm-du">' + (window.DITFormat ? DITFormat.duHtml() : '') + '</div>');      /* FORMAT: the Disk Utility row (a new drive macOS cannot write to) */
   }
@@ -435,7 +454,7 @@
       <div class="dx-fd"><input id="dx-q" type="search" placeholder="Search every indexed drive and card" aria-label="Search every indexed drive and card" autocomplete="off"><label class="chk"><input type="checkbox" id="dx-inc"${DX.inc ? ' checked' : ''}> Include archived indexes</label><button type="button" class="btn" data-dx="browse-all">Browse all drives and cards</button><div id="dx-sr" class="dx-sr" aria-live="polite" hidden></div></div>
       <p class="muted small dx-hint">Searches the saved lists. The drives do not need to be plugged in.</p>
             <h2 class="sec">Drives</h2>
-      <div class="row ixbar"><label class="f">Show<select id="dx-show">${opt('live', 'Active', DX.show)}${opt('removed', 'Removed', DX.show)}${opt('all', 'All', DX.show)}</select></label><label class="f">Kind<select id="dx-kind"><option value="">All kinds</option>${KINDS.map(([v, l]) => opt(v, l, DX.kind)).join('')}</select></label><label class="f">Not plugged in for more than<input id="dx-away" type="number" min="0" max="3650" placeholder="days" value="${esc(DX.away)}" size="5"></label>${S.ro ? '' : '<button type="button" class="btn" data-dx="selall">Select all shown</button><span class="dx-sel" id="dx-sel"><b id="dx-seln">0 selected</b><button type="button" class="btn pri" data-dx="rmsel" disabled>Remove…</button><button type="button" class="btn" data-dx="selclear" disabled>Clear</button></span>'}</div>
+      <div class="row ixbar"><label class="f">Show<select id="dx-show">${opt('live', 'Active', DX.show)}${opt('removed', 'Removed', DX.show)}${opt('all', 'All', DX.show)}</select></label><label class="f">Kind<select id="dx-kind"><option value="">All kinds</option>${KINDS.map(([v, l]) => opt(v, l, DX.kind)).join('')}</select></label><label class="f">Not plugged in for more than<input id="dx-away" type="number" min="0" max="3650" placeholder="days" value="${esc(DX.away)}" size="5"></label>${S.ro ? '' : '<button type="button" class="btn" data-dx="selall">Select all shown</button><span class="dx-sel" id="dx-sel"><b id="dx-seln">0 selected</b><button type="button" class="btn dng" data-dx="rmsel" disabled>Remove…</button><button type="button" class="btn" data-dx="selclear" disabled>Clear</button></span>'}</div>
       <div class="grid dx-grid" id="dx-grid"><span class="skel"></span></div>
       <h2 class="sec">Archived indexes</h2><div class="panel dx-slot" id="dx-arch"><span class="skel"></span></div>
       <h2 class="sec">Backup drives</h2><div class="panel dx-slot" id="dx-bk"><span class="skel"></span></div>
@@ -468,8 +487,15 @@
       case 'back': return level(false);
       case 'remove': return remove([key]);
       case 'role': if (b.getAttribute('aria-pressed') === 'true' || !b.dataset.dkey) return; return setCardRole(b);
+      case 'mount': {                                                                   /* his click only: diskutil mount, audit-logged on the server */
+        b.disabled = true;
+        try { const r = await post('/drive/mount', { key: b.dataset.dkey }); toast((r && r.text) || (b.dataset.name + ' is mounted.')); }
+        catch (er) { toast(er.message, 6000); b.disabled = false; return; }
+        for (const ms of [900, 2200, 5000]) setTimeout(() => { syncRole().catch(() => {}); }, ms);
+        return;
+      }
       case 'restore': try { await post('/index/restore', { drives: [key] }); toast('Restored'); } catch (er) { toast(er.message, 5000); } return loadAll();
-      case 'browse': if (window.DITBrowser) return DITBrowser.open({ t: 'drive', key, opener: b }); return openDrawer(key, 'files', b);          /* the file browser (ui/browser.js); the drawer stays for History and as the fallback */
+      case 'browse': mountOnSelect(key); if (window.DITBrowser) return DITBrowser.open({ t: 'drive', key, opener: b }); return openDrawer(key, 'files', b);          /* the file browser (ui/browser.js); the drawer stays for History and as the fallback */
       case 'history': return openDrawer(key, 'history', b);
       case 'reindex': return openPop(b);
       case 'pop-cancel': return closePop(true);
@@ -517,5 +543,5 @@
   document.addEventListener('mousedown', (e) => { if (DX.pop && !e.target.closest('#dx-pop,[data-dx="reindex"]')) closePop(false); });
   addEventListener('resize', () => { if (DX.pop) place(); });
   addEventListener('scroll', () => { if (DX.pop) place(); }, true);
-  window.DITDrivesTab = { reload: loadAll, syncRole, applyOptimistic, state: DX, kindOf, paint: paintCards, util: { when, span, files, mc, ico, kindKey, KIND_WORD, KOF, F, res, fps, audio, dur, facts, thumbOf, typeImg, picOf, pd, N, cap, days, kindOf } };      /* the file browser (ui/browser.js) reuses these */
+  window.DITDrivesTab = { mountOnSelect, reload: loadAll, syncRole, applyOptimistic, state: DX, kindOf, paint: paintCards, util: { when, span, files, mc, ico, kindKey, KIND_WORD, KOF, F, res, fps, audio, dur, facts, thumbOf, typeImg, picOf, pd, N, cap, days, kindOf } };      /* the file browser (ui/browser.js) reuses these */
 })();

@@ -176,6 +176,12 @@
     };
   }
   const repaintNew = (p) => { if (p) p.then(() => { if (window.DITNewCard) DITNewCard.render(true); }); };
+  /* Copy A / Copy B are dropdowns now (feat/copy-dropdowns): a change paints the same guess a click on a drive row did, before the server answers (choosers.js then sends the real call). */
+  document.addEventListener('change', (ev) => {
+    const s = ev.target; if (!s || !s.dataset || !s.dataset.chSelect || !s.value || !(S.st && S.st.project) || !window.DITChoosers || !DITChoosers.driveIdOf) return;
+    const id = DITChoosers.driveIdOf(s.value); if (!id) return;
+    const role = s.dataset.chSelect; repaintNew(guess(assignGuess(id, role), (p) => p === '/drive/assign'));
+  });
   document.addEventListener('click', (ev) => {
     const b = ev.target.closest && ev.target.closest('button'); if (!b || b.disabled || b.getAttribute('aria-disabled') === 'true') return;
     const d = b.dataset, a = d.a;

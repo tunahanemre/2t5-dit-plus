@@ -108,26 +108,27 @@ try:
         assert sec.locator("[data-nc-start]").is_disabled(), "Start waits for a backup drive"
         assert "copied" not in txt.lower().replace("nothing has been copied", "").replace("files are copied", "").replace("copied to", ""), "no 'Copied' claim: " + txt
         assert sec.locator(".note.bad").count() == 0, "a missing backup drive is amber, never red"
-        assert sec.locator('[data-ch-role="A"] .ch-b').count() == 2 and sec.locator('[data-ch-role="B"] .ch-b').count() == 2
-        bt = sec.locator('[data-ch-role="A"]').inner_text()
-        assert "STUDIO-ARCHIVE-A" in bt and "plugged in" in bt and "TB free" in bt, bt
-        assert "not plugged in" in bt and "last known" in bt and "2026-11-09" in bt, bt                      # an unplugged drive shows its last known free space with the date
+        OPT = "(s) => [...document.querySelectorAll(s + ' option')].filter(o => o.value).map(o => o.textContent.trim())"
+        assert len(pg.evaluate(OPT, '[data-nc-key="k-untitled"] [data-ch-select="A"]')) == 2 and len(pg.evaluate(OPT, '[data-nc-key="k-untitled"] [data-ch-select="B"]')) == 2
+        bt = " | ".join(pg.evaluate(OPT, '[data-nc-key="k-untitled"] [data-ch-select="A"]'))
+        assert "STUDIO-ARCHIVE-A" in bt and "Ready" in bt and "TB free" in bt, bt
+        assert "Not plugged in" in bt and "last known" in bt and "2026-11-09" in bt, bt                      # an unplugged drive shows its last known free space with the date
         assert sec.locator('[data-ch-go="drives"]').count() == 1
-        out["panel"] = {"chooser_buttons": sec.locator(".ch-b").count()}
+        out["panel"] = {"chooser_options": len(pg.evaluate(OPT, '[data-nc-key="k-untitled"] [data-ch-select="A"]'))}
         if shots:
             pg.screenshot(path=os.path.join(shots, "panel-no-drive.png"))
         # ---- 2. choosing in the panel assigns (the Setup call), updates, starts nothing
-        sec.locator('[data-ch-role="A"] [data-ch-assign="11"]').click(); pg.wait_for_timeout(2500)
+        sec.locator('[data-ch-select="A"]').select_option(value="id:11"); pg.wait_for_timeout(2500)
         asg = [c for c in M["calls"] if c[0] == "assign"]
         assert asg and asg[0][1] == {"drive_id": 11, "project_id": 7, "role": "A"}, M["calls"]
         sec = pg.locator('[data-nc-key="k-untitled"]'); txt = sec.inner_text()
-        assert sec.locator("[data-nc-nodrive]").count() == 0 and "STUDIO-ARCHIVE-A" in sec.locator('[data-ch-role="A"] [data-ch-cur]').inner_text(), txt
+        assert sec.locator("[data-nc-nodrive]").count() == 0 and "STUDIO-ARCHIVE-A" in sec.locator('[data-ch-select="A"]').evaluate("e => e.selectedOptions[0].textContent"), txt
         assert sec.locator("[data-nc-start]").is_enabled()
         assert "does not start the copy" in txt, "assigning is not starting: " + txt
         assert not [c for c in M["calls"] if str(c[1]).endswith("start")], "choosing a drive must never start the copy"
         # a refused assign is written in the panel
         M["assigned"] = []; M["assign_status"] = 409; pg.evaluate("poll()"); pg.wait_for_timeout(1500)
-        pg.locator('[data-ch-role="A"] [data-ch-assign="12"]').click(); pg.wait_for_selector("[data-ch-err]", timeout=8000)
+        pg.locator('[data-nc-key="k-untitled"] [data-ch-select="A"]').select_option(value="id:12"); pg.wait_for_selector("[data-ch-err]", timeout=8000)
         assert "belongs to another project" in pg.locator("[data-ch-err]").inner_text()
         M["assign_status"] = 200
         # ---- 3. a card whose job waits for a backup drive: one status, one note, nothing "Copied", nothing red
@@ -139,7 +140,7 @@ try:
         assert tile.locator("[data-waiting]").count() == 1, "ONE waiting note"
         assert "Nothing was copied" not in tt and tile.locator(".note.bad").count() == 0 and tile.locator(".state.bad").count() == 0, "no red, no duplicate 'nothing copied': " + tt
         assert tile.locator(".cp.warn").count() == 0, "the missing-copy boxes are the choosers now"
-        assert tile.locator('[data-ch-role="A"] .ch-b').count() == 2 and tile.locator('[data-ch-role="B"]').count() == 1
+        assert len(pg.evaluate(OPT, 'article.dc[data-key="c:U1"] [data-ch-select="A"]')) == 2 and tile.locator('[data-ch-role="B"]').count() == 1
         # ---- 4. a verified copy with an unresolved identity: the one place the word is true
         see("copied"); pg.wait_for_selector('article.dc[data-key="c:U1"]')
         assert "Copied, identity needs you" in pg.locator('article.dc[data-key="c:U1"]').inner_text()
@@ -165,7 +166,7 @@ try:
         out["ok"] = True
         b.close()
 except Exception as e:
-    out["error"] = repr(e)[:600]
+    import traceback; out["error"] = repr(e)[:600]; out["where"] = traceback.format_exc().splitlines()[-3:]
 finally:
     srv.terminate()
     print(json.dumps(out))

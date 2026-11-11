@@ -61,7 +61,7 @@
       <label class="f">Frame rate<input class="f-fps" type="number" step="0.001" inputmode="decimal" placeholder="from the row"></label><label class="f">Audio channels<input class="f-audio" type="number" inputmode="numeric" value="2"></label>
       <label class="f">Hours (this camera)<input class="f-hours" type="number" step="0.25" inputmode="decimal" placeholder="the default"></label>
       <span class="hint">Leave blank to use the hours per day below.</span>
-      ${i > 0 ? '<div class="f rm"><button type="button" class="btn ghost" data-c-rm>Remove camera</button></div>' : ''}</div></div>`;
+      ${i > 0 ? '<div class="f rm"><button type="button" class="btn dng" data-c-rm>Remove camera</button></div>' : ''}</div></div>`;
   }
   function wire(el) {
     const mk = el.querySelector('.f-maker'), cm = el.querySelector('.f-camera'), en = el.querySelector('.f-entry'); let byId = {};

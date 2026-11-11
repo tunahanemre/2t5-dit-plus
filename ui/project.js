@@ -36,11 +36,16 @@
       ${det.cards.length ? `<details class="sec2"><summary>Card roster (${det.cards.length})</summary><table><tr><th>Card</th><th>Camera</th><th>Operator</th><th>Identity evidence stored</th></tr>${det.cards.map((c) => `<tr><td>${esc(c.card_label)}</td><td>${esc(c.camera || '')}</td><td>${esc(c.operator || '')}</td><td>${[c.volume_uuid && 'volume UUID', c.serial && 'serial', c.id_token && 'ID file', c.volume_name && 'name ' + c.volume_name].filter(Boolean).join(', ')}</td></tr>`).join('')}</table><div class="muted small">Cards also register themselves when their files clearly name one of the cameras above, or from the action card (Choose camera).</div></details>` : ''}</div>`;
   }
   async function drivesHtml(cur, det) {
-    let all = { drives: [] }; try { all = await api('/drives/all'); } catch (e) { /* the chooser then offers nothing */ }
-    const lst = (all.drives || []);
-    const ch = lst.filter((d) => ['backup', 'choose'].includes(d.role) && d.drive_id && d.selectable_as_target).map((d) => ({ drive_id: d.drive_id, name: d.name, plugged_in: d.plugged_in, free: d.free, free_at: d.free_at, free_is_last_known: d.free_is_last_known }));
-    const other = lst.filter((d) => d.key !== 'boot' && !(['backup', 'choose'].includes(d.role) && d.drive_id)).length;
-    return `<h2 class="sec" data-sec="project-drives">Backup drives</h2><div class="panel" id="pj-drives">${window.DITChoosers ? DITChoosers.html({ backup_choices: ch, other_known: other }) : ''}<div class="muted small">Plug a new drive in and choose "Use as a backup drive" when it asks. A drive that says "Not proven" first needs Prepare drive on its card. Choosing a drive starts nothing.</div></div>`;
+    const ch = window.DITChoosers ? await DITChoosers.fetchOptions() : [];             /* the dropdown options come from the server (dit/alldrives.backup_options) */
+    return `<h2 class="sec" data-sec="project-drives">Backup drives</h2><div class="panel" id="pj-drives">${window.DITChoosers ? DITChoosers.html({ backup_choices: ch, other_known: 0 }) : ''}<div class="muted small">Plug a new drive in and choose "Use as a backup drive" when it asks. A drive that says "Not proven" first needs Prepare drive on its card. Choosing a drive starts nothing.</div></div>`;
+  }
+  async function repaintDrives() {                              /* the Backup drives panel only: a choice must not redraw the whole page */
+    const h = $('#pj-drives'); if (!h || S.view !== 'project' || !window.DITChoosers) return;
+    const el = h.querySelector('[data-ch]'); if (!el) return;
+    const ch = await DITChoosers.fetchOptions(); if (!document.body.contains(el)) return;
+    const af = document.activeElement, fk = af && el.contains(af) && af.dataset && af.dataset.chSelect ? af.dataset.chSelect : null;
+    el.outerHTML = DITChoosers.html({ backup_choices: ch, other_known: 0 });
+    if (fk) { const f = h.querySelector(`[data-ch-select="${fk}"]`); if (f) f.focus({ preventScroll: true }); }
   }
   async function repHtml(cur) {
     let f = null; try { f = await api('/report/furniture?project=' + cur.id); } catch (e) { f = null; }
@@ -122,5 +127,5 @@
   });
   if (typeof VIEWS !== 'undefined') VIEWS.project = viewProject;
   if (typeof TABOF !== 'undefined') TABOF.project = 'project';
-  window.DITProject = { view: viewProject };
+  window.DITProject = { view: viewProject, repaintDrives };
 })();

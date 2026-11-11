@@ -81,3 +81,14 @@ dl.kv dt{min-width:0;overflow-wrap:normal}dl.kv dd{min-width:0}
 .dc.dr>.foot .btn{width:100%;min-width:0;height:var(--tap);min-height:var(--tap);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;justify-content:center}
 @media (max-width:700px){.dc.dr{grid-template-columns:minmax(0,1fr)}.dc.dr>.foot{display:flex;flex-wrap:wrap}.dc.dr>.foot .btn{width:auto;max-width:100%;flex:1 1 auto}}
 @media (max-width:700px){.dc.dr{grid-template-columns:minmax(0,1fr);grid-template-areas:"m" "s" "f"}.dc.dr>.foot{flex-direction:row;flex-wrap:wrap}.dc.dr>.foot .btn{width:auto}}
+/* Offload DRIVE tile.
+   The tile is ONE column (usersgo.css, the status line must stay >= 200 px wide). Inside it: name + tags across the top, the summary, "Eject drive", then the Details fold LAST, so opening Details only
+   pushes things below Eject and the button never moves; rows start at the top so the summary and Eject sit at the same height in every tile of a row. Name and tags (Copy A, drive) share one line. */
+.dc.dr.drv,#grid.grid>.dc.dr.drv{grid-template-columns:minmax(0,1fr);grid-template-areas:"m" "s" "f" "d";row-gap:var(--s2);align-content:start}
+.dc.dr.drv>.dd{grid-area:d;min-width:0}
+.dc.dr.drv>.foot{align-self:center;width:100%}
+.dc.dr.drv h3{display:flex;flex-wrap:wrap;align-items:center;column-gap:var(--s2);row-gap:var(--s1);min-height:var(--tap)}
+.dc.dr.drv h3>.grip{flex:none}
+.dc.dr.drv h3>.nm{flex:0 1 auto;min-width:0;max-width:calc(100% - 44px)}
+.dc.dr.drv h3>.dr-chips{display:inline-flex;flex-wrap:nowrap;gap:var(--s1);flex:none}
+.dc.dr.drv>.foot .btn{width:100%}
