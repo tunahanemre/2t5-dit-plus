@@ -84,6 +84,8 @@ def attach_nomount(imgs, name):
     ents = plistlib.loads(r.stdout.encode())["system-entities"]
     dev = [e["dev-entry"] for e in ents][0]
     imgs.attached[name] = (dev, None)
+    from dit import sysguard
+    sysguard.register_unmounted_image(dev, img)           # the server's `diskutil list virtual` is answered from the fake registry, which must know this test image
     return dev
 
 

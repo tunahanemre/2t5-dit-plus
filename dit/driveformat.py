@@ -21,7 +21,7 @@ Every check is fail closed: an exception, a timeout or an empty read is the refu
 """
 from __future__ import annotations
 import hashlib, hmac, json, logging, os, plistlib, re, secrets, socket, subprocess, threading, time, unicodedata
-from . import atomicfile, audit, choice, config, db, drive_detect, engine, guard, meta, notify, volumes
+from . import atomicfile, audit, choice, config, db, drive_detect, engine, guard, meta, notify, volumes, sysguard
 
 log = logging.getLogger("dit.driveformat")
 
@@ -187,7 +187,7 @@ def sandbox_root():
 def _dsk(verb, *args, timeout=30):
     """One read-only diskutil call (info / list) or the mount-state probe (unmount / mount). -> CompletedProcess or None."""
     try:
-        return subprocess.run([DISKUTIL, verb, *args], capture_output=True, timeout=timeout)
+        return sysguard.run([DISKUTIL, verb, *args], capture_output=True, timeout=timeout)
     except (subprocess.TimeoutExpired, OSError):
         return None
 
@@ -221,7 +221,7 @@ def _hdiutil_images():
     p = None
     for _ in range(3):                                           # hdiutil can be slow when many images are attached: ask again before giving up (giving up refuses, it never allows)
         try:
-            r = subprocess.run([HDIUTIL, "info", "-plist"], capture_output=True, timeout=60)
+            r = sysguard.run([HDIUTIL, "info", "-plist"], capture_output=True, timeout=60)
             p = plistlib.loads(r.stdout)
             break
         except Exception:
@@ -559,7 +559,7 @@ class Reads:
             if r is None:
                 return "failed", "diskutil did not answer"
             if r.returncode == 0:
-                m = subprocess.run(volumes._mount_cmd(mode, device, mount), capture_output=True, timeout=60)
+                m = sysguard.run(volumes._mount_cmd(mode, device, mount), capture_output=True, timeout=60)
                 if m.returncode != 0 or not guard.ismount(mount):
                     if ro:
                         _dsk("mount", "readOnly", device, timeout=60)
@@ -1519,7 +1519,7 @@ def _erase(reviewed, fmt, new_name, before_start=None):
     if before_start:
         before_start(argv)                    # the audit line and the in-progress marker are written HERE, after the gate and immediately before diskutil; if either write fails nothing is erased
     try:
-        return subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        return sysguard.popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     except OSError as e:
         raise StartFailed(str(e))
 
@@ -1541,7 +1541,7 @@ def rehome(device, mount_dir):
     """Images-only mode: put the new volume back under the private mount root (diskutil mounts it under /Volumes) so it never shows beside a real drive."""
     _dsk("unmount", device, timeout=60)
     try:
-        subprocess.run(volumes._mount_cmd("rw", device, mount_dir), capture_output=True, timeout=60)
+        sysguard.run(volumes._mount_cmd("rw", device, mount_dir), capture_output=True, timeout=60)
     except (subprocess.TimeoutExpired, OSError):
         pass
 
@@ -2120,7 +2120,7 @@ class Controller:
         if kind is None:
             try:
                 if not os.path.isdir(f1["mount"] or "") or not guard.ismount(f1["mount"]):
-                    subprocess.run(volumes._mount_cmd("ro" if s.card_mode else "rw", f1["device"], f1["mount"]), capture_output=True, timeout=60)
+                    sysguard.run(volumes._mount_cmd("ro" if s.card_mode else "rw", f1["device"], f1["mount"]), capture_output=True, timeout=60)
                 now = read_facts(v)
             except Exception:
                 now = None

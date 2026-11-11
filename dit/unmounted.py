@@ -14,7 +14,7 @@ are refused. Tests: env DIT_UNMOUNTED_SCOPE ("virtual" to see sandbox disk image
 """
 from __future__ import annotations
 import logging, os, plistlib, re, subprocess, threading, time
-from . import audit, guard
+from . import audit, guard, sysguard
 
 log = logging.getLogger("dit.unmounted")
 DISKUTIL = "/usr/sbin/diskutil"
@@ -40,7 +40,7 @@ def _scope():
 def _plist(args, timeout=45):
     STATS["list" if args and args[0] == "list" else "info"] += 1
     try:
-        r = subprocess.run([DISKUTIL] + list(args), capture_output=True, timeout=timeout)
+        r = sysguard.run([DISKUTIL] + list(args), capture_output=True, timeout=timeout)
         if r.returncode != 0:
             return None
         return plistlib.loads(r.stdout)
@@ -85,7 +85,7 @@ def scan(patient=False):
     items, present = [], set()
     for dev, name, content, size in _candidates(lst):
         present.add(dev)
-        if _blocked_name(name):                             # dropped before `diskutil info`: an Off limits drive is not even described
+        if _blocked_name(name) or sysguard.hard_off_limits(name):          # dropped before `diskutil info`: an Off limits drive (and any A001 volume, the hard stop) is not even described
             continue
         known = _info.get(dev)
         if known and known[0] == name and known[1] == size:       # the same volume on the same device: already described, nothing is asked again
@@ -215,7 +215,7 @@ def mount(device, expect_uuid=None, expect_name=None):
         cmd += ["-mountPoint", mp]
     cmd.append(device)
     try:
-        r = subprocess.run(cmd, capture_output=True, timeout=30)
+        r = sysguard.run(cmd, capture_output=True, timeout=30)
     except subprocess.TimeoutExpired as e:
         invalidate()                                                  # diskutil can be slow to exit while the volume is already up: look again before saying it failed
         try: still = any(x["device"] == device for x in scan(patient=True))

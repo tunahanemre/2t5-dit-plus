@@ -33,6 +33,8 @@ import shutil
 import subprocess
 import time
 
+from . import sysguard
+
 SYSTEM_VOLUME_NAMES = {
     'Macintosh HD', 'Macintosh HD - Data', 'Preboot', 'Recovery', 'VM',
     'Update', 'com.apple',
@@ -75,7 +77,7 @@ def _run(cmd, timeout=15):
     failure. Tests replace this function."""
     cmd = [_resolve(cmd[0])] + list(cmd[1:])
     try:
-        r = subprocess.run(cmd, capture_output=True, timeout=timeout)
+        r = sysguard.run(cmd, capture_output=True, timeout=timeout)         # the one gateway for drive tools: the fake volume layer in test mode, the A001 stop (dit/sysguard.py)
     except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
         return None
     if r.returncode != 0:
@@ -315,7 +317,7 @@ def get_disk_info(mount_path):
     return out
 
 
-def detect_volumes(volumes_dir='/Volumes', extra_paths=None):
+def detect_volumes(volumes_dir=None, extra_paths=None):
     """List what could be offered for indexing right now.
 
     * every directory under /Volumes that is not a system volume and does not
@@ -327,6 +329,8 @@ def detect_volumes(volumes_dir='/Volumes', extra_paths=None):
     Returns a list of dicts: name, mount_path, kind ('volume'|'folder') plus
     get_disk_info() keys for volumes.
     """
+    if volumes_dir is None:
+        volumes_dir = os.environ.get('DIT_VOLUMES') or ('/Volumes' if not sysguard.test_mode() else sysguard.private_volumes_default())      # test mode: never the real /Volumes
     if extra_paths is None:
         extra_paths = DEFAULT_EXTRA_PATHS
     found = []
@@ -335,7 +339,7 @@ def detect_volumes(volumes_dir='/Volumes', extra_paths=None):
     except OSError:
         names = []
     for vol in names:
-        if is_system_volume(vol) or vol.startswith('.'):
+        if is_system_volume(vol) or vol.startswith('.') or sysguard.hidden_name(volumes_dir, vol):
             continue
         mount_path = os.path.join(volumes_dir, vol)
         try:

@@ -130,10 +130,17 @@ class Imgs:
         pl = plistlib.loads(r.stdout.encode())
         ent = [e for e in pl["system-entities"] if e.get("mount-point")][0]
         self.attached[name] = (ent["dev-entry"], ent["mount-point"])
+        from dit import sysguard
+        sysguard.register_attached(ent["mount-point"], ent["dev-entry"], img)     # the test's own image goes into the fake volume registry (one real look, by the test); servers read it from there
         return ent["mount-point"]
 
     def detach(self, name, force=True):
         dev, mp = self.attached.pop(name, (None, None))
+        from dit import sysguard
+        if mp:
+            sysguard.unregister(mp)
+        if dev:
+            sysguard.unregister_unmounted_image(dev)          # an image attached with -nomount (tests/ui_copy_dropdowns.py) is registered under its whole disk
         if dev:
             whole = "/dev/" + __import__("re").match(r"/dev/(disk\d+)", dev).group(1)
             sh("hdiutil", "detach", whole, *(["-force"] if force else []), check=False)

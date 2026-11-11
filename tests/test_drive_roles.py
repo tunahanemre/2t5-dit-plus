@@ -92,7 +92,8 @@ def test_ws01_and_ws02_are_ignored_by_default_and_the_boot_disk_is_refused(w):
 
 
 def test_every_drive_is_listed_plugged_unplugged_ignored_off_limits_and_system(w):
-    w.hub.vols["/Volumes/PLUGGED"] = {"name": "PLUGGED", "mount": "/Volumes/PLUGGED", "kind": "needs_choice", "volume_uuid": "AAAAAAAA-0000-0000-0000-000000000001", "capacity": 10**12, "drive_key": "kplugged00000001"}
+    _pm = os.path.join(w.imgs.vols, "PLUGGED"); os.makedirs(_pm, exist_ok=True)      # a folder of the test, never a path under the real /Volumes
+    w.hub.vols[_pm] = {"name": "PLUGGED", "mount": _pm, "kind": "needs_choice", "volume_uuid": "AAAAAAAA-0000-0000-0000-000000000001", "capacity": 10**12, "drive_key": "kplugged00000001"}
     choice.remember({"name": "STUDIO-VAULT-B", "volume_uuid": SEAGATES["STUDIO-VAULT-B"], "capacity": 4 * 10**12}, "target")
     db.run("UPDATE drive_choice SET last_seen='2026-11-09T10:00:00' WHERE name='STUDIO-VAULT-B'")
     lst = alldrives.listing(w.hub, lambda n, u, sr: driveformat.protected_name(n) or driveformat.protected_uuid(u, sr))["drives"]      # server.py hands the format check in (alldrives never imports driveformat)

@@ -1,7 +1,34 @@
 """The environment every test and every page script (tests/ui_*.py) runs in. Imported by conftest.py and helpers.py, so a page script that only imports helpers gets the same rig
 (before this, a page script reached the server without them: 403 on privileged POSTs, disk-image drives ignored, the 1 GB reserve in the way)."""
 import os
-os.environ.setdefault('DIT_DRIVE_ASK', '0')      # the older suites attach cards and expect the pre-2026-11-08 automatic chain; tests/test_drive_ask_once.py switches 'drive_ask' on
+# TEST MODE for volumes (2026-11-11). With this switch every server a test starts (they inherit os.environ) and every dit module a test imports sees ONLY the volumes the test attached
+# itself: diskutil / hdiutil / the ioreg USB walk are answered from the fake volume registry in DIT_TEST_FAKE_DIR, never run; the real /Volumes is never listed; any call that reaches a real
+# volume (or a real diskutil outside the gateway) raises VolumeTripwire; an A001 volume is never touched. See dit/sysguard.py. DIT_TEST_MODE=0 is refused here on purpose: no test may talk to real drives.
+os.environ['DIT_TEST_MODE'] = '1'
+if not os.environ.get('DIT_TEST_FAKE_DIR'):
+    import atexit, shutil, sys, tempfile
+    _FAKE_DIR = tempfile.mkdtemp(prefix='ditfake-')
+    os.environ['DIT_TEST_FAKE_DIR'] = _FAKE_DIR            # servers started by this process inherit it; only the creator removes it
+
+    def _tripwire_report():
+        """A tripwire hit in a server subprocess is not an exception in the test: it is read here, printed and turned into a failing exit (page scripts); pytest checks it per test (tests/conftest.py)."""
+        try:
+            log = os.path.join(_FAKE_DIR, 'tripwire.log')
+            lines = [x for x in open(log).read().splitlines() if x.strip()] if os.path.exists(log) else []
+        except OSError:
+            lines = []
+        if lines:
+            sys.stderr.write('\n'.join(['TRIPWIRE HITS: %d' % len(lines)] + lines[:10]) + '\n')
+            sys.stderr.flush()
+            shutil.rmtree(_FAKE_DIR, ignore_errors=True)
+            os._exit(97)
+        shutil.rmtree(_FAKE_DIR, ignore_errors=True)
+    atexit.register(_tripwire_report)
+import sys as _sys
+_sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from dit import sysguard as _sysguard      # noqa: E402  installs the audit hook in this process too (test mode is on)
+_sysguard.install()
+os.environ.setdefault('DIT_DRIVE_ASK', '0')     # the older suites attach cards and expect the pre-2026-11-08 automatic chain; tests/test_drive_ask_once.py switches 'drive_ask' on
 os.environ.setdefault('DIT_ALLOW_DISK_IMAGES', '1')  # the rig attaches disk images as drives; the product ignores them by default (tests/test_b1_drive_identity.py turns this off)
 os.environ.setdefault('DIT_PAGE_TOKEN', 'off')    # the page-token check on privileged POSTs has its own tests (test_b5_security); server subprocesses inherit this
 os.environ.setdefault('DIT_NO_MACOS_NOTIFY', '1') # never pop a notification on the desk during tests

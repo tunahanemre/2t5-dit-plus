@@ -5,7 +5,21 @@ import os, json, threading
 HOME = os.path.expanduser("~")
 DATA = os.environ.get("DIT_DATA") or os.path.join(HOME, "Library", "Application Support", "2T5-DIT")
 SYNC_ONLY = os.environ.get("DIT_SYNC_ONLY") == "1"          # 2T5 SYNC+'s private service: only /api/sp/*, no hub, no replication, no tailnet (dit/syncplus.py)
-VOLUMES = os.environ.get("DIT_VOLUMES", "/Volumes")
+def _volumes_dir():
+    """The folder the volume watcher lists. Production: /Volumes. TEST MODE (DIT_TEST_MODE=1): never the real /Volumes: a test that gave no private folder gets an EMPTY one, and
+    a test that points it at the real /Volumes is stopped here (dit/sysguard.py)."""
+    v = os.environ.get("DIT_VOLUMES")
+    if os.environ.get("DIT_TEST_MODE") == "1":
+        from . import sysguard
+        if not v:
+            return sysguard.private_volumes_default()
+        if os.path.realpath(v) == "/Volumes":
+            sysguard._violation("DIT_VOLUMES points at the real /Volumes")
+        return v
+    return v or "/Volumes"
+
+
+VOLUMES = _volumes_dir()
 STATE_DIR = os.environ.get("DIT_STATE_DIR") or os.path.join(HOME, "Library", "Application Support", "2T5-DIT-state")   # role.json: INTERNAL disk on every machine
 DATA_GUARD = os.environ.get("DIT_DATA_GUARD") or None      # mount root that must be proven (device != / AND sentinel) before DATA is touched (a standby Mac: the data volume)
 PEER = os.environ.get("DIT_PEER") or None                  # the other machine's base URL (replication / fencing)

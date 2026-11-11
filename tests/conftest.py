@@ -45,6 +45,19 @@ def pytest_collection_modifyitems(items):
 
 
 @pytest.fixture(autouse=True)
+def _volume_tripwire():
+    """a test, or a server the test started, that reached a real volume or a real diskutil FAILS here with the tripwire's own message (dit/sysguard.py). The message is also in the server's
+    log; the BaseException the tripwire raises cannot be swallowed by an `except Exception`, and a server thread that died of it is caught by this check."""
+    from dit import sysguard
+    sysguard.clear_tripwire_log()
+    yield
+    hits = sysguard.tripwire_log()
+    if hits:
+        sysguard.clear_tripwire_log()
+        pytest.fail("volume tripwire hit %d time(s) during this test:\n%s" % (len(hits), "\n".join(hits[:5])), pytrace=False)
+
+
+@pytest.fixture(autouse=True)
 def _per_test_timeout(request):
     """One hung test must not stall a 20-minute run: fail it after DIT_TEST_TIMEOUT seconds (default 900; 0 = off). Main thread only."""
     limit = int(os.environ.get("DIT_TEST_TIMEOUT", "900"))

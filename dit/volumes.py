@@ -6,7 +6,7 @@ when the user clicks Prepare / Register-with-ID-file.
 """
 from __future__ import annotations
 import os, plistlib, re, select, subprocess, threading, time, logging
-from . import config, guard, drive_detect
+from . import config, guard, drive_detect, sysguard
 
 log = logging.getLogger("dit.volumes")
 DISKUTIL = "/usr/sbin/diskutil"
@@ -40,7 +40,7 @@ CAMERA_NAME_RE = re.compile(r"(^[A-Z]\d{3}[A-Z]?\d{0,3}(_\d+)?(\.RDM|\.RDC)?$)|\
 
 def _run(cmd, timeout=15):
     try:
-        r = subprocess.run(cmd, capture_output=True, timeout=timeout)
+        r = sysguard.run(cmd, capture_output=True, timeout=timeout)
     except (subprocess.TimeoutExpired, OSError):
         return None
     return r.stdout if r.returncode == 0 else None
@@ -293,21 +293,21 @@ def remount_readonly(v):
 
 
 def _remount_ro(v, dev_id):
-    r = subprocess.run([DISKUTIL, "unmount", v["mount"]], capture_output=True, timeout=60)
+    r = sysguard.run([DISKUTIL, "unmount", v["mount"]], capture_output=True, timeout=60)
     if r.returncode != 0:
         return False, "could not unmount: " + (r.stderr or r.stdout).decode("utf-8", "replace").strip()[:120]
-    r = subprocess.run(_mount_cmd("ro", dev_id, v["mount"]), capture_output=True, timeout=60)
+    r = sysguard.run(_mount_cmd("ro", dev_id, v["mount"]), capture_output=True, timeout=60)
     if r.returncode != 0:
         why = (r.stderr or r.stdout).decode("utf-8", "replace").strip()[:120]
-        subprocess.run(_mount_cmd("rw", dev_id, v["mount"]), capture_output=True, timeout=60)
-        subprocess.run([DISKUTIL, "mount", dev_id], capture_output=True, timeout=60)
+        sysguard.run(_mount_cmd("rw", dev_id, v["mount"]), capture_output=True, timeout=60)
+        sysguard.run([DISKUTIL, "mount", dev_id], capture_output=True, timeout=60)
         return False, "could not mount read-only: " + why
     return True, "remounted read-only"
 
 
 def eject(mount):
     """Eject a volume (unmount + power down the disk). Never erases: `diskutil eject` only. The caller (door.py) has already refused while a copy runs."""
-    r = subprocess.run([DISKUTIL, "eject", mount], capture_output=True, timeout=90)
+    r = sysguard.run([DISKUTIL, "eject", mount], capture_output=True, timeout=90)
     if r.returncode != 0:
         return False, "could not eject: " + (r.stderr or r.stdout).decode("utf-8", "replace").strip()[:160]
     return True, "ejected"
@@ -321,7 +321,7 @@ def list_mounts(volumes=None):
     except OSError:
         return out
     for n in names:
-        if n.startswith(".") or drive_detect.is_system_volume(n):
+        if n.startswith(".") or drive_detect.is_system_volume(n) or sysguard.hidden_name(volumes, n):          # A001: never stat'ed (hard stop)
             continue
         m = os.path.join(volumes, n)
         try:

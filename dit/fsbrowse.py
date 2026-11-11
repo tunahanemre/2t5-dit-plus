@@ -39,7 +39,10 @@ class UnpluggedDrive(ValueError):
 
 
 def volumes_dir():
-    return os.environ.get("DIT_FS_VOLUMES_DIR") or "/Volumes"
+    v = os.environ.get("DIT_FS_VOLUMES_DIR")
+    if v:
+        return v
+    return config.VOLUMES if os.environ.get("DIT_TEST_MODE") == "1" else "/Volumes"      # test mode: never the real /Volumes
 
 
 def home():
@@ -66,7 +69,7 @@ def volumes():
         if n.startswith("."):
             continue
         p = os.path.join(vd, n)
-        if n.lower() in config.OFF_LIMITS_VOLUMES:                  # off limits: never even stat'ed
+        if n.lower() in config.OFF_LIMITS_VOLUMES or sysguard.hidden_name(vd, n):                  # off limits: never even stat'ed (A001: the hard stop)
             continue
         if os.path.islink(p) or not os.path.isdir(p) or not guard.ismount(p):
             continue

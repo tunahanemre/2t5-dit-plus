@@ -193,8 +193,9 @@ def system_sentinel(root):
 def volume_uuid(root):
     """The volume UUID of a mounted path, asked from diskutil EVERY time (never cached by device number: a replaced drive can get the same st_dev, audit N2)."""
     try:
-        import plistlib, subprocess
-        out = subprocess.run(["/usr/sbin/diskutil", "info", "-plist", root], capture_output=True, timeout=10).stdout
+        import plistlib
+        from . import sysguard
+        out = sysguard.run(["/usr/sbin/diskutil", "info", "-plist", root], capture_output=True, timeout=10).stdout
         return (plistlib.loads(out).get("VolumeUUID") or "").upper() or None
     except Exception:
         return None

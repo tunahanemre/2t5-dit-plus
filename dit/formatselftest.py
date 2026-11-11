@@ -6,7 +6,7 @@ dit.driveformat._erase (identity gate and all), and records pass or fail in <sta
 in the state folder on the internal disk and is not a drive or a card. DIT_FORMAT_SELFTEST=0 turns it off (tests)."""
 from __future__ import annotations
 import json, logging, os, plistlib, re, subprocess, tempfile, threading, time
-from . import audit, config, driveformat
+from . import audit, config, driveformat, sysguard
 
 log = logging.getLogger("dit.formatselftest")
 NAME = "format-selftest.json"
@@ -55,14 +55,15 @@ def run():
         whole = None
         try:
             if not os.path.exists(img):
-                r = subprocess.run([driveformat.HDIUTIL, "create", "-size", "24m", "-fs", "HFS+J", "-volname", "ZZSELFTEST", "-type", "UDIF", "-layout", "GPTSPUD", img], capture_output=True, timeout=120)
+                r = sysguard.run([driveformat.HDIUTIL, "create", "-size", "24m", "-fs", "HFS+J", "-volname", "ZZSELFTEST", "-type", "UDIF", "-layout", "GPTSPUD", img], capture_output=True, timeout=120)
                 if r.returncode != 0:
                     raise RuntimeError("could not create the test image: %s" % (r.stderr or r.stdout).decode("utf-8", "replace")[:120])
-            r = subprocess.run([driveformat.HDIUTIL, "attach", "-nobrowse", "-mountroot", mnt, "-plist", img], capture_output=True, timeout=120)
+            r = sysguard.run([driveformat.HDIUTIL, "attach", "-nobrowse", "-mountroot", mnt, "-plist", img], capture_output=True, timeout=120)
             pl = plistlib.loads(r.stdout)
             ent = [e for e in pl["system-entities"] if e.get("mount-point")][0]
             dev = ent["dev-entry"].replace("/dev/", "")
             whole = re.match(r"(disk\d+)", dev).group(1)
+            sysguard.register_attached(ent["mount-point"], ent["dev-entry"], img)          # test mode only (no-op in production): this image is the test's own, so the fake volume layer knows it
             f = driveformat.read_facts({"device": dev, "mount": ent["mount-point"], "name": os.path.basename(ent["mount-point"])})
             proc = driveformat._erase(driveformat.identity_of(f), "JHFS+", "ZZSELFTEST2")
             out, err = proc.communicate(timeout=180)
@@ -74,7 +75,7 @@ def run():
             log.warning("format self-test failed: %s", rec["error"])
         finally:
             if whole:
-                subprocess.run([driveformat.HDIUTIL, "detach", "/dev/" + whole, "-force"], capture_output=True, timeout=60)
+                sysguard.run([driveformat.HDIUTIL, "detach", "/dev/" + whole, "-force"], capture_output=True, timeout=60)
         driveformat._write_json(NAME, rec)
         audit.log("drive_format_selftest", ok=rec["ok"], error=rec["error"])
         return rec
