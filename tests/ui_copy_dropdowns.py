@@ -155,7 +155,7 @@ try:
 
     # no scan loop: while nothing asks, the disks are not looked at (2026-11-11: a 12 s loop kept storagekitd busy). State polls and plain /drives/all calls do not scan.
     for _ in range(8):                                                # the hub may still be reacting to the images attached a moment ago (an attach or a detach is a disk event: one scan): let it settle first
-        a = call("GET", "/health")["unmounted_diskutil"]["scans"]; time.sleep(12)
+        call("GET", "/drives/all"); a = call("GET", "/health")["unmounted_diskutil"]["scans"]; time.sleep(12)
         if call("GET", "/health")["unmounted_diskutil"]["scans"] == a: break
     h0 = call("GET", "/health")["unmounted_diskutil"]
     t_end = time.time() + 30

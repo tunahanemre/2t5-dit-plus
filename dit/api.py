@@ -261,7 +261,7 @@ def state(hub):
             from . import alldrives
             have = {c.get("drive_id") for c in cards if c.get("type") == "drive"} | {(c.get("name") or "").upper() for c in cards if c.get("type") == "drive"}
             for d in alldrives.listing(hub)["drives"]:
-                if d.get("state") == "unmounted" and d.get("mountable") and d.get("role") in ("backup", "choose") and d.get("drive_id") not in have and (d.get("name") or "").upper() not in have:
+                if d.get("state") == "unmounted" and d.get("mountable") and d.get("role") in ("backup", "choose", "ignore") and d.get("drive_id") not in have and (d.get("name") or "").upper() not in have:
                     cards.append({"key": ("d:%s" % d["drive_id"]) if d.get("drive_id") else "m:%s" % d["key"], "type": "drive", "drive_id": d.get("drive_id"), "name": d["name"], "serial": None, "uuid": d.get("uuid"), "capacity": d.get("capacity"), "free": d.get("free"),
                                   "attached": False, "mountable": True, "mount_key": d["key"], "role": None, "state": "Connected, not mounted", "used_by": [], "days_left": None, "days_estimate": None, "mount": None, "other_projects": []})
     except Exception:
