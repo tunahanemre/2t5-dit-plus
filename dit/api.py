@@ -51,7 +51,7 @@ def job_card(hub, j):
             "identity": j["identity"], "identity_reason": j.get("identity_reason"), "evidence": ((g.get("evidence") or {}).get("items") or [])[:12], "decision": g.get("decision"),
             "progress": prog, "files": j["total_files"], "bytes": j["total_bytes"], "copies": dests, "safe": state == "done" and copied, "unsafe": bool(j["unsafe"]),
             "source_verified": j["source_verified"], "alerts": alerts, "started": j.get("started"), "finished": j.get("finished"), "day_id": j["day_id"], "project_id": j["project_id"],
-            "can_resolve": j["identity"] == "unresolved", "detected": _detected(j["id"]), **_folders(j), **_safety(j)}
+            "can_resolve": j["identity"] == "unresolved", "identity_offer": _identity_offer(j), "detected": _detected(j["id"]), **_folders(j), **_safety(j)}
 
 
 def _folders(j):
@@ -283,6 +283,14 @@ def _slate_brief(m):
             "thumb": bool(s.get("thumb")), "region": s.get("region"), "t": s.get("t"), "upside_down": bool(s.get("upside_down")), "conf": s.get("conf"), "filled": s.get("filled") or [],
             "unread": bool(s.get("unread")),
             "fields": {k: v.get("v") for k, v in (s.get("fields") or {}).items()}, "text": s.get("text")}
+
+
+def _identity_offer(j):
+    try:
+        from . import chain
+        return chain.Hub.detected_offer(None, j)
+    except Exception:
+        return None
 
 
 def _detected(job_id):

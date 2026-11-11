@@ -78,8 +78,8 @@ def failed_flags(job_id):
     return out
 
 
-def section(job_id):
-    """The 'Card safety' section of the card report."""
+def section(job_id, with_kv=True):
+    """The 'Card safety' section of the card report. with_kv=False leaves out the decode / gaps / cleared lines (the report summary already says them: each fact once)."""
     recs = clipmeta._recs_of(job_id)
     bad = []
     for r in recs:
@@ -101,7 +101,7 @@ def section(job_id):
     for h in clearance._history(job_id):
         hist.append("%s %s by %s%s: %s%s" % (h["ts"], "signed" if h["kind"] == "sign" else "withdrawn", ", ".join(h["who"]), h["entered_by"], h["note"] or "",
                     ("; signed without: " + ", ".join(h["skipped"]) + " (reason: " + (h["skip_reason"] or "") + ")") if h["skipped"] else ""))
-    sec = {"h": "Card safety", "kv": kv_rows(job_id) + [("Sync sound", "see the sync report (information only)")]}
+    sec = {"h": "Card safety", "kv": (kv_rows(job_id) + [("Sync sound", "see the sync report (information only)")]) if with_kv else []}
     if bad:
         sec["table"] = {"cols": ["Clip", "First frame", "Last frame", "Message"], "rows": bad}
     if paras or hist:

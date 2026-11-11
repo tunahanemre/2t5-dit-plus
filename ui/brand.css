@@ -26,7 +26,6 @@
 .about .a-logo .mk{width:150px;height:116px}
 /* lockup (same as DECK+): the mark, FILM as live text with wide tracking, a smaller muted 2t5.co */
 .lk{display:inline-flex;flex-direction:column;align-items:center;gap:8px}
-.lk .lk-film{font:700 16px var(--sans);letter-spacing:.55em;padding-left:.55em;color:var(--ink);line-height:1}
 .lk .lk-url{font:500 11.5px var(--mono);letter-spacing:.06em;color:var(--muted);text-decoration:none;line-height:1.2}
 .lk .lk-url:hover{color:var(--accent);text-decoration:underline}
 .about h3{margin:0;font:800 22px var(--sans);letter-spacing:-.005em;text-align:center}
@@ -56,5 +55,4 @@
 .boot-mark .mk{width:96px;height:74px;background:var(--faint);animation:bm 1.8s ease-in-out infinite}
 @keyframes bm{50%{opacity:.35}}
 @media (prefers-reduced-motion:reduce){.boot-mark .mk{animation:none}}
-.about.ready .lk .lk-film{font-size:13px}
 @media (pointer:coarse){.lk .lk-url{padding:12px 10px}}

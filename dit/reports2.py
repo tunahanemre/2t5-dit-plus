@@ -169,6 +169,26 @@ def method_text(algo, source_verified=None):
         algo.upper(), {1: "matched", 0: "DIFFERED", None: "not performed"}[source_verified])
 
 
+def _predicted_fallback(job_id, clips):
+    """No stored prediction (the project sets no expected format): look the camera up in the data-rate library by what the card itself says it is, at the size and codec of its video.
+    The library's GoPro rows are the maker's bitrate CEILING per size, the same at every frame rate; say that, and say plainly when the library has nothing."""
+    from . import ident, calc
+    j = db.one("SELECT guess_json FROM job WHERE id=?", (job_id,)) or {}
+    try:
+        det = ident.detect(((json.loads(j.get("guess_json") or "{}")).get("evidence") or {}).get("items") or [])
+    except ValueError:
+        det = None
+    vids = [c for c in clips if c["tech"].get("width") and (c["tech"].get("duration") or 0) > 1]
+    who = (det or {}).get("label") or next((c["tech"].get("camera") for c in clips if c["tech"].get("camera")), None) or "this camera"
+    if det and vids:
+        t = vids[0]["tech"]
+        r = calc.ceiling_for(det["label"], t.get("width"), t.get("height"), t.get("fps"), t.get("codec"))
+        if r:
+            return "up to %.3f (the maker's bitrate ceiling, %g Mbps, for %s %s; the library lists %s fps%s)" % (
+                r["GB_min"], r["mbps"], r["family"], r["resolution"], " / ".join("%g" % x for x in r["fps_listed"]), "" if r["fps_exact"] else ", none at %g, and the ceiling is the same at every rate" % float(t.get("fps") or 0))
+    return "no prediction (%s has no row for this size and codec in the data-rate library, or the project has no expected format; the actual figure above is measured from the clips)" % who
+
+
 def summary(job_id, clips, roles, opts=None):
     mins = sum(float(c["tech"].get("duration") or 0) for c in clips) / 60
     size = sum(c["size"] or 0 for c in clips)
@@ -180,7 +200,7 @@ def summary(job_id, clips, roles, opts=None):
     j = db.one("SELECT algo, source_verified FROM job WHERE id=?", (job_id,)) or {}
     kv = [("Verification method", method_text(j.get("algo") or "xxh64", j.get("source_verified"))), ("Clips", len(clips)), ("Recorded time", "%d min %02d s" % (mins, round((mins % 1) * 60))), ("Data", reports._fmt_b(size)), ("Verification", roll["state"]),
           ("Verified per copy", ", ".join("Copy %s %d/%d" % (r, n, len(clips)) for r, n in roll["per_copy"].items())),
-          ("Actual GB per recorded minute", "%.3f" % act if act else ""), ("Predicted GB per recorded minute", "%.3f" % (sum(pred) / len(pred)) if pred else "no prediction (%s is not in the data-rate library, or the project has no expected format; the actual figure above is measured from the clips)" % (next((c["tech"].get("camera") for c in clips if c["tech"].get("camera")), None) or "this camera")),
+          ("Actual GB per recorded minute", "%.3f" % act if act else ""), ("Predicted GB per recorded minute", "%.3f" % (sum(pred) / len(pred)) if pred else _predicted_fallback(job_id, clips)),
           ("Settings differences (information)", flags)]
     try:
         from . import safetyreport
@@ -202,8 +222,11 @@ def _base(level, ref, project_id, title, subtitle, sections, flags=(), opts=None
     pi = (opts or {}).get("production_info")
     if pi or (pi is None and any(v for _, v in (hd.get("roles") or []))):
         sections.insert(1 if sections and sections[0].get("h") == "Report Summary" else 0, {"h": "Production Info", "kv": hd["roles"]})
-    return {"level": level, "ref": ref, "project": p["name"], "title": title, "subtitle": subtitle, "flags": list(flags), "sections": sections, "project_id": project_id,
-            "header": hd}
+    kind, _, name = title.partition(" - ")
+    parts = [x.strip() for x in str(subtitle).split(" · ")]
+    meta = [("Project", p["name"])] + [(lab, v) for lab, v in zip(("Day", "Card"), parts) if v]
+    return {"level": level, "ref": ref, "project": p["name"], "title": title, "kind": kind, "name": name or subtitle, "meta": meta, "subtitle": subtitle, "flags": list(flags), "sections": sections,
+            "project_id": project_id, "header": hd}
 
 
 def thumb_doc(job_id, mode=None, opts=None):
@@ -334,171 +357,18 @@ def day_stats(day_id):
     return {"h": "Shooting-day statistics", "table": {"cols": ["Camera", "Cards", "Clips", "Minutes", "GB", "Actual GB/min", "Predicted GB/min"], "rows": rows}}
 
 
-# ---------- renderers for the two new section kinds ---------------------------------------------------------------------------------------------
-OFFLINE_SVG = ("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 160 90' role='img' aria-label='media offline'><rect width='160' height='90' fill='#d9d7d2'/>"
-               "<text x='80' y='50' font-size='11' text-anchor='middle' fill='#5f636c' font-family='sans-serif'>media offline</text></svg>")
-
-
-def _img(path):
-    try:
-        return "data:image/jpeg;base64,%s" % base64.b64encode(open(path, "rb").read()).decode()
-    except OSError:                                      # the frame went away between building and rendering: the offline placeholder, never a failed report
-        return "data:image/svg+xml;base64,%s" % base64.b64encode(OFFLINE_SVG.encode()).decode()
-
-
-def _cell_html(x):
-    if isinstance(x, dict):                              # an image cell: the frame, or the placeholder when the file is gone
-        p = x.get("img")
-        return "<td class=ic>%s</td>" % (("<img alt='' src='%s'>" % _img(p)) if p and os.path.isfile(p) else OFFLINE_SVG)
-    return "<td>%s</td>" % html.escape(str(x if x is not None else ""))
+# ---------- renderers: the same house-style generator as every other report (dit/reportdoc.py) -------------------------------------------------
+from . import reportdoc
+OFFLINE_SVG = reportdoc.OFFLINE_SVG
+_img = reportdoc._img
 
 
 def render_html(doc):
-    e = html.escape
-    body = [brand.header_html()]                         # BRAND: 2T5 logo above the production header (dit/brand.py)
-    hd = doc.get("header") or {}
-    logos = "".join("<img class=logo alt='' src='%s'>" % e(l, quote=True) for l in hd.get("logos") or [])
-    body.append("<header class=hd>%s<div><div class=brand>%s</div><div class=prod>%s</div><div class=sub>%s%s</div></div></header>" % (
-        logos, e(hd.get("company") or ""), e(hd.get("production") or ""),
-        e(" · ".join(x for x in [hd.get("client"), "%s to %s" % (hd["date_from"], hd["date_to"]) if hd.get("date_from") else None, ("Director " + hd["director"]) if hd.get("director") else None,
-                                 ("Producer " + hd["producer"]) if hd.get("producer") else None, hd.get("contact")] if x)), ""))
-    body.append("<h1>%s</h1><p class=sub>%s</p>" % (e(doc["title"]), e(doc["subtitle"])))
-    for f in doc.get("flags") or []:
-        body.append("<div class=flag>%s</div>" % e(f))
-    for s in doc["sections"]:
-        body.append("<h2>%s</h2>" % e(s["h"]))
-        for p in s.get("paras") or []:
-            if p: body.append("<p>%s</p>" % e(str(p)))
-        if s.get("links"):
-            lks = [("<a href='%s'>%s %s</a>" % (e(str(lk["href"]), quote=True), e(str(lk["label"])), e(str(lk["count"])))) if lk.get("href")
-                   else ("%s %s" % (e(str(lk["label"])), e(str(lk["count"])))) for lk in s["links"]]
-            body.append("<p class=obj-idx><b>Clips with:</b> " + " · ".join(lks) + "</p>")
-        if s.get("kv"):
-            body.append("<dl>" + "".join("<dt>%s</dt><dd>%s</dd>" % (e(str(k)), e(str(v if v is not None else ""))) for k, v in s["kv"]) + "</dl>")
-        if s.get("table"):
-            t = s["table"]
-            body.append("<table><tr>%s</tr>%s</table>" % ("".join("<th>%s</th>" % e(c) for c in t["cols"]), "".join("<tr>%s</tr>" % "".join(_cell_html(x) for x in r) for r in t["rows"])))
-        if s.get("thumbs") is not None:
-            body.append("<div class=tg>" + "".join("<figure class=tc><div class=fr>%s</div><figcaption><b>%s</b><br>%s<br><span class='%s'>%s</span></figcaption>%s</figure>" % (
-                "".join("<span><img alt='%s' src='%s'><small>%s</small></span>" % (e(f["kind"], quote=True), _img(f["path"]), e(f["kind"])) for f in t["frames"]) or "<span class=none>no frames</span>",
-                e(t["name"]), e(t["line"]), "ok" if t["verified"] == "verified" else "bad", e(t["verified"]),
-                ("<dl class=card>%s</dl>" % "".join("<dt>%s</dt><dd>%s</dd>" % (e(k), e(str(v))) for k, v in t["kv"])) if t.get("kv") else "") for t in s["thumbs"]) + "</div>")
-        if s.get("tree") is not None:
-            def _t(n, types):
-                f = n["file"]
-                if f:
-                    hs = "".join("<span class=mono> %s %s</span>" % (e(k), e(v or "-")) for k, v in f["hashes"].items())
-                    return "<li><b>%s</b> <small>%s</small><div class=src>Source: %s%s</div></li>" % (e(n["name"]), e(reports._fmt_b(n["size"])), e(f["source"]), hs)
-                return "<li><details open><summary><b>%s</b> <small>%s</small></summary><ul>%s</ul></details></li>" % (e(n["name"]), e(reports._fmt_b(n["size"])), "".join(_t(k, types) for k in n["kids"]))
-            body.append("<ul class=tree>%s</ul>" % _t(s["tree"], s.get("hash_types")))
-        if s.get("gallery") is not None:
-            body.append("<div class=gal>" + "".join("<figure class=gt>%s<figcaption>%s</figcaption></figure>" % (
-                ("<img alt='' src='%s'>" % _img(t["path"])) if t.get("path") and os.path.isfile(t["path"]) else OFFLINE_SVG, e(t["name"])) for t in s["gallery"]) + "</div>")
-        if s.get("stats") is not None:
-            body.append("<table class=st><tr><th></th><th>Clips</th><th>Duration</th><th>Size</th><th class=barc></th></tr>%s</table>" % "".join(
-                "<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td class=barc>%s</td></tr>" % (e(r["label"]), r["clips"], e(reports._dur(r["sec"]) if r["sec"] else ""), e(reports._fmt_b(r["bytes"])),
-                    ("<div class=bar><i style='width:%s%%'></i></div><small>%s%%</small>" % (r["pct"], r["pct"])) if r.get("pct") is not None else "") for r in s["stats"]))
-        if s.get("clipblocks") is not None:
-            for b in s["clipblocks"]:
-                body.append("<section class=cb><h3>%s</h3><div class=fr>%s</div><dl>%s</dl></section>" % (e(b["name"]), "".join("<span><img alt='%s' src='%s'><small>%s · frame %s</small></span>" % (
-                    e(f["kind"], quote=True), _img(f["path"]), e(f["kind"]), f["frame"]) for f in b["frames"]), "".join("<dt>%s</dt><dd>%s</dd>" % (e(k), e(str(v))) for k, v in b["kv"])))
-    body.append("<p class=foot>Issued %s by 2T5 DIT+ %s. Revision %s. A correction is a new revision; this file is not edited.</p>%s" % (time.strftime("%Y-%m-%d %H:%M"), VERSION, doc.get("rev", 1), brand.footer_html()))
-    css = reports.CSS % reports.ACCENT + brand.CSS + """
-.hd{display:flex;gap:16px;align-items:center;border-bottom:2px solid var(--accent);padding-bottom:10px}.logo{height:42px}.prod{font-size:18px;font-weight:650}
-.tg{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:14px}.tc{margin:0;border:1px solid var(--line);background:var(--surface);padding:8px;break-inside:avoid}
-.fr{display:flex;gap:4px}.fr span{flex:1;min-width:0}.fr img{width:100%;display:block;border-radius:3px}.fr small{display:block;color:var(--muted);font-size:10.5px}
-figcaption{font-size:12px;margin-top:6px}.ok{color:var(--ok)}.bad{color:var(--warn);font-weight:650}.cb{break-inside:avoid;margin:12px 0}.cb h3{margin:0 0 6px;font-size:14px}.none{color:var(--muted)}
-ul.tree{list-style:none;padding-left:14px;font-size:12.5px}ul.tree ul{list-style:none;padding-left:16px;border-left:1px solid var(--line)}.src{color:var(--muted);font-size:11px;overflow-wrap:anywhere}.mono{font-family:ui-monospace,Menlo,monospace;font-size:11px}
-dl.card{grid-template-columns:42% 1fr;font-size:11.5px;margin-top:6px}dl.card dt,dl.card dd{padding:2px 6px}td.ic{width:96px;padding:2px}td.ic img,td.ic svg{width:96px;display:block}.gal{display:flex;flex-wrap:wrap;gap:10px}.gt{margin:0;width:200px;break-inside:avoid}.gt img,.gt svg{width:100%;display:block;border-radius:3px}.gt figcaption{font-size:11px;text-align:center;overflow-wrap:anywhere}
-.barc{width:34%}.bar{display:inline-block;width:70%;height:9px;background:var(--line);border-radius:2px;vertical-align:middle}.bar i{display:block;height:100%;background:var(--accent);border-radius:2px}.barc small{margin-left:6px;color:var(--muted)}
-@media print{body{background:#fff;padding:8mm}.tg{grid-template-columns:repeat(2,1fr)}}"""
-    return ("<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>%s</title><style>%s</style><main>%s</main>" % (
-        e(doc["title"]), css, "".join(body))).encode()
+    return reportdoc.render_html(doc)
 
 
 def render_pdf(doc):
-    from reportlab.lib.pagesizes import A4, landscape
-    from reportlab.lib import colors
-    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-    from reportlab.lib.units import mm
-    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, Image, KeepTogether
-    st = getSampleStyleSheet()
-    small = ParagraphStyle("s", parent=st["BodyText"], fontSize=7, leading=8.5)
-    h2 = ParagraphStyle("h2", parent=st["Heading4"], textColor=colors.HexColor("#5f636c"), spaceBefore=10, fontSize=9)
-    P = lambda t, s=small: Paragraph(html.escape(str(t if t is not None else "")), s)
-    buf = io.BytesIO()
-    d = SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=10 * mm, rightMargin=10 * mm, topMargin=10 * mm, bottomMargin=15 * mm, title=doc["title"], author="2T5 DIT+")
-    hd = doc.get("header") or {}
-    fl = [brand.pdf_header(), Spacer(1, 4), Paragraph("<font color='%s'><b>%s</b></font> &nbsp; %s" % (reports.ACCENT, html.escape(hd.get("company") or ""), html.escape(hd.get("production") or "")), st["BodyText"]),
-          P(" · ".join(x for x in [hd.get("client"), "%s to %s" % (hd["date_from"], hd["date_to"]) if hd.get("date_from") else None, hd.get("contact")] if x)),
-          Paragraph(html.escape(doc["title"]), st["Title"]), Paragraph(html.escape(doc["subtitle"]), st["BodyText"])]
-    ts = TableStyle([("GRID", (0, 0), (-1, -1), .25, colors.HexColor("#d6d3cc")), ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#faf9f7")), ("VALIGN", (0, 0), (-1, -1), "TOP")])
-    def _kvt(kv):
-        k = Table([[P(a), P(b)] for a, b in kv], colWidths=[40 * mm, 90 * mm]); k.setStyle(ts); return k
-    def frames(fr, w=62 * mm):
-        cells = []
-        for f in fr:
-            try:
-                cells.append(Image(f["path"], width=w, height=w * 9 / 16))
-            except Exception:
-                cells.append(P("no frame"))
-        return Table([cells], hAlign="LEFT") if cells else P("no frames")
-    for s in doc["sections"]:
-        fl.append(Paragraph(html.escape(s["h"]).upper(), h2))
-        for p in s.get("paras") or []:
-            if p: fl.append(P(p))
-        if s.get("links"):
-            fl.append(P("Clips with: " + " · ".join("%s %s" % (lk["label"], lk["count"]) for lk in s["links"])))
-        if s.get("kv"):
-            t = Table([[P(k), P(v)] for k, v in s["kv"]], colWidths=[55 * mm, 200 * mm]); t.setStyle(ts); fl.append(t)
-        if s.get("table"):
-            tb = s["table"]
-            def _pc(x):
-                if isinstance(x, dict):
-                    try:
-                        return Image(x["img"], width=24 * mm, height=13.5 * mm) if x.get("img") and os.path.isfile(x["img"]) else P("media offline")
-                    except Exception:
-                        return P("media offline")
-                return P(x)
-            t = Table([[P(c) for c in tb["cols"]]] + [[_pc(x) for x in r] for r in tb["rows"]], repeatRows=1); t.setStyle(ts); fl.append(t)
-        if s.get("tree") is not None:
-            def _flat(n, depth, out):
-                f = n["file"]
-                out.append(Paragraph("&nbsp;" * 4 * depth + "<b>%s</b> %s%s" % (html.escape(n["name"]), reports._fmt_b(n["size"]), ("  Source: " + html.escape(f["source"]) + "".join("  %s %s" % (k, html.escape(v or "-")) for k, v in f["hashes"].items())) if f else ""), small))
-                for k in n["kids"]:
-                    _flat(k, depth + 1, out)
-            rows_ = []
-            _flat(s["tree"], 0, rows_)
-            fl.extend(rows_)
-        if s.get("gallery") is not None:
-            cells = []
-            for t in s["gallery"]:
-                try:
-                    im = Image(t["path"], width=44 * mm, height=44 * mm * 9 / 16) if t.get("path") and os.path.isfile(t["path"]) else P("media offline")
-                except Exception:
-                    im = P("media offline")
-                cells.append([im, P(t["name"])])
-            per = 6
-            rows = [[Table([[c[0]], [c[1]]], colWidths=[46 * mm]) for c in cells[i:i + per]] for i in range(0, len(cells), per)]
-            if rows:
-                tt = Table(rows, hAlign="LEFT"); fl.append(tt)
-        if s.get("stats") is not None:
-            from reportlab.graphics.shapes import Drawing, Rect
-            data = [[P(""), P("Clips"), P("Duration"), P("Size"), P("")]]
-            for r in s["stats"]:
-                bar = ""
-                if r.get("pct") is not None:
-                    bar = Drawing(60 * mm, 3 * mm); bar.add(Rect(0, 0, 40 * mm, 3 * mm, fillColor=colors.HexColor("#e5e3de"), strokeColor=None)); bar.add(Rect(0, 0, 40 * mm * r["pct"] / 100.0, 3 * mm, fillColor=colors.HexColor(reports.ACCENT), strokeColor=None))
-                data.append([P(r["label"]), P(r["clips"]), P(reports._dur(r["sec"]) if r["sec"] else ""), P(reports._fmt_b(r["bytes"])), bar])
-            t = Table(data, colWidths=[60 * mm, 20 * mm, 30 * mm, 30 * mm, 60 * mm]); t.setStyle(ts); fl.append(t)
-        for t in s.get("thumbs") or []:
-            fl.append(KeepTogether([P("%s   %s   [%s]" % (t["name"], t["line"], t["verified"]), ParagraphStyle("b", parent=small, fontSize=8, fontName="Helvetica-Bold")), frames(t["frames"], 56 * mm)] + ([_kvt(t["kv"])] if t.get("kv") else []) + [Spacer(1, 4)]))
-        for b in s.get("clipblocks") or []:
-            kv = Table([[P(k), P(v)] for k, v in b["kv"]], colWidths=[40 * mm, 90 * mm]); kv.setStyle(ts)
-            fl.append(KeepTogether([P(b["name"], ParagraphStyle("b", parent=small, fontSize=9, fontName="Helvetica-Bold")), frames(b["frames"], 56 * mm), kv, Spacer(1, 6)]))
-    fl.append(P("Issued %s by 2T5 DIT+ %s. Revision %s. A correction is a new revision." % (time.strftime("%Y-%m-%d %H:%M"), VERSION, doc.get("rev", 1))))
-    d.build(fl, onFirstPage=brand.pdf_footer, onLaterPages=brand.pdf_footer)   # BRAND: "Made with 2T5 DIT+ · 2T5 Film" on every page
-    return buf.getvalue()
+    return reportdoc.render_pdf(doc)
 
 
 def _use_renderers():

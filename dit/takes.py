@@ -147,33 +147,25 @@ def group(files):
             used.add(m["rel"])
         takes.append(_agg(members, kind, basis, note, sidecars, flags))
 
-    # GoPro chapters
-    g = {}
-    for f in files:
-        m = GOPRO.match(os.path.basename(f["rel"]))
-        if not m:
+    # GoPro chapters, proxies, thumbnails and RAW audio, and burst / time-lapse series (the naming rules live in gopro.py)
+    from . import gopro
+    byrel = {f["rel"]: f for f in files}
+    for gt in gopro.group(files):
+        mem = [byrel[r] for r in gt["members"]]
+        side = [byrel[r] for r in gt["sidecars"]]
+        if gt["kind"] == "series":
+            tk = _agg(mem, "series", "same burst / time-lapse group number", "", (), ())
+            for m in mem:
+                used.add(m["rel"])
+            tk["gopro"] = gt
+            takes.append(tk)
             continue
-        if m.group(3):
-            num, chap, kindl = m.group(3), int(m.group(2)), m.group(1).upper()
-        elif m.group(4):
-            num, chap, kindl = m.group(4), 0, "H"
-        else:
-            num, chap, kindl = m.group(6), int(m.group(5)), "H"
-        ext = m.group(7).upper()
-        g.setdefault((os.path.dirname(f["rel"]), num), []).append((chap, ext, kindl, f))
-    for (d, num), items in sorted(g.items()):
-        vids = sorted([(c, f) for c, e, k, f in items if e == "MP4" and k != "L"], key=lambda x: x[0])
-        side = [f for c, e, k, f in items if not (e == "MP4" and k != "L")]
-        if not vids:
+        if len(mem) == 1 and not side:
             continue
-        chaps = [c for c, _ in vids]
-        miss = [c for c in range(min(chaps), max(chaps) + 1) if c not in chaps] if len(chaps) > 1 else []
-        note = ("chapter %s missing" % ", ".join("%02d" % c for c in miss)) if miss else ""
-        if len(vids) == 1 and not side:
-            continue
-        mem = [f for _, f in vids]
-        fl = ([("chapter %s missing: the take is incomplete" % ", ".join("%02d" % c for c in miss))] if miss else []) + (sanity(mem) if len(mem) > 1 else [])
-        take(mem, "chapters" if len(vids) > 1 else "single", "file number %s, chapters in name order" % num, note, side, fl)
+        note = ("chapter %s missing" % ", ".join("%02d" % c for c in gt["missing"])) if gt["missing"] else ""
+        fl = ([("chapter %s missing: the take is incomplete" % ", ".join("%02d" % c for c in gt["missing"]))] if gt["missing"] else []) + (sanity(mem) if len(mem) > 1 else [])
+        take(mem, "chapters" if len(mem) > 1 else "single", "file number %s, chapters in name order" % gt["number"], note, side, fl)
+        takes[-1]["gopro"] = gt
 
     # Insta360
     ins = {}

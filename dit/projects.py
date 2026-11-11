@@ -249,6 +249,16 @@ def add_day(pid, date=None, label=""):
     return did
 
 
+def next_camera_label(pid):
+    """The first free 'Cam A', 'Cam B' ... of a project (used by the one-step 'add the detected camera' offer)."""
+    have = {r["label"] for r in db.q("SELECT label FROM camera WHERE project_id=?", (pid,))}
+    for i in range(26):
+        lab = "Cam " + chr(65 + i)
+        if lab not in have:
+            return lab
+    return "Cam %d" % (len(have) + 1)
+
+
 def add_camera(pid, label, brand="", model="", body_serial="", gear_uid=None, operator="", formats="", colour="", body_match_ok=False, lenses=(), model_id=None):
     label = (label or "").strip()
     if not label: raise Refused("a camera needs a name such as Cam A")

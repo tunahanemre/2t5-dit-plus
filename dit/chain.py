@@ -1850,6 +1850,30 @@ class Hub:
             self._settle(job_id, j, None, {})
         return db.one("SELECT * FROM job WHERE id=?", (job_id,))
 
+    def detected_offer(self, job):
+        """For a card whose own files name the camera but whose project has none for it: {label, camera_label, maker, model} (the ONE prefilled step), else None."""
+        if not job or job["identity"] != "unresolved":
+            return None
+        try:
+            g = json.loads(job.get("guess_json") or "{}")
+        except ValueError:
+            return None
+        det = ident.detect(((g.get("evidence") or {}).get("items")) or [])
+        if not det:
+            return None
+        from . import projects
+        return {"label": det["label"], "camera_label": projects.next_camera_label(job["project_id"]), "maker": det.get("maker") or "", "model": det.get("model") or det["label"]}
+
+    def resolve_detected(self, job_id):
+        """One click: add the camera the card's files name to the project (name, brand and model prefilled from the detection) and file this card under it (resolve_identity)."""
+        job = db.one("SELECT * FROM job WHERE id=?", (job_id,))
+        offer = self.detected_offer(job)
+        if not offer:
+            raise ValueError("this card has no detected camera to add")
+        from . import projects
+        cid = projects.add_camera(job["project_id"], offer["camera_label"], offer["maker"], offer["model"])
+        return self.resolve_identity(job_id, cid)
+
     def sync_layout(self, job_id):
         """Move a resolved job's folders from _UNRESOLVED into place on every connected drive. A rename on the same drive:
         checksums unchanged, nothing re-copied, a taken name gets a new folder (-2)."""

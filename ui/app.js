@@ -65,6 +65,19 @@ function detectedHtml(d, family) {
 }
 
 /* ---------- action cards ---------- */
+/* one readable local format for any ISO stamp shown to a person: "11 Nov 2026, 12:50". A naive stamp is local time; a trailing Z is UTC and is converted. */
+function localTs(s) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?(Z)?/.exec(String(s || ''));
+  if (!m) return String(s || '');
+  const d = m[7] ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0))) : new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0));
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getDate()} ${MON[d.getMonth()]} ${d.getFullYear()}, ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+/* the evidence of a camera rule as small chips: "cards ✓ · fs ✓ · naming ? ..." (official doc and sample file = ✓, unverified = ?); the word is the tooltip */
+function evChips(ev) {
+  return Object.entries(ev || {}).map(([k, x]) => `<span class="evc ${x === 'unverified' ? 'ev-q' : 'ev-ok'}" title="${esc(k)}: ${esc(x)}">${esc(k)}&nbsp;${x === 'unverified' ? '?' : '✓'}</span>`).join(' ');
+}
 function cls(c) { return c.safe ? 'safe' : (c.state === 'one_copy' || c.state === 'attention' || c.state === 'mhl_error' || c.state === 'failed' || c.state === 'blocked') ? 'badc' : (c.state === 'paused' || c.state === 'waiting' || c.state === 'waiting_copy' || c.identity === 'unresolved') ? 'warnc' : ''; }
 function copiesHtml(c) {
   return '<div class="copies">' + (c.copies || []).map((d) => {
@@ -102,7 +115,12 @@ function cardCard(c) {
   if (c.state === 'waiting' && !setup) notes += `<div class="note warn" data-waiting><b>Waiting for a backup drive.</b> Nothing has been copied. ${(S.st && S.st.settings && S.st.settings.card_start === 'auto') ? 'It starts by itself when a backup drive is connected.' : 'Connect or choose a backup drive, then press Start offload.'}${(c.backup_choices || []).length ? ' Choose one below.' : ''}</div>`;
   if (c.state === 'paused' || c.state === 'blocked') notes += `<div class="note">${esc(c.reason || '')}</div>`;
   if (c.detected && c.detected.line) notes += detectedHtml(c.detected, c.family);
-  if (c.identity === 'unresolved' && c.copied) notes += `<div class="note"><b>Copied, identity needs you.</b> ${esc(c.identity_reason || '')} Filed under _UNRESOLVED on both drives until you choose.</div>`;
+  if (c.identity === 'unresolved' && c.copied) {
+    const why = String(c.identity_reason || '').trim().replace(/[^.!?]$/, '$&.');          /* a sentence always ends with a period (the old text ran into "Filed under") */
+    notes += c.identity_offer
+      ? `<div class="note"><b>Copied.</b> ${esc(c.identity_offer.label)} was detected from the card's own files; this project has no camera for it yet. Filed under _UNRESOLVED on both drives until you add it.</div>`
+      : `<div class="note"><b>Copied, identity needs you.</b> ${esc(why)} Filed under _UNRESOLVED on both drives until you choose.</div>`;
+  }
   /* the card-safety and sound-sync alert kinds live in the alerts drawer and in the tile's fixed row and chips: never as a note block (the tile must not grow or shrink when one is raised) */
   const TILE_QUIET = ['one_copy', 'no_drive', 'unresolved_identity', 'safe', 'decode_failed', 'decode_warn', 'clearance_withdrawn', 'clearance_invalid', 'gaps_open', 'gaps_at_close', 'sync_unmatched_picture', 'sync_unmatched_sound', 'sync_waiting', 'sync_sound_card', 'sync_drift', 'sync_tc_jam', 'sync_not_placed'];
   (c.alerts || []).filter((a) => !TILE_QUIET.includes(a.kind)).forEach((a) => { notes += `<div class="note ${a.level === 'bad' ? 'bad' : ''}">${esc(a.text)}</div>`; });
@@ -116,7 +134,8 @@ function cardCard(c) {
     } else {
       if (c.state === 'running') btn.push(`<button class="btn" data-a="pause" data-id="${c.job_id}">Pause</button>`);
       if (c.job_id && ['paused', 'blocked', 'failed', 'one_copy', 'attention', 'mhl_error', 'waiting'].includes(c.state)) btn.push(`<button class="btn${c.state === 'mhl_error' ? ' pri' : ''}" data-a="retry" data-id="${c.job_id}">${c.state === 'mhl_error' ? 'Retry MHL' : 'Retry'}</button>`);
-      if (c.can_resolve) btn.push(`<button class="btn pri" data-a="resolve" data-id="${c.job_id}">Choose camera</button>`);
+      if (c.can_resolve && c.identity_offer) btn.push(`<button class="btn pri" data-a="resolvedet" data-id="${c.job_id}">Add ${esc(c.identity_offer.label)} as ${esc(c.identity_offer.camera_label)} and file this card under it</button>`);
+      if (c.can_resolve) btn.push(`<button class="btn${c.identity_offer ? '' : ' pri'}" data-a="resolve" data-id="${c.job_id}">Choose camera</button>`);
     }
   }
   if (c.job_id && !S.ro) btn.push(`<button class="btn" data-a="mkproxy" data-id="${c.job_id}" title="Make proxies or dailies of this card">Proxies</button>`);
@@ -297,8 +316,8 @@ async function viewSetup() {
   S.proj = S.st.project ? await api('/project/' + S.st.project.id) : null;
   const disabled = S.ro ? 'disabled' : '';
   $("#main").innerHTML = `${window.DITReady ? DITReady.panel() : ""}<div class="muted small" id="pj-moved" style="grid-column:1/-1">Project settings moved to the <button type="button" class="linkbtn" data-go="project">Project tab</button>.</div>
-  ${gear.assets_url ? `<h2 class="sec">Gear</h2><div class="panel"><div class="row"><button class="btn" data-a="gearrefresh" ${disabled}>Refresh gear list</button><span class="muted">${gear.gear.length} items saved · last refresh ${esc(gear.last_refresh || 'never')} · ${gear.pending} added on set, waiting to be sent to the gear list</span></div></div>` : ''}
-  <h2 class="sec">Camera models (built in)</h2><details class="panel sec2"><summary>Show the ${cat.models.length} models we know</summary><table><tr><th>Model</th><th>Gear items (serial)</th><th>Card slots</th><th>File systems</th><th>HFS+</th><th>Split / spanned clips</th><th>Rule</th><th>Evidence</th></tr>${cat.models.map((m) => `<tr><td>${esc(m.brand)} ${esc(m.model)}</td><td>${m.units.length ? m.units.map((o) => esc(o.code || o.uid) + ' · ' + (o.serial ? esc(o.serial) : '<span class="muted">no serial in the gear list</span>')).join('<br>') : ''}</td><td>${esc(m.slots)}</td><td>${esc(m.fs)}</td><td>${m.hfs ? 'yes' : 'no'}</td><td>${esc(m.split)}</td><td>${esc(m.rule)}</td><td>${Object.entries(m.ev).map(([k, x]) => esc(k) + ': ' + esc(x)).join('<br>')}</td></tr>`).join('')}</table><div class="muted small">Evidence words: official doc, sample file, unverified. No real camera sample has been opened yet.</div></details>`;
+  ${gear.assets_url ? `<h2 class="sec">Gear</h2><div class="panel"><div class="row"><button class="btn" data-a="gearrefresh" ${disabled}>Refresh gear list</button><span class="muted">${gear.gear.length} items saved · last refresh ${esc(gear.last_refresh ? localTs(gear.last_refresh) : 'never')} ·${gear.pending} added on set, waiting to be sent to the gear list</span></div></div>` : ''}
+  <h2 class="sec">Camera models (built in)</h2><details class="panel sec2"><summary>Show the ${cat.models.length} models we know</summary><table><tr><th>Model</th><th>Gear items (serial)</th><th>Card slots</th><th>File systems</th><th>HFS+</th><th>Split / spanned clips</th><th>Rule</th><th>Evidence</th></tr>${cat.models.map((m) => `<tr><td>${esc(m.brand)} ${esc(m.model)}</td><td>${m.units.length ? m.units.map((o) => esc(o.code || o.uid) + ' · ' + (o.serial ? esc(o.serial) : '<span class="muted">no serial in the gear list</span>')).join('<br>') : ''}</td><td>${esc(m.slots)}</td><td>${esc(m.fs)}</td><td>${m.hfs ? 'yes' : 'no'}</td><td>${esc(m.split)}</td><td>${esc(m.rule)}</td><td class="evs">${evChips(m.ev)}</td></tr>`).join('')}</table><div class="muted small">Evidence words: official doc, sample file, unverified. No real camera sample has been opened yet.</div></details>`;
 }
 
 /* Settings is a rail tab with five pages (Setup, Alerts, Group, Agents, System); Sync is a rail tab with two (Lanes, Match). "settings" / "sync" alone open the page this viewer used last. */
@@ -510,6 +529,7 @@ document.addEventListener('click', async (e) => {
     case 'pause': return act(`/job/${id}/pause`, {}, 'Pausing');
     case 'retry': return act(`/job/${id}/retry`, {}, 'Retrying');
     case 'resolve': { const j = S.st.cards.find((c) => c.job_id == id); S.form = j ? { key: j.key } : { key: 'job' + id, standalone: true, job: +id }; if (!S.proj) { const p = S.st.project; if (p) S.proj = await api('/project/' + p.id); } if (S.view !== 'offload') await show('offload'); S.sig.clear(); patchCards(S.st.cards); return; }
+    case 'resolvedet': { const r = await act(`/job/${id}/resolve-detected`, {}, 'Camera added and card filed'); if (r) { S.form = null; S.sig.clear(); } return; }
     case 'cancelform': S.form = null; S.sig.clear(); return patchCards(S.st.cards);
     case 'doresolve': { const r = await act(`/job/${id}/resolve`, { camera_id: +v('#rf-cam'), card_label: v('#rf-card'), operator: v('#rf-op'), write_id_file: $('#rf-id').checked }, 'Filed'); if (r) { S.form = null; S.sig.clear(); } return; }
     case 'rfaddcam': {

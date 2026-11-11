@@ -3,7 +3,7 @@ plus ALE and the Resolve handover folder. A report, once issued, is fixed: a cor
 revision file is never overwritten. Reports also go to _REPORTS/ on every complete copy drive."""
 from __future__ import annotations
 import base64, csv, hashlib, html, io, json, os, time
-from . import config, db, guard, ident, audit, takes, node, brand, VERSION
+from . import config, db, guard, ident, audit, takes, node, brand, categories, VERSION
 
 ACCENT = "#2a56d4"
 THUMB_CAP_HTML = 150     # the card report embeds a picture for the first N clips only (file size); a note says so when more exist
@@ -28,6 +28,36 @@ def _safe(s):
 
 
 # ---------- document models -------------------------------------------------
+_STILL = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".dng", ".cr3", ".arw", ".nef", ".exr", ".dpx", ".gpr", ".heic", ".insp"}
+
+
+def _group_of(rel, tech):
+    """Which clips table a file belongs in: 'video', 'sound', 'still', or None (a sidecar, a document, a system file: listed in the appendix only)."""
+    ext = os.path.splitext(rel)[1].lower()
+    if ext in _STILL:
+        return "still"
+    cat = categories.category(rel, tech)
+    return {"video": "video", "audio": "sound"}.get(cat)
+
+
+def _day_nice(d):
+    try:
+        t = time.strptime(str(d)[:10], "%Y-%m-%d")
+        return time.strftime("%a %d %b %Y", t)
+    except ValueError:
+        return str(d or "")
+
+
+def _ago(a, b):
+    """'19 min 9 s' between two ISO local stamps, '' when unknown."""
+    try:
+        s = time.mktime(time.strptime(b[:19], "%Y-%m-%dT%H:%M:%S")) - time.mktime(time.strptime(a[:19], "%Y-%m-%dT%H:%M:%S"))
+    except (ValueError, TypeError):
+        return ""
+    s = int(s)
+    return ("%d h %02d min" % (s // 3600, (s // 60) % 60)) if s >= 3600 else ("%d min %02d s" % (s // 60, s % 60))
+
+
 def _card_doc(job_id):
     j = db.one("SELECT * FROM job WHERE id=?", (job_id,))
     proj = db.one("SELECT * FROM project WHERE id=?", (j["project_id"],))
@@ -43,32 +73,47 @@ def _card_doc(job_id):
     roles = [d["role"] for d in dests]
     g = json.loads(j.get("guess_json") or "{}")
     ev = (g.get("evidence") or {}).get("items") or []
+    det = ident.detect(ev)                                                    # what the card's OWN files say the camera is (sidecar model + clip metadata outweigh folder guesses)
     comp = [d for d in dests if d["state"] == "complete"]
     status = "SAFE: two verified copies" if j["state"] == "done" else ("ONE COPY ONLY - not safe to eject or format" if j["state"] == "one_copy" else j["state"].upper())
     flags = []
     if j["state"] != "done": flags.append(status + (": " + j["reason"] if j.get("reason") else ""))
-    if j["identity"] == "unresolved": flags.append("Identity not resolved: " + (j.get("identity_reason") or ""))
+    if j["identity"] == "unresolved":
+        flags.append(("Camera detected as %s from the card's own files. The project has no camera for it yet, so this card is filed under _UNRESOLVED until one is added." % det["label"]) if det
+                     else "Identity not resolved: " + (j.get("identity_reason") or ""))
     if j["source_verified"] == 0: flags.append("Source re-read differed from the copy hash.")
-    clip_rows, nf = [], 0
+    nf = 0
     info = {}
     for c in clips:
         m = json.loads(c["meta_json"]) if c.get("meta_json") else {}
         info[c["rel"]] = (c, m, m.get("technical") or {})
     # split and chaptered files are ONE take (docs/TAKES.md); every file keeps its own hash and copy status under it
     tks = takes.group([{"rel": r, "size": i[0]["size"], "tech": i[2]} for r, i in info.items()])
+    take_of = {}
+    for tk in tks:
+        for r in tk["members"] + tk["sidecars"]:
+            take_of[r] = tk
+
     def _row(c, m, t):
+        ex = t.get("fps_expected")
         return {"name": c["rel"], "size": c["size"], "duration": _dur(t.get("duration")), "tc_in": t.get("timecode") or "", "tc_out": t.get("tc_out") or "",
-                "fps": ("%s%s" % (t.get("fps"), (" (NOT %s)" % (t.get("fps_expected") or "the project rate")) if t.get("fps_flag") else "")) if t.get("fps") else "", "codec": t.get("codec") or "",
+                "fps": ("%s%s" % (t.get("fps"), (" (NOT %s)" % (ex or "the project rate")) if t.get("fps_flag") else "")) if t.get("fps") else "", "fps_val": t.get("fps"),
+                "fps_note": (("not %g" % float(ex)) if ex else "not the project rate") if t.get("fps_flag") else "", "codec": t.get("codec") or "",
                 "res": ("%sx%s" % (t.get("width"), t.get("height"))) if t.get("width") else "", "camera": t.get("camera") or "", "lens": m.get("lens") or "",
-                "checksum": c["src_hash"] or "", "note": t.get("note") or "", "thumb": c.get("thumb"),
+                "checksum": c["src_hash"] or "", "note": t.get("note") or "", "thumb": c.get("thumb"), "name_disp": os.path.basename(c["rel"]), "sub": [],
                 **{"v_" + r: ver.get((c["rel"], r), "-") for r in roles}}
+    groups = {"video": [], "sound": [], "still": []}
     for tk in tks:
         mem = tk["members"]
         c, m, t = info[mem[0]]
+        grp = _group_of(mem[0], t)
+        if not grp:
+            continue                                                          # not a clip: it is in the appendix file list
         row = _row(c, m, t)
         if t.get("fps_flag"): nf += 1
+        gp = tk.get("gopro")
+        allr = mem + tk["sidecars"]
         if len(mem) > 1 or tk["sidecars"]:
-            allr = mem + tk["sidecars"]
             durs = [info[r][2].get("duration") for r in mem if info[r][2].get("duration")]
             row.update(name=takes.title(tk), size=sum(info[r][0]["size"] or 0 for r in allr), duration=_dur(sum(float(d) for d in durs)) if durs else row["duration"],
                        tc_out=info[mem[-1]][2].get("tc_out") or row["tc_out"], checksum=info[mem[0]][0]["src_hash"] or "",
@@ -77,47 +122,65 @@ def _card_doc(job_id):
                 st = {ver.get((x, r), "-") for x in allr}
                 row["v_" + r] = "verified" if st == {"verified"} else "; ".join(sorted(st))
             row["files_list"] = ["%s %s %s" % (os.path.basename(x), info[x][0]["size"], info[x][0]["src_hash"] or "") for x in allr]
-        clip_rows.append(row)
+        if gp and tk["kind"] == "series":
+            row.update(name_disp="%s · %d photos" % (gp["label"], len(mem)), res=row["res"], sub=["%s–%s" % (os.path.basename(mem[0]), os.path.basename(mem[-1]))], duration="", tc_in="", tc_out="")
+        elif gp:
+            row["name_disp"] = gp["label"]
+            row["sub"] = ([("%d chapters" % gp["chapters"])] if gp["chapters"] > 1 else []) + [gp["line"]] + ([gp["note"]] if gp["note"] else [])
+        elif len(mem) > 1:
+            row["sub"] = ["%d %s" % (len(mem), "chapters" if tk["kind"] == "chapters" else "parts")] + (["with %d sidecar file%s" % (len(tk["sidecars"]), "" if len(tk["sidecars"]) == 1 else "s")] if tk["sidecars"] else [])
+        elif tk["sidecars"]:
+            row["sub"] = ["with %d sidecar file%s" % (len(tk["sidecars"]), "" if len(tk["sidecars"]) == 1 else "s")]
+        elif os.path.dirname(mem[0]):
+            row["sub"] = [os.path.dirname(mem[0])]
+        flags += [x for x in tk.get("flags") or []]
+        groups[grp].append(row)
     n_files = len(info)
     if nf:
         rates = sorted({str(i[2].get("fps_expected")) for i in info.values() if i[2].get("fps_flag") and i[2].get("fps_expected")})
         flags.append("%d clip(s) are not %s fps." % (nf, " / ".join(rates)) if rates else "%d clip(s) are not at the project frame rate." % nf)
     errs = [e["text"] for e in db.q("SELECT text FROM event WHERE job_id=? AND kind IN ('dest_lost','quarantined','retry') ORDER BY id", (job_id,))]
     sec = []
-    sec.append({"h": "Camera and card", "kv": [
-        ("Camera", cam["label"] if cam else "not resolved"), ("Camera body", " ".join(x for x in ((gcam or {}).get("name") or ((cam or {}).get("brand") or "") + " " + ((cam or {}).get("model") or ""),) if x).strip()),
-        ("Camera asset", ((gcam or {}).get("code") or "") + (" / " + gcam["uid"] if gcam else "")), ("Body serial", (cam or {}).get("body_serial") or ""),
-        ("Lens", "; ".join(lenses)), ("Operator", j.get("operator") or ""), ("Card", j.get("card_label") or "not resolved"),
-        ("Card brand / model", ((card or {}).get("brand") or "") + " " + ((card or {}).get("model") or "")), ("Card asset", (gcard or {}).get("code") or ""),
-        ("Card serial (registered)", (card or {}).get("serial") or j.get("source_serial") or ""), ("Volume UUID", j.get("source_uuid") or ""), ("Volume name", j.get("source_name") or ""),
-        ("Capacity", _fmt_b((card or {}).get("capacity"))), ("Roll", j.get("roll") or "")]})
-    try:                                                                       # which card this roll was copied from (2026-11-09); the serial is labeled by where it came from
+    # ---- one "Camera and card" block: empty rows are dropped by the renderer, each fact appears once (the volume, its UUID, the capacity)
+    try:
         from . import cardinfo
-        ci = cardinfo.for_job(j)
-        if ci:
-            sec.append({"h": "Source card", "kv": [("Volume name", ci.get("volume_name") or ""), ("Brand", ci.get("brand") or ""), ("Model", ci.get("model") or ""),
-                                                   (("Reader serial" if ci.get("serial_kind") == "reader" else "Serial") if ci.get("serial") else "Serial",
-                                                    ci.get("serial") or "No serial could be read from this card or its reader."), ("Volume UUID", ci.get("volume_uuid") or ""),
-                                                   ("Capacity", _fmt_b(ci.get("capacity"))), ("File system", ci.get("filesystem") or "")]})
+        ci = cardinfo.for_job(j) or {}
     except Exception:
-        pass
-    sec.append({"h": "Offload", "kv": [("Started", j.get("started") or ""), ("Finished", j.get("finished") or ""), ("Files", j["total_files"]), ("Takes", ("%d (%d files: split, chaptered and paired files grouped)" % (len(tks), n_files)) if len(tks) != n_files else str(len(tks))), ("Total size", _fmt_b(j["total_bytes"])),
-                                       ("Checksum", j["algo"].upper()), ("Source verification", {1: "passed: the card re-read matches", 0: "FAILED: card re-read differs", None: "not performed"}[j["source_verified"]]),
-                                       ("Status", status)]})
+        ci = {}
+    body = " ".join(x for x in (((gcam or {}).get("name") or ((cam or {}).get("brand") or "") + " " + ((cam or {}).get("model") or "")),) if x).strip()
+    cap = (ci.get("capacity") or (card or {}).get("capacity") or 0)
+    serial = ci.get("serial") or (card or {}).get("serial") or j.get("source_serial") or ""
+    serial_label = ("Reader serial" if ci.get("serial_kind") == "reader" else "Card serial") if ci.get("serial") else "Card serial (registered)"
+    cam_rows = [("Camera", cam["label"] if cam else ((det["label"] + " (detected from the card's files)") if det else "not resolved")),
+                ("Identified from", "; ".join(det["basis"]) if (det and not cam) else ""),
+                ("Camera body", body), ("Camera asset", ((gcam or {}).get("code") or "") + (" / " + gcam["uid"] if gcam else "")), ("Body serial", (cam or {}).get("body_serial") or ""),
+                ("Lens", "; ".join(lenses)), ("Operator", j.get("operator") or ""), ("Card", j.get("card_label") or ""),
+                ("Card brand / model", (" ".join(x for x in (((card or {}).get("brand") or ci.get("brand") or ""), ((card or {}).get("model") or ci.get("model") or "")) if x))),
+                ("Card asset", (gcard or {}).get("code") or ""), (serial_label, serial or ("No serial could be read from this card or its reader." if ci else "")),
+                ("Volume name", ci.get("volume_name") or j.get("source_name") or ""), ("Volume UUID", ci.get("volume_uuid") or j.get("source_uuid") or ""),
+                ("Capacity", _fmt_b(cap) if cap else ""), ("File system", ci.get("filesystem") or ""), ("Roll", j.get("roll") or "")]
+    sec.append({"h": "Camera and card", "kv": [(k, v) for k, v in cam_rows if v not in (None, "")]})
+    off = [("Started", j.get("started") or ""), ("Finished", j.get("finished") or ""), ("Duration", _ago(j.get("started") or "", j.get("finished") or "")), ("Files", j["total_files"]),
+           ("Takes", ("%d (%d files: split, chaptered and paired files grouped)" % (len(tks), n_files)) if len(tks) != n_files else str(len(tks))), ("Total size", _fmt_b(j["total_bytes"])), ("Checksum", j["algo"].upper())]
+    sec.append({"h": "Offload", "kv": off})
     sec.append({"h": "Destinations", "table": {"cols": ["Copy", "Drive", "Path", "Verified files", "State", "MHL", "Official ascmhl check"],
         "rows": [[d["role"], d["drive_name"] or "-", os.path.join(d["root"] or "", d["rel_dir"] or ""), "%s/%s" % (d["verified_files"], j["total_files"]),
                   d["state"] + ((": " + d["reason"]) if d.get("reason") else ""), os.path.basename(d["mhl_path"] or "") or "-",
-                  {1: "passed", 0: "FAILED", None: "not run"}[d["mhl_ok"]]] for d in dests]}})
-    sec.append({"h": "How the camera was identified", "paras": [j.get("identity_reason") or "", "Decision: %s" % ((g.get("decision") or {}).get("reason") or "")],
-                "table": {"cols": ["Evidence", "Field", "Value", "Source"], "rows": [[e["kind"], e["field"], e["value"], e["source"]] for e in ev]} if ev else None})
+                  {1: "passed", 0: "FAILED", None: "not run"}[d["mhl_ok"]]] for d in dests],
+        "fmt": {2: "path", 4: "state", 5: "mhl", 6: "state"}, "hide": [1]}})        # the drive name is the first part of the short path: shown once
     if errs: sec.append({"h": "Errors and warnings", "paras": errs})
     try:
         from . import safetyreport
         flags += safetyreport.failed_flags(job_id)[:20]
-        sec.append(safetyreport.section(job_id))
+        ss = safetyreport.section(job_id, with_kv=False)                         # the decode / gap / cleared lines are in the summary: only the details are here
+        if ss.get("table") or ss.get("paras"):
+            sec.append(ss)
     except Exception:
         pass
-    sec.append({"h": "Clips", "clips": clip_rows, "roles": roles})
+    labels = {"video": "Clips", "sound": "Sound files", "still": "Stills"}
+    for gname in ("video", "sound", "still"):
+        if groups[gname]:
+            sec.append({"h": labels[gname], "clips": groups[gname], "roles": roles, "group": gname, "algo": j["algo"].upper()})
     try:                                                                  # sync status is advisory: one short box, never a flag, never a reason a card is "not safe"
         from . import syncstatus
         st = syncstatus.card(job_id)
@@ -142,11 +205,37 @@ def _card_doc(job_id):
         pass
     try:
         from . import reports2
-        sec.insert(0, reports2.summary(job_id, reports2._clip_info(job_id)[2], [d["role"] for d in comp]))
+        s0 = reports2.summary(job_id, reports2._clip_info(job_id)[2], [d["role"] for d in comp])
+        s0["kv"].insert(0, ("Status", status))
+        sec.insert(0, s0)
     except Exception:
-        pass
-    return {"level": "card", "ref": "job%d" % job_id, "project": proj["name"], "title": "Card report - %s" % (j.get("card_label") or j["source_name"]),
-            "subtitle": "%s · D%02d %s · %s" % (proj["name"], day["n"], day["date"], (cam or {}).get("label") or "camera not resolved"), "flags": flags, "sections": sec, "project_id": proj["id"]}
+        sec.insert(0, {"h": "Status", "kv": [("Status", status)]})
+    # ---- appendix: the full paths and names (what the Copy buttons copy), every file with its checksum, and the camera evidence
+    ap_paths = [["Card (source)", j.get("source_path") or ""]]
+    for d in dests:
+        ap_paths.append(["Copy %s folder" % d["role"], os.path.join(d["root"] or "", d["rel_dir"] or "")])
+        if d.get("mhl_path"):
+            ap_paths.append(["Copy %s MHL" % d["role"], d["mhl_path"]])
+    appendix = [{"h": "Full paths and names", "table": {"cols": ["Item", "Full path or name"], "rows": [r for r in ap_paths if r[1]], "fmt": {1: "mono"}}},
+                {"h": "All files and checksums", "table": {"cols": ["File", "Size", "Checksum (%s)" % j["algo"].upper(), "Take"] + ["Copy " + r for r in roles],
+                    "rows": [[r, _fmt_b(c["size"]), c["src_hash"] or "", (take_of[r].get("gopro") or {}).get("label") or (os.path.basename(take_of[r]["id"]) if r in take_of and len(take_of[r]["members"]) > 1 else "")] + [ver.get((r, ro), "-") for ro in roles]
+                             for r, (c, _m, _t) in sorted(info.items())],
+                    "fmt": {0: "mono", 2: "mono", **{4 + k: "state" for k in range(len(roles))}}}}]
+    if ev:
+        if det:
+            paras = ["Identified as %s: %s." % (det["label"], "; ".join(det["basis"]))]
+            if det.get("overruled"):
+                paras.append("Weaker folder and file-name guesses, overruled by the sidecar and the clip metadata: " + "; ".join(det["overruled"]) + ".")
+            if j["identity"] == "unresolved":
+                paras.append("When the card was read: %s" % (j.get("identity_reason") or ""))
+        else:
+            paras = [j.get("identity_reason") or "", "Decision: %s" % ((g.get("decision") or {}).get("reason") or "")]
+        appendix.append({"h": "How the camera was identified", "paras": [p for p in paras if p], "table": {"cols": ["Evidence", "Field", "Value", "Source"], "rows": [[e["kind"], e["field"], e["value"], e["source"]] for e in ev], "fmt": {2: "wrap"}}})
+    cardname = j.get("card_label") or j["source_name"]
+    meta = [("Project", proj["name"]), ("Day", "D%02d · %s" % (day["n"], _day_nice(day["date"]))), ("Card", cardname), ("Offloaded", j.get("started") or "")]
+    return {"level": "card", "ref": "job%d" % job_id, "project": proj["name"], "kind": "Card report", "name": cardname, "title": "Card report · %s" % cardname, "meta": meta,
+            "subtitle": "%s · D%02d %s · %s" % (proj["name"], day["n"], day["date"], (cam or {}).get("label") or (det or {}).get("label") or "camera not resolved"),
+            "flags": flags, "sections": sec, "appendix": appendix, "project_id": proj["id"]}
 
 
 def _day_doc(day_id):
@@ -175,7 +264,7 @@ def _day_doc(day_id):
     check = [("All cards verified on two copies", not outstanding), ("No unresolved identities", not any(j["identity"] == "unresolved" for j in jobs)),
              ("No source mismatches", not any(j["source_verified"] == 0 for j in jobs)), ("Reports and MHL on both drives", _mhl_on_both(jobs)),
              ("Every card cleared to format in the camera", bool(n_verified) and n_cleared == n_verified and not outstanding), ("No unexplained gaps", not open_gaps)]
-    return {"level": "day", "ref": "day%d" % day_id, "project": proj["name"], "title": "Shooting day report - D%02d" % day["n"], "subtitle": "%s · %s" % (proj["name"], day["date"]),
+    return {"level": "day", "ref": "day%d" % day_id, "project": proj["name"], "title": "Shooting day report - D%02d" % day["n"], "kind": "Shooting day report", "name": "D%02d" % day["n"], "meta": [("Project", proj["name"]), ("Date", day["date"]), ("Cards", len(jobs)), ("Total size", _fmt_b(tot))], "subtitle": "%s · %s" % (proj["name"], day["date"]),
             "flags": (["Cards outstanding: " + "; ".join(outstanding)] if outstanding else []), "project_id": proj["id"],
             "sections": [{"h": "Totals", "kv": [("Cards", len(jobs)), ("Files", files), ("Total size", _fmt_b(tot)), ("Day status", day["status"]), ("Cleared to format in the camera", "%d of %d cards" % (n_cleared, n_verified))]},
                          {"h": "Cards", "table": {"cols": ["Camera", "Card", "Roll", "Operator", "Files", "Size", "Status", "Cleared"], "rows": rows}},
@@ -212,7 +301,7 @@ def _project_doc(project_id):
         obj_sec = locate_report.project_sections(project_id)
     except Exception:
         obj_sec = []
-    return {"level": "project", "ref": "project%d" % project_id, "project": proj["name"], "title": "Project report", "subtitle": proj["name"], "flags": [], "project_id": project_id,
+    return {"level": "project", "ref": "project%d" % project_id, "project": proj["name"], "title": "Project report", "kind": "Project report", "name": proj["name"], "meta": [("Project", proj["name"]), ("Shooting days", len(days))], "subtitle": proj["name"], "flags": [], "project_id": project_id,
             "sections": [{"h": "Totals", "kv": [("Shooting days", len(days)), ("Cards", sum(d["cards"] for d in days)), ("Total size", _fmt_b(sum(d["b"] for d in days)))]},
                          {"h": "Days", "table": {"cols": ["Day", "Date", "Cards", "Size", "Status"], "rows": [["D%02d" % d["n"], d["date"], d["cards"], _fmt_b(d["b"]), d["status"]] for d in days]}},
                          {"h": "Cameras", "table": {"cols": ["Camera", "Brand / model", "Body serial", "Operator", "Formats"], "rows": [[c["label"], "%s %s" % (c.get("brand") or "", c.get("model") or ""), c.get("body_serial") or "", c.get("operator") or "", c.get("formats") or ""] for c in cams]}},
@@ -236,20 +325,14 @@ def _clip_doc(job_id, rel):
         obj_sec = locate_report.clip_sections(job_id, rel)
     except Exception:
         obj_sec = []
-    return {"level": "clip", "ref": "job%d-%s" % (job_id, _safe(rel)), "project": m.get("project") or "", "title": "Clip report", "subtitle": rel, "flags": [t["note"]] if t.get("note") else [],
+    return {"level": "clip", "ref": "job%d-%s" % (job_id, _safe(rel)), "project": m.get("project") or "", "title": "Clip report", "kind": "Clip report", "name": os.path.basename(rel), "meta": [("Project", m.get("project") or ""), ("Day", m.get("shooting_day") or ""), ("Card", (m.get("card") or {}).get("label") or ""), ("Camera", (m.get("camera") or {}).get("label") or "")], "subtitle": rel, "flags": [t["note"]] if t.get("note") else [],
             "sections": [{"h": "Clip", "kv": kv}, *obj_sec], "project_id": db.one("SELECT project_id p FROM job WHERE id=?", (job_id,))["p"], "thumb": c and c.get("thumb")}
 
 
 # ---------- renderers -------------------------------------------------------
-CSS = """:root{--bg:#f6f5f2;--ink:#1c1e22;--muted:#5f636c;--line:#e5e3de;--surface:#fff;--accent:%s;--warn:#b7791f;--ok:#2c8a57}
-@media (prefers-color-scheme:dark){:root{--bg:#111215;--ink:#e9eaec;--muted:#a0a4ad;--line:#2a2c32;--surface:#18191d;--accent:#8ba6ff;--warn:#e0a73e;--ok:#52c18a}}
-body{background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,sans-serif;margin:0;padding:24px}main{max-width:1100px;margin:auto}
-.brand{font-weight:700;letter-spacing:.04em;color:var(--accent)}h1{margin:.2em 0 0;font-size:24px}.sub{color:var(--muted);margin:0 0 16px}
-h2{font-size:12px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);margin:26px 0 8px}
-table{border-collapse:collapse;width:100%%;background:var(--surface);border:1px solid var(--line);font-size:12.5px}th,td{padding:6px 9px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;overflow-wrap:anywhere}th{color:var(--muted);font-weight:600}
-dl{display:grid;grid-template-columns:minmax(140px,28%%) 1fr;background:var(--surface);border:1px solid var(--line);margin:0}dt,dd{margin:0;padding:6px 10px;border-bottom:1px solid var(--line)}dt{color:var(--muted)}
-.flag{border-left:3px solid var(--warn);background:color-mix(in srgb,var(--warn) 10%%,transparent);padding:8px 12px;margin:6px 0}img.t{width:96px;border-radius:4px;display:block}
-.foot{color:var(--muted);font-size:11.5px;margin-top:30px}.mono{font-family:ui-monospace,Menlo,monospace}"""
+# The HTML and the PDF of EVERY report are drawn by dit/reportdoc.py (the 2T5 house document style). CSS and the helpers stay importable from here.
+from . import reportdoc
+CSS = reportdoc.CSS
 
 
 def _clip_cols(roles):
@@ -257,89 +340,18 @@ def _clip_cols(roles):
 
 
 def render_html(doc):
-    e = html.escape
-    out = ["<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>%s - %s</title><style>%s</style><main>" % (e(doc["title"]), e(doc["subtitle"]), CSS % ACCENT + brand.CSS),  # BRAND: 2T5 logo header + footer (dit/brand.py)
-           brand.header_html() + "<h1>%s</h1><p class=sub>%s</p>" % (e(doc["title"]), e(doc["subtitle"]))]
-    for f in doc.get("flags") or []:
-        out.append("<div class=flag>%s</div>" % e(f))
-    for s in doc["sections"]:
-        out.append("<h2>%s</h2>" % e(s["h"]))
-        for p in s.get("paras") or []:
-            if p: out.append("<p>%s</p>" % e(str(p)))
-        if s.get("links"):
-            lks = [("<a href='%s'>%s %s</a>" % (e(str(lk["href"]), quote=True), e(str(lk["label"])), e(str(lk["count"])))) if lk.get("href")
-                   else ("%s %s" % (e(str(lk["label"])), e(str(lk["count"])))) for lk in s["links"]]
-            out.append("<p class=obj-idx><b>Clips with:</b> " + " · ".join(lks) + "</p>")
-        if s.get("kv"):
-            out.append("<dl>" + "".join("<dt>%s</dt><dd>%s</dd>" % (e(str(k)), e(str(v if v is not None else ""))) for k, v in s["kv"]) + "</dl>")
-        if s.get("table"):
-            t = s["table"]
-            out.append("<table><tr>%s</tr>%s</table>" % ("".join("<th>%s</th>" % e(c) for c in t["cols"]), "".join("<tr>%s</tr>" % "".join("<td>%s</td>" % e(str(x if x is not None else "")) for x in r) for r in t["rows"])))
-        if s.get("clips") is not None:
-            cols = _clip_cols(s["roles"]); rows = []
-            for i, c in enumerate(s["clips"]):
-                img = ""
-                if c.get("thumb") and i < THUMB_CAP_HTML and os.path.isfile(c["thumb"]):
-                    img = "<img class=t alt='' src='data:image/jpeg;base64,%s'>" % base64.b64encode(open(c["thumb"], "rb").read()).decode()
-                cells = [img, c["name"], _fmt_b(c["size"]), c["duration"], c["tc_in"], c["tc_out"], c["fps"], c["codec"], c["res"], c["camera"], c["lens"], c["checksum"]] + [c.get("v_" + r, "") for r in s["roles"]]
-                if c.get("note"): cells[1] += " (%s)" % c["note"]
-                rows.append("<tr>%s</tr>" % "".join("<td%s>%s</td>" % (" class=mono" if k == 11 else "", x if k == 0 else e(str(x))) for k, x in enumerate(cells)))
-            out.append("<table><tr>%s</tr>%s</table>" % ("".join("<th>%s</th>" % e(c) for c in cols), "".join(rows)))
-            nth = sum(1 for c in s["clips"] if c.get("thumb"))
-            if nth > THUMB_CAP_HTML:
-                out.append("<p class=note>Pictures are shown for the first %d of %d clips in this report. The Thumbnails report is not limited this way.</p>" % (THUMB_CAP_HTML, len(s["clips"])))
-    if doc.get("thumb") and os.path.isfile(doc["thumb"]):
-        out.append("<h2>Frame</h2><img style='max-width:480px' alt='' src='data:image/jpeg;base64,%s'>" % base64.b64encode(open(doc["thumb"], "rb").read()).decode())
-    out.append("<p class=foot>Issued %s by 2T5 DIT+ %s. Revision %s. A correction is a new revision; this file is not edited.</p>%s</main>" % (time.strftime("%Y-%m-%d %H:%M"), VERSION, doc.get("rev", 1), brand.footer_html()))
-    return "".join(out).encode()
+    return reportdoc.render_html(doc)
 
 
 def render_pdf(doc):
-    from reportlab.lib.pagesizes import A4, landscape
-    from reportlab.lib import colors
-    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-    from reportlab.lib.units import mm
-    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, Image
-    st = getSampleStyleSheet()
-    small = ParagraphStyle("s", parent=st["BodyText"], fontSize=7, leading=8.5)
-    h2 = ParagraphStyle("h2", parent=st["Heading4"], textColor=colors.HexColor("#5f636c"), spaceBefore=10, fontSize=9)
-    buf = io.BytesIO()
-    d = SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=12 * mm, rightMargin=12 * mm, topMargin=12 * mm, bottomMargin=15 * mm, title=doc["title"], author="2T5 DIT+")
-    P = lambda t, s=small: Paragraph(html.escape(str(t if t is not None else "")), s)
-    fl = [brand.pdf_header(), Spacer(1, 4), Paragraph(html.escape(doc["title"]), st["Title"]), Paragraph(html.escape(doc["subtitle"]), st["BodyText"])]
-    for f in doc.get("flags") or []:
-        fl.append(Paragraph("<font color='#b7791f'><b>! %s</b></font>" % html.escape(f), st["BodyText"]))
-    ts = TableStyle([("GRID", (0, 0), (-1, -1), .25, colors.HexColor("#d6d3cc")), ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#faf9f7")), ("VALIGN", (0, 0), (-1, -1), "TOP")])
-    for s in doc["sections"]:
-        fl.append(Paragraph(html.escape(s["h"]).upper(), h2))
-        for p in s.get("paras") or []:
-            if p: fl.append(P(p))
-        if s.get("links"):
-            fl.append(P("Clips with: " + " · ".join("%s %s" % (lk["label"], lk["count"]) for lk in s["links"])))
-        if s.get("kv"):
-            t = Table([[P(k), P(v)] for k, v in s["kv"]], colWidths=[45 * mm, 200 * mm]); t.setStyle(ts); fl.append(t)
-        if s.get("table"):
-            tb = s["table"]; t = Table([[P(c) for c in tb["cols"]]] + [[P(x) for x in r] for r in tb["rows"]], repeatRows=1); t.setStyle(ts); fl.append(t)
-        if s.get("clips") is not None:
-            cols = _clip_cols(s["roles"]); data = [[P(c) for c in cols]]
-            for i, c in enumerate(s["clips"]):
-                im = ""
-                if c.get("thumb") and i < THUMB_CAP_PDF and os.path.isfile(c["thumb"]):
-                    try: im = Image(c["thumb"], width=20 * mm, height=11.5 * mm)
-                    except Exception: im = ""
-                data.append([im, P(c["name"] + (" (%s)" % c["note"] if c.get("note") else "")), P(_fmt_b(c["size"])), P(c["duration"]), P(c["tc_in"]), P(c["tc_out"]), P(c["fps"]), P(c["codec"]), P(c["res"]), P(c["camera"]), P(c["lens"]), P(c["checksum"])] + [P(c.get("v_" + r, "")) for r in s["roles"]])
-            if sum(1 for c in s["clips"] if c.get("thumb")) > THUMB_CAP_PDF:
-                fl.append(P("Pictures are shown for the first %d of %d clips in this PDF. The Thumbnails report is not limited this way." % (THUMB_CAP_PDF, len(s["clips"]))))
-            t = Table(data, repeatRows=1, colWidths=[21 * mm, 40 * mm, 15 * mm, 15 * mm, 18 * mm, 18 * mm, 12 * mm, 14 * mm, 16 * mm, 16 * mm, 16 * mm, 30 * mm] + [14 * mm] * len(s["roles"])); t.setStyle(ts); fl.append(t)
-    fl += [Spacer(1, 8), P("Issued %s by 2T5 DIT+ %s. Revision %s. A correction is a new revision." % (time.strftime("%Y-%m-%d %H:%M"), VERSION, doc.get("rev", 1)))]
-    d.build(fl, onFirstPage=brand.pdf_footer, onLaterPages=brand.pdf_footer)   # BRAND: "Made with 2T5 DIT+ · 2T5 Film" on every page
-    return buf.getvalue()
+    return reportdoc.render_pdf(doc)
 
 
 def render_csv(doc):
     b = io.StringIO(); w = csv.writer(b)
-    for s in doc["sections"]:
+    for s in list(doc["sections"]) + list(doc.get("appendix") or []):          # the appendix (full paths, every file with its checksum, the evidence) is in the CSV too
         if s.get("clips") is not None:
+            w.writerow([s["h"]])
             w.writerow(_clip_cols(s["roles"])[1:] + ["Files in this take (name size hash)"])
             for c in s["clips"]:
                 w.writerow([c["name"], c["size"], c["duration"], c["tc_in"], c["tc_out"], c["fps"], c["codec"], c["res"], c["camera"], c["lens"], c["checksum"]] + [c.get("v_" + r, "") for r in s["roles"]]
