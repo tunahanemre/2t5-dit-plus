@@ -2,6 +2,8 @@
 /* The built-in player (look A). A thumbnail click, the Play button on a clip row, or Space on a clip row opens a large in-app viewer over the page (a bottom sheet on a phone).
    One calm screen: picture, scrub bar, transport, sound toggle, a few view tools, and the clip's own Flag / Rating / Circle take / slate fields on the side.
    Talks to the server through four routes only:  GET /clips/<id>/play  ·  GET /clips/<id>/frame?f=&w=  ·  POST /clips/<id>/proxy  ·  GET /luts.   Uses $, $$, esc, api, toast, KIT, S, DITSlate, DITGL.
+   Zoom: Command + scroll or a trackpad pinch over the picture zooms about the pointer (fit .. 800%, no 100% mode); a mini-map shows at the bottom right of the picture while zoomed (drag it, or click in it, to pan); a drag on the zoomed picture
+   (or a middle-button drag) pans; Fit (the button, lit while fitted) or Command 0 goes back. Space stays Play, so it is not a pan key.
    Keys: Space play/pause · J reverse · K pause · Shift+L forward (L is the LUT) · arrows 1 frame · Shift+arrows 1 s · I / O in and out · R loop · X clear marks · A sound source · L LUT · F false color · Z zebra · P peaking · O overlay sets.
    Sound is WebAudio: the camera sound comes from the picture element, a linked recorder file is decoded and started at a sample-exact position from offset_samples (the sound sample that lines up with the first frame),
    so switching Camera / Recorder / Both only moves gains and never jumps. */
@@ -34,6 +36,16 @@
   const colOf = (s) => { const f = RATIOS.find((x) => x[0] === s); return f ? f[2] : 'pc'; };
   const projKey = () => String((S.st && S.st.project && S.st.project.id) || 0);
   let P = null, LUTS = null;
+  /* ZOOM GESTURE, shared (exported as window.DITZoomGesture): the one place that says what a zoom gesture is and how fast it zooms, so the Player and the Sync+ timeline feel the same.
+     isZoom(e): Command + scroll, or a trackpad pinch (browsers send a pinch as a wheel event with ctrlKey). factor(e): the scale step of one wheel event (> 1 zooms in). anchor(p, off, s0, s1): the new offset that keeps the content under pointer p
+     still when the scale goes from s0 to s1 (off = where the content starts, in the same units as p). */
+  const ZG = {
+    isZoom: (e) => !!(e.metaKey || e.ctrlKey),
+    factor: (e) => { const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY; return clamp(Math.exp(-dy * (e.ctrlKey && !e.metaKey ? .012 : .0035)), .7, 1.45); },
+    anchor: (p, off, s0, s1) => p - (p - off) * s1 / s0,
+  };
+  if (!window.DITZoomGesture) window.DITZoomGesture = ZG;
+  const ZMAX = 8;                                                    /* the most the picture zooms: 800% of fit (no 100% pixel mode, by his decision) */
 
   /* ------------------------------------------------------------ small helpers */
   const base = (c) => c.base || `/clips/${c.clip_id || c.job_id + '~' + encodeURIComponent(c.rel)}`;   /* SOLO: the 2T5 DIT+ Player window gives a clip its own route base (ui/solo.js) */       /* the server's clip id: <job id>~<url-encoded rel> (library rows carry it as clip_id) */
@@ -67,7 +79,7 @@
         <button type="button" class="btn ghost" data-pl-x aria-label="Close player" title="Close (Esc)">&times;</button></header>
       <div class="pl-body">
         <div class="pl-main">
-          <div class="pl-stage" id="pl-stage"><div class="pl-frame" id="pl-frame"><video playsinline preload="auto" aria-label="Clip picture"></video><canvas class="pl-cv" hidden></canvas><img class="pl-still" alt="" hidden><div class="pl-guides" id="pl-guides"></div><div class="pl-wipe" id="pl-wipe" role="slider" tabindex="0" hidden aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" aria-label="Compare: move the split between the source and the LUT. Arrow keys move it, Enter centers it"><i class="pl-wl"></i><b class="pl-wh" aria-hidden="true"></b></div><span class="pl-wlab l" id="pl-wls" hidden>Source</span><span class="pl-wlab r" id="pl-wlr" hidden></span></div>
+          <div class="pl-stage" id="pl-stage"><div class="pl-frame" id="pl-frame"><div class="pl-zm" id="pl-zm"><video playsinline preload="auto" aria-label="Clip picture"></video><canvas class="pl-cv" hidden></canvas><img class="pl-still" alt="" hidden></div><div class="pl-guides" id="pl-guides"></div><div class="pl-wipe" id="pl-wipe" role="slider" tabindex="0" hidden aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" aria-label="Compare: move the split between the source and the LUT. Arrow keys move it, Enter centers it"><i class="pl-wl"></i><b class="pl-wh" aria-hidden="true"></b></div><span class="pl-wlab l" id="pl-wls" hidden>Source</span><span class="pl-wlab r" id="pl-wlr" hidden></span><div class="pl-mm" id="pl-mm" hidden tabindex="0" role="group" aria-label="Zoom map: the whole frame; the rectangle is the part you see. Drag it or click the map to move the view. Arrow keys move it, Command 0 fits."><canvas aria-hidden="true"></canvas><i class="pl-mr" aria-hidden="true"></i></div></div>
             <div class="pl-legend" id="pl-legend" hidden></div></div>
           <div class="pl-status" id="pl-status"><div id="pl-state" class="pl-state" hidden></div><div class="pl-badge" id="pl-badge" role="status" aria-live="polite"></div></div>
           <div class="pl-tl" id="pl-tl" aria-hidden="true"></div>
@@ -95,7 +107,7 @@
               <button type="button" class="btn pl-tg" data-pl="peak" aria-pressed="false" title="Focus peaking (P)"><i class="ck" aria-hidden="true"></i><span>Peaking</span></button>
               <button type="button" class="btn" data-pl="ov" aria-pressed="false" aria-haspopup="true" aria-expanded="false" title="Overlays: frame lines, masks, grids (O cycles saved sets)">Overlays</button>
               <button type="button" class="btn" data-pl="sq" aria-pressed="false" aria-haspopup="true" aria-expanded="false" title="Anamorphic squeeze: desqueeze the picture and the frame lines">Squeeze</button>
-              <button type="button" class="btn" data-pl="fit" aria-pressed="true" title="Fit the picture to the window (lit while the picture is fitted)">Fit</button></div></div></div>
+              <button type="button" class="btn" data-pl="fit" aria-pressed="true" title="Fit the picture to the window (Command 0). Lit while the picture is fitted. Command + scroll or pinch zooms.">Fit</button></div></div></div>
         </div>
         <span class="pl-rz" id="pl-rz" role="separator" aria-orientation="vertical" aria-label="Resize the tools panel" aria-valuemin="${DOCK.min}" aria-valuemax="${DOCK.max}" tabindex="0" title="Drag to resize the tools panel"></span>
         <aside class="pl-side" id="pl-side" aria-label="Player tools">
@@ -116,12 +128,14 @@
     P = { c, root, V, cv, img, back: document.activeElement, info: null, ready: false, mode: 'still', fps: +c.fps || 25, n: Math.max(1, Math.round((+c.duration || 0) * (+c.fps || 25))), w: 1920, h: 1080,
       frame: 0, playing: false, rate: 1, rev: 0, inF: null, outF: null, loop: false, exact: false, wantStills: !!vw.stills, tool: 'none', peak: false, pcol: vw.pcol || 'red', psens: vw.psens == null ? 1 : vw.psens, psv: vw.psv != null ? +vw.psv : [0, 60, 100][vw.psens == null ? 1 : vw.psens], z1: vw.z1 || .95, z2: !!vw.z2,
       sqSel: (ls('dit-pl-sq', {})[cam]) || 'auto', sq: 1, dock: Object.assign({ open: true, w: DOCK.def }, ls('dit-pl-dock', {})), film: { state: 'idle', slots: 0, frames: {} }, y0: window.scrollY,
-      split: false, splitX: .5, fit: vw.fit !== false, lutOn: false, lutName: '', lutParsed: null, camName: cam, cam: { key: "cam", group: "camera", label: nameOf(c), mute: false }, rec: [], audio: [], chapters: [], srcSel: ls('dit-pl-aud', 'camera'), A: null, gl: null, menu: null, tok: 0, ovS: ls('dit-pl-ov', {})[projKey()] || { cfg: defCfg(), sets: [], idx: -1 }, curve: G.curveOf(null), lutTried: false, errs: 0 };
+      split: false, splitX: .5, fit: true, z: 1, cx: .5, cy: .5, lutOn: false, lutName: '', lutParsed: null, camName: cam, cam: { key: "cam", group: "camera", label: nameOf(c), mute: false }, rec: [], audio: [], chapters: [], srcSel: ls('dit-pl-aud', 'camera'), A: null, gl: null, menu: null, tok: 0, ovS: ls('dit-pl-ov', {})[projKey()] || { cfg: defCfg(), sets: [], idx: -1 }, curve: G.curveOf(null), lutTried: false, errs: 0 };
     if (!P.ovS.cfg) P.ovS = { cfg: defCfg(), sets: [], idx: -1 }; P.cfg = P.ovS.cfg; P.cfg.op = Object.assign(defCfg().op, P.cfg.op || {});
     try { P.gl = G.create(cv); } catch (e) { P.gl = null; }
     const me = { el: root, close: () => close() }; P.me = me; KIT.layers.push(me);
     document.addEventListener('keydown', onWipeKey, true); document.addEventListener('keydown', onKey, true); root.addEventListener('click', onClick); root.addEventListener('input', onInput); root.addEventListener('pointerdown', onWipeDown); root.addEventListener('dblclick', onWipeDbl); root.addEventListener('change', onInput);
-    root.addEventListener('pointerdown', onPointer); root.addEventListener('dblclick', (e) => { if (e.target.closest('.pl-stage')) toggleMax(); });
+    root.addEventListener('pointerdown', onPointer); root.addEventListener('dblclick', (e) => { if (e.target.closest('.pl-stage') && !e.target.closest('.pl-mm,#pl-wipe')) toggleMax(); });
+    root.addEventListener('mousedown', (e) => { if (e.button === 1 && e.target.closest('.pl-frame')) e.preventDefault(); });                 /* a middle-button drag pans: no browser autoscroll */
+    ['gesturestart', 'gesturechange', 'gestureend'].forEach((n) => root.addEventListener(n, onGesture));                                         /* Safari: the trackpad pinch arrives as gesture events */
     P.ro = new ResizeObserver(() => layout()); P.ro.observe($('#pl-stage', root));
     P.bro = new ResizeObserver(() => scrubLayout()); P.bro.observe($('#pl-bar', root));
     root.addEventListener('wheel', onWheel, { passive: false }); window.addEventListener('scroll', onPageScroll, true); document.documentElement.classList.add('pl-open');
@@ -139,7 +153,7 @@
   function close(silent) {
     if (!P) return; if (P.c.standalone && silent !== true) { if (document.fullscreenElement) try { document.exitFullscreen(); } catch (e) {} return; }   /* SOLO: the window is the player, Esc only leaves full screen */
     const p = P; P = null;
-    pauseRaw(p); clearInterval(p.meterT); clearInterval(p.pollT); clearInterval(p.revT); clearTimeout(p.filmT); if (p.ro) p.ro.disconnect(); if (p.bro) p.bro.disconnect();
+    pauseRaw(p); cancelAnimationFrame(p.vq); clearTimeout(p.zT); clearInterval(p.meterT); clearInterval(p.pollT); clearInterval(p.revT); clearTimeout(p.filmT); if (p.ro) p.ro.disconnect(); if (p.bro) p.bro.disconnect();
     window.removeEventListener('scroll', onPageScroll, true); document.documentElement.classList.remove('pl-open');
     document.removeEventListener('keydown', onWipeKey, true); document.removeEventListener('keydown', onKey, true);
     const i = KIT.layers.indexOf(p.me); if (i >= 0) KIT.layers.splice(i, 1);
@@ -161,10 +175,19 @@
   /* The page behind never scrolls while the player is open (desktop: the wheel anywhere over the player, the picture side and the scrim included, scrolls the tools drawer; phone: the sheet scrolls). */
   const scroller = () => { const p = P; if (!p) return null; const s = $('#pl-side', p.root), b = $('.pl-body', p.root); const can = (e) => e && e.scrollHeight > e.clientHeight + 1 && /(auto|scroll)/.test(getComputedStyle(e).overflowY); return can(s) ? s : can(b) ? b : null; };
   function onWheel(e) {
-    const p = P; if (!p || e.ctrlKey) return; const t = e.target; if (t.closest && t.closest('.pl-menu')) { const m = t.closest('.pl-menu'), up = e.deltaY < 0; if ((up && m.scrollTop <= 0) || (!up && m.scrollTop + m.clientHeight >= m.scrollHeight - 1) || m.scrollHeight <= m.clientHeight + 1) e.preventDefault(); return; }
+    const p = P; if (!p) return; const t = e.target;
+    if (ZG.isZoom(e) && t.closest && t.closest('#pl-stage')) {                      /* Command + scroll, or a trackpad pinch, over the picture: zoom about the pointer (plain scroll keeps its job) */
+      e.preventDefault(); const r = $('#pl-frame', p.root).getBoundingClientRect(); zoomTo(p.z * ZG.factor(e), clamp(e.clientX - r.left, 0, r.width), clamp(e.clientY - r.top, 0, r.height)); return;
+    }
+    if (e.ctrlKey) return; if (t.closest && t.closest('.pl-menu')) { const m = t.closest('.pl-menu'), up = e.deltaY < 0; if ((up && m.scrollTop <= 0) || (!up && m.scrollTop + m.clientHeight >= m.scrollHeight - 1) || m.scrollHeight <= m.clientHeight + 1) e.preventDefault(); return; }
     const sc = scroller(), dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * (sc ? sc.clientHeight : 400) : e.deltaY;
     if (sc && sc.contains(t) && ((dy < 0 && sc.scrollTop > 0) || (dy > 0 && sc.scrollTop + sc.clientHeight < sc.scrollHeight - 1))) return;     /* inside the drawer: the browser scrolls it, smoothly */
     e.preventDefault(); if (sc) sc.scrollTop += dy;                                                                                                  /* anywhere else on the player: the drawer takes the wheel, the page never does */
+  }
+  function onGesture(e) {
+    const p = P; if (!p || !e.target.closest || !e.target.closest('#pl-stage')) return; e.preventDefault();
+    if (e.type === 'gesturestart') { p.g0 = p.z; return; } if (e.type !== 'gesturechange') return;
+    const r = $('#pl-frame', p.root).getBoundingClientRect(); zoomTo((p.g0 || 1) * e.scale, clamp((e.clientX == null ? r.left + r.width / 2 : e.clientX) - r.left, 0, r.width), clamp((e.clientY == null ? r.top + r.height / 2 : e.clientY) - r.top, 0, r.height));
   }
   function onPageScroll(e) { const p = P; if (!p) return; const t = e.target; if (t !== document && t !== document.documentElement && t !== document.scrollingElement) return; if (window.scrollY !== p.y0) window.scrollTo(window.scrollX, p.y0); }
 
@@ -272,11 +295,57 @@
   function layout() {
     if (!P) return; const st = $('#pl-stage', P.root), fr = $('#pl-frame', P.root), ar = (P.w * (P.sq || 1)) / P.h || 16 / 9, dpr = window.devicePixelRatio || 1;
     const sw = st.clientWidth, sh = st.clientHeight; if (!sw || !sh) return;
-    const fw = P.fit ? Math.min(sw, sh * ar) : P.w * (P.sq || 1) / dpr; fr.style.width = Math.round(fw) + 'px'; fr.style.height = Math.round(fw / ar) + 'px';
-    st.classList.toggle('big', !P.fit);
+    const fw = Math.min(sw, sh * ar); fr.style.width = Math.round(fw) + 'px'; fr.style.height = Math.round(fw / ar) + 'px';        /* the frame is always the fitted box; zoom is a transform inside it (no 100% mode) */
     const cw = Math.min(Math.round(fw * dpr), 1920); const chh = Math.round(cw / ar);
     if (P.cv.width !== cw || P.cv.height !== chh) { P.cv.width = cw; P.cv.height = chh; }
-    guides(); paint();
+    applyView(true); paint();
+  }
+
+  /* ------------------------------------------------------------ zoom and pan (Command + scroll / pinch, mini-map, Fit)
+     State: p.z (1 = fit .. ZMAX) and p.cx, p.cy (the middle of the view, 0..1 of the picture). The picture (video, canvas, still) moves with ONE GPU transform on .pl-zm. Every overlay is drawn on a layer that has the size of the ZOOMED
+     picture and the same translation (guides: frame lines, mask, grid, safe areas; the object boxes), so lines keep their pixel width and labels their size, and all of them stay exactly on the picture. The Compare wipe maps its x the same way. */
+  function view() {
+    const p = P, fr = p.fr || (p.fr = $('#pl-frame', p.root)), W = fr.clientWidth, H = fr.clientHeight, z = p.z || 1;
+    if (!W || !H) return { W: 0, H: 0, z, pw: 0, ph: 0, tx: 0, ty: 0 };
+    const pw = W * z, ph = H * z, tx = clamp(W / 2 - p.cx * pw, W - pw, 0), ty = clamp(H / 2 - p.cy * ph, H - ph, 0);
+    p.cx = (W / 2 - tx) / pw; p.cy = (H / 2 - ty) / ph;                                     /* the pan never leaves the picture */
+    return { W, H, z, pw, ph, tx, ty };
+  }
+  function applyView(full) {
+    const p = P; if (!p) return; const v = view(); if (!v.W) return;
+    p.fit = p.z <= 1.001; if (p.fit) { p.z = 1; p.cx = p.cy = .5; }
+    const r = p.root, T = p.fit ? '' : `translate3d(${v.tx.toFixed(2)}px,${v.ty.toFixed(2)}px,0)`;
+    r.classList.toggle('zoomed', !p.fit);
+    $('#pl-zm', r).style.transform = p.fit ? '' : `${T} scale(${v.z.toFixed(4)})`;
+    const lay = (el) => { if (!el) return; el.style.right = 'auto'; el.style.bottom = 'auto'; el.style.left = '0'; el.style.top = '0'; el.style.width = v.pw.toFixed(2) + 'px'; el.style.height = v.ph.toFixed(2) + 'px'; el.style.transform = T; };
+    lay($('#pl-guides', r)); lay($('.loc-ov', r));
+    const key = [v.W, v.H, v.z.toFixed(4)].join('|'), changed = full || p.vkey !== key; p.vkey = key;
+    if (changed) { guides(); clearTimeout(p.zT); p.zT = setTimeout(() => { if (P === p && p.showStill && p.stillW && frameW() !== p.stillW) showStill(p.frame); }, 220); }        /* a still is fetched sharper when the zoom needs it */
+    const fb = $('[data-pl="fit"]', r); if (fb) fb.setAttribute('aria-pressed', String(p.fit));
+    wipeSync(); mmSync(v, changed); badge();
+  }
+  function queueView() { const p = P; if (!p || p.vq) return; p.vq = requestAnimationFrame(() => { p.vq = 0; if (P === p) applyView(); }); }
+  function zoomTo(z1, mx, my) {                                                   /* zoom to z1, keeping the picture point under (mx, my) (frame pixels) where it is */
+    const p = P; if (!p) return; const v = view(); if (!v.W) return; z1 = clamp(z1, 1, ZMAX); if (z1 < 1.001) z1 = 1;
+    if (Math.abs(z1 - p.z) < 1e-4) return;
+    const tx = ZG.anchor(mx, v.tx, v.z, z1), ty = ZG.anchor(my, v.ty, v.z, z1);
+    p.z = z1; p.cx = (v.W / 2 - tx) / (v.W * z1); p.cy = (v.H / 2 - ty) / (v.H * z1); queueView();
+  }
+  function fitView() { const p = P; if (!p) return; p.z = 1; p.cx = p.cy = .5; applyView(); }
+  function panBy(dx, dy) { const p = P; if (!p || p.z <= 1.001) return; const v = view(); p.cx -= dx / v.pw; p.cy -= dy / v.ph; view(); queueView(); }
+  function panTo(nx, ny) { const p = P; if (!p || p.z <= 1.001) return; p.cx = nx; p.cy = ny; view(); queueView(); }
+  /* the mini-map: the whole current frame as a small live picture at the bottom right of the picture, the visible part marked by a rectangle. Hidden while fitted. */
+  function mmSync(v, redraw) {
+    const p = P, mm = $('#pl-mm', p.root); if (!mm) return;
+    const on = p.z > 1.001 && v.W >= 120 && v.H >= 80; if (mm.hidden === on) { mm.hidden = !on; if (on) redraw = true; } if (!on) return;
+    let w = Math.min(200, v.W * .22), h = w * v.H / v.W; if (h > v.H * .4) { h = v.H * .4; w = h * v.W / v.H; } w = Math.round(w); h = Math.round(h);
+    if (mm._w !== w || mm._h !== h) { const c = $('canvas', mm), d = Math.min(2, window.devicePixelRatio || 1); mm._w = w; mm._h = h; mm.style.width = w + 'px'; mm.style.height = h + 'px'; c.width = Math.round(w * d); c.height = Math.round(h * d); redraw = true; }
+    const r = $('.pl-mr', mm); r.style.left = (-v.tx / v.pw * 100).toFixed(3) + '%'; r.style.top = (-v.ty / v.ph * 100).toFixed(3) + '%'; r.style.width = (v.W / v.pw * 100).toFixed(3) + '%'; r.style.height = (v.H / v.ph * 100).toFixed(3) + '%';
+    if (redraw) { if (!p.cv.hidden) { p.mmT = 0; paint(); } else mmDraw(); }          /* a WebGL canvas can only be copied in the task that drew it, so the GL picture is repainted (paint() copies it) */
+  }
+  function mmDraw() {
+    const p = P; if (!p) return; const mm = $('#pl-mm', p.root); if (!mm || mm.hidden) return; const c = $('canvas', mm), s = !p.cv.hidden ? p.cv : curSrc(); if (!s) return;
+    try { c.getContext('2d').drawImage(s, 0, 0, c.width, c.height); } catch (e) { /* a source that is not ready yet: the next paint draws it */ }
   }
   const curSrc = () => { const p = P; if (p.mode === 'still' || (p.showStill && p.img.complete && p.img.naturalWidth)) return p.img.naturalWidth ? p.img : null; return p.V.readyState >= 2 ? p.V : null; };
   function lutActive() { return !!(P.lutOn && P.lutParsed && P.gl && P.gl.hasLut()); }
@@ -290,15 +359,16 @@
       const o = { lut: lutActive(), split: p.split && lutActive(), splitX: p.splitX, mode: (p.tool === 'false' && p.curve.unknown) ? 'none' : p.tool, curve: p.curve.i, z1: p.z1, skin2: p.z2, peak: p.peak, pcol: PEAK[p.pcol], pt: .30 - p.psv * .002, t: saver() ? 0 : performance.now() / 1000, fcA: p.cfg.op.fc / 100, zbA: p.cfg.op.zebra / 100, pkA: p.cfg.op.peak / 100 };
       p.drawn = p.gl.draw(s, o);
     }
+    if (p.z > 1.001) { const now = performance.now(); if (!p.playing || now - (p.mmT || 0) > 66) { p.mmT = now; mmDraw(); } }      /* the mini-map follows the picture (at most ~15 a second while playing) */
     legend(); badge();
   }
-  const frameW = () => { const w = Math.min(1280, Math.max(320, Math.round(($('#pl-frame', P.root).clientWidth || 640) * (window.devicePixelRatio || 1) / 160) * 160)); return w; };
+  const frameW = () => { const z = Math.min(P.z || 1, 3), w = Math.min(z > 1.001 ? 1920 : 1280, Math.max(320, Math.round(($('#pl-frame', P.root).clientWidth || 640) * z * (window.devicePixelRatio || 1) / 160) * 160)); return w; };
   function showStill(f) {
-    const p = P; if (!p) return; const my = ++p.tok; p.showStill = true;
+    const p = P; if (!p) return; const my = ++p.tok; p.showStill = true; p.stillW = frameW();
     const im = p.img; im.onload = () => { if (P === p && my === p.tok) { if (!p.w || p.mode === 'still') { p.w = im.naturalWidth; p.h = im.naturalHeight; layout(); } paint(); } };
     im.onerror = () => { if (P === p && my === p.tok) { im.removeAttribute('src'); const c = p.c; if (c.thumb) im.src = `/api/thumb/${c.job_id}/${encodeURIComponent(c.rel)}`; p.stillMissing = true; ui(); } };
     if (p.noStill) { p.stillMissing = true; const c = p.c; if (c.thumb) { const u = `/api/thumb/${c.job_id}/${encodeURIComponent(c.rel)}`; if (im.getAttribute('src') !== u) im.src = u; } else im.removeAttribute('src'); return; }
-    p.stillMissing = false; im.src = `/api${base(p.c)}/frame?f=${f}&w=${frameW()}`;
+    p.stillMissing = false; im.src = `/api${base(p.c)}/frame?f=${f}&w=${p.stillW}`;
   }
 
   /* ------------------------------------------------------------ transport */
@@ -474,6 +544,7 @@
     if (p.split && lutActive()) { t.push('Left: No LUT · Right: LUT'); tip.push(''); }
     else if (!lutActive()) { t.push(p.lutOn && p.lutBad ? 'LUT could not be read' : 'No LUT · as recorded'); tip.push('No LUT: the picture is shown as recorded'); } else { t.push('LUT: ' + p.lutName); tip.push(''); }
     if (p.mode === 'still' || p.showStill) { t.push(p.stillMissing ? 'poster only' : 'exact frame still'); tip.push(p.stillMissing ? 'Only the synced poster is available for this clip' : 'The server\'s exact frame'); }
+    if (p.z > 1.001) { t.push(`Zoom ${+p.z.toFixed(1)}x`); tip.push('Command + scroll or pinch zooms, drag moves the view, Fit (Command 0) goes back'); }
     if ((p.sq || 1) > 1) { t.push(`${+p.sq.toFixed(2)}x desqueeze`); tip.push('Anamorphic picture shown at its true shape; the frame lines use it too'); }
     e.innerHTML = t.map((x, k) => `<span${tip[k] ? ` title="${esc(tip[k])}"` : ''}>${esc(x)}</span>`).join('');
   }
@@ -485,7 +556,7 @@
     return list.filter((x) => x[1] > 0).sort((a, b) => a[1] - b[1]);
   }
   function guides() {
-    const p = P; if (!p) return; const g = $('#pl-guides', p.root), fr = $('#pl-frame', p.root), W = fr.clientWidth, H = fr.clientHeight, a = W / H, cfg = p.cfg, F = frames();
+    const p = P; if (!p) return; const g = $('#pl-guides', p.root), v = view(), W = v.pw, H = v.ph, a = W / H, cfg = p.cfg, F = frames();     /* W, H: the size of the (zoomed) picture, so every line sits on it */
     if (!W || !H) return; const rects = F.map(([s, r]) => { let w, h, x, y; if (r >= a) { w = W; h = W / r; x = 0; y = (H - h) / 2; } else { h = H; w = H * r; y = 0; x = (W - w) / 2 + ((cfg.off && cfg.off[s]) || 0) * (W - w) / 2; } return { s, x, y, w, h }; });
     rects.forEach((q, i) => { q.r = rects.slice(0, i).some((o) => Math.abs(o.y - q.y) < 24 && Math.abs(o.x - q.x) < 80); });   /* two label tabs closer than a tab: the later one hangs on the right */
     const act = rects.find((q) => q.s === cfg.active) || rects[0] || { x: 0, y: 0, w: W, h: H };
@@ -632,13 +703,17 @@
     const p = P; if (!p) return; const w = $('#pl-wipe', p.root); if (!w) return;
     const on = !!(p.split && lutActive()), x = Math.round(p.splitX * 1000) / 10;
     w.hidden = !on; $('#pl-wls', p.root).hidden = !on; const r = $('#pl-wlr', p.root); r.hidden = !on; r.textContent = p.lutName || 'LUT';
-    if (on) { w.style.left = x + '%'; w.setAttribute('aria-valuenow', String(Math.round(x))); $('#pl-wls', p.root).style.maxWidth = Math.max(0, x) + '%'; r.style.maxWidth = Math.max(0, 100 - x) + '%'; }
+    if (on) {                                                                                         /* the line sits at splitX of the ZOOMED picture (px), the labels share what is visible either side */
+      const v = view(), px = v.W ? v.tx + p.splitX * v.pw : 0, fit = !v.W || p.z <= 1.001;
+      w.style.left = fit ? x + '%' : px.toFixed(1) + 'px'; w.style.visibility = !fit && (px < -14 || px > v.W + 14) ? 'hidden' : ''; w.setAttribute('aria-valuenow', String(Math.round(x)));
+      $('#pl-wls', p.root).style.maxWidth = fit ? Math.max(0, x) + '%' : Math.max(0, px) + 'px'; r.style.maxWidth = fit ? Math.max(0, 100 - x) + '%' : Math.max(0, v.W - px) + 'px';
+    }
   }
   function setSplitX(v) { const p = P; if (!p) return; p.splitX = clamp(v, .02, .98); wipeSync(); paint(); }
   function onWipeDown(e) {
     const p = P, h = e.target.closest && e.target.closest('#pl-wipe'); if (!p || !h || e.button > 0) return;
     const fr = $('#pl-frame', p.root); h.setPointerCapture && h.setPointerCapture(e.pointerId); h.focus({ preventScroll: true }); e.preventDefault();
-    const mv = (ev) => { const r = fr.getBoundingClientRect(); setSplitX((ev.clientX - r.left) / Math.max(r.width, 1)); };
+    const mv = (ev) => { const r = fr.getBoundingClientRect(), v = view(); setSplitX((ev.clientX - r.left - v.tx) / Math.max(v.pw || r.width, 1)); };      /* x on the zoomed picture */
     const up = () => { h.removeEventListener('pointermove', mv); h.removeEventListener('pointerup', up); h.removeEventListener('pointercancel', up); };
     h.addEventListener('pointermove', mv); h.addEventListener('pointerup', up); h.addEventListener('pointercancel', up);
   }
@@ -677,7 +752,7 @@
       case 'false': return setTool('false'); case 'zebra': return setTool('zebra');
       case 'peak': p.peak = !p.peak; ui(); paint(); return;
       case 'split': p.split = !p.split; if (p.split && !p.lutOn) setLut(true); ui(); paint(); return drawStatic();
-      case 'fit': p.fit = true; saveView(); return layout() || ui();
+      case 'fit': fitView(); saveView(); return ui();
       case 'ov': return toggleMenu();
       case 'sq': return toggleSq();
       case 'max': return toggleMax();
@@ -718,9 +793,23 @@
       const mv = (ev) => seek(at(ev)), up = () => { bar.removeEventListener('pointermove', mv); bar.removeEventListener('pointerup', up); if (was) play(); }; bar.addEventListener('pointermove', mv); bar.addEventListener('pointerup', up); e.preventDefault(); return;
     }
     if (lab && lab.classList.contains('drag')) {
-      const s = lab.dataset.ovdrag, fr = $('#pl-frame', p.root), q = (p.rects || []).find((x) => x.s === s); if (!q) return; const x0 = e.clientX, o0 = (p.cfg.off && p.cfg.off[s]) || 0, room = (fr.clientWidth - q.w) / 2;
+      const s = lab.dataset.ovdrag, q = (p.rects || []).find((x) => x.s === s); if (!q) return; const x0 = e.clientX, o0 = (p.cfg.off && p.cfg.off[s]) || 0, room = (view().pw - q.w) / 2;
       const mv = (ev) => { p.cfg.off = p.cfg.off || {}; p.cfg.off[s] = clamp(o0 + (ev.clientX - x0) / room, -1, 1); guides(); }, up = () => { document.removeEventListener('pointermove', mv); document.removeEventListener('pointerup', up); saveOv(); };
-      document.addEventListener('pointermove', mv); document.addEventListener('pointerup', up); e.preventDefault();
+      document.addEventListener('pointermove', mv); document.addEventListener('pointerup', up); e.preventDefault(); return;
+    }
+    const mm = e.target.closest('.pl-mm');
+    if (mm && e.button === 0) {                                      /* the mini-map: click moves the view there, a drag (on the rectangle or anywhere in the map) pans it */
+      const at = (ev) => { const r = mm.getBoundingClientRect(); return [(ev.clientX - r.left) / Math.max(r.width, 1), (ev.clientY - r.top) / Math.max(r.height, 1)]; };
+      const v = view(), [nx, ny] = at(e), inside = Math.abs(nx - p.cx) <= v.W / v.pw / 2 && Math.abs(ny - p.cy) <= v.H / v.ph / 2, ox = inside ? nx - p.cx : 0, oy = inside ? ny - p.cy : 0;
+      mm.setPointerCapture && mm.setPointerCapture(e.pointerId); mm.focus({ preventScroll: true }); if (!inside) panTo(nx, ny); e.preventDefault();
+      const mv = (ev) => { const [x, y] = at(ev); panTo(clamp(x - ox, 0, 1), clamp(y - oy, 0, 1)); }, up = () => { mm.removeEventListener('pointermove', mv); mm.removeEventListener('pointerup', up); mm.removeEventListener('pointercancel', up); };
+      mm.addEventListener('pointermove', mv); mm.addEventListener('pointerup', up); mm.addEventListener('pointercancel', up); return;
+    }
+    const fz = e.target.closest('.pl-frame');                          /* zoomed: a drag on the picture (left button) or a middle-button drag moves the view. The wipe handle, the frame labels and the map keep their own drags; Space stays Play. */
+    if (fz && p.z > 1.001 && (e.button === 0 || e.button === 1) && !e.target.closest('#pl-wipe,[data-ovdrag],.pl-mm')) {
+      let lx = e.clientX, ly = e.clientY; fz.setPointerCapture && fz.setPointerCapture(e.pointerId); p.root.classList.add('panning'); e.preventDefault();
+      const mv = (ev) => { panBy(ev.clientX - lx, ev.clientY - ly); lx = ev.clientX; ly = ev.clientY; }, up = () => { fz.removeEventListener('pointermove', mv); fz.removeEventListener('pointerup', up); fz.removeEventListener('pointercancel', up); p.root.classList.remove('panning'); };
+      fz.addEventListener('pointermove', mv); fz.addEventListener('pointerup', up); fz.addEventListener('pointercancel', up);
     }
   }
   document.addEventListener('visibilitychange', () => { if (!P) return; if (document.hidden) clearTimeout(P.animR); else { paint(); animCheck(); } });
@@ -737,6 +826,10 @@
     if (e.key === 'Tab') { const f = $$('button:not([disabled]),input:not([disabled]),select:not([disabled]),[tabindex="0"]', p.root).filter((x) => x.offsetParent !== null); if (!f.length) return; const a = f[0], z = f[f.length - 1]; if (e.shiftKey && (document.activeElement === a || !p.root.contains(document.activeElement))) { e.preventDefault(); z.focus(); } else if (!e.shiftKey && (document.activeElement === z || !p.root.contains(document.activeElement))) { e.preventDefault(); a.focus(); } return; }
     if (t.matches && t.matches('input[type=range]') && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {      /* square sliders: arrow = 5%, Shift+arrow = 1% */
       e.preventDefault(); e.stopPropagation(); const d = (e.key === 'ArrowRight' || e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 1 : 5); t.value = clamp(+t.value + d, 0, 100); t.dispatchEvent(new Event('input', { bubbles: true })); return;
+    }
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key === '0') { e.preventDefault(); e.stopPropagation(); fitView(); ui(); return; }                  /* Command 0 (Ctrl 0): Fit */
+    if (t.classList && t.classList.contains('pl-mm') && p.z > 1.001 && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {      /* the focused mini-map: arrows move the view */
+      e.preventDefault(); e.stopPropagation(); const s = e.shiftKey ? .5 : .1, v = view(); panTo(p.cx + (e.key === 'ArrowRight' ? s : e.key === 'ArrowLeft' ? -s : 0) * v.W / v.pw, p.cy + (e.key === 'ArrowDown' ? s : e.key === 'ArrowUp' ? -s : 0) * v.H / v.ph); return;
     }
     if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key, K = k.length === 1 ? k.toLowerCase() : k, sh = e.shiftKey; let used = true;
@@ -776,5 +869,5 @@
   const solo = () => P && ({ audio: P.audio, inF: P.inF, outF: P.outF, n: P.n, fps: P.fps, tc0: P.tc0, src: effSrc(), lut: lutActive() && P.lutName, info: P.info });
   /* the dailies preview shares the squeeze choice: the file's squeeze, or the viewer's manual choice for that camera */
   const squeezeFor = (info, c) => { const s = (ls('dit-pl-sq', {})[(c && c.camera) || '-']) || 'auto'; return s === 'auto' ? squeezeOf(info || {}, c || {}) : (+s || 1); };
-  window.DITPlayer = { ratios: RATIOS.map((r) => r.slice()), SQUEEZES, squeezeFor, open, close: (s) => close(s), refresh, addAudio, solo, state: () => P && ({ frame: P.frame, playing: P.playing, mode: P.mode, src: effSrc(), tool: P.tool, peak: P.peak, lut: lutActive(), cfg: P.cfg, curve: P.curve.label, n: P.n, fps: P.fps, exact: P.exact, rate: P.rate, loop: P.loop, inF: P.inF, outF: P.outF, ctx: P.A ? P.A.ctx.state : null, gl: !!P.gl, gains: P.A ? { cam: P.cam.gain ? P.cam.gain.gain.value : 0, rec: Math.max(0, ...P.rec.map((t) => (t.gain ? t.gain.gain.value : 0))) } : null }) };
+  window.DITPlayer = { ratios: RATIOS.map((r) => r.slice()), SQUEEZES, squeezeFor, open, close: (s) => close(s), refresh, addAudio, solo, state: () => P && ({ z: P.z, cx: P.cx, cy: P.cy, fit: P.fit, splitX: P.splitX, pending: !!P.vq, frame: P.frame, playing: P.playing, mode: P.mode, src: effSrc(), tool: P.tool, peak: P.peak, lut: lutActive(), cfg: P.cfg, curve: P.curve.label, n: P.n, fps: P.fps, exact: P.exact, rate: P.rate, loop: P.loop, inF: P.inF, outF: P.outF, ctx: P.A ? P.A.ctx.state : null, gl: !!P.gl, gains: P.A ? { cam: P.cam.gain ? P.cam.gain.gain.value : 0, rec: Math.max(0, ...P.rec.map((t) => (t.gain ? t.gain.gain.value : 0))) } : null }) };
 })();
