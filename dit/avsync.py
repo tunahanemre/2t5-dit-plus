@@ -557,7 +557,11 @@ def _mklink(v, a, a_at_v0, method, conf, ev, extra=None):
 
 
 def _stem_key(c):
-    return (c["job_id"], os.path.dirname(c["rel"]), os.path.splitext(os.path.basename(c["rel"]))[0].upper())
+    """(job, folder, NAME) a picture and its camera's own WAV share. A GoPro name (GH018953, GOPR1234 ...) is read by dit/gopro.py, the ONE GoPro parser; any other name keeps its plain stem."""
+    from . import gopro
+    p = gopro.parse(c["rel"])
+    stem = p["stem"] if p and p["kind"] in ("video", "audio") else os.path.splitext(os.path.basename(c["rel"]))[0].upper()
+    return (c["job_id"], os.path.dirname(c["rel"]), stem)
 
 
 def _snd(a):
@@ -627,7 +631,7 @@ def camera_wavs(clips):
     out = {}
     for c in clips:
         if c["kind"] == "sound" and _stem_key(c) in vs:
-            out.setdefault(_stem_key(c), []).append(c)
+            out.setdefault(_stem_key(c), []).append(c)                       # a GoPro RAW-audio WAV (gopro.is_camera_audio) is always this case; a same-name WAV of another camera is the same rule
     return out
 
 
