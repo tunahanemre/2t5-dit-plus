@@ -329,21 +329,23 @@ def compute(hub, job_id):
     cg = gaps.card_gaps(job["id"])
     gap_info = {"summary": "No clip or reel gaps touch this card.", "open": [], "day_info": [], "explained": []}
     if cg:
-        for kind in ("clip", "reel"):
+        for kind in ("clip", "reel", "title"):
             by_cam = {}
             for g in cg[kind]:
                 by_cam.setdefault(g["camera"], []).append(g)
             for cam, gs in by_cam.items():
-                warnings.append(_warn("gap.%ss:%s" % (kind, cam), "gaps", "warn", "%d %s gap%s on %s" % (len(gs), kind, "" if len(gs) == 1 else "s", cam), " ".join(g["text"] for g in gs[:3]), [g["id"] for g in gs], "gaps"))
+                warnings.append(_warn("gap.%ss:%s" % (kind, cam), "gaps", "warn", ("%d card sequence break%s on %s" if kind == "title" else "%d " + kind + " gap%s on %s") % (len(gs), "" if len(gs) == 1 else "s", cam), " ".join(g["text"] for g in gs[:3]), [g["id"] for g in gs], "gaps"))
                 gap_info["open"] += [{"id": g["id"], "kind": kind, "touches_card": True, "text": g["text"], "keys": g["keys"][:50]} for g in gs]
         if cg["unparsed"]:
             warnings.append(_warn("gap.unparsed", "gaps", "info", "%d file name%s not understood" % (cg["unparsed"], "" if cg["unparsed"] == 1 else "s"),
                                   "%d file name%s on this card %s not understood, so %s not checked for gaps." % (cg["unparsed"], "" if cg["unparsed"] == 1 else "s", "was" if cg["unparsed"] == 1 else "were", "it was" if cg["unparsed"] == 1 else "they were"), [str(cg["unparsed"])], "gaps"))
         gap_info["summary"] = "%d clip gap%s and %d reel gap%s touch this card" % (len(cg["clip"]), "" if len(cg["clip"]) == 1 else "s", len(cg["reel"]), "" if len(cg["reel"]) == 1 else "s")
+        if cg["title"]:
+            gap_info["summary"] += "; %d card sequence break%s" % (len(cg["title"]), "" if len(cg["title"]) == 1 else "s")
         if cg.get("not_checked"):                          # the check did not run for this card: say so, never "no gaps"
             why = "; ".join(sorted({x["reason"] for x in cg["not_checked"]}))
             gap_info["not_checked"] = cg["not_checked"]
-            gap_info["summary"] = "The gap check did not run for this card (%s)." % why if not (cg["clip"] or cg["reel"]) else gap_info["summary"] + ". The gap check did not run for some of its files (%s)" % why
+            gap_info["summary"] = "The gap check did not run for this card (%s)." % why if not (cg["clip"] or cg["reel"] or cg["title"]) else gap_info["summary"] + ". The gap check did not run for some of its files (%s)" % why
     res = gaps.compute(job["project_id"])
     for x in res.get("expected_all", []):
         if x["day_id"] == job["day_id"] and x["missing"]:

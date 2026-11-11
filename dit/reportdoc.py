@@ -416,7 +416,7 @@ def _section_html(s, out, rev_label=None):
     out.append("<section class=sec><h2>%s</h2>" % e(s["h"]))
     for p in s.get("paras") or []:
         if p:
-            out.append("<p>%s</p>" % _lt(p))
+            out.append("<p%s>%s</p>" % (" class=warn" if str(p).startswith("Unexplained:") else "", _lt(p)))      # an unexplained camera sequence break is amber
     if s.get("links"):
         lks = [("<a href='%s'>%s %s</a>" % (html.escape(str(lk["href"]), quote=True), e(lk["label"]), e(lk["count"]))) if lk.get("href") else ("%s %s" % (e(lk["label"]), e(lk["count"]))) for lk in s["links"]]
         out.append("<p class=obj-idx><b>Clips with:</b> " + " · ".join(lks) + "</p>")

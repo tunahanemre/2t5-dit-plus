@@ -273,8 +273,19 @@ def _day_doc(day_id):
                          *_day_stats(day_id),
                          {"h": "Free space per drive", "table": {"cols": ["Copy", "Drive", "Capacity", "Free"], "rows": drives}},
                          *_day_objects(day_id),
+                         *_seq_sections(proj["id"]),
                          {"h": "Errors and warnings", "paras": errs or ["None."]},
                          {"h": "Hand-off checklist", "paras": ["[%s] %s" % ("x" if ok else " ", t) for t, ok in check]}]}
+
+
+def _seq_sections(project_id):
+    """The project's card-title sequence breaks (unexplained in amber, explained with who, when and why); empty when there are none or the check is unavailable."""
+    try:
+        from . import safetyreport
+        sec = safetyreport.sequence_section(project_id)
+        return [sec] if sec else []
+    except Exception:
+        return []
 
 
 def _day_objects(day_id):
@@ -304,7 +315,7 @@ def _project_doc(project_id):
     except Exception:
         obj_sec = []
     return {"level": "project", "ref": "project%d" % project_id, "project": proj["name"], "title": "Project report", "kind": "Project report", "name": proj["name"], "meta": [("Project", proj["name"]), ("Shooting days", len(days))], "subtitle": proj["name"], "flags": [], "project_id": project_id,
-            "sections": [{"h": "Totals", "kv": [("Shooting days", len(days)), ("Cards", sum(d["cards"] for d in days)), ("Total size", _fmt_b(sum(d["b"] for d in days)))]},
+            "sections": [*_seq_sections(project_id), {"h": "Totals", "kv": [("Shooting days", len(days)), ("Cards", sum(d["cards"] for d in days)), ("Total size", _fmt_b(sum(d["b"] for d in days)))]},
                          {"h": "Days", "table": {"cols": ["Day", "Date", "Cards", "Size", "Status"], "rows": [["D%02d" % d["n"], d["date"], d["cards"], _fmt_b(d["b"]), d["status"]] for d in days]}},
                          {"h": "Cameras", "table": {"cols": ["Camera", "Brand / model", "Body serial", "Operator", "Formats"], "rows": [[c["label"], "%s %s" % (c.get("brand") or "", c.get("model") or ""), c.get("body_serial") or "", c.get("operator") or "", c.get("formats") or ""] for c in cams]}},
                          *obj_sec,

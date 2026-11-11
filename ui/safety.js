@@ -85,11 +85,16 @@
       <div class="sf-acts"><button type="button" class="btn" data-fk="dlist" data-act="dlist">Show all ${c.total != null ? c.total : ''}</button><button type="button" class="btn" data-fk="drecheck" data-act="drecheck" ${S.ro ? 'disabled' : ''}>Check again</button><button type="button" class="btn" data-fk="dnow" data-act="dnow" ${S.ro || !c.pending ? 'disabled' : ''}>Check now</button></div>
       <p class="sf-st" data-st="decode" role="status" aria-live="polite">${esc(P.msg.decode || '')}</p><p class="sf-lead">${esc(x.help || '')}</p>`;
   }
+  const SEQ_PICKS = ['Camera counter reset', 'Card renamed', 'Card not offloaded yet'];
+  /* the Dismiss button and its hint follow the reason field as he types (drawer); the reason is read from the field state in the click, before any await */
+  function syncSeq() { const s = P && P.body.querySelector('[data-act="exsave"]'), h = P && P.body.querySelector('[data-exhint]'); if (!s || !h) return; const ok = P.exNote.trim().length >= 3; s.disabled = !ok; h.hidden = ok; }
   function gapsHtml(d) {
     const g = d.gaps || {}, open = g.open || [], ex = (g.explained || []).concat(P.exp || []), info = g.day_info || [];
     const row = (o) => `<div class="sf-gap"><span>${esc(o.text)}</span><button type="button" class="btn" data-fk="ex:${esc(o.id)}" data-act="explain" data-gid="${esc(o.id)}" aria-pressed="${P.sel === o.id}" aria-label="Explain gap: ${esc(String(o.text).slice(0, 90))}">Explain</button></div>`;
     const sel = open.find((o) => o.id === P.sel), rsel = ex.find((o) => 'r' + o.id === P.sel);
-    const editor = sel || rsel ? `<div class="sf-edit" data-edit><b>${rsel ? 'Reopen: ' : 'Explaining: '}</b><span class="small">${esc((sel || rsel).text)}</span><div class="row"><label class="f">Your name<input data-exw value="${esc(P.exWho)}" maxlength="60"></label><label class="f">${rsel ? 'Why reopen' : 'What happened'}<input data-exn value="${esc(P.exNote)}" maxlength="500"></label></div><div class="row"><button type="button" class="btn pri" data-fk="exsave" data-act="exsave">${rsel ? 'Reopen the gap' : 'Save explanation'}</button><button type="button" class="btn" data-fk="excancel" data-act="excancel">Cancel</button></div></div>`
+    const tl = !!(sel && sel.kind === 'title'), noWhy = tl && P.exNote.trim().length < 3;      /* a card-sequence warning goes away only with a typed reason */
+    const quick = tl ? `<div class="row sf-qp" role="group" aria-label="Quick reasons">${SEQ_PICKS.map((q) => `<button type="button" class="btn" data-fk="qp:${esc(q)}" data-act="qpick" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>` : '';
+    const editor = sel || rsel ? `<div class="sf-edit" data-edit><b>${rsel ? 'Reopen: ' : 'Explaining: '}</b><span class="small">${esc((sel || rsel).text)}</span><div class="row"><label class="f">Your name<input data-exw value="${esc(P.exWho)}" maxlength="60"></label><label class="f">${rsel ? 'Why reopen' : tl ? 'Why did the sequence break?' : 'What happened'}<input data-exn value="${esc(P.exNote)}" maxlength="500"></label></div>${quick}<div class="row"><button type="button" class="btn pri" data-fk="exsave" data-act="exsave" ${noWhy ? 'disabled' : ''}>${rsel ? 'Reopen the gap' : tl ? 'Dismiss with this reason' : 'Save explanation'}</button><button type="button" class="btn" data-fk="excancel" data-act="excancel">Cancel</button>${tl ? `<span class="muted small" data-exhint ${noWhy ? '' : 'hidden'}>Type why the sequence broke to dismiss</span>` : ''}</div></div>`
       : `<div class="sf-edit" data-edit><span class="muted">${esc(T.noGap)}</span></div>`;
     return `<h3>Missing clips and cards <span class="chip">${open.length} open</span></h3><div class="sf-r">${esc(g.summary || 'No gap information')}</div>${open.map(row).join('')}
       ${info.length ? `<div class="sf-r"><b>Elsewhere (information, no tick)</b>${info.map((i) => `<span class="muted">${esc(i.text)}</span>`).join('')}</div>` : ''}
@@ -242,6 +247,7 @@
     if (a === 'explain') { P.sel = P.sel === b.dataset.gid ? null : b.dataset.gid; P.exNote = ''; render(); const i = P.body.querySelector('[data-exn]'); if (i && P.sel) i.focus(); return; }
     if (a === 'reopen') { P.sel = P.sel === 'r' + b.dataset.gid ? null : 'r' + b.dataset.gid; P.exNote = ''; render(); return; }
     if (a === 'excancel') { P.sel = null; render(); return; }
+    if (a === 'qpick') { P.exNote = b.dataset.q; const i = P.body.querySelector('[data-exn]'); if (i) { i.value = P.exNote; i.focus(); } syncSeq(); return; }       /* a quick reason prefills the field; it still counts as the typed reason */
     if (a === 'exsave') return saveExplain();
     if (a === 'syshow') { P.dr.close(); show('library').then(() => { const q = $('#lq'); if (q) { q.value = b.dataset.q; q.dispatchEvent(new Event('input', { bubbles: true })); } }); return; }
     if (a === 'sreport') { if (window.DITLinks) DITLinks.openPage('/api/sync/report?job_id=' + id + '&fmt=html'); return; }
@@ -251,6 +257,8 @@
   }
   async function saveExplain() {
     const d = P.d, who = P.exWho.trim(), note = P.exNote.trim();
+    const isSeq = ((d.gaps || {}).open || []).some((o) => o.id === P.sel && o.kind === 'title');
+    if (isSeq && note.length < 3) { P.msg.gaps = 'Type why the sequence broke to dismiss'; render(); return; }
     if (who.length < 2 || note.length < 3) { P.msg.gaps = 'Add your name and a few words about what happened.'; render(); return; }
     const open = ((d.gaps || {}).open || []).find((o) => o.id === P.sel), rid = P.sel && P.sel[0] === 'r' ? +P.sel.slice(1) : null;
     let r;
@@ -267,7 +275,7 @@
     try {
       const g = await api('/gaps?project=' + pid), lab = (d.card || {}).label, cam = (d.card || {}).camera;
       if (!P) return;
-      P.exp = g.cameras.filter((c) => c.label === cam).flatMap((c) => (c.clip_gaps || []).concat(c.reel_gaps || [])).filter((x) => x.explained && (x.touches_cards || []).includes(lab)).map((x) => ({ id: x.explained.id, text: x.text, who: x.explained.who, note: x.explained.note }));
+      P.exp = g.cameras.filter((c) => c.label === cam).flatMap((c) => (c.clip_gaps || []).concat(c.reel_gaps || [], c.title_gaps || [])).filter((x) => x.explained && (x.touches_cards || []).includes(lab)).map((x) => ({ id: x.explained.id, text: x.text, who: x.explained.who, note: x.explained.note }));
       P.sigs.gaps = null; setSec('gaps', gapsHtml(P.d));
     } catch (e) {}
   }
@@ -283,7 +291,7 @@
     P.dr = dr; P.root = dr.el; P.body = dr.el.querySelector('.sf-body'); P.scroller = dr.el.querySelector('.drw-body'); P.foot = dr.el.querySelector('footer');
     P.body.addEventListener('click', onBodyClick);
     P.body.addEventListener('change', (e) => { const w = e.target.closest('[data-seen]'); if (!w) return; w.checked ? P.seen.add(w.dataset.seen) : P.seen.delete(w.dataset.seen); P.step = 0; footSync(); });
-    P.body.addEventListener('input', (e) => { if (e.target.matches('[data-exw]')) P.exWho = e.target.value; if (e.target.matches('[data-exn]')) P.exNote = e.target.value; });
+    P.body.addEventListener('input', (e) => { if (e.target.matches('[data-exw]')) P.exWho = e.target.value; if (e.target.matches('[data-exn]')) { P.exNote = e.target.value; syncSeq(); } });
     P.body.addEventListener('change', (e) => { const s = e.target.closest('[data-dst]'); if (s) showDecodeList(); });
     const f = P.foot;
     f.addEventListener('input', (e) => { if (e.target.matches('[data-n1]')) P.n1Touched = true; if (P.mode === 'sign') P.step = 0; P.flash = null; footSync(); });
@@ -330,8 +338,11 @@
       const out = [];
       (cam.clip_gaps || []).forEach((g) => out.push({ id: g.id, cam: cam.label, kind: 'clip', text: g.text, cards: (g.touches_cards || []).join(', '), keys: g.keys, open: !!(g.open_keys || []).length, ex: g.explained, title: g.from ? (g.from === g.to ? g.from : g.from + ' to ' + g.to) : '' }));
       (cam.reel_gaps || []).forEach((g) => out.push({ id: g.id, cam: cam.label, kind: 'reel', text: g.text, cards: (g.touches_cards || []).join(', '), keys: g.keys, open: !!(g.open_keys || []).length, ex: g.explained, title: g.from ? g.from + (g.to && g.to !== g.from ? ' to ' + g.to : '') : '' }));
+      (cam.title_gaps || []).forEach((g) => out.push({ id: g.id, cam: cam.label, kind: 'title', text: g.text, cards: (g.touches_cards || []).join(', '), keys: g.keys, open: !!(g.open_keys || []).length, ex: g.explained, title: g.from ? g.from + (g.to && g.to !== g.from ? ' to ' + g.to : '') : '' }));
       return out;
     };
+    const qpHtml = () => `<div class="row sf-qp" role="group" aria-label="Quick reasons">${SEQ_PICKS.map((q) => `<button type="button" class="btn" data-gq="${esc(q)}">${esc(q)}</button>`).join('')}</div>`;
+    const syncG = () => { const s = $('[data-gs]', host), h = $('[data-ghint]', host); if (!s || !h) return; const ok = G.note.trim().length >= 3; s.disabled = !ok; h.hidden = ok; };
     /* the table and the editor are rewritten on every change: keyboard focus goes back to the same Explain / Reopen button (or the row's button the editor belonged to) afterwards */
     const gxBtn = (id) => (id == null ? null : $(`[data-gx="${CSS.escape(String(id))}"]`, host));
     const focusGx = (id) => { const b = gxBtn(id) || $('[data-gx]', host) || $('[data-gf][aria-pressed="true"]', host); if (b) b.focus({ preventScroll: true }); };
@@ -355,12 +366,14 @@
       $('[data-gtab]', host).innerHTML = `<table class="sf-gt"><tr><th>Camera</th><th>What</th><th>Cards</th><th>Status</th><th></th></tr>${body || '<tr><td colspan="5">Nothing in this list.</td></tr>'}</table>`;
       $('[data-gsum]', host).textContent = `${d.totals.open} open · ${d.totals.explained} explained · ${d.totals.unparsed} file names not understood`;
       const row = G.sel && d.cameras.flatMap(rowsOf).find((r) => r.id === G.sel), ed = $('[data-gedit]', host);
-      ed.innerHTML = row ? `<b>${row.open ? 'Explaining: ' : 'Reopen: '}</b><span class="small">${esc(row.text)}</span><div class="row"><label class="f">Your name<input data-gw value="${esc(G.who)}" maxlength="60"></label><label class="f">${row.open ? 'What happened' : 'Why reopen'}<input data-gn value="${esc(G.note)}" maxlength="500"></label></div><div class="row"><button type="button" class="btn pri" data-gs>${row.open ? 'Save explanation' : 'Reopen the gap'}</button><button type="button" class="btn" data-gc>Cancel</button></div>` : `<span class="muted">${esc(T.noGap)}</span>`;
+      const sq = !!(row && row.open && row.kind === 'title'), noWhy = sq && G.note.trim().length < 3;
+      ed.innerHTML = row ? `<b>${row.open ? 'Explaining: ' : 'Reopen: '}</b><span class="small">${esc(row.text)}</span><div class="row"><label class="f">Your name<input data-gw value="${esc(G.who)}" maxlength="60"></label><label class="f">${row.open ? (sq ? 'Why did the sequence break?' : 'What happened') : 'Why reopen'}<input data-gn value="${esc(G.note)}" maxlength="500"></label></div>${sq ? qpHtml() : ''}<div class="row"><button type="button" class="btn pri" data-gs ${noWhy ? 'disabled' : ''}>${row.open ? (sq ? 'Dismiss with this reason' : 'Save explanation') : 'Reopen the gap'}</button><button type="button" class="btn" data-gc>Cancel</button>${sq ? `<span class="muted small" data-ghint ${noWhy ? '' : 'hidden'}>Type why the sequence broke to dismiss</span>` : ''}</div>` : `<span class="muted">${esc(T.noGap)}</span>`;
     }
     async function load() { G.d = await api('/gaps?project=' + cur.id); paint(); }
     host.addEventListener('click', async (e) => {
       const f = e.target.closest('[data-gf]'); if (f) { G.f = f.dataset.gf; $$('[data-gf]', host).forEach((b) => b.setAttribute('aria-pressed', String(b === f))); paint(); return; }
       const x = e.target.closest('[data-gx]'); if (x) { G.sel = G.sel === x.dataset.gx ? null : x.dataset.gx; G.note = ''; paint(); const i = $('[data-gn]', host); if (i && G.sel) { i.focus({ preventScroll: true }); i.scrollIntoView({ block: 'nearest' }); } else focusGx(x.dataset.gx); return; }
+      const q = e.target.closest('[data-gq]'); if (q) { G.note = q.dataset.gq; const i = $('[data-gn]', host); if (i) { i.value = G.note; i.focus({ preventScroll: true }); } syncG(); return; }
       if (e.target.closest('[data-gc]')) { const was = G.sel; G.sel = null; paint(); focusGx(was); return; }
       if (e.target.closest('[data-gs]')) {
         const row = G.d.cameras.flatMap(rowsOf).find((r) => r.id === G.sel); if (!row) return;
@@ -372,7 +385,7 @@
         const was = G.sel; G.sel = null; G.note = ''; say(row.open ? 'Saved. The gap shows as explained, with your name and note.' : 'Reopened.'); await load(); focusGx(was); poll();
       }
     });
-    host.addEventListener('input', (e) => { if (e.target.matches('[data-gw]')) G.who = e.target.value; if (e.target.matches('[data-gn]')) G.note = e.target.value; });
+    host.addEventListener('input', (e) => { if (e.target.matches('[data-gw]')) G.who = e.target.value; if (e.target.matches('[data-gn]')) { G.note = e.target.value; syncG(); } });
     await load();
   }
 

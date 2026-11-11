@@ -74,8 +74,14 @@ def test_reel_gap_and_reel_restart(lite):
     pr.job("Cam A", "A005", ["A005_C001_0818AB.R3D", "A005_C003_0818AB.R3D"])
     c = rep(pr)
     assert c["family"] == "red"
-    assert [g["from"] for g in c["reel_gaps"]] == ["A004"] and "No card with reel A004 was offloaded (A003 and A005 were)" in c["reel_gaps"][0]["text"]
+    # the card titles A002, A003, A005 name the same missing reel, so the camera sequence warning (which needs a typed reason) reports it once and replaces the reel gap read from the clip names
+    assert c["reel_gaps"] == [] and [g["from"] for g in c["title_gaps"]] == ["A004"] and "card A004 is missing between A003 and A005" in c["title_gaps"][0]["text"]
     assert [g["from"] for g in c["clip_gaps"]] == ["A005_C002"]                     # the clip number, not the reel number
+    pr2 = Proj(lite, "RED", "Komodo")                                               # cards titled by hand ("Untitled"): no title sequence, so the reel gap from the clip names stays
+    pr2.job("Cam A", "Untitled", ["A002_C001_0818AB.R3D"], uuid="X1")
+    pr2.job("Cam A", "Untitled", ["A005_C001_0818AB.R3D"], uuid="X2")
+    c2 = rep(pr2)
+    assert c2["title_gaps"] == [] and [g["from"] for g in c2["reel_gaps"]] == ["A003"]
 
 
 def test_bmd_reads_clip_not_reel(lite):

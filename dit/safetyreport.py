@@ -57,11 +57,32 @@ def gap_line(job_id):
         return "No gap information"
     j = db.one("SELECT project_id FROM job WHERE id=?", (job_id,))
     res = gaps.compute(j["project_id"])
-    expl = sum(1 for c in res["cameras"] for g in c["clip_gaps"] + c["reel_gaps"] if not g["open_keys"])
+    expl = sum(1 for c in res["cameras"] for g in c["clip_gaps"] + c["reel_gaps"] + c.get("title_gaps", []) if not g["open_keys"])
     miss = 0
     for x in res.get("expected_all", []):
         miss += len([m for m in x["missing"] if m not in x["explained"]])
-    return "%d clip gap%s, %d reel gap%s, %d expected card%s missing (open); %d explained" % (len(cg["clip"]), "" if len(cg["clip"]) == 1 else "s", len(cg["reel"]), "" if len(cg["reel"]) == 1 else "s", miss, "" if miss == 1 else "s", expl)
+    seq = len(cg.get("title", []))
+    return "%d clip gap%s, %d reel gap%s, %d expected card%s missing (open); %d explained%s" % (len(cg["clip"]), "" if len(cg["clip"]) == 1 else "s", len(cg["reel"]), "" if len(cg["reel"]) == 1 else "s", miss, "" if miss == 1 else "s", expl,
+                                                                                          ("; %d card sequence break%s (unexplained)" % (seq, "" if seq == 1 else "s")) if seq else "")
+
+
+def explained_line(g):
+    x = g["explained"]
+    return "%s Explained by %s, %s: %s%s" % (g["text"], x["who"], _nice(x["ts"]), x["note"], safetyutil.entered_by(x.get("via")))
+
+
+def sequence_section(project_id):
+    """Every card-title sequence break of the project, for each day report and project summary: unexplained first (amber), then the explained ones with who, when and why.
+    The warning belongs to its project and never expires, so it is in every later report until a reason is entered. -> a report section dict, or None when the project has none."""
+    res = gaps.compute(project_id)
+    open_, done = [], []
+    for c in res["cameras"]:
+        for g in c.get("title_gaps", []):
+            (done if g["explained"] else open_).append(g)
+    if not open_ and not done:
+        return None
+    paras = ["Unexplained: " + g["text"] for g in open_] + [explained_line(g) for g in done]
+    return {"h": "Camera sequence breaks (%d unexplained, %d explained)" % (len(open_), len(done)), "paras": paras}
 
 
 def kv_rows(job_id):
@@ -88,14 +109,21 @@ def section(job_id, with_kv=True):
             d = r.get("decode") or {}
             bad.append([r.get("file"), (d.get("first") or {}).get("state") or "", (d.get("last") or {}).get("state") or "", txt or ""])
     paras = []
-    cg = gaps.card_gaps(job_id) or {"clip": [], "reel": []}
+    cg = gaps.card_gaps(job_id) or {"clip": [], "reel": [], "title": []}
     for g in cg["clip"] + cg["reel"]:
         paras.append(g["text"])
-    j = db.one("SELECT project_id FROM job WHERE id=?", (job_id,))
+    for g in cg.get("title", []):
+        paras.append("Unexplained: " + g["text"])
+    j = db.one("SELECT * FROM job WHERE id=?", (job_id,))
     res = gaps.compute(j["project_id"])
+    from . import takes
+    ck = takes.card_key(j)
     for c in res["cameras"]:
-        for g in c["clip_gaps"] + c["reel_gaps"]:
-            if g["explained"]:
+        for g in c["clip_gaps"] + c["reel_gaps"] + c.get("title_gaps", []):
+            if g["explained"] and g.get("kind") == "title":
+                if ck in g.get("touches_keys", ()):
+                    paras.append(explained_line(g))
+            elif g["explained"]:
                 paras.append("Explained: %s (%s, %s): %s%s" % (g["text"], g["explained"]["who"], g["explained"]["ts"], g["explained"]["note"], safetyutil.entered_by(g["explained"].get("via"))))
     hist = []
     for h in clearance._history(job_id):

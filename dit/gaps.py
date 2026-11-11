@@ -6,7 +6,7 @@ and lets a named person mark a gap explained (append-only gap_note). Information
 """
 from __future__ import annotations
 import hashlib, json, os, re, threading
-from . import db, ident, meta, takes, expect, safetyutil, audit
+from . import db, ident, meta, takes, expect, safetyutil, audit, seqtitle
 from .categories import PROXY_DIRS
 
 SIDE_EXT = {".xml", ".srt", ".lrf", ".lrv", ".thm", ".aae", ".mhl", ".txt", ".json", ".cif", ".bim", ".rmd", ".mif", ".ale", ".sidecar", ".csv", ".xmp", ".pdf", ".html", ".log"}
@@ -226,6 +226,13 @@ def _unit_report(project_id, norm, u, day_id=None):
     for j in sorted(jobs, key=lambda j: (infos[j["id"]]["time"], j["id"])):
         if infos[j["id"]]["label"] not in rep["cards"]:
             rep["cards"].append(infos[j["id"]]["label"])
+    rep["title_gaps"], rep["title_check"] = [], "skipped: not a cinema camera with numbered card titles"
+    if u["label"] and seqtitle.eligible(row["id"] if row else None, u["brand"], bool(row and row.get("ambiguous"))):
+        tex, _ = _explanations(project_id, norm)
+        ents = [{"ck": infos[j["id"]]["ck"], "title": (j.get("card_label") or j.get("source_name") or "").strip(), "label": infos[j["id"]]["label"]}
+                for j in sorted(jobs, key=lambda j: (infos[j["id"]]["time"], j["id"]))]
+        rep["title_gaps"] = seqtitle.title_gaps(norm, u["label"], ents, tex)
+        rep["title_check"] = "checked"
     if row is None:
         rep["summary"] = "no clip file names were recognized"
         return rep
@@ -400,8 +407,17 @@ def _unit_report(project_id, norm, u, day_id=None):
                         g["touches_keys"] = [c for c in bycard if (a in bycard[c] or b in bycard[c])]
                         rep["reel_gaps"].append(g)
         rep["restarts"] = [{"text": t} for t in run_notes]
+    # ---- one warning per break: where a card-title gap names the same missing reel, it replaces the reel gap read from the clip names (the title warning needs a typed reason)
+    if rep["title_gaps"] and rep["reel_gaps"]:
+        cov = set()
+        for tg in rep["title_gaps"]:
+            for k in tg["keys"]:
+                kk = json.loads(k)
+                if kk[1] == "gap":
+                    cov.add((kk[3], kk[5]))
+        rep["reel_gaps"] = [g for g in rep["reel_gaps"] if not all((json.loads(k)[2], json.loads(k)[4]) in cov for k in g["keys"])]
     # ---- unparsed
-    ukeys = [_key("unparsed", norm, x["rel"]) for x in unparsed]
+    ukeys =[_key("unparsed", norm, x["rel"]) for x in unparsed]
     rep["unparsed"]["explained"] = sum(1 for k in ukeys if k in explained)
     rep["unparsed"]["count_open"] = rep["unparsed"]["count"] - rep["unparsed"]["explained"]
     rep["summary"] = "%d clip gap%s, %d reel gap%s%s" % (sum(1 for g in rep["clip_gaps"] if g["open_keys"]), "" if sum(1 for g in rep["clip_gaps"] if g["open_keys"]) == 1 else "s",
@@ -469,8 +485,8 @@ def _assemble(project_id, hit, camera_id=None, day_id=None):
         c["expected_cards"] = ex[-1] if ex else None
         c["expected_all"] = ex
         out.append(c)
-    open_ = sum(1 for c in out for g in c["clip_gaps"] + c["reel_gaps"] if g["open_keys"]) + sum(len(x["missing"]) - len(x["explained"]) for x in ex)
-    expl = sum(1 for c in out for g in c["clip_gaps"] + c["reel_gaps"] if not g["open_keys"])
+    open_ = sum(1 for c in out for g in c["clip_gaps"] + c["reel_gaps"] + c.get("title_gaps", []) if g["open_keys"]) + sum(len(x["missing"]) - len(x["explained"]) for x in ex)
+    expl = sum(1 for c in out for g in c["clip_gaps"] + c["reel_gaps"] + c.get("title_gaps", []) if not g["open_keys"])
     return {"project_id": project_id, "computed_at": hit["computed_at"], "cameras": out, "expected_all": ex,
             "totals": {"open": open_, "explained": expl, "unparsed": sum(c["unparsed"]["count"] for c in out)}}
 
@@ -514,16 +530,16 @@ def card_gaps(job_id, warm_only=False):
     else:
         res = compute(pid)
     ck = takes.card_key(jr)
-    out = {"clip": [], "reel": [], "unparsed": 0, "not_checked": []}
+    out = {"clip": [], "reel": [], "title": [], "unparsed": 0, "not_checked": []}
     for c in res["cameras"]:
-        for kind in ("clip", "reel"):
+        for kind in ("clip", "reel", "title"):
             for g in c[kind + "_gaps"]:
                 if g["open_keys"] and ck in g.get("touches_keys", ()):
                     out[kind].append({**g, "camera": c["label"]})
         out["unparsed"] += sum(1 for x in c["unparsed"]["items"] if x["job"] == job_id and c.get("family") and not c.get("off"))
         if job_id in (c.get("job_ids") or ()) and (not c.get("family") or c.get("off")):
             out["not_checked"].append({"camera": c["label"], "reason": c.get("off") or c.get("summary") or "no clip file names were recognized"})
-    out["count"] = len(out["clip"]) + len(out["reel"])
+    out["count"] = len(out["clip"]) + len(out["reel"]) + len(out["title"])
     return out
 
 
@@ -535,7 +551,7 @@ def legacy_sentences(job_id):
     res = compute(j["project_id"], j.get("camera_id"), j["day_id"])
     out = []
     for c in res["cameras"]:
-        for g in c["clip_gaps"] + c["reel_gaps"]:
+        for g in c["clip_gaps"] + c["reel_gaps"] + c.get("title_gaps", []):
             if g["open_keys"]:
                 out.append(g["text"])
     for x in res.get("expected_all", []):
@@ -559,7 +575,7 @@ def raise_alerts():
         res = compute(pid)
         live = set()
         for c in res["cameras"]:
-            for g in c["clip_gaps"] + c["reel_gaps"]:
+            for g in c["clip_gaps"] + c["reel_gaps"] + c.get("title_gaps", []):
                 if not g["open_keys"]:
                     continue
                 fin = []
@@ -571,11 +587,15 @@ def raise_alerts():
                     t_fin = _t.mktime(_t.strptime(max(fin)[:19], "%Y-%m-%dT%H:%M:%S")) if fin else now
                 except ValueError:
                     t_fin = now
-                if now - t_fin < after:
+                if now - t_fin < after and g.get("kind") != "title":          # a skipped card title is told at once (a late card heals it by itself and the alert resolves)
                     continue
                 dd = "gaps:%s:%s" % (pid, g["id"])
                 live.add(dd)
-                notify.alert("gaps_open", g["text"], card_key=c["label"], level="info", dedupe=dd, project_id=pid, telegram=False)
+                txt = g["text"]
+                if g.get("kind") == "title":                  # the bell is global: a sequence warning names its project, and it stays until a reason is entered (no timeout, no "seen")
+                    pn = db.one("SELECT name FROM project WHERE id=?", (pid,))
+                    txt = "%s - %s" % ((pn or {}).get("name") or "Project %s" % pid, txt)
+                notify.alert("gaps_open", txt, card_key=c["label"], level="warn" if g.get("kind") == "title" else "info", dedupe=dd, project_id=pid, telegram=False)
         for a in db.q("SELECT dedupe FROM alert WHERE kind='gaps_open' AND active=1 AND dedupe LIKE ?", ("gaps:%s:%%" % pid,)):
             if a["dedupe"] not in live:
                 notify.resolve(a["dedupe"])
@@ -587,7 +607,7 @@ def _gap_keys(project_id, label_norm):
     ok = set()
     for c in res["cameras"]:
         if c["unit"] == label_norm:
-            for g in c["clip_gaps"] + c["reel_gaps"]:
+            for g in c["clip_gaps"] + c["reel_gaps"] + c.get("title_gaps", []):
                 ok.update(g["keys"])
             ok.update(_key("unparsed", label_norm, x["rel"]) for x in c["unparsed"]["items"])
     for x in res.get("expected_all", []):
@@ -600,14 +620,18 @@ def _gap_keys(project_id, label_norm):
 def explain(project_id, camera_label, scope, keys, title, who, note, via="page"):
     """Mark gaps explained (append-only gap_note row). Name and note required. -> {"ok", "id"}."""
     _writable()
+    if scope == "title":
+        scope = "reel"                                   # a card-title sequence break is stored as a reel note (the gap_note table's scope list is fixed and replicated)
     if scope not in ("clip", "reel", "card", "unparsed"):
         raise ValueError("unknown scope")
     if not db.one("SELECT 1 FROM project WHERE id=?", (int(project_id),)):
         raise KeyError("no such project")
     who = safetyutil.clean_name(who)
+    keys = list(keys or [])
+    if any(seqtitle.is_title_key(k) for k in keys):
+        note = seqtitle.require_reason(note)                      # a sequence warning goes away only with a typed reason, on every route (page, door, API)
     note = safetyutil.clean_text(note, minlen=3, what="note")
     title = safetyutil.clean_text(title or "", safetyutil.TITLE_MAX, what="title")
-    keys = list(keys or [])
     if not keys or len(keys) > MAX_KEYS or any((not isinstance(k, str)) or len(k) > 200 for k in keys):
         raise ValueError("Give 1 to %d gap keys of up to 200 characters." % MAX_KEYS)
     label = norm_label(camera_label)
