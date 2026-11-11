@@ -48,7 +48,7 @@ async function post(p, b, path, xh) { const r = await fetch(path || ('/api' + p)
     out.steps.guard1 = { status: a.status, renewed: window.DITWindow.renewed() };
     await window.__raw('/__probe/gate');
     out.steps.afterRestartRaw = await rawPost();
-    const b = await post('/settings', { auto_open_day: true });
+    const b = await post('/settings', { keep_awake: false });
     out.steps.guard2 = { status: b.status, renewed: window.DITWindow.renewed() };
   } catch (e) { out.error = String(e); }
   await fetch('/__probe/result', { method: 'POST', headers: H, body: JSON.stringify(out) });

@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 import avsynth as S
 from dit import bwf, peaks
+from sp_rig import sp  # noqa: F401
 
 R = 48000
 
@@ -34,6 +35,21 @@ def test_a_zoomed_window_is_finer_and_only_covers_that_window(wav):
     # a window past the end is silence, never an error
     r2 = peaks.window(wav, info, 3.9, 9.0, 50)
     assert r2["t1"] <= 4.001 and r2["n"] == 50
+
+
+def test_the_sync_plus_route_and_the_lanes_payload_carry_the_peaks(sp):
+    import urllib.parse
+    from sp_rig import add, sweep
+    from dit import avsync, synclanes, syncroutes
+    x = (np.random.default_rng(4).standard_normal(R * 3) * 0.02).astype(np.float32); x[R:R + 24] = 0.9
+    p = os.path.join(sp.media, "REC1.wav"); S.write_wav(p, x, R, 16)
+    add(sp, p); sweep(sp.session)
+    c = next(c for c in avsync.load_clips(sp.session) if c["kind"] == "sound")
+    key = "%d|%s" % c["key"]
+    st, r = syncroutes._peaks(urllib.parse.quote(key, safe=""), {"t0": "0.9", "t1": "1.1", "n": "100"}, None, None)
+    assert st == 200 and r["n"] == 100 and abs(r["t0"] - 0.9) < 0.001 and max(r["channels"][0]["max"]) > 0.85
+    blk = next(b for t in synclanes.lanes(sp.session)["tracks"]["sound"] for b in t["clips"] if b["key"] == key)
+    assert blk["peaks"] == "/api/sp/clip/%s/peaks" % urllib.parse.quote(key, safe="") and blk["film"] is None
 
 
 def test_not_a_wave_is_a_clean_refusal(tmp_path):

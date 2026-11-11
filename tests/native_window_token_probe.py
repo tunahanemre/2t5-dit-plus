@@ -98,7 +98,7 @@ try:
     ok("a guarded POST from the window works (cookie or silent renewal)", S.get("guard1", {}).get("status") == 200, S.get("guard1"))
     ok("after the server restart the old credential is refused with code window_token", S.get("afterRestartRaw", {}).get("status") == 403 and S.get("afterRestartRaw", {}).get("code") == "window_token", S.get("afterRestartRaw"))
     ok("after the restart the window renews by itself and the action is taken (no reload)", S.get("guard2", {}).get("status") == 200 and S.get("guard2", {}).get("renewed", 0) > S.get("guard1", {}).get("renewed", 0), S.get("guard2"))
-    ok("the settings change really landed", (raw("GET", "/api/state")[1].get("settings") or {}).get("auto_open_day") is True)
+    ok("the settings change after the restart really landed", (raw("GET", "/api/state")[1].get("settings") or {}).get("keep_awake") is False)
 finally:
     if srv and srv.poll() is None:
         srv.terminate()
