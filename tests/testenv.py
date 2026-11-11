@@ -48,9 +48,20 @@ if not os.environ.get('DIT_TEST_CLASSIC_SCROLLBAR'):
         from playwright.sync_api import Page as _PwPage
         _orig_route = _PwPage.route
 
+        class _NoCond:
+            """The page asks /api/state with If-None-Match (the server's ETag, INSTANT): a mock that does route.fetch().json() then got an empty 304. The mock gets a full answer."""
+            def __init__(self, r): self._r = r
+            def fetch(self, **k):
+                h = dict(self._r.request.headers); h.pop("if-none-match", None); k["headers"] = h
+                return self._r.fetch(**k)
+            def __getattr__(self, n): return getattr(self._r, n)
+
         def _route(self, url, handler, *a, **k):
-            if isinstance(url, str) and "api/state" in url and "stream" not in url and not getattr(self, "_no_push", False):
-                self._no_push = True; self.context.add_init_script("delete window.EventSource")
+            if isinstance(url, str) and "api/state" in url and "stream" not in url:
+                if not getattr(self, "_no_push", False):
+                    self._no_push = True; self.context.add_init_script("delete window.EventSource")
+                _h = handler
+                handler = lambda route: _h(_NoCond(route))
             return _orig_route(self, url, handler, *a, **k)
         _PwPage.route = _route
     except Exception:       # no playwright in this python (pytest-only runs)

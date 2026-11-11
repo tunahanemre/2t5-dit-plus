@@ -76,7 +76,12 @@ C_DRIVE_OK = dict(C_DRIVE_BAD, key="drv-ok", name="BACKUP-SYNTH 2", target_allow
 
 def install(pg):
     def state(route):
-        j = route.fetch().json()
+        r = route.fetch()
+        try:
+            j = r.json()
+        except Exception:                      # an empty answer (a 304 / the server was busy): let the page's own request through
+            print("DBG state non-json:", r.status, dict(r.headers), r.text()[:120], route.request.headers.get("if-none-match"), file=sys.stderr)
+            return route.continue_()
         if M["mock"]:
             j["drives_pending"] = len(M["pending"]); j.setdefault("settings", {})["card_start"] = "ask"; j["cards"] = list(j.get("cards", [])) + [dict(c) for c in M["cards"]]
         route.fulfill(json=j)

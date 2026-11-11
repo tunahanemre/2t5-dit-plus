@@ -291,7 +291,7 @@ try:
         pg.fill("#dx-ff", ""); pg.wait_for_timeout(500)
         # History in words
         pg.click('[data-dx="dtab"][data-tab="history"]')
-        try: pg.wait_for_selector("#dx-hist .dx-hr", timeout=8000)
+        try: pg.wait_for_selector("#dx-hist .dx-hr", timeout=45000)      # the real server answers the probe above first (ffprobe), which takes many seconds on a loaded machine
         except Exception: print("DBG hist:", pg.wait_for_timeout(2500) or pg.evaluate("performance.getEntriesByType('resource').filter(r=>/snapshots/.test(r.name)).map(r=>[r.name,Math.round(r.duration)])"), pg.evaluate("[document.querySelector('#dx-hist')&&document.querySelector('#dx-hist').outerHTML.slice(0,600), [...document.querySelectorAll('[data-dx=dtab]')].map(b=>b.dataset.tab+':'+b.getAttribute('aria-selected'))]"), M["calls"][-6:], file=sys.stderr); raise
         ht = pg.inner_text("#dx-hist")
         ck("files added" in ht and "Finished" in ht and "(+" not in ht, ht)
@@ -377,7 +377,7 @@ try:
         pg.click('[data-dx="rmsel"]'); pg.wait_for_selector("#dx-sd.on"); pg.wait_for_timeout(300); pg.mouse.click(20, 400); pg.wait_for_timeout(350); ck(pg.locator("#dx-sd.on").count() == 0, "a click on the dimmed page closes it")
         pg.click('[data-dx="rmsel"]'); pg.wait_for_selector("#dx-sd.on"); pg.wait_for_timeout(300); pg.click('#dx-sd [data-dx="rmgo"]'); pg.wait_for_selector("#undo:not([hidden])"); pg.wait_for_timeout(600)
         ck(pg.locator(".dx-card").count() == 3, pg.locator(".dx-card").count()); pg.click("#undo-go"); pg.wait_for_timeout(900)
-        for _ in range(40):                    # Undo is a real POST + reload of the lists: poll for the end result instead of a fixed wait (a loaded machine needs seconds)
+        for _ in range(150):                   # Undo is a real POST + reload of the lists: poll for the end result instead of a fixed wait (a loaded machine needs seconds)
             pg.select_option("#dx-show", "removed"); pg.wait_for_timeout(500)
             if pg.locator(".dx-card").count() == 0 and "Nothing removed" in pg.inner_text("#dx-grid"): break
             pg.select_option("#dx-show", "live"); pg.wait_for_timeout(300)
@@ -422,7 +422,10 @@ try:
 
         # ---- 8b. one REAL refresh (the route is the server's own, not the mock)
         pg.unroute("**/api/index/*/reindex")
-        card("SONY-CARD-01").locator('[data-dx="reindex"]').click(); pg.wait_for_selector("#dx-pop.on"); pg.click('[data-dx="pop-refresh"]'); pg.wait_for_timeout(2500)
+        card("SONY-CARD-01").locator('[data-dx="reindex"]').click(); pg.wait_for_selector("#dx-pop.on"); pg.click('[data-dx="pop-refresh"]'); pg.wait_for_timeout(1500)
+        for _ in range(40):                    # a real re-index of the sandbox image: poll (a loaded machine needs more than 2.5 s)
+            if pg.locator(".dx-run.on").count() == 0 and "Last indexed today" in card("SONY-CARD-01").inner_text(): break
+            pg.wait_for_timeout(500)
         ck(pg.locator(".dx-run.on").count() == 0 and "Last indexed today" in card("SONY-CARD-01").inner_text() and "no changes" in card("SONY-CARD-01").inner_text().lower(), "real refresh: " + card("SONY-CARD-01").inner_text())
 
         # ---- 9. an older server (no archives route): the page still works

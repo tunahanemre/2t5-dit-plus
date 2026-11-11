@@ -113,6 +113,10 @@ try:
             M.update(count=0, hidden=[], sys=[], extra_recent=[], alerts=[], cards=[])
             pg.reload(); pg.wait_for_selector(".tab"); go_offload()
             ok("line-always-rendered-" + theme, pg.locator("#hid-line").count() == 1)
+            for _ in range(100):      # the banner band (#bars: "Lost connection" while the first polls of a loaded machine are slow) makes room and gives it back (#barsgap, shell.css): measure once it is gone
+                if pg.evaluate("(()=>{const b=document.getElementById('bars');return !b||b.offsetHeight===0||![...b.querySelectorAll('.cbar')].some(c=>!c.hidden&&c.offsetHeight>0)})()"): break
+                pg.wait_for_timeout(300)
+            sl(.8)
             r0 = rect("#hid-line"); rec0 = rect("#recent")
             ok("line-20px-at-0-" + theme, r0["h"] == 20, r0)
             ok("line-invisible-at-0-" + theme, pg.eval_on_selector("#hid-line", "e=>getComputedStyle(e).visibility") == "hidden" and pg.inner_text("#hid-t").strip() == "")
