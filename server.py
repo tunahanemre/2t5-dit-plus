@@ -897,6 +897,21 @@ def _pdetails(pid, q, body, h):
     """Edit the project's details at any time (production company, client, producer, director, DOP, DIT, 1st AC, location, notes). Never blocked by a running copy."""
     return {"ok": True, "details": projects.update_details(int(pid), body or {})}
 
+@route("POST", "/api/project/(\\d+)/rename")
+def _prename(pid, q, body, h):
+    """Rename a project at any time; folders already copied on backup drives keep their existing names."""
+    r = projects.rename_project(int(pid), (body or {}).get("name", ""))
+    HUB.reconcile_jobs()
+    return {"ok": True, **r}
+
+@route("GET", "/api/project/(\\d+)/report-defaults")
+def _prdef_get(pid, q, body, h):
+    return {"ok": True, "defaults": projects.report_defaults(int(pid))}
+
+@route("POST", "/api/project/(\\d+)/report-defaults")
+def _prdef_set(pid, q, body, h):
+    return {"ok": True, "defaults": projects.update_report_defaults(int(pid), body or {})}
+
 @route("POST", "/api/project/active")
 def _pa(q, body, h): projects.set_active(int(body["id"])); HUB.reconcile_jobs(); return {"ok": True}
 
@@ -1621,9 +1636,11 @@ def _clip_fields_bulk(q, body, h):
 @route("GET", "/api/report/furniture")
 def _rfurn(q, body, h):
     hd = db.get_setting("report_header", {}) or {}
+    pid = int(q["project"]) if q.get("project") else None
     return {"layouts": reports2.layouts(), "presets": reports2.presets(), "columns": list(reports2.COLS), "roles": [[k, l] for k, l in reports2.ROLES], "auto": db.get_setting("report_preset", "Auto per card"),
             "custom": {"header": hd, "layouts": db.get_setting("report_layouts", {}) or {}, "presets": db.get_setting("report_presets", {}) or {}},
-            "header": {k: v for k, v in reports2.header(int(q["project"])).items() if k != "logos"} if q.get("project") else None}
+            "project_defaults": projects.report_defaults(pid) if pid else None,
+            "header": {k: v for k, v in reports2.header(pid).items() if k != "logos"} if pid else None}
 
 @route("POST", "/api/clip/poster")
 def _poster(q, body, h):

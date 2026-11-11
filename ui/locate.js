@@ -436,17 +436,14 @@
   }
   async function viewObjects() {
     const m = $('#main');
+    ST.proj = null;
     m.innerHTML = '<div id="loc-set" class="loc-set"><span class="skel"></span></div>';
-    let projects = [];
-    try { const r = await api('/projects'); projects = (Array.isArray(r) ? r : (r.projects || [])).filter((p) => !p.deleted_at && !p.deleted && p.status !== 'deleted'); } catch (e) { projects = []; }
-    ST.projects = projects;
-    await Promise.all([refresh(), (async () => { ST.set = await get('/locate/settings' + (ST.proj ? '?project=' + ST.proj : '')); })()]).catch((e) => { m.innerHTML = `<div class="note bad">The object finder settings did not load: ${esc(e.message)} <button class="btn" data-a="retryview">Try again</button></div>`; throw e; });
+    await Promise.all([refresh(), (async () => { ST.set = await get('/locate/settings'); })()]).catch((e) => { m.innerHTML = `<div class="note bad">The object finder settings did not load: ${esc(e.message)} <button class="btn" data-a="retryview">Try again</button></div>`; throw e; });
     paintSettings();
   }
   function paintSettings() {
     const host = $('#loc-set'); if (!host || !ST.set) return; const s = ST.set, dis = S.ro ? 'disabled' : '';
-    const pick = ST.proj, po = s.project, eff = pick ? s.effective : s.mac;
-    const pn = (ST.projects.find((p) => String(p.id) === String(pick)) || {}).name || '';
+    const eff = s.mac;
     const sch = s.schedule || { mode: 'any', hours: [] }, hrs = (sch.hours && sch.hours.length ? sch.hours : [{ from: '03:00', to: '09:00', days: 'all' }]);
     host.innerHTML = `<h2 class="sec" data-sec="objects-now">Object finder</h2>
       <div class="panel loc-now"><div class="loc-nowl"><span class="loc-dot" id="loc-dot" aria-hidden="true"></span><span id="loc-stat" role="status" aria-live="polite">${esc((ST.st && ST.st.text) || '')}</span></div>${goHtml({}, 'loc-set-go')}
@@ -454,10 +451,9 @@
         <label class="chk loc-on"><input type="checkbox" id="loc-on" ${s.on ? 'checked' : ''} ${dis}> Find objects in new clips by themselves (after their copy is verified)</label>
         <p class="small muted">Runs on this Mac only, on its own graphics chip. Nothing leaves this Mac. Card copies, verifies and the player always go first. ${esc(WORDING)}</p></div>
       <h2 class="sec" data-sec="objects-trade">What it looks for</h2>
-      <div class="panel" id="loc-trade"><div class="loc-scope"><label class="f">Settings for<select id="loc-proj" ${dis}><option value="">This Mac (every project)</option>${ST.projects.map((p) => `<option value="${esc(p.id)}" ${String(p.id) === String(pick) ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
-        ${pick ? `<label class="chk"><input type="checkbox" id="loc-over" ${po ? 'checked' : ''} ${dis}> Use different settings for ${esc(pn)}</label>` : ''}</div>
-        <div id="loc-tradeb" ${pick && !po ? 'class="loc-off"' : ''}>${tradeHtml(eff || {}, pick ? (po ? `${pn} uses its own settings on this Mac.` : `${pn} uses this Mac's settings. Tick the box above to give it its own.`) : 'These are this Mac\'s settings for every project without its own.')}</div>
-        ${pick ? `<div class="loc-re"><button type="button" class="btn" id="loc-rean" ${dis}>Re-analyze with new settings...</button><span class="small muted" id="loc-reanm" role="status"></span></div>` : ''}</div>
+      <div class="panel" id="loc-trade">
+        <div class="muted small" style="margin-bottom:8px">Default settings for this Mac. Per-project overrides moved to the <button type="button" class="linkbtn" data-go="project">Project tab</button>.</div>
+        <div id="loc-tradeb">${tradeHtml(eff || {}, 'These are this Mac\'s settings for every project without its own.')}</div></div>
       <h2 class="sec" data-sec="objects-when">When it runs</h2>
       <div class="panel" id="loc-when"><div class="loc-f"><fieldset class="loc-fs"><legend>Schedule on this Mac</legend><div class="loc-opts">
         <label class="loc-opt"><input type="radio" name="loc-sch" value="any" ${sch.mode === 'any' ? 'checked' : ''} ${dis}><span><b>Any time</b><small>in the background, whenever this Mac is awake and on power</small></span></label>
@@ -476,6 +472,74 @@
           <label class="f">Keep going above (GB)<input type="number" id="loc-m2" min="0.5" max="64" step="0.5" value="${esc(s.memory.keep_avail_gb == null ? 1.5 : s.memory.keep_avail_gb)}" ${dis}></label>
           <label class="f">Leave memory after idle minutes<input type="number" id="loc-m3" min="0" max="240" step="1" value="${esc(s.memory.idle_unload_min == null ? 3 : s.memory.idle_unload_min)}" ${dis}></label></div><span class="loc-tick" id="loc-mtick" role="status"></span></details></div>`;
     wireSettings(host); estimate(); paintGo(); paintSetStatus();
+  }
+  async function mountProject(host, proj) {
+    if (!host || !proj) return;
+    ST.proj = proj.id;
+    try {
+      await Promise.all([refresh(), (async () => { ST.set = await get('/locate/settings?project=' + encodeURIComponent(proj.id)); })()]);
+    } catch (e) {
+      host.innerHTML = `<div class="note bad">Object finder settings did not load: ${esc(e.message)}</div>`;
+      return;
+    }
+    const paintProj = () => {
+      if (!host.isConnected || !ST.set) return;
+      const s = ST.set, po = s.project, eff = s.effective || s.mac || {}, pn = proj.name || '', dis = S.ro ? 'disabled' : '';
+      host.id = 'loc-trade';
+      host.innerHTML = `<div class="row" style="margin-top:0;justify-content:space-between;align-items:center">${goHtml({ project_id: proj.id }, 'loc-proj-go')}<span class="muted small">Mac-wide schedule and model live in <button type="button" class="linkbtn" data-go="objects">Settings › Objects</button>.</span></div>
+        <div class="loc-scope" style="margin-top:8px"><label class="chk"><input type="checkbox" id="loc-over" ${po ? 'checked' : ''} ${dis}> Use different settings for ${esc(pn)}</label></div>
+        <div id="loc-tradeb" ${!po ? 'class="loc-off"' : ''}>${tradeHtml(eff, po ? `${pn} uses its own settings on this Mac.` : `${pn} uses this Mac's settings. Tick the box above to give it its own.`)}</div>
+        <div class="loc-re"><button type="button" class="btn" id="loc-rean" ${dis}>Re-analyze with new settings...</button><span class="small muted" id="loc-reanm" role="status"></span></div>`;
+      estimate(); paintGo();
+    };
+    paintProj();
+    if (!host._locWired) {
+      host._locWired = true;
+      host.addEventListener('change', async (e) => {
+        const t = e.target;
+        if (t.id === 'loc-over') {
+          try {
+            if (t.checked) { const r = await post('/locate/settings', { ...readTrade(host), project_id: proj.id }); ST.set = r.settings; }
+            else { const r = await post('/locate/settings/default', { project_id: proj.id }); ST.set = r.settings; }
+            paintProj();
+          } catch (er) { t.checked = !t.checked; refusal(er, () => t.click()); }
+          return;
+        }
+        if (t.closest('#loc-trade')) {
+          if (t.name === 'loc-lab') $('.loc-cust', host).hidden = t.value !== 'custom';
+          if (t.name === 'loc-ev') $('#loc-evc', host).disabled = t.value !== 'c';
+          estimate();
+          if (t.name === 'loc-lab' && t.value === 'custom' && !$$('[data-loc-g]', host).some((x) => x.checked) && !$('#loc-phr', host).value.trim()) { setTick(t, false, 'Tick at least one group or type your own words; nothing is saved until then.'); return; }
+          saveTrade(t);
+        }
+      });
+      host.addEventListener('input', (e) => { if (e.target.id === 'loc-evc' || e.target.id === 'loc-phr') estimate(); });
+      host.addEventListener('click', async (e) => {
+        const b = e.target.closest('button'); if (!b) return;
+        if (b.id === 'loc-rean') {
+          const m = $('#loc-reanm', host);
+          try {
+            const r = await post('/locate/run', { project_id: proj.id, reanalyze: true });
+            if (!r.other_settings) { m.textContent = `All ${r.clips} clips already match these settings. Nothing to re-analyze.`; return; }
+            m.innerHTML = `${esc(r.other_settings)} of ${esc(r.clips)} clips were analyzed with other settings. Re-analyzing them is about ${esc(r.hours)} h of work. <button type="button" class="btn pri" id="loc-reango">Re-analyze ${esc(r.other_settings)} clips</button>`;
+          } catch (er) { m.textContent = cap(er.message); }
+          return;
+        }
+        if (b.id === 'loc-reango') {
+          if (b.dataset.busy) return;
+          b.dataset.busy = '1'; b.disabled = true;
+          const m = $('#loc-reanm', host);
+          try {
+            const r = await post('/locate/run', { project_id: proj.id, reanalyze: true, confirm: true });
+            m.textContent = `Started ${r.started} clips. Each takes over from its old result once it has looked at as many frames.`; kick(500);
+          } catch (er) {
+            delete b.dataset.busy; if (!S.ro) b.disabled = false;
+            if (needsSetupErr(er)) askMsg(er.message, 'Set it up and start', () => start({ project_id: proj.id }, { consent: false }));
+            else m.textContent = cap(er.message);
+          }
+        }
+      });
+    }
   }
   function hourRow(r) {
     const dd = r.days === 'all' || !r.days ? DAYS.map((d) => d[0]) : r.days, dis = S.ro ? 'disabled' : '';
@@ -572,6 +636,6 @@
   }
   if (typeof VIEWS !== 'undefined') VIEWS.objects = viewObjects;
 
-  window.DITLocate = { cardRow, listChips, selButton, drawerSection, afterDrawer, player, goHtml, findInput, state: () => ST, refresh: () => kick(50), view };
+  window.DITLocate = { cardRow, listChips, selButton, drawerSection, afterDrawer, player, goHtml, findInput, mountProject, state: () => ST, refresh: () => kick(50), view };
   kick(1500);
 })();

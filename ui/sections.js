@@ -7,7 +7,7 @@
    - Where it is kept (feat/rail-reorder): ui/layoutstore.js, per Mac and per macOS user, never replicated. The older order of this Mac (setting ui_order / localStorage 'dit-sec-order') is the starting point.
    Uses $, S, toast, window.DITLayout. */
 (() => {
-  const ON = new Set(['offload', 'setup', 'reports']);
+  const ON = new Set(['offload', 'project', 'setup', 'reports']);
   const LAY = () => window.DITLayout;                                /* ui/layoutstore.js: per Mac and per user, never replicated */
   let ORD = LAY() ? LAY().get('sections') : {};
   let busy = false, ghost = null;

@@ -43,21 +43,49 @@ def presets():
 
 
 def apply_project_details(h, p):
-    """The project's own fields (Setup -> Project details) win over the Mac-wide report header: company, director, producer and the crew roles DOP, 1st AC, DIT and the location fill the
-    Production Info box and the header line of every report. A blank project field leaves the Mac-wide value alone."""
+    """The project's own fields (Project -> Details & Reports defaults) win over the Mac-wide report header: company, director, producer and the crew roles DOP, 1st AC, DIT and the location fill the
+    Production Info box and the header line of every report, plus any per-project report defaults (contact and extra roles). A blank project field leaves the Mac-wide value alone."""
     try:
         pd = json.loads((p or {}).get("details_json") or "{}")
     except ValueError:
         pd = {}
+    rd = pd.get("report") or {}
     roles = dict(h.get("roles") or {})
+    for k, v in (rd.get("roles") or {}).items():
+        if v:
+            roles[k] = v
     for src, role in (("director", "director"), ("dop", "cinematographer"), ("first_ac", "camera_assistant"), ("dit", "dit"), ("producer", "producer"), ("location", "location")):
         if pd.get(src):
             roles[role] = pd[src]
     out = {**h, "roles": roles}
+    if rd.get("contact"):
+        out["contact"] = rd["contact"]
     for k in ("company", "director", "producer"):
         if pd.get(k):
             out[k] = pd[k]
     return out
+
+
+def preset_for_project(project_id):
+    """Return the per-project automatic card report preset when set, else the Mac-wide `report_preset` setting."""
+    p = db.one("SELECT details_json FROM project WHERE id=?", (project_id,)) if project_id else None
+    try:
+        rd = (json.loads((p or {}).get("details_json") or "{}") or {}).get("report") or {}
+    except ValueError:
+        rd = {}
+    pr = rd.get("preset") or ""
+    return pr if pr and pr in presets() else db.get_setting("report_preset", "Auto per card")
+
+
+def layout_for_project(project_id, fallback="Standard"):
+    """Return the per-project default clip-report layout when set, else `fallback`."""
+    p = db.one("SELECT details_json FROM project WHERE id=?", (project_id,)) if project_id else None
+    try:
+        rd = (json.loads((p or {}).get("details_json") or "{}") or {}).get("report") or {}
+    except ValueError:
+        rd = {}
+    ly = rd.get("layout") or ""
+    return ly if ly and ly in layouts() else fallback
 
 
 def header(project_id, rows=None):
@@ -494,11 +522,12 @@ def build_for_job(job_id, preset="Auto per card"):
     """The automatic report set for a finished card, from a preset. Best effort at the caller; every file is a new revision, never an overwrite."""
     pr = presets().get(preset) or PRESETS["Auto per card"]
     j = db.one("SELECT * FROM job WHERE id=?", (job_id,))
+    ly = layout_for_project(j["project_id"], pr.get("layout", "Standard")) if j else pr.get("layout", "Standard")
     made = []
     if "thumbs" in pr["kinds"]:
         made.append(reports.issue(thumb_doc(job_id), reports._roots_for_job(job_id)))
     if "clips" in pr["kinds"]:
-        made.append(reports.issue(clips_doc(job_id, pr.get("layout", "Standard")), reports._roots_for_job(job_id)))
+        made.append(reports.issue(clips_doc(job_id, ly), reports._roots_for_job(job_id)))
     if "contact" in pr["kinds"]:
         from . import reports3
         made.append(reports.issue(reports3.contact_doc(job_id), reports._roots_for_job(job_id)))

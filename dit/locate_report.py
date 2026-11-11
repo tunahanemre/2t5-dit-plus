@@ -487,7 +487,7 @@ def _do_job_refresh(job_id: int) -> int:
         return 0
     before = (db.one("SELECT COUNT(*) n FROM report WHERE ref=? OR ref LIKE ?", ("job%d" % jid, "job%d-%%" % jid)) or {}).get("n") or 0
     reports.build_job_reports(jid)
-    reports2.build_for_job(jid, preset=db.get_setting("report_preset", "Auto per card"))
+    reports2.build_for_job(jid, preset=reports2.preset_for_project(j["project_id"]))
     after = (db.one("SELECT COUNT(*) n FROM report WHERE ref=? OR ref LIKE ?", ("job%d" % jid, "job%d-%%" % jid)) or {}).get("n") or 0
     return max(0, after - before)
 

@@ -13,10 +13,10 @@
     disk_nearly_full: ['Low drive space', 'disks'], internal_low: ['Low internal space', 'system'], internal_full: ['Internal disk full', 'system'],
     camera_mismatch: ['Camera mismatch', 'offload'], unresolved_identity: ['Camera not identified', 'offload'], source_mismatch: ['Source mismatch', 'offload'],
     copy_error: ['Copy error', 'offload'], verification_failed: ['Verification failed', 'offload'], card_halted: ['Copy halted', 'offload'], blocked: ['Copy stopped', 'offload'],
-    one_copy: ['One copy only', 'offload'], card_removed: ['Card removed', 'offload'], drive_missing: ['Backup drive not connected', 'setup'], no_drive: ['No backup drive', 'setup'],
+    one_copy: ['One copy only', 'offload'], card_removed: ['Card removed', 'offload'], drive_missing: ['Backup drive not connected', 'project'], no_drive: ['No backup drive', 'project'],
     mhl_failed: ['MHL not written', 'offload'], move_failed: ['Card not filed', 'offload'], done_job_incomplete: ['Job incomplete', 'offload'],
-    new_drive: ['New drive', 'offload'], unclassified: ['Unknown drive', 'offload'], excluded_plugged: ['Drive ignored', 'offload'], drive_other_project: ['Drive of another project', 'setup'],
-    ro_failed: ['Card not locked', 'offload'], card_waiting: ['Card waiting', 'offload'], not_primary: ['Not the primary Mac', 'system'], no_project: ['No project', 'setup'],
+    new_drive: ['New drive', 'offload'], unclassified: ['Unknown drive', 'offload'], excluded_plugged: ['Drive ignored', 'offload'], drive_other_project: ['Drive of another project', 'project'],
+    ro_failed: ['Card not locked', 'offload'], card_waiting: ['Card waiting', 'offload'], not_primary: ['Not the primary Mac', 'system'], no_project: ['No project', 'project'],
     verify_method_changed: ['Verification method changed', 'setup'], settings_check: ['Settings check', 'setup'], meta_failed: ['Metadata not written', 'offload'],
     report_failed: ['Report not built', 'reports'], safe: ['Safe to eject', 'offload'], day_summary: ['Day closed', 'reports'], door: ['Agent action', 'agents'],
     link_away: ['Other Mac away', ''], link_paused: ['Sync paused', ''],       /* UI2: raised here from the link state (see "link alert" below), not by the server */

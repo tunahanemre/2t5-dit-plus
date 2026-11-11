@@ -103,13 +103,76 @@ def _remember(d):
 def update_details(pid, fields):
     """Edit at any time (never blocked by a running copy): the given keys change, the rest stay. Name never changes here. Replicates (the project row is a stamped shared row)."""
     import json as _json
+    p = db.one("SELECT details_json FROM project WHERE id=?", (pid,))
+    if not p:
+        raise Refused("unknown project")
+    try:
+        raw_dj = _json.loads(p.get("details_json") or "{}")
+    except ValueError:
+        raw_dj = {}
     cur = details(pid)
     new = {**cur, **{k: _clean(v, k) for k, v in (fields or {}).items() if k in DETAIL_FIELDS + ("client", "notes")}}
-    dj = _json.dumps({k: new[k] for k in DETAIL_FIELDS})
+    kept = {k: new[k] for k in DETAIL_FIELDS}
+    if raw_dj.get("report"):
+        kept["report"] = raw_dj["report"]
+    dj = _json.dumps(kept)
     db.run("UPDATE project SET client=?, notes=?, details_json=? WHERE id=?", (new["client"][:200], new["notes"] or None, dj, pid))
     _remember(new)
     audit.log("project_details", project_id=pid, fields=sorted(k for k in new if new[k] != cur.get(k)))
     return new
+
+
+REPORT_ROLE_FIELDS = ("second_camera_assistant", "data_manager", "sound_mixer", "script_supervisor", "copyright")
+
+
+def report_defaults(pid):
+    """Per-project report defaults stored on the project row (preset, layout, contact, extra Production Info roles)."""
+    import json as _json
+    p = db.one("SELECT details_json FROM project WHERE id=?", (pid,))
+    if not p:
+        raise Refused("unknown project")
+    try:
+        r = (_json.loads(p.get("details_json") or "{}") or {}).get("report") or {}
+    except ValueError:
+        r = {}
+    roles = r.get("roles") or {}
+    return {
+        "preset": str(r.get("preset") or ""),
+        "layout": str(r.get("layout") or ""),
+        "contact": str(r.get("contact") or ""),
+        "roles": {k: str(roles.get(k) or "") for k in REPORT_ROLE_FIELDS},
+    }
+
+
+def update_report_defaults(pid, data):
+    """Save per-project report defaults onto project.details_json so they replicate with the project."""
+    import json as _json
+    from . import reports2
+    p = db.one("SELECT details_json FROM project WHERE id=?", (pid,))
+    if not p:
+        raise Refused("unknown project")
+    try:
+        dj = _json.loads(p.get("details_json") or "{}") or {}
+    except ValueError:
+        dj = {}
+    d = data or {}
+    preset = _clean(d.get("preset", ""), "preset")
+    if preset and preset not in reports2.presets():
+        raise Refused("unknown report preset: " + preset)
+    layout = _clean(d.get("layout", ""), "layout")
+    if layout and layout not in reports2.layouts():
+        raise Refused("unknown report layout: " + layout)
+    contact = _clean(d.get("contact", ""), "contact")
+    in_roles = d.get("roles") or {}
+    roles = {k: _clean(in_roles.get(k, ""), k) for k in REPORT_ROLE_FIELDS}
+    rep = {"preset": preset, "layout": layout, "contact": contact, "roles": {k: v for k, v in roles.items() if v}}
+    if any([preset, layout, contact, rep["roles"]]):
+        dj["report"] = rep
+    else:
+        dj.pop("report", None)
+    db.run("UPDATE project SET details_json=? WHERE id=?", (_json.dumps(dj) if any(dj.values()) else None, pid))
+    audit.log("project_report_defaults", project_id=pid, preset=preset, layout=layout)
+    return report_defaults(pid)
 
 
 def create_project(name, client="", descr="", daily_gb=200, details=None, notes=""):
@@ -131,6 +194,27 @@ def create_project(name, client="", descr="", daily_gb=200, details=None, notes=
         import logging
         logging.getLogger("dit.projects").exception("seed folder structure")
     return pid
+
+
+def rename_project(pid, name):
+    """Rename a project at any time. Folders already copied on backup drives stay untouched; new offloads and reports use the new name."""
+    p = db.one("SELECT * FROM project WHERE id=?", (pid,))
+    if not p:
+        raise Refused("unknown project")
+    if p.get("deleted_at") and (not p.get("restored_at") or p["restored_at"] < p["deleted_at"]):
+        raise Refused("that project was deleted: restore it first")
+    new = validate_project_name(name)
+    old = p["name"]
+    if new == old:
+        return {"id": pid, "old_name": old, "name": new, "has_offloads": False}
+    ex = db.one("SELECT * FROM project WHERE lower(name)=lower(?) AND id!=?", (new, pid))
+    if ex:
+        is_del = bool(ex.get("deleted_at") and (not ex.get("restored_at") or ex["restored_at"] < ex["deleted_at"]))
+        raise Refused("that project already exists (in Deleted projects: restore it below)" if is_del else "that project already exists")
+    has_offloads = db.one("SELECT 1 FROM job WHERE project_id=? AND state!='cancelled' LIMIT 1", (pid,)) is not None
+    db.run("UPDATE project SET name=? WHERE id=?", (new, pid))
+    audit.log("project_renamed", project_id=pid, old=old, name=new)
+    return {"id": pid, "old_name": old, "name": new, "has_offloads": has_offloads}
 
 
 def set_active(pid):
