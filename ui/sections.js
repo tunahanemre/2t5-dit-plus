@@ -3,29 +3,21 @@
    A section is a heading group (h2.sec and what follows it), a running-job panel, or one of the three parts of a job panel (Numbers, Steps, Disks).
    - Order is data, not DOM moves: it becomes an inline CSS `order` on the grid items of #main (a 12-column grid, sections span 6 or 12 of it), so the app's own repaint
      (innerHTML, the live job at 5 Hz) never loses it and the same order reflows at 1440, 768 and 390 (one column on a phone). Unlisted / new sections go last.
-   - Drag by the grip (4 px threshold), or focus the grip and press Arrow keys / Home / End. A one-line message says where it went. "Reset order" appears only once an order is set.
-   - Where it is kept: localStorage 'dit-sec-order' for this browser, and, as soon as the server lists the setting `ui_order` in /api/state (settings), in that setting through POST /api/settings,
-     so both Macs share it. Until then (config.DEFAULTS has no ui_order) the server ignores the key, so this file feature-detects it and falls back to localStorage.
-   Uses $, S, toast, api. */
+   - Drag by the grip (4 px threshold), or focus the grip and press Arrow keys / Home / End. A one-line message says where it went. "Reset section order" is in Settings > Layout (no strip on the page).
+   - Where it is kept (feat/rail-reorder): ui/layoutstore.js, per Mac and per macOS user, never replicated. The older order of this Mac (setting ui_order / localStorage 'dit-sec-order') is the starting point.
+   Uses $, S, toast, window.DITLayout. */
 (() => {
-  const KEY = 'dit-sec-order', ON = new Set(['offload', 'setup', 'reports']);
-  let ORD = {}; try { ORD = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { ORD = {}; }
-  let busy = false, ghost = null, lastSent = '', pushed = false;
+  const ON = new Set(['offload', 'setup', 'reports']);
+  const LAY = () => window.DITLayout;                                /* ui/layoutstore.js: per Mac and per user, never replicated */
+  let ORD = LAY() ? LAY().get('sections') : {};
+  let busy = false, ghost = null;
   const view = () => (typeof S !== 'undefined' && S.view) || 'offload';
-  const srv = () => !!(typeof S !== 'undefined' && S.st && S.st.settings && 'ui_order' in S.st.settings);
-  const local = () => { try { localStorage.setItem(KEY, JSON.stringify(ORD)); } catch (e) {} };
-  function push() { if (!srv()) return; lastSent = JSON.stringify(ORD); pushed = true; api('/settings', { ui_order: ORD }).catch(() => {}); }
-  function save() { local(); push(); }
-  let srvSeen = null;                                                /* the server value we last looked at: a stale /api/state (one just before our own save lands) must not undo a move */
-  function pull() {                                                  /* another Mac changed the order: take it, unless this one is mid-drag */
-    if (!srv() || document.body.classList.contains('sorting')) return false;
-    const r = S.st.settings.ui_order || {}, rs = JSON.stringify(r);
-    if (rs === srvSeen) return false;
-    srvSeen = rs;
-    if (rs === JSON.stringify(ORD)) return false;
-    if (!Object.keys(r).length && Object.keys(ORD).length && !pushed) { push(); return false; }
-    if (rs === lastSent) return false;
-    ORD = r; local(); return true;
+  function save() { if (LAY()) LAY().set('sections', ORD); }
+  function pull() {                                                  /* this person changed the order in another window (or the user became known): take it, unless this one is mid-drag */
+    if (!LAY() || document.body.classList.contains('sorting')) return false;
+    const r = LAY().get('sections');
+    if (JSON.stringify(r) === JSON.stringify(ORD)) return false;
+    ORD = r; return true;
   }
   const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   const GRIP = (what) => `<button type="button" class="sgrip" data-sgrip aria-label="Move ${what}. Drag, or press the Arrow keys" title="Drag to move"><i></i><i></i><i></i><i></i><i></i><i></i></button>`;
@@ -86,15 +78,8 @@
     const nodes = scope === 'job' ? [...within.children].filter((c) => c.dataset && c.dataset.scope === 'job') : items($('#main')).filter((n) => n.dataset && n.dataset.sec && n.dataset.scope === scope);
     const rk = ranked(ORD[scope], nodes); return nodes.map((n, i) => [n, rk.get(n), i]).sort((a, b) => a[1] - b[1] || a[2] - b[2]).map((x) => x[0]);
   }
-  function resetBar() {
-    const m = $('#main'); if (!m) return;
-    const v = view(), custom = ON.has(v) && (!!(ORD[v] && ORD[v].length) || (v === 'offload' && !!(ORD.job && ORD.job.length)));
-    let bar = m.querySelector(':scope > .secbar');
-    if (!bar) { bar = document.createElement('div'); bar.className = 'secbar'; m.insertAdjacentElement('afterbegin', bar); bar.style.order = '-2'; }
-    const want = custom ? '<span class="muted small">Your order of the sections is saved' + (srv() ? ' for both Macs' : ' in this browser') + '.</span><button type="button" class="btn ghost" data-sreset>Reset order</button>' : '';
-    if (bar.dataset.w !== want) { bar.dataset.w = want; bar.innerHTML = want; }
-    bar.hidden = !custom;
-  }
+  /* no strip on the page any more: "Reset section order" lives in Settings > Layout (railorder.js) */
+  function resetBar() { const m = $('#main'); const b = m && m.querySelector(':scope > .secbar'); if (b) b.remove(); }
   function decorate() {
     if (busy) return; busy = true;
     try {
@@ -120,10 +105,6 @@
     const to = e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : i + (/Up|Left/.test(e.key) ? -1 : 1); if (to < 0 || to >= n || to === i) return;
     moveTo(scope, sec, to); say(label(sec) + ' moved to place ' + (to + 1) + ' of ' + n); const ng = sec.querySelector('[data-sgrip]'); if (ng) ng.focus({ preventScroll: true });
   });
-  document.addEventListener('click', (e) => {
-    const r = e.target.closest && e.target.closest('[data-sreset]'); if (!r) return;
-    const v = view(); delete ORD[v]; if (v === 'offload') delete ORD.job; save(); applyOrder(); resetBar(); say('Order reset');
-  });
   document.addEventListener('pointerdown', (e) => {
     const g = e.target.closest && e.target.closest('[data-sgrip]'); if (!g || e.button > 0) return;
     const sec = g.closest('[data-sec]'), scope = sec.dataset.scope, x0 = e.clientX, y0 = e.clientY, within = scope === 'job' ? sec.parentElement : null; let on = false, gx = 0, gy = 0;
@@ -145,6 +126,6 @@
     addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up); e.preventDefault();
   });
   document.addEventListener('selectstart', (e) => { if (document.body.classList.contains('sorting')) e.preventDefault(); });
-  window.__sections = { decorate, order: () => JSON.parse(JSON.stringify(ORD)), set: (scope, list) => { ORD[scope] = list; save(); applyOrder(); resetBar(); }, reset: () => { ORD = {}; save(); applyOrder(); resetBar(); } };
+  window.__sections = { decorate, order: () => JSON.parse(JSON.stringify(ORD)), set: (scope, list) => { ORD[scope] = list; save(); applyOrder(); resetBar(); }, reset: () => { ORD = {}; save(); applyOrder(); resetBar(); } };   /* reset: used by Settings > Layout */
   decorate();
 })();

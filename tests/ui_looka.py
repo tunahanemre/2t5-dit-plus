@@ -99,7 +99,9 @@ try:
         ids1 = vis(); assert ids1 != ids0 and ids1[1] == ids0[0], (ids0, ids1)
         go_view("offload"); go_view("setup"); assert vis() == ids1, "order must survive a repaint"
         pg.reload(); pg.wait_for_selector(".tab"); go_view("setup"); assert vis() == ids1, ("order must survive a reload", ids1, vis(), pg.evaluate("[S.view, JSON.stringify(S.st.settings.ui_order), localStorage.getItem('dit-sec-order')]"))
-        pg.click("[data-sreset]"); time.sleep(0.4); assert vis() == ids0
+        assert pg.locator("[data-sreset], .secbar:not([hidden])").count() == 0, "no sticky reset strip on the page any more"
+        pg.evaluate("show('layout')"); pg.wait_for_selector("#rr-reset-secs"); pg.click("#rr-reset-secs"); time.sleep(0.4)       # Reset section order now lives in Settings > Layout
+        go_view("setup"); assert vis() == ids0
         out["sections_reorder"] = True
 
         # ---- Match view: keyboard pairing picks up, moves, cancels

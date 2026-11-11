@@ -132,7 +132,8 @@ DEFAULTS = {
     "sync_multicam": True,                   # group cameras that shot the same take (dit/multicam.py); OFF = no groups are made, hand groups stay
     "timecode_mode": "jammed",                 # what the production did with timecode: jammed (free-run, jammed to the recorder) | record-run | hour-per-roll | none. Timecode health is judged only against it
     "project_sample_rate": 48000,              # a sound file at another rate gets a QC chip
-    "ui_order": {},                            # the order of the page sections (ui/sections.js), shared by both Macs
+    "ui_order": {},                            # LEGACY order of the page sections (before ui_layout): only the starting point of a person who has no ui_layout entry yet. Per Mac (the settings table is not replicated)
+    "ui_layout": {},                           # {macOS user: {rail: [tab ids], sections: {page: [section ids]}}}: the layout each person keeps on THIS Mac (ui/layoutstore.js). Per Mac and per user, never replicated
     "make_proxies": True,                     # the player proxy (one browser-playable H.264 per take) is made by itself after an offload; OFF = only on request
     "auto_dailies_preset": "",                # a proxy / dailies preset id that runs by itself after every offload; empty = OFF (the player proxy above is separate and stays automatic)
     "queue_parallel": 1,                      # encodes at the same time on this Mac (1, or 2 when the drives allow); offloads always have priority

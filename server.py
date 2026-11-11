@@ -517,6 +517,15 @@ COND_GET = re.compile(r"^/api/(sync/(state|unmatched|card|report|health)|names|g
 _STATE_SEQ = __import__("itertools").count(1)       # INSTANT: every full state answer carries seq; a page drops any state older than the newest it has applied (a late poll never undoes a pushed one)
 
 
+def _os_user():
+    """The macOS account this server runs as = the person using DIT+ on this Mac. The page keys the layout it saves (tab order, section order) by it (ui/layoutstore.js). Never leaves this Mac."""
+    try:
+        import getpass
+        return re.sub(r"[^A-Za-z0-9._-]", "_", getpass.getuser() or "")[:64] or "user"
+    except Exception:
+        return "user"
+
+
 def _state_build(h, inm):
     """The /api/state answer for handler h, as (code, body_bytes, tag). 304 (no body) when `inm` (the tag the caller holds) is still current. Shared by GET /api/state, the push stream
     (GET /api/state/stream) and the fresh state attached to a POST answer, so all three say exactly the same thing to the same viewer."""
@@ -526,7 +535,7 @@ def _state_build(h, inm):
     ctok = changetoken.state_token(HUB, extra)
     if ctok and inm and _STATE_TAGS.get(ctok) == inm:
         return 304, b"", inm
-    st = {**api.state(HUB), "read_only": bool((h.read_only and not db.get_setting("remote_actions", False)) or not _live()), "role": role.role(), "dual": node.configured(), "drive_choice": not h.read_only}
+    st = {**api.state(HUB), "os_user": _os_user(), "read_only": bool((h.read_only and not db.get_setting("remote_actions", False)) or not _live()), "role": role.role(), "dual": node.configured(), "drive_choice": not h.read_only}
     # An unchanged screen answers 304 with no body (review speed-7: ~48 KB/s per idle window). The tag ignores the clock and the 'N s ago' link text, which change every second.
     lk = st.get("link") or {}
     # Free space on the internal disk moves by a few bytes all the time; only the rounded percent counts.
@@ -1686,6 +1695,9 @@ def _set(q, body, h):
             if k == "nudge_on" and not isinstance(v, bool): raise ValueError("nudge_on is on or off")
             if k == "nudge_state" and (not isinstance(v, dict) or len(json.dumps(v)) > 2000 or not isinstance(v.get("days", []), list)): raise ValueError("nudge_state is a small object {days, shown, snooze}")
             if k == "ui_order" and (not isinstance(v, dict) or len(json.dumps(v)) > 20000): raise ValueError("ui_order is a small object {page: [section ids]}")
+            if k == "ui_layout":
+                if not isinstance(v, dict) or len(json.dumps(v)) > 40000 or any(not isinstance(u, str) or not isinstance(e, dict) or not isinstance(e.get("rail", []), list) or not isinstance(e.get("sections", {}), dict) or any(not isinstance(x, str) or len(x) > 40 for x in e.get("rail", [])) for u, e in v.items()):
+                    raise ValueError("ui_layout is {macOS user: {rail: [tab ids], sections: {page: [section ids]}}}")
             if k in ("reserve_gb",) and (not isinstance(v, (int, float)) or v < 0): raise ValueError("reserve_gb must be a number of GB, 0 or more")
             if k == "reserve_gb_by_role" and (not isinstance(v, dict) or any(r not in ("A", "B", "D") or not isinstance(g, (int, float)) or g < 0 for r, g in v.items())): raise ValueError("reserve_gb_by_role is {\"A\": GB, \"B\": GB}")
             if k == "report_preset" and v not in reports2.presets() and v not in (body.get("report_presets") or {}): raise ValueError("unknown preset %s" % v)
