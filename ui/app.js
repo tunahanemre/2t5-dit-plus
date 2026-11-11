@@ -533,13 +533,18 @@ document.addEventListener('click', async (e) => {
     case 'newproject': {
       /* EVERY value is read NOW, before the first await: the name check is a network call and the page can be drawn again meanwhile (a tab revalidation), which empties the form
          (with the name typed). The same values are sent whatever happens to the DOM afterwards. */
+      if (S.pjMaking) return;                                                              /* a double click is ONE create */
       const typed = String(v('#np') || '').trim(), client = v('#npc') || '', gb = +(v('#npg') || 200) || 200;
       const det = window.DITProjDetails ? DITProjDetails.read('pn') : undefined, host = $('#np');
       const mk = async (nm) => { const r = await act('/project', { name: nm, client, daily_gb: gb, details: det }, 'Project created'); if (r) { if (window.DITProjDetails && DITProjDetails.clearNewDraft) DITProjDetails.clearNewDraft(); for (const id of ['np', 'npc']) { const f = $('#' + id); if (f) f.value = ''; } show('project'); } };
-      const c = window.DITProjName ? await DITProjName.check(typed) : { ok: true, house: true, name: typed };
-      if (c.empty) { toast(c.error, 5000); return; }
-      if (!c.ok || !c.house) { DITProjName.on.project = mk; DITProjName.show('project', $('#np') || host, c); return; }       /* not house style / unusable folder: one line, the formatted name, two buttons */
-      return mk(typed);
+      S.pjMaking = !!typed;
+      try {
+        const c = window.DITProjName ? await DITProjName.check(typed) : { ok: true, house: true, name: typed };
+        if (c.empty) { toast(c.error, 5000); return; }
+        if (!c.ok || !c.house) { DITProjName.on.project = mk; DITProjName.show('project', $('#np') || host, c); return; }       /* not house style / unusable folder: one line, the formatted name, two buttons */
+        await mk(typed);
+      } finally { S.pjMaking = false; }
+      return;
     }
     case 'addday': { await act('/day', { project_id: S.st.project.id }, 'Day added'); return show('project'); }
     case 'assign': { await act('/drive/assign', { drive_id: +v('#as-d'), project_id: S.st.project.id, role: v('#as-r') }, 'Assigned'); return show('project'); }
