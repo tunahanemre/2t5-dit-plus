@@ -559,7 +559,7 @@
   }
 
   /* ---------- New folder and Rename (the only writes in the browser) ----------
-     The server decides and re-checks everything (POST /api/fs/mkdir and /api/fs/rename: card, Off-limits, boot disk, tailnet view, names, duplicates, Ignore confirm).
+     The server decides and re-checks everything (POST /api/fs/mkdir and /api/fs/rename: card, Off-limits, boot disk, remote view, names, duplicates, Ignore confirm).
      The page only mirrors that answer so the button says why it is off BEFORE anyone presses it. The name field is in the list (no native dialog, no modal); the folder shows at once. */
   const edEl = () => $b('#bw-ed');
   const focusEd = () => { const x = edEl(); if (x) { x.focus({ preventScroll: true }); x.select(); } };

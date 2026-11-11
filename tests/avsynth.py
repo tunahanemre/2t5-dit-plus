@@ -88,6 +88,8 @@ def make_video(path, audio, rate=48000, fps=25, tc="10:00:00:00", creation="2026
     """A small H.264 clip with timecode and a scratch audio track (`audio`: mono float array at `rate`, or None). Returns the path."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     ff = meta.tool("ffmpeg")
+    if not ff:
+        raise RuntimeError("the bundled ffmpeg is missing or fails its checksum (vendor/ffmpeg is gitignored: a fresh git worktree needs vendor/ffmpeg/ffmpeg and ffprobe copied from the release worktree)")
     if audio is not None and dur is None:
         dur = len(audio) / rate
     tmpw = path + ".src.wav"

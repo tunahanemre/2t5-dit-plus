@@ -175,6 +175,17 @@ def update_report_defaults(pid, data):
     return report_defaults(pid)
 
 
+def refusal_log_line(reason, body, headers, when=None):
+    """One line of server evidence for a REFUSED POST /api/project (showed with the name still in the field). Time, the refusal text, the length of the
+    name the server received, the body KEYS (values are never logged, except the name itself), the User-Agent (WKWebView app vs browser) and the Referer."""
+    b = body if isinstance(body, dict) else {}
+    nm = b.get("name")
+    g = lambda k: (headers.get(k) if headers is not None else None) or "-"
+    return "project create refused at %s: %s | name_len=%s name=%r | body_keys=%s | user_agent=%s | referer=%s" % (
+        when or time.strftime("%Y-%m-%dT%H:%M:%S"), reason, len(str(nm)) if nm is not None else "missing", (str(nm)[:120] if nm is not None else None),
+        ",".join(sorted(str(k) for k in b)) or "-", g("User-Agent"), g("Referer"))
+
+
 def create_project(name, client="", descr="", daily_gb=200, details=None, notes=""):
     name = validate_project_name(name)
     ex = db.one("SELECT * FROM project WHERE lower(name)=lower(?)", (name,))

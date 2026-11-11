@@ -896,7 +896,10 @@ def _ixh(q, body, h): return {"snapshots": IDX.snapshots(q["drive"])}
 # ---------------- action routes (loopback, or tailnet when switched on) ------------
 @route("POST", "/api/project")
 def _pc(q, body, h):
-    pid = projects.create_project(body.get("name"), body.get("client", ""), body.get("descr", ""), body.get("daily_gb", 200), details=body.get("details"), notes=body.get("notes", ""))
+    try:
+        pid = projects.create_project(body.get("name"), body.get("client", ""), body.get("descr", ""), body.get("daily_gb", 200), details=body.get("details"), notes=body.get("notes", ""))
+    except projects.Refused as e:
+        log.warning(projects.refusal_log_line(str(e), body, h.headers)); raise
     if body.get("activate", True): projects.set_active(pid)
     HUB.reconcile_jobs(); return {"id": pid}
 
