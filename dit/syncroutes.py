@@ -233,6 +233,48 @@ def _thumb(k, q, body, h):
     return h._validated(c["thumb"], os.stat(c["thumb"]), "image/png" if c["thumb"].lower().endswith(".png") else "image/jpeg")
 
 
+@rt("GET", "clip/([^/]+)/peaks")
+def _peaks(k, q, body, h):
+    """The sound bar's waveform: min / max per bin per channel for the window the lanes show (dit/peaks.py)."""
+    from . import bwf, peaks
+    jid, rel = _key(k)
+    p = avsync.media_path(jid, rel)
+    if not p:
+        return 404, {"error": "That file is offline."}
+    try:
+        return 200, peaks.window(p, bwf.read(p), float(q.get("t0") or 0), float(q.get("t1") or 1e9), int(q.get("n") or 600))
+    except ValueError as e:
+        return 404, {"error": str(e)}
+
+
+@rt("GET", "clip/([^/]+)/filmstrip")
+def _filmstrip(k, q, body, h):
+    """The video bar's pictures: the cached filmstrip (dit/filmstrip.py) with its frame URLs on this service's own route."""
+    from . import filmstrip
+    jid, rel = _key(k)
+    try:
+        r = filmstrip.status(proxy.clip_id(jid, rel), q.get("n") or 24)
+    except KeyError:
+        return 404, {"error": "no such clip"}
+    qk = urllib.parse.quote("%d|%s" % (jid, rel), safe="")
+    for f in r.get("frames") or []:
+        f["url"] = "/api/sp/clip/%s/filmstrip/%s" % (qk, f["url"].rsplit("/", 1)[-1])
+    return 200, r
+
+
+@rt("GET", "clip/([^/]+)/filmstrip/(\\d+)\\.jpg")
+def _filmstrip_frame(k, idx, q, body, h):
+    from . import filmstrip
+    jid, rel = _key(k)
+    try:
+        p = filmstrip.frame_file(proxy.clip_id(jid, rel), int(idx))
+    except KeyError:
+        p = None
+    if not p:
+        return 404, {"error": "no such frame (not cut yet)"}
+    return h._validated(p, os.stat(p), "image/jpeg")
+
+
 @rt("GET", "clip/([^/]+)/audio")
 def _audio(k, q, body, h):
     jid, rel, m = _clip(k)

@@ -91,6 +91,16 @@ def thumb_paths(pid):
     return out
 
 
+def media_urls(job_id, rel, kind):
+    """The two reads the timeline bars draw from (ui/lanes.js): a video's cached filmstrip and a sound's peaks. SYNC+ and DIT+ serve them from different routes (same answers)."""
+    from . import config
+    k = urllib.parse.quote("%d|%s" % (job_id, rel), safe="")
+    if config.SYNC_ONLY:
+        return ("/api/sp/clip/%s/filmstrip" % k) if kind == "video" else None, ("/api/sp/clip/%s/peaks" % k) if kind == "sound" else None
+    return (("/api/clip/%s/filmstrip" % ("%d~%s" % (job_id, urllib.parse.quote(rel, safe="")))) if kind == "video" else None,
+            ("/api/peaks/%d/%s" % (job_id, urllib.parse.quote(rel, safe="/"))) if kind == "sound" else None)
+
+
 def thumb_url(job_id, rel, path):
     """The URL of a clip's thumbnail, or None when there is none (the SYNC+ service and DIT+ serve it from different routes)."""
     if not path:
@@ -198,6 +208,8 @@ def model(pid, day_id=None, roster=False):
     except Exception:
         log.exception("unmatched reasons")
     days = {r["id"]: r["n"] for r in db.q("SELECT id, n FROM shoot_day WHERE project_id=?", (pid,))}
+    # the camera's own RAW-audio WAV (GoPro GH018953.WAV beside GH018953.MP4) belongs to its picture: it is paired by name and shown with the picture, never as a separate sound-recorder source in the Sound lanes
+    cam_audio = {a["key"]: a for lst in avsync.camera_wavs(clips).values() for a in lst}
     tmap = take_map(allc)
     thumbs = thumb_paths(pid)
     by_key = {c["key"]: c for c in allc}
@@ -227,6 +239,8 @@ def model(pid, day_id=None, roster=False):
     no_track, no_match, blocks = [], [], []
     seen_order = 0
     for c in sorted(clips, key=lambda c: (starts.get(c["key"]) is None, starts.get(c["key"]) or 0, c["rel"])):
+        if c["key"] in cam_audio:
+            continue
         kind, label, hand = _label_of(c)
         row = lrows.get((kind, label))
         hidden = bool(row) and not row["on"]
@@ -238,7 +252,8 @@ def model(pid, day_id=None, roster=False):
         for lk in (info or {}).get("links", []):
             o = lk["other"]
             links.append({"key": "%d|%s" % (o["job_id"], o["rel"]), "name": o["name"], "method": lk.get("method"), "confidence": lk.get("confidence"), "offset_frames": lk.get("offset_frames"),
-                          "offset_samples": lk.get("offset_samples"), "drift_frames": lk.get("drift_frames"), "pair": lk.get("pair"), "lane": lk.get("lane"), "locked": bool(lk.get("locked"))})
+                          "offset_samples": lk.get("offset_samples"), "drift_frames": lk.get("drift_frames"), "pair": lk.get("pair"), "lane": lk.get("lane"), "locked": bool(lk.get("locked")) or str(lk.get("method") or "").startswith("camera-wav")})
+        cam_only = bool(links) and all(str(l.get("method") or "").startswith("camera-wav") for l in links)       # the camera's own audio, paired by name: synced and locked, not analysed
         # state
         if kind == "video":
             if e is None:
@@ -248,7 +263,7 @@ def model(pid, day_id=None, roster=False):
             elif e["locked"]:
                 st = "locked"
             elif e["state"] == "matched":
-                st = "check_drift" if any(lk.get("drift_flag") for lk in (info or {}).get("links", [])) else "matched"
+                st = "locked" if cam_only else ("check_drift" if any(lk.get("drift_flag") for lk in (info or {}).get("links", [])) else "matched")
             elif e["state"] == "candidates":
                 st = "candidates"
             else:
@@ -275,8 +290,9 @@ def model(pid, day_id=None, roster=False):
                "note": (e or {}).get("note") if e else None, "start_s": None, "dur_s": (float(t["duration"]) if t.get("duration") else (c["m"].get("sound") or {}).get("duration")),
                "tc": t.get("timecode") or (c["m"].get("sound") or {}).get("tc_label"), "fps": t.get("fps"), "folder": c.get("card"), "placed_by_hand": bool(hand) or bool(bound),
                "bound_to": names.angle(book, pid, bound) if bound else None, "offline": path is None, "changed": changed, "links": links, "group": gid,
-               "scratch_only": bool(kind == "video" and t.get("audio") and not links), "not_confirmed": any(str(l.get("method", "")).startswith("camera-wav") for l in links) and not t.get("audio"),
+               "scratch_only": bool(kind == "video" and t.get("audio") and not links), "not_confirmed": False, "camera_audio": [l["name"] for l in links if str(l.get("method") or "").startswith("camera-wav")],
                "other_mac": False, "day": days.get(c["day_id"]), "channels": [], "take": None, "thumb": thumb_url(c["job_id"], c["rel"], thumbs.get(c["key"])), "name_refs": name_refs(c, kind, label)}
+        blk["film"], blk["peaks"] = media_urls(c["job_id"], c["rel"], kind)
         tk = tmap.get(c["key"])
         if tk and len(tk["members"]) > 1:                                                     # one recording in several files (chapters, segments, splits)
             blk["take"] = {"id": "%d|%s" % (c["job_id"], tk["id"]), "kind": tk["kind"], "parts": len(tk["members"]), "leader": tk["members"][0] == c["rel"], "basis": tk["basis"]}

@@ -22,7 +22,7 @@ const DITWire = (() => {
       return { key: b.key, name: b.name || b.key, kind: b.kind, track: tid, t: b.start_s != null ? b.start_s : null, t_own: b.start_s != null ? b.start_s : null, dur: b.dur_s || 0,
         state: b.offline ? 'offline' : (STATE[b.state] || 'notsynced'), reason: b.reason || null, hand: !!b.placed_by_hand, bound: trackFor(b.bound_to), group: b.group || null, pair: l ? l.pair : null,
         no_dailies: !b.dailies, other_mac: !!b.other_mac, link: l ? { name: l.name, method: l.method, offset_frames: l.offset_frames, key: l.key } : null, channels: b.channels || [], tc: b.tc || null,
-        not_confirmed: !!b.not_confirmed, scratch_only: !!b.scratch_only, changed: !!b.changed, name_refs: b.name_refs || null, thumb: b.thumb || null };
+        not_confirmed: !!b.not_confirmed, scratch_only: !!b.scratch_only, changed: !!b.changed, name_refs: b.name_refs || null, thumb: b.thumb || null, film: b.film || null, peaks: b.peaks || null, fps: b.fps || null };
     };
     ['video', 'sound'].forEach((k) => ((raw.tracks && raw.tracks[k]) || []).forEach((t) => (t.clips || []).forEach((b) => { if (b && b.key) clips.set(b.key, map(b, t.id)); })));
     (raw.no_track || []).forEach((b) => { if (b && b.key) clips.set(b.key, map(b, null)); });

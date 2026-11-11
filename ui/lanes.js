@@ -11,6 +11,21 @@
    Look A: radius 0, no one-sided stripes, complete boxes, solid cyan for the selected switch; tokens from app.css. Wording: spec 13, US spelling. */
 const DITLanes = (() => {
   const LPAD = 8, HDR = 176, ROWH = { video: 56, sound: 44, new: 40, sec: 22 }, MINW = 44, ZOOM = [0.25, 0.5, 1, 2, 4, 8, 16, 32], Z0 = 4;
+  /* TIMELINE (fix/sync-zoom-window-token, Resolve's Edit page as the model): a continuous scale in px per second from Fit (the whole session) down to frame level (PXF px per frame), track heights (S / M / L presets, drag a lane's
+     bottom edge), single-frame ruler ticks with HH:MM:SS:FF, a frame-snapped playhead, filmstrip bars for picture and a waveform per channel for sound. Heights are kept per Mac and per user (DITLayout 'lanes', browser cache). */
+  const HPRE = { s: { video: 40, sound: 32 }, m: { video: 56, sound: 44 }, l: { video: 96, sound: 124 } }, HMIN = 28, HMAX = 260, PXF = 80, FPS0 = 25, TICKM = 400, DECM = 300;
+  const LSKEY = 'dit-lanes-h';
+  const lsLoad = () => {
+    try {
+      const v = (typeof DITLayout !== 'undefined' && DITLayout.get) ? DITLayout.get('lanes') : null;
+      if (v && typeof v === 'object' && Object.keys(v).length) return v;
+      return JSON.parse(localStorage.getItem(LSKEY) || '{}') || {};
+    } catch (e) { return {}; }
+  };
+  const lsSave = (v) => {
+    try { localStorage.setItem(LSKEY, JSON.stringify(v)); } catch (e) { /* private mode */ }
+    try { if (typeof DITLayout !== 'undefined' && DITLayout.set) DITLayout.set('lanes', v); } catch (e) { /* older server: the browser cache keeps it */ }
+  };
   const T = {
     newCam: 'Drop here for a new camera track', newSnd: 'Drop here for a new sound track', dropAuto: 'Drop to sort automatically',
     refuse: 'Sound tracks hold sound only. Drop picture on a camera track.', none: 'None', noTrack: 'No track', noMatch: 'No match',
@@ -114,7 +129,11 @@ const DITLanes = (() => {
   function create(host, cfg) {
     const sp = cfg.mode === 'sp', B = cfg.backend;
     const st = { d: null, key: null, sel: new Set(), rv: null, zi: Z0, scale: ZOOM[Z0], origin: 0, endS: 0, order: false, msg: '', msgKind: '', undoOne: false, hist: [], redo: [], busy: 0, next: null, fp: '', drawer: null, narrow: false,
-      over: null, outline: false, timer: null, drag: null, lastCls: '' };
+      over: null, outline: false, timer: null, drag: null, lastCls: '', hp: 'm', hm: {}, ph: null, gen: 0 };
+    { const sv = lsLoad(); if (sv.hp && HPRE[sv.hp]) st.hp = sv.hp; if (sv.hm && typeof sv.hm === 'object') for (const [k, v] of Object.entries(sv.hm)) if (+v >= HMIN && +v <= HMAX) st.hm[k] = +v; }
+    const saveH = () => lsSave({ hp: st.hp, hm: st.hm });
+    const rowH = (t) => Math.max(HMIN, Math.min(HMAX, st.hm[t.id] || HPRE[st.hp][t.kind]));
+    const fps = () => { const c = st.d && st.d.clips.find((x) => x.kind === 'video' && +x.fps > 0); return c ? +c.fps : (+cfg.fps > 0 ? +cfg.fps : FPS0); };
     const E = {};                                                          /* the static frame (built once) */
     const summary = () => (st.d ? pl(st.d.clips.length, 'clip') + ' on ' + pl(st.d.tracks.length, 'track') + (st.d.dailies_count > 0 ? '' : ' \u00b7 No dailies yet') : '');
     const say = (t, kind, undoable, link) => {
@@ -139,6 +158,12 @@ const DITLanes = (() => {
       const hh = Math.floor(s / 3600) % 24, mm = Math.floor(s / 60) % 60, ss = s % 60, p2 = (n) => String(n).padStart(2, '0');
       return base != null ? `${p2(hh)}:${p2(mm)}:${p2(ss)}` : `${sign}${Math.floor(s / 60)}:${p2(ss)}`;
     };
+    const fmtTC = (s, base) => {                                           /* HH:MM:SS:FF at the project fps (25 by default), frame-accurate */
+      const f = Math.max(1, Math.round(fps())), p2 = (n) => String(n).padStart(2, '0'); let n = Math.round((s + (base || 0)) * f); const sign = n < 0 ? '-' : ''; n = Math.abs(n);
+      const ff = n % f, ss = Math.floor(n / f);
+      return `${sign}${p2(Math.floor(ss / 3600) % 24)}:${p2(Math.floor(ss / 60) % 60)}:${p2(ss % 60)}:${p2(ff)}`;
+    };
+    const snapF = (t) => Math.round(t * fps()) / fps();
 
     /* ----- the frame ----- */
     function frame() {
@@ -154,8 +179,7 @@ const DITLanes = (() => {
         seg('', 'History', cell('undo', 'Undo', { disabled: true }), cell('redo', 'Redo', { disabled: true })),
         sw('media', 'Media', [['dailies', 'Dailies', { class: 'ln-c ln-dly' }], ['raw', 'RAW']]),
         sw('mc', 'Multicam', [['auto', 'Auto'], ['off', 'Off']]),
-        h('div', { class: 'ln-seg', 'data-seg': 'zoom' }, h('span', { class: 'ln-gl', text: 'Zoom' }), cell('zout', '\u2212', { 'aria-label': 'Zoom out' }), cell('fit', 'Fit', { 'aria-label': 'Fit to the session' }), cell('zin', '+', { 'aria-label': 'Zoom in' })),
-        h('button', { type: 'button', class: 'btn ln-b', 'data-act': 'selmenu', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, 'More ', ico(ICON.chev)),
+        h('div', { class: 'ln-seg', 'data-seg': 'zoom' }, h('span', { class: 'ln-gl', text: 'Zoom' }), cell('zout', '\u2212', { 'aria-label': 'Zoom out', title: 'Zoom out (Cmd-minus, Cmd-scroll, pinch)' }), cell('fit', 'Fit', { 'aria-label': 'Fit the whole session', 'aria-pressed': 'false', title: 'Fit the whole session (Shift-Z, Cmd-0)' }), cell('zin', '+', { 'aria-label': 'Zoom in', title: 'Zoom in (Cmd-plus, Cmd-scroll, pinch)' })),        h('button', { type: 'button', class: 'btn ln-b', 'data-act': 'selmenu', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, 'More ', ico(ICON.chev)),
         h('span', { class: 'ln-grow' }), sp ? h('button', { type: 'button', class: 'btn pri ln-b', 'data-act': 'export', text: 'Export' }) : null);
       E.inner = h('div', { class: 'ln-inner', role: 'grid', 'aria-label': 'Tracks and clips' });
       E.scroll = h('div', { class: 'ln-scroll' }, E.inner);
@@ -197,7 +221,7 @@ const DITLanes = (() => {
       const sid = d.session ? d.session.id : '';
       const first = !st.d || st.key !== sid;
       st.fp = fp; st.d = d;
-      if (first) { st.key = sid; st.fitted = false; reset(d); } else { computeExtent(d, false); [...st.sel].forEach((k) => { if (!clip(k)) st.sel.delete(k); }); }
+      if (first) { st.key = sid; st.fitted = false; reset(d); if (E.scroll && E.scroll.clientWidth > HDR && !st.order) st.scale = clampScale(st.scale); } else { computeExtent(d, false); [...st.sel].forEach((k) => { if (!clip(k)) st.sel.delete(k); }); }
       paint(); toolbar(); if (!st.msg) say('');
       if (cfg.onData) cfg.onData(d);
       const w = (d.warnings || []).join(' ');                                  /* a server warning (e.g. cameras that could not be told apart) is said once when it appears */
@@ -224,8 +248,35 @@ const DITLanes = (() => {
       const u = $('[data-act=undo]', E.tb), r = $('[data-act=redo]', E.tb), lab = d.undo && d.undo.label;
       u.disabled = !canUndo(); r.disabled = !canRedo();
       u.title = canUndo() ? 'Undo' + (lab ? ': ' + lab : '') + (sp ? '' : '. ' + T.undoWin) : 'Nothing to undo';
-      $('[data-act=zout]', E.tb).disabled = st.zi <= 0; $('[data-act=zin]', E.tb).disabled = st.zi >= ZOOM.length - 1;
+      zoomUi();
       E.ulink.style.visibility = st.undoOne && canUndo() ? 'visible' : 'hidden';
+    }
+
+    /* ----- zoom: a continuous scale (px per second) between Fit (the whole session) and frame level (PXF px per frame) ----- */
+    const viewW = () => Math.max(200, E.scroll.clientWidth - HDR - 24);
+    const fitScale = () => Math.max(0.02, viewW() / Math.max(1, st.endS - st.origin));
+    const maxScale = () => Math.max(fitScale(), fps() * PXF);
+    const clampScale = (s) => Math.min(maxScale(), Math.max(fitScale(), s));
+    const isFit = () => !!st.d && Math.abs(st.scale - fitScale()) <= fitScale() * 0.006;
+    function zoomUi() {
+      const f = $('[data-act=fit]', E.tb), zo = $('[data-act=zout]', E.tb), zi = $('[data-act=zin]', E.tb); if (!f) return;
+      const fit = isFit(); f.setAttribute('aria-pressed', String(fit)); f.classList.toggle('lit', fit);
+      zo.disabled = !st.d || st.scale <= fitScale() * 1.006; zi.disabled = !st.d || st.scale >= maxScale() * 0.994;
+    }
+    /* zoom around a pointer x (client px): the time under it stays under it. The origin and every block move by the SAME scale, so the playhead and the selection stay aligned. */
+    function setScale(ns, clientX) {
+      if (!st.d || st.narrow) return false;
+      ns = clampScale(ns); if (Math.abs(ns - st.scale) < st.scale * 1e-4) { zoomUi(); return false; }
+      const r = E.scroll.getBoundingClientRect(), ax = Math.max(r.left + HDR, Math.min(r.right, clientX == null ? r.left + HDR + (r.width - HDR) / 2 : clientX)), sl = E.scroll.scrollLeft;
+      const aT = (sl + ax - r.left - HDR - LPAD) / st.scale + st.origin;
+      st.scale = ns; st.gen++; paint(sl);
+      E.scroll.scrollLeft = Math.max(0, HDR + LPAD + (aT - st.origin) * ns - (ax - r.left));
+      zoomUi(); tickRefresh(true); decorate(); return true;
+    }
+    let zRaf = 0, zT = 0, zX = 0;
+    const zoomTo = (ns, x) => { zT = ns; zX = x; if (!zRaf) zRaf = requestAnimationFrame(() => { zRaf = 0; setScale(zT, zX); }); };
+    function fitNow() {
+      if (!st.d) return; computeExtent(st.d, true); st.scale = fitScale(); st.gen++; paint(0); E.scroll.scrollLeft = 0; zoomUi(); tickRefresh(true); decorate();
     }
 
     /* ----- layout ----- */
@@ -235,7 +286,7 @@ const DITLanes = (() => {
       cs.forEach((c) => {
         const tm = timeOf(c), w = Math.max(MINW, (+c.dur || 0) * sc);
         if (st.order) { items.push({ c, x: acc, w: Math.max(w, 90) }); acc += Math.max(w, 90) + 6; }
-        else if (tm != null) { const x = (tm - st.origin) * sc + LPAD; items.push({ c, x: Math.max(LPAD, x), w, early: x < LPAD }); end = Math.max(end, Math.max(LPAD, x) + w); }
+        else if (tm != null) { const x = (tm - st.origin) * sc + LPAD; items.push({ c, x: Math.max(LPAD, x), w, early: x < LPAD, sh: x < LPAD ? (LPAD - x) / sc : 0 }); end = Math.max(end, Math.max(LPAD, x) + w); }
         else items.push({ c, x: null, w });
       });
       let tail = (st.order ? acc : end) + 8; items.forEach((it) => { if (it.x == null) { it.x = tail; tail += it.w + 6; } });
@@ -255,14 +306,14 @@ const DITLanes = (() => {
       const lockTip = [s === 'locked' ? 'Locked' : '', c.hand ? 'Placed by hand' : ''].filter(Boolean).join(' \u00b7 ');
       const mk = (svg, cls, tip) => { const i = ico(svg, cls); i.setAttribute('title', tip); return i; };
       const b = h('div', { class: `blk s-${s} ${c.pair ? pcOf(c.pair) : ''}${st.sel.has(c.key) ? ' sel' : ''}${it && it.early ? ' early' : ''}${it && it.subs > 1 ? ' two' : ''}${compact ? ' cmp' : ''}`, role: 'gridcell', tabindex: '-1', 'data-key': c.key, 'data-group': c.group || null, 'data-rv': 'b:' + c.key,
-        'aria-selected': String(st.sel.has(c.key)), 'aria-label': tip(c), title: tip(c), style },
+        'aria-selected': String(st.sel.has(c.key)), 'aria-label': tip(c), title: tip(c), style, 'data-bx': it && !compact ? String(it.x) : null, 'data-bw': it && !compact ? String(it.w) : null, 'data-sh': it && it.sh ? String(it.sh) : null },
         h('span', { class: 'ln-bn' }, h('span', { class: 'ln-bt', text: cname(c) }), lockTip ? mk(ICON.lock, 'ln-hl', lockTip) : null, s === 'drift' ? mk(ICON.warn, 'ln-hw', 'Check drift' + (c.reason ? ': ' + c.reason : '')) : null, c.pair ? h('i', { class: 'sw', 'aria-hidden': 'true' }) : null), state);
       return b;
     }
 
-    function paint() {
+    function paint(scrollX) {
       const d = st.d; if (!d) return;
-      const sx = E.scroll.scrollLeft, sy = E.scroll.scrollTop, act = document.activeElement, actRv = act && host.contains(act) && act.dataset ? act.dataset.rv : null;
+      const sx = scrollX != null ? scrollX : E.scroll.scrollLeft, sy = E.scroll.scrollTop, act = document.activeElement, actRv = act && host.contains(act) && act.dataset ? act.dataset.rv : null;
       st.narrow = host.clientWidth > 0 && host.clientWidth < 760; host.classList.toggle('ln-narrow', st.narrow);
       E.inner.textContent = ''; E.inner.setAttribute('role', st.narrow ? 'list' : 'grid');
       const cams = kindTracks('video'), snds = kindTracks('sound');
@@ -275,6 +326,7 @@ const DITLanes = (() => {
       E.empty.classList.toggle('on', !hasAny);
       paintStrips();
       E.scroll.scrollLeft = sx; E.scroll.scrollTop = sy;
+      if (!st.narrow) { tickRefresh(true); decorate(); } zoomUi();
       /* roving tabindex: exactly one stop */
       const all = $$('[data-rv]', host); let cur = all.find((x) => x.dataset.rv === st.rv) || all.find((x) => x.dataset.rv === actRv) || all[0];
       all.forEach((x) => { x.tabIndex = x === cur ? 0 : -1; }); if (cur) st.rv = cur.dataset.rv;
@@ -293,15 +345,16 @@ const DITLanes = (() => {
       const base = st.d.time_base;
       const ruler = h('div', { class: 'ln-row ln-ruler', role: 'row' }, h('div', { class: 'ln-h ln-rh', role: 'columnheader' }, st.order ? 'Clip order' : 'Session time'), h('div', { class: 'ln-t', style: `width:${W}px`, role: 'presentation' }));
       if (!st.order) {
-        const steps = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200], step = steps.find((s) => s * st.scale >= 96) || 7200, rt = $('.ln-t', ruler);
-        for (let s = Math.ceil(st.origin / step) * step; (s - st.origin) * st.scale < W; s += step) rt.append(h('span', { class: 'tick', style: `left:${Math.round((s - st.origin) * st.scale) + LPAD}px`, text: fmtT(s, base) }));
+        const rt = $('.ln-t', ruler); rt.setAttribute('data-ruler', '');
+        rt.append(h('div', { class: 'ln-phf', hidden: st.ph == null, style: st.ph == null ? '' : `left:${Math.round((st.ph - st.origin) * st.scale) + LPAD}px`, text: st.ph == null ? '' : fmtTC(st.ph, base) }));
       }
-      E.inner.append(ruler);
+      E.inner.append(ruler); tkR = null;
       let top = ROWH.sec + 0; const geo = new Map(), rowsIn = [];
       const sec = (t) => h('div', { class: 'ln-sec', role: 'presentation', style: `height:${ROWH.sec}px` }, h('span', { text: t }));
       const lane = (t) => {
-        const lb = info.get(t.id), hh = ROWH[t.kind];
-        const r = h('div', { class: 'ln-row ln-lane k-' + t.kind, role: 'row', 'data-lane': t.id, 'data-rvrow': t.id, style: `height:${hh}px` }, headerEl(t), h('div', { class: 'ln-t', style: `width:${W}px`, role: 'presentation' }));
+        const lb = info.get(t.id), hh = rowH(t);
+        const r = h('div', { class: 'ln-row ln-lane k-' + t.kind, role: 'row', 'data-lane': t.id, 'data-rvrow': t.id, style: `height:${hh}px` }, headerEl(t), h('div', { class: 'ln-t', style: `width:${W}px`, role: 'presentation' }),
+          h('div', { class: 'ln-rz', 'data-rz': t.id, role: 'separator', 'aria-orientation': 'horizontal', 'aria-label': 'Track height: ' + t.name, title: 'Drag to change this track’s height. Double-click for the preset.' }));
         const tt = $('.ln-t', r); lb.items.forEach((it) => tt.append(blockEl(it.c, it, hh - 6, false)));
         r.classList.toggle('over', st.over === t.id); return r;
       };
@@ -312,10 +365,10 @@ const DITLanes = (() => {
       };
       E.inner.append(sec('CAMERAS')); top += 0;
       let y = ROWH.sec;
-      cams.forEach((t) => { const r = lane(t); E.inner.append(r); geo.set(t.id, { y, h: ROWH.video }); y += ROWH.video; });
+      cams.forEach((t) => { const r = lane(t); E.inner.append(r); geo.set(t.id, { y, h: rowH(t) }); y += rowH(t); });
       const nc = nrow('video'); E.inner.append(nc); if (st.over === 'new-video') nc.classList.add('over'); y += ROWH.video;
       E.inner.append(sec('SOUND')); y += ROWH.sec;
-      snds.forEach((t) => { const r = lane(t); E.inner.append(r); geo.set(t.id, { y, h: ROWH.sound }); y += ROWH.sound; });
+      snds.forEach((t) => { const r = lane(t); E.inner.append(r); geo.set(t.id, { y, h: rowH(t) }); y += rowH(t); });
       const ns = nrow('sound'); E.inner.append(ns); if (st.over === 'new-sound') ns.classList.add('over');
       /* multicam groups: a thin box around the members, an editable name */
       const gl = h('div', { class: 'ln-groups', style: `left:${HDR}px` }); const gro = new Map();
@@ -329,7 +382,37 @@ const DITLanes = (() => {
         gl.append(h('button', { type: 'button', class: 'ln-gn', 'data-gname': gid, 'data-gid': gid, title: 'Rename the group', text: meta.name || gid, tabindex: '-1', style: `left:${bl}px` }));
       });
       E.inner.append(gl);
+      if (!st.order) E.inner.append(h('div', { class: 'ln-ph', hidden: st.ph == null, 'aria-hidden': 'true', style: st.ph == null ? '' : `left:${HDR + Math.round((st.ph - st.origin) * st.scale) + LPAD}px` }));
       E.inner.style.minWidth = (HDR + W) + 'px'; groupHi();
+    }
+    /* the ruler: only the ticks near the viewport exist (a deep zoom of a long session would otherwise be hundreds of thousands of elements); they are made again when the view leaves the made range.
+       Labels every step (frames HH:MM:SS:FF below one second, HH:MM:SS above), small ticks between, a tick on every frame once a frame is 5 px wide. */
+    let tkR = null;
+    function tickRefresh(force) {
+      const rt = E.inner && E.inner.querySelector('.ln-ruler .ln-t[data-ruler]'); if (!rt || st.order || st.narrow || !st.d) return;
+      const sl = E.scroll.scrollLeft, vw = Math.max(0, E.scroll.clientWidth - HDR), a = Math.max(0, sl - TICKM), b = sl + vw + TICKM;
+      if (!force && tkR && tkR.rt === rt && tkR.scale === st.scale && sl - TICKM * 0.5 >= tkR.a && sl + vw + TICKM * 0.5 <= tkR.b) return;
+      tkR = { rt, a, b, scale: st.scale };
+      $$('.tick,.mt', rt).forEach((e) => e.remove());
+      const f = Math.max(1, Math.round(fps())), fr = 1 / f, sc = st.scale, base = st.d.time_base;
+      const steps = [fr, 2 * fr, 5 * fr, 10 * fr, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200];
+      const step = steps.find((s) => s * sc >= (s < 1 ? 78 : 96)) || 7200;
+      const minor = step < 1 ? (step > fr * 1.001 && fr * sc >= 5 ? fr : 0) : (step * sc / 5 >= 10 ? step / 5 : 0);
+      const tOf = (x) => (x - LPAD) / sc + st.origin, k0 = Math.floor(tOf(a) / (minor || step)) - 1, k1 = Math.ceil(tOf(b) / (minor || step)) + 1, unit = minor || step, per = minor ? Math.round(step / minor) : 1;
+      const frag = document.createDocumentFragment();
+      for (let k = k0; k <= k1; k++) {
+        const t = Math.round(k * unit * f * 1000) / (f * 1000), x = Math.round((t - st.origin) * sc) + LPAD; if (x < 0) continue;
+        if (!minor || k % per === 0) frag.append(h('span', { class: 'tick', style: `left:${x}px`, text: step < 1 ? fmtTC(t, base) : fmtT(t, base) }));
+        else frag.append(h('i', { class: 'mt', style: `left:${x}px` }));
+      }
+      rt.append(frag);
+    }
+    /* the playhead: set on the ruler, snapped to a frame; the line and its timecode flag move without a repaint */
+    function setPlayhead(t, quiet) {
+      if (!st.d || st.order) return; t = snapF(Math.max(st.origin, t)); if (st.ph === t) return; st.ph = t;
+      const ln = $('.ln-ph', E.inner), fl = $('.ln-phf', E.inner), x = Math.round((t - st.origin) * st.scale) + LPAD;
+      if (ln) { ln.hidden = false; ln.style.left = (HDR + x) + 'px'; } if (fl) { fl.hidden = false; fl.style.left = x + 'px'; fl.textContent = fmtTC(t, st.d.time_base); }
+      void quiet;
     }
     function paintList(cams, snds, info) {
       E.inner.style.minWidth = '';
@@ -354,6 +437,90 @@ const DITLanes = (() => {
         cs.forEach((c) => { const b = blockEl(c, null, 34, true); b.classList.add('sb'); if (id === 'nomatch' && c.reason) b.append(h('span', { class: 'ln-br', text: c.reason })); s.list.append(b); });
       });
     }
+
+    /* ----- the pictures in the bars (Resolve's Filmstrip / waveform track view) -----
+       Picture: the cached filmstrip of the clip (GET film?n=60: frames with their time); tile i shows the frame at the tile's left edge, so a bar too narrow for two tiles shows the first frame, a wide one a strip.
+       Sound: min / max per bin per channel from GET peaks?t0&t1&n; the whole-file overview answers at once at any zoom, the exact window for the visible part follows (sharper at every zoom).
+       Both are drawn for the visible part of a bar only (plus a margin) and made again when the view leaves it, so a bar millions of pixels wide costs the same as a small one. The name stays on top. */
+    const FM = new Map(), PK = new Map();
+    const getJ = (url) => { let p = FM.get(url); if (!p) { p = fetch(url, { headers: { Accept: 'application/json' } }).then((r) => (r.ok ? r.json() : null)).catch(() => null); FM.set(url, p); } return p; };
+    function filmOf(c) {
+      if (!c.film) return null; const k = c.film + '?n=60', e = st.film && st.film[k];
+      if (e && (e.state === 'ready' || e.fail >= 4)) return e;
+      if (!st.film) st.film = {}; const cur = st.film[k] || (st.film[k] = { state: 'new', fail: 0, frames: [] });
+      if (cur.busy) return cur; cur.busy = true;
+      fetch(k, { headers: { Accept: 'application/json' } }).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((j) => {
+        cur.busy = false;
+        if (j && j.state === 'ready') { cur.state = 'ready'; cur.frames = j.frames || []; st.gen++; redecor(); }
+        else { cur.fail += 1; cur.state = j ? j.state : 'new'; if (cur.fail < 4 && host.isConnected) setTimeout(() => { cur.busy = false; if (host.isConnected) decorate(); }, 3000); }
+      });
+      return cur;
+    }
+    const nearestFrame = (fr, t) => { let b = fr[0], bd = Infinity; for (const f of fr) { const d = Math.abs(f.t - t); if (d < bd) { bd = d; b = f; } } return b; };
+    function ensureLayer(b) { let l = b.firstElementChild; if (!l || !l.classList.contains('ln-dec')) { l = h('div', { class: 'ln-dec', 'aria-hidden': 'true' }); b.prepend(l); b.classList.add('dec'); } return l; }
+    function filmDecor(b, c, a, z, hh) {
+      const l = ensureLayer(b), fm = filmOf(c), fr = fm && fm.state === 'ready' && fm.frames.length ? fm.frames : null, tw = Math.max(40, Math.round(hh * 16 / 9)), bw = +b.dataset.bw, sh = +b.dataset.sh || 0, sc = st.scale;
+      const i0 = Math.max(0, Math.floor(a / tw)), i1 = Math.min(Math.ceil(bw / tw) - 1, Math.ceil(z / tw));
+      const sig = [tw, fr ? 'f' : 'p', sc].join('|');
+      if (l.dataset.k === sig && +l.dataset.ra <= i0 && +l.dataset.rz >= i1) return; l.dataset.k = sig; l.dataset.ra = i0; l.dataset.rz = i1;
+      l.textContent = '';
+      const frag = document.createDocumentFragment();
+      for (let i = i0; i <= i1; i++) {
+        const url = fr ? nearestFrame(fr, i * tw / sc + sh).url : c.thumb; if (!url) continue;
+        frag.append(h('i', { class: 'ln-ft', style: `left:${i * tw}px;width:${Math.min(tw, bw - i * tw)}px;background-image:url("${url}")` }));
+      }
+      l.append(frag);
+    }
+    const q4 = (x) => Math.round(x * 1000) / 1000;
+    function peaksOf(c, t0, t1, n) {                       /* -> {data|null, wait}: the exact window when it is here, else the overview; the exact one is asked for after a short pause */
+      const url = c.peaks; if (!url) return null;
+      const ov = PK.get(url + '|all'); if (!ov) { PK.set(url + '|all', { state: 'wait' }); fetch(url + '?n=1200', { headers: { Accept: 'application/json' } }).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((j) => { PK.set(url + '|all', j ? { state: 'ok', d: j } : { state: 'fail' }); st.gen++; redecor(); }); }
+      const wk = url + '|' + q4(t0) + '|' + q4(t1) + '|' + n, ex = PK.get(wk);
+      if (!ex && ov && ov.state === 'ok') { PK.set(wk, { state: 'wait' }); if (PK.size > 80) PK.delete(PK.keys().next().value); setTimeout(() => { if (!host.isConnected) return; fetch(url + '?t0=' + q4(t0) + '&t1=' + q4(t1) + '&n=' + n, { headers: { Accept: 'application/json' } }).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((j) => { PK.set(wk, j ? { state: 'ok', d: j } : { state: 'fail' }); redecor(); }); }, 90); }
+      return { ov: ov && ov.state === 'ok' ? ov.d : null, fail: ov && ov.state === 'fail', ex: ex && ex.state === 'ok' ? ex.d : null };
+    }
+    function drawWave(cv, p, t0, sc, w, hh, gain, col) {   /* t0 = clip time at the canvas's left edge */
+      const dpr = Math.min(2, window.devicePixelRatio || 1); cv.width = Math.max(1, Math.round(w * dpr)); cv.height = Math.max(1, Math.round(hh * dpr)); const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, hh);
+      const src = p.ex || p.ov; if (!src) return; const nch = src.channels.length, band = hh / nch, bins = src.n, bt = (src.t1 - src.t0) / bins;
+      for (let ci = 0; ci < nch; ci++) {
+        const mid = band * ci + band / 2, amp = band / 2 - 1, ch = src.channels[ci];
+        g.fillStyle = col.line; g.fillRect(0, Math.round(mid), w, 1);
+        for (let x = 0; x < w; x++) {
+          const ta = t0 + x / sc, tb = t0 + (x + 1) / sc, i0 = Math.max(0, Math.floor((ta - src.t0) / bt)), i1 = Math.min(bins - 1, Math.max(i0, Math.floor((tb - src.t0) / bt)));
+          if (ta > src.t1 || tb < src.t0) continue;
+          let lo = 0, hi = 0; for (let i = i0; i <= i1; i++) { if (ch.min[i] < lo) lo = ch.min[i]; if (ch.max[i] > hi) hi = ch.max[i]; }
+          const pk = Math.max(hi, -lo) * gain, y1 = mid - Math.min(1, hi * gain) * amp, y2 = mid - Math.max(-1, lo * gain) * amp;
+          g.fillStyle = pk >= 0.85 ? col.hot : col.wave; g.fillRect(x, y1, 1, Math.max(1, y2 - y1));        /* a spike (a clap, a slate) is drawn in the warning color: it is the thing the eye looks for when syncing */
+        }
+        if (ci) { g.fillStyle = col.line; g.fillRect(0, band * ci, w, 1); }
+      }
+    }
+    function waveDecor(b, c, a, z, hh) {
+      const l = ensureLayer(b), bw = +b.dataset.bw, sh = +b.dataset.sh || 0, sc = st.scale, w = Math.max(1, Math.round(z - a)), t0 = a / sc + sh, t1 = z / sc + sh, n = Math.min(4000, Math.max(50, w));
+      const p = peaksOf(c, Math.floor(t0 * 20) / 20, Math.ceil(t1 * 20) / 20, n);
+      if (!p || p.fail || (!p.ov && !p.ex)) {                                          /* no peaks for this clip: the waveform picture the clips list shows, stretched over the bar */
+        const key = 'img|' + (c.thumb || ''); if (l.dataset.k !== key) { l.dataset.k = key; l.textContent = ''; if (c.thumb) l.append(h('i', { class: 'ln-wi', style: `background-image:url("${c.thumb}")` })); }
+        return;
+      }
+      const stamp = [hh, sc, p.ex ? 'x' : 'o', st.gen].join('|'); if (l.dataset.k === stamp && +l.dataset.ra <= a && +l.dataset.rz >= z) return; l.dataset.k = stamp; l.dataset.ra = a; l.dataset.rz = z;
+      let cv = $('canvas', l); if (!cv) { l.textContent = ''; cv = h('canvas', { class: 'ln-wc' }); l.append(cv); }
+      cv.style.left = Math.round(a) + 'px'; cv.style.width = w + 'px'; cv.style.height = hh + 'px';
+      const cs = getComputedStyle(host), ov = p.ov || p.ex, peak = Math.max(0.05, ...ov.channels.map((ch) => Math.max(...ch.max, -Math.min(...ch.min)))), gain = Math.min(8, 0.92 / peak);
+      drawWave(cv, p, t0, sc, w, hh, gain, { wave: cs.getPropertyValue('--ok').trim() || '#3DDC97', hot: cs.getPropertyValue('--warn').trim() || '#FFCF4A', line: 'rgba(127,127,127,.35)' });
+      void bw;
+    }
+    let dRaf = 0;
+    const redecor = () => { $$('.ln-dec', E.inner).forEach((l) => { delete l.dataset.k; }); decorate(); };
+    function decorate() {
+      if (st.narrow || !st.d || !E.scroll.clientWidth) return;
+      const sl = E.scroll.scrollLeft, vw = E.scroll.clientWidth - HDR, v0 = sl - DECM, v1 = sl + vw + DECM;
+      $$('.blk[data-bx]', E.inner).forEach((b) => {
+        const bx = +b.dataset.bx, bw = +b.dataset.bw; if (bx + bw < v0 || bx > v1) return;
+        const c = clip(b.dataset.key); if (!c) return; const hh = Math.max(8, b.clientHeight - 2), a = Math.floor(Math.max(0, v0 - bx)), z = Math.ceil(Math.min(bw, v1 - bx));
+        if (c.kind === 'video') filmDecor(b, c, a, z, hh); else if (c.kind === 'sound') waveDecor(b, c, a, z, hh);
+      });
+    }
+    const onScroll = () => { if (dRaf) return; dRaf = requestAnimationFrame(() => { dRaf = 0; tickRefresh(false); decorate(); }); };
 
     /* ----- selection, focus, roving ----- */
     /* the band of a group is slightly stronger while one of its blocks is hovered or selected (no border, no size change) */
@@ -623,6 +790,8 @@ const DITLanes = (() => {
         { label: 'Release to automatic', id: 'release', disabled: !sc.some((c) => c.hand), act: () => { const hh = sc.filter((c) => c.hand); return act({ op: 'release', clips: hh.map((c) => c.key) }, { msg: 'Released to automatic.', inv: restore(hh.map((c) => ({ key: c.key, track: c.track }))), label: 'Released' }); } },
         '-',
         { label: 'Sort clips without a track', id: 'sort', act: () => act({ op: 'sort' }, { msg: 'Sorted the clips without a track.' }) },
+        '-',
+        ...[['s', 'Small tracks'], ['m', 'Medium tracks'], ['l', 'Large tracks']].map(([k, t]) => ({ label: (st.hp === k && !Object.keys(st.hm).length ? '✓ ' : '') + t, id: 'height-' + k, act: () => { st.hp = k; st.hm = {}; saveH(); st.gen++; paint(); toolbar(); say(t + '.', 'ok'); } })),
         ...(cfg.menuExtra || [])
       ], { label: 'More' });
     }
@@ -646,8 +815,8 @@ const DITLanes = (() => {
       if (b && E.tb.contains(b) || (b && E.sbar.contains(b)) || (b && E.empty.contains(b))) {
         const a = b.dataset.act;
         if (a === 'undo') doUndo('undo'); else if (a === 'redo') doUndo('redo');
-        else if (a === 'zin' || a === 'zout') { st.zi = Math.max(0, Math.min(ZOOM.length - 1, st.zi + (a === 'zin' ? 1 : -1))); st.scale = ZOOM[st.zi]; paint(); toolbar(); }
-        else if (a === 'fit') { computeExtent(st.d, true); const vw = Math.max(200, E.scroll.clientWidth - HDR - 24), span = Math.max(1, st.endS - st.origin); st.scale = Math.max(0.05, Math.min(64, vw / span)); st.zi = ZOOM.findIndex((z) => z >= st.scale); if (st.zi < 0) st.zi = ZOOM.length - 1; paint(); toolbar(); E.scroll.scrollLeft = 0; }
+        else if (a === 'zin' || a === 'zout') { if (zRaf) { cancelAnimationFrame(zRaf); zRaf = 0; } setScale(st.scale * (a === 'zin' ? 2 : 0.5)); toolbar(); }
+        else if (a === 'fit') { fitNow(); toolbar(); }
         else if (a === 'addtrack') menu(b, [{ label: 'Add camera track', act: () => addTrack('video') }, { label: 'Add sound track', act: () => addTrack('sound') }], { label: 'Add track' });
         else if (a === 'selmenu') selMenu(b);
         else if (a === 'addfiles') cfg.addFiles && cfg.addFiles(null); else if (a === 'addfolder') cfg.addFolder && cfg.addFolder(); else if (a === 'export') cfg.onExport && cfg.onExport();
@@ -716,12 +885,54 @@ const DITLanes = (() => {
     host.addEventListener('dragover', (e) => { if (!api.dragItems(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; const tg = targetAt(e.clientX, e.clientY); hint(tg.track || null); });
     host.addEventListener('dragleave', (e) => { if (!host.contains(e.relatedTarget)) hint(null); });
     host.addEventListener('drop', (e) => { const it = api.dragItems(e); if (!it) return; e.preventDefault(); const tg = targetAt(e.clientX, e.clientY); hint(null); if (tg.track) dropClips(it, tg.track, false); });
-    new ResizeObserver(() => { const n = host.clientWidth > 0 && host.clientWidth < 760; if (st.d && n !== st.narrow && !st.busy) paint(); }).observe(host);
+    new ResizeObserver(() => { const n = host.clientWidth > 0 && host.clientWidth < 760; if (st.d && n !== st.narrow && !st.busy) paint(); else if (st.d) { zoomUi(); tickRefresh(false); decorate(); } }).observe(host);
+
+    /* zoom with the pointer: Cmd-scroll (or Ctrl-scroll, which is how a trackpad pinch arrives in Chrome) zooms around the cursor's time; a plain scroll and Shift-scroll keep scrolling (the browser's own).
+       Safari / the native window send a pinch as gesture events: the same zoom. Coalesced to one repaint per frame. */
+    const bindZoom = () => {
+      E.scroll.addEventListener('wheel', (e) => {
+        if (!(e.ctrlKey || e.metaKey) || st.narrow || !st.d) return;
+        e.preventDefault();
+        const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY, k = e.metaKey ? 0.004 : 0.011;
+        zoomTo((zRaf ? zT : st.scale) * Math.exp(-dy * k), e.clientX);
+      }, { passive: false });
+      let g0 = 0; const gx = () => (E.scroll.getBoundingClientRect().left + HDR + (E.scroll.clientWidth - HDR) / 2);
+      E.scroll.addEventListener('gesturestart', (e) => { e.preventDefault(); g0 = st.scale; });
+      E.scroll.addEventListener('gesturechange', (e) => { e.preventDefault(); if (g0) zoomTo(g0 * e.scale, e.clientX || gx()); });
+      E.scroll.addEventListener('gestureend', (e) => { e.preventDefault(); g0 = 0; });
+      E.scroll.addEventListener('scroll', onScroll, { passive: true });
+    };
+    /* the playhead: press on the ruler and drag; frame-snapped; its timecode flag rides on it */
+    host.addEventListener('pointerdown', (e) => {
+      const rt = e.target.closest && e.target.closest('.ln-ruler .ln-t[data-ruler]'); if (!rt || e.button !== 0 || !st.d) return;
+      e.preventDefault(); const at = (x) => setPlayhead((x - rt.getBoundingClientRect().left - LPAD) / st.scale + st.origin);
+      at(e.clientX); const mv = (ev) => at(ev.clientX), up = () => { document.removeEventListener('pointermove', mv, true); document.removeEventListener('pointerup', up, true); };
+      document.addEventListener('pointermove', mv, true); document.addEventListener('pointerup', up, true);
+    });
+    /* track height: drag a lane's bottom edge (live), double-click for the preset */
+    host.addEventListener('pointerdown', (e) => {
+      const rz = e.target.closest && e.target.closest('[data-rz]'); if (!rz || e.button !== 0) return; e.preventDefault(); e.stopPropagation();
+      const id = rz.dataset.rz, t = trk(id); if (!t) return; const y0 = e.clientY, h0 = rowH(t); let raf = 0, ny = y0; document.body.classList.add('ln-rzing');
+      const mv = (ev) => { ny = ev.clientY; if (!raf) raf = requestAnimationFrame(() => { raf = 0; st.hm[id] = Math.max(HMIN, Math.min(HMAX, Math.round(h0 + ny - y0))); st.gen++; paint(); }); };
+      const up = () => { document.removeEventListener('pointermove', mv, true); document.removeEventListener('pointerup', up, true); document.body.classList.remove('ln-rzing'); if (raf) { cancelAnimationFrame(raf); raf = 0; st.hm[id] = Math.max(HMIN, Math.min(HMAX, Math.round(h0 + ny - y0))); st.gen++; paint(); } saveH(); toolbar(); };
+      document.addEventListener('pointermove', mv, true); document.addEventListener('pointerup', up, true);
+    }, true);
+    host.addEventListener('dblclick', (e) => { const rz = e.target.closest && e.target.closest('[data-rz]'); if (!rz) return; delete st.hm[rz.dataset.rz]; saveH(); st.gen++; paint(); });
+    /* keys: Cmd-plus / Cmd-minus / Cmd-0 and Shift-Z (Resolve's fit); free in this app. Not while typing, in a dialog, or with the Player open. */
+    const kzoom = (e) => {
+      if (!host.isConnected || host.offsetParent === null || !st.d || st.narrow || isText(document.activeElement) || document.querySelector('.dlg-bg') || document.documentElement.classList.contains('pl-open')) return;
+      const mod = e.metaKey || e.ctrlKey; if (e.altKey) return;
+      if (mod && (e.key === '=' || e.key === '+')) { e.preventDefault(); setScale(st.scale * 2); toolbar(); }
+      else if (mod && (e.key === '-' || e.key === '_')) { e.preventDefault(); setScale(st.scale / 2); toolbar(); }
+      else if (mod && e.key === '0') { e.preventDefault(); fitNow(); toolbar(); }
+      else if (!mod && e.shiftKey && e.key === 'Z') { e.preventDefault(); fitNow(); toolbar(); }
+    };
+    document.addEventListener('keydown', kzoom);
 
     const api = {
       el: host, state: () => st, load, apply, say, setSel, openClip, dropClips, targetAt, hint, outline, drawer, menu, doUndo, removeTrack, addTrack, renameTrack, startRename, paint, toolbar,
       dragItems: (e) => { const dt = e.dataTransfer; if (!dt || ![...(dt.types || [])].includes('application/x-dit-clips')) return null; if (DITLanes.dragged) return DITLanes.dragged; try { return JSON.parse(dt.getData('application/x-dit-clips')); } catch (x) { return null; } },
-      statusRight: () => E.right, T, destroy: () => { clearTimeout(st.timer); host.textContent = ''; }, E
+      zoomTo: (s, x) => setScale(s, x), fit: fitNow, fitScale, setPlayhead, fmtTC, statusRight: () => E.right, T, destroy: () => { clearTimeout(st.timer); host.textContent = ''; }, E
     };
     /* Cmd-Z / Shift-Cmd-Z: the session Undo; a focused text field (a rename, a path) keeps the key for its own text (spec 3) */
     const kz = (e) => {
@@ -730,8 +941,8 @@ const DITLanes = (() => {
       e.preventDefault(); doUndo(e.shiftKey ? 'redo' : 'undo');
     };
     document.addEventListener('keydown', kz);
-    const baseDestroy = api.destroy; api.destroy = () => { document.removeEventListener('keydown', kz); baseDestroy(); };
-    frame(); toolbar(); say('');
+    const baseDestroy = api.destroy; api.destroy = () => { document.removeEventListener('keydown', kz); document.removeEventListener('keydown', kzoom); baseDestroy(); };
+    frame(); bindZoom(); toolbar(); say('');
     if (cfg.initial) apply(cfg.initial); else load();
     return api;
   }
