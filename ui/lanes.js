@@ -261,7 +261,7 @@ const DITLanes = (() => {
     function zoomUi() {
       const f = $('[data-act=fit]', E.tb), zo = $('[data-act=zout]', E.tb), zi = $('[data-act=zin]', E.tb); if (!f) return;
       const fit = isFit(); f.setAttribute('aria-pressed', String(fit)); f.classList.toggle('lit', fit);
-      zo.disabled = !st.d || st.scale <= fitScale() * 1.006; zi.disabled = !st.d || st.scale >= maxScale() * 0.994;
+      zo.disabled = !st.d || st.narrow || st.scale <= fitScale() * 1.006; zi.disabled = !st.d || st.narrow || st.scale >= maxScale() * 0.994; f.disabled = !!st.narrow;      /* the phone layout is a list of tracks: there is no time axis to zoom */
     }
     /* zoom around a pointer x (client px): the time under it stays under it. The origin and every block move by the SAME scale, so the playhead and the selection stay aligned. */
     function setScale(ns, clientX) {
