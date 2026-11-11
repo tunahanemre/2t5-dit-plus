@@ -76,7 +76,13 @@
       parts.push(await repHtml(cur), renameHtml(cur));
     }
     if (S.view !== 'project') return;                       /* he moved on while the data loaded: draw nothing over his page */
+    const keepForm = {}, ae = document.activeElement;                                   /* what he has typed in the New project form survives every redraw of this page (a tab revalidation must never empty it) */
+    for (const id of ['np', 'npc', 'npg']) { const f = document.getElementById(id); if (f && main.contains(f)) keepForm[id] = [f.value, f === ae ? [f.selectionStart, f.selectionEnd] : null]; }
     main.innerHTML = parts.join('');
+    for (const id of Object.keys(keepForm)) {
+      const f = document.getElementById(id), [val, sel] = keepForm[id]; if (!f || !val) continue;
+      f.value = val; if (sel) { try { f.focus({ preventScroll: true }); f.setSelectionRange(sel[0], sel[1]); } catch (e) { /* not selectable */ } }
+    }
     if (cur) {
       if (window.DITRules) DITRules.bindFolders(main);
       if (window.DITFolders && fo) DITFolders.paintSummary(cur.id);

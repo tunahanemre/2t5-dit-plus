@@ -26,7 +26,7 @@ body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;bac
 button,input,select,textarea{font:inherit;color:inherit}button{cursor:pointer}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .app{position:relative;z-index:1;display:flex;flex-direction:column;min-height:100dvh}
-.grow{flex:1}.muted{color:var(--muted)}.mono{font-family:var(--mono);font-size:var(--t1)}.small{font-size:var(--t1)}.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.grow{flex:1}.muted{color:var(--muted)}.mono{font-family:var(--mono);font-size:var(--t1)}.small{font-size:var(--t1)}.sr{position:absolute;top:0;left:0;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}   /* anchored at the top: a screen-reader-only node appended to the end of <body> used to sit 1 px below the window and made the page scroll by 1 px (a scrollbar with nothing to scroll) */
 [hidden]{display:none!important}
 
 /* ---------- header: brand, project and day, one status, theme ---------- */

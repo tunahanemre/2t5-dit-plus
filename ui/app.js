@@ -531,11 +531,15 @@ document.addEventListener('click', async (e) => {
     case 'jobreport': { const j = await api('/reports'); const r = j.reports.filter((x) => x.ref === 'job' + id && x.fmt === 'html').sort((p, q) => q.rev - p.rev)[0]; if (r) DITLinks.openReport(r.id, 'html', r.name); else toast('No report yet');   /* REPORT-LINKS */ return; }
     case 'activate': await act('/project/active', { id: +id }, 'Active'); return show(S.view === 'project' ? 'project' : S.view);
     case 'newproject': {
-      const mk = async (nm) => { const r = await act('/project', { name: nm, client: v('#npc'), daily_gb: +v('#npg'), details: window.DITProjDetails ? DITProjDetails.read('pn') : undefined }, 'Project created'); if (r) { if (window.DITProjDetails && DITProjDetails.clearNewDraft) DITProjDetails.clearNewDraft(); show('project'); } };
-      const c = window.DITProjName ? await DITProjName.check(v('#np')) : { ok: true, house: true, name: v('#np') };
+      /* EVERY value is read NOW, before the first await: the name check is a network call and the page can be drawn again meanwhile (a tab revalidation), which empties the form
+         (with the name typed). The same values are sent whatever happens to the DOM afterwards. */
+      const typed = String(v('#np') || '').trim(), client = v('#npc') || '', gb = +(v('#npg') || 200) || 200;
+      const det = window.DITProjDetails ? DITProjDetails.read('pn') : undefined, host = $('#np');
+      const mk = async (nm) => { const r = await act('/project', { name: nm, client, daily_gb: gb, details: det }, 'Project created'); if (r) { if (window.DITProjDetails && DITProjDetails.clearNewDraft) DITProjDetails.clearNewDraft(); for (const id of ['np', 'npc']) { const f = $('#' + id); if (f) f.value = ''; } show('project'); } };
+      const c = window.DITProjName ? await DITProjName.check(typed) : { ok: true, house: true, name: typed };
       if (c.empty) { toast(c.error, 5000); return; }
-      if (!c.ok || !c.house) { DITProjName.on.project = mk; DITProjName.show('project', $('#np'), c); return; }       /* not house style / unusable folder: one line, the formatted name, two buttons */
-      return mk(v('#np').trim());
+      if (!c.ok || !c.house) { DITProjName.on.project = mk; DITProjName.show('project', $('#np') || host, c); return; }       /* not house style / unusable folder: one line, the formatted name, two buttons */
+      return mk(typed);
     }
     case 'addday': { await act('/day', { project_id: S.st.project.id }, 'Day added'); return show('project'); }
     case 'assign': { await act('/drive/assign', { drive_id: +v('#as-d'), project_id: S.st.project.id, role: v('#as-r') }, 'Assigned'); return show('project'); }
