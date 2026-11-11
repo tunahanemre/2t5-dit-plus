@@ -270,15 +270,20 @@
   const visCols = () => {
     if (narrow()) return COLS.filter((c) => c.lock);
     let cs = COLS.filter((c) => c.lock || (c.flat ? flatMode() : B.cols.has(c.k)));
-    const w = (B.root && B.root.querySelector('#bw-ls') ? B.root.querySelector('#bw-ls').clientWidth : 0) || 9999, tot = (a) => a.reduce((s, c) => s + (c.lock ? 240 : c.w), 0);
-    while (cs.length > 2 && tot(cs) > w - 2) {                            /* what does not fit is left out, lowest priority first: the list never scrolls sideways */
+    const w = (B.root && B.root.querySelector('#bw-ls') ? B.root.querySelector('#bw-ls').clientWidth : 0) || 9999, tot = (a) => a.reduce((s, c) => s + effW(c), 0);
+    while (!crCustom() && cs.length > 2 && tot(cs) > w - 2) {             /* what does not fit is left out, lowest priority first: the list never scrolls sideways (unless the person set widths: then it scrolls) */
       const drop = cs.filter((c) => !c.lock).sort((a, b) => PRI.indexOf(b.k) - PRI.indexOf(a.k))[0];
       cs = cs.filter((c) => c !== drop);
     }
     return cs;
   };
   const PRI = ['size', 'dir', 'drive', 'mtime', 'kind', 'codec', 'res', 'dur', 'fps', 'where'];
-  const colW = (c) => (c.lock ? 'minmax(240px,1fr)' : c.w + 'px');
+  /* widths the person set (colresize.js keeps them per user per Mac); none set = the defaults above */
+  const crSaved = () => (window.DITColResize && window.DITColResize.saved('browser')) || null;
+  const crCustom = () => { const s = crSaved(); return !!(s && Object.keys(s).length); };
+  const crW = (c) => { const s = crSaved(); return s && s[c.k] > 0 ? s[c.k] : 0; };
+  const effW = (c) => crW(c) || (c.lock ? 240 : c.w);
+  const colW = (c) => (crW(c) ? crW(c) + 'px' : c.lock ? 'minmax(240px,1fr)' : c.w + 'px');
 
   /* ---------- painting ---------- */
   const $b = (s) => B.root.querySelector(s);
@@ -378,13 +383,14 @@
     sc.classList.toggle('grid', grid); lh.hidden = grid;
     const cs = visCols();
     if (!grid) {
-      const tpl = cs.map(colW).join(' '), minw = cs.reduce((a, c) => a + (c.lock ? 240 : c.w), 0);
+      const tpl = cs.map(colW).join(' '), minw = cs.reduce((a, c) => a + effW(c), 0);
       sc.style.setProperty('--cols', tpl); lb.style.minWidth = lh.style.minWidth = minw + 'px';
       const sig = cs.map((c) => c.k).join() + B.sort + B.order;
       if (lh.dataset.sig !== sig) {
         lh.dataset.sig = sig;
         lh.innerHTML = cs.map((c) => { const s = c.s && (!flatMode() || ['name', 'mtime', 'size', 'kind', 'drive', 'path'].includes(c.s)), on = s && B.sort === c.s; return s ? `<button type="button" class="bw-ch2${c.num ? ' num' : ''}" data-bw="sort" data-s="${c.s}" role="columnheader" aria-sort="${on ? (B.order === 'asc' ? 'ascending' : 'descending') : 'none'}">${esc(c.l)}${on ? `<em aria-hidden="true">${B.order === 'asc' ? '↑' : '↓'}</em>` : ''}</button>` : `<div class="bw-ch2${c.num ? ' num' : ''}" role="columnheader">${esc(c.l)}</div>`; }).join('');
       }
+      if (window.DITColResize) window.DITColResize.grid(lh, { id: 'browser', cols: cs.map((c) => ({ k: c.k, l: c.l, min: c.lock ? 120 : 48 })), change: () => { if (B.open) paintRows(true); } });
       lb.style.height = B.rows.length * ROWH() + 'px';
     } else {
       const w = sc.clientWidth - 2 * PAD, cols = Math.max(1, Math.floor((w + GAP) / (TW + GAP)));

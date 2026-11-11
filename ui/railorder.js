@@ -184,6 +184,9 @@
       <h3 class="rr-h3" id="rr-t2">Section order</h3>
       <p class="muted small">On Offload, Setup and Reports each section has a grip to drag; Arrow keys move it when the grip is focused.</p>
       <div class="row"><button type="button" class="btn" id="rr-reset-secs">Reset section order</button></div>
+      <h3 class="rr-h3" id="rr-t3">Column widths</h3>
+      <p class="muted small">Drag the right edge of a column heading in any list or table to change its width, or focus the edge and press the Left and Right arrow keys. Right-click a heading to reset that list.</p>
+      <div class="row"><button type="button" class="btn" id="rr-reset-cols">Reset column widths</button></div>
       <p class="small rr-st" id="rr-st" role="status" aria-live="polite"></p></div>`;
     if (focusKey) {                                                    /* the repaint drops focus: put it back on the same button, or its twin when this one has just become disabled (first / last place) */
       let b = m.querySelector(focusKey);
@@ -201,6 +204,9 @@
       const j = tabs().indexOf(t); viewLayout((up.hasAttribute('data-rr-up') ? '[data-rr-up="' : '[data-rr-dn="') + id + '"]'); stat(label(t) + ' is now place ' + (j + 1) + ' of ' + tabs().length); return;
     }
     if (e.target.closest && e.target.closest('#rr-reset-tabs')) { const was = resetOrder(); viewLayout('#rr-reset-tabs'); stat(was ? 'Tab order reset.' : 'Tab order is already the default.'); return; }
+    if (e.target.closest && e.target.closest('#rr-reset-cols')) {
+      const was = window.DITColResize ? window.DITColResize.resetAll() : false; stat(was ? 'Column widths reset.' : 'Column widths are already the default.'); return;
+    }
     if (e.target.closest && e.target.closest('#rr-reset-secs')) {
       const was = DITLayout.isCustom('sections'); if (window.__sections) window.__sections.reset(); else DITLayout.reset('sections');
       stat(was ? 'Section order reset.' : 'Section order is already the default.'); return;

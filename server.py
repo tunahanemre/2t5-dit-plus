@@ -1844,9 +1844,14 @@ def _set(q, body, h):
             if k == "ui_order" and (not isinstance(v, dict) or len(json.dumps(v)) > 20000): raise ValueError("ui_order is a small object {page: [section ids]}")
             if k == "ui_layout":
                 if not isinstance(v, dict) or len(json.dumps(v)) > 40000 or any(not isinstance(u, str) or not isinstance(e, dict) or not isinstance(e.get("rail", []), list) or not isinstance(e.get("sections", {}), dict) or any(not isinstance(x, str) or len(x) > 40 for x in e.get("rail", [])) for u, e in v.items()):
-                    raise ValueError("ui_layout is {macOS user: {rail: [tab ids], sections: {page: [section ids]}}}")
+                    raise ValueError("ui_layout is {macOS user: {rail: [tab ids], sections: {page: [section ids]}, cols: {list key: {w: [px]}}}}")
                 if any(not isinstance(e.get("view", ""), str) or not re.fullmatch(r"[A-Za-z0-9_-]{0,40}", e.get("view", "")) for e in v.values()):          # the page he was on, a page id
                     raise ValueError("ui_layout view is a page id")
+                for u, e in v.items():                                                                  # cols: the column widths a person set, per list; px numbers only
+                    cw = e.get("cols", {})
+                    if not isinstance(cw, dict) or len(cw) > 200 or any(not isinstance(ck, str) or len(ck) > 200 or not isinstance(ce, dict) or any(
+                            not isinstance(n, (int, float)) or isinstance(n, bool) or not 0 < n <= 5000 for n in (ce.get("w", []) if isinstance(ce.get("w", []), list) else [-1]) + list((ce.get("m") or {}).values() if isinstance(ce.get("m", {}), dict) else [-1])) for ck, ce in cw.items()):
+                        raise ValueError("ui_layout cols is {list key: {w: [column widths in px]}} or {m: {column: px}}")
             if k in ("reserve_gb",) and (not isinstance(v, (int, float)) or v < 0): raise ValueError("reserve_gb must be a number of GB, 0 or more")
             if k == "reserve_gb_by_role" and (not isinstance(v, dict) or any(r not in ("A", "B", "D") or not isinstance(g, (int, float)) or g < 0 for r, g in v.items())): raise ValueError("reserve_gb_by_role is {\"A\": GB, \"B\": GB}")
             if k == "report_preset" and v not in reports2.presets() and v not in (body.get("report_presets") or {}): raise ValueError("unknown preset %s" % v)
