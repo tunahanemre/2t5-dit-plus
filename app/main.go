@@ -38,6 +38,11 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "--selftest" { // no window: attach / start / error logic only (used by the tests and the build script)
 		os.Exit(selftest(a))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "--native-probe" { // test build only (-tags nativeprobe): the real window path, hidden, against a TEST server
+		if code, ok := runProbe(a); ok {
+			os.Exit(code)
+		}
+	}
 	err := wails.Run(&options.App{
 		Title:     "2T5 DIT+",
 		Width:     1280,

@@ -296,12 +296,35 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, OSError):
             self.close_connection = True
 
+    def _chunked(self):
+        return "chunked" in (self.headers.get("Transfer-Encoding") or "").lower()
+
+    def _read_chunked(self, limit):
+        """NATIVE POST-BODY (2026-11-11): a body that arrives as Transfer-Encoding: chunked (Go's reverse proxy sends one when the length is unknown, as the Wails window's WKWebView requests are)
+        used to read as EMPTY ({}), so 'Type a project name first.' with the name typed. Read it chunk by chunk, same size limits as a Content-Length body."""
+        out = bytearray()
+        while True:
+            line = self.rfile.readline(65537).split(b";")[0].strip()
+            if not line: raise ValueError("bad chunked body")
+            size = int(line, 16)
+            if size < 0: raise ValueError("bad chunked body")
+            if size == 0:
+                while self.rfile.readline(65537).strip(): pass            # trailers, up to the blank line
+                return bytes(out)
+            if len(out) + size > limit: raise ValueError("body too large")
+            out += self.rfile.read(size)
+            self.rfile.readline(65537)                                    # the CRLF after the chunk
+
     def _body(self):
         n = int(self.headers.get("Content-Length") or 0)
         if n < 0: raise ValueError("bad Content-Length")
         _p = urllib.parse.urlparse(self.path).path
-        if n > (20_000_000 if _p == "/api/luts" else 3_000_000 if _p == "/api/report/logo" else 2_000_000): raise ValueError("body too large")      # a 2 MB logo is 2.7 MB as base64
-        raw = self.rfile.read(n) if n else b"{}"
+        _lim = 20_000_000 if _p == "/api/luts" else 3_000_000 if _p == "/api/report/logo" else 2_000_000      # a 2 MB logo is 2.7 MB as base64
+        if n > _lim: raise ValueError("body too large")
+        if self._chunked() and not n:
+            raw = self._read_chunked(_lim); n = len(raw)
+        else:
+            raw = self.rfile.read(n) if n else b"{}"
         self._consumed = True
         self._raw = raw if n else b""                     # exactly the bytes the sender signed (an empty body is signed as empty)
         j = json.loads(raw.decode() or "{}")
@@ -310,7 +333,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _dispatch(self, method):
         self._raw = b""
-        self._consumed = method != "POST" or not (self.headers.get("Content-Length") or "").strip().lstrip("0")
+        self._consumed = method != "POST" or not ((self.headers.get("Content-Length") or "").strip().lstrip("0") or self._chunked())
         u = urllib.parse.urlparse(self.path)
         path, qs = u.path, {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
         if not _host_ok(self.headers.get("Host")):               # DNS rebinding: a page on evil.example that resolves to this Mac sends Host: evil.example (audit H3)
