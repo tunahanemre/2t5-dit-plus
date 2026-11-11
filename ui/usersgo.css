@@ -58,6 +58,21 @@ body[data-view="offload"] .hsum{display:none}
 @media (max-width:700px){.hsum{width:auto;flex:0 0 auto;min-width:88px}.hsum .hs-full{display:none}.hsum .hs-tiny{display:block;flex:none}}
 .hs-live{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 
+/* ---- 7. ONE panel per card: the running panel turns into the finished card in place ----
+   The card tile is the panel's body (the slot). While the job runs only the tile's notes and buttons (Pause, Proxies, Report, Log) show; when it has finished the whole tile shows. */
+.lv-slot{display:block;min-width:0}
+.lv-slot:empty{display:none}
+.lv-slot>.dc.in-panel{border:0;background:none;box-shadow:none;padding:0;gap:var(--s2)}
+.lv-slot>.dc.in-panel.safe{background:none}
+.lv[data-mode="run"]>.lv-slot{margin-top:var(--s3)}
+.lv[data-mode="run"]>.lv-slot>.dc.in-panel>:not(.foot):not(.note){display:none}
+.lv[data-mode="run"]>.lv-slot>.dc.in-panel>.foot .grow{display:none}
+.lv[data-mode="fin"]>.fin-sum{padding-right:0}
+.lv[data-mode="fin"]>.phases{margin-top:var(--s3);padding-right:0}
+.lv[data-mode="fin"]>.lv-slot{margin-top:var(--s3)}
+.lv[data-mode="fin"]>.lvh{margin-bottom:var(--s2)}
+@media (prefers-reduced-motion:reduce){.lv{transition:none!important}}
+
 /* ---- 6. Offload "Cards and drives": the card tiles take the full width, ALL drive tiles sit together below them in one grid (Copy A, Copy B, then the others), equal heights ---- */
 #grid.grid{grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}
 #grid.grid>.dc:not(.dr){grid-column:1/-1;order:0}

@@ -102,8 +102,10 @@ function ejectBtn(key, mount, name, label, ask) {
   if (S.ejectAsk === key) return `<span class="ejask" role="group" aria-label="Confirm eject"><b>${ask ? esc(ask) : 'Eject ' + esc(name) + '?'}</b><button class="btn pri" data-a="ejectgo" data-mount="${esc(mount)}" data-name="${esc(name)}">Eject</button><button class="btn" data-a="ejectno">Keep it in</button></span>`;
   return `<button class="btn" data-a="ejectask" data-key="${esc(key)}" title="Unmounts it so you can pull it out. Nothing is erased.">${label}</button>`;
 }
-function cardCard(c) {
-  const title = c.camera ? `${esc(c.camera)}${c.card_label ? ' · ' + esc(c.card_label) : ''}${c.roll ? ' · roll ' + esc(c.roll) : ''}` : esc(c.name);
+const cardTitle = (c) => c.camera ? `${esc(c.camera)}${c.card_label ? ' · ' + esc(c.card_label) : ''}${c.roll ? ' · roll ' + esc(c.roll) : ''}` : esc(c.name);
+/* inPanel = the tile is the body of the one Offload panel of its job (live.js): no heading of its own, the panel's header carries the name */
+function cardCard(c, inPanel) {
+  const title = cardTitle(c);
   const who = [c.operator, c.camera_model && c.camera_model.trim(), c.camera_code].filter(Boolean).join(' · ');
   const setup = !!(window.DITCardSetup && DITCardSetup.needs(c));
   const st = c.safe ? 'ok' : (c.unsafe || c.state === 'failed' || c.state === 'blocked') ? 'bad' : 'warn';
@@ -145,7 +147,7 @@ function cardCard(c) {
   const cl = camLetter(c.camera);
   const lbl = setup ? DITCardSetup.stateLine(c) : (c.label || '');
   const setupOrCopies = setup ? DITCardSetup.html(c) : (c.state === 'waiting' && !c.copied && window.DITChoosers ? DITChoosers.html(c) : (c.copies && c.copies.length ? copiesHtml(c) : ''));
-  return `<article class="dc ${cls(c)}" data-key="${esc(c.key)}"><h3><button class="grip" data-grip aria-label="Drag to reorder; Up and Down keys also move it"><i></i><i></i><i></i></button>${cl ? `<i class="sw lg cam-${cl}" title="Camera ${cl}"></i>` : ''}${title}<span class="chip">card</span>${delChip(c)}</h3>
+  return `<article class="dc ${cls(c)}${inPanel ? ' in-panel' : ''}" data-key="${esc(c.key)}">${inPanel ? '' : `<h3><button class="grip" data-grip aria-label="Drag to reorder; Up and Down keys also move it"><i></i><i></i><i></i></button>${cl ? `<i class="sw lg cam-${cl}" title="Camera ${cl}"></i>` : ''}${title}<span class="chip">card</span>${delChip(c)}</h3>`}
   <div class="where">${esc(who)}${who ? ' · ' : ''}${esc(c.name)}${c.family ? ' · ' + esc(c.family) : ''}</div>${window.DITFolders ? DITFolders.cardLine(c) : ''}
   <div class="state ${c.safe ? 'safe' : st}">${c.safe ? CHECK + 'Verified: safe to eject' : esc(lbl)}</div>${progHtml(c)}${setup ? notes + setupOrCopies : setupOrCopies + (window.DITSafety ? DITSafety.tile(c) : '') + notes}${setup && window.DITSafety ? DITSafety.tile(c) : ''}${evidence(c)}
   <div class="foot"><span class="grow">${c.files != null ? c.files + ' files · ' + fb(c.bytes) : ''}</span>${btn.join('')}</div>${S.form && S.form.key === c.key ? resolveForm(c) : ''}</article>`;
@@ -191,7 +193,7 @@ function resolveForm(c) {
   <div class="row"><button class="btn pri" data-a="doresolve" data-id="${c.job_id}">File it</button><button class="btn" data-a="cancelform">Cancel</button></div>
   <div class="where">Filing renames the folders on both drives. Checksums stay; nothing is copied again.</div></div>`;
 }
-const render1 = (c) => c.type === 'card' ? cardCard(c) : c.type === 'drive' ? driveCard(c) : otherCard(c);
+const render1 = (c, inPanel) => c.type === 'card' ? cardCard(c, inPanel) : c.type === 'drive' ? driveCard(c) : otherCard(c);
 const sigOf = (c) => { const o = JSON.parse(JSON.stringify(c)); delete o.clearance; delete o.decode_chip; delete o.gap_chip; o.hasSafety = !!c.clearance; if (o.decode) o.decode = { pending: o.decode.pending > 0 }; if (o.progress) { delete o.progress.frac; delete o.progress.speed; delete o.progress.eta; delete o.progress.files_done; delete o.progress.current; delete o.progress.bytes_copied; } const cs = window.DITCardSetup && DITCardSetup.needs(c) ? DITCardSetup.sig(c) + slotHolders() : ''; return JSON.stringify(o) + (S.form ? S.form.key : '') + S.ro + (S.ejectAsk === c.key ? 'E' : '') + (c.type === 'drive' ? slotHolders() : '') + cs + (S.form && S.form.key === c.key ? ((S.proj && S.proj.cameras) || []).length : ''); };
 const slotHolders = () => ((S.st && S.st.cards) || []).filter((x) => x.type === 'drive' && x.role).map((x) => x.role + x.drive_id).join(',') + ((S.st && S.st.project) ? 'p' + S.st.project.id : '');
 function orderCards(cards) {
@@ -212,22 +214,24 @@ function milestone(c) {
 function patchCards(cards) {
   let grid = $('#grid'); if (!grid) return;
   cards.forEach(milestone);
-  const list = orderCards(cards), keep = new Set(list.map((c) => c.key)); grid.classList.toggle('many', list.length >= 4);
+  /* a card whose job has a panel (running, or finished a moment ago: live.js) is NOT a tile in this grid; its tile is the body of that one panel, in the panel's slot */
+  const pj = window.__live && window.__live.panelJobs ? window.__live.panelJobs() : null, inP = (c) => !!(pj && c.type === 'card' && c.job_id && pj.has(c.job_id));
+  const all = orderCards(cards), list = all.filter((c) => !inP(c)), keep = new Set(list.map((c) => c.key)); grid.classList.toggle('many', list.length >= 4);
   $$('.dc', grid).forEach((n) => { if (!keep.has(n.dataset.key)) n.remove(); });
-  list.forEach((c, i) => {
-    let n = $(`.dc[data-key="${CSS.escape(c.key)}"]`, grid); const sg = sigOf(c);
+  const place = (c, host, panel, i) => {
+    let n = $(`.dc[data-key="${CSS.escape(c.key)}"]`, host); const sg = sigOf(c) + (panel ? 'P' : '');
     if (!n || S.sig.get(c.key) !== sg) {
-      const t = document.createElement('div'); t.innerHTML = render1(c).trim(); const nn = t.firstChild;
+      const t = document.createElement('div'); t.innerHTML = render1(c, panel).trim(); const nn = t.firstChild;
       if (n) {
         if (S.dragging) return;
         const fa = n.contains(document.activeElement) ? document.activeElement : null;      /* keep keyboard focus and cursor on the same control after the tile is rebuilt */
         const fk = fa ? (fa.id ? `#${CSS.escape(fa.id)}` : (fa.dataset && fa.dataset.a ? `[data-a="${fa.dataset.a}"]${fa.dataset.sec ? `[data-sec="${fa.dataset.sec}"]` : ''}` : fa.matches('summary') ? 'summary' : '')) : '';
         const selRange = fa && typeof fa.selectionStart === 'number' && /^(INPUT|TEXTAREA)$/.test(fa.tagName) ? [fa.selectionStart, fa.selectionEnd] : null;
         const kept = window.DITKeep ? DITKeep.snap(n) : null;                                   /* what he typed in this tile (camera name, model, card label, project name) survives its redraw */
-        grid.replaceChild(nn, n);
+        host.replaceChild(nn, n);
         if (kept && window.DITKeep) DITKeep.restore(nn, kept);
         if (fk) { const f2 = nn.querySelector(fk); if (f2) { f2.focus({ preventScroll: true }); if (selRange && typeof f2.setSelectionRange === 'function') { try { f2.setSelectionRange(selRange[0], selRange[1]); } catch (e) {} } } }
-      } else grid.appendChild(nn);
+      } else host.appendChild(nn);
       n = nn; S.sig.set(c.key, sg);
     } else if (c.progress) {                                  // progress only: no re-render, no flicker
       const b = $('[data-prog]', n), tx = $('[data-ptxt]', n), p = c.progress;
@@ -235,12 +239,15 @@ function patchCards(cards) {
       if (tx) tx.textContent = `${p.phase} · ${Math.round(p.frac * 100)}% · ${fb(p.speed)}/s${p.eta != null ? ' · about ' + eta(p.eta) : ''} · file ${p.files_done}/${p.files_total}`;
     }
     if (window.DITSafety && c.type === 'card') DITSafety.patchTile(n, c);                      /* the clearance row and the two chips change in place */
-    const at = grid.children[i]; if (at !== n && !S.dragging) grid.insertBefore(n, at || null);
-  });
+    if (!panel) { const at = grid.children[i]; if (at !== n && !S.dragging) grid.insertBefore(n, at || null); }
+  };
+  all.filter(inP).forEach((c) => { const slot = $(`.lv[data-job="${c.job_id}"] [data-slot]`); if (slot) place(c, slot, true, 0); });
+  list.forEach((c, i) => place(c, grid, false, i));
   if (window.DITSafety) DITSafety.dayChip();
-  if (!list.length && !$('#empty')) grid.insertAdjacentHTML('beforebegin', '<div class="panel" id="empty">Plug in a camera card or a backup drive. That is all it takes.</div>');
-  if (list.length && $('#empty')) $('#empty').remove();
+  if (!all.length && !$('#empty')) grid.insertAdjacentHTML('beforebegin', '<div class="panel" id="empty">Plug in a camera card or a backup drive. That is all it takes.</div>');
+  if (all.length && $('#empty')) $('#empty').remove();
 }
+window.DITCards = { repatch: () => { if (S.st && $('#grid')) patchCards(S.st.cards); } };      /* live.js asks for it whenever a panel is created, finished or removed (the card tile moves between the grid and the panel) */
 
 
 /* ---------- views ---------- */
@@ -513,7 +520,7 @@ async function doPoll() {
     const set = (id, t, c) => { const e = $(id); if (e) { e.textContent = t; if (c != null) e.className = 'chip ' + c; } };
     set('#ver', 'v' + st.version); set('#tg', st.telegram.configured ? `Telegram on${st.telegram.queued ? ' · ' + st.telegram.queued + ' queued' : ''}` : 'Alerts on this Mac', !st.telegram.configured || !st.telegram.queued ? 'ok' : 'warn');
     set('#free', `internal ${fb(st.internal.free)} free`, st.internal.free < 15e9 ? 'warn' : '');
-    if (S.view === 'offload') { if (!$('#grid')) await viewOffload(); else { patchCards(st.cards); recent(st); banner(st); } }
+    if (S.view === 'offload') { if (!$('#grid')) await viewOffload(); else { patchCards(st.cards); recent(st); banner(st); if (window.__live) window.__live.repaint(); } }      /* the panels show their card (name, tile): a card list that changed redraws them */
   } catch (e) { setDown(true); }
 }
 /* a hidden tab barely polls; coming back polls at once. While the server's push stream is alive (instant.js sets S.sseAt on every frame and ping) polling is only a 30 s safety net. */

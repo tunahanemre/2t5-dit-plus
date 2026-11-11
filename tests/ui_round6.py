@@ -70,11 +70,10 @@ try:
         check("clip_bitrate_label", "Clip bitrate" in pg.inner_text(".lv .muteline") and pg.locator(".lv .fg:has-text('Clips')").count() == 0)
         # ab3a38a / 2026-11-11: no banner row any more; the slowest drive is "Limited by Copy B (212 MB/s)" in the stats line (.muteline), and a tag on the slowest device
         check("slowest_drive_line", "limited by copy b (212 mb/s)" in pg.inner_text(".lv .muteline").lower(), pg.inner_text(".lv .muteline"))
-        check("fin_one_line", pg.locator(".fin1").count() == 1 and pg.locator(".fin1 [data-live-retry]").count() == 1)
-        check("progress_same_screen", pg.locator("#grid").count() == 1 and pg.locator(".lv").count() == 1)
+        # a finished job is the same kind of panel as a running one (no "Just finished" line with a Details toggle): one panel per job, its verdict and Retry MHL inside it
+        check("fin_one_panel", pg.locator(".fin1").count() == 0 and pg.locator(".lv[data-job='6'] [data-live-retry]").count() == 1 and "Not safe to clear this card yet" in pg.inner_text(".lv[data-job='6']"))
+        check("progress_same_screen", pg.locator("#grid").count() == 1 and pg.locator("#livemain .lv[data-job]").count() == 2 and pg.locator(".lv[data-job='7'][data-mode=run]").count() == 1 and pg.locator(".lv[data-job='6'][data-mode=fin]").count() == 1)
         shot(pg, "offload-running-1440.png")
-        pg.click("[data-fin-toggle]"); time.sleep(.3); check("fin_details_opens", pg.locator(".lv[data-job='6']").count() == 1 and "Not safe to clear this card yet" in pg.inner_text(".lv[data-job='6']"))
-        pg.click("[data-fin-toggle]")
         wf(pg, "document.querySelector('#pulse-t').textContent.length>0")
         # ---- reports ----
         pg.evaluate("show('reports')"); pg.wait_for_selector("#mk-open")

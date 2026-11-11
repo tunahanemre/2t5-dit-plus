@@ -67,7 +67,12 @@
       its.forEach((n) => { if (rk.has(n)) { n.style.order = rk.get(n); last = rk.get(n); } else n.style.order = last; });
     }
     /* the running offload panel(s) are always the first thing on Offload: no stored order, no waiting card moves them down (the pinned strip comes before them) */
-    if (v === 'offload') { let k = 0; its.forEach((n) => { if (n.hasAttribute && n.hasAttribute('data-pin')) n.style.order = -50; else if (n.dataset && /^running/.test(n.dataset.sec || '') && n.dataset.scope === v) n.style.order = -40 + (k++); }); }
+    if (v === 'offload') {
+      let k = 0, f = 0;
+      its.forEach((n) => { if (n.hasAttribute && n.hasAttribute('data-pin')) n.style.order = -50; else if (n.dataset && /^running/.test(n.dataset.sec || '') && n.dataset.scope === v) n.style.order = -40 + (k++); });
+      /* a finished job keeps its own panel (the one that was running), right under the running ones, newest first: never behind a stored section order */
+      its.forEach((n) => { if (n.matches && n.matches('section.lv[data-job][data-mode="fin"]')) n.style.order = -30 + (f++); });
+    }
     document.querySelectorAll('section.lv[data-sec^="running"]').forEach((lv) => {
       const parts = [...lv.children].filter((c) => c.dataset && c.dataset.scope === 'job'), jl = ORD.job;
       if (!jl || !jl.length) { [...lv.children].forEach((c) => { c.style.order = ''; }); return; }
