@@ -10,7 +10,7 @@ with socket.socket() as k:
 shots = sys.argv[1] if len(sys.argv) > 1 else None
 if shots:
     os.makedirs(shots, exist_ok=True)
-VIEWS = ["offload", "library", "dailies", "sync", "drives", "reports", "calc", "settings"]
+VIEWS = ["offload", "project", "library", "dailies", "sync", "drives", "reports", "calc", "settings"]
 JS = """() => { const m = document.getElementById('main'); const mr = m.getBoundingClientRect();
  let l = 1e9, r = 0; const kids = [];
  for (const c of m.children) { const b = c.getBoundingClientRect(); if (!b.width || !b.height) continue; kids.push([c.tagName.toLowerCase() + (c.id ? '#' + c.id : '') + (c.className && typeof c.className === 'string' ? '.' + c.className.split(' ')[0] : ''), Math.round(b.left), Math.round(b.width)]);

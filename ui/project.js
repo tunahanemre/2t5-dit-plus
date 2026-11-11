@@ -65,14 +65,14 @@
     const pr = (await api('/projects')).projects || [], cur = S.st.project, main = $('#main');
     const det = cur ? await api('/project/' + cur.id) : null; S.proj = det;
     const gear = cur ? await api('/gear') : null;
-    if (window.DITProjDetails) await DITProjDetails.loadDefaults();
+    if (window.DITProjDetails) await DITProjDetails.loadDefaults(true);
     const fo = cur && window.DITFolders && DITFolders.available() ? await DITFolders.load(cur.id).catch(() => null) : null;
     const parts = [topHtml(pr, cur), newHtml()];
     if (cur) {
       parts.push(window.DITProjDetails ? `<h2 class="sec" data-sec="project-details">Details</h2>` + DITProjDetails.sectionHtml(cur, det.details) : '');
       parts.push(camsHtml(cur, det, gear), daysHtml(cur, det), await drivesHtml(cur, det));
       parts.push(window.DITRules ? DITRules.foldersHtml(fo, cur) : '');
-      parts.push(`<h2 class="sec" data-sec="project-objects">Objects</h2><div class="panel" id="pj-objects"><span class="skel"></span></div>`);
+      parts.push(`<h2 class="sec" data-sec="project-objects">Objects</h2><div class="panel pj-objects" id="pj-objects"><span class="skel"></span></div>`);
       parts.push(await repHtml(cur), renameHtml(cur));
     }
     if (S.view !== 'project') return;                       /* he moved on while the data loaded: draw nothing over his page */

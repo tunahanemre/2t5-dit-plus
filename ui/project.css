@@ -13,3 +13,6 @@ body[data-view="project"] #main table{width:100%}
   body[data-view="project"] #main .row>label.f input,body[data-view="project"] #main .row>label.f select,body[data-view="project"] #main .row>.f .mp input{width:100%}
   .pj-pick select{min-width:0;width:100%}
 }
+/* the object finder estimate arrives after the panel is drawn: its room is kept so the sections below do not move */
+.pj-objects .loc-est{min-height:64px}
+@media (max-width:560px){.pj-objects .loc-est{min-height:84px}}

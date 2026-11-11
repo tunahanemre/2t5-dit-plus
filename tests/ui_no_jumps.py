@@ -188,11 +188,11 @@ try:
     # 10. phone: five slots, labels on one line, the More sheet floats, nothing moves
     ph = rig.page(390, 844, "dark", mock=mock)
     slots = ph.evaluate("[...document.querySelectorAll('#tabs .tab')].filter(t=>t.offsetParent).map(t=>{const r=t.getBoundingClientRect(),l=t.querySelector('.tl').getBoundingClientRect();return [t.querySelector('.tl').textContent,Math.round(r.height),Math.round(l.height),t.scrollWidth<=t.clientWidth+1]})")
-    ok("phone-five-slots", len(slots) == 5 and [s[0] for s in slots] == ["Offload", "Clips", "Dailies", "Sync", "More"], slots)
+    ok("phone-five-slots", len(slots) == 5 and [s[0] for s in slots] == ["Offload", "Project", "Clips", "Dailies", "More"], slots)
     ok("phone-labels-one-line-no-clip", all(s[1] == 58 and s[2] < 16 and s[3] for s in slots), slots)
     a = boxes(ph, SHELL + ["main"])
     ph.click("#tab-more"); ph.wait_for_timeout(400)
-    ok("phone-sheet-open", ph.is_visible("#msheet") and len(ph.query_selector_all("#msheet .ms-i")) == 4)
+    ok("phone-sheet-open", ph.is_visible("#msheet") and len(ph.query_selector_all("#msheet .ms-i")) == 5)
     ok("phone-sheet-no-move", not same(a, boxes(ph, SHELL + ["main"])), same(a, boxes(ph, SHELL + ["main"])))
     ph.screenshot(path=os.path.join(shots, "phone-more-sheet-dark-390.png")) if shots else None
     ph.click('#msheet [data-go="settings"]'); ph.wait_for_timeout(800)

@@ -51,7 +51,7 @@ try:
         pg = page(1440)
         # ---- shell ----
         tabs = [t.get_attribute("data-v") for t in pg.query_selector_all(".tab")]
-        check("eight_tabs", [t for t in tabs if t] == ["offload", "library", "dailies", "sync", "drives", "reports", "calc", "settings"], tabs)
+        check("eight_tabs", [t for t in tabs if t] == ["offload", "project", "library", "dailies", "sync", "drives", "reports", "calc", "settings"], tabs)
         wf(pg, "document.querySelector('#proj').textContent.includes('D01')")      # the project chip is filled after the first poll
         check("header_quiet", pg.locator("#ver").count() == 0 and pg.locator("#tg").count() == 0 and "2026-11-DEMO-SPOT" in pg.inner_text("#proj") and "D01" in pg.inner_text("#proj"), (pg.locator("#ver").count(), pg.locator("#tg").count(), pg.inner_text("#proj")))
         # the link is ONE icon per Mac now (ui/macs.js): icons only, no words, every icon a button that names its Mac and its state

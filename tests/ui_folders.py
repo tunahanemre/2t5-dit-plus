@@ -133,7 +133,7 @@ def ask_click(pg, key):
 
 
 def open_editor(pg):
-    pg.evaluate("show('setup')")
+    pg.evaluate("show('project')")
     pg.wait_for_selector("#fo-sum [data-fo=edit]", timeout=15000)
     pg.click("#fo-sum [data-fo=edit]")
     pg.wait_for_selector("#fo-tree .fo-row", timeout=15000)
@@ -213,7 +213,7 @@ try:
     ok("rig: one real project and a legacy one", pid and lp and pid != lp, (pid, lp))
 
     # ---------------------------------------------------------------- summary card
-    pg.evaluate("show('setup')")
+    pg.evaluate("show('project')")
     pg.wait_for_selector("#fo-sum [data-fo=edit]", timeout=15000)
     pg.wait_for_timeout(1200)
     sb = {"#fo-sum": abs_box(pg, "#fo-sum")}
@@ -241,7 +241,7 @@ try:
     pg.fill("#fo-cs-11", "BMD6KX"); pg.click('#fo-sum [data-fo=slug][data-cam="11"]'); pg.wait_for_selector(".dlg"); ask_click(pg, "go"); pg.wait_for_timeout(500)
     ok("slug: Change name sends confirm and saves", mock.cams[0]["slug"] == "BMD6KX" and any(c[1] == "/camera/11/slug" and c[2].get("confirm") is True for c in mock.calls))
     mock.cams[0]["slug"] = "BMD6K"; mock.cams[1]["slug"] = None
-    pg.evaluate("show('setup')"); pg.wait_for_selector("#fo-sum [data-fo=edit]", timeout=15000); pg.wait_for_timeout(500)
+    pg.evaluate("show('project')"); pg.wait_for_selector("#fo-sum [data-fo=edit]", timeout=15000); pg.wait_for_timeout(500)
 
     # ---------------------------------------------------------------- editor opens
     pg.click("#fo-sum [data-fo=edit]")
@@ -530,7 +530,7 @@ try:
     pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
     oth = FM.copy.deepcopy(mock.p[str(pid)]["tree"]); oth["nodes"].append(FM.N("04-OTHER-MAC"))
     mock.p[str(pid)]["conflict"] = [{"id": "c1", "rev": mock.p[str(pid)]["rev"], "who": "Mac mini", "created": "2026-11-09T11:00:00Z", "tree": oth}]
-    pg.evaluate("show('setup')"); pg.wait_for_selector("#fo-sum [data-fo=edit]", timeout=15000); pg.wait_for_timeout(500)
+    pg.evaluate("show('project')"); pg.wait_for_selector("#fo-sum [data-fo=edit]", timeout=15000); pg.wait_for_timeout(500)
     ok("two versions: the summary card says so", "Two versions" in pg.inner_text("#fo-sum"))
     pg.click("#fo-sum [data-fo=edit]"); pg.wait_for_selector(".dlg", timeout=15000)
     ok("two versions: opening the editor asks Show theirs / Keep mine", dlg_title(pg) == "The structure was changed elsewhere." and pg.locator('.dlg [data-ask="theirs"]').count() == 1 and pg.locator('.dlg [data-ask="mine"]').count() == 1, dlg_title(pg))
@@ -595,7 +595,7 @@ try:
     # ---------------------------------------------------------------- legacy project
     rig.call("POST", "/project/active", {"id": lp})
     pg = newpage(rig, 1440, 900, "dark", mock=mocks)
-    pg.evaluate("show('setup')"); pg.wait_for_selector("#fo-sum", timeout=15000); pg.wait_for_timeout(600)
+    pg.evaluate("show('project')"); pg.wait_for_selector("#fo-sum", timeout=15000); pg.wait_for_timeout(600)
     lt = pg.inner_text("#fo-sum")
     ok("legacy: 'This project still uses its original folder layout.' with an example", "This project still uses its original folder layout." in lt and "Example: 2026-11-LEGACY/D01_2026-10-15/CamA_Ayse/A001" in lt and "{project}/{day}_{date}/{camera}_{operator}/{roll}" in lt and "Nothing changes until you save." in lt, lt)
     ok("legacy: the button is 'Switch to a folder structure...'", pg.locator("#fo-sum [data-fo=switch]").inner_text() == "Switch to a folder structure...")
@@ -619,7 +619,7 @@ try:
     def ro_mock(p):
         FM.install(p, mock); FM.card_overlay(p, lambda: CARDS, extra=lambda j: j.update(read_only=True))
     pg = newpage(rig, 1440, 900, "dark", mock=ro_mock)
-    pg.evaluate("S.ro = true; show('setup')"); pg.wait_for_selector("#fo-sum [data-fo=edit]", timeout=15000)
+    pg.evaluate("S.ro = true; show('project')"); pg.wait_for_selector("#fo-sum [data-fo=edit]", timeout=15000)
     ok("read-only: the summary says so and Use original layout is off", "This Mac is read-only. Change the structure on the main Mac." in pg.inner_text("#fo-sum") and pg.locator("#fo-sum [data-fo=orig]").is_disabled())
     pg.click("#fo-sum [data-fo=edit]"); pg.wait_for_selector("#fo-tree .fo-row", timeout=15000); settle(pg)
     ok("read-only: the tree is visible, every changing control is off, Save is disabled with the reason", all(pg.locator("[data-fo=%s]" % k).is_disabled() for k in ("add", "sub", "full", "tsave", "tpl")) and pg.get_attribute("#fo-save", "aria-disabled") == "true" and "read-only" in pg.inner_text("#fo-st"), pg.inner_text("#fo-st"))
@@ -635,8 +635,8 @@ try:
                 pass
         p.route("**/api/state*", h)
     pg = newpage(rig, 1440, 900, "dark", mock=no_service)
-    pg.evaluate("show('setup')"); pg.wait_for_selector("#r-wiz", timeout=15000); pg.wait_for_timeout(500)
-    ok("no service: Setup keeps the Destination folders panel and no summary card", pg.locator("#fo-sum").count() == 0 and "destination folders" in pg.inner_text("#rules-host").lower())
+    pg.evaluate("show('project')"); pg.wait_for_selector("#r-wiz", timeout=15000); pg.wait_for_timeout(500)
+    ok("no service: the Project tab keeps the Destination folders panel and no summary card", pg.locator("#fo-sum").count() == 0 and "destination folders" in pg.inner_text("#main").lower())
     ok("no service: no console error (the missing route is never asked)", not pg.errs, pg.errs)
     pg.context.close()
 
@@ -655,7 +655,7 @@ try:
         ok("row height is 36 px on a fine pointer", pg.evaluate("document.querySelector('#fo-tree .fo-row').getBoundingClientRect().height") == 36)
         pg.context.close()
     pg = newpage(rig, 390, 844, "dark", touch=True, mock=mocks)
-    pg.evaluate("show('setup')"); pg.wait_for_selector("#fo-sum [data-fo=edit]", timeout=15000)
+    pg.evaluate("show('project')"); pg.wait_for_selector("#fo-sum [data-fo=edit]", timeout=15000)
     ok("phone: no horizontal scroll on Setup", pg.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"))
     pg.click("#fo-sum [data-fo=edit]"); pg.wait_for_selector("#fo-tree .fo-row", timeout=15000); settle(pg, 300)
     ok("phone: the drawer is full screen and nothing scrolls sideways", pg.evaluate("(() => { const p = document.querySelector('#fo-dwr .dw-panel'); const r = p.getBoundingClientRect(); return Math.abs(r.width - innerWidth) < 1 && p.scrollWidth <= p.clientWidth + 1 && document.documentElement.scrollWidth <= innerWidth + 1; })()"))
@@ -675,7 +675,7 @@ try:
                 pg = newpage(rig, w, h, theme, touch=(w == 390), mock=mocks)
                 if w == 390:
                     pg.add_style_tag(content=".tabs,.msheet{visibility:hidden!important}")         # the fixed phone bar would cover the element shots
-                pg.evaluate("show('setup')"); pg.wait_for_selector("#fo-sum [data-fo=edit]", timeout=15000)
+                pg.evaluate("show('project')"); pg.wait_for_selector("#fo-sum [data-fo=edit]", timeout=15000)
                 pg.evaluate("document.getElementById('fo-sum').scrollIntoView({block:'center'})"); pg.wait_for_timeout(300)
                 pg.screenshot(path=os.path.join(shots, "01-summary-card-%s.png" % tag))
                 pg.click("#fo-sum [data-fo=edit]"); pg.wait_for_selector("#fo-tree .fo-row", timeout=15000); settle(pg, 400)

@@ -333,7 +333,7 @@ try:
             check(pg.locator(".drw").count() == 0, tag + " Esc closes the drawer")
             check(pg.evaluate("document.activeElement && document.activeElement.dataset && document.activeElement.dataset.a") == "clearance", tag + " focus returns to the Clearance button")
 
-            pg.evaluate("show('setup')"); pg.wait_for_selector("#sf-cards-host", timeout=15000); pg.wait_for_selector("#sn-host [data-sn-in]", timeout=15000)
+            pg.evaluate("show('project')"); pg.wait_for_selector("#sf-cards-host", timeout=15000); pg.wait_for_selector("#sn-host [data-sn-in]", timeout=15000)
 
             # ============================================================ Setup: cards expected, counter, names, timecode
             if w == 1440 and theme == "dark":
@@ -368,9 +368,10 @@ try:
                 tg = pg.locator("[data-sn-on]").first; tg.click(); pg.wait_for_timeout(400)
                 ang = pg.locator('[data-sn-in][data-scope="angle"]').first; ang.fill("A cam"); ang.press("Enter"); pg.wait_for_timeout(600)
                 check(any(a["name"] == "A cam" for a in call("GET", "/names?project_id=%d" % SEED["project"])["angles"]), tag + " angle renamed")
-                pg.select_option("#sn-tcm", "record-run"); pg.wait_for_timeout(400)
+                pg.evaluate("show('setup')"); pg.wait_for_selector("#sn-tcm", timeout=15000); pg.select_option("#sn-tcm", "record-run"); pg.wait_for_timeout(400)
                 check(call("GET", "/state")["settings"]["timecode_mode"] == "record-run", tag + " timecode mode saved")
                 pg.screenshot(path=os.path.join(root, "shot-names.png"), full_page=True)
+                pg.evaluate("show('project')"); pg.wait_for_selector("#sn-host [data-sn-in]", timeout=15000)       # the names panel lives in the Project tab; the timecode mode stays in Settings
             # ---- review round, every width and theme: the names panel keeps keyboard focus after a save, the export-stale sentence has a slot, labels and contrast
             pg.wait_for_selector('[data-sn-in][data-ch="2"]', timeout=8000)
             first = lambda ch: pg.locator('[data-sn-in][data-ch="%d"]' % ch).first

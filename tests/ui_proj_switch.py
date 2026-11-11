@@ -46,7 +46,7 @@ try:
     for w, h in ((1440, 900), (390, 844)):
         pg.set_viewport_size({"width": w, "height": h}); pg.wait_for_timeout(1800)
         base = pg.evaluate(BOXES, SELS); sy = pg.evaluate("document.documentElement.scrollHeight")
-        pg.click("#proj"); pg.wait_for_selector("#pjmenu")
+        pg.click("#proj .pj-caret"); pg.wait_for_selector("#pjmenu")
         names = pg.evaluate("[...document.querySelectorAll('#pjmenu [role=menuitemradio] .pj-n')].map(e => e.textContent)")
         ok("menu-lists-all-newest-first-%d" % w, len(names) >= 4 and names == sorted(names, reverse=True), names)
         checked = pg.evaluate("[...document.querySelectorAll('#pjmenu [aria-checked=true] .pj-n')].map(e => e.textContent)")
@@ -75,9 +75,9 @@ try:
     ok("pill-shows-new-name", target.split("-", 2)[-1] in pg.inner_text("#proj").replace("\n", ""), pg.inner_text("#proj"))
     ok("menu-closed-after-pick", not pg.evaluate("!!document.getElementById('pjmenu')"))
     # New project...
-    pg.click("#proj"); pg.wait_for_selector("#pjmenu"); pg.click("#pjmenu [data-pj-new]")
+    pg.click("#proj .pj-caret"); pg.wait_for_selector("#pjmenu"); pg.click("#pjmenu [data-pj-new]")
     pg.wait_for_function("() => document.activeElement && document.activeElement.id === 'np'", timeout=10000)
-    ok("new-project-focuses-create-field", pg.evaluate("document.body.dataset.view") == "setup")
+    ok("new-project-focuses-create-field", pg.evaluate("document.body.dataset.view") == "project")
     # no project at all: the pill reads No project; the menu still opens with New project
     pg2 = rig.page(1440, 900, "dark")
     pg2.evaluate("S.st = Object.assign({}, S.st, {project: null})"); pg2.evaluate("document.getElementById('proj').textContent = 'No project'")
