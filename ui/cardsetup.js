@@ -128,11 +128,18 @@
     busy = false; await poll(); repaint();
   }
 
+  const creating = new Set(), justMade = {};                /* tile key -> a create is in flight / finished a moment ago */
   async function createProject(host, chosen) {
     if (!host || busy) return;
     const key = host.dataset.cs, pdPrefix = host.dataset.pdPrefix;
+    if (creating.has(key)) return;                         /* Enter + click, or a double click: ONE create per tile, claimed before the first await (the second call used to find the form already emptied and show "Type a project name first." right after the project was made) */
     const inp = $('[data-cs-np]', host);
     const raw = (chosen || (inp && inp.value) || drafts[key] || '').trim();
+    if (!raw && Date.now() - (justMade[key] || 0) < 5000) return;     /* the project was just created from this tile: an echo of the same gesture is not "no name" */
+    if (raw) creating.add(key);
+    try { await createProject2(host, key, pdPrefix, raw, chosen); } finally { creating.delete(key); }
+  }
+  async function createProject2(host, key, pdPrefix, raw, chosen) {
     if (!raw) {
       err[key] = 'Type a project name first (for example 2026-11-CLIENT-DESCRIPTION).';
       repaint();
@@ -149,7 +156,7 @@
     try {
       const r = await api('/project', { name: raw, client: det.client || '', notes: det.notes || '', daily_gb: 200, details: det });
       const pid = r && r.id;
-      delete drafts[key]; delete asks[key];
+      delete drafts[key]; delete asks[key]; delete err[key]; justMade[key] = Date.now();
       if (window.DITProjDetails && DITProjDetails.clearDraft) DITProjDetails.clearDraft(pdPrefix);
       projects = null;
       defaultsReady = false;
@@ -182,6 +189,7 @@
     const i = ev.target; if (!i || !i.hasAttribute || !i.hasAttribute('data-cs-np')) return;
     const host = i.closest('[data-cs]'); if (!host) return;
     drafts[host.dataset.cs] = i.value;
+    if (err[host.dataset.cs]) { delete err[host.dataset.cs]; const e = $('[data-cs-err]', host); if (e) e.remove(); }          /* a refusal about the OLD text goes away when he types again */
     if (asks[host.dataset.cs]) { delete asks[host.dataset.cs]; if (window.DITProjName) DITProjName.clear('cs'); }
   });
   document.addEventListener('keydown', (ev) => {
@@ -207,6 +215,6 @@
     return [p ? p.id + ':' + p.name : 'none', cs, pl, defaultsReady ? '1' : '0', busy ? '1' : '0', err[c.key] || '', asks[c.key] ? (asks[c.key].formatted || asks[c.key].error || 'ask') : '', ch].join('|');
   }
 
-  if (window.DITProjName) DITProjName.on.cs = (name) => createProject($('[data-cs]'), name);
+  if (window.DITProjName) DITProjName.on.cs = (name, el) => createProject((el && el.closest && el.closest('[data-cs]')) || $('[data-cs]'), name);     /* the tile the line belongs to, not the first tile */
   window.DITCardSetup = { needs, canStart, stateLine, html, sig, invalidateProjects: () => { projects = null; } };
 })();

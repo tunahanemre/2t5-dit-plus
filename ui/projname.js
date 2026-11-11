@@ -35,7 +35,7 @@
   document.addEventListener('click', (e) => {
     const b = e.target.closest && e.target.closest('button[data-pn]'); if (!b) return;
     const sc = b.closest('[data-pn-scope]'); if (!sc || !on[sc.dataset.pnScope]) return;
-    e.preventDefault(); const scope = sc.dataset.pnScope; clear(scope); on[scope](b.dataset.v);
+    e.preventDefault(); const scope = sc.dataset.pnScope, par = sc.parentElement; clear(scope); on[scope](b.dataset.v, par);
   });
   document.addEventListener('input', (e) => { if (e.target && e.target.id === 'np') clear('setup'); });
   window.DITProjName = { check, lineHtml, show, clear, on };
