@@ -35,7 +35,7 @@ const DITRelink = (() => {
   /* step 1: choose the folder (Resolve: "choose the folder where the media is") */
   function chooseStep(targets, label, opts) {
     opts = opts || {};
-    const fr = window.DITFieldRow ? DITFieldRow.html({ id: 'rl-folder', label: 'Folder or drive with the media', value: opts.folder || '', placeholder: '/Volumes/…', browse: true, keep: true, hint: 'DIT+ searches this folder and all the folders inside it.' })
+    const fr = typeof DITFieldRow !== 'undefined' ? DITFieldRow.html({ id: 'rl-folder', label: 'Folder or drive with the media', value: opts.folder || '', placeholder: '/Volumes/…', browse: true, keep: true, hint: 'DIT+ searches this folder and all the folders inside it.' })
       : '<input id="rl-folder" type="text" placeholder="/Volumes/…" spellcheck="false">';
     const root = frame('Relink Media', `<p class="rl-lead" data-rl-lead>${esc(label)}</p>${fr}<div class="rl-how small muted">A file is matched by name and size, then confirmed by the checksum DIT+ recorded when it was offloaded. Nothing is moved, renamed or changed on any drive.</div>
       <p class="why bad" id="rl-err" role="alert" hidden></p><div class="dlg-foot"><button type="button" class="btn" data-rl-cancel>Cancel</button><button type="button" class="btn pri" data-rl-search>Search</button></div>`);
@@ -220,7 +220,7 @@ const DITRelink = (() => {
   let barBusy = false;
   function decorate() {
     if (!SL()) return;
-    $$('.clr[data-k]').forEach((r) => decorateRow(r, SL().find(r.dataset.k)));
+    $$('.clr[data-k]').forEach((r) => decorateRow(r, SL().find(r.dataset.k))); fixImgs();
     const main = $('#libwrap .lib-main'), n = clipsAll().filter(offline).length;
     let bar = $('#rl-bar');
     if (!main || !n) { if (bar) bar.remove(); }
@@ -246,6 +246,21 @@ const DITRelink = (() => {
       if (c) open([c], null);
     }
   }, true);
+  /* A browser keeps the picture it already has for a URL for the whole page session, so a clip that goes offline (or comes back) after its thumbnail was shown would keep the old picture.
+     The offline state is part of the URL (?off=1), set before the request goes out (a microtask after the node is added) and taken off again when the clip is back. */
+  function fixImgs() {
+    if (!SL()) return;
+    $$('img[src^="/api/thumb/"]').forEach((im) => {
+      const src = im.getAttribute('src'), m = /^\/api\/thumb\/(\d+)\/([^?]*)(\?.*)?$/.exec(src); if (!m) return;
+      let rel; try { rel = decodeURIComponent(m[2]); } catch (e) { return; }
+      const c = SL().find(m[1] + '|' + rel); if (!c) return;
+      const q = new URLSearchParams(m[3] || ''); if (q.get('kind')) return;
+      const want = `/api/thumb/${m[1]}/${m[2]}${c.offline ? '?off=1' : ''}`;
+      if (src !== want) im.setAttribute('src', want);
+    });
+  }
+  let micro = false; const imgMo = new MutationObserver(() => { if (micro) return; micro = true; queueMicrotask(() => { micro = false; try { fixImgs(); } catch (e) { /* never breaks a page */ } }); });
+  imgMo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
   let t = 0; const later = () => { if (t) return; t = requestAnimationFrame(() => { t = 0; try { decorate(); } catch (e) { /* a mark never breaks a page */ } }); };
   const mo = new MutationObserver(later); mo.observe(document.body, { childList: true, subtree: true });
 

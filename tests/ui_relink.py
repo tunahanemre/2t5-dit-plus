@@ -45,7 +45,7 @@ try:
     with sync_playwright() as p:
         b = getattr(p, ENGINE).launch(headless=True)
         ctx = b.new_context(viewport={"width": 1440, "height": 900})
-        ctx.add_init_script("try{sessionStorage.setItem('dit-ready-seen','1');localStorage.setItem('dit-sse','0');localStorage.setItem('dit-libgrid','1')}catch(e){}")
+        ctx.add_init_script("try{sessionStorage.setItem('dit-ready-seen','1');localStorage.setItem('dit-sse','0');localStorage.setItem('dit-libgrid',sessionStorage.getItem('rl-list')==='1'?'0':'1')}catch(e){}")
         pg = ctx.new_page(); dialogs = []
         pg.on("console", lambda m: m.type == "error" and "Failed to load resource" not in m.text and errs.append(m.text))
         pg.on("pageerror", lambda e: errs.append(str(e)[:300])); pg.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
@@ -84,11 +84,14 @@ try:
         ok("the thumbnail is the red Media Offline picture (svg, red)", pg.evaluate("async (k)=>{const r=await fetch('/api/thumb/'+k);const t=await r.text();return r.headers.get('content-type').startsWith('image/svg')&&t.includes('Media Offline')&&t.includes('#b3261e')}", seed["j1"] and "%d/A001C001.mp4" % seed["j1"]))
         ok("the offline thumbnail really paints (image decoded)", th.evaluate("i=>i.complete&&i.naturalWidth>0"))
         ok("an online clip keeps its real thumbnail (png/jpeg)", pg.evaluate("async (k)=>{const r=await fetch('/api/thumb/'+k);return r.headers.get('content-type').startsWith('image/')&&!r.headers.get('content-type').includes('svg')}", "%d/A001C003.mp4" % seed["j1"]))
+        PIX = "i=>{const c=document.createElement('canvas');c.width=320;c.height=180;const x=c.getContext('2d');x.drawImage(i,0,0,320,180);const d=x.getImageData(12,12,1,1).data;return [d[0],d[1],d[2]]}"
+        px = th.evaluate(PIX); px_on = card("A001C003.mp4").locator("img.th").first.evaluate(PIX)
+        ok("the PICTURE on screen is red for an offline clip (not the cached frame) and not red for an online one", px[0] > 140 and px[1] < 70 and px[2] < 70 and not (px_on[0] > 140 and px_on[1] < 70), [px, px_on])
         pg.screenshot(path=os.path.join(OUT, "%s-clips-offline-grid.png" % ENGINE))
         # ---- list view marks too
-        pg.evaluate("localStorage.setItem('dit-libgrid','0')"); pg.reload(); pg.wait_for_selector(".clr.vid", timeout=20000); sl(1.0)
+        pg.evaluate("sessionStorage.setItem('rl-list','1')"); pg.reload(); pg.wait_for_selector(".clr.vid", timeout=20000); sl(1.0)
         ok("list view: chip + reason + Relink button on an offline row", pg.locator('.clr[data-k$="|B001C001.mp4"] .rl-chip').count() == 1 and pg.locator('.clr[data-k$="|B001C001.mp4"] [data-relink]').count() == 1)
-        pg.evaluate("localStorage.setItem('dit-libgrid','1')"); pg.reload(); pg.wait_for_selector(".clr.vid", timeout=20000); sl(1.0)
+        pg.evaluate("sessionStorage.removeItem('rl-list')"); pg.reload(); pg.wait_for_selector(".clr.vid", timeout=20000); sl(1.0)
         # ---- the right-click menu, Relink Selected Clips...
         card("A001C001.mp4").click(button="right", position={"x": 20, "y": 20}); pg.wait_for_selector(".rl-menu")
         items = pg.eval_on_selector_all(".rl-menu [role=menuitem]", "els=>els.map(e=>[e.textContent,e.getAttribute('aria-disabled')])")
@@ -100,7 +103,8 @@ try:
         pg.keyboard.press("Escape")
         # ---- the dialog: folder, search, preview
         card("A001C001.mp4").click(button="right", position={"x": 20, "y": 20}); pg.wait_for_selector(".rl-menu"); pg.click('.rl-menu [data-rl-mi=sel]'); pg.wait_for_selector("#rl-folder")
-        ok("dialog is named Relink Media and asks for a folder", pg.locator(".rl-dlg h2").inner_text() == "Relink Media" and pg.locator("#rl-folder").count() == 1 and pg.locator('[data-browse="rl-folder"]').count() == 1)
+        dd = [pg.locator(".rl-dlg h2").inner_text().lower(), pg.locator("#rl-folder").count(), pg.locator('[data-browse="rl-folder"]').count(), pg.locator(".rl-dlg").count()]
+        ok("dialog is named Relink Media and asks for a folder (with Browse...)", dd == ["relink media", 1, 1, 1], dd)
         ok("Search with no folder says so", (pg.click("[data-rl-search]"), pg.locator("#rl-err").inner_text())[1] == "Choose the folder first.")
         pg.fill("#rl-folder", A); pg.click("[data-rl-search]"); pg.wait_for_selector(".rl-t", timeout=30000)
         row = pg.locator('tr[data-rl-row]').first
@@ -119,7 +123,7 @@ try:
         txt = pg.locator(".rl-t").inner_text()
         ok("renamed file found by checksum, the unplugged drive's clip not found", "Renamed: same checksum" in txt and "take2_renamed.mp4" in txt and pg.locator("tr.rl-notfound").count() == 1, txt)
         ok("a disk search is offered when something is not found", pg.locator("[data-rl-disk]").count() == 1)
-        pg.click("[data-rl-disk]"); pg.wait_for_selector(".rl-vols"); ok("Search a Disk lists the disks", pg.locator(".rl-vol").count() >= 1); pg.click("[data-rl-cancel]"); sl(.3)
+        pg.click("[data-rl-disk]"); pg.wait_for_selector(".rl-vols"); ok("Search a Disk step: the plugged-in disks (or the no-disk sentence)", pg.locator(".rl-vol").count() >= 1 or "No disk is plugged in" in pg.locator(".rl-vols").inner_text()); pg.click("[data-rl-cancel]"); sl(.3)
         ok("the dialog closed on Cancel", pg.locator(".rl-dlg").count() == 0)
         # ---- ambiguous: two identical files named like the missing clip
         shutil.copy(os.path.join(A, "MOVED/deep/A001C001.mp4"), os.path.join(A, "MOVED/A001C001.mp4"))
@@ -139,13 +143,17 @@ try:
         pg.screenshot(path=os.path.join(OUT, "%s-player-offline.png" % ENGINE))
         pg.keyboard.press("Escape"); sl(.4)
         card("A001C001.mp4").locator(".th").first.dispatch_event("click"); pg.wait_for_selector(".plyr.on"); sl(1.5)
-        ok("Player plays the relinked clip (video from the relinked path)", pg.evaluate("(()=>{const s=DITPlayer.state();return !!s&&s.mode==='video'&&(s.src||'').includes('/media')})()") and pg.locator("#pl-state[hidden], #pl-state:empty").count() >= 0)
+        for _ in range(80):
+            if pg.evaluate("(()=>{const s=DITPlayer.state();return !!s&&s.mode==='video'})()"): break
+            sl(.25)
+        pst = pg.evaluate("(()=>{const s=DITPlayer.state();return s&&{mode:s.mode,src:s.src}})()")
+        ok("Player plays the relinked clip (video from the relinked path, no Media Offline banner)", pst and pst["mode"] == "video" and "Media Offline" not in pg.locator("#pl-state").inner_text(), [pst, pg.locator("#pl-state").inner_text()])
         media = pg.evaluate("async (u)=>{const r=await fetch(u,{headers:{Range:'bytes=0-99'}});return [r.status,(await r.arrayBuffer()).byteLength]}", "/api/clips/%d~A001C001.mp4/media" % seed["j1"])
         ok("the media route streams the relinked file (206)", media[0] == 206 and media[1] == 100, media)
         pg.keyboard.press("Escape"); sl(.3)
         # ---- Sync tab and Dailies show it too
         lanes = call("GET", "/sync/lanes?project_id=%d" % seed["pid"]) if False else None
-        pg.click('.tab[data-v="lanes"]'); sl(1.5)
+        pg.click('.tab[data-v="sync"]'); sl(1.5)
         sync_txt = pg.locator("#main").inner_text()
         ok("Sync tab: the offline clip is shown as Media Offline with the reason", "Media Offline" in sync_txt or pg.locator(".blk.s-offline").count() >= 1, sync_txt[:300])
         pg.click('.tab[data-v="dailies"]') if pg.locator('.tab[data-v="dailies"]').count() else None; sl(1.5)

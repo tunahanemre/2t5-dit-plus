@@ -75,7 +75,7 @@ def status(cid, n=24):
         i = relink.info(jid, first)
         dur = (total / fps) if total and fps else float(n)
         return {"state": "ready", "offline": True, "why": "offline", "reason": i.get("reason"),
-                "frames": [{"i": k, "t": round((k + 0.5) / n * dur, 3), "url": "%s/0.jpg" % base} for k in range(n)]}
+                "frames": [{"i": k, "t": round((k + 0.5) / n * dur, 3), "url": "%s/0.jpg?off=1" % base} for k in range(n)]}
     on, why = power.effective()
     if on:
         return {"state": "off", "why": "power_saver", "reason": "Power saver is on (%s)" % why, "frames": []}

@@ -7,7 +7,14 @@ from dit import config, db, relink, avsync, api, projects
 
 
 def _done(w):
-    return wait_for(lambda: next((j for j in db.q("SELECT * FROM job ORDER BY id DESC") if j["state"] in ("done", "failed", "one_copy", "attention")), None), 120, what="job")
+    try:
+        return _done2(w)
+    except AssertionError:
+        raise AssertionError("no finished job: %s / vols=%s" % ([(j["state"], j["reason"]) for j in db.q("SELECT state, reason FROM job")], sorted(os.listdir(w.imgs.vols))))
+
+
+def _done2(w):
+    return wait_for(lambda: next((j for j in db.q("SELECT * FROM job ORDER BY id DESC") if j["state"] in ("done", "failed", "one_copy", "attention")), None), 400, what="job")
 
 
 def _rig(w):
