@@ -129,3 +129,31 @@ def test_a_card_already_in_unresolved_is_filed_by_the_re_file_path_with_undo_and
         assert False, "a second undo must refuse"
     except ValueError:
         pass
+
+
+def test_refiling_on_a_system_volume_stays_under_its_dedicated_folder(w):
+    """The two copy drives are SYSTEM volumes (written only under _DIT-OFFLOADS, never at the volume root): filing a card later must keep that folder (found live 2026-11-11: it landed at the drive root)."""
+    from dit import config
+    old = config.SYSTEM_VOLUMES
+    config.SYSTEM_VOLUMES = ("DRV_A", "DRV_B")
+    try:
+        new_project(w, cams=NO_CAM)
+        two_drives(w)
+        db.set_setting("auto_camera_add", False)
+        j = run_card(w, gopro_card(w, "HERO8_CARD"))
+        assert j["identity"] == "unresolved" and all(d["rel_dir"].startswith("_DIT-OFFLOADS/") and "/_UNRESOLVED/" in d["rel_dir"] for d in dest_dirs(j).values()), dest_dirs(j)
+        db.set_setting("auto_camera_add", True)
+        w.hub.auto_identity(j["id"])
+        j2 = db.one("SELECT * FROM job WHERE id=?", (j["id"],))
+        pname = db.one("SELECT name FROM project WHERE id=?", (w.pid,))["name"]
+        for r, d in dest_dirs(j2).items():
+            assert d["rel_dir"].startswith("_DIT-OFFLOADS/") and "_UNRESOLVED" not in d["rel_dir"], d["rel_dir"]
+            assert os.path.isdir(os.path.join(d["root"], d["rel_dir"]))
+            assert not os.path.exists(os.path.join(d["root"], pname))                                   # nothing was written at the volume root
+            ok, text = mhl.official_check(os.path.join(d["root"], d["rel_dir"]))
+            assert ok, text
+        w.hub.undo_auto_camera(j["id"])
+        j3 = db.one("SELECT * FROM job WHERE id=?", (j["id"],))
+        assert all(d["rel_dir"].startswith("_DIT-OFFLOADS/") and "/_UNRESOLVED/" in d["rel_dir"] for d in dest_dirs(j3).values())
+    finally:
+        config.SYSTEM_VOLUMES = old

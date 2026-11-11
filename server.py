@@ -1233,6 +1233,16 @@ def _undo_auto_camera(jid, q, body, h):
         return 400, {"error": str(e.args[0]) if e.args else str(e)}
     return {"ok": True, "job": j["id"], "identity": j["identity"]}
 
+@route("POST", "/api/job/(\\d+)/refile")
+def _refile(jid, q, body, h):
+    """Move a resolved card's folders on every connected copy to where its layout says (a same-volume rename; nothing re-copied; the MHL path follows). Human only."""
+    _human_only(h)
+    try:
+        HUB.move_to_layout(int(jid))
+    except (ValueError, OSError, projects.Refused) as e:
+        return 400, {"error": str(e.args[0]) if e.args else str(e)}
+    return {"ok": True, "job": int(jid)}
+
 @route("POST", "/api/job/(\\d+)/resolve-detected")
 def _resolve_detected(jid, q, body, h):
     """'Add <detected camera> as Cam A and file this card under it': the one prefilled step when the card's own files name the camera but the project has none."""

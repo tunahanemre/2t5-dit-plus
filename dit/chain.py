@@ -1914,9 +1914,11 @@ class Hub:
         job = db.one("SELECT * FROM job WHERE id=?", (job_id,))
         want = self.layout(job)
         for d in db.q("SELECT * FROM job_dest WHERE job_id=? AND state='complete' AND root IS NOT NULL AND role!='D'", (job_id,)):
-            if d["rel_dir"] == want or guard.prove(d["root"]):
+            pre = self.dest_prefix({"name": os.path.basename(d["root"].rstrip("/"))})
+            want_d = pre + want
+            if d["rel_dir"] == want_d or guard.prove(d["root"]):
                 continue
-            tgt = self.unique_rel_dir(job, d["root"], want, None)
+            tgt = self.unique_rel_dir(job, d["root"], want_d, None)
             guard.safe_mkdirs(d["root"], os.path.dirname(tgt))
             os.rename(os.path.join(d["root"], d["rel_dir"]), os.path.join(d["root"], tgt))
             old_meta, new_meta = clipmeta.meta_rel(d["rel_dir"]), clipmeta.meta_rel(tgt)
@@ -1994,16 +1996,18 @@ class Hub:
         tree_mode = bool(job.get("layout_json"))
         want = self.layout(job)
         for d in db.q("SELECT * FROM job_dest WHERE job_id=? AND state='complete' AND root IS NOT NULL AND role!='D'", (job_id,)):
-            if d["rel_dir"] == want or "/_UNRESOLVED/" not in "/" + (d["rel_dir"] or ""):
+            pre = self.dest_prefix({"name": os.path.basename(d["root"].rstrip("/"))})         # a system volume is written only under its dedicated folder (_DIT-OFFLOADS), also when the card is filed later
+            want_d = pre + want
+            if d["rel_dir"] == want_d or "/_UNRESOLVED/" not in "/" + (d["rel_dir"] or ""):
                 continue
             if guard.prove(d["root"]):
                 continue
-            tgt = self.unique_rel_dir(job, d["root"], want, None)
+            tgt = self.unique_rel_dir(job, d["root"], want_d, None)
             try:
                 if tree_mode:
                     lay = json.loads(job["layout_json"])
                     pj = db.one("SELECT name FROM project WHERE id=?", (job["project_id"],))
-                    foldertree.ensure_tree(d["root"], "", foldertree.tree_at_rev(job["project_id"], lay["rev"]), pj["name"])
+                    foldertree.ensure_tree(d["root"], pre.strip("/"), foldertree.tree_at_rev(job["project_id"], lay["rev"]), pj["name"])
                     guard.safe_mkdirs(d["root"], os.path.dirname(tgt), strict=True)
                 else:
                     guard.safe_mkdirs(d["root"], os.path.dirname(tgt))
