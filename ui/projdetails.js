@@ -49,7 +49,7 @@
       const sm = $('.pd-sum', box); if (sm) { const t = summary(r.details); sm.textContent = t ? (t.length > 110 ? t.slice(0, 110) + '...' : t) : 'Production company, client, crew and location (all optional; printed in every report header).'; }
       keep.draft.pe = {}; keep.draft.pePid = null; defaults = null; await poll();
       await loadDefaults(true);                                /* the new-project area on this page picks up the last company / DIT / DOP, unless something was typed there */
-      for (const k of ['company', 'dit', 'dop']) { const i = $('#pn-' + k); if (i && !i.value && !(keep.draft.pn || {})[k]) i.value = (defaults || {})[k] || ''; }
+      for (const k of ['company', 'dit', 'dop']) { const i = $('#pn-' + k); /* read-ok: refills the empty new-project defaults after a save, not a submit */ if (i && !i.value && !(keep.draft.pn || {})[k]) i.value = (defaults || {})[k] || ''; }
       if (prev && typeof KIT !== 'undefined' && KIT.undo) {
         KIT.undo('Project details saved.', async () => { await api('/project/' + pid + '/details', prev); await poll(); if (S.view === 'project') show('project'); });
       }
