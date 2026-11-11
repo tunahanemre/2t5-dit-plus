@@ -83,12 +83,15 @@ dl.kv dt{min-width:0;overflow-wrap:normal}dl.kv dd{min-width:0}
 @media (max-width:700px){.dc.dr{grid-template-columns:minmax(0,1fr);grid-template-areas:"m" "s" "f"}.dc.dr>.foot{flex-direction:row;flex-wrap:wrap}.dc.dr>.foot .btn{width:auto}}
 /* Offload DRIVE tile.
    The Details fold is its own grid row (.dd) under the summary, so opening it never changes the summary row: the foot (Eject drive) is centered in THAT row and stays put.
-   The name and its tags (Copy A, drive) sit on one line; the tags only wrap under a name that is too long. */
-.dc.dr.drv{grid-template-areas:"m s f" "m d .";grid-template-columns:minmax(0,1.15fr) minmax(0,1.1fr) clamp(180px,24%,260px);row-gap:0}
+   The name and its tags (Copy A, drive) sit on one line; the tags only wrap under a name that is too long.
+   The tile is narrow (the Offload grid puts 3 drive tiles in a row), so it is TWO rows: name + tags across the full width, then the summary on the left with Eject drive on the right, centered
+   against the summary; Details is the third row across the full width. The same on a phone. */
+.dc.dr.drv{align-content:start;grid-template-columns:minmax(0,1fr) minmax(116px,max-content);grid-template-areas:"m m" "s f" "d d";column-gap:var(--s3);row-gap:var(--s2)}
+.dc.dr.drv>.dm{min-width:0}
 .dc.dr.drv>.dd{grid-area:d;min-width:0}
-.dc.dr.drv>.foot{align-self:center}
-.dc.dr.drv h3{display:flex;flex-wrap:nowrap;align-items:center;column-gap:var(--s2);row-gap:var(--s1);min-height:var(--tap)}
+.dc.dr.drv>.foot{align-self:center;max-width:240px;display:grid;flex-direction:initial}
+.dc.dr.drv h3{display:flex;flex-wrap:wrap;align-items:center;column-gap:var(--s2);row-gap:var(--s1);min-height:var(--tap)}
 .dc.dr.drv h3>.grip{flex:none}
-.dc.dr.drv h3>.nm{flex:0 1 auto;min-width:0;max-width:100%}
+.dc.dr.drv h3>.nm{flex:0 1 auto;min-width:0;max-width:calc(100% - 44px)}
 .dc.dr.drv h3>.dr-chips{display:inline-flex;flex-wrap:nowrap;gap:var(--s1);flex:none}
-@media (max-width:700px){.dc.dr.drv{grid-template-areas:"m" "s" "d" "f"}.dc.dr.drv>.foot{align-self:stretch}}
+.dc.dr.drv>.foot .btn{width:100%}

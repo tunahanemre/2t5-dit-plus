@@ -9,15 +9,16 @@
 /* Copy A / Copy B choosers (choosers.js) and the amber waiting note. Look A: radius 0, no one-sided stripe. Amber = waiting, red = a real failure only. */
 .note.warn{border-color:color-mix(in srgb,var(--warn) 60%,var(--line));background:color-mix(in srgb,var(--warn) 13%,var(--surface))}
 .ch{display:grid;gap:var(--s2)}
-.ch-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:var(--s2)}
+.ch-grid{display:flex;flex-wrap:wrap;gap:var(--s2)}      /* flex, not auto-fit minmax(min(100%,240px),1fr): WebKit resolves that min() to 240px and made two columns that overflowed a 390 px phone */
+.ch-grid>.ch-box{flex:1 1 240px;max-width:100%}
 .ch-box{border:1px solid var(--line);padding:var(--s2);display:grid;gap:var(--s2);align-content:start}
 /* Alignment. One row = one flex line on one center line, one fixed height in every state (hover, focus, picked, not plugged in), one gap
    token between rows. The row spans the box's inner width (negative inline margin = the box padding) and its 1px border + the rest of the padding put the NAME exactly on the box's content edge,
    the same left edge as the title and the "No backup drive chosen" line. At rest the border is transparent, so it never doubles with the box border; hover/focus/picked only recolor it. */
 .ch-box{grid-template-columns:minmax(0,1fr)}      /* a long row never widens its box */
-.ch-cur{display:flex;align-items:center;justify-content:space-between;gap:var(--s2);min-height:var(--tap);min-width:0}
+.ch-cur{display:block;min-height:var(--tap);min-width:0}      /* a BLOCK, not a flex row: WebKit sizes a flex-item select by its longest option and overflowed a 390 px phone */
 /* Copy A / Copy B are DROPDOWNS (feat/copy-dropdowns): the select is as wide and as tall as every other field; under it ONE fixed-height state line (state text + Mount), so choosing never moves anything. */
-.ch-sel{flex:1 1 auto;width:100%;min-width:0;max-width:100%;text-overflow:ellipsis}
+.ch-sel{display:block;width:100%;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis}      /* overflow:hidden: WebKit lets a select's inner text widen the page scroll width (540 px on a 390 px phone) */
 .ch,.ch-grid>.ch-box{min-width:0}      /* WebKit sizes a select (and so its grid item) by its longest option unless every ancestor may shrink */
 .ch-st{display:flex;align-items:center;justify-content:space-between;gap:var(--s2);height:var(--tap);min-width:0;overflow:hidden;font-size:var(--t1,13px);line-height:1.25}
 .ch-st>span{min-width:0;overflow-wrap:anywhere}

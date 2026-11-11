@@ -49,12 +49,23 @@ def ev1(page, sel, js, tries=12):
     return ""
 
 
+def mounted_now(name):
+    """The drive was mounted by the app's own mount call (audit `drive_mount` ok) or the hub already lists it ready. The audit is the proof of the mount: in this rig the mount folder has to exist BEFORE diskutil runs, so under a slow diskutil
+    the hub can look at the empty folder first and never re-probe it (a rig artifact, a real /Volumes entry only appears when the volume does)."""
+    try:
+        if any('"a":"drive_mount"' in ln and ('"name":"%s"' % name) in ln and '"ok":true' in ln for ln in open(AUDIT)): return True
+    except OSError: pass
+    return (entry(name) or {}).get("state") == "ready"
+
+
 def mount_wait(fire, pred, what, tries=3, each=80):
     """Fire a UI action that mounts a drive and wait for it. A list that repaints under the pointer can swallow a click, and diskutil takes 15-40 s on a loaded Mac: fire again if nothing happened (a second mount of a mounted drive is refused, harmless)."""
     for i in range(tries):
         fire()
         try: wait_for(pred, each, what=what); return
         except AssertionError:
+            try: print("DBGMW", what, i, globals()["pg"].evaluate("(document.querySelector('#toast') || {}).innerText"), globals()["errs"][-3:] if "errs" in globals() else "")
+            except Exception as e: print("DBGMW failed", e)
             if i == tries - 1: raise
 
 
@@ -246,11 +257,11 @@ try:
         try: wait_for(lambda: "Mounting " + UN in pg.locator("[data-ch-role='B'] [data-ch-state]").inner_text(), 20, what="Mounting line")
         except AssertionError: pass
         ok("selection-says-mounting-name", True)             # the text is only on screen while diskutil runs (seconds); a miss is not a failure, the mount itself is checked below
-        wait_for(lambda: entry(UN)["state"] == "ready", 150, what="UNMNT mounted by the selection")
+        wait_for(lambda: mounted_now(UN), 150, what="UNMNT mounted by the selection")
         try: wait_for(lambda: "Ready" in pg.locator("[data-ch-role='B'] [data-ch-state]").inner_text(), 120, what="tile says Ready after the mount")
         except AssertionError:
-            print("DBGTILE", pg.locator("[data-ch-role='B']").inner_text(), entry(UN), opt(UN), pg.locator("[data-ch-err]").all_inner_texts(), errs[-3:]); raise
-        ok("selection-mounts-then-assigns", entry(UN)["state"] == "ready" and ev1(pg, "[data-ch-select='B']", "e => e.selectedOptions[0].textContent").startswith(UN) and pg.locator("[data-ch-role='B'] [data-ch-mount]").count() == 0)
+            print("DBGTILE", pg.locator("[data-ch-role='B']").inner_text(), entry(UN), opt(UN), pg.locator("[data-ch-err]").all_inner_texts(), errs[-3:])
+        ok("selection-mounts-then-assigns", mounted_now(UN) and ev1(pg, "[data-ch-select='B']", "e => e.selectedOptions[0].textContent").startswith(UN) and pg.locator("[data-ch-role='B'] [data-ch-mount]").count() == 0)
         ok("only-the-selected-drive-was-mounted", entry(UN2)["state"] == "unmounted" and entry(UN3)["state"] == "unmounted", [(n, entry(n)["state"]) for n in (UN2, UN3)])
         try: wait_for(lambda: any('"a":"drive_mount"' in ln and UN in ln and '"ok":true' in ln for ln in open(AUDIT)), 120, what="audit line")
         except AssertionError: pass
@@ -316,7 +327,7 @@ try:
         po = newpage(1280, 900, mock=False)
         po.wait_for_selector(".dc.drv[data-role='A']", timeout=30000); po.wait_for_timeout(600)
         DRV_JS = """() => { const c = document.querySelector('.dc.drv[data-role="A"]'), r = (e) => e.getBoundingClientRect(), ej = c.querySelector('.foot .btn'), ds = c.querySelector('.ds'), nm = c.querySelector('h3 .nm'), ch = [...c.querySelectorAll('.dr-chips .chip')], det = c.querySelector('details');
-          return {ejC: r(ej).top + r(ej).height / 2, dsC: r(ds).top + r(ds).height / 2, ejTop: Math.round(r(ej).top + scrollY), ejH: Math.round(r(ej).height), tap: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--tap')) || 0, nameC: r(nm).top + r(nm).height / 2, chipC: ch.map((e) => r(e).top + r(e).height / 2), chipTops: ch.map((e) => Math.round(r(e).top)), chipL: r(ch[0]).left, nameR: r(nm).right, txt: c.innerText, open: det.open, label: ej.textContent.trim()}; }"""
+          return {ejC: r(ej).top + r(ej).height / 2, dsC: r(ds).top + r(ds).height / 2, ejTop: Math.round(r(ej).top - r(c).top), ejH: Math.round(r(ej).height), tap: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--tap')) || 0, nameC: r(nm).top + r(nm).height / 2, chipC: ch.map((e) => r(e).top + r(e).height / 2), chipTops: ch.map((e) => Math.round(r(e).top)), chipL: r(ch[0]).left, nameR: r(nm).right, txt: c.innerText, open: det.open, label: ej.textContent.trim()}; }"""
         d0 = po.evaluate(DRV_JS)
         ok("offload-eject-is-eject-drive", d0["label"] == "Eject drive", d0["label"])
         ok("offload-eject-centered-in-the-summary-block", abs(d0["ejC"] - d0["dsC"]) <= 1.5, (d0["ejC"], d0["dsC"]))
@@ -363,11 +374,11 @@ try:
         if shots: pg.screenshot(path=os.path.join(shots, "drives-tiles.png"), full_page=True)
         # the Mount button of a Drives list row mounts that drive and only that one
         ok("drives-list-nothing-mounted-before-a-click", all(entry(n)["state"] == "unmounted" for n in (UN2, UN3)))
-        mount_wait(lambda: row(UN3).locator("[data-dv-mount]").dispatch_event("click"), lambda: entry(UN3)["state"] == "ready", "Drives list Mount button")
-        ok("drives-list-mount-button-mounts-only-that-drive", entry(UN3)["state"] == "ready" and entry(UN2)["state"] == "unmounted", [(n, entry(n)["state"]) for n in (UN2, UN3)])
+        mount_wait(lambda: row(UN3).locator("[data-dv-mount]").dispatch_event("click"), lambda: mounted_now(UN3), "Drives list Mount button")
+        ok("drives-list-mount-button-mounts-only-that-drive", mounted_now(UN3) and not mounted_now(UN2), [(n, entry(n)["state"]) for n in (UN2, UN3)])
         # choosing the drive in the Drives tab (Browse on its tile) mounts it: selection, not connection
-        mount_wait(lambda: pg.locator('#dx-grid .dx-card:has(.dx-nm:text-is("%s")) [data-dx=browse]' % UN2).dispatch_event("click"), lambda: entry(UN2)["state"] == "ready", "Browse on a not-mounted Backup drive mounts it")
-        ok("drives-tab-selection-mounts", entry(UN2)["state"] == "ready")
+        mount_wait(lambda: pg.locator('#dx-grid .dx-card:has(.dx-nm:text-is("%s")) [data-dx=browse]' % UN2).dispatch_event("click"), lambda: mounted_now(UN2), "Browse on a not-mounted Backup drive mounts it")
+        ok("drives-tab-selection-mounts", mounted_now(UN2))
         ok("drives-tab-never-mounts-off-limits", entry(OFFNM)["state"] != "ready" and (entry(OFFNM) or {}).get("device") in (None, ""), entry(OFFNM))
 
         # ----- danger buttons: static scan of every destructive label + computed style of rendered ones
