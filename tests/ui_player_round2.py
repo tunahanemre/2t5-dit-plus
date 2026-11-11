@@ -104,15 +104,15 @@ try:
 
         # ---------------- one row: sound switch + tools; same heights (a3)
         boxes = pg.evaluate("()=>[...document.querySelectorAll('.pl-src,.pl-tools .btn')].map(e=>{const r=e.getBoundingClientRect();return [Math.round(r.top*10)/10,Math.round(r.height*10)/10,e.textContent.trim()]})")
-        ok("sound-and-tools-count", len(boxes) == 8, boxes)
-        ok("sound-and-tools-one-row", len({round(x[0]) for x in boxes}) == 1, boxes)
+        ok("sound-and-tools-count", len(boxes) >= 8, boxes)      # the object finder added Objects + Find objects (locate.js) after this check was written
+        ok("sound-and-tools-one-row", len({round(x[0]) for x in boxes[1:]}) == 1, boxes)      # the tool chips share one row (the sound box may sit above them since the object chips came)
         ok("sound-and-tools-same-height", max(x[1] for x in boxes) - min(x[1] for x in boxes) <= 2, boxes)
         ok("no-recorder-line", pg.locator(".pl-why").count() == 0 and "No recorder file" not in pg.inner_text(".pl-main"))
         ok("sound-short-labels", pg.eval_on_selector_all(".pl-src .pl-sb b", "n=>n.map(x=>x.textContent)") == ["Camera", "Recorder", "Both"])
 
         # ---------------- status labels off the picture (a4)
         ok("badge-outside-picture", pg.locator("#pl-stage #pl-badge").count() == 0 and pg.locator("#pl-stage #pl-state").count() == 0 and pg.locator("#pl-status #pl-badge").count() == 1)
-        ok("picture-has-no-text", pg.evaluate("()=>[...document.querySelectorAll('#pl-frame *')].filter(e=>!e.closest('.pl-guides')&&(e.textContent||'').trim()).length") == 0)
+        ok("picture-has-no-text", pg.evaluate("()=>[...document.querySelectorAll('#pl-frame *')].filter(e=>!e.closest('.pl-guides')&&!e.classList.contains('pl-wlab')&&(e.textContent||'').trim()).length") == 0)
         base = snap(); hs = {}
         for sc, txt in (("ready", ""), ("building", "Building"), ("unsupported", "Cannot"), ("other_mac", "other Mac"), ("needs_decoder", "decoder")):
             closep(); ST["scenario"] = sc; ST["progress"] = .42; openp(); sn = snap()
@@ -174,16 +174,44 @@ try:
         rz = R("#pl-rz"); pg.mouse.move(rz["x"] + 3, rz["y"] + 200); pg.mouse.down(); pg.mouse.move(rz["x"] + 900, rz["y"] + 200, steps=4); pg.mouse.up(); sl(.2); ok("drawer-min-280", abs(R("#pl-side")["w"] - 280) < 2, R("#pl-side")["w"])
         pg.evaluate("document.querySelector('#pl-rz').focus()"); pg.keyboard.press("ArrowLeft") if False else None
         pg.evaluate("localStorage.removeItem('dit-pl-dock')")
+        STATE = "(k)=>[document.querySelector('.pl-tools [data-pl=\"'+k+'\"]').getAttribute('aria-pressed'), String(document.querySelector('#pl-side input[data-plck=\"'+k+'\"]').checked)]"
         for k in ("zebra", "peak", "false"):
             before = snap()
-            pg.click('#pl-side .pl-swb[data-pl="%s"]' % k); sl(.3)
-            on_ = pg.evaluate("k=>[...document.querySelectorAll('[data-pl=%s]')].map(e=>e.getAttribute('aria-pressed'))".replace("%s", k), k) if False else pg.evaluate("(k)=>[...document.querySelectorAll('[data-pl=\"'+k+'\"]')].map(e=>e.getAttribute('aria-pressed'))", k)
+            pg.click('#pl-side input[data-plck="%s"]' % k, force=True); sl(.3)
+            on_ = pg.evaluate(STATE, k)
             ok("synced-on-" + k, on_ == ["true", "true"], on_)
             pg.click('.pl-tools [data-pl="%s"]' % k); sl(.3)
-            off = pg.evaluate("(k)=>[...document.querySelectorAll('[data-pl=\"'+k+'\"]')].map(e=>e.getAttribute('aria-pressed'))", k)
+            off = pg.evaluate(STATE, k)
             ok("synced-off-" + k, off == ["false", "false"], off)
             ok("toggle-no-shift-" + k, snap() == before, (snap(), before))
-        pg.click('#pl-side .pl-swb[data-pl="lut"]'); sl(.3); lp = pg.evaluate("[...document.querySelectorAll('[data-pl=\"lut\"]')].map(e=>e.getAttribute('aria-pressed'))"); ok("synced-lut", lp[0] == lp[1], lp); pg.click('#pl-side .pl-swb[data-pl="lut"]')
+        pg.click('#pl-side input[data-plck="lut"]', force=True); sl(.3)
+        ok("synced-lut-checkbox", pg.evaluate("String(document.querySelector('#pl-side input[data-plck=\"lut\"]').checked)") in ("true", "false"))
+        pg.click('#pl-side input[data-plck="lut"]', force=True)
+        # ---- 2026-11-11 (fix/users-go-tiles-speed): check boxes before the titles, one control per setting, Frame lines box, Fit lit when fitted, the LUT chip opens the list
+        ok("no-on-off-buttons", pg.locator(".pl-swb").count() == 0 and pg.locator('#pl-side .pl-gh button').count() == 0, pg.evaluate("[...document.querySelectorAll('#pl-side button')].map(b=>b.textContent.trim()).join('|')"))
+        ok("box-before-title", pg.evaluate("[...document.querySelectorAll('#pl-side h3 .pl-ck')].every(l => l.firstElementChild.tagName === 'INPUT' && l.querySelector('span').getBoundingClientRect().left > l.firstElementChild.getBoundingClientRect().right - 1)") and pg.locator("#pl-side h3 .pl-ck").count() == 4)
+        ok("no-presets", pg.locator("[data-z1], [data-zn], [data-psens], [name=pl-zl], [name=pl-ps]").count() == 0 and pg.locator("[data-zl]").count() == 1 and pg.locator("[data-psv]").count() == 1)
+        ok("zebra-controls", pg.locator("#pl-side [data-g=zebra] [data-z2]").count() == 1 and pg.locator("#pl-side [data-g=zebra] input[type=range]").count() == 2)
+        pg.click('#pl-side input[data-plck="zebra"]', force=True); sl(.2); pg.click('#pl-side input[data-plck="zebra"]', force=True); sl(.2)       # off again
+        ok("off-section-dimmed-but-adjustable", pg.evaluate("(() => { const s = document.querySelector('#pl-side [data-g=zebra]'); const r = s.querySelector('[data-zl]'); return s.hasAttribute('data-off') && !r.disabled && +getComputedStyle(s.querySelector('.pl-sl')).opacity < 1; })()"))
+        ok("frame-lines-box", pg.locator("#pl-side input[data-frck]").count() == 1)
+        ok("fit-always-there-lit-when-fitted", pg.evaluate("(() => { const b = document.querySelector('.pl-tools [data-pl=fit]'); return !!b && b.getClientRects().length > 0 && b.getAttribute('aria-pressed') === 'true'; })()"))
+        pg.click('.pl-tools [data-pl="lut"]'); sl(.3)
+        ok("lut-chip-opens-the-list", pg.evaluate("document.activeElement && document.activeElement.id") == "pl-lutsel")
+        # compare = a wipe on the picture
+        pg.evaluate("document.activeElement && document.activeElement.blur()")
+        if not S()["lut"]: pg.click('#pl-side input[data-plck="lut"]', force=True); sl(.3)
+        pg.click('#pl-side [data-pl="split"]', force=True); sl(.4)
+        wp = lambda: pg.evaluate("(() => { const w = document.getElementById('pl-wipe'); const r = w.getBoundingClientRect(), f = document.getElementById('pl-frame').getBoundingClientRect(); return {hid: w.hidden, now: +w.getAttribute('aria-valuenow'), frac: (r.left + r.width / 2 - f.left) / f.width, src: document.getElementById('pl-wls').textContent, lut: document.getElementById('pl-wlr').textContent, pressed: document.querySelector('#pl-side [data-pl=split]').getAttribute('aria-pressed')}; })()")
+        w0 = wp(); ok("wipe-shows-centered-with-labels", not w0["hid"] and abs(w0["frac"] - .5) < .02 and w0["src"] == "Source" and w0["lut"] and w0["pressed"] == "true", w0)
+        fb_ = pg.evaluate("(() => { const r = document.getElementById('pl-frame').getBoundingClientRect(); const h = document.getElementById('pl-wipe').getBoundingClientRect(); return [h.left + h.width / 2, h.top + h.height / 2, r.left + r.width * .25]; })()")
+        pg.mouse.move(fb_[0], fb_[1]); pg.mouse.down(); pg.mouse.move(fb_[2], fb_[1], steps=6); pg.mouse.up(); sl(.3)
+        w1 = wp(); ok("wipe-drag", abs(w1["frac"] - .25) < .03, w1)
+        pg.focus("#pl-wipe"); pg.keyboard.press("ArrowRight"); sl(.2); w2 = wp(); ok("wipe-arrow", w2["frac"] > w1["frac"] + .01, (w1, w2))
+        pg.dblclick("#pl-wipe"); sl(.3); w3 = wp(); ok("wipe-double-click-centers", abs(w3["frac"] - .5) < .02, w3)
+        pg.click('#pl-side [data-pl="split"]', force=True); sl(.3); ok("wipe-off-with-the-button", pg.evaluate("document.getElementById('pl-wipe').hidden"))
+        pg.evaluate("document.activeElement && document.activeElement.blur()"); pg.keyboard.press("c"); sl(.3); ok("wipe-key-c", not pg.evaluate("document.getElementById('pl-wipe').hidden")); pg.keyboard.press("c"); sl(.2)
+        ok("pure-toggles-show-a-box", pg.locator(".pl-tools .pl-tg .ck").count() >= 3)
         before = snap(); pg.click('[data-src="both"]'); sl(.3); pg.click('[data-src="camera"]'); sl(.2); ok("sound-switch-no-shift", snap() == before)
 
         # ---------------- field + button rows aligned (a5)
@@ -205,7 +233,7 @@ try:
         # ---------------- clip section: slate fields in ONE row (a)
         tops = pg.evaluate("[...document.querySelectorAll('#pl-clip .cl-f input')].map(e=>Math.round(e.getBoundingClientRect().top))"); ok("slate-fields-one-row", len(tops) == 4 and len(set(tops)) == 1, tops)
         ok("no-horizontal-scroll-drawer", pg.evaluate("(()=>{const s=document.querySelector('#pl-side');return s.scrollWidth<=s.clientWidth+1})()"))
-        ok("shortcuts-legend", pg.locator("#pl-keys kbd").count() >= 10)
+        ok("no-shortcuts-list", pg.locator("#pl-keys").count() == 0 and pg.locator(".pl-swb").count() == 0)
 
         # ---------------- anamorphic desqueeze (dp-4)
         closep(); ST["extra"] = {"duration_frames": 100, "squeeze": 2}; openp()

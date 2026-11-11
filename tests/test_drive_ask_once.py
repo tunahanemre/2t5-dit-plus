@@ -291,7 +291,7 @@ def test_seeding_on_upgrade_remembers_registered_targets_and_touches_nothing(ask
     assert choice.seed_once() == 1                                                            # STUDIO-SYS-04 (a 2T5-* volume, no marker) is not seeded
     assert choice.seed_once() == 0                                                            # once only
     assert {(r["name"], r["role"], r["source"]) for r in choice.remembered()} == {("BACKUP-X", "target", "seed")}
-    assert db.get_setting("card_start") == "auto"                                             # a Mac that already works this way keeps working this way
+    assert db.get_setting("card_start") == "ask"                                              # 2026-11-11: history no longer seeds 'auto': the copy starts on the person's Start press
     # a seeded drive follows its answer on the next attach (sentinel present -> an ordinary backup drive)
     m = _vol(w, "BACKUP-X", uuid="UUID-X", markers=[config.DRIVE_SENTINEL])
     assert _plug(w, m)["kind"] == "drive" and w.hub.pending_drives() == []

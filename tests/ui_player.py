@@ -131,12 +131,12 @@ try:
 
         # ---------------- LUT on / No LUT, remembered per camera
         openp("thumb"); wait("DITPlayer.state().gl"); ok("lut-auto-on", S()["lut"] and pg.inner_text('.pl-tools [data-pl="lut"]').lower() == "lut on", pg.inner_text('.pl-tools [data-pl="lut"]'))
-        pg.keyboard.press("Home"); sl(.5); a = px(".pl-cv", 220, 40); pg.keyboard.press("l"); sl(.4); bl = pg.evaluate("()=>{const v=document.querySelector('.pl-win video'),t=document.createElement('canvas');t.width=v.videoWidth;t.height=v.videoHeight;const g=t.getContext('2d');g.drawImage(v,0,0);return Array.from(g.getImageData(137,25,1,1).data)}")
+        pg.keyboard.press("Home"); sl(.5); a = px(".pl-cv", 220, 40); pg.click('input[data-plck="lut"]', force=True); sl(.4); bl = pg.evaluate("()=>{const v=document.querySelector('.pl-win video'),t=document.createElement('canvas');t.width=v.videoWidth;t.height=v.videoHeight;const g=t.getContext('2d');g.drawImage(v,0,0);return Array.from(g.getImageData(137,25,1,1).data)}")
         ok("lut-changes-the-picture", bl is not None and a != bl and sum(abs(x - y) for x, y in zip(a[:3], bl[:3])) > 12, (a, bl))
         ok("no-lut-label", not S()["lut"] and pg.inner_text('.pl-tools [data-pl="lut"]').lower() == "no lut" and "No LUT" in pg.inner_text("#pl-badge"))
-        pg.keyboard.press("l"); sl(.3); ok("lut-back-on", S()["lut"])
+        pg.click('input[data-plck="lut"]', force=True); sl(.3); ok("lut-back-on", S()["lut"])
         stored = json.loads(pg.evaluate("localStorage.getItem('dit-pl-lut')")); ok("lut-remembered-per-camera", any(v.get("on") is True for v in stored.values()), stored)
-        pg.keyboard.press("l"); closep(); openp("thumb"); wait("DITPlayer.state().gl"); sl(.5); ok("lut-off-remembered", not S()["lut"]); pg.keyboard.press("l")
+        pg.click('input[data-plck="lut"]', force=True); closep(); openp("thumb"); wait("DITPlayer.state().gl"); sl(.5); ok("lut-off-remembered", not S()["lut"]); pg.click('input[data-plck="lut"]', force=True)
 
         # ---------------- the GPU in-page tests: curve grey / clip, false colour never measures the LUT
         res = pg.evaluate("""()=>{
@@ -171,14 +171,13 @@ try:
         pg.keyboard.press("f"); pg.keyboard.press("z"); ok("false-xor-zebra", S()["tool"] == "zebra"); pg.keyboard.press("p"); ok("peak-combines", S()["tool"] == "zebra" and S()["peak"])
         pg.keyboard.press("p"); pg.keyboard.press("z"); ok("tool-off", S()["tool"] == "none")
         # ---------------- zebra: level, animation, reduced motion
-        pg.keyboard.press("l"); pg.keyboard.press("Home"); pg.keyboard.press("z"); sl(.4)
+        pg.click('input[data-plck="lut"]', force=True); pg.keyboard.press("Home"); pg.keyboard.press("z"); sl(.4)
         top = lambda: px(".pl-cv", int(cw * 50 / 640), int(ch * 50 / 360))
         samples = []
         for _ in range(6):
             samples.append(tuple(top()[:3])); sl(.09)
         ok("zebra-animates", len(set(samples)) > 1, samples)
-        pg.fill("[data-zn]", "50"); pg.dispatch_event("[data-zn]", "change"); sl(.3); ok("zebra-level-adjusts", S()["tool"] == "zebra" and abs(pg.evaluate("DITPlayer.state()") and 1) == 1)
-        pg.click('[data-z1="1"]', force=True) if pg.locator('[data-z1="1"]').count() else None
+        pg.evaluate("()=>{const r=document.querySelector('[data-zl]');r.value=50;r.dispatchEvent(new Event('input',{bubbles:true}));r.dispatchEvent(new Event('change',{bubbles:true}))}"); sl(.3); ok("zebra-level-adjusts", S()["tool"] == "zebra" and abs(pg.evaluate("DITPlayer.state()") and 1) == 1)
         pg.emulate_media(reduced_motion="reduce"); sl(.3); pg.keyboard.press("ArrowRight"); sl(.3)
         s2 = []
         for _ in range(4): s2.append(tuple(top()[:3])); sl(.09)
@@ -195,7 +194,7 @@ try:
             sens[k] = pg.evaluate("""()=>{const c=document.querySelector('.pl-cv'),t=document.createElement('canvas');t.width=c.width;t.height=c.height;const g=t.getContext('2d');g.drawImage(c,0,0);const d=g.getImageData(0,0,t.width,t.height).data;let n=0;for(let i=0;i<d.length;i+=4){if(d[i+1]>230&&d[i]<60&&d[i+2]<90)n++}return n}""")
         ok("peak-sensitivity-steps", sens[2] > sens[0], sens); pg.keyboard.press("p")
         # LUT split (side by side)
-        pg.keyboard.press("l") if not S()["lut"] else None; pg.click('[data-pl="split"]'); sl(.4); ok("split-compare", "Left: No LUT" in pg.inner_text("#pl-badge"))
+        pg.click('input[data-plck="lut"]', force=True) if not S()["lut"] else None; pg.click('[data-pl="split"]'); sl(.4); ok("split-compare", "Left: No LUT" in pg.inner_text("#pl-badge"))
         pg.click('[data-pl="split"]'); closep()
 
         # ---------------- overlays: several frames at once, mask, grid, safe, drag, sets, O, sliders

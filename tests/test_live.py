@@ -71,7 +71,13 @@ def test_live_stream_throttled_destination_and_history(w, srv):
     dev_b = max(d["write_dev_mbs"] for j in seen_b for d in j["dests"] if d["role"] == "B")
     dev_a = max(d["write_dev_mbs"] for j in seen_b for d in j["dests"] if d["role"] == "A")
     assert 3 <= dev_b <= 8, dev_b
-    assert dev_a > 2 * dev_b, (dev_a, dev_b)
+    # 2026-11-11: a write rate is bytes that reached the disk (fsync) per second of wall time, so in the serial copy loop A cannot read faster than B: no disk figure is above what was
+    # delivered, the peak is never below the average or the value shown, and nothing exceeds B's 6 MB/s limit by more than the tolerance of a 3 s window.
+    for j in seen_b:
+        for dk in j["disks"]:
+            assert dk["peak"] >= dk["avg"] and dk["peak"] >= dk["now"], dk
+            if dk["dir"] == "write":
+                assert dk["now"] < 40 and dk["avg"] < 40 and dk["peak"] < 40, ("physically impossible write rate on a throttled image", dk)
     assert any("limited by Copy B" in ((j["bottleneck"] or {}).get("text") or "") for j in seen_b), [j["bottleneck"] for j in seen_b[-3:]]
     f = [j for j in seen_b if j["file"]["name"]][-1]["file"]
     assert f["of"] == 3 + 0 or f["of"] >= 3 and 1 <= f["idx"] <= f["of"]
@@ -90,7 +96,7 @@ def test_live_stream_throttled_destination_and_history(w, srv):
     assert {(r["role"], r["direction"]) for r in rows} >= {("src", "read"), ("A", "write"), ("B", "write"), ("B", "read")}
     assert len({(r["job_id"], r["disk_key"], r["role"], r["direction"]) for r in rows}) == len(rows)
     wb = next(r for r in rows if r["role"] == "B" and r["direction"] == "write"); wa = next(r for r in rows if r["role"] == "A" and r["direction"] == "write")
-    assert wb["avg_mbs"] < wa["avg_mbs"]
+    assert wb["avg_mbs"] <= wa["avg_mbs"] * 1.25 + 1, (wb, wa)       # 2026-11-11: stored write speeds are what reached the disk per second; the copy loop is serial, so a fast drive beside a slow one is held to its pace
     with pytest.raises(Exception):
         db.run("UPDATE disk_speed SET avg_mbs=1")
     with pytest.raises(Exception):
@@ -108,7 +114,8 @@ def test_slower_than_history_flag(w):
     t.t0 -= 20
     now = time.monotonic()
     t.meter("src").add(100_000_000, 0.2, now=now - 1.5)
-    t.meter("w:B").add(100_000_000, 1.0, now=now - 1.5)                  # ~100 MB/s now against a 400 MB/s history
+    t.meter("w:B").add(300_000_000, 0.1, now=now - 3.0)                   # handed to the file (progress), then durable:
+    t.meter("w:B").add_span(300_000_000, now - 2.9, now - 0.1)             # 300 MB reached the disk in the last 3 s: ~100 MB/s now against a 400 MB/s history
     s = t.snapshot(P)
     wb = next(x for x in s["disks"] if x["id"] == "B:write")
     assert wb["slow"] is True and wb["history_avg"] == 400.0

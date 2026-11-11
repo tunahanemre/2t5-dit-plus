@@ -45,6 +45,7 @@
   }
   function replug(c) {
     const r = c.replug; if (!r || !r.text) return '';
+    if (r.level === 'neutral' && c.clearance && c.clearance.state === 'none') return '';      /* the tile row already says "Not cleared to format in the camera" with its Clearance button: one line, not two */
     return `<div class="note ${r.level === 'bad' ? 'bad' : r.level === 'ok' ? 'ok' : ''}" data-sf-replug role="status">${esc(r.text)} <button type="button" class="btn ghost sf-link" data-a="clearance" data-id="${c.job_id}">Open clearance</button></div>`;
   }
   function dayChip() {

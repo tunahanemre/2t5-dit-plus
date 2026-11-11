@@ -282,8 +282,8 @@ def name_blocked(name):
 # ---- deploy seeding ------------------------------------------------------------------------------------------------------------------------
 def seed_once():
     """Once per Mac, on the first start of a build that has this feature. Touches no volume (database rows only).
-    Drives already registered here as backup targets count as remembered targets. card_start becomes 'auto' on a Mac that already has history
-    (that is how it works today), 'ask' on a fresh one. Everything else asks once."""
+    Drives already registered here as backup targets count as remembered targets. card_start is always seeded 'ask' (the copy starts on the
+    person's Start press; "start by itself" is an explicit opt-in in Settings). Everything else asks once."""
     if db.one("SELECT value FROM setting WHERE key='drive_choice_seeded'"):
         return 0
     n = 0
@@ -300,7 +300,7 @@ def seed_once():
         n += 1
     history = any(db.one("SELECT 1 FROM %s LIMIT 1" % t) for t in ("drive", "job", "project"))
     if db.one("SELECT value FROM setting WHERE key='card_start'") is None:
-        db.set_setting("card_start", "auto" if history else "ask")
+        db.set_setting("card_start", "ask")        # 2026-11-11: the copy starts only on the person's Start press; "auto" is an opt-in in Settings, never seeded (history or not)
     db.set_setting("drive_choice_seeded", db.now())
     audit.log("drive_choice_seeded", targets=n, card_start=db.get_setting("card_start"))
     return n

@@ -75,13 +75,13 @@ in vec2 p; out vec2 vUv; void main(){ vUv = p * .5 + .5; gl_Position = vec4(p, 0
 precision highp float; precision highp sampler3D;
 uniform sampler2D uSrc; uniform sampler3D uLut;
 uniform vec2 uRes; uniform float uTime;
-uniform int uLutOn; uniform float uLutN; uniform vec3 uDmin; uniform vec3 uDmax; uniform int uSplit;
+uniform int uLutOn; uniform float uLutN; uniform vec3 uDmin; uniform vec3 uDmax; uniform int uSplit; uniform float uSplitX;
 uniform int uMode; uniform float uZ1; uniform int uZ2; uniform vec2 uSkin;
 uniform int uCurve; uniform float uClip;
 uniform int uPeak; uniform vec3 uPeakCol; uniform float uPeakT;
 uniform float uFcA; uniform float uZbA; uniform float uPkA;
 in vec2 vUv; out vec4 o;
-bool lutHere(){ return uLutOn == 1 && !(uSplit == 1 && vUv.x < .5); }
+bool lutHere(){ return uLutOn == 1 && !(uSplit == 1 && vUv.x < uSplitX); }
 vec3 look(vec2 uv){
   vec3 c = texture(uSrc, uv).rgb;
   if (lutHere()) { vec3 t = clamp((c - uDmin) / (uDmax - uDmin), 0., 1.); t = t * (uLutN - 1.) / uLutN + .5 / uLutN; c = texture(uLut, t).rgb; }
@@ -169,7 +169,7 @@ void main(){
         try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src); } catch (e) { return false; }
         const on = !!(o.lut && lut), cv = o.curve | 0;
         gl.uniform2f(U('uRes'), w, h); gl.uniform1f(U('uTime'), o.t || 0);
-        gl.uniform1i(U('uLutOn'), on ? 1 : 0); gl.uniform1i(U('uSplit'), o.split ? 1 : 0);
+        gl.uniform1i(U('uLutOn'), on ? 1 : 0); gl.uniform1i(U('uSplit'), o.split ? 1 : 0); gl.uniform1f(U('uSplitX'), o.splitX == null ? .5 : o.splitX);
         if (on) { gl.uniform1f(U('uLutN'), lut.size); gl.uniform3fv(U('uDmin'), lut.dmin); gl.uniform3fv(U('uDmax'), lut.dmax); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_3D, lutTex); }
         gl.uniform1i(U('uMode'), o.mode === 'false' ? 1 : o.mode === 'zebra' ? 2 : 0); gl.uniform1f(U('uZ1'), o.z1 == null ? .95 : o.z1);
         gl.uniform1i(U('uCurve'), cv); gl.uniform1f(U('uClip'), CLIP[cv]);

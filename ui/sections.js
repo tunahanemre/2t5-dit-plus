@@ -40,7 +40,7 @@
         k.insertAdjacentHTML('afterbegin', GRIP(k.textContent.replace(/\s+/g, ' ').trim()));
       } else if (k.matches('section.lv') && !k.matches('.fin-bad,.fin-ok')) {
         runN++; k.dataset.sec = runN > 1 ? 'running-' + runN : 'running'; k.dataset.scope = scope; k.dataset.label = 'Running job' + (runN > 1 ? ' ' + runN : '');
-        k.insertAdjacentHTML('afterbegin', GRIP('the running job'));
+        const hd = k.querySelector(':scope > .lvh'); if (hd) hd.insertAdjacentHTML('beforeend', GRIP('the running job')); else k.insertAdjacentHTML('afterbegin', GRIP('the running job'));      /* in the header line, never over the panel */
       }
     }
   }
@@ -66,6 +66,8 @@
       const rk = ranked(list, its.filter((n) => n.dataset && n.dataset.sec && n.dataset.scope === v)); let last = -1;
       its.forEach((n) => { if (rk.has(n)) { n.style.order = rk.get(n); last = rk.get(n); } else n.style.order = last; });
     }
+    /* the running offload panel(s) are always the first thing on Offload: no stored order, no waiting card moves them down (the pinned strip comes before them) */
+    if (v === 'offload') { let k = 0; its.forEach((n) => { if (n.hasAttribute && n.hasAttribute('data-pin')) n.style.order = -50; else if (n.dataset && /^running/.test(n.dataset.sec || '') && n.dataset.scope === v) n.style.order = -40 + (k++); }); }
     document.querySelectorAll('section.lv[data-sec^="running"]').forEach((lv) => {
       const parts = [...lv.children].filter((c) => c.dataset && c.dataset.scope === 'job'), jl = ORD.job;
       if (!jl || !jl.length) { [...lv.children].forEach((c) => { c.style.order = ''; }); return; }
@@ -126,6 +128,6 @@
     addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up); e.preventDefault();
   });
   document.addEventListener('selectstart', (e) => { if (document.body.classList.contains('sorting')) e.preventDefault(); });
-  window.__sections = { decorate, order: () => JSON.parse(JSON.stringify(ORD)), set: (scope, list) => { ORD[scope] = list; save(); applyOrder(); resetBar(); }, reset: () => { ORD = {}; save(); applyOrder(); resetBar(); } };   /* reset: used by Settings > Layout */
+  window.__sections = { decorate, order: () => JSON.parse(JSON.stringify(ORD)), set: (scope, list) => { ORD[scope] = list; save(); applyOrder(); resetBar(); }, collapsed: (k) => (ORD.collapsed || []).indexOf(k) >= 0, setCollapsed: (k, on) => { const l = (ORD.collapsed || []).filter((x) => x !== k); if (on) l.push(k); ORD.collapsed = l; save(); }, reset: () => { ORD = { collapsed: ORD.collapsed || [] }; save(); applyOrder(); resetBar(); } };   /* reset: used by Settings > Layout */
   decorate();
 })();

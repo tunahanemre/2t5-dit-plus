@@ -18,6 +18,7 @@ from . import config, db, flush, guard, live
 log = logging.getLogger("dit.engine")
 F_NOCACHE = getattr(fcntl, "F_NOCACHE", 48)
 F_FULLFSYNC = getattr(fcntl, "F_FULLFSYNC", 51)
+SYNC_CHUNK = 64 * 1024 * 1024                                         # a destination file is fsynced every 64 MB so the live write rate is bytes that reached the disk
 
 
 class SourceLost(Exception):
@@ -697,6 +698,7 @@ class Offload:
         tele = self.progress.tele
         sent = {}
         t_file = time.monotonic()
+        uns, t_prev = {}, {}                                      # per destination: bytes written but not yet fsynced, and when the last sync (or the file) started
         ex = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="dit-read") if (self.stall and from_card) else None
         src_lim = self.settings.get("src_read_limit") if from_card else None
         got_src, unread, hung_here, eof = 0, None, False, False
@@ -731,6 +733,14 @@ class Offload:
                             if lag > 0:
                                 time.sleep(lag)
                         tele.meter("w:" + role).add(len(buf), time.monotonic() - t1)
+                        uns[role] = uns.get(role, 0) + len(buf)
+                        if uns[role] >= SYNC_CHUNK:                # bytes count as written to the disk only once fsync returns (live.Meter durable): a big file is synced in chunks, not at its end
+                            t_s = time.monotonic()
+                            os.fsync(outs[role][0].fileno())
+                            t_e = time.monotonic()
+                            tele.meter("w:" + role).add(0, t_e - t_s)
+                            tele.meter("w:" + role).add_span(uns[role], t_prev.get(role, t_file), t_e)
+                            uns[role], t_prev[role] = 0, t_e
                     except OSError as e:
                         outs[role][0].close()
                         del outs[role]
@@ -772,7 +782,9 @@ class Offload:
                 t_sync = time.monotonic()
                 self.flusher.after_write(role, fh, tmp, sent.get(role, 0))     # per_file: F_FULLFSYNC now; batched: fsync now, drive flush before the read-back (dit/flush.py)
                 fh.close()
-                tele.meter("w:" + role).add(0, time.monotonic() - t_sync)
+                t_end = time.monotonic()
+                tele.meter("w:" + role).add(0, t_end - t_sync)
+                tele.meter("w:" + role).add_span(uns.get(role, 0), t_prev.get(role, t_file), t_end)      # the rest of this file is durable now
                 if f.get("mtime_ns"):
                     os.utime(tmp, ns=(f["mtime_ns"], f["mtime_ns"]))
                 self._fd(rel, role, "written", digest, None)            # still NAME.partial: not final until read back

@@ -23,7 +23,7 @@ class Meter:
     """Bytes moved by one disk in one direction. 1-second buckets (last 60 s), a lifetime total, and the seconds the disk
     was actually busy (time spent inside the read/write call), so the device's own speed can be told from the pipeline's."""
 
-    def __init__(self):
+    def __init__(self, durable=False):
         self.lock = threading.Lock()
         self.total = 0
         self.io_s = 0.0
@@ -31,10 +31,54 @@ class Meter:
         self.last = None
         self.peak = 0.0
         self.sec = {}                         # int second -> [bytes, io seconds]
+        # durable=True (a WRITE meter, 2026-11-11): write() only fills the page cache, so the seconds spent inside it say nothing about the disk (first real offload:
+        # "3641 MB/s" onto a USB hard drive). A durable meter counts a byte only once fsync has returned for it (add_span) and spreads it over the wall time since the
+        # previous sync: the rate is bytes that reached the device per second, which no disk can exceed. total still counts bytes handed to the file (progress).
+        self.durable = durable
+        self.dur_total = 0
+        self.own_s = 0.0
+        self.dur_first = None
+        self.dur_last = None
+
+    def _bump_peak(self, k):
+        b = self.sec.get(k)
+        if b and b[1] > 0.05 and b[0]:
+            self.peak = max(self.peak, b[0] / b[1] / 1e6)
+
+    def add_span(self, n, t0, t1):
+        """n bytes are durable now (fsync returned at monotonic t1); they were on their way since t0. Spread over the seconds t0..t1 in proportion to the overlap."""
+        if n <= 0 or t1 <= t0:
+            return
+        with self.lock:
+            if self.dur_first is None:
+                self.dur_first = t0
+            self.dur_last = t1
+            self.last = t1
+            span = t1 - t0
+            for s in range(int(t0), int(t1) + 1):
+                ov = min(t1, s + 1.0) - max(t0, float(s))
+                if ov <= 0:
+                    continue
+                b = self.sec.get(s)
+                if b is None:
+                    for old in [k for k in self.sec if k < int(t1) - WINDOW - 2]:
+                        del self.sec[old]
+                    b = self.sec[s] = [0, 0.0]
+                b[0] += n * ov / span
+                b[1] += ov
+                self._bump_peak(s)
+            self.dur_total += n
 
     def add(self, n, secs=0.0, now=None):
         now = time.monotonic() if now is None else now
         s = int(now)
+        if self.durable:                       # bytes handed to the file: progress only. Rates come from add_span.
+            with self.lock:
+                if self.first is None:
+                    self.first = now
+                self.total += n
+                self.own_s += secs                 # time this destination kept the copy loop busy (write calls, its limit's wait, fsync): who is the slower of two, never a rate shown
+            return
         with self.lock:
             if self.first is None:
                 self.first = now
@@ -48,6 +92,7 @@ class Meter:
             b[1] += secs
             self.total += n
             self.io_s += secs
+            self._bump_peak(s)                # a running maximum: the 60-second bucket window forgets, the peak must not
 
     def series(self, now=None):
         """The disk's own MB/s (bytes per second spent inside its calls) for each of the last WINDOW seconds, oldest first; 0 = idle.
@@ -80,6 +125,9 @@ class Meter:
     def avg_mbs(self):
         """Average of the disk's own speed over the job (bytes per busy second). Falls back to wall-clock only when no call time was taken."""
         with self.lock:
+            if self.durable:
+                span = (self.dur_last or 0) - (self.dur_first or 0)
+                return self.dur_total / span / 1e6 if span > 0.05 else 0.0
             if self.first is None or self.total == 0:
                 return 0.0
             if self.io_s > 0.002:
@@ -89,7 +137,7 @@ class Meter:
 
     def peak_mbs(self):
         with self.lock:
-            return round(max([v[0] / v[1] / 1e6 for v in self.sec.values() if v[1] > 0.05 and v[0]] + [0.0]), 1)
+            return round(max([v[0] / v[1] / 1e6 for v in self.sec.values() if v[1] > 0.05 and v[0]] + [self.peak]), 1)
 
     def lifetime_dev_mbs(self):
         with self.lock:
@@ -129,7 +177,7 @@ class Telemetry:
         m = self.meters.get(k)
         if m is None:
             with self.lock:
-                m = self.meters.setdefault(k, Meter())
+                m = self.meters.setdefault(k, Meter(durable=str(k).startswith("w:")))
         return m
 
     # ---- phases ----
@@ -269,10 +317,11 @@ class Telemetry:
         def disk(label, role, d, direction, meter):
             avg = meter.avg_mbs()
             hist = self.hist.get(self._hkey(d, direction))
-            now_m = meter.dev_mbs(now) if (now - (meter.last or 0)) < 4 else 0.0
+            now_m = meter.now_mbs(now)                      # ONE measure for every figure of the panel and the bottleneck line: bytes moved in the last 3 whole seconds
             slow = bool(hist and hist[0] > 0 and meter.total > 64e6 and el > 5 and now_m < 0.7 * hist[0] and now_m > 0)
+            pk = round(max(meter.peak_mbs(), now_m, avg), 1)          # the peak is never below the average or the value shown now
             disks.append({"id": "%s:%s" % (role, direction), "role": role, "label": label, "dir": direction, "bus": d.get("bus"), "fs": d.get("fs"), "name": d.get("name"),
-                          "now": round(now_m, 1), "avg": round(avg, 1), "peak": meter.peak_mbs(), "series": meter.series(now), "history_avg": round(hist[0], 1) if hist else None,
+                          "now": round(now_m, 1), "avg": round(avg, 1), "peak": pk, "series": meter.series(now), "history_avg": round(hist[0], 1) if hist else None,
                           "history_runs": hist[1] if hist else 0, "slow": slow, "bytes": meter.total})
         if "src" in self.disks:
             disk("Card " + (self.disks["src"].get("name") or ""), "src", self.disks["src"], "read", src)
@@ -301,21 +350,22 @@ class Telemetry:
 
     def _bottleneck(self, src, wm, vm, key, now):
         if key == "verify":
-            c = [(("Copy %s read-back" % r), m.dev_mbs(now)) for r, m in vm.items() if m.total]
+            c = [(("Copy %s read-back" % r), m.now_mbs(now)) for r, m in vm.items() if m.total and m.now_mbs(now) > 0.05]
             if not c:
                 return None
             lim = min(c, key=lambda x: x[1])
             return {"text": "read-back limited by %s %d MB/s" % (lim[0].replace(" read-back", ""), lim[1]), "limiter": lim[0], "mbs": round(lim[1], 1), "reader_mbs": None}
         if not src.total:
             return None
-        rd = src.dev_mbs(now)
-        c = [("the card reader", rd)] + [("Copy %s" % r, m.dev_mbs(now)) for r, m in wm.items() if m.total]
-        lim = min(c, key=lambda x: x[1])
-        if len(c) == 1 or lim[0] == "the card reader":
-            text = "reader %d MB/s, limited by the card reader" % rd
-        else:
-            text = "reader %d MB/s, limited by %s %d MB/s" % (rd, lim[0], lim[1])
-        return {"text": text, "limiter": lim[0], "mbs": round(lim[1], 1), "reader_mbs": round(rd, 1)}
+        rd = src.now_mbs(now); rd_cap = src.dev_mbs(now)      # shown: bytes moved (same as the card panel); judged: what the reader gives while it is reading
+        # the numbers are the real ones: the reader's busy rate and what each copy drive has made durable (fsync) per second. The copy loop is serial, so every drive's delivered
+        # rate is the whole pipeline's: the card reader limits when the drives deliver about what the reader gives; otherwise the drive that kept the loop busiest limits.
+        dl = [(r, m.now_mbs(now), (m.dur_total / m.own_s / 1e6) if m.own_s > 0.01 else 0.0) for r, m in wm.items() if m.total]
+        best = max([x[1] for x in dl] + [0.0])
+        if not dl or rd <= 0 or rd_cap <= 0 or best >= 0.85 * rd_cap:
+            return {"text": "reader %d MB/s, limited by the card reader" % rd, "limiter": "the card reader", "mbs": round(rd, 1), "reader_mbs": round(rd, 1)}
+        r, dm, _ = min(dl, key=lambda x: x[2] if x[2] > 0 else 1e12)
+        return {"text": "reader %d MB/s, limited by Copy %s %d MB/s" % (rd, r, dm), "limiter": "Copy %s" % r, "mbs": round(dm, 1), "reader_mbs": round(rd, 1)}
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -430,8 +480,11 @@ def keep_final(hub, job_id, prog):
 # ----------------------------------------------------------------------------------------------------------------------
 def history_for(keys):
     out = {}
+    frm = db.get_setting("write_hist_from", None)
+    if not frm:                                                    # first use of this build on this Mac: write speeds stored by the older build (measured in the page cache) are never offered
+        frm = db.now(); db.set_setting("write_hist_from", frm)
     for k in keys:
-        rows = db.q("SELECT avg_mbs FROM disk_speed WHERE disk_key=? AND direction=? ORDER BY id DESC LIMIT 20", tuple(k.split("|")))
+        rows = db.q("SELECT avg_mbs FROM disk_speed WHERE disk_key=? AND direction=? AND (direction!='write' OR ts>=?) ORDER BY id DESC LIMIT 20", tuple(k.split("|")) + (frm,))      # write rows before the durable meter counted page-cache bytes ('usual 2323 MB/s' on a USB hard drive): ignored
         if rows:
             out[k] = (sum(r["avg_mbs"] for r in rows) / len(rows), len(rows))
     return out

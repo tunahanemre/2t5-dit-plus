@@ -19,11 +19,13 @@ WRITE_VERBS = {
     "project.create": 0, "project.rename": 0, "day.create": 0, "day.rename": 0, "camera.expect": 0, "expect.set": 0, "drive.assign": 0, "report.build": 0,
     "job.second_copy": 0, "job.reverify": 0, "clip.poster": 0,
     "report.delete": 1, "report.restore": 1, "project.delete": 1, "project.restore": 1, "project.purge": 1, "drive.eject": 1, "drive_copy.unlock": 1, "drive_copy.lock": 1,
+    "setting.set": 1,                                          # one named setting of THIS Mac (SETTING_SET below); audit-logged with the agent's name
     "card.clearance": 1, "clearance.withdraw": 1, "gap.explain": 1, "gap.reopen": 1, "group.invite": 1, "group.revoke": 1, "group.rotate": 1,
     "names.set": 0, "mc.regroup": 0, "mc.release": 0,           # track names and multicam groups: rows, audited with via='door:<agent>' (docs/AGENT-DOOR.md)
     "locate.set": 0, "locate.analyze": 0, "locate.run": 0, "locate.pause": 0, "locate.resume": 0, "locate.stop": 0, "locate.schedule": 0,      # the object finder: settings of THIS Mac or one project, analyze, run, pause, schedule; never writes media, reads a card or sends a frame anywhere
     "slate.claim": 0, "slate.fill": 0, "slate.skip": 0,        # agents fill unreadable slates (dit/slateagent.py, docs/slate-agents.md); fill never overwrites a value, "unsure" only suggests
 }
+SETTING_SET = {"card_start": ("ask", "auto")}                  # the only setting an agent may change: when a remembered card starts copying (this Mac only)
 # Old verb names an existing agent may still send, from the launch file only: DIT_DOOR_VERB_ALIASES="old.name=new.name,..." (empty on any other install).
 ALIASES = dict(p.split("=", 1) for p in (x.strip() for x in os.environ.get("DIT_DOOR_VERB_ALIASES", "").split(",")) if "=" in p)
 NEVER = {"volume.format", "volume.erase", "media.delete", "file.delete", "offload.start_without_card", "card.format", "card.erase", "drive.format"}
@@ -285,6 +287,14 @@ def _do(hub, verb, a, agent=None):
     if verb == "project.restore":
         dual.restore_project(int(a["id"]))
         return {"summary": "restored project %s" % a["id"]}, None
+    if verb == "setting.set":
+        key, val = a.get("key"), a.get("value")
+        if key not in SETTING_SET or val not in SETTING_SET[key]:
+            raise ValueError("setting.set takes key %s with a value from its list: %s" % ("/".join(SETTING_SET), "; ".join("%s: %s" % (k, "/".join(v)) for k, v in SETTING_SET.items())))
+        old = db.get_setting(key, "ask")
+        db.set_setting(key, val)
+        audit.log("setting_set_by_agent", key=key, old=old, new=val, agent=agent)
+        return {"summary": "%s %s -> %s" % (key, old, val), "key": key, "old": old, "new": val}, None
     if verb == "drive.eject":
         d, v = _eject_check(hub, a["drive_id"])
         ok, why = volumes.eject(v["mount"])
