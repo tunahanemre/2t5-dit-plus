@@ -1,0 +1,66 @@
+/* fix/users-go-tiles-speed (2026-11-11), loaded last.
+   1. Big-number tiles: any value fits at any width. The tile is a size container; the number scales with it (cqi), digits are tabular, the line has a fixed height, so a
+      value that changes every second never moves anything and never spills into the next tile.
+   2. Re-order grips: each has its own reserved place. The running panel's grip sits in its header line; the grips of the Numbers / Steps / Disks parts sit in a 32 px
+      gutter on the right of their part, never over a tile, border, text or sparkline.
+   3. The running panel collapses to ONE summary line (chevron, name, step, %, speed, ETA, each copy drive) and is pinned compactly while the page is scrolled past it.
+   4. The slowest device is tagged on its own panel (no full-width banner row).
+   5. The header summary (hdrsum.js) in the empty middle of the header. */
+
+/* ---- 1. tiles ---- */
+.fg{container-type:inline-size}
+.fg .fv{display:block;font-size:clamp(20px,11cqi,48px);line-height:1;height:1.1em;font-variant-numeric:tabular-nums;font-feature-settings:"tnum";overflow:hidden;text-overflow:clip;max-width:100%}
+.fg .fv small{font-size:clamp(11px,4.2cqi,14px);margin-left:.3em}
+.fg .fs{font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* ---- 2. grips: a reserved place each ---- */
+.lv .lvh{flex-wrap:nowrap;gap:8px;align-items:center;min-width:0}
+.lv .lvh h3{flex:0 1 auto;min-width:0;flex-wrap:nowrap}
+.lv .lvh h3 .lv-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lv .lvh h3 .chip{flex:none}
+.lv .lvh>.sgrip{position:static;margin:0 0 0 auto;flex:none;order:5}
+.lv .lvh>.lv-sum+.sgrip{margin-left:0}
+.lv .numbers,.lv .phases,.lv .dks{position:relative;padding-right:32px}
+.lv .numbers>.sgrip.mini,.lv .phases>.sgrip.mini,.lv .dks>.sgrip.mini{display:inline-grid;position:absolute;top:0;right:0;margin:0;width:26px;height:26px;z-index:2}
+.lv>.sgrip.mini{display:inline-grid}
+@media (pointer:coarse){.lv .numbers,.lv .phases,.lv .dks{padding-right:40px}.lv .numbers>.sgrip.mini,.lv .phases>.sgrip.mini,.lv .dks>.sgrip.mini{width:34px;height:34px}}
+
+/* ---- 3. collapse + pinned strip ---- */
+.lv-t{display:inline-flex;align-items:center;justify-content:center;flex:none;width:28px;height:28px;padding:0;border:0;background:none;color:var(--muted)}
+.lv-t:hover,.lv-t:focus-visible{color:var(--ink);background:var(--surface2)}
+.lv-t svg{width:16px;height:16px;transition:transform .16s var(--ease,ease)}
+.lv-t[aria-expanded="false"] svg{transform:rotate(-90deg)}
+@media (pointer:coarse){.lv-t{width:44px;height:44px}}
+.lv-sum{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:600 var(--t2)/1.2 var(--mono);font-variant-numeric:tabular-nums;color:var(--muted)}
+.lv.is-col>:not(.lvh):not(.vd){display:none!important}
+.lv.is-col .lvh{margin-bottom:0}
+.lv-pin{grid-column:1/-1;position:sticky;top:calc(var(--hdr-h,60px) + var(--bars-h,0px));height:0;z-index:50;margin-bottom:calc(-1 * var(--gap,16px))}
+.lv-pin-in{position:absolute;left:0;right:0;top:0;height:40px;display:flex;align-items:center;gap:12px;padding:0 14px;background:var(--surface);border:1px solid var(--line2);border-top:0;box-shadow:var(--shadow);cursor:pointer;min-width:0}
+.lv-pin-in[hidden]{display:none}
+.lv-pin-in b{flex:none;max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lv-pin-in span{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:600 var(--t1)/1 var(--mono);font-variant-numeric:tabular-nums;color:var(--muted)}
+.lv-pin-in:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+
+/* ---- 4. the limiting device ---- */
+.dk .tag-lim{flex:none;margin-left:8px;padding:1px 6px;border:1px solid var(--warn);color:var(--warn);font:700 10px/1.4 var(--mono);letter-spacing:.1em;text-transform:uppercase}
+.dk.lim{outline:1px solid var(--warn);outline-offset:-1px}
+.dk .dkh{flex-wrap:wrap}
+
+/* ---- 5. header summary ---- */
+.hsum{flex:0 1 auto;width:min(440px,36vw);min-width:0;display:flex;align-items:center;gap:8px;height:30px;padding:0 10px;border:1px solid var(--line2);background:var(--surface2);color:var(--ink);font:600 12px/1 var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;cursor:pointer}
+.hsum[hidden]{display:none}
+.hsum .hs-full,.hsum .hs-tiny{overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1 1 0}
+.hsum .hs-tiny{display:none}
+.hsum:hover{border-color:var(--faint)}
+.hsum:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+body[data-view="offload"] .hsum{display:none}
+@media (max-width:700px){.hsum{width:auto;flex:0 0 auto;min-width:88px}.hsum .hs-full{display:none}.hsum .hs-tiny{display:block;flex:none}}
+.hs-live{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+/* ---- 6. Offload "Cards and drives": the card tiles take the full width, ALL drive tiles sit together below them in one grid (Copy A, Copy B, then the others), equal heights ---- */
+#grid.grid{grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}
+#grid.grid>.dc:not(.dr){grid-column:1/-1;order:0}
+#grid.grid>.dc.dr{order:3;align-self:stretch}
+#grid.grid>.dc.dr[data-role="A"]{order:1}
+#grid.grid>.dc.dr[data-role="B"]{order:2}
+@media (max-width:760px){#grid.grid{grid-template-columns:minmax(0,1fr)}}

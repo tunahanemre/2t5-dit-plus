@@ -338,7 +338,7 @@
   function player(P) {
     ST.pl = { c: P.c, on: false, data: null, root: P.root, last: -1 };
     const tools = $('.pl-tools', P.root); if (!tools || $('[data-loc=boxes]', tools)) return;
-    tools.insertAdjacentHTML('beforeend', `<button type="button" class="btn" data-loc="boxes" aria-pressed="false" title="Show the objects found in the frame at the playhead">Objects</button><button type="button" class="btn" data-loc="plfind" ${S.ro ? 'disabled' : ''} title="Find objects in this clip now">Find objects</button>`);
+    tools.insertAdjacentHTML('beforeend', `<button type="button" class="btn pl-tg" data-loc="boxes" aria-pressed="false" title="Show the objects found in the frame at the playhead"><i class="ck" aria-hidden="true"></i><span>Objects</span></button><button type="button" class="btn" data-loc="plfind" ${S.ro ? 'disabled' : ''} title="Find objects in this clip now">Find objects</button>`);
     const fr = $('#pl-frame', P.root); if (fr && !$('.loc-ov', fr)) fr.insertAdjacentHTML('beforeend', '<div class="loc-ov" hidden aria-hidden="true"></div><div class="loc-ovn" role="status" aria-live="polite" hidden></div>');
   }
   async function toggleBoxes(b) {

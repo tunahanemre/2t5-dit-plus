@@ -163,6 +163,18 @@ html.pl-open{overscroll-behavior:none}
 .pl-swb[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
 .pl-swb[aria-pressed=true] i{background:currentColor}.pl-swb[aria-pressed=true]::after{content:"On"}
 .pl-swb[disabled]{opacity:.4}
+/* fix/users-go-tiles-speed (2026-11-11): a section switch is a check box right before the title (the whole title is the click target), the toolbar chips that are pure on/off show a box with a check,
+   a section that is off keeps its controls visible and adjustable, dimmed. Same size on or off: nothing moves. */
+.pl-ck{display:inline-flex;align-items:center;gap:8px;cursor:pointer;min-height:26px;color:inherit}
+.pl-ck input[type=checkbox]{margin:0;width:16px;height:16px;flex:none;accent-color:var(--accent)}
+.pl-ck input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.pl-sec h3 .pl-ck span{font:inherit;letter-spacing:inherit;text-transform:inherit}
+.pl-sec[data-off] .pl-vg,.pl-sec[data-off] .pl-sl,.pl-sec[data-off] .fr{opacity:.55}
+.pl-fsum .pl-ck{font:700 11px var(--mono);letter-spacing:.06em;color:var(--muted)}
+.pl-tg{gap:7px}
+.pl-tg .ck{display:inline-block;position:relative;width:12px;height:12px;border:1px solid currentColor;flex:none}
+.pl-tg[aria-pressed=true] .ck::after{content:"";position:absolute;left:3px;top:0;width:3px;height:7px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(40deg)}
+.pl-tools [data-pl=lut]{max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pl-keys{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 10px;margin:0;font-size:11.5px;color:var(--muted)}
 .pl-keys dt{margin:0}.pl-keys dd{margin:0;align-self:center}
 .pl-keys kbd{display:inline-block;min-width:22px;padding:1px 6px;border:1px solid var(--line2);background:var(--surface2);font:700 10.5px var(--mono);color:var(--ink);text-align:center}

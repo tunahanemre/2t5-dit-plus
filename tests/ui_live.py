@@ -39,7 +39,7 @@ try:
         pg.screenshot(path=os.path.join(root, "live-running.png"))
         out["bars"] = len(pg.query_selector_all(".lv .bar")); out["phases"] = len(pg.query_selector_all(".lv .ph")); out["disks"] = len(pg.query_selector_all(".lv .dk"))
         out["sparks"] = len(pg.query_selector_all(".lv svg.spark"))
-        out["bottleneck"] = (pg.inner_text(".lv .bn") if pg.query_selector(".lv .bn") else "")
+        out["bottleneck"] = (pg.inner_text(".lv .muteline") + " " + " ".join(x.inner_text() for x in pg.query_selector_all(".lv .dk.lim .tag-lim")))      # 2026-11-11: no banner row; "Limited by" in the stats line and a tag on the slowest device
         out["figs"] = pg.inner_text(".lv .muteline")
         f0 = pg.evaluate("window.__live.frames()"); time.sleep(2); f1 = pg.evaluate("window.__live.frames()"); out["frames_per_s"] = (f1 - f0) / 2
         wait_for(lambda: [c for c in call("GET", "/state")["cards"] if c.get("state") == "done"], 180, what="done")
@@ -49,7 +49,7 @@ try:
         out["phone_hscroll"] = mp_.evaluate("document.documentElement.scrollWidth > document.documentElement.clientWidth"); mp_.screenshot(path=os.path.join(root, "live-phone.png"))
         out["console_errors"], out["dialogs"] = errs, dialogs
         b.close()
-    out["ok"] = not errs and not dialogs and out["verdict"] and out["phases"] >= 6 and out["frames_per_s"] >= 4 and not out["phone_hscroll"] and "slowest drive" in out["bottleneck"].lower()      # look A shows the line in capitals (CSS text-transform)
+    out["ok"] = not errs and not dialogs and out["verdict"] and out["phases"] >= 6 and out["frames_per_s"] >= 4 and not out["phone_hscroll"] and "limited by" in out["bottleneck"].lower() and not pg.query_selector(".lv .bn")      # look A shows the line in capitals (CSS text-transform)
 finally:
     srv.terminate(); time.sleep(1)
     print(json.dumps(out, indent=1)); print("screens:", root)

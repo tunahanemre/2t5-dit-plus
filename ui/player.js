@@ -56,7 +56,7 @@
   const dur = (fr, fps) => { const s = fr / fps; return `${Math.floor(s / 60)}:${pad(s % 60)}`; };
 
   /* ------------------------------------------------------------ markup */
-  const slider = (k, label, v) => `<label class="pl-sl"><span>${label}</span><input type="range" min="0" max="100" step="1" value="${v}" data-op="${k}" aria-label="${label} opacity"><output>${v}%</output></label>`;
+  const slider = (k, label, v, text) => `<label class="pl-sl"><span>${text || label}</span><input type="range" min="0" max="100" step="1" value="${v}" data-op="${k}" aria-label="${label} opacity"><output>${v}%</output></label>`;
   function shell(c) {
     return `<div class="pl-scrim" data-pl-x></div>
     <section class="pl-win" role="dialog" aria-modal="true" aria-labelledby="pl-t">
@@ -89,20 +89,19 @@
             <div class="pl-row2">
             <div class="pl-snd" id="pl-snd"></div>
             <div class="pl-tools" role="group" aria-label="View tools">
-              <button type="button" class="btn" data-pl="lut" aria-pressed="false" title="LUT on / No LUT (L)">No LUT</button>
-              <button type="button" class="btn" data-pl="false" aria-pressed="false" title="False color (F)">False color</button>
-              <button type="button" class="btn" data-pl="zebra" aria-pressed="false" title="Zebra (Z)">Zebra</button>
-              <button type="button" class="btn" data-pl="peak" aria-pressed="false" title="Focus peaking (P)">Peaking</button>
+              <button type="button" class="btn" data-pl="lut" aria-pressed="false" title="Choose the LUT (L)">No LUT</button>
+              <button type="button" class="btn pl-tg" data-pl="false" aria-pressed="false" title="False color (F)"><i class="ck" aria-hidden="true"></i><span>False color</span></button>
+              <button type="button" class="btn pl-tg" data-pl="zebra" aria-pressed="false" title="Zebra (Z)"><i class="ck" aria-hidden="true"></i><span>Zebra</span></button>
+              <button type="button" class="btn pl-tg" data-pl="peak" aria-pressed="false" title="Focus peaking (P)"><i class="ck" aria-hidden="true"></i><span>Peaking</span></button>
               <button type="button" class="btn" data-pl="ov" aria-pressed="false" aria-haspopup="true" aria-expanded="false" title="Overlays: frame lines, masks, grids (O cycles saved sets)">Overlays</button>
               <button type="button" class="btn" data-pl="sq" aria-pressed="false" aria-haspopup="true" aria-expanded="false" title="Anamorphic squeeze: desqueeze the picture and the frame lines">Squeeze</button>
-              <button type="button" class="btn" data-pl="fit" aria-pressed="false" title="Fit the window or show at 100%">Fit</button></div></div></div>
+              <button type="button" class="btn" data-pl="fit" aria-pressed="true" title="Fit the picture to the window (lit while the picture is fitted)">Fit</button></div></div></div>
         </div>
         <span class="pl-rz" id="pl-rz" role="separator" aria-orientation="vertical" aria-label="Resize the tools panel" aria-valuemin="${DOCK.min}" aria-valuemax="${DOCK.max}" tabindex="0" title="Drag to resize the tools panel"></span>
         <aside class="pl-side" id="pl-side" aria-label="Player tools">
           <section class="pl-sec" data-g="sound"><h3>Sound</h3><div id="pl-tracks"></div></section>
           <div id="pl-view"></div>
           <section class="pl-sec" data-g="clip"><h3>Clip</h3><div id="pl-clip"></div></section>
-          <section class="pl-sec" data-g="keys"><h3>Shortcuts</h3><dl class="pl-keys" id="pl-keys">${KEYS.map(([k, t]) => `<dt><kbd>${k}</kbd></dt><dd>${t}</dd>`).join('')}</dl></section>
         </aside>
       </div></section>`;
   }
@@ -115,7 +114,7 @@
     const V = $('video', root), cv = $('.pl-cv', root), img = $('.pl-still', root);
     const vw = ls('dit-pl-view', {}), cam = c.camera || '-';
     P = { c, root, V, cv, img, back: document.activeElement, info: null, ready: false, mode: 'still', fps: +c.fps || 25, n: Math.max(1, Math.round((+c.duration || 0) * (+c.fps || 25))), w: 1920, h: 1080,
-      frame: 0, playing: false, rate: 1, rev: 0, inF: null, outF: null, loop: false, exact: false, wantStills: !!vw.stills, tool: 'none', peak: false, pcol: vw.pcol || 'red', psens: vw.psens == null ? 1 : vw.psens, z1: vw.z1 || .95, z2: !!vw.z2,
+      frame: 0, playing: false, rate: 1, rev: 0, inF: null, outF: null, loop: false, exact: false, wantStills: !!vw.stills, tool: 'none', peak: false, pcol: vw.pcol || 'red', psens: vw.psens == null ? 1 : vw.psens, psv: vw.psv != null ? +vw.psv : [0, 60, 100][vw.psens == null ? 1 : vw.psens], z1: vw.z1 || .95, z2: !!vw.z2,
       sqSel: (ls('dit-pl-sq', {})[cam]) || 'auto', sq: 1, dock: Object.assign({ open: true, w: DOCK.def }, ls('dit-pl-dock', {})), film: { state: 'idle', slots: 0, frames: {} }, y0: window.scrollY,
       split: false, fit: vw.fit !== false, lutOn: false, lutName: '', lutParsed: null, camName: cam, cam: { key: "cam", group: "camera", label: nameOf(c), mute: false }, rec: [], audio: [], chapters: [], srcSel: ls('dit-pl-aud', 'camera'), A: null, gl: null, menu: null, tok: 0, ovS: ls('dit-pl-ov', {})[projKey()] || { cfg: defCfg(), sets: [], idx: -1 }, curve: G.curveOf(null), lutTried: false, errs: 0 };
     if (!P.ovS.cfg) P.ovS = { cfg: defCfg(), sets: [], idx: -1 }; P.cfg = P.ovS.cfg; P.cfg.op = Object.assign(defCfg().op, P.cfg.op || {});
@@ -288,7 +287,7 @@
     const showImg = p.mode === 'still' || p.showStill;
     p.img.hidden = !showImg; p.V.style.opacity = (showImg || gl) ? 0 : 1; if (gl) p.img.style.opacity = 0; else p.img.style.opacity = 1;
     if (gl && s) {
-      const o = { lut: lutActive(), split: p.split && lutActive(), mode: (p.tool === 'false' && p.curve.unknown) ? 'none' : p.tool, curve: p.curve.i, z1: p.z1, skin2: p.z2, peak: p.peak, pcol: PEAK[p.pcol], pt: PSENS[p.psens], t: saver() ? 0 : performance.now() / 1000, fcA: p.cfg.op.fc / 100, zbA: p.cfg.op.zebra / 100, pkA: p.cfg.op.peak / 100 };
+      const o = { lut: lutActive(), split: p.split && lutActive(), mode: (p.tool === 'false' && p.curve.unknown) ? 'none' : p.tool, curve: p.curve.i, z1: p.z1, skin2: p.z2, peak: p.peak, pcol: PEAK[p.pcol], pt: .30 - p.psv * .002, t: saver() ? 0 : performance.now() / 1000, fcA: p.cfg.op.fc / 100, zbA: p.cfg.op.zebra / 100, pkA: p.cfg.op.peak / 100 };
       p.drawn = p.gl.draw(s, o);
     }
     legend(); badge();
@@ -471,7 +470,7 @@
     const tip = [];
     if (p.tool === 'false') { t.push(p.curve.unknown ? 'False color is off: curve not known yet' : `False color · ${p.curve.label}`); tip.push(p.curve.unknown ? 'This camera\'s log curve is not known yet' : p.curve.note); }
     else if (p.tool === 'zebra') { t.push(`Zebra ${Math.round(p.z1 * 100)}%${p.z2 ? ' + skin' : ''}`); tip.push(lutActive() ? 'Measured on the LUT picture' : 'Measured on the log signal as recorded'); }
-    if (p.peak) { t.push(`Peaking · ${p.pcol} · ${['low', 'medium', 'high'][p.psens]}`); tip.push(''); }
+    if (p.peak) { t.push(`Peaking · ${p.pcol} · ${p.psv}%`); tip.push(''); }
     if (p.split && lutActive()) { t.push('Left: No LUT · Right: LUT'); tip.push(''); }
     else if (!lutActive()) { t.push(p.lutOn && p.lutBad ? 'LUT could not be read' : 'No LUT · as recorded'); tip.push('No LUT: the picture is shown as recorded'); } else { t.push('LUT: ' + p.lutName); tip.push(''); }
     if (p.mode === 'still' || p.showStill) { t.push(p.stillMissing ? 'poster only' : 'exact frame still'); tip.push(p.stillMissing ? 'Only the synced poster is available for this clip' : 'The server\'s exact frame'); }
@@ -544,25 +543,25 @@
     const p = P; if (!p) return; const c = p.c, ro = S.ro ? 'disabled' : '', val = DITSlate.val, flag = val(c, 'flag'), rate = val(c, 'rating'), circ = !!(val(c, 'circled') || (c.sound && c.sound.flags && c.sound.flags.circled));
     const grp = {}; (LUTS || []).forEach((l) => { (grp[l.group || 'LUTs'] = grp[l.group || 'LUTs'] || []).push(l); });
     const lutOpts = Object.entries(grp).map(([g, L]) => `<optgroup label="${esc(g)}">${L.map((l) => `<option ${l.name === p.lutName ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</optgroup>`).join('');
-    const swb = (k, t) => `<button type="button" class="pl-swb" data-pl="${k}" aria-pressed="false" title="${t}"><i aria-hidden="true"></i><span class="sr">${t}</span></button>`;
+    const ckh = (k, t, label) => `<h3><label class="pl-ck" title="${t}"><input type="checkbox" data-plck="${k}" aria-label="${label} on or off"><span>${label}</span></label></h3>`;
     const fa = frames().map((x) => x[0]).join(', ');
     $('#pl-view', p.root).innerHTML = `
-      <section class="pl-sec" data-g="lut"><div class="pl-gh"><h3>LUT</h3>${swb('lut', 'LUT on or off (L)')}</div>
+      <section class="pl-sec" data-g="lut"><div class="pl-gh">${ckh('lut', 'LUT on or off', 'LUT')}</div>
       <div class="fr" data-fr><label class="fr-l" for="pl-lutsel">View LUT</label><div class="fr-c"><select id="pl-lutsel" data-lutsel ${p.gl ? '' : 'disabled'}><option value="">${LUTS && LUTS.length ? 'No LUT chosen' : 'no LUTs found'}</option>${lutOpts}</select>
         <button type="button" class="btn" data-pl="split" aria-pressed="${p.split}" ${p.gl ? '' : 'disabled'} title="Left half without the LUT, right half with it">Compare</button></div></div>
       <div class="small muted">${p.baked ? 'This picture already went through the camera maker\'s own Rec.709 conversion, so it needs no LUT. ' : ''}${p.gl ? (p.autoLut ? `Picked for ${esc(p.curve.label)}: ${esc(p.autoLut)}.` : 'No LUT was picked for this clip.') : 'The view tools need WebGL2, which this browser does not have. The plain picture still plays.'} The choice is remembered per camera.</div></section>
-      <section class="pl-sec" data-g="zebra"><div class="pl-gh"><h3>Zebra</h3>${swb('zebra', 'Zebra on or off (Z)')}</div>
-      <div class="pl-vg"><div class="seg" role="group" aria-label="Zebra level"><label><input type="radio" name="pl-zl" data-z1="0.95" ${p.z1 === .95 ? 'checked' : ''}><span>95%</span></label><label><input type="radio" name="pl-zl" data-z1="1" ${p.z1 === 1 ? 'checked' : ''}><span>100%</span></label></div>
-        <label class="f pl-zn">Level<input type="number" min="50" max="100" step="1" value="${Math.round(p.z1 * 100)}" data-zn aria-label="Zebra level in percent"></label><label class="chk"><input type="checkbox" data-z2 ${p.z2 ? 'checked' : ''}> Skin zebra</label></div>
-      ${slider('zebra', OPS.find((o) => o[0] === 'zebra')[1], p.cfg.op.zebra)}</section>
-      <section class="pl-sec" data-g="peak"><div class="pl-gh"><h3>Peaking</h3>${swb('peak', 'Focus peaking on or off (P)')}</div>
+      <section class="pl-sec" data-g="zebra"><div class="pl-gh">${ckh('zebra', 'Zebra on or off (Z)', 'Zebra')}</div>
+      <div class="pl-vg"><label class="chk"><input type="checkbox" data-z2 ${p.z2 ? 'checked' : ''}> Skin zebra</label></div>
+      <label class="pl-sl"><span>Level</span><input type="range" min="50" max="100" step="1" value="${Math.round(p.z1 * 100)}" data-zl aria-label="Zebra level in percent"><output>${Math.round(p.z1 * 100)}%</output></label>
+      ${slider('zebra', OPS.find((o) => o[0] === 'zebra')[1], p.cfg.op.zebra, 'Opacity')}</section>
+      <section class="pl-sec" data-g="peak"><div class="pl-gh">${ckh('peak', 'Focus peaking on or off (P)', 'Peaking')}</div>
       <div class="pl-vg"><div class="seg" role="group" aria-label="Peaking color">${['red', 'green', 'white'].map((k) => `<label><input type="radio" name="pl-pc" data-pcol="${k}" ${p.pcol === k ? 'checked' : ''}><span>${k[0].toUpperCase() + k.slice(1)}</span></label>`).join('')}</div>
-        <div class="seg" role="group" aria-label="Peaking sensitivity">${['Low', 'Medium', 'High'].map((k, i) => `<label><input type="radio" name="pl-ps" data-psens="${i}" ${p.psens === i ? 'checked' : ''}><span>${k}</span></label>`).join('')}</div></div>
-      ${slider('peak', OPS.find((o) => o[0] === 'peak')[1], p.cfg.op.peak)}</section>
-      <section class="pl-sec" data-g="false"><div class="pl-gh"><h3>False color</h3>${swb('false', 'False color on or off (F)')}</div>
+      </div>
+      <label class="pl-sl"><span>Sensitivity</span><input type="range" min="0" max="100" step="1" value="${p.psv}" data-psv aria-label="Focus peaking sensitivity"><output>${p.psv}%</output></label></section>
+      <section class="pl-sec" data-g="false"><div class="pl-gh">${ckh('false', 'False color on or off (F)', 'False color')}</div>
       ${slider('fc', OPS.find((o) => o[0] === 'fc')[1], p.cfg.op.fc)}</section>
       <section class="pl-sec" data-g="frame"><div class="pl-gh"><h3>Frame</h3></div>
-      <div class="pl-fsum small"><span class="muted">Frame lines</span> <b class="mono" id="pl-fsum">${esc(fa || 'Off')}</b> <button type="button" class="btn" data-pl="ov" title="Overlays: frame lines, masks, grids (O cycles saved sets)">Edit overlays</button></div>
+      <div class="pl-fsum small"><label class="pl-ck" title="Show or hide the frame lines"><input type="checkbox" data-frck ${fa ? 'checked' : ''} aria-label="Frame lines on or off"><span>Frame lines</span></label> <b class="mono" id="pl-fsum">${esc(fa)}</b> <button type="button" class="btn" data-pl="ov" title="Overlays: frame lines, masks, grids (O cycles saved sets)">Edit overlays</button></div>
       ${DITFieldRow.html({ id: 'pl-sqsel', label: 'Anamorphic squeeze', value: p.sqSel, options: SQUEEZES, attrs: 'data-sqsel' })}
       <div class="small muted">${p.fileSq > 1 ? `The file says ${+p.fileSq.toFixed(2)}x.` : 'The file does not say it is anamorphic.'} The picture and the frame lines use the desqueezed shape. Remembered per camera.</div>
       <label class="chk"><input type="checkbox" data-stills ${p.wantStills ? 'checked' : ''}> Exact frame stills when paused</label></section>`;
@@ -586,15 +585,18 @@
     const ioc = $('#pl-ioc', r); ioc.hidden = io.hidden; ioc.textContent = `${p.inF == null ? 'in -' : 'in ' + tcText(p.tc0 + p.inF, p.fps, p.drop)} · ${p.outF == null ? 'out -' : 'out ' + tcText(p.tc0 + p.outF, p.fps, p.drop)}`;
     const sp = $('#pl-spd', r); sp.hidden = !(p.rate !== 1 || p.rev); sp.textContent = p.rev ? `${Math.abs(p.rev)}x back` : `${p.rate}x`;
     const csig = JSON.stringify(p.chapters || []) + n; if (p.csig !== csig) { p.csig = csig; $('.pl-chs', r).innerHTML = (p.chapters || []).map((c, i) => `<b style="left:${n > 1 ? (+c.start_frame || 0) / (n - 1) * 100 : 0}%" title="Chapter ${i + 1}: ${esc(String(c.file || '').split('/').pop())}"></b>`).join(''); }
-    set('[data-pl="loop"]', p.loop); set('[data-pl="false"]', p.tool === 'false'); set('[data-pl="zebra"]', p.tool === 'zebra'); set('[data-pl="peak"]', p.peak); set('[data-pl="fit"]', !p.fit); $$('.pl-tools [data-pl="sq"]', r).forEach((e) => e.setAttribute('aria-pressed', String((p.sq || 1) > 1))); set('[data-pl="split"]', p.split);
-    set('[data-pl="lut"]', lutActive() || (p.lutOn && !!p.lutName)); const lb = $('.pl-tools [data-pl="lut"]', r); lb.textContent = p.lutOn && p.lutName ? 'LUT on' : 'No LUT'; lb.title = p.lutName ? `LUT: ${p.lutName} (L)` : 'No LUT for this clip (L)'; $$('[data-pl="lut"]', r).forEach((e) => { e.disabled = !p.gl; });
-    const fsm = $('#pl-fsum', r); if (fsm) fsm.textContent = frames().map((x) => x[0]).join(', ') || 'Off';
+    set('[data-pl="loop"]', p.loop); set('[data-pl="false"]', p.tool === 'false'); set('[data-pl="zebra"]', p.tool === 'zebra'); set('[data-pl="peak"]', p.peak); $$('.pl-tools [data-pl="sq"]', r).forEach((e) => e.setAttribute('aria-pressed', String((p.sq || 1) > 1))); set('[data-pl="split"]', p.split);
+    set('[data-pl="lut"]', lutActive() || (p.lutOn && !!p.lutName)); const lb = $('.pl-tools [data-pl="lut"]', r); lb.textContent = p.lutName || 'No LUT'; lb.title = (p.lutName ? `LUT: ${p.lutName}` : 'No LUT for this clip') + '. Click to choose (L)'; lb.setAttribute('aria-pressed', 'false'); $$('[data-pl="lut"]', r).forEach((e) => { e.disabled = !p.gl; });
+    const fsm = $('#pl-fsum', r), fl = frames().map((x) => x[0]).join(', '); if (fsm) fsm.textContent = fl;
+    { const on = { lut: lutActive() || (p.lutOn && !!p.lutName), false: p.tool === 'false', zebra: p.tool === 'zebra', peak: !!p.peak };      /* the panel's check boxes follow the same state as the toolbar chips and the keys */
+      $$('input[data-plck]', r).forEach((e) => { const s = !!on[e.dataset.plck]; e.checked = s; e.disabled = !p.gl; const sec = e.closest('.pl-sec'); if (sec) sec.toggleAttribute('data-off', !s); });
+      $$('input[data-frck]', r).forEach((e) => { e.checked = !!fl; }); }
     ['false', 'zebra', 'peak'].forEach((k) => $$(`[data-pl="${k}"]`, r).forEach((b) => { b.disabled = !p.gl; }));
-    $('[data-pl="fit"]', r).textContent = p.fit ? 'Fit' : '100%'; $$('.pl-tools [data-pl="ov"]', r).forEach((e) => e.setAttribute('aria-pressed', String(ovOn())));
+    set('[data-pl="fit"]', p.fit); $$('.pl-tools [data-pl="ov"]', r).forEach((e) => e.setAttribute('aria-pressed', String(ovOn())));
     $('[data-pl="rev"]', r).setAttribute('aria-pressed', String(!!p.rev)); $('[data-pl="fwd"]', r).setAttribute('aria-pressed', String(p.playing && p.rate > 1));
     r.classList.toggle('stills', p.mode === 'still');
   }
-  function saveView() { lsSet('dit-pl-view', { z1: P.z1, z2: P.z2, pcol: P.pcol, psens: P.psens, fit: P.fit, stills: P.wantStills }); }
+  function saveView() { lsSet('dit-pl-view', { z1: P.z1, z2: P.z2, pcol: P.pcol, psens: P.psv < 30 ? 0 : P.psv < 80 ? 1 : 2, psv: P.psv, fit: P.fit, stills: P.wantStills }); }
   function toggleMax() { const p = P; const on = !p.root.classList.contains('max'); p.root.classList.toggle('max', on); $('[data-pl="max"]', p.root).setAttribute('aria-pressed', String(on)); try { if (on && p.root.requestFullscreen) p.root.requestFullscreen().catch(() => {}); else if (!on && document.fullscreenElement) document.exitFullscreen(); } catch (e) {} setTimeout(layout, 60); }
   async function fieldSet(field, value) {
     const c = P.c; if (field === 'circled') {
@@ -624,6 +626,21 @@
     if (b.dataset.ovsave !== undefined) { const nm = ($('#ov-nm', p.menu).value || '').trim() || 'Set ' + (p.ovS.sets.length + 1); p.ovS.sets.push({ name: nm, cfg: JSON.parse(JSON.stringify(p.cfg)) }); p.ovS.idx = p.ovS.sets.length - 1; saveOv(); renderMenu(); toast('Overlay set saved: ' + nm, 1800); return; }
     if (b.dataset.ovclear !== undefined) return setCfg((c) => { Object.assign(c, defCfg(), { op: c.op }); });
   }
+  /* the LUT chip and the L key: open the tools panel at the LUT section and put the list under the cursor (a list the browser can open is opened) */
+  function openLut() {
+    const p = P; if (!p) return;
+    if (!p.dock.open) setDock({ open: true });
+    const sel = $('#pl-lutsel', p.root), sec = $('[data-g="lut"]', p.root);
+    if (sec) sec.scrollIntoView({ block: 'nearest' });
+    if (sel && !sel.disabled) { sel.focus(); try { if (sel.showPicker) sel.showPicker(); } catch (e) { /* needs a fresh user gesture; the focused list is enough */ } }
+  }
+  /* "Frame lines" check box: off keeps the chosen lines to bring back, on restores them (or opens the overlay list when none was ever chosen) */
+  function frameLines(box) {
+    const p = P; if (!p) return;
+    if (!box.checked) { p.lastR = (p.cfg.r || []).slice(); p.lastActive = p.cfg.active; return setCfg((c) => { c.r = []; c.active = ''; }); }
+    if (p.lastR && p.lastR.length) return setCfg((c) => { c.r = p.lastR.slice(); c.active = p.lastActive || ''; });
+    box.checked = false; toggleMenu(true);
+  }
   function act(a, b) {
     const p = P;
     switch (a) {
@@ -632,11 +649,12 @@
       case 'in': p.inF = p.frame; if (p.outF != null && p.outF <= p.inF) p.outF = null; return ui();
       case 'out': p.outF = p.frame; if (p.inF != null && p.inF >= p.outF) p.inF = null; return ui();
       case 'loop': p.loop = !p.loop; if (p.loop && p.inF == null && p.outF == null) toast('Mark an in and an out with I and O first', 2500); return ui();
-      case 'lut': if (!p.lutName) { toast('No LUT for this clip. Pick one under View.', 2500); return; } return setLut(!p.lutOn);
+      case 'lut': if (!b || b.tagName !== 'INPUT') return openLut();      /* the toolbar chip and the L key: straight to the LUT list */
+        if (!p.lutName) { toast('No LUT for this clip. Choose one in the list.', 2500); ui(); return openLut(); } return setLut(!p.lutOn);
       case 'false': return setTool('false'); case 'zebra': return setTool('zebra');
       case 'peak': p.peak = !p.peak; ui(); paint(); return;
       case 'split': p.split = !p.split; if (p.split && !p.lutOn) setLut(true); ui(); paint(); return drawStatic();
-      case 'fit': p.fit = !p.fit; saveView(); return layout() || ui();
+      case 'fit': p.fit = true; saveView(); return layout() || ui();
       case 'ov': return toggleMenu();
       case 'sq': return toggleSq();
       case 'max': return toggleMax();
@@ -648,12 +666,16 @@
   function onInput(e) {
     const p = P; if (!p) return; const t = e.target;
     if (t.dataset.op) { const k = t.dataset.op; p.cfg.op[k] = +t.value; const o = t.parentNode.querySelector('output'); if (o) o.textContent = t.value + '%'; $$(`[data-op="${k}"]`, p.root).forEach((x) => { if (x !== t) { x.value = t.value; const oo = x.parentNode.querySelector('output'); if (oo) oo.textContent = t.value + '%'; } }); saveOv(); guides(); paint(); return; }
+    if (t.dataset.zl !== undefined) { p.z1 = clamp(+t.value || 95, 50, 100) / 100; const o = t.parentNode.querySelector('output'); if (o) o.textContent = Math.round(p.z1 * 100) + '%'; if (e.type === 'change') saveView(); return paint(); }
+    if (t.dataset.psv !== undefined) { p.psv = clamp(+t.value || 0, 0, 100); const o = t.parentNode.querySelector('output'); if (o) o.textContent = p.psv + '%'; if (e.type === 'change') saveView(); return paint(); }
     if (e.type !== 'change') return;
+    if (t.dataset.plck) return act(t.dataset.plck, t);                       /* the check box before a section title: the same switch as the toolbar chip and the key */
+    if (t.dataset.frck !== undefined) return frameLines(t);
     if (t.dataset.lutsel !== undefined) { p.lutName = t.value; p.lutBad = false; const m = ls('dit-pl-lut', {}); m[p.camName] = { on: !!t.value, name: t.value }; lsSet('dit-pl-lut', m); p.lutOn = !!t.value; loadLut().then(() => { ui(); paint(); }); return; }
     if (t.dataset.z1) { p.z1 = +t.dataset.z1; saveView(); drawStatic(); return paint(); }
     if (t.dataset.zn !== undefined) { p.z1 = clamp((+t.value || 95), 50, 100) / 100; saveView(); drawStatic(); return paint(); }
     if (t.dataset.z2 !== undefined) { p.z2 = t.checked; saveView(); return paint(); }
-    if (t.dataset.pcol) { p.pcol = t.dataset.pcol; saveView(); return paint(); } if (t.dataset.psens) { p.psens = +t.dataset.psens; saveView(); return paint(); }
+    if (t.dataset.pcol) { p.pcol = t.dataset.pcol; saveView(); return paint(); }
     if (t.dataset.sqsel !== undefined) return setSqSel(t.value);
     if (t.dataset.stills !== undefined) { p.wantStills = t.checked; saveView(); p.exact = false; if (!p.playing) seek(p.frame); return; }
     if (t.dataset.ovx) return setCfg((c) => { c[t.dataset.ovx] = t.checked; }); if (t.dataset.ovsafe !== undefined) return setCfg((c) => { c.safe = t.value; }); if (t.dataset.ovact !== undefined) return setCfg((c) => { c.active = t.value; });

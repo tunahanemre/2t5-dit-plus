@@ -119,9 +119,9 @@
     const dis = S.ro ? 'disabled' : '';
     const sysIgnored = (S.st && Array.isArray(S.st.system_ignored)) ? S.st.system_ignored : [];
     const startBox = cs === undefined ? '' : `<fieldset class="dv-fs"><legend>When a card I chose before is inserted</legend>
-      <label class="chk"><input type="radio" name="dv-cs" value="auto" ${cs === 'auto' ? 'checked' : ''} ${dis}> Start copying automatically</label>
-      <label class="chk"><input type="radio" name="dv-cs" value="ask" ${cs !== 'auto' ? 'checked' : ''} ${dis}> Wait until I click Copy</label>
-      <div class="muted small">Waiting is safer on a busy set: nothing is copied until you click. Automatic is faster when you always use the same cards.</div></fieldset>`;
+      <label class="chk"><input type="radio" name="dv-cs" value="ask" ${cs !== 'auto' ? 'checked' : ''} ${dis}> Wait until I press Start (default)</label>
+      <label class="chk"><input type="radio" name="dv-cs" value="auto" ${cs === 'auto' ? 'checked' : ''} ${dis}> Start copying by itself as soon as the card and the backup drives are ready</label>
+      <div class="muted small">With the default, nothing is copied until you press Start offload. Turn the second option on only if you want a card to start the moment it is ready.</div></fieldset>`;
     const cf = S.st && S.st.settings ? S.st.settings.card_format_allowed : undefined;      /* an older server does not send it: no switch */
     const cardFmtBox = cf === undefined ? '' : `<fieldset class="dv-fs" id="dv-cardfmt"><legend>Formatting camera cards</legend>
       <label class="chk"><input type="checkbox" name="dv-cf" ${cf === true ? 'checked' : ''} ${dis}> Allow formatting camera cards in the app</label>
