@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"2t5-dit-app/winstate"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/menu"
 	"github.com/wailsapp/wails/v2/pkg/menu/keys"
@@ -227,7 +228,7 @@ func main() {
 	appMenu.Append(menu.SubMenu("Track", trackMenu))
 	appMenu.Append(menu.WindowMenu())
 
-	err := wails.Run(&options.App{
+	opts := &options.App{
 		Title:     "2T5 SYNC+",
 		Width:     1440,
 		Height:    900,
@@ -273,7 +274,10 @@ func main() {
 			Appearance: mac.DefaultAppearance,
 			OnFileOpen: onOpen,
 		},
-	})
+	}
+	// the window reopens where it was (size, position, display, maximised / full screen), set while it is still hidden. Own folder: "Remove data" (RemoveData) empties "2T5 SYNC+" and must not decide this.
+	winstate.Attach(opts, winstate.New("2T5 SYNC+ Window", winstate.Size{W: 960, H: 600}, winstate.Cocoa{}))
+	err := wails.Run(opts)
 	if err != nil {
 		child.Stop()
 		fmt.Fprintln(os.Stderr, "2T5 SYNC+:", err)

@@ -10,6 +10,7 @@ import (
 	"os"
 	"time"
 
+	"2t5-dit-app/winstate"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
@@ -43,7 +44,7 @@ func main() {
 			os.Exit(code)
 		}
 	}
-	err := wails.Run(&options.App{
+	opts := &options.App{
 		Title:     "2T5 DIT+",
 		Width:     1280,
 		Height:    860,
@@ -69,7 +70,10 @@ func main() {
 			About:      &mac.AboutInfo{Title: "2T5 DIT+", Message: "On-set data offload, checked copies and reports.\n2t5.co", Icon: icon},
 			Appearance: mac.DefaultAppearance,
 		},
-	})
+	}
+	// the window reopens where it was (size, position, display, maximised / full screen), set while it is still hidden.
+	winstate.Attach(opts, winstate.New("2T5 DIT+", winstate.Size{W: 900, H: 600}, winstate.Cocoa{}))
+	err := wails.Run(opts)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "2T5 DIT+:", err)
 		os.Exit(1)

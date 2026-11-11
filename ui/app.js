@@ -403,12 +403,28 @@ function pageHead(v) {
   else h.innerHTML = '';
 }
 let navId = 0;
+/* "app should remember ... which screen": the page he is on is also kept per Mac AND per macOS user in the layout store (setting ui_layout[user].view), next to the browser's own
+   'dit-view'. The native window starts with a fresh browser store more often than a tab does, and this one survives that. 'ready' (first-run help) is never the remembered page. */
+function rememberView(v) {
+  try {
+    if (v === 'ready' || !S.st || !window.DITLayout) return;
+    clearTimeout(rememberView.t);
+    rememberView.t = setTimeout(() => { try { if (DITLayout.get('view') !== S.view && S.view !== 'ready') DITLayout.set('view', S.view); } catch (e) {} }, 400);       /* a quick run of tab clicks writes once */
+  } catch (e) {}
+}
+/* the page to open first: this browser's own memory wins; with none (a fresh window store) the one kept for this user on this Mac; only a page that exists */
+function lastView() {
+  let own = ''; try { own = localStorage.getItem('dit-view') || ''; } catch (e) {}
+  let kept = ''; try { kept = (window.DITLayout && DITLayout.get('view')) || ''; } catch (e) {}
+  const v = own || kept;
+  return v && v !== 'ready' && (VIEWS[v] || SUBS[v]) ? v : S.view;
+}
 async function show(v) {
   if (v === 'more') v = 'settings';
   if (SUBS[v]) v = subLast(v);                                                                  /* "settings" / "sync" = the page this viewer used last */
   if (!VIEWS[v]) v = 'offload';
   { const t = subTab(v); if (t) { try { localStorage.setItem('dit-sub-' + t, v); } catch (e) {} } }
-  const my = ++navId; S.view = v; save(); closeStatus();
+  const my = ++navId; S.view = v; save(); closeStatus(); rememberView(v);
   $$('.tab').forEach((t) => t.setAttribute('aria-selected', String(t.dataset.v === TABOF[v]))); pageHead(v);
   document.body.dataset.view = v; document.body.dataset.tab = TABOF[v] || ''; document.dispatchEvent(new CustomEvent('dit-view', { detail: { view: v, tab: TABOF[v] } }));      /* shell.js: phone More button, collapsible groups; CSS hooks */
   const m = $('#main'); let done = false, drawn = false;

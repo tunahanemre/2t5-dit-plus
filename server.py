@@ -1845,6 +1845,8 @@ def _set(q, body, h):
             if k == "ui_layout":
                 if not isinstance(v, dict) or len(json.dumps(v)) > 40000 or any(not isinstance(u, str) or not isinstance(e, dict) or not isinstance(e.get("rail", []), list) or not isinstance(e.get("sections", {}), dict) or any(not isinstance(x, str) or len(x) > 40 for x in e.get("rail", [])) for u, e in v.items()):
                     raise ValueError("ui_layout is {macOS user: {rail: [tab ids], sections: {page: [section ids]}}}")
+                if any(not isinstance(e.get("view", ""), str) or not re.fullmatch(r"[A-Za-z0-9_-]{0,40}", e.get("view", "")) for e in v.values()):          # the page he was on, a page id
+                    raise ValueError("ui_layout view is a page id")
             if k in ("reserve_gb",) and (not isinstance(v, (int, float)) or v < 0): raise ValueError("reserve_gb must be a number of GB, 0 or more")
             if k == "reserve_gb_by_role" and (not isinstance(v, dict) or any(r not in ("A", "B", "D") or not isinstance(g, (int, float)) or g < 0 for r, g in v.items())): raise ValueError("reserve_gb_by_role is {\"A\": GB, \"B\": GB}")
             if k == "report_preset" and v not in reports2.presets() and v not in (body.get("report_presets") or {}): raise ValueError("unknown preset %s" % v)

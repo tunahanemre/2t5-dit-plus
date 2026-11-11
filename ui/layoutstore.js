@@ -12,7 +12,7 @@
   const ls = { get: (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} } };
   const parse = (s) => { try { const v = JSON.parse(s); return v && typeof v === 'object' ? v : null; } catch (e) { return null; } };
   const clone = (v) => JSON.parse(JSON.stringify(v));
-  const empty = (kind) => (kind === 'rail' ? [] : {});
+  const empty = (kind) => (kind === 'rail' ? [] : kind === 'view' ? '' : {});          /* 'view': the id of the page he was on, a string */
   const held = {};
   function user() {
     const u = st() && st().os_user;
@@ -43,6 +43,6 @@
     s.ui_layout = all;
     try { Promise.resolve(api('/settings', { ui_layout: all })).catch(() => {}); } catch (e) {}
   }
-  const isCustom = (kind) => { const v = get(kind); return Array.isArray(v) ? v.length > 0 : Object.keys(v).length > 0; };
+  const isCustom = (kind) => { const v = get(kind); return typeof v === 'string' ? v.length > 0 : Array.isArray(v) ? v.length > 0 : Object.keys(v).length > 0; };
   window.DITLayout = { user, get, set, reset: (kind) => set(kind, empty(kind)), isCustom };
 })();

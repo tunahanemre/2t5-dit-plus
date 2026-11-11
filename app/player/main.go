@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"2t5-dit-app/winstate"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/menu"
 	"github.com/wailsapp/wails/v2/pkg/menu/keys"
@@ -160,7 +161,7 @@ func main() {
 	appMenu.Append(menu.SubMenu("File", fileMenu))
 	appMenu.Append(menu.EditMenu())
 	appMenu.Append(menu.WindowMenu())
-	err := wails.Run(&options.App{
+	opts := &options.App{
 		Title:     "2T5 DIT+ Player",
 		Width:     1280,
 		Height:    800,
@@ -192,7 +193,10 @@ func main() {
 			Appearance: mac.DefaultAppearance,
 			OnFileOpen: onOpen,
 		},
-	})
+	}
+	// the window reopens where it was (size, position, display, maximised / full screen), set while it is still hidden.
+	winstate.Attach(opts, winstate.New("2T5 DIT+ Player", winstate.Size{W: 720, H: 480}, winstate.Cocoa{}))
+	err := wails.Run(opts)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "2T5 DIT+ Player:", err)
 		os.Exit(1)
