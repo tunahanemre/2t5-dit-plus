@@ -205,6 +205,19 @@ def run_browser(pw, kind, errs):
             put(pg, [card(5, "done")], running=[], finished=[], wait=0.6)
             i = info(pg)
             check("%s no panels: the card is a plain tile and the page says nothing runs" % tag, i["panels"] == [] and i["gridTiles"] == ["k5"] and i["idle"])
+            # ---- 5. (no re-copy) states live inside the same single panel: warn and stop, "Copy again" asks why first, Eject stays, never a Start button
+            if "already_copied" in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ui", "app.js")).read():
+                ac = card(5); ac["already_copied"] = {"text": "This card was already copied and verified. Nothing was copied again."}
+                put(pg, [ac], running=[], finished=[5], wait=0.9)
+                i = info(pg); p = i["panels"][0] if i["panels"] else {}
+                check("%s already copied: one finished panel with the warning, Copy again and Eject card, no Start button" % tag,
+                      len(i["panels"]) == 1 and p.get("mode") == "fin" and "Already copied." in p.get("text", "") and i["allTiles"] == ["k5"] and i["gridTiles"] == [] and pg.evaluate(
+                          "() => { const b = [...document.querySelectorAll('.lv[data-job=\"5\"] .dc .foot .btn')].map(x => x.textContent.trim()); return b.includes('Copy again') && b.includes('Eject card') && !b.some(t => /start/i.test(t)); }"))
+                pg.evaluate("() => { window.__p5 = document.querySelector('#livemain section.lv[data-job=\"5\"]'); }")
+                pg.click(".lv[data-job='5'] .dc [data-a=againask]"); time.sleep(0.4)
+                check("%s already copied: Copy again asks why inside the same panel" % tag, pg.evaluate("() => !!document.querySelector('.lv[data-job=\"5\"] .dc [data-again-form] [data-again-reason]') && window.__p5 === document.querySelector('#livemain section.lv[data-job=\"5\"]')"))
+                pg.click(".lv[data-job='5'] .dc [data-a=againno]"); time.sleep(0.3)
+                check("%s already copied: Cancel closes the question, the panel is unchanged" % tag, pg.evaluate("() => !document.querySelector('.lv[data-job=\"5\"] [data-again-form]') && window.__p5 === document.querySelector('#livemain section.lv[data-job=\"5\"]')"))
             if os.environ.get("UOP_DEBUG"):
                 print('DEBUG5', tag, pg.evaluate('window.__mounts'), file=sys.stderr)
             ctx.close()
