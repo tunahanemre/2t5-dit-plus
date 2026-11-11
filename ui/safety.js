@@ -420,9 +420,8 @@
   }
 
   if (typeof VIEWS !== 'undefined') {
-    const s0 = VIEWS.setup, r0 = VIEWS.reports;
-    VIEWS.setup = async () => { await s0(); await cardsPanel().catch((e) => { console.error(e); }); };
+    const r0 = VIEWS.reports;
     VIEWS.reports = async () => { await r0(); await gapsPanel().catch((e) => { console.error(e); }); };
   }
-  window.DITSafety = { tile, patchTile, replug, dayChip, open, beforeClose, chipsHtml };
+  window.DITSafety = { tile, patchTile, replug, dayChip, open, beforeClose, chipsHtml, cardsPanel };
 })();

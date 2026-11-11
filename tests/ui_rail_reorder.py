@@ -47,7 +47,7 @@ def api(port, method, path, body=None):
 
 
 ORDER = "()=>[...document.querySelectorAll('#tabs > .tab:not(.tab-more)')].map(t=>t.dataset.v)"
-DEFAULT = ["offload", "library", "dailies", "sync", "drives", "reports", "calc", "settings"]
+DEFAULT = ["offload", "project", "library", "dailies", "sync", "drives", "reports", "calc", "settings"]
 
 
 def run_browser(kind, p_):
@@ -89,11 +89,11 @@ def run_browser(kind, p_):
         pg.mouse.move(l["x"] + l["width"] / 2, l["y"] + l["height"] / 2 - 6, steps=14); settle(pg)
         tops1 = sorted(round(box(pg, i)["y"]) for i in DEFAULT)
         ok(tops1 == tops0 and pg.locator("#tabs").bounding_box() == nav0, kind + ": no jump: every slot and the rail keep their place while dragging", (tops0, tops1))
-        ok(pg.evaluate(ORDER) == ["offload", "reports", "library", "dailies", "sync", "drives", "calc", "settings"], kind + ": the others made room", pg.evaluate(ORDER))
+        ok(pg.evaluate(ORDER) == ["offload", "project", "reports", "library", "dailies", "sync", "drives", "calc", "settings"], kind + ": the others made room", pg.evaluate(ORDER))
         pg.mouse.up(); settle(pg)
         ok(pg.locator(".rr-ghost").count() == 0 and pg.locator(".tab.rr-ph").count() == 0, kind + ": drag cleaned up")
         ok(pg.evaluate("S.view") == view0 and pg.evaluate("document.querySelector('.tab[aria-selected=true]').dataset.v") == "offload", kind + ": the drop is not a click on the tab")
-        want1 = ["offload", "reports", "library", "dailies", "sync", "drives", "calc", "settings"]
+        want1 = ["offload", "project", "reports", "library", "dailies", "sync", "drives", "calc", "settings"]
         ok(order(pg) == want1, kind + ": order after drop", order(pg))
         # a plain click still navigates
         pg.click('.tab[data-v="drives"]'); settle(pg); ok(pg.evaluate("S.view") == "drives", kind + ": a click on a moved rail still opens the page")
@@ -103,9 +103,9 @@ def run_browser(kind, p_):
 
         # ---- keyboard: Option+Arrow, focus stays, announced
         pg.locator('#tabs > .tab[data-v="sync"]').focus(); pg.keyboard.press("Alt+ArrowUp"); settle(pg)
-        ok(order(pg) == ["offload", "reports", "library", "sync", "dailies", "drives", "calc", "settings"], kind + ": Option+Up moves the tab one place", order(pg))
+        ok(order(pg) == ["offload", "project", "reports", "library", "sync", "dailies", "drives", "calc", "settings"], kind + ": Option+Up moves the tab one place", order(pg))
         ok(pg.evaluate("document.activeElement.dataset.v") == "sync", kind + ": focus stays on the moved tab")
-        ok("Sync moved to place 4 of 8" in pg.inner_text("#rr-live"), kind + ": announced", pg.inner_text("#rr-live"))
+        ok("Sync moved to place 5 of 9" in pg.inner_text("#rr-live"), kind + ": announced", pg.inner_text("#rr-live"))
         pg.keyboard.press("Alt+End"); settle(pg); ok(order(pg)[-1] == "sync", kind + ": Option+End moves it last")
         pg.keyboard.press("Alt+Home"); settle(pg); ok(order(pg)[0] == "sync", kind + ": Option+Home moves it first")
         pg.keyboard.press("Alt+ArrowUp"); settle(pg); ok("already first" in pg.inner_text("#rr-live"), kind + ": at the end of the list it says so")
@@ -157,20 +157,20 @@ def run_browser(kind, p_):
         pg.evaluate("show('setup')"); settle(pg, 700); ok(vis() == ids0, kind + ": Reset section order")
 
         # ---- a tab added LATER is just another item of the list
-        pg.evaluate("""()=>{const t=document.getElementById('tabs'), b=document.createElement('button'); b.className='tab'; b.setAttribute('role','tab'); b.dataset.v='project'; b.setAttribute('aria-selected','false');
-          b.innerHTML='<svg class="ic" viewBox="0 0 24 24"></svg><span class="tl">Project</span>'; t.insertBefore(b, t.children[1]); VIEWS.project=async()=>{document.getElementById('main').innerHTML='<div class="panel">project</div>'}; TABOF.project='project'}""")
-        settle(pg, 300); ok(order(pg) == ["offload", "project"] + DEFAULT[1:], kind + ": a tab added later takes the place it was built in", order(pg))
+        pg.evaluate("""()=>{const t=document.getElementById('tabs'), b=document.createElement('button'); b.className='tab'; b.setAttribute('role','tab'); b.dataset.v='extra'; b.setAttribute('aria-selected','false');
+          b.innerHTML='<svg class="ic" viewBox="0 0 24 24"></svg><span class="tl">Extra</span>'; t.insertBefore(b, t.children[1]); VIEWS.extra=async()=>{document.getElementById('main').innerHTML='<div class="panel">extra</div>'}; TABOF.extra='extra'}""")
+        settle(pg, 300); ok(order(pg) == ["offload", "extra"] + DEFAULT[1:], kind + ": a tab added later takes the place it was built in", order(pg))
         pg.evaluate("__rail.move('reports', 0)"); settle(pg)
-        pg.evaluate("()=>{const x=document.querySelector('.tab[data-v=project]'); x.remove(); document.getElementById('tabs').insertBefore(x, document.querySelector('.tab[data-v=library]'))}"); settle(pg, 300)
-        ok(order(pg).index("project") == order(pg).index("offload") + 1 or order(pg).index("project") == order(pg).index("library") - 1, kind + ": added again: still a member of the list", order(pg))
-        pg.locator('#tabs > .tab[data-v="project"]').focus(); pg.keyboard.press("Alt+ArrowDown"); settle(pg)
-        o = order(pg); ok(o.index("project") >= 1 and len(o) == 9, kind + ": the new tab can be moved by keyboard", o)
+        pg.evaluate("()=>{const x=document.querySelector('.tab[data-v=extra]'); x.remove(); document.getElementById('tabs').insertBefore(x, document.querySelector('.tab[data-v=library]'))}"); settle(pg, 300)
+        ok(order(pg).index("extra") == order(pg).index("offload") + 1 or order(pg).index("extra") == order(pg).index("library") - 1, kind + ": added again: still a member of the list", order(pg))
+        pg.locator('#tabs > .tab[data-v="extra"]').focus(); pg.keyboard.press("Alt+ArrowDown"); settle(pg)
+        o = order(pg); ok(o.index("extra") >= 1 and len(o) == 10, kind + ": the new tab can be moved by keyboard", o)
         pg.evaluate("__rail.reset()"); pg.reload(); pg.wait_for_selector(".tab"); settle(pg, 400)
         ctx.close()
 
         # ---- reduced motion: no animation; normal motion: slides
         ctx, pg = page(reduced=True); pg.locator('#tabs > .tab[data-v="dailies"]').focus(); pg.keyboard.press("Alt+ArrowUp")
-        ok(pg.evaluate("document.getAnimations().length") == 0, kind + ": reduced motion: no animation"); ok(order(pg)[1] == "dailies", kind + ": and it still moves"); pg.evaluate("__rail.reset()"); ctx.close()
+        ok(pg.evaluate("document.getAnimations().length") == 0, kind + ": reduced motion: no animation"); ok(order(pg)[2] == "dailies", kind + ": and it still moves"); pg.evaluate("__rail.reset()"); ctx.close()
         ctx, pg = page(); pg.locator('#tabs > .tab[data-v="dailies"]').focus(); pg.keyboard.press("Alt+ArrowUp")
         ok(pg.evaluate("document.getAnimations().length") >= 1, kind + ": normal motion: the tabs slide"); pg.evaluate("__rail.reset()"); ctx.close()
 

@@ -41,13 +41,19 @@
   }
   async function newProject() {
     close(false);
-    await show('setup');
+    await show('project');
     for (let i = 0; i < 30 && !document.getElementById('np'); i++) await new Promise((r) => setTimeout(r, 100));
     const f = document.getElementById('np'); if (f) { f.scrollIntoView({ block: 'center' }); f.focus(); }
   }
   document.addEventListener('click', (e) => {
     const b = e.target.closest && e.target.closest('#proj');
-    if (b) { e.preventDefault(); menu ? close(true) : open(); return; }
+    if (b) {
+      e.preventDefault();
+      const goName = e.detail > 0 && e.target.closest && e.target.closest('[data-pj-go]');
+      if (goName) { close(false); show('project'); return; }
+      menu ? close(true) : open();
+      return;
+    }
     const it = e.target.closest && e.target.closest('#pjmenu button');
     if (it) { if (it.dataset.pj) pick(+it.dataset.pj); else newProject(); return; }
     if (menu) close(false);

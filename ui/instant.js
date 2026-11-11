@@ -20,7 +20,7 @@
   /* what an action can change in the remembered pages: clip edits touch the clip list only; a setting, a pause or a retry touches none of them; anything else (a project, a drive, a camera) may touch all */
   const touched = (path) => (/^\/(clips?\/|sync\/|collections|slate)/.test(path) ? /^\/(library|collections|sync)/ : /^\/alert\//.test(path) ? /^\/alerts/ : /^\/(settings$|job\/|volume\/)/.test(path) ? null : /./);
   let vpaths = {}; try { vpaths = JSON.parse(localStorage.getItem('dit-vpaths') || '{}') || {}; } catch (e) {}
-  const BASE = { setup: ['/projects', '/gear', '/camera-catalogue', '/group'], reports: ['/reports'], alerts: ['/alerts'], system: ['/health', '/camera-rules', '/audit?n=60'], library: ['/group', '/library?q=&limit=300'], drives: ['/index/drives?show=live', '/drives/known'] };
+  const BASE = { project: ['/projects', '/project/defaults', '/gear', '/camera-catalogue', '/drives/all'], setup: ['/gear', '/group'], reports: ['/reports'], alerts: ['/alerts'], system: ['/health', '/camera-rules', '/audit?n=60'], library: ['/group', '/library?q=&limit=300'], drives: ['/index/drives?show=live', '/drives/known'] };
   let run = null;                                /* the show() in progress */
   let warming = false, warmT = 0, lastInput = 0;
   S.optPending = 0; S.sseAt = 0;

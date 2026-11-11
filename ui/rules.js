@@ -53,11 +53,23 @@
       else if (b.id === 'w-save') {
         const t = tpl.value.trim(), old = (S.st.settings || {}).dest_template || '';
         try { await api('/settings', { dest_template: t }); await poll(); KIT.say(msg, t ? 'Saved. The next card uses this template.' : 'Saved. Cards use the original layout.', 'ok');
-          KIT.undo('Destination folders changed.', async () => { await api('/settings', { dest_template: old }); await poll(); if (S.view === 'setup') show('setup'); }); if (S.view === 'setup') show('setup'); }
+          KIT.undo('Destination folders changed.', async () => { await api('/settings', { dest_template: old }); await poll(); if (S.view === 'project' || S.view === 'setup') show(S.view); }); if (S.view === 'project' || S.view === 'setup') show(S.view); }
         catch (er) { KIT.say(msg, er.message, 'bad'); }
       }
     });
     await preview(); examples();
+  }
+
+  function foldersHtml(fo, cur) {
+    if (!cur) return '';
+    const s = (S.st && S.st.settings) || {}, ro = S.ro ? 'disabled' : '';
+    return fo ? DITFolders.sectionHtml(fo, cur.id) : `<h2 class="sec">Destination folders</h2><div class="panel"><div class="row"><div class="grow"><b>Template</b> <span class="mono" id="r-tpl">${esc(s.dest_template || '') || '<span class="muted">original layout</span>'}</span>
+      <div class="muted small">Where each card is filed on the backup drives. Pick pieces and see the real path before you save.</div></div><button class="btn pri" id="r-wiz" ${ro}>Change destination folders...</button></div></div>`;
+  }
+
+  function bindFolders(root) {
+    const wiz = $('#r-wiz', root || document);
+    if (wiz) wiz.addEventListener('click', () => wizard().catch((e) => toast(e.message, 5000)));
   }
 
   async function panels() {
@@ -66,12 +78,8 @@
     const byRole = s.reserve_gb_by_role || {}, def = s.reserve_gb;
     const roles = (det ? det.drives : []).filter((d) => d.role === 'A' || d.role === 'B');
     const free = (name) => { const c = (S.st.cards || []).find((x) => x.type === 'drive' && x.name === name); return c && c.free != null ? c.free : null; };
-    /* PROJECT FOLDERS (ui/folders.js): when the folder service answers, its summary card replaces the old Destination folders panel (the wizard stays in this file for tests and agents) */
-    const fo = cur && window.DITFolders && DITFolders.available() ? await DITFolders.load(cur.id).catch(() => null) : null;
     const host = document.createElement('div'); host.id = 'rules-host';
-    host.innerHTML = `${fo ? DITFolders.sectionHtml(fo, cur.id) : `<h2 class="sec">Destination folders</h2><div class="panel"><div class="row"><div class="grow"><b>Template</b> <span class="mono" id="r-tpl">${esc(s.dest_template || '') || '<span class="muted">original layout</span>'}</span>
-        <div class="muted small">Where each card is filed on the backup drives. Pick pieces and see the real path before you save.</div></div><button class="btn pri" id="r-wiz">Change destination folders...</button></div></div>`}
-      <h2 class="sec">Offload guard rails</h2><div class="panel"><div id="r-msg" class="note" hidden role="status"></div><div class="rules-grid">
+    host.innerHTML = `<h2 class="sec">Offload guard rails</h2><div class="panel"><div id="r-msg" class="note" hidden role="status"></div><div class="rules-grid">
         <div class="rule"><h4>Free space to keep</h4><p>A copy must leave at least this much free on each backup drive ("Free after copy"). Below it that copy is not made: the job says so and shows ONE COPY ONLY, instead of filling the drive.</p>
           <div class="row"><label class="f">All drives (GB)<input id="r-res" size="6" inputmode="decimal" value="${esc(def)}" ${ro}></label>
           ${['A', 'B'].map((r) => { const d = roles.find((x) => x.role === r), f = d ? free(d.name) : null; return `<label class="f">Copy ${r}${d ? ' · ' + esc(d.name) : ''} (GB)<input data-rr="${r}" size="6" inputmode="decimal" placeholder="${esc(def)}" value="${byRole[r] == null ? '' : esc(byRole[r])}" ${ro}></label>${f != null ? `<span class="muted small">${fb(f)} free now</span>` : ''}`; }).join('')}</div>
@@ -109,6 +117,6 @@
       save({ reserve_gb: g, reserve_gb_by_role: { ...keepOther, ...by } }, `Saved: keep ${g} GB free${Object.keys(by).length ? ', ' + Object.entries(by).map(([r, v]) => 'Copy ' + r + ' ' + v + ' GB').join(', ') : ''}.`, { reserve_gb: def, reserve_gb_by_role: byRole });
     });
   }
-  window.DITRules = { wizard };
+  window.DITRules = { wizard, foldersHtml, bindFolders };
   if (typeof VIEWS !== 'undefined') { const s0 = VIEWS.setup; VIEWS.setup = async () => { await s0(); await panels().catch((e) => { const n = document.createElement('div'); n.className = 'note'; n.textContent = e.message; $('#main').appendChild(n); }); }; }
 })();

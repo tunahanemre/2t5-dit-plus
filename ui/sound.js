@@ -133,7 +133,7 @@
   const lvOf = (a) => (a.drift_flag || a.confidence < 0.5 ? 'warn' : '');
   async function viewLanes() {
     const cur = S.st && S.st.project, m = $('#main');
-    if (!cur) { m.innerHTML = '<div class="panel">Pick a project in Setup first.</div>'; return; }
+    if (!cur) { m.innerHTML = '<div class="panel">Pick a project in the Project tab first.</div>'; return; }
     const det = await api('/project/' + cur.id), days = det.days || [];
     if (!L.day || !days.some((x) => x.id === L.day)) L.day = days.length ? days[0].id : null;
     m.innerHTML = `<div class="pgh"><h1 style="margin:0;font-size:var(--t4)">Sync lanes</h1></div>
@@ -213,7 +213,7 @@
 
   if (typeof VIEWS !== 'undefined') {
     const s0 = VIEWS.setup;
-    VIEWS.setup = async () => { await s0(); await tcPanel().catch(console.error); await namesPanel().catch(console.error); };
+    VIEWS.setup = async () => { await s0(); await tcPanel().catch(console.error); };
     VIEWS.lanes = viewLanes;
     if (typeof TABOF !== 'undefined') TABOF.lanes = 'sync';
   }

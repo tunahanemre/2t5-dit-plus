@@ -1775,8 +1775,8 @@ class Hub:
                     tele.phase("reports", of=2)
                 reports.build_job_reports(job_id)
                 try:
-                    from . import reports2                       # thumbnail / clip / volume reports of the "Auto per card" preset (best effort, like the card report)
-                    reports2.build_for_job(job_id, db.get_setting("report_preset", "Auto per card"))
+                    from . import reports2                       # thumbnail / clip / volume reports of the project's (or Mac's) preset (best effort, like the card report)
+                    reports2.build_for_job(job_id, reports2.preset_for_project(job["project_id"]))
                 except Exception:
                     log.exception("preset reports")
                 if tele: tele.item("reports")

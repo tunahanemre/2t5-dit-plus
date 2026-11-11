@@ -21,7 +21,7 @@ shots = sys.argv[1] if len(sys.argv) > 1 else None
 if shots:
     os.makedirs(shots, exist_ok=True)
 T = {}
-VIEWS = ["offload", "library", "dailies", "sync", "drives", "reports", "calc", "settings"]
+VIEWS = ["offload", "project", "library", "dailies", "sync", "drives", "reports", "calc", "settings"]
 MIN_COVER = {1280: 0.80, 1440: 0.80, 1920: 0.80, 2560: 0.62}      # share of the window the drawn content covers (2560 is capped by the 1800 px column: 1748 / 2560 = 68%)
 
 

@@ -44,7 +44,7 @@ try:
         pg.on("console", lambda m: m.type == "error" and errs.append(m.text)); pg.on("pageerror", lambda e: errs.append(str(e))); pg.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
         pg.goto("http://127.0.0.1:%d/" % PORT); pg.wait_for_selector(".tab", timeout=15000)
         # expected settings: project level, then one camera
-        pg.evaluate("show('setup')"); pg.wait_for_selector("#ex-save", timeout=10000)      # round 6: Setup lives under More
+        pg.evaluate("show('project')"); pg.wait_for_selector("#ex-save", timeout=10000)      # round 6: Setup lives under More
         pg.fill("#ex-fps", "24"); pg.fill("#ex-codec", "ProRes 422 HQ"); pg.fill("#ex-w", "3840"); assert pg.locator("#ex-cards").count() == 0, "the card sizes field was removed (card safety spec C.5)"; pg.check("#ex-timecode")
         pg.click("#ex-save"); pg.wait_for_selector("#exp-msg:not([hidden])", timeout=8000)
         out["saved_msg"] = pg.inner_text("#exp-msg")

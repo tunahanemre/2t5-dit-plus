@@ -135,9 +135,9 @@
     });
   }
 
+  window.DITEditors = { expectedPanel, reportPanel };
   if (typeof VIEWS !== 'undefined') {
-    const s0 = VIEWS.setup, r0 = VIEWS.reports;
-    VIEWS.setup = async () => { await s0(); await expectedPanel().catch((e) => { const n = document.createElement('div'); n.className = 'note'; n.textContent = e.message; $('#main').appendChild(n); }); };
+    const r0 = VIEWS.reports;
     VIEWS.reports = async () => { await r0(); await reportPanel().catch((e) => { const n = document.createElement('div'); n.className = 'note'; n.textContent = e.message; $('#main').appendChild(n); }); };
   }
 })();

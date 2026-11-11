@@ -29,7 +29,8 @@
   #main table p,#main table .where,#main table .note,#main .dc p,#main .dc .where,#main .dc .note,#main .dc dd,#main .calc p,#main .calc dd{max-width:none}
 }
 
-/* Reports: "Made reports" is one list, the whole width (the other pages keep their two-across sections) */
+/* Reports and Project: sections sit at one unified width across the page column */
 @media (min-width:761px){
-  body[data-view="reports"] #main [data-sec][data-scope]:not([data-scope=job]){grid-column:1/-1}
+  body[data-view="reports"] #main [data-sec][data-scope]:not([data-scope=job]),
+  body[data-view="project"] #main [data-sec][data-scope]:not([data-scope=job]){grid-column:1/-1}
 }

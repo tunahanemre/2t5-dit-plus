@@ -128,7 +128,7 @@ try:
 
         # ---------- 3. keyboard shortcut A ----------
         pg.focus("body"); pg.keyboard.press("a"); pg.wait_for_selector(".al-panel"); pg.keyboard.press("Escape"); until("!document.getElementById('al-drw')")
-        pg.click("#proj"); until("S.view === 'setup'", what="setup page"); pg.focus("body"); pg.keyboard.press("a"); pg.wait_for_selector(".al-panel"); pg.keyboard.press("Escape"); until("!document.getElementById('al-drw')")
+        pg.click("#proj"); until("S.view === 'project'", what="setup page"); pg.focus("body"); pg.keyboard.press("a"); pg.wait_for_selector(".al-panel"); pg.keyboard.press("Escape"); until("!document.getElementById('al-drw')")
         pg.click('.tab[data-v="offload"]'); until("S.view === 'offload' && document.querySelector('.dc')")
 
         # ---------- 4. Show jumps to the card / the drive ----------

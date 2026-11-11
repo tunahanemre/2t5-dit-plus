@@ -64,7 +64,7 @@ try:
             pg.emulate_media(reduced_motion="reduce"); res["pulse_reduced"] = pg.evaluate("(()=>{const i=document.querySelector('#pulse i');return i?getComputedStyle(i).animationName:'none'})()"); pg.emulate_media(reduced_motion="no-preference")
             pg.evaluate("document.documentElement.classList.add('powersaver')"); res["pulse_powersaver"] = pg.evaluate("getComputedStyle(document.querySelector('#pulse i')).animationName"); pg.evaluate("document.documentElement.classList.remove('powersaver')")
             # setup: earlier versions (opens in place, nothing above moves)
-            pg.evaluate("show('setup')"); pg.wait_for_selector("#pj-earlier", timeout=10000)
+            pg.evaluate("show('project')"); pg.wait_for_selector("#pj-earlier", timeout=10000)
             top0 = pg.evaluate("document.querySelector('h2.sec').getBoundingClientRect().top + document.querySelector('#pj-earlier summary').getBoundingClientRect().top")
             pg.click("#pj-earlier summary"); pg.wait_for_function("() => !document.querySelector('#pj-earlier-body').textContent.startsWith('Loading')", timeout=8000)
             top1 = pg.evaluate("document.querySelector('h2.sec').getBoundingClientRect().top + document.querySelector('#pj-earlier summary').getBoundingClientRect().top")

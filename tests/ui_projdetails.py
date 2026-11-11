@@ -44,17 +44,16 @@ try:
             pg.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
             pg.route("**/api/state", lambda r: (lambda j: (j.update(setup_needed=False), r.fulfill(json=j)))(r.fetch().json()))
             pg.goto("http://127.0.0.1:%d/" % PORT); pg.wait_for_selector(".tab"); pg.wait_for_timeout(1500)
-            pg.evaluate("show('setup')"); pg.wait_for_selector("#np-more", timeout=15000); pg.wait_for_selector("#pj-details", timeout=15000); pg.wait_for_timeout(400)
+            pg.evaluate("show('project')"); pg.wait_for_selector("#np-more", timeout=15000); pg.wait_for_selector("#pj-details", timeout=15000); pg.wait_for_timeout(1500)
             # ---- the new-project row stays short; More details is closed and expands in place
             assert pg.locator("#np-more").get_attribute("open") is None, "More details starts closed"
-            before = pg.evaluate("[document.querySelector('#np').getBoundingClientRect().top + window.scrollY, document.querySelector('#pj-details').getBoundingClientRect().top + window.scrollY]")
+            before = pg.evaluate("[document.querySelector('#np').getBoundingClientRect().top + window.scrollY]")
             pg.locator("#np-more > summary").click(); pg.wait_for_timeout(300)
-            after = pg.evaluate("[document.querySelector('#np').getBoundingClientRect().top + window.scrollY, document.querySelector('#pj-details').getBoundingClientRect().top + window.scrollY]")
+            after = pg.evaluate("[document.querySelector('#np').getBoundingClientRect().top + window.scrollY]")
             assert before == after, "expanding More details moved what is above it: %s -> %s" % (before, after)
             assert pg.locator("[data-pd-grid=pn] input").count() == 7 and pg.locator("#pn-company").count() == 1 and pg.locator("#pn-client").count() == 0, "seven fields (the client is already in the row)"
             assert not pg.locator(".dlg-bg:visible, [role=dialog]:visible").count(), "no modal"
             # ---- Edit details of the active project: grid columns, labels above, same field height
-            pg.locator("#pj-details > summary").click(); pg.wait_for_timeout(300)
             cols = pg.evaluate("getComputedStyle(document.querySelector('[data-pd-grid=pe]')).gridTemplateColumns.split(' ').length")
             assert cols == ncols, "columns at %d wide: %s" % (width, cols)
             geo = pg.evaluate("""(()=>{const lab=document.querySelector('[data-pd-grid=pe] label'),inp=lab.querySelector('input'),np=document.querySelector('#npc');
@@ -78,7 +77,7 @@ try:
             assert pg.input_value("#pn-company") == "Moto Films" and pg.input_value("#pn-dit") == "Created DIT", "last-used values are pre-filled"
             assert pg.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), "no horizontal scroll"
             if shots:
-                pg.locator("#pj-details > summary").scroll_into_view_if_needed()
+                pg.locator("#pj-details").scroll_into_view_if_needed()
                 pg.screenshot(path=os.path.join(shots, "project-details-%d.png" % width), full_page=True)
             ctx.close()
         assert not errs, errs[:3]

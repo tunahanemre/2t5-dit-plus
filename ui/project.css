@@ -1,0 +1,18 @@
+/* PROJECT TAB (project.js): one width, aligned fields, nothing jumps. Sections use the shared h2.sec + .panel look; this file only adds the few pieces that are new. */
+.pj-top .pj-now{display:flex;align-items:center;min-height:2.2em;margin-bottom:var(--s2)}
+.pj-cur{font-size:var(--t4,1.25rem);font-weight:700;overflow-wrap:anywhere}
+.pj-pick{align-items:flex-end}
+.pj-pick select{min-width:min(100%,320px);max-width:100%}
+.pj-sug{min-height:1.6em;display:flex;align-items:center;gap:var(--s2);flex-wrap:wrap;margin:4px 0}
+body[data-view="project"] #main .panel .row label.f input,body[data-view="project"] #main .panel .row label.f select{max-width:100%}
+body[data-view="project"] #main .pd-grid label.f select{width:100%}
+body[data-view="project"] #main .panel{overflow-wrap:anywhere}
+body[data-view="project"] #main table{width:100%}
+@media (max-width:560px){
+  body[data-view="project"] #main .row>label.f,body[data-view="project"] #main .row>.f{flex:1 1 100%}
+  body[data-view="project"] #main .row>label.f input,body[data-view="project"] #main .row>label.f select,body[data-view="project"] #main .row>.f .mp input{width:100%}
+  .pj-pick select{min-width:0;width:100%}
+}
+/* the object finder estimate arrives after the panel is drawn: its room is kept so the sections below do not move */
+.pj-objects .loc-est{min-height:64px}
+@media (max-width:560px){.pj-objects .loc-est{min-height:84px}}
