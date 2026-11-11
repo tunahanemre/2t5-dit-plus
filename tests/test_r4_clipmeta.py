@@ -82,7 +82,7 @@ def test_role_layouts_and_columns(lite):
     card = [x for x in th["sections"] if x.get("thumbs")][0]["thumbs"][0]["kv"]
     assert [k for k, _ in card] == columns.LAYOUTS["Thumbnail Report"] and dict(card)["Scene"] == "12A"
     h = reports2.render_html(th).decode()
-    assert "dl class=card" in h and reports2.render_pdf(th)[:5] == b"%PDF-"
+    assert "class='kv card'" in h and reports2.render_pdf(th)[:5] == b"%PDF-"
     # ignore audio clips filter on the thumbnail report
     names = [t["name"] for t in [x for x in reports2.thumb_doc(jid, opts={"ignore_audio": True})["sections"] if x.get("thumbs")][0]["thumbs"]]
     assert names == ["CLIPS/A.mov"]

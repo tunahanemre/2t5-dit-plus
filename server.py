@@ -260,7 +260,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", cache)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'")
+        if not any(k.lower() == "content-security-policy" for k, _v in extra):      # a route may state its own (the report page: one hashed inline script); two headers would AND together
+            self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'")
         for k, v in extra: self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
@@ -781,7 +782,7 @@ def _reports(q, body, h):
         k = (r["level"], r["ref"])
         if k not in names: names[k] = api.report_title(*k)
         r["title"] = names[k]
-    return {"reports": rows}
+    return {"reports": rows, **api.report_groups(rows)}
 
 @route("GET", "/api/report/(\\d+)")
 def _report(rid, q, body, h):
@@ -789,7 +790,14 @@ def _report(rid, q, body, h):
     if not r or not os.path.isfile(r["path"]): return 404, {"error": "no such report"}
     ct = {"html": "text/html; charset=utf-8", "pdf": "application/pdf", "csv": "text/csv", "json": "application/json"}[r["fmt"]]
     disp = "attachment" if q.get("download") == "1" else "inline"   # REPORT-LINKS: a browser SAVES json/csv (download=1) instead of showing them
-    return 200, open(r["path"], "rb").read(), ct, [("Content-Disposition", '%s; filename="%s"' % (disp, os.path.basename(r["path"])))]
+    data = open(r["path"], "rb").read()
+    hdr = [("Content-Disposition", '%s; filename="%s"' % (disp, os.path.basename(r["path"])))]
+    if r["fmt"] == "html":                                                          # the report's ONE inline script (the Copy buttons) runs here by its hash; nothing else may script, and nothing may leave (only the font sheet)
+        import re as _re, hashlib as _h, base64 as _b
+        m = _re.search(rb"<script>(.*?)</script>", data, _re.S)
+        sp = "'self'" if not m else "'sha256-%s'" % _b.b64encode(_h.sha256(m.group(1)).digest()).decode()
+        hdr.append(("Content-Security-Policy", "default-src 'none'; img-src data:; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src " + sp))
+    return 200, data, ct, hdr
 
 @route("GET", "/api/report/(\\d+)/where")
 def _report_where(rid, q, body, h):
@@ -1206,6 +1214,15 @@ def _cancel(jid, q, body, h):
 @route("POST", "/api/job/(\\d+)/resume")
 def _resume(jid, q, body, h):
     db.run("UPDATE job SET state='queued', reason=NULL WHERE id=? AND state='paused'", (int(jid),)); HUB.schedule(int(jid)); return {"ok": True}
+
+@route("POST", "/api/job/(\\d+)/resolve-detected")
+def _resolve_detected(jid, q, body, h):
+    """'Add <detected camera> as Cam A and file this card under it': the one prefilled step when the card's own files name the camera but the project has none."""
+    try:
+        j = HUB.resolve_detected(int(jid))
+    except (ValueError, projects.Refused) as e:
+        return 400, {"error": str(e.args[0]) if e.args else str(e)}
+    return {"ok": True, "job": j["id"], "identity": j["identity"]}
 
 @route("POST", "/api/job/(\\d+)/resolve")
 def _resolve(jid, q, body, h):

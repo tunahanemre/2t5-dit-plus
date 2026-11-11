@@ -51,7 +51,7 @@ def job_card(hub, j):
             "identity": j["identity"], "identity_reason": j.get("identity_reason"), "evidence": ((g.get("evidence") or {}).get("items") or [])[:12], "decision": g.get("decision"),
             "progress": prog, "files": j["total_files"], "bytes": j["total_bytes"], "copies": dests, "safe": state == "done" and copied, "unsafe": bool(j["unsafe"]),
             "source_verified": j["source_verified"], "alerts": alerts, "started": j.get("started"), "finished": j.get("finished"), "day_id": j["day_id"], "project_id": j["project_id"],
-            "can_resolve": j["identity"] == "unresolved", "detected": _detected(j["id"]), **_folders(j), **_safety(j)}
+            "can_resolve": j["identity"] == "unresolved", "identity_offer": _identity_offer(j), "detected": _detected(j["id"]), **_folders(j), **_safety(j)}
 
 
 def _folders(j):
@@ -116,6 +116,38 @@ def report_title(level, ref):
         if p:
             return "%s, %s" % (kind, p["name"])
     return "%s, %s" % (kind, ref)
+
+
+def report_groups(rows):
+    """For the Reports tab: every report row gets job_id / day_id, and `jobs` / `days` describe them:
+    a job = the card name with the camera the card's own files name ('GoPro HERO8 Black · Untitled'), start-end time, the Copy A / B drive names, files and bytes; a day = D01 and its date."""
+    import re
+    from . import ident
+    jobs, days = {}, {}
+    for r in rows:
+        ref = str(r.get("ref") or "")
+        m = re.match(r"^job(\d+)(?:-.+)?$", ref)
+        d = re.match(r"^day(\d+)$", ref)
+        r["job_id"] = int(m.group(1)) if m else None
+        r["day_id"] = int(d.group(1)) if d else None
+        if m and r["job_id"] not in jobs:
+            j = db.one("SELECT j.id, j.day_id, j.card_label, j.source_name, j.started, j.finished, j.total_files, j.total_bytes, j.guess_json, j.identity, cam.label cam FROM job j LEFT JOIN camera cam ON cam.id=j.camera_id WHERE j.id=?", (r["job_id"],))
+            if not j:
+                continue
+            try:
+                det = ident.detect(((json.loads(j.get("guess_json") or "{}")).get("evidence") or {}).get("items") or [])
+            except ValueError:
+                det = None
+            dests = db.q("SELECT d.role, dr.name drive FROM job_dest d LEFT JOIN drive dr ON dr.id=d.drive_id WHERE d.job_id=? AND d.state='complete' ORDER BY d.role", (j["id"],))
+            jobs[r["job_id"]] = {"id": j["id"], "day_id": j["day_id"], "card": j["card_label"] or j["source_name"], "camera": j.get("cam") or (det or {}).get("label") or "", "started": j.get("started"), "finished": j.get("finished"),
+                                 "files": j["total_files"], "bytes": j["total_bytes"], "copies": [{"role": x["role"], "drive": x["drive"]} for x in dests]}
+    for r in rows:
+        did = r["day_id"] or (jobs.get(r["job_id"]) or {}).get("day_id")
+        if did and did not in days:
+            dd = db.one("SELECT id, n, date FROM shoot_day WHERE id=?", (did,))
+            if dd:
+                days[did] = {"id": dd["id"], "n": dd["n"], "date": dd["date"]}
+    return {"jobs": {str(k): v for k, v in jobs.items()}, "days": {str(k): v for k, v in days.items()}}
 
 
 _NC = {}                     # (mount, name, uuid) -> (checked at, reason or None)
@@ -285,6 +317,14 @@ def _slate_brief(m):
             "fields": {k: v.get("v") for k, v in (s.get("fields") or {}).items()}, "text": s.get("text")}
 
 
+def _identity_offer(j):
+    try:
+        from . import chain
+        return chain.Hub.detected_offer(None, j)
+    except Exception:
+        return None
+
+
 def _detected(job_id):
     try:
         from . import camprofile
@@ -419,7 +459,8 @@ def library_page(q=None, limit=300, offset=0, job=None):
             for d in dests:
                 copies[d["role"]] = d["state"] if copies.get(d["role"], d["state"]) == d["state"] else "mixed"
             durs = [metas[(jid, x)].get("technical", {}).get("duration") for x in tk["members"] if x in rs and metas[(jid, x)].get("technical", {}).get("duration")]
-            out.append({"job_id": jid, "rel": r["rel"], "name": takes.title(tk) if len(allr) > 1 else m.get("name"), "parts": len(allr), "take": tk["kind"] if len(allr) > 1 else None,
+            out.append({"job_id": jid, "rel": r["rel"], "name": takes.title(tk) if (len(allr) > 1 or tk.get("gopro")) else m.get("name"), "parts": len(allr), "take": tk["kind"] if len(allr) > 1 else None,
+                        "sub": ((tk.get("gopro") or {}).get("line") or "") + ((" · " + tk["gopro"]["note"]) if (tk.get("gopro") or {}).get("note") else ""), "camera_audio": (tk.get("gopro") or {}).get("audio") or [],
                         "camera": (m.get("camera") or {}).get("label"), "lens": m.get("lens"), "operator": m.get("operator"), "roll": m.get("roll"),
                         "day": m.get("shooting_day"), "codec": t.get("codec"), "res": ("%sx%s" % (t.get("width"), t.get("height"))) if t.get("width") else None, "fps": t.get("fps"), "fps_flag": t.get("fps_flag"), "fps_expected": t.get("fps_expected"),
                         "duration": sum(float(d) for d in durs) if len(durs) > 1 else t.get("duration"), "tc": t.get("timecode"), "checksum": (m.get("checksum") or {}).get("value"),

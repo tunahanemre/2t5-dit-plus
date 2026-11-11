@@ -68,6 +68,12 @@ html{scroll-padding-top:calc(var(--hdr-h) + var(--bars-h,0px) + var(--s3));scrol
 h2.sec{cursor:pointer;user-select:none}
 h2.sec .cl-t{display:inline-flex;align-items:center;justify-content:center;flex:none;width:28px;height:28px;margin:0 6px 0 -4px;padding:0;border:0;background:none;color:var(--muted)}
 h2.sec .cl-t:hover,h2.sec .cl-t:focus-visible{color:var(--ink);background:var(--surface2)}
+/* a section header that is a <details> summary (Report setup): ONE chevron, the same look as every other section's; the native marker is hidden */
+summary:has(>h2.sec){list-style:none;display:flex;align-items:center;cursor:pointer}
+summary:has(>h2.sec)::-webkit-details-marker{display:none}
+summary:has(>h2.sec)::before{content:"";flex:none;width:7px;height:7px;margin:0 16px 0 9px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(-45deg);transition:transform .16s var(--ease)}
+details[open]>summary:has(>h2.sec)::before{transform:rotate(45deg)}
+summary:has(>h2.sec):hover::before{border-color:var(--ink)}
 h2.sec .cl-t svg{width:16px;height:16px;transition:transform .16s var(--ease)}
 h2.sec .cl-t[aria-expanded="false"] svg{transform:rotate(-90deg)}
 .sx[data-collapsed]>:not(h2.sec){display:none!important}

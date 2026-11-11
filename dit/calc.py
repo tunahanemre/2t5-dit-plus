@@ -186,6 +186,43 @@ def suggest(camera, n=6):
     return [x for s, x in scored if s][:n]
 
 
+def _res_label(w, h):
+    """The resolution word the library's web rows use ('2.7K 16:9') for a frame size, or None."""
+    try:
+        w, h = int(w), int(h)
+    except (TypeError, ValueError):
+        return None
+    k = "1080p" if w <= 2000 else "2.7K" if w <= 2900 else "4K" if w <= 4200 else "5K" if w <= 5200 else "5.3K" if w <= 5500 else "8K" if w >= 7000 else None
+    asp = "16:9" if abs(w / h - 16 / 9) < 0.08 else "4:3" if abs(w / h - 4 / 3) < 0.06 else None
+    return (k, asp) if k and asp else None
+
+
+def ceiling_for(camera, w, h, fps=None, codec=None):
+    """The library's bitrate CEILING for a camera at a frame size (rows that carry only a resolution word, e.g. GoPro). The maker publishes one ceiling per size, the same at
+    every frame rate, so a rate the library does not list (50 fps) still has the ceiling of its size. -> {mbps, GB_min, family, resolution, fps_listed, fps_exact, source, method} or None."""
+    rl = _res_label(w, h)
+    if not rl or not camera:
+        return None
+    rows = []
+    for e in formats(camera):
+        if e.get("w") or not e.get("resolution"):
+            continue                                                     # rows with real sizes are the scaled ones, handled by rate()
+        if e["resolution"].split()[:2] != [rl[0], rl[1]]:
+            continue
+        cd = _norm(e.get("codec"))
+        if codec and not (("264" in cd and "264" in _norm(codec)) or (("265" in cd or "hevc" in cd) and ("265" in _norm(codec) or "hevc" in _norm(codec)))):
+            continue
+        rows.append(e)
+    if not rows:
+        return None
+    exact = [e for e in rows if fps and e.get("fps") and abs(float(fps) - e["fps"]) < 0.005]
+    pick = (exact or sorted(rows, key=lambda e: (abs(float(fps or 0) - (e.get("fps") or 0)), e["rank"])))[0]
+    listed = sorted({e["fps"] for e in rows if e.get("fps")})
+    mb = float(pick["mbps"])
+    return {"mbps": mb, "GB_min": round(mb * 60 / 8 / 1000, 4), "family": pick.get("family"), "resolution": pick["resolution"], "fps_listed": listed, "fps_exact": bool(exact),
+            "source": pick.get("source"), "method": pick.get("method"), "ceiling": "ceiling" in str(pick.get("note", "")).lower()}
+
+
 def rate(camera=None, codec=None, res=None, fps=None, setting=None, audio_ch=0):
     """One setup -> Mbps, MB/s, GB per recorded minute and hour, source, rank. Prefers the maker's own published row; scales only where the row allows it."""
     def pool(partial):

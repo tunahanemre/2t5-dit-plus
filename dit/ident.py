@@ -111,10 +111,16 @@ def read_evidence(mount, max_clips=3):
             ev["items"].append({"kind": kind, "field": field, "value": str(value), "source": source})
     files = list(_walk(mount))
     names = [os.path.basename(f) for f in files]
+    from . import gopro
+    gp = any((gopro.parse(n) or {}).get("kind") in ("video", "proxy", "thumb", "audio", "photo", "series", "raw") for n in names)      # GoPro's own names are specific; the generic DCIM / any-.WAV rules must not outvote them
     for r in FORMAT_RULES:
         hit = [m for m in r["markers"] if os.path.isdir(os.path.join(mount, m))]
         nm = re.compile(r["naming"], re.I)
         named = [n for n in names if nm.search(n)]
+        if gp and r["id"] in ("canon-eos", "dcim-camera", "phone", "dji", "insta360"):
+            continue
+        if gp and r["id"] == "recorder":
+            named = [n for n in named if not gopro.is_camera_audio(n)]          # the RAW-audio .WAV of a GoPro take is the camera's own sound, not a sound recorder
         if (hit and r["id"] not in ("dji", "gopro", "phone", "insta360", "canon-eos", "dcim-camera")) or named:
             if r["id"] in ("dji", "gopro", "phone", "insta360", "canon-eos", "dcim-camera") and not named:
                 continue
@@ -247,8 +253,28 @@ def decide(ev, cameras, card_camera_id=None):
                 "reason": ("card and files agree: " + clear["why"]) if clear else "registered card; the files name no camera to contradict it"}
     if clear:
         return {"action": "start", "camera": clear["camera"], "level": "files-only", "reason": "unknown card, but the files identify %s: %s" % (clear["camera"]["label"], clear["why"])}
+    det = detect(ev.get("items") or [])
+    if det:                                                       # the card's own files name the camera: say so; what is missing is a project camera to file it under
+        return {"action": "ask", "camera": None, "level": "detected", "detected": det,
+                "reason": "%s was detected from the card's own files (%s), but this project has no camera for it yet." % (det["label"], "; ".join(det["basis"][:2]))}
     return {"action": "ask", "camera": None, "level": "none",
             "reason": "no registered card and the files do not clearly name one camera" + ("" if not ms else " (weak hints: " + "; ".join(m["why"] for m in ms[:3]) + ")")}
+
+
+def detect(items):
+    """The camera the card's OWN files name, from stored evidence rows: {label, maker, model, basis[], overruled[]} or None.
+    A model in a sidecar (MISC/version.txt, Sony MEDIAPRO.XML ...) and the clip metadata outweigh folder and file-name guesses: a generic DCIM / naming match for
+    another maker (Canon EOS, a sound recorder) is listed as overruled, never as the answer."""
+    from . import gopro
+    g = gopro.identity(items)
+    if g:
+        return g
+    for e in items or []:
+        if e.get("kind") == "sidecar" and e.get("field") == "model" and e.get("value"):
+            over = [x for x in items if x.get("kind") == "folder/naming" and x.get("value")]
+            return {"maker": None, "model": e["value"], "label": e["value"], "basis": ["camera model “%s” in %s" % (e["value"], e.get("source"))],
+                    "overruled": ["%s (from %s)" % (x["value"], x.get("source")) for x in over]}
+    return None
 
 
 # ---------------------------------------------------------------------------------------------------------------------------------------

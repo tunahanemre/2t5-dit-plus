@@ -62,7 +62,7 @@
     try {
       const m = document.getElementById('main'); if (!m) return;
       $$('h2.sec', m).forEach((h) => {
-        if (h.closest('.dlg, .drw')) return;
+        if (h.closest('.dlg, .drw, summary')) return;          /* a heading inside a <details> summary has the summary's own single chevron (no second toggle) */
         let t = h.querySelector(':scope > .cl-t');
         if (!t) {
           t = document.createElement('button'); t.type = 'button'; t.className = 'cl-t'; t.innerHTML = CHEV;

@@ -147,7 +147,7 @@ def takes_payload(pid, day_id=None):
             continue
         seen.add((jid, tk["id"]))
         out.append({"id": "%d|%s" % (jid, tk["id"]), "title": takes.title(tk), "kind": tk["kind"], "basis": tk["basis"], "note": tk["note"], "flags": tk["flags"],
-                    "members": ["%d|%s" % (jid, m) for m in tk["members"]], "sidecars": tk["sidecars"]})
+                    "members": ["%d|%s" % (jid, m) for m in tk["members"]], "sidecars": tk["sidecars"], "camera_audio": (tk.get("gopro") or {}).get("audio") or []})
     return {"takes": out}
 
 

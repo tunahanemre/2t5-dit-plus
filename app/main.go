@@ -66,7 +66,7 @@ func main() {
 		Bind:      []interface{}{&Shell{a: a}}, // REPORT-LINKS: window.go.main.Shell.{OpenURL,OpenReport,Reveal}
 		Mac: &mac.Options{
 			TitleBar:   mac.TitleBarDefault(),
-			About:      &mac.AboutInfo{Title: "2T5 DIT+", Message: "by 2T5 Film\nOn-set data offload, checked copies and reports.\n2t5.co", Icon: icon},
+			About:      &mac.AboutInfo{Title: "2T5 DIT+", Message: "On-set data offload, checked copies and reports.\n2t5.co", Icon: icon},
 			Appearance: mac.DefaultAppearance,
 		},
 	})

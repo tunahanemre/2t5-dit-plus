@@ -1,5 +1,5 @@
 'use strict';
-/* 2T5 DIT+ branding: the About panel (opened from the header logo) and the "2T5 DIT+ by 2T5 Film" card that tops "Get this Mac ready".
+/* 2T5 DIT+ branding: the About panel (opened from the header logo) and the "2T5 DIT+" card that tops "Get this Mac ready".
    DITBrand.card('about' | 'ready') returns the card markup, so any screen can show it; the first-run screen (feature/first-run-ui) gets it without an edit here or there:
    when a page whose title is "Get this Mac ready" appears, the compact card is put above it. Classic script: uses KIT (kit.js) when present. */
 (() => {
@@ -10,7 +10,7 @@
   fetch('/api/state', { cache: 'no-store' }).then((r) => r.json()).then((s) => showDonate(s && s.settings && s.settings.sponsors_live === true)).catch(() => {});
   const mark = () => '<span class="mk" role="img" aria-label="2T5 Film logo"></span>';
   /* the 2T5 lockup, the same as 2T5 DECK+: the mark, FILM as live text (wide tracking), a smaller muted 2t5.co that is the link to the website */
-  const lockup = () => `<span class="lk">${mark()}<span class="lk-film">FILM</span><a class="lk-url" href="${SITE}" target="_blank" rel="noopener noreferrer" data-brand-link>2t5.co</a></span>`;
+  const lockup = () => `<span class="lk">${mark()}<a class="lk-url" href="${SITE}" target="_blank" rel="noopener noreferrer" data-brand-link>2t5.co</a></span>`;
   function links() {
     return `<nav class="a-links" aria-label="2T5 Film links">${LINKS.map(([t, u, k]) => `<a href="${u}" target="_blank" rel="noopener noreferrer"${k === 'Donate' ? ' class="spons" title="Donate to 2T5 DIT+" aria-label="Donate to 2T5 DIT+"' + (sponsorsLive ? '' : ' hidden') : ''} data-brand-link>${t}</a>`).join('')}</nav>`;
   }
@@ -18,7 +18,7 @@
     const ready = mode === 'ready';
     return `<section class="about${ready ? ' ready' : ''}" aria-label="About 2T5 DIT+">
       <div class="a-logo">${lockup()}</div>
-      <div class="a-txt"><h3>2T5 DIT+</h3><p class="a-by">by <b>2T5 Film</b>${ready ? '' : '. On-set data offload, checked copies and reports for film crews.'}</p>${links()}${ready ? '' : '<p class="a-ver" id="a-ver"></p>'}</div>
+      <div class="a-txt"><h3>2T5 DIT+</h3><p class="a-by">${ready ? "" : "On-set data offload, checked copies and reports for film crews."}</p>${links()}${ready ? '' : '<p class="a-ver" id="a-ver"></p>'}</div>
     </section>`;
   }
   function about() {

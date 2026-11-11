@@ -4,7 +4,7 @@ A free, open-source Mac app that offloads camera cards safely: two verified copi
 
 > **Apple Silicon Macs (M1 or later) only.** There is no Intel build.
 
-Made by 2T5 Film for working DoPs and DITs. MIT licence. English only.
+For working DoPs and DITs. MIT licence. English only.
 
 ## What it does
 

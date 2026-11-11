@@ -65,6 +65,19 @@ function detectedHtml(d, family) {
 }
 
 /* ---------- action cards ---------- */
+/* one readable local format for any ISO stamp shown to a person: "11 Nov 2026, 12:50". A naive stamp is local time; a trailing Z is UTC and is converted. */
+function localTs(s) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?(Z)?/.exec(String(s || ''));
+  if (!m) return String(s || '');
+  const d = m[7] ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0))) : new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0));
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getDate()} ${MON[d.getMonth()]} ${d.getFullYear()}, ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+/* the evidence of a camera rule as small chips: "cards ✓ · fs ✓ · naming ? ..." (official doc and sample file = ✓, unverified = ?); the word is the tooltip */
+function evChips(ev) {
+  return Object.entries(ev || {}).map(([k, x]) => `<span class="evc ${x === 'unverified' ? 'ev-q' : 'ev-ok'}" title="${esc(k)}: ${esc(x)}">${esc(k)}&nbsp;${x === 'unverified' ? '?' : '✓'}</span>`).join(' ');
+}
 function cls(c) { return c.safe ? 'safe' : (c.state === 'one_copy' || c.state === 'attention' || c.state === 'mhl_error' || c.state === 'failed' || c.state === 'blocked') ? 'badc' : (c.state === 'paused' || c.state === 'waiting' || c.state === 'waiting_copy' || c.identity === 'unresolved') ? 'warnc' : ''; }
 function copiesHtml(c) {
   return '<div class="copies">' + (c.copies || []).map((d) => {
@@ -102,7 +115,12 @@ function cardCard(c) {
   if (c.state === 'waiting' && !setup) notes += `<div class="note warn" data-waiting><b>Waiting for a backup drive.</b> Nothing has been copied. ${(S.st && S.st.settings && S.st.settings.card_start === 'auto') ? 'It starts by itself when a backup drive is connected.' : 'Connect or choose a backup drive, then press Start offload.'}${(c.backup_choices || []).length ? ' Choose one below.' : ''}</div>`;
   if (c.state === 'paused' || c.state === 'blocked') notes += `<div class="note">${esc(c.reason || '')}</div>`;
   if (c.detected && c.detected.line) notes += detectedHtml(c.detected, c.family);
-  if (c.identity === 'unresolved' && c.copied) notes += `<div class="note"><b>Copied, identity needs you.</b> ${esc(c.identity_reason || '')} Filed under _UNRESOLVED on both drives until you choose.</div>`;
+  if (c.identity === 'unresolved' && c.copied) {
+    const why = String(c.identity_reason || '').trim().replace(/[^.!?]$/, '$&.');          /* a sentence always ends with a period (the old text ran into "Filed under") */
+    notes += c.identity_offer
+      ? `<div class="note"><b>Copied.</b> ${esc(c.identity_offer.label)} was detected from the card's own files; this project has no camera for it yet. Filed under _UNRESOLVED on both drives until you add it.</div>`
+      : `<div class="note"><b>Copied, identity needs you.</b> ${esc(why)} Filed under _UNRESOLVED on both drives until you choose.</div>`;
+  }
   /* the card-safety and sound-sync alert kinds live in the alerts drawer and in the tile's fixed row and chips: never as a note block (the tile must not grow or shrink when one is raised) */
   const TILE_QUIET = ['one_copy', 'no_drive', 'unresolved_identity', 'safe', 'decode_failed', 'decode_warn', 'clearance_withdrawn', 'clearance_invalid', 'gaps_open', 'gaps_at_close', 'sync_unmatched_picture', 'sync_unmatched_sound', 'sync_waiting', 'sync_sound_card', 'sync_drift', 'sync_tc_jam', 'sync_not_placed'];
   (c.alerts || []).filter((a) => !TILE_QUIET.includes(a.kind)).forEach((a) => { notes += `<div class="note ${a.level === 'bad' ? 'bad' : ''}">${esc(a.text)}</div>`; });
@@ -116,7 +134,8 @@ function cardCard(c) {
     } else {
       if (c.state === 'running') btn.push(`<button class="btn" data-a="pause" data-id="${c.job_id}">Pause</button>`);
       if (c.job_id && ['paused', 'blocked', 'failed', 'one_copy', 'attention', 'mhl_error', 'waiting'].includes(c.state)) btn.push(`<button class="btn${c.state === 'mhl_error' ? ' pri' : ''}" data-a="retry" data-id="${c.job_id}">${c.state === 'mhl_error' ? 'Retry MHL' : 'Retry'}</button>`);
-      if (c.can_resolve) btn.push(`<button class="btn pri" data-a="resolve" data-id="${c.job_id}">Choose camera</button>`);
+      if (c.can_resolve && c.identity_offer) btn.push(`<button class="btn pri" data-a="resolvedet" data-id="${c.job_id}">Add ${esc(c.identity_offer.label)} as ${esc(c.identity_offer.camera_label)} and file this card under it</button>`);
+      if (c.can_resolve) btn.push(`<button class="btn${c.identity_offer ? '' : ' pri'}" data-a="resolve" data-id="${c.job_id}">Choose camera</button>`);
     }
   }
   if (c.job_id && !S.ro) btn.push(`<button class="btn" data-a="mkproxy" data-id="${c.job_id}" title="Make proxies or dailies of this card">Proxies</button>`);
@@ -248,7 +267,7 @@ const OFF_HEAD = '<tr><th>Camera</th><th>Card</th><th>Roll</th><th>Files</th><th
 /* one row of the offload tables (Earlier offloads, and the read-only hidden ones) */
 function offRow(c, hidden) {
   const ro = hidden ? '' : (c.can_resolve && !S.ro ? `<button class="btn" data-a="resolve" data-id="${c.job_id}">Choose camera</button>` : '');
-  return `<tr${hidden ? ' data-hidden-row' : ''}><td>${esc(c.camera || 'UNRESOLVED')}</td><td>${esc(c.card_label || c.source_name)}${window.DITFolders ? DITFolders.cardCell(c) : ''}</td><td>${esc(c.roll || '')}</td><td>${c.files}</td><td>${fb(c.bytes)}</td><td>${esc(c.label)}${c.identity === 'unresolved' && !hidden ? ' · identity needs you' : ''}${hidden ? `<span class="chip del-chip" data-del-chip title="${esc(c.project_name ? 'Project ' + c.project_name + (c.deleted_at ? ', deleted ' + deletedWhen(c.deleted_at) : '') : 'Deleted project')}">Deleted project</span>` : delChip(c)}</td><td>${esc(c.clearance ? c.clearance.text : '')}</td><td>${ro}${c.clearance && c.clearance.state !== 'not_ready' ? `<button class="btn" data-a="clearance" data-id="${c.job_id}">Clearance</button>` : ''}<button class="btn" data-a="jobreport" data-id="${c.job_id}">Report</button></td></tr>`;
+  return `<tr data-offrow="${c.job_id}"${hidden ? ' data-hidden-row' : ''}><td>${esc(c.camera || 'UNRESOLVED')}</td><td>${esc(c.card_label || c.source_name)}${window.DITFolders ? DITFolders.cardCell(c) : ''}</td><td>${esc(c.roll || '')}</td><td>${c.files}</td><td>${fb(c.bytes)}</td><td>${esc(c.label)}${c.identity === 'unresolved' && !hidden ? ' · identity needs you' : ''}${hidden ? `<span class="chip del-chip" data-del-chip title="${esc(c.project_name ? 'Project ' + c.project_name + (c.deleted_at ? ', deleted ' + deletedWhen(c.deleted_at) : '') : 'Deleted project')}">Deleted project</span>` : delChip(c)}</td><td>${esc(c.clearance ? c.clearance.text : '')}</td><td>${ro}${c.clearance && c.clearance.state !== 'not_ready' ? `<button class="btn" data-a="clearance" data-id="${c.job_id}">Clearance</button>` : ''}<button class="btn" data-a="jobreport" data-id="${c.job_id}">Report</button></td></tr>`;
 }
 /* "2026-11-08T10:00:00.000Z" -> "8 Nov 2026, 10:00" in local time; an unreadable value is shown as it came */
 function deletedWhen(iso) { const t = Date.parse(iso); return t ? new Date(t).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) : String(iso || ''); }
@@ -282,23 +301,65 @@ function banner(st) {
 }
 /* "2026-11-08T18:19:14" -> "8 Nov, 18:19" (local time; the raw text stays in the tooltip) */
 function madeAt(iso) { const t = Date.parse(iso); return t ? new Date(t).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false }) : String(iso || ''); }
-async function viewReports() {
-  const j = await api('/reports'); const by = {};
+/* MADE REPORTS grouped by day, then by offload: the day's own reports at the day level; every offload has a header
+   (camera + card, start-end, Copy A / B drives, files and size) that jumps to Offload > Earlier offloads, with its card report, clip list and thumbnail sheet under it. A revision is "Rev 2" with the older
+   ones in an expandable row. */
+const REP_KIND = { card: 'Card report', thumbs: 'Thumbnail sheet', clips: 'Clip list', day: 'Day report', project: 'Project report', clip: 'Clip report', volume: 'Drive report', contact: 'Contact sheet' };
+const hhmm = (s) => { const m = /[T ](\d{2}:\d{2})/.exec(String(s || '')); return m ? m[1] : ''; };
+function repGroups(j) {
+  const jobs = j.jobs || {}, days = j.days || {}, by = {};
   j.reports.forEach((r) => { const k = r.level + ' · ' + r.ref; (by[k] = by[k] || []).push(r); });
+  const items = Object.entries(by).map(([k, rs]) => { const rev = Math.max(...rs.map((r) => r.rev)); const cur = rs.filter((r) => r.rev === rev); const olds = [...new Set(rs.filter((r) => r.rev < rev).map((r) => r.rev))].sort((a, b) => b - a);
+    return { k, rs, rev, cur, lr: cur[0], olds }; });
+  const G = {}, other = [];
+  items.forEach((it) => {
+    const jb = it.lr.job_id ? jobs[it.lr.job_id] : null, did = it.lr.day_id || (jb && jb.day_id);
+    if (!did || !days[did]) { other.push(it); return; }
+    const g = (G[did] = G[did] || { day: days[did], items: [], jobs: {} });
+    if (it.lr.job_id) (g.jobs[it.lr.job_id] = g.jobs[it.lr.job_id] || []).push(it); else g.items.push(it);
+  });
+  return { G, other, jobs };
+}
+function repRow(it) {
+  const lay = /\(([^)]+) layout\)/.exec(it.lr.title || ''), nm = (REP_KIND[it.lr.level] || it.lr.title || it.k) + (lay ? ' (' + lay[1] + ')' : '');
+  const full = it.lr.title || nm;
+  const rv = `<span class="rv-n">Rev ${it.rev}</span>${it.olds.length ? ` <button type="button" class="rv-t" data-a="revtoggle" data-k="${esc(it.k)}" aria-expanded="false" title="Show the earlier revisions (they are kept)">${it.olds.length} earlier</button>` : ''}`;
+  const old = it.olds.map((n) => `<tr class="rv-old" data-rvk="${esc(it.k)}" hidden><td class="mut">${esc(nm)}</td><td>Rev ${n}</td><td>${DITLinks.buttons(it.rs.filter((r) => r.rev === n), full + ' r' + n)}</td><td class="mt" title="${esc(it.rs.find((r) => r.rev === n).created)}">${esc(madeAt(it.rs.find((r) => r.rev === n).created))}</td><td></td></tr>`).join('');
+  return `<tr class="rg-r"><td class="rg-t"><b>${esc(nm)}</b></td><td class="rg-v">${rv}</td><td>${DITLinks.buttons(it.cur, full + ' r' + it.rev) /* REPORT-LINKS */}</td><td class="mt" title="${esc(it.cur[0].created)}">${esc(madeAt(it.cur[0].created))}</td><td>${delBtn('report', it.lr.id, full + ' r' + it.rev)}</td></tr>${old}`;
+}
+function repJobHead(jb) {
+  const who = [jb.camera, jb.card].filter(Boolean).join(' · ');
+  const t = hhmm(jb.started) && hhmm(jb.finished) ? hhmm(jb.started) + '–' + hhmm(jb.finished) : hhmm(jb.started);
+  const cp = (jb.copies || []).map((c) => `<span class="nb">Copy ${esc(c.role)} ${esc(c.drive || '')}</span>`).join(' ');
+  return `<tr class="rg-h" data-a="gotojob" data-id="${jb.id}"><td colspan="5"><button type="button" class="rg-n" data-a="gotojob" data-id="${jb.id}" title="Show this offload in Offload, Earlier offloads">${esc(who || 'Offload')}</button>
+    <span class="rg-m">${t ? `<span class="nb">${esc(t)}</span>` : ''}${cp}<span class="nb">${jb.files} files · ${esc(fb(jb.bytes))}</span></span></td></tr>`;
+}
+async function viewReports() {
+  const j = await api('/reports');
+  const { G, other, jobs } = repGroups(j);
   const proj = S.st.project, day = S.st.day;
-  const rows = Object.entries(by).map(([k, rs]) => { const rev = Math.max(...rs.map((r) => r.rev)); const lr = rs.find((r) => r.rev === rev); const nm = lr.title || k; return `<tr><td><b>${esc(nm)}</b></td><td>${rev > 1 ? 'Revision ' + rev + ' (earlier ones kept)' : 'First version'}</td><td>${DITLinks.buttons(rs.filter((r) => r.rev === rev), nm + ' r' + rev) /* REPORT-LINKS */}</td><td title="${esc(rs[0].created)}">${esc(madeAt(rs[0].created))}</td><td>${delBtn('report', lr.id, nm + ' r' + rev)}</td></tr>`; }).join('');
+  const dayIds = Object.keys(G).sort((a, b) => (G[b].day.date + String(G[b].day.n).padStart(4, '0')).localeCompare(G[a].day.date + String(G[a].day.n).padStart(4, '0')));
+  let rows = '';
+  dayIds.forEach((id) => {
+    const g = G[id], d = g.day;
+    rows += `<tr class="rg-day"><td colspan="5">D${String(d.n).padStart(2, '0')} · ${esc(d.date)}</td></tr>${g.items.map(repRow).join('')}`;
+    Object.keys(g.jobs).sort((a, b) => String(jobs[a].started || '').localeCompare(String(jobs[b].started || ''))).forEach((jid) => { rows += repJobHead(jobs[jid]) + g.jobs[jid].map(repRow).join(''); });
+  });
+  if (other.length) rows += `<tr class="rg-day"><td colspan="5">Project and other</td></tr>${other.map(repRow).join('')}`;
   $('#main').innerHTML = `<div class="row" style="margin-top:0">${S.ro ? '' : '<button class="btn pri big" id="mk-open" data-a="makereport">Make report</button><button class="btn big" id="nle-open" data-a="nle" title="Video + synced sound to Final Cut, Premiere, Resolve, Avid or an EDL">Export to NLE</button>'}${S.ro ? '' : `${day ? `<button class="btn big" data-a="closeday" data-id="${day.id}" title="Report, handover folder and summary for the day">Close day</button><button class="btn big" data-a="reverifyday" data-id="${day.id}" title="Read every verified file again and compare it with the MHL">Re-check day</button>` : ''}`}</div>
   <div id="mkres" class="mklist"></div><div class="muted" id="rvres" role="status"></div>
-  <h2 class="sec">Made reports</h2>${rows ? `<table><tr><th>Report</th><th>Revision</th><th>Open</th><th>Made</th><th></th></tr>${rows}</table>` : `<div class="panel list-empty">No reports yet. Press <b>Make report</b>, or offload a card: the first one builds a report by itself.</div>`}${await deletedList('reports')}`;
+  <h2 class="sec">Made reports</h2>${rows ? `<div class="tw"><table class="rtab"><thead><tr><th>Report</th><th>Revision</th><th>Open</th><th>Made</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : `<div class="panel list-empty">No reports yet. Press <b>Make report</b>, or offload a card: the first one builds a report by itself.</div>`}${await deletedList('reports')}`;
 }
+
+
 async function viewSetup() {
   /* Settings > Setup keeps only what is app-wide: this Mac, the gear list, the built-in camera models, guard rails. Everything about one project lives in the Project tab. */
   const gear = await api('/gear'); const cat = await api('/camera-catalogue');
   S.proj = S.st.project ? await api('/project/' + S.st.project.id) : null;
   const disabled = S.ro ? 'disabled' : '';
   $("#main").innerHTML = `${window.DITReady ? DITReady.panel() : ""}<div class="muted small" id="pj-moved" style="grid-column:1/-1">Project settings moved to the <button type="button" class="linkbtn" data-go="project">Project tab</button>.</div>
-  ${gear.assets_url ? `<h2 class="sec">Gear</h2><div class="panel"><div class="row"><button class="btn" data-a="gearrefresh" ${disabled}>Refresh gear list</button><span class="muted">${gear.gear.length} items saved · last refresh ${esc(gear.last_refresh || 'never')} · ${gear.pending} added on set, waiting to be sent to the gear list</span></div></div>` : ''}
-  <h2 class="sec">Camera models (built in)</h2><details class="panel sec2"><summary>Show the ${cat.models.length} models we know</summary><table><tr><th>Model</th><th>Gear items (serial)</th><th>Card slots</th><th>File systems</th><th>HFS+</th><th>Split / spanned clips</th><th>Rule</th><th>Evidence</th></tr>${cat.models.map((m) => `<tr><td>${esc(m.brand)} ${esc(m.model)}</td><td>${m.units.length ? m.units.map((o) => esc(o.code || o.uid) + ' · ' + (o.serial ? esc(o.serial) : '<span class="muted">no serial in the gear list</span>')).join('<br>') : ''}</td><td>${esc(m.slots)}</td><td>${esc(m.fs)}</td><td>${m.hfs ? 'yes' : 'no'}</td><td>${esc(m.split)}</td><td>${esc(m.rule)}</td><td>${Object.entries(m.ev).map(([k, x]) => esc(k) + ': ' + esc(x)).join('<br>')}</td></tr>`).join('')}</table><div class="muted small">Evidence words: official doc, sample file, unverified. No real camera sample has been opened yet.</div></details>`;
+  ${gear.assets_url ? `<h2 class="sec">Gear</h2><div class="panel"><div class="row"><button class="btn" data-a="gearrefresh" ${disabled}>Refresh gear list</button><span class="muted">${gear.gear.length} items saved · last refresh ${esc(gear.last_refresh ? localTs(gear.last_refresh) : 'never')} ·${gear.pending} added on set, waiting to be sent to the gear list</span></div></div>` : ''}
+  <h2 class="sec">Camera models (built in)</h2><details class="panel sec2"><summary>Show the ${cat.models.length} models we know</summary><table><tr><th>Model</th><th>Gear items (serial)</th><th>Card slots</th><th>File systems</th><th>HFS+</th><th>Split / spanned clips</th><th>Rule</th><th>Evidence</th></tr>${cat.models.map((m) => `<tr><td>${esc(m.brand)} ${esc(m.model)}</td><td>${m.units.length ? m.units.map((o) => esc(o.code || o.uid) + ' · ' + (o.serial ? esc(o.serial) : '<span class="muted">no serial in the gear list</span>')).join('<br>') : ''}</td><td>${esc(m.slots)}</td><td>${esc(m.fs)}</td><td>${m.hfs ? 'yes' : 'no'}</td><td>${esc(m.split)}</td><td>${esc(m.rule)}</td><td class="evs">${evChips(m.ev)}</td></tr>`).join('')}</table><div class="muted small">Evidence words: official doc, sample file, unverified. No real camera sample has been opened yet.</div></details>`;
 }
 
 /* Settings is a rail tab with five pages (Setup, Alerts, Group, Agents, System); Sync is a rail tab with two (Lanes, Match). "settings" / "sync" alone open the page this viewer used last. */
@@ -493,7 +554,7 @@ document.addEventListener('change', async (e) => { const k = e.target.dataset &&
 /* Telegram tier: completions and failures only (default) or everything. The bell always shows every alert. */
 document.addEventListener('change', async (e) => { if (e.target.name !== 'tg-mode') return; const r = await act('/settings', { telegram_mode: e.target.value }, 'Saved'); if (!r) return show('alerts'); });
 document.addEventListener('click', async (e) => {
-  const b = e.target.closest('button'); if (!b) return; const a = b.dataset.a, id = b.dataset.id;
+  const b = e.target.closest('button') || e.target.closest('tr.rg-h'); if (!b) return; const a = b.dataset.a, id = b.dataset.id;          /* tr.rg-h: a report group header row jumps to its offload */
   if (b.id === 'proj') return;                                                                  /* the project switcher (projswitch.js) opens the menu */
   if (b.id === 'theme' || b.dataset.themeSet) return;
   if (b.closest('#stat') && window.DITMacs && DITMacs.click(b)) return;                                  /* a Mac icon: the popup with its Tailscale details (macs.js) */
@@ -510,6 +571,7 @@ document.addEventListener('click', async (e) => {
     case 'pause': return act(`/job/${id}/pause`, {}, 'Pausing');
     case 'retry': return act(`/job/${id}/retry`, {}, 'Retrying');
     case 'resolve': { const j = S.st.cards.find((c) => c.job_id == id); S.form = j ? { key: j.key } : { key: 'job' + id, standalone: true, job: +id }; if (!S.proj) { const p = S.st.project; if (p) S.proj = await api('/project/' + p.id); } if (S.view !== 'offload') await show('offload'); S.sig.clear(); patchCards(S.st.cards); return; }
+    case 'resolvedet': { const r = await act(`/job/${id}/resolve-detected`, {}, 'Camera added and card filed'); if (r) { S.form = null; S.sig.clear(); } return; }
     case 'cancelform': S.form = null; S.sig.clear(); return patchCards(S.st.cards);
     case 'doresolve': { const r = await act(`/job/${id}/resolve`, { camera_id: +v('#rf-cam'), card_label: v('#rf-card'), operator: v('#rf-op'), write_id_file: $('#rf-id').checked }, 'Filed'); if (r) { S.form = null; S.sig.clear(); } return; }
     case 'rfaddcam': {
@@ -532,6 +594,8 @@ document.addEventListener('click', async (e) => {
     case 'dismissa': { await act(`/alert/${id}/dismiss`, {}, 'Dismissed'); return show('alerts'); }
     case 'retryview': return show(S.view);
     case 'linkdetails': { if (window.DITMacs && DITMacs.openFor()) return; openStatus(true); const st = $('#stat'); const f = st && (st.querySelector('button') || st); if (f) f.focus(); return; }                  /* the link alert's Details: the same panel the header icon opens */
+    case 'revtoggle': { const rows = [...document.querySelectorAll('tr.rv-old')].filter((r) => r.dataset.rvk === b.dataset.k); const open = !!rows.length && rows[0].hidden; rows.forEach((r) => { r.hidden = !open; }); b.setAttribute('aria-expanded', String(open)); return; }
+    case 'gotojob': { await show('offload'); S.sig && S.sig.clear && S.sig.clear(); const r = document.querySelector(`tr[data-offrow="${id}"]`); if (r) { const dt = r.closest('details'); if (dt) dt.open = true; r.scrollIntoView({ block: 'center' }); r.classList.add('flash'); setTimeout(() => r.classList.remove('flash'), 2200); } else toast('That offload is not in the Earlier offloads list on this Mac.', 3500); return; }
     case 'makereport': return window.DITExport && window.DITExport.make().catch((e) => toast(e.message, 5000));
     case 'joblog': DITLinks.openPage('/api/job/' + id + '/log'); return;   /* REPORT-LINKS */
     case 'jobreport': { const j = await api('/reports'); const r = j.reports.filter((x) => x.ref === 'job' + id && x.fmt === 'html').sort((p, q) => q.rev - p.rev)[0]; if (r) DITLinks.openReport(r.id, 'html', r.name); else toast('No report yet');   /* REPORT-LINKS */ return; }
