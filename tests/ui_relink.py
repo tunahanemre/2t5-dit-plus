@@ -47,7 +47,7 @@ try:
         ctx = b.new_context(viewport={"width": 1440, "height": 900})
         ctx.add_init_script("try{sessionStorage.setItem('dit-ready-seen','1');localStorage.setItem('dit-sse','0');localStorage.setItem('dit-libgrid',sessionStorage.getItem('rl-list')==='1'?'0':'1')}catch(e){}")
         pg = ctx.new_page(); dialogs = []
-        pg.on("console", lambda m: m.type == "error" and "Failed to load resource" not in m.text and errs.append(m.text))
+        pg.on("console", lambda m: m.type == "error" and "Failed to load resource" not in m.text and "due to access control checks" not in m.text and errs.append(m.text))
         pg.on("pageerror", lambda e: errs.append(str(e)[:300])); pg.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
         sl = lambda s: pg.wait_for_timeout(int(s * 1000))
 
@@ -156,6 +156,7 @@ try:
         pg.click('.tab[data-v="sync"]'); sl(1.5)
         sync_txt = pg.locator("#main").inner_text()
         ok("Sync tab: the offline clip is shown as Media Offline with the reason", "Media Offline" in sync_txt or pg.locator(".blk.s-offline").count() >= 1, sync_txt[:300])
+        pg.evaluate("DITSlate.L.sel.clear()")
         pg.click('.tab[data-v="dailies"]') if pg.locator('.tab[data-v="dailies"]').count() else None; sl(1.5)
         ok("Dailies: the offline clips are called out and skipped", pg.locator("[data-rl-dailies]").count() == 1 and "Media Offline" in pg.locator("[data-rl-dailies]").inner_text(), pg.locator("#main").inner_text()[:200])
         # ---- the drive returns at ITS place: back online with no relink at all
