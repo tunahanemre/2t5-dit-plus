@@ -128,6 +128,13 @@ function cardCard(c, inPanel) {
   const TILE_QUIET = ['one_copy', 'no_drive', 'unresolved_identity', 'safe', 'decode_failed', 'decode_warn', 'clearance_withdrawn', 'clearance_invalid', 'gaps_open', 'gaps_at_close', 'sync_unmatched_picture', 'sync_unmatched_sound', 'sync_waiting', 'sync_sound_card', 'sync_drift', 'sync_tc_jam', 'sync_not_placed'];
   (c.alerts || []).filter((a) => !TILE_QUIET.includes(a.kind)).forEach((a) => { notes += `<div class="note ${a.level === 'bad' ? 'bad' : ''}">${esc(a.text)}</div>`; });
   if (window.DITSafety) notes += DITSafety.replug(c);
+  const ac = c.already_copied;                                 /* warned and stopped; never a Start button on a card that is already copied and verified */
+  if (ac) {
+    notes += `<div class="note warn" data-already-copied role="alert"><b>Already copied.</b> ${esc(ac.text)}</div>`;
+    if (!S.ro && S.againAsk === c.key) notes += `<div class="note" data-again-form><label>Why copy it again? <input type="text" class="again-reason" data-again-reason maxlength="200" aria-label="Reason for copying this card again" placeholder="a few words"></label> <button type="button" class="btn pri" data-a="againgo" data-key="${esc(c.key)}" data-drive-key="${esc(c.drive_key || '')}" data-mount="${esc(c.mount || '')}">Copy again</button> <button type="button" class="btn" data-a="againno">Cancel</button></div>`;
+  }
+  if (c.duplicate) notes += `<div class="note ${c.duplicate.unfinished ? 'warn' : ''}" data-duplicate><b>${esc(c.duplicate.text)}.</b> ${c.duplicate.unfinished && !c.duplicate.running ? 'It never finished, so it holds no verified copy of its own.' : ''}</div>`;
+  if (c.partial_of) notes += `<div class="note" data-partial>${esc(c.partial_of.text)}</div>`;
   const decodePending = !!(c.decode && c.decode.pending > 0);
   const btn = [];
   if (!S.ro) {
@@ -143,7 +150,9 @@ function cardCard(c, inPanel) {
   }
   if (c.job_id && !S.ro) btn.push(`<button class="btn" data-a="mkproxy" data-id="${c.job_id}" title="Make proxies or dailies of this card">Proxies</button>`);
   if (c.job_id) btn.push(`<button class="btn" data-a="jobreport" data-id="${c.job_id}">Report</button><button class="btn" data-a="joblog" data-id="${c.job_id}">Log</button>`);
-  if (c.safe && c.mount && !S.ro) btn.push(ejectBtn(c.key, c.mount, c.name, 'Eject card', decodePending && window.SAFE_T ? SAFE_T.decodeEjectAsk : ''));      /* the last step of the shoot day: only on a verified card (review ux-shoot-day-04) */
+  if (ac && !S.ro && S.againAsk !== c.key) btn.push(`<button type="button" class="btn" data-a="againask" data-key="${esc(c.key)}" title="Copies this card again as a new roll. You type why first.">Copy again</button>`);
+  if (c.duplicate && c.duplicate.can_discard && !S.ro) btn.push(`<button type="button" class="btn bad" data-a="discarddup" data-id="${c.job_id}" title="Removes this copy from both drives, only after the original is checked file by file.">Remove this ${c.duplicate.unfinished ? 'unfinished ' : ''}duplicate</button>`);
+  if ((c.safe || ac) && c.mount && !S.ro) btn.push(ejectBtn(c.key, c.mount, c.name, 'Eject card', decodePending && window.SAFE_T ? SAFE_T.decodeEjectAsk : ''));      /* the last step of the shoot day: only on a verified card (review ux-shoot-day-04) */
   const cl = camLetter(c.camera);
   const lbl = setup ? DITCardSetup.stateLine(c) : (c.label || '');
   const setupOrCopies = setup ? DITCardSetup.html(c) : (c.state === 'waiting' && !c.copied && window.DITChoosers ? DITChoosers.html(c) : (c.copies && c.copies.length ? copiesHtml(c) : ''));
@@ -275,7 +284,7 @@ const OFF_HEAD = '<tr><th>Camera</th><th>Card</th><th>Roll</th><th>Files</th><th
 /* one row of the offload tables (Earlier offloads, and the read-only hidden ones) */
 function offRow(c, hidden) {
   const ro = hidden ? '' : (c.can_resolve && !S.ro ? `<button class="btn" data-a="resolve" data-id="${c.job_id}">Choose camera</button>` : '');
-  return `<tr data-offrow="${c.job_id}"${hidden ? ' data-hidden-row' : ''}><td>${esc(c.camera || 'UNRESOLVED')}</td><td>${esc(c.card_label || c.source_name)}${window.DITFolders ? DITFolders.cardCell(c) : ''}</td><td>${esc(c.roll || '')}</td><td>${c.files}</td><td>${fb(c.bytes)}</td><td>${esc(c.label)}${c.identity === 'unresolved' && !hidden ? ' · identity needs you' : ''}${hidden ? `<span class="chip del-chip" data-del-chip title="${esc(c.project_name ? 'Project ' + c.project_name + (c.deleted_at ? ', deleted ' + deletedWhen(c.deleted_at) : '') : 'Deleted project')}">Deleted project</span>` : delChip(c)}</td><td>${esc(c.clearance ? c.clearance.text : '')}</td><td>${ro}${c.clearance && c.clearance.state !== 'not_ready' ? `<button class="btn" data-a="clearance" data-id="${c.job_id}">Clearance</button>` : ''}<button class="btn" data-a="jobreport" data-id="${c.job_id}">Report</button></td></tr>`;
+  return `<tr data-offrow="${c.job_id}"${hidden ? ' data-hidden-row' : ''}><td>${esc(c.camera || 'UNRESOLVED')}</td><td>${esc(c.card_label || c.source_name)}${window.DITFolders ? DITFolders.cardCell(c) : ''}</td><td>${esc(c.roll || '')}</td><td>${c.files}</td><td>${fb(c.bytes)}</td><td>${esc(c.label)}${c.duplicate ? `<br><span class="muted small" data-duplicate>${esc(c.duplicate.text)}</span>${c.duplicate.can_discard && !hidden && !S.ro ? ` <button class="btn bad" data-a="discarddup" data-id="${c.job_id}">Remove this ${c.duplicate.unfinished ? 'unfinished ' : ''}duplicate</button>` : ''}` : ''}${c.partial_of ? `<br><span class="muted small">${esc(c.partial_of.text)}</span>` : ''}${c.identity === 'unresolved' && !hidden ? ' · identity needs you' : ''}${hidden ? `<span class="chip del-chip" data-del-chip title="${esc(c.project_name ? 'Project ' + c.project_name + (c.deleted_at ? ', deleted ' + deletedWhen(c.deleted_at) : '') : 'Deleted project')}">Deleted project</span>` : delChip(c)}</td><td>${esc(c.clearance ? c.clearance.text : '')}</td><td>${ro}${c.clearance && c.clearance.state !== 'not_ready' ? `<button class="btn" data-a="clearance" data-id="${c.job_id}">Clearance</button>` : ''}<button class="btn" data-a="jobreport" data-id="${c.job_id}">Report</button></td></tr>`;
 }
 /* "2026-11-08T10:00:00.000Z" -> "8 Nov 2026, 10:00" in local time; an unreadable value is shown as it came */
 function deletedWhen(iso) { const t = Date.parse(iso); return t ? new Date(t).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) : String(iso || ''); }
@@ -612,6 +621,16 @@ document.addEventListener('click', async (e) => {
     case 'assigntile': { const r = await act('/drive/assign', { drive_id: +id, project_id: S.st.project.id, role: b.dataset.role }, 'Assigned as Copy ' + b.dataset.role); if (r) { S.sig.clear(); patchCards(S.st.cards); } return; }
     case 'ejectask': S.ejectAsk = b.dataset.key; S.sig.clear(); patchCards(S.st.cards); { const g = $('[data-a="ejectgo"]'); if (g) g.focus(); } return;
     case 'ejectno': S.ejectAsk = null; S.sig.clear(); return patchCards(S.st.cards);
+    case 'againask': S.againAsk = b.dataset.key; S.sig.clear(); patchCards(S.st.cards); { const g = $('[data-again-reason]'); if (g) g.focus(); } return;
+    case 'againno': S.againAsk = null; S.sig.clear(); return patchCards(S.st.cards);
+    case 'againgo': {
+      const inp = b.closest('[data-again-form]') && b.closest('[data-again-form]').querySelector('[data-again-reason]'), why = inp ? inp.value.trim() : '';
+      if (why.length < 3) { toast('Type a few words on why this card is copied again.', 4000); if (inp) inp.focus(); return; }
+      const r = await act('/drives/' + encodeURIComponent(b.dataset.driveKey) + '/copy-again', { mount: b.dataset.mount, reason: why }, 'Copying again as a new roll');
+      if (r) S.againAsk = null; S.sig.clear(); if (S.st) patchCards(S.st.cards); return r;
+    }
+    case 'discarddup': return askMsg('Remove this copy from both drives? The original is checked file by file first, and nothing is removed if it does not match.', 'Remove this unfinished duplicate',
+      async () => { try { await api('/job/' + id + '/discard-duplicate', {}); } finally { await poll(); } }, 'Duplicate removed');
     case 'ejectgo': { S.ejectAsk = null; const r = await act('/volume/eject', { mount: b.dataset.mount }, b.dataset.name + ' ejected. You can pull it out.'); S.sig.clear(); if (S.st) patchCards(S.st.cards); return r; }
     case 'prepare': return act('/drive/prepare', { mount: b.dataset.mount }, 'Drive prepared');
     case 'markcard': return act('/volume/mark-card', { mount: b.dataset.mount }, 'Treating it as a card');

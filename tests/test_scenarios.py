@@ -220,6 +220,8 @@ def test_static_no_delete_or_format_code_in_the_package():
     srv = "\n".join(l for l in re.sub(r'""".*?"""', "", srv, flags=re.S).splitlines() if not l.strip().startswith("#"))
     assert not bad.search(srv), ("server.py", bad.search(srv).group(0))
     for fn in sorted(os.listdir(root)):
+        if fn == "dupremove.py":        # the SECOND exemption (2026-11-11): takes away a duplicate copy on his click only, after dupcard.audit proved the original byte-identical; pinned by tests/test_already_copied.py (test_dupremove_refuses_anything_unsafe)
+            continue
         if fn == "scratch.py":          # the ONE exemption (2026-11-08): removes only our own half-written proxy / dailies scratch files and refuses any other path; pinned by test_scratch_removes_only_our_own_files
             continue
         if fn.endswith(".py"):

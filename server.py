@@ -176,7 +176,7 @@ OWNER_SETTINGS = {"telegram_mode", "nudge_on", "nudge_state", "drive_format_enab
                   "assets_url", "group_rotate", "group_rotate_days",
                   "clearance_verify_max_hours", "day_close_requires_clearance", "decode_budget_min", "gap_alert_after_min", "timecode_mode", "sync_multicam", "media_mode",
                   "locate_model_dir", "locate_worker_python", "locate_worker_cmd"}      # card-safety knobs and the ones that change deliverables: this Mac's own window only
-_PAGE_PATH = re.compile(r"^/api/((project|report)/\d+/(delete|restore)|collections/\d+/(hide|restore))$")
+_PAGE_PATH = re.compile(r"^/api/((project|report)/\d+/(delete|restore)|collections/\d+/(hide|restore)|job/\d+/discard-duplicate|drives/k[0-9a-f]+/copy-again)$")
 # What goes into client deliverables (track names, multicam groups, hand sync): window-only on this Mac's own address, never over the tailnet even with remote actions on,
 # refused on a fenced machine (not an owner path, so the fence check below still applies).
 _LOCAL_WRITE = re.compile(r"^/api/(fs/(mkdir|rename)|foldertree/(project/\d+(/full|/legacy)?|templates(/[^/]+/hide)?)|camera/\d+/slug|job/\d+/choose|names|relink/(search|apply|undo|find-moved|search/[0-9a-f]+/cancel)|mc/(regroup|split|nudge|rename|release)|sync/(pair|unpair|nudge|release|track|ops)|locate/(settings(/default)?|analyze|run|start|setup|fix|pause|resume|stop|schedule|report/refresh))$")
@@ -1150,6 +1150,20 @@ def _dchoose(key, q, body, h):
 def _dcopy(key, q, body, h):
     _human_only(h)
     try: return HUB.copy_card(key, (body or {}).get("mount"))
+    except KeyError as e: return 404, {"error": e.args[0]}
+
+@route("POST", "/api/drives/(k[0-9a-f]+)/copy-again")
+def _dcopy_again(key, q, body, h):
+    """the second step from the 'already copied' warning. A typed reason is required; the copy is a new roll. The person's click only."""
+    _human_only(h)
+    try: return HUB.copy_again(key, (body or {}).get("mount"), (body or {}).get("reason"))
+    except KeyError as e: return 404, {"error": e.args[0]}
+
+@route("POST", "/api/job/(\\d+)/discard-duplicate")
+def _job_discard_dup(jid, q, body, h):
+    """'Remove this unfinished duplicate' (his click only, page token). Refused unless the original holds every file byte-identical by checksum; audit-logged."""
+    _human_only(h)
+    try: return HUB.discard_duplicate(int(jid), "user")
     except KeyError as e: return 404, {"error": e.args[0]}
 
 @route("POST", "/api/drives/(k[0-9a-f]+)/forget")

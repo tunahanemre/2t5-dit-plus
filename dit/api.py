@@ -1,7 +1,7 @@
 """Everything the page and agents see, as plain functions returning JSON-able data."""
 from __future__ import annotations
 import json, logging, os, re, shutil, time
-from . import truth, choice, firstrun, config, db, guard, notify, audit, ident, gear as gearmod, projects, reports, chain, takes, visible, repl, node, dual, slate, VERSION
+from . import truth, choice, firstrun, config, db, guard, notify, audit, ident, gear as gearmod, projects, reports, chain, takes, visible, repl, node, dual, slate, dupcard, VERSION
 
 log = logging.getLogger("dit.api")
 
@@ -33,6 +33,23 @@ def _safety(j):
     return out
 
 
+def card_title(j):
+    """The card's own name for every title: an old stored label 'card-<name>' shows as '<name>'. Display only: no file is renamed."""
+    l = j.get("card_label")
+    if l and l.startswith("card-") and l == "card-" + (j.get("source_name") or ""):
+        return l[5:]
+    return l
+
+
+def _partial(j, g):
+    pj = g.get("partial_of")
+    if not pj:
+        return None
+    o = db.one("SELECT roll FROM job WHERE id=?", (pj,)) or {}
+    return {"job": pj, "roll": o.get("roll"), "new": g.get("partial_new"),
+            "text": "Only the %s new file(s) were copied: the rest of this card is already in %s." % (g.get("partial_new") or j.get("total_files") or "", o.get("roll") or "an earlier roll")}
+
+
 def job_card(hub, j):
     cam = db.one("SELECT * FROM camera WHERE id=?", (j["camera_id"],)) if j.get("camera_id") else None
     gcam = db.one("SELECT code,uid,name FROM gear WHERE uid=?", (cam["gear_uid"],)) if cam and cam.get("gear_uid") else None
@@ -47,7 +64,8 @@ def job_card(hub, j):
     if state == "done" and not copied:                        # nothing verified means nothing is "safe": never show a green card for a job without a verified copy
         state, label = "failed", "Failed: no verified copy"
     return {"job_id": j["id"], "copied": copied, "state": state, "label": label, "reason": j.get("reason"), "camera": cam["label"] if cam else None, "camera_model": ((cam or {}).get("brand") or "") + " " + ((cam or {}).get("model") or ""),
-            "camera_code": gcam and gcam.get("code"), "operator": j.get("operator"), "card_label": j.get("card_label"), "roll": j.get("roll"), "source_name": j["source_name"],
+            "camera_code": gcam and gcam.get("code"), "operator": j.get("operator"), "card_label": card_title(j), "roll": j.get("roll"), "source_name": j["source_name"],
+            "duplicate": dupcard.duplicate_info(j), "partial_of": _partial(j, g),
             "identity": j["identity"], "identity_reason": j.get("identity_reason"), "evidence": ((g.get("evidence") or {}).get("items") or [])[:12], "decision": g.get("decision"),
             "progress": prog, "files": j["total_files"], "bytes": j["total_bytes"], "copies": dests, "safe": state == "done" and copied, "unsafe": bool(j["unsafe"]),
             "source_verified": j["source_verified"], "alerts": alerts, "started": j.get("started"), "finished": j.get("finished"), "day_id": j["day_id"], "project_id": j["project_id"],
@@ -198,6 +216,10 @@ def state(hub):
                     c["replug"] = clearance.replug(j["id"], v)       # the sentence a re-plugged card carries (A.7); the listing ran once at plug-in
                 except Exception:
                     log.exception("replug sentence")
+            ac = v.get("already_copied")
+            if ac:                                                   # warned and stopped: the tile shows the warning, "Copy again" (typed reason) and "Eject card"; never a Start button
+                c["already_copied"] = {k: ac.get(k) for k in ("job_id", "roll", "finished", "copy_a", "copy_b", "text", "compared")}
+                c["awaiting_copy"] = False
             if c["awaiting_copy"]:
                 nt = bool(v.get("no_target"))
                 br = bool(hub.backup_ready(proj["id"])[0]) if proj else False
@@ -205,6 +227,8 @@ def state(hub):
                 c.update({"state": "waiting_copy", "copied": False, "copy_chosen": bool(v.get("copy_chosen")), "project_set": bool(proj), "no_target": nt, "backup_ready": br, "identity": None, "identity_reason": None, "can_resolve": False, "label": lbl})
             elif j:
                 pass
+            elif ac:
+                c.update({"state": "already_copied", "copied": True, "label": ac.get("text") or "Already copied"})
             elif v.get("pending_project") or not proj:
                 auto = db.get_setting("card_start", "ask") == "auto"
                 c.update({"state": "waiting", "copied": False, "backup_ready": False, "label": ("No active project: pick or create one below, choose a backup drive, and it starts by itself" if auto else "No active project: pick or create one below, choose a backup drive, then press Start offload") if not proj else "Identifying"})

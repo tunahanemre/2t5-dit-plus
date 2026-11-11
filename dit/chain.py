@@ -10,7 +10,7 @@ Only an inactive project or no connected assigned drive holds a job back; it the
 """
 from __future__ import annotations
 import json, logging, os, re, subprocess, threading, time
-from . import projroot, scratch, config, db, guard, volumes, engine, ident, notify, audit, mhl, clipmeta, meta, gear, live, wildcards, slatereader, choice, visible, foldertree, cardinfo, cleanslate, purge, role as rolemod
+from . import projroot, scratch, config, db, guard, volumes, engine, ident, notify, audit, mhl, clipmeta, meta, gear, live, wildcards, slatereader, choice, visible, foldertree, cardinfo, cleanslate, purge, dupcard, dupremove, role as rolemod
 
 log = logging.getLogger("dit.chain")
 
@@ -415,7 +415,7 @@ class Hub:
 
     LIMBO_S = 30
 
-    STALE_KINDS = ("no_project", "card_waiting_drive", "card_waiting", "ro_failed", "new_drive")
+    STALE_KINDS = ("no_project", "card_waiting_drive", "card_waiting", "ro_failed", "new_drive", "already_copied")
 
     def sweep_stale_alerts(self):
         """An alert whose condition no longer holds clears itself (first real offload, 2026-11-10: no_project and card_waiting_drive stayed after the project and drives were set).
@@ -439,6 +439,8 @@ class Hub:
                 stale = v is None or not v.get("awaiting_copy")
             elif k == "ro_failed":
                 stale = v is None or bool(v.get("readonly_mount"))
+            elif k == "already_copied":
+                stale = v is None or not v.get("already_copied")
             else:                                              # new_drive
                 stale = a["card_key"] not in asking
             if stale:
@@ -845,6 +847,10 @@ class Hub:
             if not self.active_project():
                 raise ValueError("No project is set. Pick or create the project below first, then press Start offload. Nothing was copied.")
             if not self.find_job_for(v):
+                g = dupcard.check(self.active_project()["id"], v)
+                if g and g["kind"] == "already":                    # warn and STOP, server side, whatever the page shows. "Copy again" (with a reason) is the only way past.
+                    self._stop_already(v, g, "click")
+                    raise ValueError(g["text"])
                 ready, nt_notes = self.backup_ready(self.active_project()["id"])
                 if not ready:
                     raise ValueError(self.NO_DRIVE_MSG)             # refused in place; the card keeps waiting; no job is created
@@ -993,6 +999,8 @@ class Hub:
         """A card the user has said is a card. start=False (card_start 'ask'): protect it (read-only remount, at INSERT, so macOS adds nothing to it) and wait for 'Copy this card';
         no job, no copy. A card already mounted when the server started is not touched at all until the user clicks Copy."""
         booted_done = None
+        again = bool(v.pop("copy_again_ok", None))                 # set only by copy_again (his typed reason): the one way past the already-copied stop
+        again_reason = v.pop("copy_again_reason", None) if again else None
         engine.forget_listing(v["mount"])            # a card that is (re)plugged is walked afresh: a kept walk of an earlier plug of this mount point is never reused (forget_listing had no caller)
         if v["mount"] in self.boot_mounts and not explicit and not v.get("readonly_mount"):
             booted_done = self.find_job_for(v, any_state=True)       # a job of ANY state, finished ones included
@@ -1022,6 +1030,11 @@ class Hub:
                 threading.Thread(target=clearance.plug_check, args=(self, self.vols.get(v["mount"], v), fj["id"]), daemon=True, name="dit-plug-check").start()
         except Exception:
             log.exception("plug check")
+        if again:
+            v.pop("already_copied", None)
+            v["copy_again_reason"] = again_reason
+        elif self._already_stop(v):                       # an already copied and verified card is never offered or started again by ANY path (click, auto start, restart, limbo, door)
+            return
         if not start:
             v["awaiting_copy"] = True
             v["awaiting_after_job"] = (db.one("SELECT MAX(id) m FROM job WHERE source_uuid=?", (v["volume_uuid"],))["m"] or 0) if v.get("volume_uuid") else 0
@@ -1099,6 +1112,7 @@ class Hub:
             cam_row = db.one("SELECT * FROM camera WHERE id=?", (card["camera_id"],))
         day = self.active_day(proj)
         jid = self.create_job(proj, day, v, card if resolved else None, cam_row if resolved else None, ev, dec, how, resolved)
+        v.pop("copy_again_reason", None); v.pop("_partial_of", None)
         if auto and resolved:
             self.note_auto_camera(jid, auto, card)
         self.vols[v["mount"]].pop("pending_project", None)
@@ -1106,6 +1120,114 @@ class Hub:
             notify.alert("unresolved_identity", "Copying anyway into _UNRESOLVED: %s. Choose the camera on the page to file it (no re-copy)." % dec["reason"],
                          card_key=self.job_view_key(jid), level="warn", dedupe="unres:%s" % jid, job_id=jid)
         self.schedule(jid)
+
+    # ---- already copied: warn and stop --------------------------------------------------------------------------------------
+    def _already_stop(self, v):
+        """True when the card `v` was already offloaded and verified in the ACTIVE project and nothing was asked for by 'Copy again': the card is held with the warning
+        (v['already_copied']), no job is made, nothing is read or copied. A card with an OPEN job (a re-plug while it finishes) is resumed, not stopped. A card with new
+        files beyond an earlier offload carries v['_partial_of'] and continues: only the new files are copied, as the next roll."""
+        v.pop("_partial_of", None)
+        proj = self.active_project()
+        if not proj or self.find_job_for(v):
+            v.pop("already_copied", None)
+            return False
+        g = dupcard.check(proj["id"], v)
+        if g and g["kind"] == "new_files":
+            v["_partial_of"] = g
+            v.pop("already_copied", None)
+            return False
+        if not g:
+            v.pop("already_copied", None)
+            return False
+        self._stop_already(v, g, "plug")
+        return True
+
+    def _stop_already(self, v, g, how):
+        first = (v.get("already_copied") or {}).get("job_id") != g["job_id"]
+        v["already_copied"] = g
+        for k in ("awaiting_copy", "waiting_project", "no_target", "copy_chosen", "pending_project"):
+            v.pop(k, None)
+        with self.lock:
+            self.vols[v["mount"]] = v
+        audit.log("copy_refused_already_copied", name=v.get("name"), uuid=v.get("volume_uuid"), mount=v.get("mount"), of_job=g["job_id"], roll=g.get("roll"), path=how,
+                  note="already copied and verified: nothing copied (Copy again needs a typed reason)")
+        if first:
+            notify.alert("already_copied", g["text"], card_key=v.get("name"), level="warn", dedupe="alreadycopied:%s:%s" % (v.get("volume_uuid") or v.get("name"), g["job_id"]), telegram=False)
+
+    def copy_again(self, key, mount=None, reason=""):
+        """The deliberate second step from the already-copied warning: copies the card AGAIN into the same project, as a new roll, only with a typed reason (kept on the job and in the audit log)."""
+        reason = " ".join(str(reason or "").split())
+        if len(reason) < 3:
+            raise ValueError("Type a few words on why this card is copied again. Nothing was copied.")
+        if not rolemod.may_offload():
+            raise ValueError("This Mac is not the primary (role: %s), so it cannot start a copy. Plug the card into the primary Mac." % rolemod.role())
+        proj = self.active_project()
+        if not proj:
+            raise ValueError("No project is set. Nothing was copied.")
+        with self.lock:
+            vs = [v for v in self.vols.values() if (v.get("drive_key") or choice.make_key(v)) == key and v.get("kind") == "card"]
+            if mount:
+                vs = [v for v in vs if v.get("mount") == mount]
+            if not vs:
+                raise KeyError("no remembered card with key %s is plugged in" % key)
+            v = vs[0]
+            g = v.get("already_copied") or dupcard.check(proj["id"], v)
+            if not g or g.get("kind") != "already":
+                raise ValueError("This card is not marked as already copied: press Start offload instead.")
+            if self.find_job_for(v):
+                raise ValueError("This card is being copied already. Nothing was started.")
+            ready, _n = self.backup_ready(proj["id"])
+            if not ready:
+                raise ValueError(self.NO_DRIVE_MSG)
+            v["copy_again_ok"], v["copy_again_reason"] = True, reason[:200]
+            v.pop("already_copied", None)
+        audit.log("copy_again", name=v.get("name"), key=key, of_job=g["job_id"], reason=reason[:200])
+        notify.resolve("alreadycopied:%s:%s" % (v.get("volume_uuid") or v.get("name"), g["job_id"]))
+        threading.Thread(target=self._safe, args=(self._run_start, v), daemon=True).start()
+        return {"ok": True}
+
+    def discard_duplicate(self, job_id, who="user"):
+        """'Remove this unfinished duplicate' (his click only). Refused unless the job is a duplicate of an earlier verified job AND that original holds every file
+        byte-identical by checksum on both copy drives (dupcard.audit). Removes the duplicate's folder on each drive (dupremove), keeps the job as canceled with the reason,
+        and writes an audit line before and after. Nothing else is touched; the original is never part of what is removed."""
+        job = db.one("SELECT * FROM job WHERE id=?", (job_id,))
+        if not job:
+            raise KeyError("no job %s" % job_id)
+        info = dupcard.duplicate_info(job)
+        if not info:
+            raise ValueError("This copy is not a duplicate of an earlier verified copy. Nothing was removed.")
+        if job_id in self.running or not info["can_discard"]:
+            raise ValueError("This duplicate is still copying. Wait for it to stop, then remove it. Nothing was removed.")
+        orig = db.one("SELECT * FROM job WHERE id=?", (info["of_job"],))
+        ok, probs = dupcard.audit(self, job, orig)
+        if not ok:
+            audit.log("duplicate_discard_refused", job=job_id, of_job=orig["id"], who=who, problems=probs[:10])
+            raise ValueError("Not removed: the original (%s) does not hold every file byte-identical on both drives. %s%s" % (orig.get("roll") or "job %s" % orig["id"], " ".join(probs[:3]), " ..." if len(probs) > 3 else ""))
+        keep, targets = [], []
+        for role in ("A", "B"):
+            f, _n, _r = dupcard.dest_dir(self, orig["id"], role)
+            if f:
+                keep.append(f)
+        for role in ("A", "B"):
+            d = db.one("SELECT * FROM job_dest WHERE job_id=? AND role=?", (job_id, role))
+            if not d or not d.get("rel_dir") or not d.get("drive_id"):
+                continue                                      # this copy never got a folder: nothing to remove there
+            f, nm, root = dupcard.dest_dir(self, job_id, role)
+            if not f:
+                raise ValueError("Copy %s drive (%s) of the duplicate is not connected: connect it so the duplicate is removed from both drives. Nothing was removed." % (role, nm or role))
+            targets.append((role, f, root))
+        audit.log("duplicate_discard_started", job=job_id, of_job=orig["id"], who=who, roll=job.get("roll"), folders=[t[1] for t in targets])
+        out = {}
+        for role, f, root in targets:
+            try:
+                out[role] = dupremove.discard_folder(f, root, keep)
+            except dupremove.Refused as e:
+                audit.log("duplicate_discard_stopped", job=job_id, role=role, why=str(e), done=out)
+                raise ValueError("Stopped on Copy %s: %s. %s" % (role, e, "Copy " + ", ".join(out) + " was already removed." if out else "Nothing was removed."))
+        why = "Removed duplicate of %s (job %s) by %s on %s" % (orig.get("roll") or "an earlier roll", orig["id"], who, db.now())
+        db.run("UPDATE job SET state='cancelled', reason=? WHERE id=?", (why, job_id))
+        audit.log("duplicate_discarded", job=job_id, of_job=orig["id"], who=who, removed=out)
+        return {"ok": True, "removed": out, "of_job": orig["id"]}
 
     def next_roll(self, project_id, camera_id, letter, card):
         """The next reel name for a CAMERA, shared by every card of that camera in the project (A007, A008 ... never A007 twice, so post never gets two reels with one name).
@@ -1136,7 +1258,9 @@ class Hub:
         jid = db.run("INSERT INTO job(project_id,day_id,card_id,state,source_path,source_uuid,source_name,source_serial,roll,algo,created,guess_json,camera_id,operator,card_label,identity,identity_reason) "
                      "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                      (proj["id"], day["id"], card["id"] if card and resolved else None, "queued", v["mount"], v.get("volume_uuid"), v["name"], v.get("hw_serial"), roll,
-                      db.get_setting("algo", "xxh64"), db.now(), json.dumps({"evidence": ev, "decision": {k: dec[k] for k in ("action", "level", "reason")}, "how": how, "unresolved_stamp": "%s-%s" % (stamp, cardid)}),
+                      db.get_setting("algo", "xxh64"), db.now(), json.dumps({"evidence": ev, "decision": {k: dec[k] for k in ("action", "level", "reason")}, "how": how, "unresolved_stamp": "%s-%s" % (stamp, cardid),
+                                                                              **({dupcard.GUESS_AGAIN: v["copy_again_reason"]} if v.get("copy_again_reason") else {}),
+                                                                              **({"partial_of": v["_partial_of"]["job_id"], "partial_new": v["_partial_of"]["new"]} if v.get("_partial_of") else {})}),
                       cam["id"] if cam and resolved else None, operator, card["card_label"] if card and resolved else None,
                       "resolved" if resolved else "unresolved", dec["reason"] if not resolved else (how or dec["reason"])))
         try:
@@ -1563,6 +1687,14 @@ class Hub:
                 notify.resolve("nodrive:%s" % job_id)
             src = job["source_path"] if self.source_is_job_card(job, need_known=False) and not d_only else None       # a Drive-copy-only run never reads the card; a DIFFERENT card on the same mount path is never read as this job's (audit H4)
             settings = {k: db.get_setting(k) for k in ("source_verify", "free_margin", "stall_secs", "settle_secs", "reserve_gb", "reserve_gb_by_role", "allow_partial", "allow_duplicates")}
+            try:
+                gj = json.loads(job.get("guess_json") or "{}")
+            except Exception:
+                gj = {}
+            if gj.get("partial_of"):                  # a card with new files beyond an earlier offload copies ONLY the new ones (engine.plan drops what the earlier verified job holds)
+                settings["allow_duplicates"], settings["allow_partial"] = False, True
+            elif gj.get(dupcard.GUESS_AGAIN):         # "Copy again" with his typed reason: everything, whatever the duplicate switches say
+                settings["allow_duplicates"], settings["allow_partial"] = True, True
             rl = db.get_setting("read_limits", {}) or {}
             settings["src_read_limit"] = float(rl.get((prog.tele.disks.get("src") or {}).get("name")) or rl.get("src") or 0) or None
             eng = engine.Offload(job_id, src, dests, job["algo"], prog, stop, self.hooks, settings)
@@ -1870,7 +2002,7 @@ class Hub:
         if not cam:
             raise ValueError("pick one of this project's cameras")
         operator = operator or cam.get("operator")
-        label = card_label or ("card-" + (job["source_name"] or "x"))
+        label = card_label or (job["source_name"] or "x")          # 2026-11-11: the card's own name, no prefix
         card = db.one("SELECT * FROM card WHERE project_id=? AND card_label=?", (job["project_id"], label))
         if not card:
             tok = None
