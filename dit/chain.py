@@ -251,8 +251,15 @@ class Hub:
             self._detach(m)
         for m in added:
             threading.Thread(target=self._safe, args=(self._attach, m), daemon=True).start()
+        if added or why in ("start", "wake"):             # a known drive (same volume UUID) is back, maybe at another mount path: its clips relink by themselves
+            threading.Thread(target=self._safe, args=(self._relink_auto,), daemon=True).start()
         if why == "wake" and not added:
             threading.Thread(target=self._safe, args=(self.reconcile_jobs,), daemon=True).start()
+
+    def _relink_auto(self):
+        from . import relink
+        time.sleep(1.5)                                   # the mount settles first (a mount fires several events)
+        relink.auto()
 
     def _safe(self, fn, *a):
         try:

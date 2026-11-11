@@ -188,12 +188,25 @@ def _new_clip(members):
         return c, True
 
 
+def _recovered(p):
+    """The relinked file of a clip whose recorded path is `p` (the DB resolver of the main app), else None. Never raises: the Player works without the database."""
+    try:
+        from . import relink
+        return relink.recover_path(p)
+    except Exception:
+        return None
+
+
 def open_paths(paths, recursive=False, play=False):
     added, existing, skipped, first = [], [], [], None
     for raw in paths or []:
         if not isinstance(raw, str) or not raw:
             continue
         p = _real(raw)
+        if not os.path.exists(p):                      # an old recorded path of a clip that was relinked opens the relinked file
+            rp = _recovered(p)
+            if rp:
+                p = _real(rp)
         try:
             if os.path.isdir(p):
                 media = _list_media(p, recursive)
@@ -286,8 +299,12 @@ def ensure_probe(c):
     except (OSError, ValueError, KeyError):
         pass
     if not os.path.isfile(c["files"][0]):
-        c.update(tech={}, fam="ffmpeg", mtech=[], missing=True)
-        return c
+        rec = [_recovered(f) for f in c["files"]]
+        if all(rec):                                   # the clip was relinked after this playlist entry was made: use the relinked files
+            c["files"] = [_real(r) for r in rec]
+        else:
+            c.update(tech={}, fam="ffmpeg", mtech=[], missing=True)
+            return c
     mt = []
     fam = "ffmpeg"
     members = c["files"][:1] if decoders.family(c["files"][0]) == "r3d" else c["files"]     # R3D: REDline reads the whole clip from _001 (segments are followed by the tool)
@@ -434,7 +451,8 @@ def play_doc(sid):
         doc["chapters"].append({"file": os.path.basename(f), "start_frame": start, "frames": n})
         start += n
     if c.get("missing"):
-        doc["decoder_note"] = "The file is no longer there (card ejected or moved)."
+        doc["decoder_note"] = "Media Offline. The file is no longer there (card ejected or moved)."
+        doc.update(status="offline", offline={"reason": "File not found at %s" % (c["files"][0] if c.get("files") else c["name"]), "kind": "file", "drive": None, "expected": c["files"][0] if c.get("files") else None, "missing": [os.path.basename(f) for f in c.get("files") or []], "standalone": True})
         return doc
     pf = _proxy_ready(c)
     if is_native(c):

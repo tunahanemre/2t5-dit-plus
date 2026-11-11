@@ -171,12 +171,8 @@ def media_path(job_id, rel):
         return None                                                  # a clip path is always relative and stays inside the card's folder
     if not (db.one("SELECT 1 FROM job_file WHERE job_id=? AND rel=?", (job_id, rel)) or db.one("SELECT 1 FROM clip WHERE job_id=? AND rel=?", (job_id, rel))):
         return None                                                  # and it must be a file this job really copied
-    for d in db.q("SELECT root, rel_dir FROM job_dest WHERE job_id=? AND state='complete' AND root IS NOT NULL ORDER BY role", (job_id,)):
-        base = os.path.realpath(os.path.join(d["root"], d["rel_dir"] or ""))
-        p = os.path.realpath(os.path.join(base, rel))
-        if os.path.commonpath([base, p]) == base and os.path.isfile(p):
-            return p
-    return None
+    from . import relink                                             # ONE resolver: the recorded copy, then a folder link, then a clip link made by Relink
+    return relink.locate(job_id, rel)
 
 
 # ---------------------------------------------------------------------------------------------------------------- evidence

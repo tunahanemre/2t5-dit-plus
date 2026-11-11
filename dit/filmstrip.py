@@ -70,6 +70,12 @@ def status(cid, n=24):
         raise ValueError("n is a whole number of slots (1 to %d)" % N_MAX)
     jid, first, members, total, fps = _take(cid)
     base = "/api/clip/%s/filmstrip" % proxy.clip_id(jid, first)
+    if offline(jid, first):                           # a clip that cannot be found shows the Media Offline picture in every slot (the frame routes answer it), never the last cached frame
+        from . import relink
+        i = relink.info(jid, first)
+        dur = (total / fps) if total and fps else float(n)
+        return {"state": "ready", "offline": True, "why": "offline", "reason": i.get("reason"),
+                "frames": [{"i": k, "t": round((k + 0.5) / n * dur, 3), "url": "%s/0.jpg" % base} for k in range(n)]}
     on, why = power.effective()
     if on:
         return {"state": "off", "why": "power_saver", "reason": "Power saver is on (%s)" % why, "frames": []}
@@ -90,6 +96,12 @@ def status(cid, n=24):
             _q.put((cid, jid, first, total, fps))
             _ensure_worker()
     return {"state": "building", "why": None, "frames": []}
+
+
+def offline(jid, first):
+    """True when the first file of the take cannot be found (moved, renamed, deleted or its drive is unplugged): the Media Offline picture is shown instead."""
+    from . import relink
+    return relink.is_offline(jid, first)
 
 
 def frame_file(cid, idx):

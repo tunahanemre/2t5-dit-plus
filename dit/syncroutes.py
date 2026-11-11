@@ -227,6 +227,9 @@ def _frame(k, q, body, h):
 @rt("GET", "clip/([^/]+)/thumb")
 def _thumb(k, q, body, h):
     jid, rel = _key(k)
+    from . import relink
+    if relink.is_offline(jid, rel):
+        return 200, relink.offline_svg(), "image/svg+xml"
     c = db.one("SELECT thumb FROM clip WHERE job_id=? AND rel=?", (jid, rel))
     if not c or not c["thumb"] or not os.path.isfile(c["thumb"]):
         return 404, {"error": "no thumbnail"}
@@ -266,6 +269,9 @@ def _filmstrip(k, q, body, h):
 def _filmstrip_frame(k, idx, q, body, h):
     from . import filmstrip
     jid, rel = _key(k)
+    from . import relink
+    if relink.is_offline(jid, rel):
+        return 200, relink.offline_svg(), "image/svg+xml"
     try:
         p = filmstrip.frame_file(proxy.clip_id(jid, rel), int(idx))
     except KeyError:

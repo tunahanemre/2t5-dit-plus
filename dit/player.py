@@ -73,6 +73,11 @@ def play_doc(cid, request_proxy=True):
         doc["decoder_note"] = "The media is on the other Mac." if where == "other_mac" else "The media is not on a drive connected to this Mac."
         if st.get("state") == "ready" and where == "other_mac":
             doc["decoder_note"] = "On other Mac: the proxy was made there."
+        if where == "missing":                       # Resolve's "Media Offline": the reason, and the miss list for Relink Clips...
+            from . import relink
+            oi = relink.info(jid, first)
+            doc.update(status="offline", offline={"reason": oi.get("reason"), "kind": oi.get("kind"), "drive": oi.get("drive"), "expected": oi.get("expected"),
+                                                  "missing": [x for x in members if relink.is_offline(jid, x)]}, decoder_note="Media Offline. " + (oi.get("reason") or ""))
         return doc
     allhere = all(proxy.source_path(jid, x) for x in members)
     pf = proxy.proxy_file(jid, first)
@@ -155,7 +160,8 @@ def media(cid, kind=None):
     first = members[0]
     where, p0 = _location(jid, first)
     if where != "here":
-        return 404, {"error": "the media is on the other Mac" if where == "other_mac" else "the media is not connected"}
+        from . import relink
+        return 404, {"error": "the media is on the other Mac" if where == "other_mac" else "Media Offline: " + (relink.info(jid, first).get("reason") or "the media is not connected"), "offline": where == "missing"}
     tech = metas[first].get("technical") or {}
     pf = proxy.proxy_file(jid, first)
     if kind != "proxy" and len(members) == 1 and proxy.is_native(tech, p0):

@@ -9,6 +9,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dit import syncplus, synclanes, syncroutes, syncexport, names
 from dit import changetoken, firstrun, player, proxy, dailies, luts, power, decoders, homecopy, config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, logos, reports3, slate, slatereader, slateagent, slateai, export, joblog, wildcards, ale, csvout, clipmeta, choice, door, group, avsync, nle, standalone, clipsets, filmstrip, nleicons, fsbrowse, mediafacts, browserapi, activity, locate, locate_api, locate_sync, VERSION
 
+from dit import relink                                       # Relink Media
 from dit import driveformat, formatselftest           # format a BACKUP drive (never a card): dit/driveformat.py is the only file with the erase call (docs/FORMAT-API.md)
 
 PORT = int(os.environ.get("DIT_PORT", "2560"))
@@ -177,7 +178,7 @@ OWNER_SETTINGS = {"telegram_mode", "nudge_on", "nudge_state", "drive_format_enab
 _PAGE_PATH = re.compile(r"^/api/((project|report)/\d+/(delete|restore)|collections/\d+/(hide|restore))$")
 # What goes into client deliverables (track names, multicam groups, hand sync): window-only on this Mac's own address, never over the tailnet even with remote actions on,
 # refused on a fenced machine (not an owner path, so the fence check below still applies).
-_LOCAL_WRITE = re.compile(r"^/api/(fs/(mkdir|rename)|foldertree/(project/\d+(/full|/legacy)?|templates(/[^/]+/hide)?)|camera/\d+/slug|job/\d+/choose|names|mc/(regroup|split|nudge|rename|release)|sync/(pair|unpair|nudge|release|track|ops)|locate/(settings(/default)?|analyze|run|start|setup|fix|pause|resume|stop|schedule|report/refresh))$")
+_LOCAL_WRITE = re.compile(r"^/api/(fs/(mkdir|rename)|foldertree/(project/\d+(/full|/legacy)?|templates(/[^/]+/hide)?)|camera/\d+/slug|job/\d+/choose|names|relink/(search|apply|undo|find-moved|search/[0-9a-f]+/cancel)|mc/(regroup|split|nudge|rename|release)|sync/(pair|unpair|nudge|release|track|ops)|locate/(settings(/default)?|analyze|run|start|setup|fix|pause|resume|stop|schedule|report/refresh))$")
 # The answer to "what is this drive?" is a per-Mac note (nothing in it syncs and it starts no offload): taken on this Mac's own address, also while this Mac is a standby (it used to
 # answer 409 "not the primary" and the popup could never be closed). Over the tailnet it is refused with the owner sentence. Starting the copy stays primary-only.
 _DRIVE_LOCAL = re.compile(r"^/api/drives/(?:k[0-9a-f]+|d(?::|%3A)\d+)/(choose|forget|role)$")
@@ -629,8 +630,67 @@ def _library(q, body, h):
         return 400, {"error": "limit, offset and job are whole numbers"}
     return api.library_page(q.get("q"), limit, offset, job)
 
+def _offline_pic(h):
+    """The Resolve-style 'Media Offline' picture (red). Not cached: it must turn back into the real frame the moment the clip is relinked or its drive returns."""
+    return h._send(200, relink.offline_svg(), "image/svg+xml", cache="no-store") or SENT
+
+# ---------------- Relink Media: offline clips, relink by folder, find moved files, undo ----------------
+@route("GET", "/api/relink/missing")
+def _relink_missing(q, body, h):
+    pid = int(q["project_id"]) if q.get("project_id") not in (None, "") else None
+    m = relink.missing_clips(pid)
+    return {"missing": m, "count": len(m), "drives": relink.drives_with_missing()}
+
+@route("GET", "/api/relink/clip")
+def _relink_clip(q, body, h):
+    jid, rel = proxy.parse_id(q.get("clip_id") or "")
+    return relink.info(jid, rel)
+
+@route("POST", "/api/relink/search")
+def _relink_search(q, body, h):
+    """{folder, clips: [{job_id, rel}, ...] | all_missing: true, project_id?} -> {id}. Poll GET /api/relink/search/<id>."""
+    try:
+        sid = relink.start_search(body.get("folder"), [(c["job_id"], c["rel"]) for c in body.get("clips") or []], bool(body.get("all_missing")), body.get("project_id"))
+    except fsbrowse.Protected as e:
+        return 403, {"error": str(e)}
+    except FileNotFoundError as e:
+        return 404, {"error": str(e)}
+    return {"id": sid}
+
+@route("GET", "/api/relink/search/([0-9a-f]+)")
+def _relink_search_get(sid, q, body, h):
+    try: return relink.get(sid)
+    except KeyError: return 404, {"error": "no such search"}
+
+@route("POST", "/api/relink/search/([0-9a-f]+)/cancel")
+def _relink_search_cancel(sid, q, body, h):
+    try: return relink.cancel(sid)
+    except KeyError: return 404, {"error": "no such search"}
+
+@route("POST", "/api/relink/apply")
+def _relink_apply(q, body, h):
+    """{search, picks: [{job_id, rel, path}]} applies the confirmed results of a search plus the picks the person made (ambiguous / unverified). Database only."""
+    try: return relink.apply_search(body.get("search"), body.get("picks"))
+    except KeyError: return 404, {"error": "no such search"}
+
+@route("POST", "/api/relink/find-moved")
+def _relink_find_moved(q, body, h):
+    try: return {"id": relink.start_find_moved(body.get("drive"))}
+    except fsbrowse.Protected as e: return 403, {"error": str(e)}
+    except FileNotFoundError as e: return 404, {"error": str(e)}
+
+@route("POST", "/api/relink/undo")
+def _relink_undo(q, body, h):
+    try: return relink.undo(body.get("batch") or "")
+    except KeyError as e: return 404, {"error": str(e.args[0])}
+
+@route("GET", "/api/relink/log")
+def _relink_log(q, body, h): return {"batches": relink.history()}
+
 @route("GET", "/api/thumb/(\\d+)/(.+)")
 def _thumb(jid, rel, q, body, h):
+    if relink.is_offline(int(jid), urllib.parse.unquote(rel)) and q.get("kind") != "slate":      # the Media Offline picture instead of the last cached frame (the PDF / HTML reports read the files themselves and keep the real thumbnail: they record what was copied)
+        return _offline_pic(h)
     c = db.one("SELECT thumb, meta_json FROM clip WHERE job_id=? AND rel=?", (int(jid), urllib.parse.unquote(rel)))
     if c and q.get("kind") == "slate":                        # the frame the slate was read from (small thumbnail)
         sp = slatereader.thumb_path(int(jid), ((json.loads(c["meta_json"] or "{}")).get("slate_read") or {}).get("thumb"))
@@ -2509,7 +2569,10 @@ def _filmstrip(cid, q, body, h):
 def _filmstrip_frame(cid, idx, q, body, h):
     activity.touch("filmstrip")
     if _tailnet_media_refused(h): return _tailnet_media_refused(h)
-    try: p = filmstrip.frame_file(cid, int(idx))
+    try:
+        _j, _f, *_x = filmstrip._take(cid)
+        if filmstrip.offline(_j, _f): return _offline_pic(h)
+        p = filmstrip.frame_file(cid, int(idx))
     except KeyError: p = None
     if not p: return 404, {"error": "no such frame (not cut yet)"}
     return h._validated(p, os.stat(p), "image/jpeg")

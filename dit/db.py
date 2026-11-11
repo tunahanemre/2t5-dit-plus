@@ -167,6 +167,10 @@ CREATE INDEX IF NOT EXISTS ix_lr_clip ON locate_run(job_id, rel);
 CREATE INDEX IF NOT EXISTS ix_lt_label ON locate_tag(label);
 CREATE INDEX IF NOT EXISTS ix_lt_clip ON locate_tag(job_id, rel);
 CREATE INDEX IF NOT EXISTS ix_lq_order ON locate_queue(state, prio, ord);
+CREATE TABLE IF NOT EXISTS clip_link(job_id INTEGER NOT NULL, rel TEXT NOT NULL, path TEXT NOT NULL, quality TEXT, batch TEXT, ts TEXT NOT NULL, PRIMARY KEY(job_id, rel));
+CREATE TABLE IF NOT EXISTS dest_link(job_id INTEGER NOT NULL, role TEXT NOT NULL, root TEXT NOT NULL, rel_dir TEXT NOT NULL DEFAULT '', batch TEXT, ts TEXT NOT NULL, PRIMARY KEY(job_id, role));
+CREATE TABLE IF NOT EXISTS relink_log(id INTEGER PRIMARY KEY AUTOINCREMENT, batch TEXT NOT NULL, ts TEXT NOT NULL, kind TEXT NOT NULL, job_id INTEGER, role TEXT, rel TEXT, old_json TEXT, new_json TEXT, quality TEXT, undone INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS ix_relink_batch ON relink_log(batch);
 """
 
 _local = threading.local()
