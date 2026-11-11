@@ -1196,8 +1196,14 @@ class Hub:
         info = dupcard.duplicate_info(job)
         if not info:
             raise ValueError("This copy is not a duplicate of an earlier verified copy. Nothing was removed.")
-        if job_id in self.running or not info["can_discard"]:
+        if not info["can_discard"] or job["state"] in ("running", "queued"):
             raise ValueError("This duplicate is still copying. Wait for it to stop, then remove it. Nothing was removed.")
+        for _ in range(60):                                   # a finished job may still be writing its thumbnails and reports to the drives (post phase): wait for that, never delete under it
+            if job_id not in self.running:
+                break
+            time.sleep(0.5)
+        else:
+            raise ValueError("This duplicate is still finishing its reports. Try again in a minute. Nothing was removed.")
         orig = db.one("SELECT * FROM job WHERE id=?", (info["of_job"],))
         ok, probs = dupcard.audit(self, job, orig)
         if not ok:
@@ -1692,7 +1698,7 @@ class Hub:
             except Exception:
                 gj = {}
             if gj.get("partial_of"):                  # a card with new files beyond an earlier offload copies ONLY the new ones (engine.plan drops what the earlier verified job holds)
-                settings["allow_duplicates"], settings["allow_partial"] = False, True
+                settings["allow_duplicates"], settings["allow_partial"], settings["partial_job"] = False, True, True
             elif gj.get(dupcard.GUESS_AGAIN):         # "Copy again" with his typed reason: everything, whatever the duplicate switches say
                 settings["allow_duplicates"], settings["allow_partial"] = True, True
             rl = db.get_setting("read_limits", {}) or {}

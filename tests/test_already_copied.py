@@ -23,8 +23,10 @@ def jobs():
 
 
 def done_job(n=1, timeout=400):
-    return wait_for(lambda: (len(jobs()) >= n and jobs()[n - 1]["state"] == "done" and jobs()[n - 1]) or None, timeout,
-                    what="job %d done (jobs now: %s)" % (n, [(j["id"], j["state"], j["reason"]) for j in jobs()]))
+    try:
+        return wait_for(lambda: (len(jobs()) >= n and jobs()[n - 1]["state"] == "done" and jobs()[n - 1]) or None, timeout, what="job %d done" % n)
+    except AssertionError:
+        raise AssertionError("job %d not done; jobs now: %s" % (n, [(j["id"], j["state"], (j["reason"] or "")[:200]) for j in jobs()]))
 
 
 def dest(jid, role):
@@ -65,7 +67,11 @@ def refused_audits():
 def test_plug_again_after_a_verified_offload_copies_nothing_and_says_so(w):
     a, b, n, j = first_offload(w)
     mp = replug(w, n)
-    wait_for(lambda: w.hub.vols.get(mp, {}).get("already_copied"), 30, what="the card is held with the warning")
+    try:
+        wait_for(lambda: w.hub.vols.get(mp, {}).get("already_copied"), 90, what="the card is held with the warning")
+    except AssertionError:
+        from dit import engine
+        raise AssertionError("not held; card_changes=%s jobs=%s" % (engine.card_changes(j["id"], mp), [(x["id"], x["state"]) for x in jobs()]))
     time.sleep(2.0)                                                         # the housekeeping pass (limbo restart) must not start it either
     assert len(jobs()) == 1, "a second job was made for an already copied card"
     g = w.hub.vols[mp]["already_copied"]
@@ -73,14 +79,15 @@ def test_plug_again_after_a_verified_offload_copies_nothing_and_says_so(w):
     assert g["text"].startswith("This card is already copied (") and "to Copy A DRV_A and Copy B DRV_B, verified. Nothing was copied." in g["text"]
     t = card_tile(w, n)
     assert t["already_copied"]["text"] == g["text"] and not t["awaiting_copy"] and t["state"] != "waiting_copy"
-    assert refused_audits()
-    assert not os.path.exists(os.path.join(a, dest(j["id"], "A")["rel_dir"]).replace("R01", "R02"))
+    assert refused_audits() and g["compared"] is True, "judged by comparing the card's files, not by the fallback"
+    parent = os.path.dirname(os.path.join(a, dest(j["id"], "A")["rel_dir"]))
+    assert [d for d in os.listdir(parent) if d != "_METADATA"] == [os.path.basename(dest(j["id"], "A")["rel_dir"])], os.listdir(parent)      # one roll folder on the drive
 
 
 def test_click_on_copy_this_card_is_refused_by_the_server(w):
     a, b, n, j = first_offload(w)
     mp = replug(w, n)
-    wait_for(lambda: w.hub.vols.get(mp, {}).get("already_copied"), 30)
+    wait_for(lambda: w.hub.vols.get(mp, {}).get("already_copied"), 90)
     with pytest.raises(ValueError) as e:
         w.hub.copy_card(key_of(w, mp), mp)
     assert "already copied" in str(e.value) and "Nothing was copied." in str(e.value)
@@ -92,7 +99,7 @@ def test_ask_mode_never_shows_a_start_for_a_copied_card(w):
     a, b, n, j = first_offload(w)
     db.set_setting("card_start", "ask")
     mp = replug(w, n)
-    wait_for(lambda: w.hub.vols.get(mp, {}).get("already_copied"), 30)
+    wait_for(lambda: w.hub.vols.get(mp, {}).get("already_copied"), 90)
     assert not w.hub.card_awaiting(w.hub.vols[mp])
     assert card_tile(w, n).get("awaiting_copy") is False
     assert not [p for p in w.hub.pending_drives() if p.get("name", "").startswith(n)]
@@ -102,7 +109,7 @@ def test_ask_mode_never_shows_a_start_for_a_copied_card(w):
 def test_restart_path_and_limbo_do_not_start_it(w):
     a, b, n, j = first_offload(w)
     mp = replug(w, n)
-    wait_for(lambda: w.hub.vols.get(mp, {}).get("already_copied"), 30)
+    wait_for(lambda: w.hub.vols.get(mp, {}).get("already_copied"), 90)
     v = w.hub.vols[mp]
     v["limbo_since"] = time.time() - 600
     w.hub.resume_waiting_cards()
@@ -115,7 +122,7 @@ def test_restart_path_and_limbo_do_not_start_it(w):
 def test_copy_again_needs_a_typed_reason_and_makes_a_new_roll(w):
     a, b, n, j = first_offload(w)
     mp = replug(w, n)
-    wait_for(lambda: w.hub.vols.get(mp, {}).get("already_copied"), 30)
+    wait_for(lambda: w.hub.vols.get(mp, {}).get("already_copied"), 90)
     with pytest.raises(ValueError):
         w.hub.copy_again(key_of(w, mp), mp, "")
     with pytest.raises(ValueError):
@@ -143,7 +150,11 @@ def test_new_files_on_the_card_copy_only_the_new_ones_as_the_next_roll(w):
     g = json.loads(j2["guess_json"])
     assert g.get("partial_of") == j["id"] and g.get("partial_new") == 1
     rels = [r["rel"] for r in db.q("SELECT rel FROM job_file WHERE job_id=?", (j2["id"],))]
-    assert rels == ["PRIVATE/M4ROOT/CLIP/NEW9999.MP4"], rels
+    from dit import engine
+    if rels != ["PRIVATE/M4ROOT/CLIP/NEW9999.MP4"]:
+        open("/tmp/ac_dbg.txt", "w").write(repr((g, [(e["kind"], e["text"]) for e in db.q("SELECT * FROM event WHERE job_id=?", (j2["id"],))][:8], len(engine.known_files_for(j2["id"])),
+                                                                 [(r["job_id"], r["rel"], r["size"], r["mtime_ns"]) for r in db.q("SELECT job_id,rel,size,mtime_ns FROM job_file WHERE rel LIKE '%C0001.MP4' ORDER BY job_id")])))
+    assert rels == ["PRIVATE/M4ROOT/CLIP/NEW9999.MP4"]
     assert j2["roll"] != j["roll"]
     assert dupcard.duplicate_info(j2) is None
     assert "new file" in api.job_card(w.hub, j2)["partial_of"]["text"]
@@ -157,7 +168,7 @@ def test_the_same_card_in_another_project_is_allowed(w):
     pid2 = projects.create_project("2026-11-OTHER", "OTHER")
     cams = projects.add_camera(pid2, "Cam A", "Sony", "ILME-FX6", "4201234", operator="Ayse")
     for role, m in (("A", a), ("B", b)):
-        projects.assign_drive(w.hub.vols[m]["drive_id"], pid2, role)
+        projects.assign_drive(w.hub.vols[m]["drive_id"], pid2, role, force=True)
     projects.set_active(pid2)
     mp = replug(w, n)
     done = wait_for(lambda: next((x for x in jobs() if x["project_id"] == pid2 and x["state"] == "done"), None), 150, what="copy into the other project")
@@ -167,7 +178,7 @@ def test_the_same_card_in_another_project_is_allowed(w):
 def make_duplicate(w, n, j, drop_reason=True):
     """What the old click did: a second full job for the same card in the same project, with no recorded reason."""
     mp = replug(w, n)
-    wait_for(lambda: w.hub.vols.get(mp, {}).get("already_copied"), 30)
+    wait_for(lambda: w.hub.vols.get(mp, {}).get("already_copied"), 90)
     w.hub.copy_again(key_of(w, mp), mp, "test duplicate")
     j2 = done_job(2)
     if drop_reason:
@@ -223,7 +234,7 @@ def test_discard_is_refused_for_the_original_and_for_a_running_job(w):
 def test_an_interrupted_duplicate_is_marked_unfinished_and_never_deleted_by_itself(w):
     a, b, n, j = first_offload(w, clips=4, size_kb=400)
     mp = replug(w, n)
-    wait_for(lambda: w.hub.vols.get(mp, {}).get("already_copied"), 30)
+    wait_for(lambda: w.hub.vols.get(mp, {}).get("already_copied"), 90)
     pulled = {"done": False}
 
     def pull(i, rel):

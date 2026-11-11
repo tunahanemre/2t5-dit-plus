@@ -107,7 +107,7 @@ def check(project_id, v):
         covered_any, compared = None, True
         for j in prior:
             try:
-                ch = engine.card_changes(j["id"], mount, deadline=time.monotonic() + LISTING_DEADLINE_S)
+                ch = engine.card_changes(j["id"], mount, deadline=time.time() + LISTING_DEADLINE_S)       # engine deadlines are time.time() values
             except (engine.ListUnfinished, engine.SourceLost, OSError):
                 compared = False
                 ch = None

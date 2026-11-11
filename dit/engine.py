@@ -47,6 +47,15 @@ def known_files_for(job_id):
     return out
 
 
+def is_partial_job(job_id):
+    """a job made to copy only the NEW files of a card an earlier verified job already holds (guess_json.partial_of): the files that earlier job holds are never 'unseen' by it."""
+    j = db.one("SELECT guess_json FROM job WHERE id=?", (job_id,))
+    try:
+        return bool(j and json.loads(j.get("guess_json") or "{}").get("partial_of"))
+    except Exception:
+        return False
+
+
 def card_unseen_files(job_id, source, files=None):
     """Files on the mounted card that the job does not know yet (the card went back into the camera and more was shot). Files an earlier verified job already
     holds are not counted when duplicates are switched off (the same rule engine.plan applies). [] when the card is not mounted.
@@ -55,7 +64,7 @@ def card_unseen_files(job_id, source, files=None):
         return []
     have = {r["rel"] for r in db.q("SELECT rel FROM job_file WHERE job_id=?", (job_id,))}
     files = [f for f in (list_source(source, []) if files is None else files) if f[0] not in have]
-    if files and not db.get_setting("allow_duplicates", config.DEFAULTS["allow_duplicates"]):
+    if files and (not db.get_setting("allow_duplicates", config.DEFAULTS["allow_duplicates"]) or is_partial_job(job_id)):
         known = known_files_for(job_id)
         files = [f for f in files if f not in known]
     return [f[0] for f in files]
@@ -446,7 +455,7 @@ class Offload:
             files = shared_listing(self.source, skipped)                   # the plug-in re-check may already have walked this card a moment ago (read-only card only): one walk, not two
             if skipped:
                 db.run("UPDATE job SET notes=? WHERE id=?", (json.dumps({"skipped_host_files": skipped[:200], "skipped_count": len(skipped)}), self.job_id))
-            if not have and files and not (self.settings.get("allow_duplicates", config.DEFAULTS["allow_duplicates"]) and self.settings.get("allow_partial", config.DEFAULTS["allow_partial"])):
+            if (not have or self.settings.get("partial_job")) and files and not (self.settings.get("allow_duplicates", config.DEFAULTS["allow_duplicates"]) and self.settings.get("allow_partial", config.DEFAULTS["allow_partial"])):      # partial_job: a job made to copy only the NEW files filters on every plan, a resume included
                 known = self._known_files()
                 dup = [(rel, size, mt) for rel, size, mt in files if (rel, size, mt) in known]
                 if dup:
