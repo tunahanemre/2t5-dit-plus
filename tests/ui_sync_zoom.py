@@ -73,7 +73,9 @@ def core(pg, eng):
     """The path that must hold in every engine."""
     lanes_y = pg.locator(".ln-lane").first.bounding_box(); cx = lanes_y["x"] + 176 + 400; cy = lanes_y["y"] + 20
     s0 = S(pg)
-    ok(eng + "-a-short-session-opens-fitted-and-Fit-is-lit", lit(pg) and abs(s0["scale"] - fitscale(pg)) < fitscale(pg) * 0.01 and btn(pg, "zout").is_disabled(), (s0, fitscale(pg)))
+    ok(eng + "-a-short-session-that-already-fits-shows-Fit-lit-and-cannot-zoom-out", lit(pg) and s0["scale"] <= fitscale(pg) * 1.006 and btn(pg, "zout").is_disabled(), (s0, fitscale(pg)))
+    btn(pg, "fit").click(); pg.wait_for_timeout(200); s0 = S(pg)
+    ok(eng + "-fit-sets-exactly-the-fit-scale", abs(s0["scale"] - fitscale(pg)) < fitscale(pg) * 0.002, (s0, fitscale(pg)))
     btn(pg, "zin").click(); pg.wait_for_timeout(120); s1 = S(pg)
     ok(eng + "-zoom-in-button-doubles", abs(s1["scale"] / s0["scale"] - 2) < 0.02, (s0["scale"], s1["scale"]))
     btn(pg, "zout").click(); pg.wait_for_timeout(120)

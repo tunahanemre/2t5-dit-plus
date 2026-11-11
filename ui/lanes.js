@@ -221,7 +221,7 @@ const DITLanes = (() => {
       const sid = d.session ? d.session.id : '';
       const first = !st.d || st.key !== sid;
       st.fp = fp; st.d = d;
-      if (first) { st.key = sid; st.fitted = false; reset(d); if (E.scroll && E.scroll.clientWidth > HDR && !st.order) st.scale = clampScale(st.scale); } else { computeExtent(d, false); [...st.sel].forEach((k) => { if (!clip(k)) st.sel.delete(k); }); }
+      if (first) { st.key = sid; st.fitted = false; reset(d); } else { computeExtent(d, false); [...st.sel].forEach((k) => { if (!clip(k)) st.sel.delete(k); }); }
       paint(); toolbar(); if (!st.msg) say('');
       if (cfg.onData) cfg.onData(d);
       const w = (d.warnings || []).join(' ');                                  /* a server warning (e.g. cameras that could not be told apart) is said once when it appears */
@@ -257,7 +257,7 @@ const DITLanes = (() => {
     const fitScale = () => Math.max(0.02, viewW() / Math.max(1, st.endS - st.origin));
     const maxScale = () => Math.max(fitScale(), fps() * PXF);
     const clampScale = (s) => Math.min(maxScale(), Math.max(fitScale(), s));
-    const isFit = () => !!st.d && Math.abs(st.scale - fitScale()) <= fitScale() * 0.006;
+    const isFit = () => !!st.d && st.scale <= fitScale() * 1.006;               /* the whole session is in view (at the fit scale, or a short session at the old 4 px/s start that already fits with room to spare) */
     function zoomUi() {
       const f = $('[data-act=fit]', E.tb), zo = $('[data-act=zout]', E.tb), zi = $('[data-act=zin]', E.tb); if (!f) return;
       const fit = isFit(); f.setAttribute('aria-pressed', String(fit)); f.classList.toggle('lit', fit);
