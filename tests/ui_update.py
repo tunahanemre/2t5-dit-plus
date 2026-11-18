@@ -19,7 +19,7 @@ M = {"upd": {}, "posts": [], "fail": False, "running": False, "ro": False}
 
 
 def reset():
-    M.update(upd={"enabled": True, "current": "2.0.0", "tag": "v2.0.1", "url": "https://example.test/releases/v2.0.1", "available": True, "installable": True}, posts=[], fail=False, running=False, ro=False)
+    M.update(upd={"enabled": True, "current": "2.0.0", "tag": "v2.0.1", "url": "https://example.test/releases/v2.0.1", "available": True, "installable": True, "size": 38000000, "last_result": None}, posts=[], fail=False, running=False, ro=False)
 
 
 out = {"ok": False, "browser_instances": 1, "checks": 0}
@@ -83,6 +83,7 @@ try:
             pg.click("#upd-go")
             pg.wait_for_selector(".dlg")
             d = pg.locator(".dlg").inner_text()
+            check("Size 38.0 MB. Your data is kept." in d, d)
             check("Update to v2.0.1?" in d and "Your data is kept." in d and "checks the download" in d and "restarts" in d, d)
             check(pg.evaluate("document.activeElement.textContent") == "Cancel", "Cancel focused")
             pg.wait_for_timeout(350); pg.screenshot(path=os.path.join(SHOTS, "update-confirm-%d.png" % w))
@@ -103,6 +104,23 @@ try:
             t = pg.locator("#updbar").inner_text()
             check("The update to v2.0.1 did not install: the download did not match its checksum. The previous version is back and running." in t, t)
             pg.screenshot(path=os.path.join(SHOTS, "update-failed-%d.png" % w))
+        # last_result: the server's own words, promptly after a failed attempt (no 3 minute wait), and a standing one that can be dismissed for good
+        LR = {"ok": False, "text": "The download did not match its checksum. The previous version is running again.", "at": "2026-11-18T12:00:00", "from": "2.0.0", "to": "2.0.1"}
+        fresh(430); pg.evaluate("try{localStorage.removeItem('dit-upd-seen')}catch(e){}")
+        pg.click("#upd-go"); pg.wait_for_selector(".dlg"); pg.click("#upd-yes")
+        until("/Updating to v2.0.1/.test(document.getElementById('updbar').textContent)", what="progress")
+        M["upd"]["last_result"] = dict(LR)
+        until("document.querySelector('#updbar [role=alert]')", 8000, "server words appear")
+        t = pg.locator("#updbar").inner_text()
+        check("The download did not match its checksum. The previous version is running again." in t and "null" not in t, t)
+        pg.screenshot(path=os.path.join(SHOTS, "update-lastresult-430.png"))
+        pg.click("#upd-x"); pg.wait_for_timeout(300)
+        pg.reload(); pg.wait_for_selector(".tab"); pg.wait_for_timeout(800)
+        check(not pg.evaluate("!!document.querySelector('#updbar [role=alert]')"), "a dismissed result does not come back after a reload")
+        pg.evaluate("try{localStorage.removeItem('dit-upd-seen')}catch(e){}"); pg.reload(); pg.wait_for_selector(".tab")
+        until("document.querySelector('#updbar [role=alert]')", 8000, "a standing failed result shows on load")
+        M["upd"]["last_result"] = None
+
         # disabled reasons
         fresh(1440); M["running"] = True; pg.evaluate("poll && poll()")
         until("document.getElementById('upd-go').disabled", 8000, "disabled while an offload runs")
