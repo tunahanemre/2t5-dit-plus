@@ -89,6 +89,18 @@ def assets_of(release, repo=REPO):
     return want[DMG % ver], want[SUMS]
 
 
+def asset_size(release):
+    """Bytes of the dmg asset when the feed gives it, else 0."""
+    ver = str(release.get("tag_name", "")).lstrip("vV")
+    for a in release.get("assets") or []:
+        if (a or {}).get("name") == DMG % ver:
+            try:
+                return max(0, int(a.get("size") or 0))
+            except (TypeError, ValueError):
+                return 0
+    return 0
+
+
 def enabled(store):
     if os.environ.get("DIT_UPDATE_CHECK") == "0":
         return False
@@ -109,7 +121,7 @@ def _fetch(url, etag):
 
 def _result(store, current_version):
     tag = store.get("update_latest_tag")
-    return {"tag": tag, "url": store.get("update_latest_url"), "asset": store.get("update_asset_url") or "", "sums": store.get("update_sums_url") or "",
+    return {"tag": tag, "url": store.get("update_latest_url"), "asset": store.get("update_asset_url") or "", "sums": store.get("update_sums_url") or "", "size": int(store.get("update_asset_size") or 0),
             "available": bool(tag) and is_newer(tag, current_version) and tag != store.get("update_seen_tag")}
 
 
@@ -135,6 +147,7 @@ def check(store, current_version, *, busy=lambda: False, fetch=_fetch, now=time.
                 dmg, sums = assets_of(rel, repo)
                 store.set("update_asset_url", dmg)
                 store.set("update_sums_url", sums)
+                store.set("update_asset_size", asset_size(rel))
         out.update(_result(store, current_version))
         out["checked"] = True
     except Exception:

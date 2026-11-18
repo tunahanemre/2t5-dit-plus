@@ -6,10 +6,10 @@
   transition:background-color .12s ease,border-color .12s ease,color .12s ease,transform .08s ease}
 .rl-b .rl-i{width:14px;height:14px;flex:none;opacity:.8}
 .rl-b.sec{color:var(--muted)}
-.rl-b.pri{background:var(--accent-soft);border-color:color-mix(in srgb,var(--accent) 55%,var(--line2));color:var(--accent)}
+.rl-b.pri{background:var(--accent-soft);border-color:color-mix(in srgb,var(--accent) 55%,var(--line2));color:var(--brand-ink)}
 /* hover: clear but calm. The box brightens (fill and border) */
 .rl-b.sec:hover{background:var(--surface);border-color:var(--faint);color:var(--ink)}
-.rl-b.pri:hover{background:color-mix(in srgb,var(--accent) 20%,var(--surface2));border-color:var(--accent);color:var(--accent)}
+.rl-b.pri:hover{background:color-mix(in srgb,var(--accent) 20%,var(--surface2));border-color:var(--accent);color:var(--brand-ink)}
 /* pressed */
 .rl-b:active:not([disabled]):not(.busy){transform:translateY(1px);background:color-mix(in srgb,var(--accent) 28%,var(--surface2));border-color:var(--accent)}
 /* keyboard focus ring (two rings so it shows on both the dark and the light page) */

@@ -2,7 +2,7 @@
 
 A free, open-source Mac app that offloads camera cards safely: two verified copies, ASC MHL files, checked by reading every file back, with reports, dailies and a player.
 
-> **Apple Silicon Macs (M1 or later) only.** There is no Intel build.
+> **Apple Silicon Macs (M1 or later) only.** There is no Intel build, and no install from a git clone: install the app from the disk image on the Releases page.
 
 For working DoPs and DITs. MIT licence. English only.
 
@@ -47,7 +47,7 @@ The wording of the macOS buttons can differ a little between versions.
 
 The app asks before it installs its background service (the part that watches for cards). macOS then says "2T5 DIT+ added items that can run in the background": leave it allowed (System Settings, General, Login Items & Extensions). Nothing is unmounted, remounted or copied until you confirm a drive.
 
-Everything the app stores (database, reports, thumbnails, logs) lives in `~/Library/Application Support/2T5 DIT+`. To remove the background service, run `launchctl bootout gui/$(id -u)/com.2t5.dit-server` in Terminal, then move `~/Library/LaunchAgents/com.2t5.dit-server.plist` to the Bin. That folder is left alone.
+Everything the app stores (database, reports, thumbnails, logs) lives in `~/Library/Application Support/2T5 DIT+`. To remove 2T5 DIT+, use **Uninstall** in the app. It stops the background service and moves its launch file aside (nothing is deleted). Your data folder stays where it is, so a new install from the disk image finds it again. A second choice, "Also move my data to the Bin", moves that folder to the Bin as well, reports and history with it. Then drag the app to the Bin. Your footage, drives and other apps are never touched.
 
 ## Safety in five lines
 
@@ -63,7 +63,7 @@ See [AGENTS.md](AGENTS.md).
 
 ## Build from source
 
-You need Apple silicon, Go, Xcode Command Line Tools and a python-build-standalone 3.12 (`uv python install 3.12`).
+For contributors only (users install the disk image from Releases). You need Apple silicon, Go, Xcode Command Line Tools and a python-build-standalone 3.12 (`uv python install 3.12`).
 
 ```
 scripts/build-bundle.sh
@@ -73,7 +73,7 @@ builds `2T5 DIT+.app` and the `.dmg` in `app/build/bundle`.
 
 ## Updates
 
-The app does not look for updates by itself and sends nothing about you or your Mac. New versions are on the [Releases](../../releases) page: download the new disk image and drag it over the old app. Your data folder is kept.
+Once a day the app asks GitHub's public releases list whether a newer version exists. That one request carries a fixed generic name and nothing about you or your Mac (GitHub sees your IP address, as with any web request). Switch it off with the setting `update_check`. It only tells you; it never installs by itself. When you click **Install the update**, the app downloads that release's disk image and its checksum list from this repository, checks the checksum and the signature, moves the old app aside (not deleted), starts the new one and checks it is healthy, and puts the old one back if it is not. It never does this while an offload is running. Your data folder is kept. You can always do it by hand from the [Releases](../../releases) page.
 
 ## Which cameras have been tested
 
@@ -89,7 +89,6 @@ Card rules (folder layout, file names, sidecar files, serial numbers) are writte
 
 - Apple silicon and macOS 12 or later only. No Intel build, no Windows, no Linux.
 - Not notarized: macOS asks you to confirm the first start.
-- No automatic update check yet.
 - RED, ARRIRAW and Blackmagic RAW support needs each maker's own decoder or SDK, which you install or let the app fetch from the maker. They are not part of this repository.
 - English only.
 - Camera rules are unverified against real cards for most cameras (see above).

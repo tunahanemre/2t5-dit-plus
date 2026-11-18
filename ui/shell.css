@@ -46,7 +46,7 @@ html{scroll-padding-top:calc(var(--hdr-h) + var(--bars-h,0px) + var(--s3));scrol
 .ms-i{display:flex;align-items:center;gap:var(--s3);height:52px;padding:0 var(--s4);border:0;border-bottom:1px solid var(--line);background:none;color:var(--ink);font:700 12px var(--mono);letter-spacing:.06em;text-transform:uppercase;text-align:left}
 .ms-i:last-child{border-bottom:0}.ms-i:hover,.ms-i:focus-visible{background:var(--surface2)}
 .ms-i svg{width:22px;height:22px;flex:none;color:var(--muted)}
-.tab-more[aria-selected="true"]{color:var(--accent);background:var(--accent-soft);border-color:var(--accent)}
+.tab-more[aria-selected="true"]{color:var(--brand-ink);background:var(--accent-soft);border-color:var(--accent)}
 
 /* THE TAB ROW: ONE component for every row of tabs in the app, class .subnav (Settings pages, Sync pages, the
    Clips Video / Sound / All switch; other branches: use it for drawer tabs too, do not restyle). Each tab is a COMPLETE box (border on all four sides), square, one height,

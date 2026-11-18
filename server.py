@@ -10,7 +10,7 @@ from dit import syncplus, synclanes, syncroutes, syncexport, names
 from dit import changetoken, firstrun, player, proxy, dailies, luts, power, decoders, homecopy, config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, logos, reports3, slate, slatereader, slateagent, slateai, export, joblog, wildcards, ale, csvout, clipmeta, choice, door, group, avsync, nle, standalone, clipsets, filmstrip, nleicons, fsbrowse, mediafacts, browserapi, activity, locate, locate_api, locate_sync, VERSION
 
 from dit import relink                                       # Relink Media
-from dit import updates, selfupdate                          # daily update check (reports only) and the click-only install
+from dit import updates, selfupdate, installer as _installer                          # daily update check (reports only) and the click-only install
 from dit import projroot                                     # project folder at the drive root
 from dit import driveformat, formatselftest           # format a BACKUP drive (never a card): dit/driveformat.py is the only file with the erase call (docs/FORMAT-API.md)
 
@@ -23,7 +23,7 @@ READY = True                     # main() sets it False until the data volume is
 BOOT = {"why": ""}
 log = logging.getLogger("dit.http")
 TOKEN_POST = {"/api/group/rekey", "/api/group/pairkey", "/api/group/join-request", "/api/calc/plan", "/api/calc/check", "/api/repl/fence", "/api/repl/stepdown", "/api/node/accept"}                       # machine-to-machine, bearer token, allowed on the tailnet listener
-OWNER_POST = {"/api/update/install", "/api/update/dismiss", "/api/slate-ai/key", "/api/export/open", "/api/group/make", "/api/group/invite", "/api/group/revoke", "/api/group/rotate", "/api/group/accept", "/api/repl/promote", "/api/repl/rejoin", "/api/repl/reseed", "/api/node/choose"}   # the owner, on THIS machine's loopback listener only
+OWNER_POST = {"/api/uninstall", "/api/uninstall/plan", "/api/update/install", "/api/update/dismiss", "/api/slate-ai/key", "/api/export/open", "/api/group/make", "/api/group/invite", "/api/group/revoke", "/api/group/rotate", "/api/group/accept", "/api/repl/promote", "/api/repl/rejoin", "/api/repl/reseed", "/api/node/choose"}   # the owner, on THIS machine's loopback listener only
 
 
 FORMAT_POST = {"/api/drive/format/review", "/api/drive/format/arm", "/api/drive/format/run", "/api/drive/format/cancel", "/api/drive/format/checked", "/api/project/delivery"}     # format a backup drive: the page token AND the owner (this Mac's own window), never the tailnet, never a door verb
@@ -567,7 +567,7 @@ def _update_status():
         installable = True
     except selfupdate.UpdateError as e:
         installable = e.code == "busy"                     # busy only waits; every other refusal means this copy cannot install
-    return {"enabled": updates.enabled(s), "current": VERSION, "tag": r["tag"], "url": r["url"], "available": r["available"], "installable": bool(r["available"] and installable)}
+    return {"enabled": updates.enabled(s), "current": VERSION, "tag": r["tag"], "url": r["url"], "available": r["available"], "installable": bool(r["available"] and installable), "size": r.get("size", 0), "last_result": selfupdate.last_result()}
 
 
 @route("GET", "/api/update")
@@ -591,6 +591,37 @@ def _update_install(q, body, h):
     except selfupdate.UpdateError as e:
         return 409, {"ok": False, "code": e.code, "error": e.text}
     return {"ok": True, **started}
+
+
+@route("POST", "/api/uninstall/plan")
+def _uninstall_plan(q, body, h):
+    """what an uninstall removes and what stays, in words. Changes nothing. Owner action: this Mac's own window only (OWNER_POST)."""
+    out = _installer.uninstall_plan()
+    try:
+        _installer.uninstall_preflight(busy=lambda: bool(HUB.running))
+        out["possible"], out["why_not"] = True, None
+    except _installer.InstallError as e:
+        out["possible"], out["why_not"] = False, str(e)
+    return {"ok": True, **out}
+
+
+@route("POST", "/api/uninstall")
+def _uninstall(q, body, h):
+    """{confirm: true, data: "keep"} stops the app's own service and moves its launch file aside; {confirm: true, data: "bin", confirm_data: true} also moves the data folder to the Bin.
+    The work runs in a separate one-shot job (the service stops itself). The audit line is written first."""
+    body = body or {}
+    data = body.get("data", "keep")
+    if body.get("confirm") is not True or data not in ("keep", "bin"):
+        return 400, {"ok": False, "error": "confirm the uninstall (confirm: true, data: keep or bin)"}
+    if data == "bin" and body.get("confirm_data") is not True:
+        return 400, {"ok": False, "error": "moving the data to the Bin needs its own confirmation: reports and history go with it (confirm_data: true)"}
+    try:
+        _installer.uninstall_preflight(busy=lambda: bool(HUB.running))
+        audit.log("uninstall_requested", data=data)                 # BEFORE anything moves (with data=bin the audit file goes to the Bin with the data folder)
+        started = _installer.start_uninstaller(data=data)
+    except _installer.InstallError as e:
+        return 409, {"ok": False, "error": str(e)}
+    return {"ok": True, **started, "next": "Drag the 2T5 DIT+ app to the Bin to finish."}
 
 
 def _update_alert(r):

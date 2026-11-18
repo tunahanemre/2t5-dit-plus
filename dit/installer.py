@@ -320,8 +320,44 @@ def install(app_path, *, consent=False, home=None, label=DEFAULT_LABEL, port=DEF
     return res
 
 
-def uninstall(*, home=None, label=DEFAULT_LABEL, load=True, runner=None):
-    """Stop the job and move the plist to <support>/removed/. The runtime and the data folder stay."""
+def uninstall_plan(home=None, label=DEFAULT_LABEL):
+    """what an uninstall removes and what stays, in words (nothing is changed)."""
+    p = paths(home, label)
+    return {"label": label, "plist": p["plist"], "data": p["data"], "removed_folder": p["removed"],
+            "removes": ["The background service of 2T5 DIT+ (%s) is stopped, and its launch file is moved to %s (not deleted)." % (label, p["removed"]),
+                        "The Player and SYNC+ apps, if they sit in your Applications folder, are moved to the same folder."],
+            "stays": ["Your data stays where it is: %s. It holds the database, reports, thumbnails, logs and history, and a new install from the disk image finds it again." % p["data"],
+                      "Your footage, your drives and your other apps are never touched.",
+                      "After this, drag the 2T5 DIT+ app to the Bin yourself."],
+            "also_option": "Also move my data to the Bin: the data folder above goes to the Bin, and with it every report and the history. You can still bring it back from the Bin until you empty it."}
+
+
+def uninstall_preflight(*, home=None, label=DEFAULT_LABEL, busy=lambda: False):
+    """Refusals before anything changes: a copy that was not installed from the app download (source installs, the maintainer's own Macs) is never uninstalled from here."""
+    p = paths(home, label)
+    if busy():
+        raise InstallError("An offload is running. Uninstall waits until it is finished.")
+    if not os.path.isfile(p["state"]):
+        raise InstallError("This copy was not installed from the app download, so it cannot be uninstalled from here.")
+    return p
+
+
+def trash_data(home=None, label=DEFAULT_LABEL, trash_dir=None):
+    """Move the data folder to the Bin (never deleted). Only a folder inside <home>/Library/Application Support qualifies. -> the new path."""
+    p = paths(home, label)
+    data = os.path.abspath(p["data"])
+    base = os.path.join(p["home"], "Library", "Application Support") + os.sep
+    if not data.startswith(base) or not os.path.isdir(data):
+        raise InstallError("The data folder %s is not where 2T5 DIT+ keeps it: it is left alone." % data)
+    trash = trash_dir or os.path.join(p["home"], ".Trash")
+    os.makedirs(trash, exist_ok=True)
+    dst = _free_name(os.path.join(trash, os.path.basename(data) + " " + _stamp()))
+    os.rename(data, dst)
+    return dst
+
+
+def uninstall(*, home=None, label=DEFAULT_LABEL, load=True, runner=None, data="keep", before_data=None, trash_dir=None):
+    """Stop the job and move the plist to <support>/removed/. The runtime and the data folder stay, unless data="bin": then the data folder is MOVED to the Bin (after `before_data()` ran, which writes the audit line)."""
     p = paths(home, label)
     res = {"stopped": False, "plist_moved_to": None}
     if load:
@@ -333,7 +369,37 @@ def uninstall(*, home=None, label=DEFAULT_LABEL, load=True, runner=None):
         os.rename(p["plist"], dst)
         res["plist_moved_to"] = dst
     res["apps_moved"] = remove_companions(p, register=bool(load and runner is None))
+    if data == "bin":
+        if before_data:
+            before_data(p["data"])
+        res["data_moved_to"] = trash_data(home, label, trash_dir)
     return res
+
+
+UNINSTALLER_SUFFIX = ".uninstaller"
+
+
+def start_uninstaller(*, home=None, label=DEFAULT_LABEL, data="keep", launchctl=None):
+    """The service is about to stop itself, so the work runs in a separate one-shot launchd job (<label>.uninstaller) with the service's own python and environment. Result: <logs>/uninstall-result.json."""
+    launchctl = launchctl or _launchctl
+    p = paths(home, label)
+    try:
+        with open(p["plist"], "rb") as f:
+            pl = plistlib.load(f)
+    except (OSError, ValueError):
+        raise InstallError("The service's launch file was not found.")
+    job = {"Label": label + UNINSTALLER_SUFFIX, "ProgramArguments": [pl["ProgramArguments"][0], "-m", "dit.installer", "uninstall", "--yes", "--oneshot", "--data", data, "--home", p["home"], "--label", label],
+           "EnvironmentVariables": pl.get("EnvironmentVariables", {}), "WorkingDirectory": p["logs"], "RunAtLoad": True, "KeepAlive": False,
+           "StandardOutPath": os.path.join(p["logs"], "uninstaller.out.log"), "StandardErrorPath": os.path.join(p["logs"], "uninstaller.err.log")}
+    path = os.path.join(p["logs"], label + UNINSTALLER_SUFFIX + ".plist")
+    os.makedirs(p["logs"], exist_ok=True)
+    _write_plist_atomic(path, job)
+    dom = "gui/%d" % os.getuid()
+    launchctl(["bootout", "%s/%s" % (dom, label + UNINSTALLER_SUFFIX)])
+    rc, txt = launchctl(["bootstrap", dom, path])
+    if rc != 0:
+        raise InstallError("The uninstall could not be started: %s" % txt[:160])
+    return {"started": True, "job": label + UNINSTALLER_SUFFIX}
 
 
 def repair(app_path, **kw):
@@ -348,6 +414,8 @@ def main(argv=None):
     ap.add_argument("--home"); ap.add_argument("--label", default=DEFAULT_LABEL); ap.add_argument("--port", type=int, default=DEFAULT_PORT)
     ap.add_argument("--no-load", action="store_true", help="write files only; do not talk to launchd")
     ap.add_argument("--yes", action="store_true", help="the user agreed")
+    ap.add_argument("--data", choices=["keep", "bin"], default="keep", help="uninstall: keep the data folder (default) or move it to the Bin")
+    ap.add_argument("--oneshot", action="store_true", help="uninstall, run by its own launchd job: write the result file and stop that job")
     a = ap.parse_args(argv)
     try:
         if a.cmd == "plan":
@@ -357,7 +425,23 @@ def main(argv=None):
         elif a.cmd == "install":
             out = install(a.app, consent=a.yes, home=a.home, label=a.label, port=a.port, load=not a.no_load)
         else:
-            out = uninstall(home=a.home, label=a.label, load=not a.no_load)
+            if not a.yes:
+                raise ConsentRequired("the user has not confirmed the uninstall")
+
+            def _audit(data_path):
+                try:
+                    from . import audit
+                    audit.log("uninstall_data_to_bin", data=data_path)
+                except Exception:
+                    pass
+            out = uninstall(home=a.home, label=a.label, load=not a.no_load, data=a.data, before_data=_audit)
+            if a.oneshot:
+                p = paths(a.home, a.label)
+                os.makedirs(p["logs"], exist_ok=True)
+                with open(os.path.join(p["logs"], "uninstall-result.json"), "w") as f:
+                    json.dump({"ok": True, "at": time.strftime("%Y-%m-%dT%H:%M:%S"), **out}, f, indent=1)
+                if not a.no_load:
+                    _launchctl(["bootout", "gui/%d/%s" % (os.getuid(), a.label + UNINSTALLER_SUFFIX)])
     except InstallError as e:
         print(json.dumps({"ok": False, "error": str(e)})); return 2
     print(json.dumps({"ok": True, **out} if isinstance(out, dict) else out, indent=1, default=str)); return 0

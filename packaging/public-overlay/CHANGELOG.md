@@ -10,4 +10,4 @@ All notable changes to 2T5 DIT+. The format follows [Keep a Changelog](https://k
 
 ### Notes
 - Apple silicon only. The app is signed ad hoc, not notarized: macOS asks you to confirm the first start (see the README).
-- The app does not check for updates yet.
+- The app checks once a day whether a newer version exists and installs it only on your click (see the README).

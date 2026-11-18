@@ -12,7 +12,7 @@ You can expect a first answer within a week. This is a free app maintained by a 
 - It never deletes or changes your media, and reads cards read-only. Reports and projects you delete in the app are hidden and kept in a `_deleted` folder.
 - It writes only to drives you prepared yourself.
 - Writes through the local agent door need a token you issue yourself; tokens are stored as hashes.
-- It sends nothing anywhere by default. The optional Telegram messages and the slate reading AI are off until you set them up. (The built-in slate reader runs on this Mac only.) The app does not check for updates by itself: new versions are on the Releases page.
+- It sends nothing anywhere by default. The optional Telegram messages and the slate reading AI are off until you set them up. (The built-in slate reader runs on this Mac only.) Once a day it asks GitHub's public releases list for a newer version (fixed generic name, nothing about you or your Mac; switch it off with the setting `update_check`); it installs an update only when you click Install, after checking the checksum and signature.
 - It is signed ad hoc and is not notarized by Apple. Check the SHA-256 on the release page before you open a download.
 
 ## Supported versions

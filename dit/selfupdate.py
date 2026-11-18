@@ -276,6 +276,30 @@ def _rollback(p, label, port, app_path, old_app, runtime_aside, old_plist, launc
         raise UpdateError("rollback_unhealthy", "the previous version did not answer after the rollback")
 
 
+_REASONS = {"busy": "An offload was running, so nothing was installed.", "bad_hash": "The download did not match its checksum. Nothing was installed.",
+            "bad_signature": "The new app's signature did not verify. Nothing was installed.", "other_signer": "The new app is signed by someone else. Nothing was installed.",
+            "health_failed": "The new version did not start properly, so the old version was put back.", "no_asset": "This release has no installer for this Mac.",
+            "version_mismatch": "The installer does not match the release. Nothing was installed.", "not_an_app_install": "This copy cannot update itself."}
+
+
+def last_result(home=None, label=installer.DEFAULT_LABEL):
+    """The outcome of the last update attempt in plain words, for the page: {'ok', 'text', 'at', 'from', 'to'} or None."""
+    p = installer.paths(home, label)
+    try:
+        with open(os.path.join(p["support"], "updates", "last-result.json")) as f:
+            r = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if r.get("ok"):
+        text = "Updated from %s to %s." % (r.get("from"), r.get("to"))
+    else:
+        code = str(r.get("reason") or "").split(":")[0]
+        text = _REASONS.get(code) or r.get("text") or "The update did not finish."
+        if r.get("rollback"):
+            text += " The previous version is running again."
+    return {"ok": bool(r.get("ok")), "text": text, "at": r.get("at"), "from": r.get("from"), "to": r.get("to")}
+
+
 def start_updater(store, current_version, *, home=None, label=installer.DEFAULT_LABEL, launchctl=None):
     """Called by the click route. The service is about to replace itself, so the work runs in a separate one-shot launchd job (`<label>.updater`) that survives the service's bootout.
     The job runs this module with the service's own python and environment, and writes <support>/updates/last-result.json."""

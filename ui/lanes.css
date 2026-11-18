@@ -74,7 +74,7 @@ body.ln-dragging,body.ln-dragging *{cursor:grabbing!important}
 .ln-grp{position:absolute;box-sizing:border-box;border:0;background:color-mix(in srgb,var(--accent) 9%,var(--bg));pointer-events:none}
 .ln-grp.hi{background:color-mix(in srgb,var(--accent) 17%,var(--bg))}
 .ln-gn{position:absolute;top:1px;box-sizing:border-box;height:17px;max-width:180px;padding:0 var(--s2);border:1px solid var(--line2);background:var(--surface);color:var(--ink);font:700 10px/15px var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:auto;cursor:text}
-.ln-gn.hi{border-color:var(--accent);color:var(--accent)}
+.ln-gn.hi{border-color:var(--accent);color:var(--brand-ink)}
 .ln-gi{position:absolute;top:0;height:19px;width:160px;padding:0 var(--s2);border:1px solid var(--accent);background:var(--surface2);color:var(--ink);font:700 10px var(--mono);pointer-events:auto}
 /* empty state and drop outline: both sit INSIDE the same frame, they never push anything */
 .ln-empty{position:absolute;left:176px;right:0;top:46px;bottom:0;z-index:7;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--s3);padding:0 var(--s5);text-align:center;pointer-events:none;visibility:hidden}
@@ -100,7 +100,7 @@ body.ln-dragging,body.ln-dragging *{cursor:grabbing!important}
 .ln-sbar{flex:none;height:24px;display:flex;align-items:center;gap:var(--s2);padding:0 var(--s4);border-top:1px solid var(--line);background:var(--surface2);font:600 11px var(--mono);overflow:hidden;white-space:nowrap}
 .ln-st{min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--ink)}.ln-st.bad{color:var(--bad-text)}.ln-st.ok{color:var(--ink)}.ln-st.warn{color:var(--warn)}
 .blk .ln-hl,.blk .ln-hw{flex:none;color:var(--muted);display:inline-flex}.blk .ln-hw{color:var(--warn)}
-.ln-ulink{flex:none;height:20px;padding:0 6px;border:1px solid var(--line2);background:var(--surface);color:var(--accent);font:700 10px var(--mono);text-transform:uppercase}
+.ln-ulink{flex:none;height:20px;padding:0 6px;border:1px solid var(--line2);background:var(--surface);color:var(--brand-ink);font:700 10px var(--mono);text-transform:uppercase}
 .ln-uhint{color:var(--muted)}
 .ln-sr{display:inline-flex;align-items:center;gap:var(--s2);flex:none}
 /* narrow: a list of tracks with their clips and a Move to... button, no drag */

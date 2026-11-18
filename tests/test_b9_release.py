@@ -87,8 +87,8 @@ def test_public_texts_say_donate_and_tell_the_truth():
     readme, sec, agents = _read(ov + "README.md"), _read(ov + "SECURITY.md"), _read(ov + "AGENTS.md")
     assert "Sponsor on GitHub" not in readme and "Donate" in readme
     assert "Never deletes anything" not in readme and "Nothing is ever deleted" not in readme and "_deleted" in readme and "_deleted" in sec
-    assert "asks GitHub once a day" not in readme and "once a day" not in sec           # the update check is not wired: do not promise it
-    assert "app's menu" not in readme                                                    # no uninstall menu item exists
+    assert "Once a day the app asks" in readme and "update_check" in readme and "update_check" in sec          # the update check is wired: the texts say exactly what it sends and how to switch it off
+    assert "app's menu" not in readme and "launchctl" not in readme                       # uninstall is the app's own Uninstall: no Terminal step
     assert "unverified" in readme                                                        # which cameras are tested is said plainly
     assert "slate reader is off by default" not in agents.lower()
 

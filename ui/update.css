@@ -1,7 +1,7 @@
-/* UPDATE bar: under the header, flat, one line that wraps on a phone, 44 px buttons there. */
-.updbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:8px 16px;border-bottom:1px solid var(--accent, #2f81f7);background:color-mix(in srgb,var(--accent, #2f81f7) 12%,var(--bg, #111))}
+/* UPDATE bar: under the header, flat, one line that wraps on a phone, 44 px buttons there. Colors are tokens only. */
+.updbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:8px 16px;border-bottom:1px solid var(--accent);background:color-mix(in srgb,var(--accent) 12%,var(--bg))}
 .updbar[hidden]{display:none}
-.updbar.bad{border-bottom-color:#d9534f;background:color-mix(in srgb,#d9534f 14%,var(--bg, #111))}
+.updbar.bad{border-bottom-color:var(--bad);background:color-mix(in srgb,var(--bad) 14%,var(--bg))}
 .updbar .updmsg{font-weight:700;flex:1 1 200px;min-width:0;overflow-wrap:anywhere}
-.updbar .updlink{display:inline-flex;align-items:center;min-height:32px;color:var(--accent, #2f81f7)}
+.updbar .updlink{display:inline-flex;align-items:center;min-height:32px;color:var(--brand-ink)}
 @media (pointer:coarse),(max-width:760px){.updbar .btn,.updbar .updlink{min-height:44px}}
