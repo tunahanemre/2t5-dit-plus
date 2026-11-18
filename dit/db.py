@@ -185,6 +185,7 @@ def init(path=None):
     _path = path or config.db_path()
     config.makedirs(os.path.dirname(_path))
     c = conn()
+    _guard_schema_version(c)
     c.executescript(SCHEMA)
     sql = (c.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='drive_choice'").fetchone() or [""])[0] or ""
     if "off_limits" not in sql:                          # roles are his now (2026-11-10): the role CHECK gains 'off_limits'. SQLite cannot alter a CHECK, so the table is rebuilt once, rows kept as they are.
@@ -221,7 +222,45 @@ def init(path=None):
     if config.LEGACY_ASSETS_URL and c.execute("SELECT 1 FROM setting WHERE key='assets_url'").fetchone() is None and c.execute("SELECT 1 FROM gear WHERE origin='assets' LIMIT 1").fetchone():
         c.execute("INSERT INTO setting(key,value) VALUES('assets_url',?)", (json.dumps(config.LEGACY_ASSETS_URL),))      # an existing install keeps its gear source
     ensure_id_hwm(c)
+    c.execute("PRAGMA user_version=%d" % SCHEMA_VERSION)       # the ONE numbered schema version; everything above is migration step SCHEMA_VERSION and stays idempotent
     c.commit()
+
+
+# . PRAGMA user_version is the schema version of this file. 0 = a database made before the number existed (or a brand-new empty one).
+# 1 = everything in init() above. A NEW structural change = a new numbered step in init() and SCHEMA_VERSION + 1.
+SCHEMA_VERSION = 1
+BACKUPS_KEPT = 5
+
+
+class SchemaTooNew(RuntimeError):
+    """The database was written by a NEWER version of the app: this older version refuses to open it (it would not understand it, and could damage it)."""
+
+
+def schema_version(c=None):
+    return int((c or conn()).execute("PRAGMA user_version").fetchone()[0])
+
+
+def _guard_schema_version(c):
+    """Before any change: refuse a database from a newer app; take a restore copy (VACUUM INTO, a consistent file) before an older one is migrated.
+    A brand-new empty database has nothing worth a copy. If the copy cannot be made the migration does NOT run."""
+    v = schema_version(c)
+    if v > SCHEMA_VERSION:
+        raise SchemaTooNew("this database is from a newer version of 2T5 DIT+ (database version %d, this app understands up to %d). Install the newer version again; nothing was changed." % (v, SCHEMA_VERSION))
+    if v == SCHEMA_VERSION:
+        return
+    if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' LIMIT 1").fetchone():
+        return
+    d = os.path.join(os.path.dirname(_path), "pre-migrate")
+    config.makedirs(d)
+    dst = os.path.join(d, "dit-v%d-to-v%d-%s.db" % (v, SCHEMA_VERSION, time.strftime("%Y%m%d-%H%M%S")))
+    c.execute("VACUUM INTO ?", (dst,))
+    old = sorted(f for f in os.listdir(d) if f.startswith("dit-v") and f.endswith(".db"))
+    for f in old[:-BACKUPS_KEPT]:                                # only the copies of THIS folder, oldest first; never anything else
+        try:
+            os.rename(os.path.join(d, f), os.path.join(d, f[:-3] + ".old"))
+        except OSError:
+            pass
+
 
 _conns = {}                       # thread ident -> (Thread, connection): a request thread that has ended must give its connection (3 file handles) back
 _conns_lock = threading.Lock()

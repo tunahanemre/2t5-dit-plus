@@ -107,7 +107,7 @@ def test_version_compare():
 
 def test_check_once_a_day_and_remembers_etag():
     s, calls, t = Store(), [], [1e9]
-    def fetch(url, etag): calls.append((url, etag)); return 200, 'W/"a"', {"tag_name": "v1.0.3", "html_url": "https://github.com/o/r/releases/tag/v1.0.3"}
+    def fetch(url, etag): calls.append((url, etag)); return 200, 'W/"a"', [{"tag_name": "v1.0.3", "html_url": "https://github.com/o/r/releases/tag/v1.0.3"}]
     r = updates.check(s, "1.0.2", fetch=fetch, now=lambda: t[0])
     assert r["checked"] and r["available"] and r["tag"] == "v1.0.3" and len(calls) == 1
     assert not updates.check(s, "1.0.2", fetch=fetch, now=lambda: t[0] + 3600)["checked"] and len(calls) == 1      # not due
@@ -145,10 +145,14 @@ def test_user_agent_is_generic_and_nothing_personal_is_in_the_module():
         assert bad not in src.split('"""', 2)[2], bad
 
 
-def test_prerelease_and_draft_are_ignored():
+def test_prerelease_is_offered_only_to_a_prerelease_user_and_drafts_never():
+    feed = [{"tag_name": "v9.0.0", "prerelease": True, "html_url": "https://github.com/o/r"}, {"tag_name": "v9.1.0", "draft": True}]
     s = Store()
-    updates.check(s, "1.0.0", fetch=lambda u, e: (200, "x", {"tag_name": "v9.0.0", "prerelease": True, "html_url": "https://github.com/o/r"}), now=lambda: 1e9)
-    assert not s.get("update_latest_tag")
+    updates.check(s, "1.0.0", fetch=lambda u, e: (200, "x", feed), now=lambda: 1e9)
+    assert not s.get("update_latest_tag")                                       # a stable user is never offered a pre-release, nor a draft
+    s = Store()
+    r = updates.check(s, "0.2.0", fetch=lambda u, e: (200, "x", feed), now=lambda: 1e9)
+    assert r["tag"] == "v9.0.0" and r["available"]                              # a 0.x user is on a pre-release: offered, the draft still is not
 
 
 # ---- macnotify --------------------------------------------------------------------------------------------------------------------

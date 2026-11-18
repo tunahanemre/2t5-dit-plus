@@ -10,6 +10,7 @@ from dit import syncplus, synclanes, syncroutes, syncexport, names
 from dit import changetoken, firstrun, player, proxy, dailies, luts, power, decoders, homecopy, config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, logos, reports3, slate, slatereader, slateagent, slateai, export, joblog, wildcards, ale, csvout, clipmeta, choice, door, group, avsync, nle, standalone, clipsets, filmstrip, nleicons, fsbrowse, mediafacts, browserapi, activity, locate, locate_api, locate_sync, VERSION
 
 from dit import relink                                       # Relink Media
+from dit import updates, selfupdate                          # daily update check (reports only) and the click-only install
 from dit import projroot                                     # project folder at the drive root
 from dit import driveformat, formatselftest           # format a BACKUP drive (never a card): dit/driveformat.py is the only file with the erase call (docs/FORMAT-API.md)
 
@@ -22,7 +23,7 @@ READY = True                     # main() sets it False until the data volume is
 BOOT = {"why": ""}
 log = logging.getLogger("dit.http")
 TOKEN_POST = {"/api/group/rekey", "/api/group/pairkey", "/api/group/join-request", "/api/calc/plan", "/api/calc/check", "/api/repl/fence", "/api/repl/stepdown", "/api/node/accept"}                       # machine-to-machine, bearer token, allowed on the tailnet listener
-OWNER_POST = {"/api/slate-ai/key", "/api/export/open", "/api/group/make", "/api/group/invite", "/api/group/revoke", "/api/group/rotate", "/api/group/accept", "/api/repl/promote", "/api/repl/rejoin", "/api/repl/reseed", "/api/node/choose"}   # the owner, on THIS machine's loopback listener only
+OWNER_POST = {"/api/update/install", "/api/update/dismiss", "/api/slate-ai/key", "/api/export/open", "/api/group/make", "/api/group/invite", "/api/group/revoke", "/api/group/rotate", "/api/group/accept", "/api/repl/promote", "/api/repl/rejoin", "/api/repl/reseed", "/api/node/choose"}   # the owner, on THIS machine's loopback listener only
 
 
 FORMAT_POST = {"/api/drive/format/review", "/api/drive/format/arm", "/api/drive/format/run", "/api/drive/format/cancel", "/api/drive/format/checked", "/api/project/delivery"}     # format a backup drive: the page token AND the owner (this Mac's own window), never the tailnet, never a door verb
@@ -550,7 +551,52 @@ def _health(q, body, h):
     if config.SYNC_ONLY:
         return {"ok": bool(READY), "version": VERSION, **syncplus.health()}         # nothing else: no role, no volumes, no jobs
     if not READY: return {"ok": False, "starting": BOOT["why"] or True, "version": VERSION, "role": role.role()}
-    return {"ok": True, "version": VERSION, "role": role.role(), "live": bool(getattr(HUB, "live", True)), "epoch": role.get().get("epoch"), "now": db.now(), "watcher": HUB.watcher.is_alive(), "ascmhl": __import__("dit.mhl", fromlist=["x"]).available(), "unmounted_diskutil": __import__("dit.unmounted", fromlist=["x"]).STATS, "volumes": len(HUB.vols), "running": list(HUB.running)}
+    return {"ok": True, "version": VERSION, "schema": db.schema_version(), "role": role.role(), "live": bool(getattr(HUB, "live", True)), "epoch": role.get().get("epoch"), "now": db.now(), "watcher": HUB.watcher.is_alive(), "ascmhl": __import__("dit.mhl", fromlist=["x"]).available(), "unmounted_diskutil": __import__("dit.unmounted", fromlist=["x"]).STATS, "volumes": len(HUB.vols), "running": list(HUB.running)}
+
+class _SettingsStore:
+    """The tiny get/set store dit/updates.py needs, on the settings table."""
+    def get(self, k, d=None): return db.get_setting(k, d)
+    def set(self, k, v): db.set_setting(k, v)
+
+
+def _update_status():
+    s = _SettingsStore()
+    r = updates._result(s, VERSION)
+    try:
+        selfupdate.preflight(s, VERSION, busy=lambda: bool(HUB.running))
+        installable = True
+    except selfupdate.UpdateError as e:
+        installable = e.code == "busy"                     # busy only waits; every other refusal means this copy cannot install
+    return {"enabled": updates.enabled(s), "current": VERSION, "tag": r["tag"], "url": r["url"], "available": r["available"], "installable": bool(r["available"] and installable)}
+
+
+@route("GET", "/api/update")
+def _update_get(q, body, h):
+    return _update_status()                              # reads what the daily check stored: no network
+
+
+@route("POST", "/api/update/dismiss")
+def _update_dismiss(q, body, h):
+    updates.dismiss(_SettingsStore())
+    return {"ok": True}
+
+
+@route("POST", "/api/update/install")
+def _update_install(q, body, h):
+    """The ONLY way an update is downloaded or installed: a click in this Mac's own window (page token + owner, see OWNER_POST)."""
+    s = _SettingsStore()
+    try:
+        selfupdate.preflight(s, VERSION, busy=lambda: bool(HUB.running))
+        started = selfupdate.start_updater(s, VERSION)
+    except selfupdate.UpdateError as e:
+        return 409, {"ok": False, "code": e.code, "error": e.text}
+    return {"ok": True, **started}
+
+
+def _update_alert(r):
+    if r.get("available") and r.get("tag"):
+        notify.alert("update_available", "Update available: 2T5 DIT+ %s. Open About to install it." % r["tag"], level="info", dedupe="update:%s" % r["tag"], telegram=False)
+
 
 _STATE_TAGS: dict = {}          # state_token -> ETag of the full answer made at that token
 
@@ -2865,6 +2911,8 @@ def boot():
     if mode in ("primary", "node") and os.environ.get("DIT_SLATE_AGENT", "1") != "0":
         slateagent.AUTO = True                            # event-driven runner for unreadable slates; ONE kick at start-up, then only real events
         slateagent.kick("start")
+    if mode in ("primary", "node") and os.environ.get("DIT_TEST_MODE") != "1":
+        updates.start_background(_SettingsStore(), VERSION, busy=lambda: bool(HUB.running), on_result=_update_alert)       # one check per 24 h, errors silent, opt-out setting update_check / DIT_UPDATE_CHECK=0
     firstrun.invalidate()
     threading.Thread(target=lambda: firstrun.items(refresh=True), daemon=True, name="firstrun-launch-check").start()      # re-check at every launch (once, in the background): a tool that went missing since last time shows at once
     log.info("ready: role=%s epoch=%s data=%s", mode, r.get("epoch"), config.DATA)

@@ -1,45 +1,92 @@
-"""Daily "is there a newer version" check against the GitHub Releases API.  NEW MODULE, NOT WIRED (see packaging/WIRING.md).
+"""Daily "is there a newer version" check against the GitHub Releases API.  It only REPORTS; installing is dit/selfupdate.py and only on a click.
 
-Properties, all tested in tests/test_installer_modules.py:
-  * one GET of  https://api.github.com/repos/<owner>/<repo>/releases/latest  at most once per 24 hours, with a 3 second timeout;
+Properties, all tested in tests/test_installer_modules.py and tests/test_selfupdate.py (a fake local feed, never the real GitHub):
+  * ONE GET of  https://api.github.com/repos/<owner>/<repo>/releases?per_page=5  at most once per 24 hours, with a 3 second timeout. The list endpoint, not /releases/latest:
+    "latest" never returns a pre-release, and every 0.x release is one;
+  * drafts are ignored; the highest SemVer wins; a pre-release is offered only to someone who already runs a pre-release (a 0.x version or one with a -suffix);
   * every error (offline, DNS, rate limit, bad JSON, no release yet) is swallowed: it can never delay a card, block the page or raise an alert;
   * opt-out: setting `update_check` = "0" (or the environment variable DIT_UPDATE_CHECK=0) and nothing is sent at all;
   * the request carries a FIXED generic User-Agent (GitHub requires one): no version, no machine id, no user name, no e-mail, no token.
     GitHub necessarily sees the IP address of any web request; nothing else about the user or the Mac is sent;
-  * it only REPORTS (tag + release page URL). It never downloads or installs anything, so there is no update mechanism to attack;
-  * the previous ETag is sent in If-None-Match, so an unchanged release costs a 304.
+  * the previous ETag is sent in If-None-Match, so an unchanged feed costs a 304 (which also keeps the rate limit free).
 
 Persistence is a tiny `store` with get(key, default) / set(key, value): the server's settings table fits it, a dict wrapper fits tests.
-Keys: update_check, update_last_check, update_etag, update_seen_tag, update_latest_tag, update_latest_url.
+Keys: update_check, update_last_check, update_etag, update_seen_tag, update_latest_tag, update_latest_url, update_asset_url, update_sums_url.
+This module never downloads an installer and never imports dit.selfupdate: the download exists only behind the click route.
 """
 from __future__ import annotations
 import json, os, re, threading, time, urllib.error, urllib.request
 
 REPO = "tunahanemre/2t5-dit-plus"                 # the ONE constant to change when the repository is created or renamed
-API = "https://api.github.com/repos/%s/releases/latest"
+API = "https://api.github.com/repos/%s/releases?per_page=5"
 USER_AGENT = "2T5-DIT-Plus"                         # fixed; never carries a version, a name or an address
 TIMEOUT = 3.0
 EVERY = 24 * 3600
+DMG = "2T5-DIT-plus-%s-macos-arm64.dmg"
+SUMS = "SHA256SUMS.txt"
+
+_SEMVER = re.compile(r"^[vV]?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$")
 
 
-def parse_version(tag):
-    """'v1.2.3' / '1.2.3-rc1' -> (1, 2, 3). Only the numeric parts count; a pre-release suffix sorts below the plain release."""
-    m = re.match(r"^[vV]?(\d+(?:\.\d+)*)(.*)$", (tag or "").strip())
+def parse_semver(tag):
+    """'v1.2.3-rc.1' -> ((1, 2, 3), 'rc.1'); None when it is not a version. 'v2' is 2.0.0."""
+    m = _SEMVER.match((tag or "").strip())
     if not m:
         return None
-    nums = tuple(int(x) for x in m.group(1).split("."))
-    return nums + (0,) * (3 - len(nums)) if len(nums) < 3 else nums
+    return (int(m.group(1)), int(m.group(2) or 0), int(m.group(3) or 0)), m.group(4)
+
+
+def _pre_key(pre):
+    """SemVer precedence of the pre-release part: none beats any; numeric parts compare as numbers and sort below words."""
+    if pre is None:
+        return (1,)
+    return (0,) + tuple((0, int(p), "") if p.isdigit() else (1, 0, p) for p in pre.split("."))
+
+
+def sort_key(tag):
+    p = parse_semver(tag)
+    return None if p is None else (p[0], _pre_key(p[1]))
 
 
 def is_newer(latest_tag, current_version):
-    a, b = parse_version(latest_tag), parse_version(current_version)
-    if not a or not b:
-        return False
-    if a != b:
-        return a > b
-    # same numbers: the plain release beats a pre-release of it
-    pre = lambda t: bool(re.search(r"-(?:rc|alpha|beta|pre)", t or "", re.I))
-    return pre(current_version) and not pre(latest_tag)
+    a, b = sort_key(latest_tag), sort_key(current_version)
+    return bool(a and b and a > b)
+
+
+def on_prerelease(current_version):
+    """Every 0.x version counts as a pre-release; so does any version with a -suffix."""
+    p = parse_semver(current_version)
+    return bool(p and (p[1] is not None or p[0][0] == 0))
+
+
+def pick(releases, current_version):
+    """From one page of releases: the highest-SemVer non-draft one this user may be offered, or None."""
+    allow_pre = on_prerelease(current_version)
+    best = None
+    for r in releases if isinstance(releases, list) else []:
+        if not isinstance(r, dict) or r.get("draft") or not r.get("tag_name"):
+            continue
+        p = parse_semver(str(r["tag_name"]))
+        if p is None:
+            continue
+        if (r.get("prerelease") or p[1] is not None) and not allow_pre:
+            continue
+        k = sort_key(str(r["tag_name"]))
+        if best is None or k > best[0]:
+            best = (k, r)
+    return best[1] if best else None
+
+
+def assets_of(release, repo=REPO):
+    """-> (dmg_url, sums_url): the two files of the release named exactly like the version, served from this repository's own release downloads; '' when missing."""
+    ver = str(release.get("tag_name", "")).lstrip("vV")
+    want = {DMG % ver: "", SUMS: ""}
+    pre = "https://github.com/%s/releases/download/" % repo
+    for a in release.get("assets") or []:
+        n, u = (a or {}).get("name"), str((a or {}).get("browser_download_url") or "")
+        if n in want and u.startswith(pre):
+            want[n] = u
+    return want[DMG % ver], want[SUMS]
 
 
 def enabled(store):
@@ -49,37 +96,47 @@ def enabled(store):
 
 
 def _fetch(url, etag):
-    """-> (status, etag, body_dict|None). Raises on network errors; check() swallows them."""
+    """-> (status, etag, body|None). Raises on network errors; check() swallows them."""
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json", **({"If-None-Match": etag} if etag else {})})
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
-            return r.status, r.headers.get("ETag"), json.loads(r.read(200_000).decode("utf-8", "replace"))
+            return r.status, r.headers.get("ETag"), json.loads(r.read(1_000_000).decode("utf-8", "replace"))
     except urllib.error.HTTPError as e:
         if e.code == 304:
             return 304, etag, None
         raise
 
 
+def _result(store, current_version):
+    tag = store.get("update_latest_tag")
+    return {"tag": tag, "url": store.get("update_latest_url"), "asset": store.get("update_asset_url") or "", "sums": store.get("update_sums_url") or "",
+            "available": bool(tag) and is_newer(tag, current_version) and tag != store.get("update_seen_tag")}
+
+
 def check(store, current_version, *, busy=lambda: False, fetch=_fetch, now=time.time, repo=REPO, force=False):
-    """Run one check if due. Returns {'checked': bool, 'available': bool, 'tag', 'url'} and NEVER raises."""
-    out = {"checked": False, "available": False, "tag": store.get("update_latest_tag"), "url": store.get("update_latest_url")}
+    """Run one check if due. Returns {'checked', 'available', 'tag', 'url', 'asset', 'sums'} and NEVER raises."""
+    out = {"checked": False, "available": False, "tag": store.get("update_latest_tag"), "url": store.get("update_latest_url"), "asset": "", "sums": ""}
     try:
         if not enabled(store) or busy():
             return out
         last = float(store.get("update_last_check", 0) or 0)
         if not force and now() - last < EVERY:
-            out["available"] = bool(out["tag"]) and is_newer(out["tag"], current_version)
-            return out
+            return {**out, **_result(store, current_version)}
         store.set("update_last_check", str(now()))                       # a failed try also waits a day: no retry storms
         out["checked"] = True
         status, etag, body = fetch(API % repo, store.get("update_etag"))
-        if status == 200 and isinstance(body, dict) and body.get("tag_name") and not body.get("draft") and not body.get("prerelease"):
+        if status == 200:
+            rel = pick(body, current_version)
             store.set("update_etag", etag or "")
-            store.set("update_latest_tag", str(body["tag_name"])[:40])
-            u = str(body.get("html_url") or "")
-            store.set("update_latest_url", u if u.startswith("https://github.com/") else "")
-        out["tag"], out["url"] = store.get("update_latest_tag"), store.get("update_latest_url")
-        out["available"] = bool(out["tag"]) and is_newer(out["tag"], current_version) and out["tag"] != store.get("update_seen_tag")
+            if rel:
+                store.set("update_latest_tag", str(rel["tag_name"])[:40])
+                u = str(rel.get("html_url") or "")
+                store.set("update_latest_url", u if u.startswith("https://github.com/") else "")
+                dmg, sums = assets_of(rel, repo)
+                store.set("update_asset_url", dmg)
+                store.set("update_sums_url", sums)
+        out.update(_result(store, current_version))
+        out["checked"] = True
     except Exception:
         pass                                                              # offline, rate limit, bad JSON: silence
     return out
@@ -92,7 +149,7 @@ def dismiss(store):
 
 
 def start_background(store, current_version, *, busy=lambda: False, on_result=None, delay=30.0):
-    """One daemon thread: wait `delay` seconds after start, check if due, then re-check every 24 h. Returns the thread (Event .stop attribute)."""
+    """One daemon thread: wait `delay` seconds after start, check if due, then re-check every 24 h. Returns the thread (.stop() ends it)."""
     stop = threading.Event()
 
     def run():
