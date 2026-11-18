@@ -113,6 +113,65 @@ try:
         check(pg.evaluate("document.getElementById('updbar').hidden"), "opt-out: no bar")
         fresh(1440); M["upd"]["available"] = False; pg.evaluate("DITUpdate.reload()"); pg.wait_for_timeout(500)
         check(pg.evaluate("document.getElementById('updbar').hidden"), "nothing to offer: no bar")
+        # ---- Uninstall card on Setup (mock routes): plan in words, confirm with Cancel focused, separate Bin choice, done line
+        PLAN = {"ok": True, "removes": ["The background service of 2T5 DIT+ is stopped, and its launch file is moved to a removed folder (not deleted)."], "stays": ["Your data stays where it is. It holds the database, reports and history.", "Your footage, your drives and your other apps are never touched.", "After this, drag the 2T5 DIT+ app to the Bin yourself."],
+                "also_option": "Also move my data to the Bin: the data folder goes to the Bin, and with it every report and the history. You can still bring it back from the Bin until you empty it.", "possible": True, "why_not": None}
+        UN = []
+        def h_un(route):
+            u = route.request.url
+            if u.endswith("/uninstall/plan"):
+                return route.fulfill(status=200, content_type="application/json", body=json.dumps(PLAN))
+            UN.append(json.loads(route.request.post_data or "{}"))
+            route.fulfill(status=200, content_type="application/json", body='{"ok":true,"next":"Drag the 2T5 DIT+ app to the Bin to finish."}')
+        pg.route("**/api/uninstall", h_un); pg.route("**/api/uninstall/plan", h_un)
+
+        def dlgbtn(label):
+            pg.click(".dlg [data-un=%s]" % label); pg.wait_for_selector(".dlg", state="detached")
+        for w in (1440, 430):
+            fresh(w); UN.clear()
+            pg.evaluate("show('setup')"); pg.wait_for_selector("#uninstall-card", timeout=8000)
+            ct = pg.locator("#uninstall-card").inner_text()
+            check("Show what will happen" in ct and "Also move my data to the Bin" in ct and not re.search(r"launchctl|sudo|\$ ", ct), ct)
+            pg.locator("#uninstall-card").scroll_into_view_if_needed(); pg.screenshot(path=os.path.join(SHOTS, "uninstall-card-%d.png" % w))
+            pg.click("#un-plan"); pg.wait_for_selector(".dlg")
+            d = pg.locator(".dlg").inner_text()
+            check("stopped" in d and "not deleted" in d and "Your footage" in d and "drag the 2T5 DIT+ app to the Bin" in d, d)
+            check(pg.evaluate("document.activeElement.textContent") == "Cancel", "plan: Cancel focused")
+            pg.wait_for_timeout(350); pg.screenshot(path=os.path.join(SHOTS, "uninstall-plan-%d.png" % w))
+            dlgbtn("no"); check(not UN, "Cancel posts nothing")
+            pg.click("#un-plan"); pg.wait_for_selector(".dlg"); pg.click(".dlg [data-un=yes]")
+            pg.wait_for_function("document.querySelector('.dlg h2') && /Uninstall 2T5 DIT\\+\\?/.test(document.querySelector('.dlg h2').textContent)")
+            check(pg.evaluate("document.activeElement.textContent") == "Cancel" and "Your data is kept" in pg.locator(".dlg").inner_text(), "confirm: Cancel focused, data kept")
+            pg.wait_for_timeout(350); pg.screenshot(path=os.path.join(SHOTS, "uninstall-confirm-%d.png" % w))
+            pg.click(".dlg [data-un=yes]"); pg.wait_for_selector("#un-done", timeout=6000)
+            check(UN == [{"confirm": True, "data": "keep"}] and pg.locator("#un-done").inner_text() == "Done. Drag the app to the Bin.", UN)
+            pg.screenshot(path=os.path.join(SHOTS, "uninstall-done-%d.png" % w))
+            fresh(w); UN.clear(); pg.evaluate("show('setup')"); pg.wait_for_selector("#un-bin")
+            pg.click("#un-bin"); pg.wait_for_selector(".dlg")
+            d = pg.locator(".dlg").inner_text()
+            check("move my data to the Bin" in d and "report" in d and "history" in d and pg.evaluate("document.activeElement.textContent") == "Cancel", d)
+            pg.wait_for_timeout(350); pg.screenshot(path=os.path.join(SHOTS, "uninstall-bin-confirm-%d.png" % w))
+            dlgbtn("no"); check(not UN, "Bin cancel posts nothing")
+            pg.click("#un-bin"); pg.wait_for_selector(".dlg"); pg.click(".dlg [data-un=yes]"); pg.wait_for_selector("#un-done", timeout=6000)
+            check(UN == [{"confirm": True, "data": "bin", "confirm_data": True}], UN)
+        # read-only: both buttons disabled with a reason
+        fresh(1440); pg.evaluate("S.ro = true; show('setup')"); pg.wait_for_selector("#un-plan")
+        check(pg.evaluate("document.getElementById('un-plan').disabled && document.getElementById('un-bin').disabled"), "read-only: disabled")
+
+        # ---- brand red, light and dark at 430 (brand-after-dit-430-*.png): selected tab, buttons, focus ring, chips
+        for theme in ("light", "dark"):
+            fresh(430); pg.evaluate("(t)=>{try{localStorage.setItem('dit-theme',t)}catch(e){}}", theme); pg.reload(); pg.wait_for_selector(".tab")
+            until("document.getElementById('updbar') && !document.getElementById('updbar').hidden", what="update bar")
+            until("S && S.st && document.querySelector('.tab[aria-selected=true]')", what="app painted")
+            pg.wait_for_timeout(600)
+            tok = pg.evaluate("""() => { const r = getComputedStyle(document.documentElement), t = (n) => { const e = document.createElement('i'); e.style.color = 'var(' + n + ')'; document.body.append(e); const c = getComputedStyle(e).color; e.remove(); return c; };
+                return {accent: t('--accent'), ink: t('--brand-ink'), btn: getComputedStyle(document.getElementById('upd-go')).backgroundColor, link: getComputedStyle(document.querySelector('#updbar a')).color}; }""")
+            if theme == "light":
+                check(tok["accent"] == "rgb(184, 84, 80)" and tok["ink"] == "rgb(158, 68, 63)" and tok["btn"] == "rgb(184, 84, 80)" and tok["link"] == "rgb(158, 68, 63)", tok)
+            else:
+                check(tok["accent"] == "rgb(53, 208, 255)" and tok["btn"] == "rgb(53, 208, 255)", tok)
+            pg.screenshot(path=os.path.join(SHOTS, "brand-after-dit-430-%s.png" % theme))
+            pg.evaluate("show('setup')"); pg.wait_for_timeout(500); pg.screenshot(path=os.path.join(SHOTS, "brand-after-dit-430-setup-%s.png" % theme))
         check(not dialogs, dialogs)
         check(not [e for e in errs if "PAGEERROR" in e], errs[:5])
         b.close()

@@ -39,12 +39,12 @@
     if (target) { bar.innerHTML = `<span class="updmsg">Updating to ${esc(v(target))}: ${esc(STEPS[stepAt])}...</span>`; return; }
     if (err) { bar.innerHTML = `<span class="updmsg" role="alert">${esc(err)}</span><button type="button" class="btn ghost" id="upd-x">Dismiss</button>`; $('#upd-x').onclick = () => { err = ''; render(); }; return; }
     const link = U.url && /^https:\/\//.test(U.url) ? `<a class="updlink" href="${esc(U.url)}" target="_blank" rel="noopener noreferrer">Release notes</a>` : '';
-    bar.innerHTML = `<span class="updmsg">Update available: ${esc(v(U.tag))}</span>${link}<button type="button" class="btn primary" id="upd-go"${w ? ' disabled' : ''}${w ? ` title="${esc(w)}"` : ''}>Update to ${esc(v(U.tag))}</button>`;
+    bar.innerHTML = `<span class="updmsg">Update available: ${esc(v(U.tag))}</span>${link}<button type="button" class="btn pri" id="upd-go"${w ? ' disabled' : ''}${w ? ` title="${esc(w)}"` : ''}>Update to ${esc(v(U.tag))}</button>`;
     $('#upd-go').onclick = confirmInstall;
   }
   function confirmInstall() {
     const tag = U.tag, d = KIT.dialog({ title: 'Update to ' + v(tag) + '?', html:
-      `<p>Your data is kept.</p><p>2T5 DIT+ checks the download before installing it, keeps the old version aside, and restarts. This takes about a minute.</p><div class="row"><button type="button" class="btn" id="upd-cancel">Cancel</button><button type="button" class="btn primary" id="upd-yes">Update and restart</button></div>` });
+      `<p>Your data is kept.</p><p>2T5 DIT+ checks the download before installing it, keeps the old version aside, and restarts. This takes about a minute.</p><div class="row"><button type="button" class="btn" id="upd-cancel">Cancel</button><button type="button" class="btn pri" id="upd-yes">Update and restart</button></div>` });
     const c = $('#upd-cancel', d.el); c.focus(); c.onclick = () => d.close();
     $('#upd-yes', d.el).onclick = async () => {
       d.close(); err = ''; target = tag; stepAt = 0; render();
