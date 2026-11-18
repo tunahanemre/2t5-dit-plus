@@ -45,7 +45,10 @@ def _shipped_files():
 
 
 def test_the_shipped_paths_hold_none_of_the_studios_names():
-    pats = [l.rstrip("\n") for l in open(os.path.join(ROOT, "packaging", "leak-patterns.txt")) if l.strip()]
+    pf = os.path.join(ROOT, "packaging", "leak-patterns.txt")
+    if not os.path.isfile(pf):
+        pytest.skip("the maintainer pattern file is not part of the public tree (the build falls back to the neutral built-in patterns)")
+    pats = [l.rstrip("\n") for l in open(pf) if l.strip() and not l.startswith("#")]
     rx = re.compile(b"|".join(p.encode() for p in pats), re.I)
     bad = []
     for p in _shipped_files():
