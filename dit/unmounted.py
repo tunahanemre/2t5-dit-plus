@@ -14,7 +14,7 @@ are refused. Tests: env DIT_UNMOUNTED_SCOPE ("virtual" to see sandbox disk image
 """
 from __future__ import annotations
 import logging, os, plistlib, re, subprocess, threading, time
-from . import audit, guard, sysguard
+from . import audit, config, guard, sysguard
 
 log = logging.getLogger("dit.unmounted")
 DISKUTIL = "/usr/sbin/diskutil"
@@ -68,7 +68,7 @@ def never_offer(name):
     A drive he set to Ignore is NOT in this list: he may choose it as a backup drive (that choice sets its role)."""
     if not name:
         return False
-    return bool(guard.excluded_name(name, include_ignore=False) or guard.is_drive_copy(name) or re.match(r"(?i)^STUDIO-SYS-\d+", name.strip()))      # NOT guard.system_volume_name: that list is only the never-a-card rule and also holds the backup drives (STUDIO-VAULT-A, STUDIO-ARCHIVE-B...)
+    return bool(guard.excluded_name(name, include_ignore=False) or guard.is_drive_copy(name) or bool(config.SYSTEM_NAME_RE and re.match("(?i)" + config.SYSTEM_NAME_RE, name.strip())))      # NOT guard.system_volume_name: that list is only the never-a-card rule and also holds the backup drives (STUDIO-VAULT-A, STUDIO-ARCHIVE-B...)
 
 
 _blocked_name = never_offer

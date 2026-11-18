@@ -21,6 +21,27 @@ def _volumes_dir():
 
 VOLUMES = _volumes_dir()
 STATE_DIR = os.environ.get("DIT_STATE_DIR") or os.path.join(HOME, "Library", "Application Support", "2T5-DIT-state")   # role.json: INTERNAL disk on every machine
+PRIVATE_DIR = os.environ.get("DIT_PRIVATE_DIR") or os.path.join(STATE_DIR, "private")      # this studio's own values (one-time migrations, extra test folders): never in the code, never replicated, empty on a fresh install
+
+
+def private_json(name, default=None):
+    """The JSON file `<PRIVATE_DIR>/<name>.json`, or `default` when it is missing or unreadable (a fresh install has none: the code then does nothing studio-specific)."""
+    try:
+        with open(os.path.join(PRIVATE_DIR, name + ".json"), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def private_lines(name):
+    """The non-empty, non-comment lines of `<PRIVATE_DIR>/<name>.txt` ([] when the file is missing)."""
+    try:
+        with open(os.path.join(PRIVATE_DIR, name + ".txt"), encoding="utf-8") as f:
+            return [x.strip() for x in f if x.strip() and not x.lstrip().startswith("#")]
+    except OSError:
+        return []
+
+
 DATA_GUARD = os.environ.get("DIT_DATA_GUARD") or None      # mount root that must be proven (device != / AND sentinel) before DATA is touched (a standby Mac: the data volume)
 PEER = os.environ.get("DIT_PEER") or None                  # the other machine's base URL (replication / fencing)
 _SECRETS_HOME = os.path.join(HOME, "Library", "Application Support", "2T5-DIT", "secrets")      # the installer's own secrets folder (dit/installer.py paths()); a launch file may point elsewhere
@@ -38,6 +59,7 @@ EXCLUDED_VOLUMES = tuple(x for x in os.environ.get("DIT_EXCLUDED_VOLUMES", "").s
 DRIVE_COPY_VOLUME = os.environ.get("DIT_DRIVE_COPY_VOLUME", "")
 OFF_LIMITS_VOLUMES = tuple(x.strip().lower() for x in os.environ.get("DIT_OFF_LIMITS_VOLUMES", "").split(",") if x.strip())      # SYNC+ never reads from these drives (empty on a stranger's Mac); every other drive is a read-only source
 SYSTEM_VOLUMES = tuple(x for x in os.environ.get("DIT_SYSTEM_VOLUMES", "").split(",") if x)
+SYSTEM_NAME_RE = os.environ.get("DIT_SYSTEM_NAME_RE", "")        # a name pattern for the studio's own system drives (regex, case-insensitive): never offered, never mounted from here. Empty = none
 # A volume is a CARD only on positive evidence of a camera or recorder card layout at its ROOT. Never a card, whatever it holds: a name matching DIT_NEVER_CARD_NAME_RE (a launch-file
 # regex for archive drives; empty = no name rule), and any volume carrying a .2t5- marker file (except our own card id).
 NEVER_CARD_NAME_RE = os.environ.get("DIT_NEVER_CARD_NAME_RE", "").strip()

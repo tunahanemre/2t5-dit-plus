@@ -25,25 +25,15 @@ from . import audit, config, db, dual
 
 log = logging.getLogger("dit.cleanslate")
 FLAG = "clean_slate_20261110"
-SPEC = {
-    # IDENTITY, NOT BARE IDS (2026-11-10: the ids were handed out again and his real project 1099511627783 / job 1099511627796 were taken for the removed ones): id -> created time of the row
-    # that was removed. A row matches only when BOTH are equal.
-    "projects": {1099511627783: "2026-11-10T17:20:38"},
-    "jobs": {1099511627797: "2026-11-10T17:28:59", 1099511627796: "2026-11-10T13:09:00"},
-    "card_name": "Untitled",
-    "card_uuid": "00000000-0000-0000-0000-000000000007",
-    "role_uuids": [
-        "00000000-0000-0000-0000-000000000008",      # STUDIO-SYS-03
-        "00000000-0000-0000-0000-000000000009",      # STUDIO-SYS-04
-        "00000000-0000-0000-0000-000000000003",      # STUDIO-ARCHIVE-A
-        "00000000-0000-0000-0000-000000000006",      # STUDIO-ARCHIVE-B
-        "00000000-0000-0000-0000-000000000005",      # STUDIO-VAULT-A
-        "00000000-0000-0000-0000-000000000004",      # STUDIO-VAULT-B
-        "00000000-0000-0000-0000-000000000007",      # the card
-    ],
-    "keep_drive_ids": [1649267441664, 1649267441665, 1649267441666],      # drive rows prepared on 2026-11-07: they stay
-    "drive_rows_since": "2026-11-10",
-}
+# The one-time clean slate of the studio's own Macs. Its data (row identities, drive UUIDs) is NOT in the code: it is read from `<private dir>/cleanslate_spec.json`
+# (dit/config.py PRIVATE_DIR; keys: projects, jobs, card_name, card_uuid, role_uuids, keep_drive_ids, drive_rows_since, removed_max, old_identity). A fresh install has no such file and
+# the clean slate does nothing.
+# IDENTITY, NOT BARE IDS (2026-11-10): "projects" / "jobs" map id -> created time of the row that was removed; a row matches only when BOTH are equal.
+_EMPTY_SPEC = {"projects": {}, "jobs": {}, "card_name": "", "card_uuid": "", "role_uuids": [], "keep_drive_ids": [], "drive_rows_since": "9999-12-31"}
+_PRIV = config.private_json("cleanslate_spec", {}) or {}
+SPEC = {**_EMPTY_SPEC, **{k: v for k, v in _PRIV.items() if k in _EMPTY_SPEC}}
+SPEC["projects"] = {int(k): v for k, v in SPEC["projects"].items()}
+SPEC["jobs"] = {int(k): v for k, v in SPEC["jobs"].items()}
 # tables in deletion order: children first. (sql, kind) with {P} {J} placeholders for the id lists.
 PLAN = [
     ("alert", "card_key=:card OR job_id IN ({J}) OR project_id IN ({P})"),
@@ -123,6 +113,8 @@ def run(hub=None, force=False):
     """-> {"removed": {table: n}, "skipped": reason|None}. Idempotent; the flag is set only when everything went through."""
     if db.get_setting(FLAG, None) and not force:
         return {"removed": {}, "skipped": "already done"}
+    if not (SPEC["projects"] or SPEC["jobs"] or SPEC["role_uuids"] or SPEC["card_uuid"]):
+        return {"removed": {}, "skipped": "no clean-slate spec on this Mac"}        # a fresh install: nothing studio-specific to do (the flag stays unset)
     if _busy(hub):
         return {"removed": {}, "skipped": "a copy is running: nothing is removed while one runs (the next start tries again)"}
     # FIRST: from now on the sync refuses any peer row that belongs to these ids. Role rows of the six drives are refused only while OLDER than this moment (the answers he gives from
@@ -183,8 +175,8 @@ def run(hub=None, force=False):
 
 # ---- the repair of the first version (bare ids) ---------------------------------------------------------------------------------------------------------------------------------------
 # What the first version removed, by table: the largest id of each, so no Mac ever hands them out again (the removed rows' ids were reused and his real project got one of them).
-REMOVED_MAX = {"project": 1099511627783, "job": 1099511627797, "shoot_day": 1099511627783, "drive": 1099511627789, "report": 1099511628079, "alert": 1099511627889, "av_sync": 1099511627960, "event": 1099511627796}
-OLD_IDENTITY = {"projects": {"1099511627783": "2026-11-10T17:20:38"}, "jobs": {"1099511627797": "2026-11-10T17:28:59", "1099511627796": "2026-11-10T13:09:00"}}
+REMOVED_MAX = {str(k): int(v) for k, v in (_PRIV.get("removed_max") or {}).items()}                 # from the private spec file; empty on a fresh install (nothing was removed there)
+OLD_IDENTITY = {"projects": dict((_PRIV.get("old_identity") or {}).get("projects") or {}), "jobs": dict((_PRIV.get("old_identity") or {}).get("jobs") or {})}
 REPAIR_FLAG = "forget_identity_20261110"
 SHIP = ("project", "shoot_day", "camera", "card", "drive_assign", "job", "job_dest", "job_file", "job_file_dest", "clip", "report", "alert", "event", "av_sync", "collection", "drive")
 

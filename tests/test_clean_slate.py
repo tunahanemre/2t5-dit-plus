@@ -106,13 +106,20 @@ def test_the_sync_refuses_peer_rows_of_the_removed_ids_but_takes_the_answers_giv
     assert "is_forgotten(t, row, forget_spec)" in open(dual.__file__).read()                                       # and apply_items calls it for every peer row
 
 
-def test_the_live_spec_names_exactly_the_six_drives_the_card_and_the_ids_from_the_brief():
-    s = cleanslate.SPEC
-    assert s["projects"] == {1099511627783: "2026-11-10T17:20:38"} and s["jobs"] == {1099511627797: "2026-11-10T17:28:59", 1099511627796: "2026-11-10T13:09:00"}      # id AND created: never a bare id
-    assert set(s["role_uuids"]) == {"00000000-0000-0000-0000-000000000008", "00000000-0000-0000-0000-000000000009", "00000000-0000-0000-0000-000000000003", "00000000-0000-0000-0000-000000000006",
-                                    "00000000-0000-0000-0000-000000000005", "00000000-0000-0000-0000-000000000004", "00000000-0000-0000-0000-000000000007"}
-    assert "00000000-0000-0000-0000-000000000001" not in s["role_uuids"]                              # A001 is never in it
-    assert set(s["keep_drive_ids"]) == {1649267441664, 1649267441665, 1649267441666}                  # the three drive rows prepared on 2026-11-07 stay
+def test_the_spec_comes_from_the_private_file_and_a_fresh_install_has_none(tmp_path, monkeypatch):
+    """The studio's ids and drive UUIDs are not in the code: dit/cleanslate.py reads <private dir>/cleanslate_spec.json (an empty spec = the clean slate does nothing)."""
+    import importlib, json
+    from dit import config
+    monkeypatch.setattr(config, "PRIVATE_DIR", str(tmp_path))
+    try:
+        m = importlib.reload(cleanslate)
+        assert m.SPEC["projects"] == {} and m.SPEC["role_uuids"] == [] and m.REMOVED_MAX == {}
+        (tmp_path / "cleanslate_spec.json").write_text(json.dumps({"projects": {"7": "2026-01-01T00:00:00"}, "role_uuids": ["U-1"], "removed_max": {"project": 7}}))
+        m = importlib.reload(cleanslate)
+        assert m.SPEC["projects"] == {7: "2026-01-01T00:00:00"} and m.SPEC["role_uuids"] == ["U-1"] and m.REMOVED_MAX == {"project": 7}
+    finally:
+        monkeypatch.undo()
+        importlib.reload(cleanslate)
     assert "cleanslate.run(self)" in open(__import__("dit.chain", fromlist=["x"]).__file__).read()    # it runs at start
 
 

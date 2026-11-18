@@ -85,4 +85,15 @@ Card rules (folder layout, file names, sidecar files, serial numbers) are writte
 - Security: [SECURITY.md](SECURITY.md)
 - Like it? Follow [instagram.com/tunahanemre](https://instagram.com/tunahanemre). A Donate link will appear here and in the app when GitHub Sponsors is open.
 
-MIT licence, Copyright (c) 2026 2T5 Film. The app includes ffmpeg (GPL v3), which it runs as a separate program.
+## Honest limits
+
+- Apple silicon and macOS 12 or later only. No Intel build, no Windows, no Linux.
+- Not notarized: macOS asks you to confirm the first start.
+- No automatic update check yet.
+- RED, ARRIRAW and Blackmagic RAW support needs each maker's own decoder or SDK, which you install or let the app fetch from the maker. They are not part of this repository.
+- English only.
+- Camera rules are unverified against real cards for most cameras (see above).
+
+## Licence
+
+MIT licence, Copyright (c) 2026 2T5 Film. The app includes ffmpeg (GPL v3), which it runs as a separate program. Every bundled component and its licence is listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).

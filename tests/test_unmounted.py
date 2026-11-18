@@ -2,7 +2,13 @@
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import testenv  # noqa: F401
-from dit import alldrives, unmounted
+import pytest
+from dit import alldrives, config, unmounted
+
+
+@pytest.fixture(autouse=True)
+def _studio_system_names(monkeypatch):
+    monkeypatch.setattr(config, "SYSTEM_NAME_RE", r"^STUDIO-SYS-\d+")      # the studio's own system-drive pattern comes from its launch file (DIT_SYSTEM_NAME_RE); the code ships none
 
 PL = {"AllDisksAndPartitions": [
     {"DeviceIdentifier": "disk10", "Partitions": [

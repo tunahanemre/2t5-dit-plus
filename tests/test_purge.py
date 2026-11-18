@@ -182,8 +182,8 @@ def test_nothing_comes_back_over_the_sync_two_macs(macs):
 
 
 def test_the_baked_list_is_the_fifteen_projects_with_their_identities_and_the_start_runs_it_once(w, monkeypatch):
-    b = purge.BAKED
-    assert len(b) == 15 and b[1099511627783] == "2026-11-10T18:19:25" and b[1099511627782] == "2026-11-10T13:08:55"      # V2 and the old MOTOCYLE are in it, by id AND created
+    b = {1: "2026-11-07T17:38:24", 1099511627782: "2026-11-10T13:08:55", 1099511627783: "2026-11-10T18:19:25"}              # a list like the studio's private one (purge_baked.json): id -> created
+    monkeypatch.setattr(purge, "BAKED", b)
     assert "purge.after_upgrade_purge(self)" in open(__import__("dit.chain", fromlist=["x"]).__file__).read()             # it runs at start
     db.run("DELETE FROM setting WHERE key IN (?, 'purge_spec')", (purge.FLAG,))
     from dit import node

@@ -23,12 +23,9 @@ from . import audit, config, db, dual
 log = logging.getLogger("dit.purge")
 FLAG = "purge_all_20261110"
 SPEC_KEY = "purge_spec"
-# The projects of the 2026-11-10 clean-app order, id -> created (the identity). Read from the live mini; the MacBook holds the same rows (projects replicate).
-BAKED = {
-    1: "2026-11-07T17:38:24", 2: "2026-11-07T17:40:08", 3: "2026-11-07T19:03:03", 4: "2026-11-07T21:32:15", 5: "2026-11-08T01:22:30", 6: "2026-11-08T13:47:09", 7: "2026-11-08T18:05:50",
-    1099511627776: "2026-11-08T01:21:40", 1099511627777: "2026-11-08T02:43:32", 1099511627778: "2026-11-08T13:38:45", 1099511627779: "2026-11-08T13:41:37", 1099511627780: "2026-11-08T13:47:13",
-    1099511627781: "2026-11-08T18:06:19", 1099511627782: "2026-11-10T13:08:55", 1099511627783: "2026-11-10T18:19:25",
-}
+# The projects of the studio's 2026-11-10 clean-app order, id -> created (the identity). NOT in the code: read from `<private dir>/purge_baked.json` ({"<id>": "<created>"}; dit/config.py
+# PRIVATE_DIR). A fresh install has no such file, BAKED is empty and the start-up purge does nothing.
+BAKED = {int(k): v for k, v in (config.private_json("purge_baked", {}) or {}).items()}
 
 # children first. {P} project ids, {J} job ids, {D} stale drive ids, {A} "alerts": ALL or tied.
 PLAN = [
@@ -255,6 +252,8 @@ def after_upgrade_purge(hub=None):
     through (a running copy of one of them, or a failed restore point, leaves it unset so the next start tries again)."""
     if db.get_setting(FLAG, None):
         return {"removed": {}, "skipped": "already done"}
+    if not BAKED:
+        return {"removed": {}, "skipped": "no purge list on this Mac"}        # a fresh install: nothing studio-specific to do (the flag stays unset)
     r = purge(BAKED, hub=hub, include_live=True, alerts_all=True, drives=True, flag=None)
     if not r.get("skipped"):
         db.set_setting(FLAG, db.now())

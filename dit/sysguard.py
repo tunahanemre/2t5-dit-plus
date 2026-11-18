@@ -56,6 +56,16 @@ def test_mode():
     return os.environ.get("DIT_TEST_MODE") == "1"
 
 
+def _extra_test_roots():
+    """More folders where a test may mount its own disk image: one path per line in `<private dir>/test_roots.txt` (the studio's sandbox; no file = none). Read here, not through dit.config: config imports this module."""
+    d = os.environ.get("DIT_PRIVATE_DIR") or os.path.join(os.environ.get("DIT_STATE_DIR") or os.path.join(os.path.expanduser("~"), "Library", "Application Support", "2T5-DIT-state"), "private")
+    try:
+        with open(os.path.join(d, "test_roots.txt"), encoding="utf-8") as f:
+            return [x.strip() for x in f if x.strip() and not x.lstrip().startswith("#")]
+    except OSError:
+        return []
+
+
 # ---- A001 -------------------------------------------------------------------------------------------------------------------------------------------------
 def hard_stop_enabled():
     if test_mode() or os.environ.get("DIT_HARD_OFF_LIMITS") == "1":
@@ -369,7 +379,7 @@ def _under_private_root(path):
         r = os.environ.get(k)
         if r and os.path.realpath(r) not in ("/", "/Volumes") and (real == os.path.realpath(r) or real.startswith(os.path.realpath(r).rstrip("/") + "/")):
             return True
-    for base in (tempfile.gettempdir(), os.environ.get("DIT_TEST_ROOT", ""), __import__("tempfile").gettempdir() + "/dit-sandbox"):      # a test mounts its own image anywhere in its temp / sandbox folders (hdiutil -mountpoint)
+    for base in (tempfile.gettempdir(), os.environ.get("DIT_TEST_ROOT", "")) + tuple(_extra_test_roots()):      # a test mounts its own image anywhere in its temp / sandbox folders (hdiutil -mountpoint)
         if base:
             b = os.path.realpath(base).rstrip("/")
             if b and real.startswith(b + "/"):

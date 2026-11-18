@@ -165,7 +165,7 @@ say "leak scan"
 PATFILE="$REPO/packaging/leak-patterns.txt"      # maintainer-only file (not in the public tree): his strings that must not appear in a build
 PATS=()
 if [ -f "$PATFILE" ]; then
-  while IFS= read -r l; do [ -n "$l" ] && PATS+=("$l"); done < "$PATFILE"
+  while IFS= read -r l; do case "$l" in ""|"#"*) ;; *) PATS+=("$l");; esac; done < "$PATFILE"
 else
   # the public tree has no maintainer file: a neutral built-in set still runs, so a CI build can never skip the check
   # written with one character in a bracket so this file itself passes the export grep gate
