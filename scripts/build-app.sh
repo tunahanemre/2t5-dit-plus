@@ -18,12 +18,12 @@ echo "==> bundle"
 if [ -e "$APP.tmp" ]; then mv "$APP.tmp" "$APP.tmp.stale-$(date +%Y%m%d-%H%M%S)"; fi   # never deletes: a leftover is renamed
 mkdir -p "$APP.tmp/Contents/MacOS" "$APP.tmp/Contents/Resources"
 cp "$OUT/2T5DIT" "$APP.tmp/Contents/MacOS/2T5DIT"
-cp "$REPO/launcher/2T5 DIT.app/Contents/Resources/AppIcon.icns" "$APP.tmp/Contents/Resources/AppIcon.icns"   # the 2T5 icon (same as the Dock launcher)
+cp "$REPO/ui/assets/brand/AppIcon.icns" "$APP.tmp/Contents/Resources/AppIcon.icns"   # the 2T5 icon (same as the Dock launcher)
 VERSION="${DIT_APP_VERSION:-$(sed -n 's/^VERSION *= *["'"'"']\([^"'"'"']*\)["'"'"'].*/\1/p' "$REPO/dit/__init__.py" | head -1)}"
-sed -e 's/com.2t5.dit-launcher/com.2t5.dit-app/' "$REPO/launcher/2T5 DIT.app/Contents/Info.plist" > "$APP.tmp/Contents/Info.plist"
+sed -e "s/__VERSION__/${VERSION:-1.0}/" -e "s/__BUILD__/${DIT_APP_STAMP:-dev}/" -e "s/__FLOOR__/11.0/" "$REPO/packaging/Info.plist.template" > "$APP.tmp/Contents/Info.plist"
 plutil -replace CFBundleShortVersionString -string "${VERSION:-1.0}" "$APP.tmp/Contents/Info.plist"
 plutil -replace CFBundleVersion -string "${DIT_APP_STAMP:-dev}" "$APP.tmp/Contents/Info.plist"
-plutil -insert NSRemovableVolumesUsageDescription -string "2T5 DIT+ reads your camera cards and drives to copy and verify them." "$APP.tmp/Contents/Info.plist"
+plutil -replace NSRemovableVolumesUsageDescription -string "2T5 DIT+ reads your camera cards and drives to copy and verify them." "$APP.tmp/Contents/Info.plist"
 plutil -lint "$APP.tmp/Contents/Info.plist"
 printf 'APPL????' > "$APP.tmp/Contents/PkgInfo"
 if [ -d "$APP" ]; then mv "$APP" "$APP.old-$(date +%Y%m%d-%H%M%S)"; fi   # never deletes: the previous build is renamed
