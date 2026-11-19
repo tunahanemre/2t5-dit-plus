@@ -61,6 +61,7 @@ NEEDS_MAINTAINER_FILE = {"test_n11_install_refuses_a_non_dual_active_or_dirty_tr
                          # without the maintainer installer the first-run list says "included in the app" (dit/firstrun.py _has_installer), so these maintainer-tree facts differ
                          "test_everything_present_is_all_ok_and_the_contract_shape": "bin/install.sh",
                          "test_each_item_faked_missing": "bin/install.sh",
+                         "test_dock_tile_is_renamed_in_place": "launcher/dock_rename.py",
                          "test_dependencies_md_is_generated_from_the_code_and_is_current": "bin/install.sh"}
 # whole files that only make sense with real drives on an external volume (they format and erase disk images); see NEEDS_EXTERNAL_VOLUME_FILES below
 NEEDS_EXTERNAL_VOLUME_FILES = {"test_card_format.py", "test_format_copies.py", "test_format_drive.py", "test_format_flow.py", "test_format_routes.py", "test_format_rr_fixes.py"}

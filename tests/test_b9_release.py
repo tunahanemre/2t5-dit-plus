@@ -8,7 +8,10 @@ from dit import config, door, mhl
 
 
 def _read(rel):
-    with open(os.path.join(HERE, rel), encoding="utf-8") as f:
+    p = os.path.join(HERE, rel)
+    if rel.startswith("packaging/public-overlay/") and not os.path.exists(p):      # in the public repository the overlay files sit at the root
+        p = os.path.join(HERE, rel[len("packaging/public-overlay/"):])
+    with open(p, encoding="utf-8") as f:
         return f.read()
 
 

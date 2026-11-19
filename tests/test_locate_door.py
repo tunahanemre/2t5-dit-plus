@@ -150,7 +150,7 @@ def test_the_command_line_reads_without_a_token_writes_with_one_and_says_what_to
 
 
 def test_overlay_text_lists_every_verb_with_a_description_and_passes_the_leak_scan():
-    agents = open(os.path.join(ROOT, "packaging", "public-overlay", "AGENTS.md")).read()
+    agents = open(next(p for p in (os.path.join(ROOT, "packaging", "public-overlay", "AGENTS.md"), os.path.join(ROOT, "AGENTS.md")) if os.path.exists(p))).read()
     sec = agents.split("## Finding objects in clips")[1].split("## The calculator")[0]
     for v in READ + WRITE:
         assert re.search(r"(?<![\w.])%s(?![\w.])" % re.escape(v), sec), v
