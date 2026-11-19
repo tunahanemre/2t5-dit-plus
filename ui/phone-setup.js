@@ -75,14 +75,28 @@
     const main = $('#main'); if (!main || S.view !== 'offload' || typeof PCtl === 'undefined') return;
     let m; try { m = await api('/phone/macs'); } catch (e) { return; }
     const others = (m.macs || []).filter((x) => !x.this); if (!others.length) return;
-    const old = $('#pc-offload'); if (old) old.remove();
+    const old = $('#pc-offload'); if (old) old.remove(); const oldp = $('#pc-pick-off'); if (oldp) oldp.remove();
     const grid = $('#grid'); if (!grid) return;
     let open = innerWidth > 760; try { const v = localStorage.getItem('dit-pc-offload'); if (v !== null) open = v === '1'; } catch (e) {}
     const d = document.createElement('details'); d.id = 'pc-offload'; d.className = 'panel sec2'; d.open = open;
     d.innerHTML = `<summary><b>${others.map((x) => esc(x.name)).join(', ')}</b> <span class="muted small">${others.some((x) => x.up === false) ? 'away' : 'cards, jobs and drives on the other Mac'}</span></summary><div id="pc-off-body"></div>`;
     d.addEventListener('toggle', () => { try { localStorage.setItem('dit-pc-offload', d.open ? '1' : '0'); } catch (e) {} });
     grid.after(d);
-    PCtl.mount($('#pc-off-body'), { others: true, get: (p) => api(p), act: (slot, verb, args) => api('/mac/' + slot + '/act', Object.assign({ verb }, args)), can: () => (S.ro ? { ok: false, why: 'This page is read-only.' } : { ok: true, why: '' }), say: (t) => toast(t) });
+    /* the Mac picker for this page: All Macs (This Mac's cards, then the other Mac's section) · this Mac only · one other Mac only. The same choice as on the phone, kept in this browser. */
+    const me = (m.macs.find((x) => x.this) || {}).slot, pick = () => { const p = PCtl.getPick(); return p === 'all' || m.macs.some((x) => String(x.slot) === p) ? p : 'all'; };
+    const bar = document.createElement('div'); bar.id = 'pc-pick-off'; bar.className = 'pc-pickrow';
+    bar.innerHTML = `<label for="pc-pick-sel">Show</label><select class="pc-pick" id="pc-pick-sel" aria-label="Show which Mac"><option value="all">All Macs</option>${m.macs.map((x) => `<option value="${x.slot}">${esc(x.name || 'Mac')}${x.this ? ' (this Mac)' : ''}${x.up === false ? ' (away)' : ''}</option>`).join('')}</select>`;
+    const hd = $('#cards-h'); (hd || grid).before(bar);
+    const sel = $('#pc-pick-sel'); sel.value = pick();
+    const apply = () => {
+      const p = pick(), other = p !== 'all' && String(me) !== p;
+      if (hd) hd.hidden = other; grid.hidden = other;                               /* another Mac picked: This Mac's cards step aside */
+      d.hidden = p !== 'all' && !other;                                            /* this Mac picked: no other-Mac section */
+      if (other) d.open = true;
+    };
+    sel.addEventListener('change', () => { PCtl.setPick(sel.value); apply(); PCtl.repaint(); });
+    apply();
+    PCtl.mount($('#pc-off-body'), { others: true, picker: true, hidePicker: true, get: (p) => api(p), act: (slot, verb, args) => api('/mac/' + slot + '/act', Object.assign({ verb }, args)), can: () => (S.ro ? { ok: false, why: 'This page is read-only.' } : { ok: true, why: '' }), say: (t) => toast(t) });
   }
   if (typeof VIEWS !== 'undefined' && VIEWS.offload) { const o0 = VIEWS.offload; VIEWS.offload = async () => { await o0(); otherMacs().catch(() => {}); }; }
   if (typeof VIEWS !== 'undefined' && VIEWS.setup) { const s0 = VIEWS.setup; VIEWS.setup = async () => { await s0(); await panel().catch((e) => { const n = document.createElement('div'); n.className = 'note'; n.textContent = 'Phone: ' + e.message; $('#main').appendChild(n); }); }; }

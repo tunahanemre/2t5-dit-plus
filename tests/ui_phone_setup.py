@@ -31,7 +31,7 @@ def listening():
 
 def run(pw):
     b = pw.chromium.launch(headless=True)
-    pg = b.new_context(viewport={"width": 1280, "height": 900}, color_scheme="dark").new_page()
+    pg = b.new_context(viewport={"width": 1280, "height": 900}, color_scheme="dark", service_workers="block").new_page()
     errs, dialogs = [], []
     pg.on("pageerror", lambda e: errs.append(str(e)))
     pg.on("response", lambda r: R.setdefault("bad", []).append((r.status, r.url[-60:])) if r.status >= 400 and "/api/" in r.url else None)
@@ -85,6 +85,13 @@ def run(pw):
     check("D12.the_other_macs_job_opens_the_same_confirm_sheet", "B001" in pg.evaluate("() => (document.querySelector('.drw-panel h2') || {}).textContent || ''"))
     pg.click("[data-pc-go]"); time.sleep(1.0)
     check("D13.it_is_sent_to_the_other_macs_slot", posts == [("/mac/1/act", {"verb": "dismiss", "job": 31})], posts)
+    pg.select_option("#pc-pick-sel", "1"); time.sleep(0.6)
+    one = pg.evaluate("() => [document.getElementById('grid').hidden, document.getElementById('pc-offload').hidden, document.getElementById('pc-offload').open, localStorage.getItem('dit-pc-pick')]")
+    check("D14.picking_the_other_mac_hides_this_macs_cards_and_shows_only_it", one == [True, False, True, "1"], one)
+    pg.select_option("#pc-pick-sel", "0"); time.sleep(0.6)
+    check("D15.picking_this_mac_hides_the_other_mac_section", pg.evaluate("() => [document.getElementById('grid').hidden, document.getElementById('pc-offload').hidden]") == [False, True])
+    pg.select_option("#pc-pick-sel", "all"); time.sleep(0.6)
+    check("D16.all_macs_shows_both", pg.evaluate("() => [document.getElementById('grid').hidden, document.getElementById('pc-offload').hidden]") == [False, False] and pg.evaluate("document.querySelector('#pc-pick-sel').getBoundingClientRect().height") >= 44)
     pg.screenshot(path=os.path.join(SHOTS, "d-offload-other-mac.png"), full_page=True)
     b.close()
 

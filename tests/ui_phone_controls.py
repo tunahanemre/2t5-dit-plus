@@ -47,17 +47,20 @@ def run_engine(pw):
     fresh = lambda: pg.evaluate("window.__mlive.feed(%s, {ageSec: 0})" % json.dumps(FRAME))        # a frozen test stream goes stale after 5 s: feed it again before each step
     b = pw.chromium.launch(headless=True)
     posts, dialogs = [], []
-    ctx = b.new_context(viewport={"width": 430, "height": 932}, device_scale_factor=2, has_touch=True, color_scheme="dark")
+    ctx = b.new_context(viewport={"width": 430, "height": 932}, device_scale_factor=2, has_touch=True, color_scheme="dark", service_workers="block")      # the phone page now has a service worker (kit round 2): it would bypass the routes below
     pg = ctx.new_page()
     errs = []
+    R["errs"] = errs
     pg.on("pageerror", lambda e: errs.append(str(e)))
     pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and "401" not in m.text and "403" not in m.text else None)
     pg.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
     st = {"paired": True, "device": "Test iPhone", "kind": "tailnet", "remote_actions": True, "can_act": True, "primary": True, "role": "primary", "lan": False, "version": "x", "stale_hours": 6, "start_over": False}
 
+    gate = {"paired": False}                                                      # the status answer flips to "paired" once the pairing POST was made
+
     def route_api(route):
         u = route.request.url; p = u.split("/api", 1)[1].split("?")[0]; m = re.search(r"mac=(\d+)", u)
-        if p == "/phone/status": return route.fulfill(json=st)
+        if p == "/phone/status": return route.fulfill(json=st if gate["paired"] else dict(st, paired=False, device=None, can_act=False))
         if p == "/phone/macs": return route.fulfill(json=MACS)
         if p == "/phone/controls": return route.fulfill(json=CTL[m.group(1) if m else "0"])
         if p == "/phone/pair": posts.append(("pair", route.request.post_data)); return route.fulfill(json={"ok": True, "token": "T" * 43, "device": {"id": "d1", "name": "Pixel"}})
@@ -68,14 +71,16 @@ def run_engine(pw):
     pg.route(re.compile(r".*/api/phone/.*|.*/api/mac/.*"), route_api)
 
     # ---- unpaired: the pairing form, no controls
-    st0 = dict(st, paired=False, device=None, can_act=False)
-    pg.route(re.compile(r".*/api/phone/status"), lambda r: r.fulfill(json=st0))
     pg.goto(BASE + "/m/#more"); pg.wait_for_selector("#m-code", timeout=10000); time.sleep(0.5)
     check("C01.unpaired_shows_the_pairing_form_not_controls", pg.locator("#m-pair").count() == 1 and pg.locator("#mctl [data-pc]").count() == 0)
-    pg.fill("#m-code", "abcd-2345"); pg.fill("#m-name", "Pixel"); pg.click("#m-pair"); time.sleep(0.8)
+    pg.fill("#m-code", "abcd-2345"); pg.fill("#m-name", "Pixel"); pg.click("#m-pair"); [time.sleep(0.25) for _ in range(40) if not posts]; time.sleep(0.8)
     check("C02.pairing_sends_the_code_once_and_keeps_the_token_in_this_origin", len(posts) == 1 and posts[0][0] == "pair" and "ABCD-2345" in posts[0][1] and pg.evaluate("localStorage.getItem('dit-m-token')") == "T" * 43, posts[:1])
-    posts.clear(); pg.unroute(re.compile(r".*/api/phone/status")); pg.route(re.compile(r".*/api/phone/status"), lambda r: r.fulfill(json=st))
-    pg.evaluate("window.MApp.select('live')"); pg.wait_for_selector("#mctl .pc-sec", timeout=10000)
+    posts.clear(); gate["paired"] = True
+    pg.evaluate("window.MApp.select('live')")
+    try:
+        pg.wait_for_selector("#mctl .pc-sec", timeout=10000)
+    except Exception:
+        R["html"] = pg.evaluate("async () => [JSON.stringify(await fetch('/api/phone/status', {headers: {'X-DIT-Phone': localStorage.getItem('dit-m-token')}}).then(r => r.json())), document.querySelector('#mctl').innerHTML.slice(0, 700), document.querySelector('#p-live').hidden, localStorage.getItem('dit-m-token'), window.__pctl && JSON.stringify(window.__pctl.state()).slice(0,300)]"); raise
     pg.evaluate("window.__mlive.feed(%s, {ageSec: 0})" % json.dumps(FRAME)); time.sleep(0.8)
     pg.screenshot(path=os.path.join(SHOTS, "c-live-controls.png"), full_page=True)
 
@@ -131,6 +136,21 @@ def run_engine(pw):
         check("C13.sheet_for_" + word.split()[0].lower(), word in tt, tt)
         pg.keyboard.press("Escape"); time.sleep(0.4)
     check("C14.no_request_without_a_confirm", not posts)
+    # ---- the Mac picker: All Macs (default) · each Mac; one Mac shows only that Mac; an away Mac stays selectable
+    fresh()
+    pk = pg.evaluate("() => { const s = document.querySelector('#mctl .pc-pick'); return s && { h: Math.round(s.getBoundingClientRect().height), v: s.value, o: [...s.options].map(o => o.textContent) }; }")
+    check("P01.the_picker_is_a_44px_native_select_with_All_Macs_first", pk and pk["h"] >= 44 and pk["v"] == "all" and pk["o"] == ["All Macs", "MacBook (this Mac)", "Mini", "Air (away)"], pk)
+    pg.select_option("#mctl .pc-pick", "1"); time.sleep(0.6)
+    one = pg.evaluate("() => [[...document.querySelectorAll('#mctl .pc-sec')].map(s => s.dataset.slot), document.querySelectorAll('#mctl .pc-fold').length, document.getElementById('mlive').hidden, localStorage.getItem('dit-pc-pick')]")
+    check("P02.one_mac_picked_shows_only_that_mac_and_it_is_remembered", one == [["1"], 0, True, "1"], one)
+    pg.select_option("#mctl .pc-pick", "2"); time.sleep(0.6)
+    away = pg.evaluate("() => { const s = document.querySelector('#mctl .pc-sec[data-slot=\"2\"]'); return [document.querySelectorAll('#mctl .pc-sec').length, !!s.querySelector('.chip.bad'), s.querySelectorAll('[data-pc]').length]; }")
+    check("P03.an_away_mac_stays_selectable_and_shows_away_with_no_buttons", away == [1, True, 0], away)
+    pg.select_option("#mctl .pc-pick", "0"); time.sleep(0.6)
+    mine = pg.evaluate("() => [[...document.querySelectorAll('#mctl .pc-sec')].map(s => s.dataset.slot), document.getElementById('mlive').hidden]")
+    check("P04.this_mac_picked_keeps_the_live_panels", mine == [["0"], False], mine)
+    pg.select_option("#mctl .pc-pick", "all"); time.sleep(0.6)
+    check("P05.all_macs_shows_both_sections_again", pg.evaluate("() => document.querySelectorAll('#mctl .pc-sec').length") == 3)
     # the verdict banner's Retry MHL is the same action
     # ---- a lost link disables every button and says so
     pg.evaluate("window.__mlive.feed(%s, {ageSec: 120})" % json.dumps(FRAME)); time.sleep(1.4)
@@ -153,7 +173,7 @@ try:
         try:
             run_engine(p)
         except Exception as e:
-            print("FAILED", str(e)[:300], R.get("dbg"))
+            print("FAILED", str(e)[:100], R.get("errs"), R.get("pm"))
 finally:
     srv.terminate()
     try: srv.wait(10)

@@ -21,6 +21,12 @@ const PCtl = (() => {
   const ago = (s) => (s < 5400 ? Math.max(1, Math.round(s / 60)) + ' min' : (s / 3600).toFixed(1) + ' hours');
   const rid = () => (window.crypto && crypto.randomUUID ? crypto.randomUUID().replace(/-/g, '') : Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join(''));
   const TIMEOUT_MS = 15000, NOANSWER = 'No answer from the Mac. It may still have done it: check the list before you try again.';
+  /* THE MAC PICKER (his choice: "Picker with All Macs"): a native <select> (44 px, never a hover menu) above the sections. All Macs (default) · each Mac by name; an away Mac stays selectable and says "away".
+     The choice is a UI preference only, kept in this browser. Picking one Mac shows only that Mac's cards and buttons. */
+  const PICK_KEY = 'dit-pc-pick';
+  const getPick = () => { try { return localStorage.getItem(PICK_KEY) || 'all'; } catch (e) { return 'all'; } };
+  const setPick = (v) => { try { localStorage.setItem(PICK_KEY, v); } catch (e) {} };
+  const pickNow = () => { const p = getPick(); return p === 'all' || S.macs.some((m) => String(m.slot) === p) ? p : 'all'; };
   let cfg = null, host = null, S = { macs: [], by: {}, err: '', at: 0 }, busy = false, timer = 0, sig = '', noted = {};
 
   async function refresh() {
@@ -61,6 +67,11 @@ const PCtl = (() => {
       <div class="pc-safe ${safe ? 'ok' : 'bad'}" id="${id}">${safe ? 'Safe to eject' : 'Not safe yet: ' + esc(d.why)}</div>
       <div class="pc-acts">${btn('eject', slot, d.mount, d.name, safe && ca.ok, safe ? 'pcn' : id)}</div></div>`;
   }
+  function pickHtml() {
+    if (!cfg.picker || cfg.hidePicker || S.macs.length < 2) return '';
+    const p = pickNow();
+    return `<div class="pc-pickrow"><label for="pc-pick">Show</label><select class="pc-pick" id="pc-pick" aria-label="Show which Mac"><option value="all"${p === 'all' ? ' selected' : ''}>All Macs</option>${S.macs.map((m) => `<option value="${m.slot}"${String(m.slot) === p ? ' selected' : ''}>${esc(m.name || 'Mac')}${m.this ? ' (this Mac)' : ''}${m.up === false ? ' (away)' : ''}</option>`).join('')}</select></div>`;
+  }
   function sectionBody(m) {
     const c = S.by[m.slot] || {}, ca = canAct(), hid = 'pch' + m.slot;
     const head = `<h2 class="sec pc-mac" id="${hid}">${m.this ? 'This Mac' + (multi() && m.name ? ' · ' + esc(m.name) : '') : esc(m.name)}</h2>`;
@@ -77,7 +88,7 @@ const PCtl = (() => {
   /* another Mac on a phone-width page is a collapsible section under This Mac: it never pushes This Mac's cards down. The choice is remembered per Mac. */
   function section(m) {
     const body = sectionBody(m);
-    if (m.this || cfg.others) return body;
+    if (m.this || cfg.others || pickNow() !== 'all') return body;                           /* one Mac picked: no fold, just that Mac */
     const k = 'dit-pc-open-' + m.slot; let open = innerWidth > 760; try { const v = localStorage.getItem(k); if (v !== null) open = v === '1'; } catch (e) {}
     return `<details class="pc-fold" data-fold="${m.slot}"${open ? ' open' : ''}><summary class="pc-sum"><b>${esc(m.name)}</b><span class="muted small"> ${m.up === false ? 'away' : 'cards, jobs and drives'}</span></summary>${body}</details>`;
   }
@@ -86,11 +97,12 @@ const PCtl = (() => {
     if (!host) return;
     const ca = canAct();
     const note = ca.ok ? '' : `<div class="note pc-off" id="pcn" role="note">Controls are off: ${esc(ca.why)}</div>`;
-    const html = note + (S.err && !S.macs.length ? `<div class="note bad" role="alert">${esc(S.err)}</div>` : S.macs.filter((m) => !cfg.others || !m.this).map(section).join(''));
+    const html = pickHtml() + note + (S.err && !S.macs.length ? `<div class="note bad" role="alert">${esc(S.err)}</div>` : S.macs.filter((m) => (!cfg.others || !m.this) && (!cfg.picker || pickNow() === 'all' || String(m.slot) === pickNow())).map(section).join(''));
     if (html === sig) return;
     const a = document.activeElement, keep = a && host.contains(a) && a.dataset && a.dataset.pc ? { pc: a.dataset.pc, slot: a.dataset.slot, id: a.dataset.id } : null;
     const open = new Set([...host.querySelectorAll('details[open]')].map((d) => d.dataset.fold));
     sig = html; host.innerHTML = html;
+    document.dispatchEvent(new CustomEvent('pc-paint', { detail: { pick: pickNow(), macs: S.macs } }));
     if (keep) { const n = [...host.querySelectorAll('[data-pc]')].find((b) => b.dataset.pc === keep.pc && b.dataset.slot === keep.slot && b.dataset.id === keep.id); if (n) n.focus(); }
   }
   const withTimeout = (p) => new Promise((ok, no) => { const t = setTimeout(() => no(new Error(NOANSWER)), TIMEOUT_MS); p.then((v) => { clearTimeout(t); ok(v); }, (e) => { clearTimeout(t); no(e); }); });
@@ -144,11 +156,12 @@ const PCtl = (() => {
 
   function mount(h, c) {
     host = h; cfg = c; sig = ''; host.addEventListener('click', onClick);
+    host.addEventListener('change', (e) => { if (e.target.classList && e.target.classList.contains('pc-pick')) { setPick(e.target.value); sig = ''; paint(); const s = host.querySelector('.pc-pick'); if (s) s.focus(); } });
     host.addEventListener('toggle', (e) => { const f = e.target.closest && e.target.closest('[data-fold]'); if (f) { try { localStorage.setItem('dit-pc-open-' + f.dataset.fold, f.open ? '1' : '0'); } catch (x) {} } }, true);
     clearInterval(timer); timer = setInterval(() => { if (!document.hidden && host.isConnected && !busy) refresh(); }, 5000);
     paint(); return refresh();
   }
-  const api = { mount, refresh, repaint: () => { sig = ''; paint(); }, state: () => S, sheet };
+  const api = { getPick, setPick, pickNow, mount, refresh, repaint: () => { sig = ''; paint(); }, state: () => S, sheet };
   window.__pctl = api;
   return api;
 })();

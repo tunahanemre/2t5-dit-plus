@@ -173,7 +173,7 @@
       return;
     }
     if (!ctlMounted) { ctlMounted = true; host.innerHTML = ''; PCtl.mount(host, { get: (p) => api(p), act: (slot, verb, args, rid) => api('/mac/' + slot + '/act', Object.assign({ verb }, args), rid), can: ctlCan,
-      say: (t) => toast(t, 4000), undo: (t, fn) => undoToast(t, fn) }); }
+      picker: true, say: (t) => toast(t, 4000), undo: (t, fn) => undoToast(t, fn) }); }
     else PCtl.repaint();
   }
   function paintPhone() {
@@ -217,6 +217,8 @@
     try { await api('/phone/forget', {}); } catch (e) { /* already unpaired on the Mac: the token is dropped either way */ }
     MTOK.set(''); $('#mphone').dataset.sig = ''; ctlMounted = false; await pollPhone(); toast('This phone was forgotten.');
   }
+  /* picking ONE Mac that is not this one shows only that Mac: the live panels above are this Mac's, so they step aside */
+  document.addEventListener('pc-paint', (e) => { const me = (e.detail.macs.find((m) => m.this) || {}).slot, p = e.detail.pick, live = $('#mlive'); if (live) live.hidden = p !== 'all' && String(me) !== p; });
   document.addEventListener('click', (e) => { const g = e.target.closest && e.target.closest('[data-goto]'); if (g) select(g.dataset.goto); const j = e.target.closest && e.target.closest('[data-jump]'); if (j) { const n = document.getElementById(j.dataset.jump); if (n) { n.scrollIntoView({ block: 'start' }); const h = n.querySelector('h2'); if (h) { h.tabIndex = -1; h.focus(); } } } });
   /* "Undo" after Remove from list: a message that can be tapped for 8 s (the server allows 5 minutes: the rest lives in More, Removed from the list) */
   let utimer = 0;
