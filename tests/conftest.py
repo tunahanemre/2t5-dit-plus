@@ -37,11 +37,33 @@ def pytest_sessionfinish(session, exitstatus):
         pass
 
 
+NEEDS_EXTERNAL_VOLUME = {
+    "test_prepare_works_on_the_old_system_names_because_no_list_decides_any_more",
+    "test_choose_and_rechoose_routes_refuse_an_off_limits_drive_and_ask_for_the_role_change_first",
+    "test_an_ordinary_drive_can_still_be_prepared",
+    "test_a_real_backup_drive_named_4TEX01_or_2T5_something_can_be_prepared",
+    "test_prepare_refuses_a_folder_inside_a_volume_and_a_dot_path",
+    "test_a_volume_that_carries_a_vault_marker_can_be_prepared_as_a_backup_drive",
+    "test_an_old_system_name_is_classified_as_a_normal_drive_and_a_sentinel_makes_it_a_drive",
+    "test_the_drive_copy_volume_keeps_its_own_behaviour",
+    "test_pending_remembered_and_state_rows_carry_target_allowed",
+    "test_ws02_ws03_ws04_are_never_cards_even_when_they_look_like_one",
+}
+
+
 def pytest_collection_modifyitems(items):
     """Every test that uses the `w` fixture attaches real disk images: mark it, so the fast suite is `-m "not needs_images"`."""
     for it in items:
         if "w" in getattr(it, "fixturenames", ()):
             it.add_marker(pytest.mark.needs_images)
+    # These tests prepare or classify a plain folder as a "drive". The app refuses the Mac's own system disk, so they only pass when DIT_TEST_ROOT
+    # points to a folder on an EXTERNAL volume (under /Volumes). On a bare clone or a hosted CI runner there is none: skip them, with the reason.
+    root = os.path.realpath(os.environ.get("DIT_TEST_ROOT") or "")
+    if not root.startswith("/Volumes/"):
+        why = pytest.mark.skip(reason="needs DIT_TEST_ROOT on an external volume (the app refuses the system disk as a drive)")
+        for it in items:
+            if it.name.split("[")[0] in NEEDS_EXTERNAL_VOLUME:
+                it.add_marker(why)
 
 
 @pytest.fixture(autouse=True)
