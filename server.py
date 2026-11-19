@@ -498,6 +498,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _static(self, path):
         if path in ("/", ""): path = "/sync-plus.html" if config.SYNC_ONLY else "/index.html"
+        elif path in ("/m", "/m/"): path = "/m.html"            # the phone page: same server, same listeners, a read-only page
         p = os.path.normpath(os.path.join(UI, path.lstrip("/")))
         if not (p == UI or p.startswith(UI.rstrip(os.sep) + os.sep)) or not os.path.isfile(p):
             return self._send(404, {"error": "not found"})

@@ -1,0 +1,17 @@
+{
+  "name": "2T5 DIT+",
+  "short_name": "2T5 DIT+",
+  "description": "Watch offloads and alerts from the phone.",
+  "display": "standalone",
+  "orientation": "portrait",
+  "start_url": "/m/",
+  "scope": "/m/",
+  "background_color": "#06070A",
+  "theme_color": "#06070A",
+  "icons": [
+    { "src": "/assets/brand/apple-touch-icon.png", "sizes": "180x180", "type": "image/png", "purpose": "any" },
+    { "src": "/assets/brand/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/assets/brand/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/assets/brand/icon-512-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

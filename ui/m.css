@@ -1,0 +1,101 @@
+/* 2T5 DIT+ phone page /m (companion phase 1). The DIT+ look (app.css tokens, tiles, bars, brand.css, alerts.css) with a phone shell on top: a sticky translucent header
+   with the top safe area, an iOS-style bottom tab bar, bottom-sheet alerts, safe areas left and right. Loaded LAST.
+   lesson (Drive+): a later plain `.top` rule overrode the safe-area padding and pushed the header under the status bar. So the header here has its own class (.mtop, not .top),
+   is written as `header.mtop`, and nothing in app.css, brand.css or alerts.css can match it; the inset comes from ONE variable, --safe-top (safetop.js corrects it when an iOS
+   Home Screen app reads 0 under the status bar). The phone rules are not inside a media query: /m is a phone page at any width (capped at 560 px, centered). */
+:root{--safe-top:env(safe-area-inset-top,0px);--mh:calc(56px + var(--safe-top));--mbar:49px;--tap:44px}
+html{-webkit-text-size-adjust:100%}
+body.m{overscroll-behavior-y:none;-webkit-tap-highlight-color:transparent}
+.m button,.m .btn,.m [role=tab]{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.m .app{display:flex;flex-direction:column;max-width:560px;margin:0 auto;min-height:100dvh}
+
+/* ---------- header: brand, project, ONE boxed status dot, bell, theme ---------- */
+/* header.top.mtop: element + two classes beats every plain `.top` rule in app.css (padding 0 22px, height 60px, the 520 px compaction) whatever the order (line 3) */
+header.top.mtop{position:sticky;top:0;z-index:55;box-sizing:border-box;display:flex;align-items:center;gap:8px;height:var(--mh);padding:var(--safe-top) max(12px,env(safe-area-inset-right)) 0 max(12px,env(safe-area-inset-left));
+  background:color-mix(in srgb,var(--bg) 78%,transparent);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);border-bottom:.5px solid var(--line2)}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){header.top.mtop{background:var(--bg)}}
+header.top.mtop>.grow{display:none}
+.mbrand{display:inline-flex;align-items:center;gap:8px;flex:none;height:44px;padding:0 4px 0 0;border:0;background:none;color:var(--ink);font:800 15px var(--mono);letter-spacing:.12em}
+.mbrand .mk{width:40px;height:31px}
+.m #proj{flex:1 1 0;min-width:0;max-width:none;height:44px;line-height:42px;overflow:hidden;text-overflow:ellipsis;display:block;text-align:left;color:var(--ink)}
+.m .ibtn,.m .stat{flex:none;width:44px;height:44px;min-width:44px;padding:0;justify-content:center}
+.m .stat{border:1px solid var(--line2)}
+.m #alerts-btn{margin:0}
+.mstp{position:fixed;z-index:70;top:calc(var(--mh) + 4px);right:max(12px,env(safe-area-inset-right));width:min(280px,calc(100vw - 24px));padding:12px 14px;background:var(--surface);border:1px solid var(--line2);box-shadow:var(--shadow);font-size:14px}
+/* the offline / connecting notice (line 3): a sticky 40 px strip directly under the top bar. The sticky box itself has height 0 and the strip overlays the content,
+   so it appears and clears with no layout shift and never touches the tab bar. */
+.mlink{position:sticky;top:var(--mh);z-index:54;height:0}
+.mlink[hidden]{display:none}
+.mlk{position:absolute;left:0;right:0;top:0;height:40px;display:block;padding:0 max(14px,env(safe-area-inset-right)) 0 max(14px,env(safe-area-inset-left));font-size:13px;line-height:40px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-bottom:1px solid var(--line);background:var(--surface2);color:var(--ink)}
+.mlk.bad{background:color-mix(in srgb,var(--bad) 13%,var(--surface));border-bottom-color:var(--bad)}.mlk.calm{background:var(--accent-soft)}
+
+/* ---------- content ---------- */
+.m main{flex:1;padding:12px max(14px,env(safe-area-inset-right)) calc(var(--mbar) + env(safe-area-inset-bottom) + 28px) max(14px,env(safe-area-inset-left))}
+.m .mpage[hidden]{display:none}
+html.first-load .mpage{display:none!important}
+html:not(.first-load) #mboot{display:none}
+.m h2.sec{margin-top:20px}
+.m .list-empty{display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;padding:48px 12px}
+.m .list-empty b{font:800 17px var(--sans)}
+.mempty{padding:18px 2px;font-size:15px}
+#mlive.stale>*{opacity:.55}
+.m .panel{padding:14px}
+.m .lv{padding:14px;margin:12px 0}
+.m .lvh h3{font-size:20px;flex-wrap:nowrap;min-width:0;gap:8px}
+.mjn{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.m .lvh .chip{flex:none}
+.m .tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.m .fg{padding:12px}
+.m .fg .fl{white-space:nowrap}
+.m .fg .fv{font-size:clamp(22px,6vw,28px)}
+.m .tiles .fg:nth-child(3) .fv{font-size:clamp(17px,4.9vw,22px);line-height:1.25}
+.m .fg .fs{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.m .muteline{min-height:18px}
+.m .phases{grid-template-columns:repeat(3,1fr)}
+.m .ph .pv{white-space:normal;font-size:11px;line-height:1.25}
+.m .dkv{grid-template-columns:92px 1fr}.m .dkbig{font-size:30px}
+.m .vd .btn{width:100%}
+.m .fin1{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;align-items:center;padding:10px 12px}
+.m .fin1>b{grid-column:1;grid-row:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.m .fin1>.grow{grid-column:2;grid-row:1;flex:none;white-space:nowrap}
+.m .fin1>.v{grid-column:1/-1;grid-row:2}
+.m .fin1>.btn{grid-column:1/-1;grid-row:3;justify-self:start;padding-left:0}
+.m .fin1 .btn,.m .qline{min-height:44px}
+.mbanner{margin:12px 0}.mbanner .vd{margin-bottom:6px}.mbn{padding:0 2px}
+.mskel .fg{background:linear-gradient(90deg,var(--track),var(--surface2),var(--track));background-size:200% 100%;animation:sk 1.3s linear infinite}
+.mskel .fl,.mskel .fv,.mskel .fs,.mskel .bar{color:transparent;visibility:hidden}
+
+/* collapsible sections with the summary pinned in the button */
+.msec{border-top:1px solid var(--line)}
+.msecb{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;padding:0;border:0;background:none;text-align:left;color:var(--ink)}
+.msecb .msl{font:700 12px var(--mono);letter-spacing:.12em;text-transform:uppercase;flex:none}
+.msecb .mss{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;color:var(--muted)}
+.msecb svg{flex:none;color:var(--muted);transition:transform .2s}
+.msecb[aria-expanded=true] svg{transform:rotate(180deg)}
+.msecbody{padding:4px 0 8px}
+
+/* ---------- More ---------- */
+.mlist{padding:0 14px}
+.mrow{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:44px;border-bottom:1px solid var(--line);font-size:15px}
+.mrow:last-child{border-bottom:0}
+.mrow span{color:var(--muted)}
+.mrow b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right}
+.mp{margin:0;font-size:15px;line-height:1.5}
+
+/* ---------- bottom tab bar: one translucent bar, items are not boxes, 26 px icon over a 10.5 px label ---------- */
+.mtabs{position:fixed;bottom:0;left:max(0px,calc(50% - 280px));right:max(0px,calc(50% - 280px));z-index:60;display:flex;gap:8px;padding:0 max(8px,env(safe-area-inset-right)) env(safe-area-inset-bottom) max(8px,env(safe-area-inset-left));
+  background:color-mix(in srgb,var(--surface) 92%,transparent);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);box-shadow:0 -.5px 0 var(--line2)}   /* a hairline as a shadow: the bar is exactly 49 px + the inset */
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.mtabs{background:var(--surface)}}
+.mtab{flex:1 1 0;min-width:0;min-height:var(--mbar);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:4px 0 2px;border:0;border-radius:0;background:none;color:var(--muted);font:600 10.5px/1.1 var(--sans);letter-spacing:0;white-space:nowrap}
+.mtab svg{width:26px;height:26px}
+.mtab[aria-selected=true]{color:var(--accent)}
+.mtab:active{opacity:.55}
+.mtab:focus-visible{outline-offset:-3px}
+
+/* ---------- alerts: a bottom sheet on this page (line 5); the bell and the rows are alerts.js unchanged ---------- */
+.m .al-panel{top:auto;left:0;right:0;bottom:0;width:100%;max-width:560px;margin:0 auto;max-height:85dvh;border-left:0;border-top:1px solid var(--line2);transform:translateY(104%);padding-bottom:env(safe-area-inset-bottom)}
+.m .al-drw.on .al-panel{transform:none}
+.m .al-body{padding-bottom:88px}
+.m .al-toast{top:calc(var(--mh) + 8px)}
+.m .toast{left:12px;right:12px;max-width:520px;margin:0 auto;z-index:70;bottom:calc(var(--mbar) + env(safe-area-inset-bottom) + 12px)}
+/* every :hover rule written in this file would sit inside @media (hover:hover); there is none. (app.css and alerts.css hover rules are shared with the desktop page.) */
