@@ -55,6 +55,7 @@
     const bad = fin.filter((f) => f.verdict && f.verdict.kind !== 'safe' || f.state === 'mhl_error');
     host.className = st === 'live' ? '' : 'stale';
     host.innerHTML = `${bad.map((f) => `<section class="mbanner">${LR.verdictHtml(f, o)}<div class="small muted mbn">${esc(f.card || 'Job ' + f.job_id)}</div></section>`).join('')}
+      ${d.peer ? `<h2 class="sec">This Mac${M_STATE.raw && M_STATE.raw.link && M_STATE.raw.link.node ? ' · ' + esc(M_STATE.raw.link.node) : ''}</h2>` : ''}
       ${run.length ? run.map((j) => jobPanel(j, o, true)).join('') : '<div class="muted mempty" id="idle">No offload running.</div>'}
       ${LR.needsHtml((d.needs || []).filter((n) => !(d.finished || []).some((f) => f.job_id === n.id && f.state === 'mhl_error')), o)}
       ${LR.queueHtml(q)}
@@ -126,9 +127,12 @@
     $('#mreports').innerHTML = empty('Reports are not on the phone yet.', 'Open DIT+ on the Mac for the day reports.');
     $('#mmore').innerHTML = `<h2 class="sec">This Mac</h2><div class="panel mlist">
       <div class="mrow"><span>Project</span><b>${esc(nm || 'none')}${dn ? ' · ' + esc(dn) : ''}</b></div>
+      ${s.link && s.link.node ? `<div class="mrow"><span>Name</span><b>${esc(s.link.node)}</b></div>` : ''}
       <div class="mrow"><span>Role</span><b>${esc(roleName(s.role))}</b></div>
       <div class="mrow"><span>Version</span><b>${esc(s.version || '')}</b></div>
       <div class="mrow"><span>Address</span><b class="mono">${esc(location.host)}</b></div></div>
+      ${s.link && s.link.mode === 'node' ? `<h2 class="sec">The other Mac</h2><div class="panel mlist"><div class="mrow"><span>Link</span><b>${esc(s.link.state === 'synced' ? 'Synced' : s.link.state === 'not_syncing' ? 'Not syncing' : (s.link.state || ''))}</b></div>
+        ${s.link.reason ? `<p class="mp muted">${esc(s.link.reason)}</p>` : ''}</div>` : ''}
       <h2 class="sec">This phone</h2><div class="panel"><p class="mp"><b>Read-only.</b> You can watch offloads and alerts here. Starting, stopping or changing anything is not available from the phone yet.</p></div>
       <h2 class="sec">Add to Home Screen</h2><div class="panel"><p class="mp">In Safari tap Share, then Add to Home Screen. The icon opens this page like an app.</p></div>`;
   }
