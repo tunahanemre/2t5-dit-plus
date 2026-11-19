@@ -2,6 +2,7 @@
   "name": "2T5 DIT+",
   "short_name": "2T5 DIT+",
   "display": "standalone",
+  "orientation": "portrait",
   "start_url": "/",
   "scope": "/",
   "background_color": "#06070A",
