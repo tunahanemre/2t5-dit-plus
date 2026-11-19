@@ -161,8 +161,8 @@ def run_engine(pw, name, launcher):
     check(P + "S2.no_job_says_so", pg.evaluate("() => { const i = document.querySelector('#idle'); return i && i.textContent; }") == "No offload running."); shot("live-dark-idle")
     pg.evaluate("f => window.__mlive.feed(f)", FRAME_RUN)
     # light
-    pg.evaluate("window.DITTheme.set('light')"); time.sleep(0.4)
-    check(P + "S4.theme_color_follows_theme", pg.evaluate("document.querySelector('meta[name=theme-color]').content") == "#E7EAEF")
+    pg.evaluate("window.KitTheme.set('light')"); time.sleep(0.4)
+    check(P + "S4.theme_color_follows_theme", pg.evaluate("document.querySelector('meta[name=theme-color]').content") == "#F5F1EC")
     check(P + "S1.no_hscroll_fixture_light", not pg.evaluate(HSCROLL)); check(P + "S1.taps_44_fixture_light", not pg.evaluate(TAPS))
     shot("live-light")
     # ---- S3 stale: frame 120 s old, then 30 s old
@@ -174,7 +174,7 @@ def run_engine(pw, name, launcher):
     check(P + "S3.stale_notice_and_dim",pg.evaluate("() => [!document.querySelector('#mlink').hidden, document.querySelector('#mlink').textContent, document.querySelector('#mlive').className]") [0] is True)
     check(P + "S3.no_hscroll_and_scrollwidth_unchanged", not pg.evaluate(HSCROLL) and pg.evaluate("document.documentElement.scrollWidth") == w_run)
     shot("stale-light")
-    pg.evaluate("window.DITTheme.set('dark')")
+    pg.evaluate("window.KitTheme.set('dark')")
     pg.evaluate("f => window.__mlive.feed(f, {ageSec: 30})", FRAME_RUN); time.sleep(1.2)
     fg = pg.evaluate(FG)
     check(P + "S3.dimmed_30s_rate_and_eta_unknown_progress_kept", fg[0][1].startswith("63") and fg[1][1] == "—" and fg[2][1] == "—" and fg[3][1] == "9 min 0 s", fg)

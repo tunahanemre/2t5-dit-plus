@@ -73,6 +73,7 @@
     if (M.es) { M.es.close(); M.es = null; }
     if (document.hidden) return;
     M.connects++; M.lastConnect = Date.now();
+    if (typeof EventSource === 'undefined') { M.esErr = true; return; }          /* no push stream in this browser: the page says the live link is down instead of throwing */
     M.es = new EventSource('/api/live/stream?hz=1');
     M.es.onmessage = (e) => {
       try {
