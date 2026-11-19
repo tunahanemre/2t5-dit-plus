@@ -189,4 +189,6 @@
   if (t0 && t0 !== 'live') select(t0);
   connect(); poll();
   setTimeout(boot, 4000);
+  /* kit round 2 (K-02): the kit service worker, scoped to the PHONE page only (/m/), so the desktop page is never served from a saved copy. ns=1: our pages say no-store but the owner's phone should still show the last page. */
+  if ('serviceWorker' in navigator) addEventListener('load', () => { try { navigator.serviceWorker.register('/m/sw.js?ns=1', { scope: '/m/' }).catch(() => {}); } catch (e) {} });
 })();

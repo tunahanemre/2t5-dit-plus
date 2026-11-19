@@ -57,7 +57,7 @@ def run_engine(pw, name, launcher):
     b = launcher.launch(headless=True)
     errs, dialogs, posts, docs = [], [], [], []
     def newctx(scheme="dark", **kw):
-        c = b.new_context(viewport={"width": 430, "height": 932}, device_scale_factor=2, has_touch=True, is_mobile=(name == "webkit"), color_scheme=scheme, **kw)
+        c = b.new_context(viewport={"width": 430, "height": 932}, device_scale_factor=2, has_touch=True, is_mobile=(name == "webkit"), color_scheme=scheme, **dict({"service_workers": "block"}, **kw))        # a service worker would hide the page's requests from page.route() mocks: blocked here, S5 tests it on its own
         p = c.new_page()
         p.on("console", lambda m: m.type == "error" and errs.append(m.text)); p.on("pageerror", lambda e: errs.append(str(e))); p.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
         p.on("request", lambda r: (posts.append(r.url) if r.method != "GET" else None, docs.append(r.url) if r.resource_type == "document" else None))
@@ -80,7 +80,15 @@ def run_engine(pw, name, launcher):
     mf = json.loads(urllib.request.urlopen(BASE + "/m-manifest.json").read().decode()); mh = urllib.request.urlopen(BASE + "/m-manifest.json").headers.get("Content-Type", "")
     icons = {i["sizes"]: urllib.request.urlopen(BASE + i["src"]).headers.get("Content-Type") for i in mf["icons"]}
     check(P + "S4.manifest", mf["display"] == "standalone" and mf["name"] == "2T5 DIT+" and mf["short_name"] == "2T5 DIT+" and mf["start_url"] == "/m/" and mf["scope"] == "/m/" and set(icons) == {"192x192", "512x512", "180x180"} and all(v == "image/png" for v in icons.values()) and "json" in mh, {"icons": icons, "ct": mh})
-    check(P + "S4.m_and_m_slash_serve_the_page", all("2T5 DIT+" in urllib.request.urlopen(BASE + u).read().decode() and b"mtabs" in urllib.request.urlopen(BASE + u).read() for u in ("/m", "/m/")))
+    c5 = b.new_context(viewport={"width": 430, "height": 932}, service_workers="allow"); p5 = c5.new_page(); p5.goto(BASE + "/m/")                  # S5: the kit service worker is scoped to /m/ only
+    try:
+        wait_for(lambda: p5.evaluate("navigator.serviceWorker.getRegistration('/m/').then(r => !!(r && r.active))"), 10, step=0.3, what="service worker")
+    except Exception: pass
+    sw = p5.evaluate("Promise.all([navigator.serviceWorker.getRegistration('/m/'), navigator.serviceWorker.getRegistration('/')]).then(([a, r]) => ({m: a ? a.scope : null, root: r ? r.scope : null}))")
+    swh = urllib.request.urlopen(BASE + "/m/sw.js"); swcsp = swh.headers.get("Content-Security-Policy", "")
+    check(P + "S5.sw_scoped_to_the_phone_page_only", (sw["m"] or "").endswith("/m/") and sw["root"] is None and "default-src 'self'" in swcsp and "'none'" not in swcsp, [sw, swcsp])
+    c5.close()
+    check(P + "S4.m_and_m_slash_serve_the_page",all("2T5 DIT+" in urllib.request.urlopen(BASE + u).read().decode() and b"mtabs" in urllib.request.urlopen(BASE + u).read() for u in ("/m", "/m/")))
     css = urllib.request.urlopen(BASE + "/m.css").read().decode()
     tk = urllib.request.urlopen(BASE + "/tokens.css").read().decode()          # kit round 2 (K-B1): the inset is defined ONCE, in the kit tokens; m.css only uses var(--safe-top)
     check(P + "S1.safe_top_defined_once", css.count("safe-area-inset-top") == 0 and tk.count("--safe-top: env(safe-area-inset-top") == 1, [css.count("safe-area-inset-top"), tk.count("--safe-top: env(")])
