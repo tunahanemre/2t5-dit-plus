@@ -15,7 +15,8 @@
     display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; margin: 0; border: 1px solid transparent; border-radius: 0;
     background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; letter-spacing: normal; text-transform: none;
   }
-  .kit-theme-menu button:hover { background: var(--color-background-raised); }
+  @media (hover: hover) { .kit-theme-menu button:hover { background: var(--color-background-raised); } }
+  .kit-theme-menu button:active { background: var(--color-background-raised); }
   .kit-theme-menu button[aria-checked=true] { background: var(--color-accent-soft); border-color: var(--color-accent); color: var(--color-text-accent); }
   .kit-theme-menu .kit-theme-sep { height: 1px; margin: 4px 0; border: 0; background: var(--color-border); }
   .kit-theme-menu button svg { width: 16px; height: 16px; flex: none; }
