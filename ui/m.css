@@ -19,7 +19,12 @@ header.top.mtop>.grow{display:none}
 .mbrand .mk{width:40px;height:31px}
 .m #proj{flex:1 1 0;min-width:0;max-width:none;height:44px;line-height:42px;overflow:hidden;text-overflow:ellipsis;display:block;text-align:left;color:var(--ink)}
 .m .ibtn,.m .stat{flex:none;width:44px;height:44px;min-width:44px;padding:0;justify-content:center}
-.m .stat{border:1px solid var(--line2)}
+.m .stat{border:1px solid var(--line2);background:var(--surface);color:var(--ink);display:inline-flex;align-items:center;border-radius:var(--r,10px);-webkit-appearance:none;appearance:none}
+/* the connection dot: the button was a plain gray browser square because nothing on this page styled .stat or its dot (it lived in a stylesheet this page never loaded). Now the dot is the state: green live, amber connecting, red lost. */
+.m .stat .sdot{display:block;width:14px;height:14px;border-radius:50%;background:var(--muted);flex:none}
+.m .stat.ok .sdot{background:var(--ok)}
+.m .stat.warn .sdot{background:var(--warn,#e0a100)}
+.m .stat.bad .sdot{background:var(--bad)}
 .m #alerts-btn{margin:0}
 .mstp{position:fixed;z-index:70;top:calc(var(--mh) + 4px);right:max(12px,env(safe-area-inset-right));width:min(280px,calc(100vw - 24px));padding:12px 14px;background:var(--surface);border:1px solid var(--line2);box-shadow:var(--shadow);font-size:14px}
 /* the offline / connecting notice (line 3): a sticky 40 px strip directly under the top bar. The sticky box itself has height 0 and the strip overlays the content,

@@ -122,6 +122,22 @@ def run_engine(pw, name, launcher):
     check(P + "P008.toast_clears_the_tab_bar", tp["tb"] <= tp["bt"] - 8 and tp["z"] == "70", tp)
     hv = pg.evaluate("() => { if (!matchMedia('(hover:none)').matches) return null; let bad = 0; const walk = (rs) => { for (const r of rs) { if (r.selectorText) { if (r.selectorText.includes(':hover')) bad++; } else if (r.cssRules && !(r instanceof CSSMediaRule && /hover/.test(r.conditionText))) walk(r.cssRules); } }; for (const s of document.styleSheets) { try { walk(s.cssRules); } catch (e) {} } return {bad, stripped: window.__mHoverStripped}; }")
     check(P + "P010.no_sticky_hover_rules_on_a_touch_screen", hv is None or hv["bad"] == 0, hv)         # the scan fixes wrapped every :hover in @media (hover:hover): nothing is left to strip
+    # every visible control on /m has its styles: a computed style that differs from the browser's own default for that element (a control whose background, border and padding are all still the
+    # default is an UNSTYLED control: the gray connection square, found 2026-11-20, was one), and the connection dot has a size and a state color
+    bare = pg.evaluate("""() => {
+      const ref = {}, out = [];
+      const def = (tag, type) => { const k = tag + (type || ''); if (ref[k]) return ref[k]; const e = document.createElement(tag); if (type) e.type = type; e.style.cssText = 'all:revert;position:absolute;left:-9999px'; document.body.appendChild(e); const c = getComputedStyle(e); ref[k] = [c.backgroundColor, c.borderTopStyle, c.borderTopWidth, c.paddingTop, c.paddingLeft]; e.remove(); return ref[k]; };
+      for (const e of document.querySelectorAll('button, select, input:not([type=hidden]), textarea')) {
+        const r = e.getBoundingClientRect(), cs = getComputedStyle(e);
+        if (!r.width || !r.height || cs.visibility === 'hidden' || e.closest('[hidden], .sr')) continue;
+        const d = def(e.tagName.toLowerCase(), e.tagName === 'INPUT' ? e.type : '');
+        const mine = [cs.backgroundColor, cs.borderTopStyle, cs.borderTopWidth, cs.paddingTop, cs.paddingLeft];
+        if (mine.join('|') === d.join('|')) out.push(e.id || e.className || e.tagName);
+      }
+      return out; }""")
+    check(P + "P014.every_control_has_its_styles_not_the_browser_default", bare == [], bare)
+    dot = pg.evaluate("() => { const d = document.querySelector('#stat .sdot'), s = document.querySelector('#stat'); if (!d) return null; const c = getComputedStyle(d), b = getComputedStyle(s); return { w: d.getBoundingClientRect().width, bg: c.backgroundColor, sbg: b.backgroundColor, radius: c.borderRadius }; }")
+    check(P + "P014.the_connection_button_is_not_a_gray_square", dot and dot["w"] >= 10 and dot["bg"] not in ("rgba(0, 0, 0, 0)", "transparent") and dot["sbg"] != "rgb(239, 239, 239)", dot)
     pg.emulate_media(reduced_motion="reduce"); time.sleep(0.4)
     check(P + "P010.reduced_motion_no_running_animation", pg.evaluate("document.getAnimations().length") == 0, pg.evaluate("document.getAnimations().length")); pg.emulate_media(reduced_motion="no-preference")
     js = "".join(urllib.request.urlopen(BASE + "/" + n).read().decode() for n in ("m.js", "m-shim.js", "live-render.js"))
