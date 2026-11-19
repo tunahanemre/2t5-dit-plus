@@ -84,7 +84,7 @@ html:not(.first-load) #mboot{display:none}
 
 /* ---------- bottom tab bar: one translucent bar, items are not boxes, 26 px icon over a 10.5 px label ---------- */
 .mtabs{position:fixed;bottom:0;left:max(0px,calc(50% - 280px));right:max(0px,calc(50% - 280px));z-index:60;display:flex;gap:8px;padding:0 max(8px,env(safe-area-inset-right)) env(safe-area-inset-bottom) max(8px,env(safe-area-inset-left));
-  background:color-mix(in srgb,var(--surface) 92%,transparent);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);box-shadow:0 -.5px 0 var(--line2)}   /* a hairline as a shadow: the bar is exactly 49 px + the inset */
+  background:var(--surface);box-shadow:0 -.5px 0 var(--line2)}   /* opaque: list text must never show through the labels */   /* a hairline as a shadow: the bar is exactly 49 px + the inset */
 @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.mtabs{background:var(--surface)}}
 .mtab{flex:1 1 0;min-width:0;min-height:var(--mbar);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:4px 0 2px;border:0;border-radius:0;background:none;color:var(--muted);font:600 10.5px/1.1 var(--sans);letter-spacing:0;white-space:nowrap}
 .mtab svg{width:26px;height:26px}

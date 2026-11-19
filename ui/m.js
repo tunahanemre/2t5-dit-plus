@@ -7,7 +7,10 @@
    Test hooks: window.__mlive.feed(frame, {ageSec}) paints a fixture and freezes the stream; window.MApp.select(tab). */
 (() => {
   const LR = window.LiveRender, PH = LR.PH;
-  const TABS = ['live', 'clips', 'reports', 'more'];
+  /* Clips and Reports are built in phase 3: until then their tabs are hidden (no tab that leads to "not on the phone yet"). Set a flag to true to show one; the pages and code stay ready. */
+  const FLAGS = { clips: false, reports: false };
+  const TABS = ['live', 'clips', 'reports', 'more'].filter((t) => FLAGS[t] !== false);
+  TABS.forEach((t) => { const b = document.getElementById('t-' + t); if (b) b.hidden = false; });
   const LS_LAST = 'dit-m-last', LS_SEC = 'dit-m-sec-open', SS_BOOT = 'dit-m-booted', LS_TAB = 'dit-m-tab';
   const jget = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k) || ''); return v == null ? d : v; } catch (e) { return d; } };
   const jset = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
@@ -152,10 +155,10 @@
     if (t) { const id = +t.dataset.finToggle; M.openFin.has(id) ? M.openFin.delete(id) : M.openFin.add(id); M.sig = ''; paintLive(); M.sig = signature(); }
   });
   $('#mtabs').addEventListener('keydown', (e) => {
-    const i = TABS.indexOf(M.tab), n = e.key === 'ArrowRight' ? (i + 1) % 4 : e.key === 'ArrowLeft' ? (i + 3) % 4 : e.key === 'Home' ? 0 : e.key === 'End' ? 3 : -1;
+    const i = TABS.indexOf(M.tab), n = e.key === 'ArrowRight' ? (i + 1) % TABS.length : e.key === 'ArrowLeft' ? (i + TABS.length - 1) % TABS.length : e.key === 'Home' ? 0 : e.key === 'End' ? TABS.length - 1 : -1;
     if (n >= 0) { e.preventDefault(); select(TABS[n], true); }
   });
-  window.MApp = { select: (t) => select(t), tab: () => M.tab };
+  window.MApp = { select: (t) => select(TABS.includes(t) ? t : (t === 'live' ? 'live' : 'more')), tab: () => M.tab, tabs: () => TABS.slice() };
   window.__mlive = {
     connects: () => M.connects, link, age,
     feed: (d, o) => { M.frozen = true; if (M.es) { M.es.close(); M.es = null; } M.last = d; M.gotFrame = true; M.lastAt = Date.now() - ((o && o.ageSec) || 0) * 1000; boot(); M.sig = ''; paintLive(); M.sig = signature(); tick(); },

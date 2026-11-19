@@ -91,11 +91,11 @@ def run_engine(pw, name, launcher):
     # S1: layout and tap targets, real server (idle)
     small = pg.evaluate(TAPS)
     check(P + "S1.taps_44_idle", not small, small); check(P + "S1.no_hscroll_idle_dark", not pg.evaluate(HSCROLL))
-    pos = pg.evaluate("() => { const t = document.querySelector('#mtabs'); const cs = getComputedStyle(t); const r = [...t.querySelectorAll('.mtab')].map(x => Math.round(x.getBoundingClientRect().width)); return {pos: cs.position, bottom: Math.round(t.getBoundingClientRect().bottom), h: [...t.querySelectorAll('.mtab')].map(x => Math.round(x.getBoundingClientRect().height)), w: r, border: [...t.querySelectorAll('.mtab')].map(x => getComputedStyle(x).borderTopWidth + getComputedStyle(x).backgroundColor)}; }")
+    pos = pg.evaluate("() => { const t = document.querySelector('#mtabs'); const cs = getComputedStyle(t); const r = [...t.querySelectorAll('.mtab:not([hidden])')].map(x => Math.round(x.getBoundingClientRect().width)); return {pos: cs.position, bottom: Math.round(t.getBoundingClientRect().bottom), h: [...t.querySelectorAll('.mtab:not([hidden])')].map(x => Math.round(x.getBoundingClientRect().height)), w: r, border: [...t.querySelectorAll('.mtab:not([hidden])')].map(x => getComputedStyle(x).borderTopWidth + getComputedStyle(x).backgroundColor)}; }")
     check(P + "S1.tabbar_fixed_equal_items_no_boxes", pos["pos"] == "fixed" and pos["bottom"] == 932 and min(pos["h"]) >= 44 and len(set(pos["w"])) == 1 and all(x.startswith("0px") and "rgba(0, 0, 0, 0)" in x for x in pos["border"]), pos)
 
     # ---- STD-phone checks the shell can answer in phase 1 (items 001, 002, 008, 009, 010, 011, 012)
-    bar = pg.evaluate("() => { const t = document.querySelector('#mtabs'); const r = t.getBoundingClientRect(); return {h: Math.round(r.height * 10) / 10, n: t.querySelectorAll('.mtab').length, cur: [...t.querySelectorAll('[aria-current=page]')].map(x => x.dataset.tab), fw: getComputedStyle(t.querySelector('.mtab')).fontWeight, fs: getComputedStyle(t.querySelector('.mtab span')).fontSize, ic: Math.round(t.querySelector('.mtab svg').getBoundingClientRect().width), mainpad: getComputedStyle(document.querySelector('main')).paddingBottom}; }")
+    bar = pg.evaluate("() => { const t = document.querySelector('#mtabs'); const r = t.getBoundingClientRect(); return {h: Math.round(r.height * 10) / 10, n: t.querySelectorAll('.mtab:not([hidden])').length, cur: [...t.querySelectorAll('[aria-current=page]')].map(x => x.dataset.tab), fw: getComputedStyle(t.querySelector('.mtab')).fontWeight, fs: getComputedStyle(t.querySelector('.mtab span')).fontSize, ic: Math.round(t.querySelector('.mtab svg').getBoundingClientRect().width), mainpad: getComputedStyle(document.querySelector('main')).paddingBottom}; }")
     check(P + "P002.bar_49px_5_or_fewer_26px_icons_600_weight_current_page", bar["h"] == 49 and bar["n"] <= 5 and bar["cur"] == ["live"] and bar["fw"] == "600" and bar["ic"] == 26 and float(bar["fs"][:-2]) in (10.5, 11) and bar["mainpad"] == "77px", bar)
     gaps = pg.evaluate("() => { const hs = [...document.querySelectorAll('header.top > button')].map(b => b.getBoundingClientRect()).sort((a, b) => a.left - b.left); return hs.slice(1).map((r, i) => Math.round((r.left - hs[i].right) * 10) / 10); }")
     check(P + "P010.header_neighbor_gap_8px_or_more", all(g >= 8 for g in gaps), gaps)
@@ -188,7 +188,7 @@ def run_engine(pw, name, launcher):
     def box(): return pg.evaluate("() => { const a = document.querySelector('header.top').getBoundingClientRect(), b = document.querySelector('#mtabs').getBoundingClientRect(); return [a.top, a.height, b.top, b.height].map(x => Math.round(x * 10)); }")
     b0 = box()
     for i in range(20):
-        t = ["more", "clips", "reports", "live"][i % 4]
+        t = ["more", "live"][i % 2]
         pg.dispatch_event("#t-" + t, "pointerdown"); boxes.append(box())
     check(P + "S4.rapid_tabs_boxes_constant", all(x == b0 for x in boxes), [b0, boxes[:2]])
     check(P + "S4.no_document_request_no_new_stream", len(docs) == docs_before and pg.evaluate("window.__mlive.connects()") == conns, {"docs": len(docs) - docs_before})
@@ -196,8 +196,13 @@ def run_engine(pw, name, launcher):
     pg.tap("#t-more"); time.sleep(0.4)
     check(P + "S4.more_tab_shows_state", "Read-only" in pg.inner_text("#p-more") and "Role" in pg.inner_text("#p-more") and pg.evaluate("location.hash") == "#more")
     shot("more-dark")
-    pg.tap("#t-clips"); time.sleep(0.3); check(P + "S4.clips_tab_has_an_empty_sentence", "not on the phone yet" in pg.inner_text("#p-clips")); shot("clips-dark")
-    pg.tap("#t-live")
+    check(P + "S4.clips_and_reports_tabs_hidden_until_phase3", pg.evaluate("() => [...document.querySelectorAll('.mtab:not([hidden])')].filter(b => b.getBoundingClientRect().width > 0).map(b => b.dataset.tab)") == ["live", "more"] and pg.evaluate("MApp.tabs()") == ["live", "more"])
+    pg.tap("#t-live"); time.sleep(0.3)
+    pg.evaluate("scrollTo(0, 1e6)"); time.sleep(0.3)
+    clr = pg.evaluate("() => { const last = [...document.querySelectorAll('#mlive > *')].pop().getBoundingClientRect(), bar = document.querySelector('#mtabs'); const bg = getComputedStyle(bar).backgroundColor; return {lastBottom: Math.round(last.bottom), barTop: Math.round(bar.getBoundingClientRect().top), bg}; }")
+    check(P + "S1.last_card_scrolls_fully_above_the_tab_bar", clr["lastBottom"] <= clr["barTop"] - 8, clr)
+    check(P + "S1.tab_bar_is_opaque", clr["bg"].startswith("rgb(") or clr["bg"].endswith(", 1)"), clr["bg"])
+    pg.evaluate("scrollTo(0, 0)")
     check(P + "S1.no_post_requests", not posts, posts)
     c.close()
 
