@@ -13,7 +13,8 @@ For working DoPs and DITs. MIT licence. English only.
 - Writes only to drives you have prepared yourself with one click.
 - Makes offload reports (PDF, CSV, ALE), dailies and proxies with ffmpeg, and plays clips in the app.
 - Reads clapperboards (slates) and matches sound files to clips.
-- Optional: RED, ARRIRAW and Blackmagic RAW support, a second Mac, a read-only page for your phone, messages to Telegram.
+- Four looks to choose from: Dark (the default), Light, Blue, or System (follows your Mac). The player, SYNC+ and the reports use the same look.
+- Optional: RED, ARRIRAW and Blackmagic RAW support, a second Mac, a read-only page for your phone (it names this Mac and the other Mac and follows the same look), messages to Telegram.
 
 ## Requirements
 
