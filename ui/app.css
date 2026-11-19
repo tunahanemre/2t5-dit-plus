@@ -10,7 +10,7 @@
   --glow-a:color-mix(in srgb,var(--accent) 55%,transparent);--glow-ok:color-mix(in srgb,var(--ok) 60%,transparent);--glow-warn:color-mix(in srgb,var(--warn) 55%,transparent);--glow-bad:color-mix(in srgb,var(--bad) 55%,transparent);
   --shadow:0 18px 50px rgba(0,0,0,.6);--scrim:rgba(2,3,5,.7);--hi:color-mix(in srgb,#fff 4%,transparent);color-scheme:dark}
 /* BLUE = what DIT+ Light was: the blueish light, #006FA0 accent. The warm LIGHT set follows it. Always Dark: no data-theme = dark. */
-:root[data-theme="blue"]{--bg:#E7EAEF;--surface:#FFFFFF;--surface2:#F3F5F8;--ink:#0A0C10;--muted:#4A5362;--faint:#6F798A;--line:#D5DAE2;--line2:#BCC3CE;--accent:#006FA0;--accent-soft:rgba(0,111,160,.09);--accent-ink:#FFFFFF;
+:root[data-theme="blue"]{--bg:#E7EAEF;--surface:#FFFFFF;--surface2:#F3F5F8;--ink:#0A0C10;--muted:#4A5362;--faint:#5F6979;--line:#D5DAE2;--line2:#BCC3CE;--accent:#006FA0;--accent-soft:rgba(0,111,160,.09);--accent-ink:#FFFFFF;
   --ok:#087A40;--warn:#9A5200;--bad:#CF2A1B;--ok-text:#07713B;--bad-text:#B5251A;--info:#1F62C9;--grey:#6F798A;--track:#DDE2E9;--on-bad:#fff;
   --p0:#D9480F;--p1:#0A83C4;--p2:#7C3FD1;--p3:#0E8C5E;--p4:#B88600;--p5:#C2255C;--p6:#3B5BDB;--p7:#5F6B7C;--p8:#587400;--on-pc:#FFFFFF;--wave-bg:#EEF1F5;
   --glow-a:transparent;--glow-ok:transparent;--glow-warn:transparent;--glow-bad:transparent;

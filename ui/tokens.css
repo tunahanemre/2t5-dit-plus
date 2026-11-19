@@ -95,7 +95,7 @@
     --color-scrim: rgba(20,26,38,.45);
     --color-text-primary: #0A0C10;
     --color-text-secondary: #4A5362;
-    --color-text-tertiary: #6F798A;
+    --color-text-tertiary: #5F6979;   /* was #6F798A = 3.64 / 4.40 / 4.02:1 on body / surface / raised; now 4.60 / 5.55 / 5.08 (AA for body-size labels) */
     --color-text-disabled: #6F798A;
     --color-accent: #006FA0;
     --color-text-accent: #006FA0;
