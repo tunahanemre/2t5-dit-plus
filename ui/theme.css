@@ -17,6 +17,7 @@
   }
   .kit-theme-menu button:hover { background: var(--color-background-raised); }
   .kit-theme-menu button[aria-checked=true] { background: var(--color-accent-soft); border-color: var(--color-accent); color: var(--color-text-accent); }
+  .kit-theme-menu .kit-theme-sep { height: 1px; margin: 4px 0; border: 0; background: var(--color-border); }
   .kit-theme-menu button svg { width: 16px; height: 16px; flex: none; }
   .kit-theme-menu .ck { margin-left: auto; width: 14px; }
   .kit-theme-menu button:focus-visible { outline: var(--focus-outline-width) solid var(--color-accent); outline-offset: -2px; }

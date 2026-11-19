@@ -16,6 +16,7 @@
    For checks only: window.__KIT_FORCE_THEME = 'dark|light|blue' set by an init script beats everything and is never stored.
    Sets on <html>: data-theme = the effective set (dark|light|blue), data-pref = what the viewer chose (incl. system). Updates every
    <meta name="theme-color"> (dark #06070A, light #F5F1EC, blue #E7EAEF). Fires 'kit-theme-change' on document, detail {pref, theme}.
+   Extra menu items below the four themes (Hub+ "Reset panel layout"): window.KitThemeExtra = [{label, icon, run}] set before the menu opens.
    Static pages with no JS: tokens.css alone follows the device; put data-theme on <html> to force a set. */
 (() => {
   const S = document.currentScript, ds = (S && S.dataset) || {};
@@ -80,7 +81,9 @@
   function open(b) {
     lastBtn = b; const cur = get();
     menu = document.createElement('div'); menu.className = 'kit-theme-menu'; menu.id = 'thememenu'; menu.setAttribute('role', 'menu'); menu.setAttribute('aria-label', 'Theme');
-    menu.innerHTML = ITEMS.map(([v, l]) => `<button type="button" role="menuitemradio" data-theme-set="${v}" aria-checked="${v === cur}" tabindex="${v === cur ? 0 : -1}">${IC[v]}<span>${l}</span>${v === cur ? CK : ''}</button>`).join('');
+    const ex = Array.isArray(window.KitThemeExtra) ? window.KitThemeExtra : [];   // app extras under the four themes: [{label, icon (svg string), run()}]
+    menu.innerHTML = ITEMS.map(([v, l]) => `<button type="button" role="menuitemradio" data-theme-set="${v}" aria-checked="${v === cur}" tabindex="${v === cur ? 0 : -1}">${IC[v]}<span>${l}</span>${v === cur ? CK : ''}</button>`).join('')
+      + (ex.length ? '<hr class="kit-theme-sep">' + ex.map((x, i) => `<button type="button" role="menuitem" data-kit-extra="${i}" tabindex="-1">${x.icon || ''}<span>${x.label}</span></button>`).join('') : '');
     document.body.appendChild(menu);
     const r = b.getBoundingClientRect(); menu.style.position = 'fixed';
     const below = r.bottom + 4, h = menu.offsetHeight;
@@ -94,6 +97,8 @@
     if (b) { menu ? close(true) : open(b); return; }
     const it = e.target.closest && e.target.closest('[data-theme-set]');
     if (it) { set(it.dataset.themeSet); close(true); return; }
+    const xe = e.target.closest && e.target.closest('[data-kit-extra]');
+    if (xe) { const x = (window.KitThemeExtra || [])[+xe.dataset.kitExtra]; close(true); if (x && typeof x.run === 'function') x.run(); return; }
     if (menu && !e.target.closest('.kit-theme-menu')) close(false);
   });
   document.addEventListener('keydown', (e) => {
