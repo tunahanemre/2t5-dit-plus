@@ -49,8 +49,8 @@ with sync_playwright() as p:
                 ok("%s %d: no sideways page scroll" % (scheme, w), pg.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1"), str(pg.evaluate("[document.documentElement.scrollWidth, document.documentElement.clientWidth]")))
                 ok("%s %d: no cell is cut" % (scheme, w), not pg.evaluate(CUTCELLS, ["td", "th", ".nm"]))
                 tp = pg.evaluate(TOPCELLS); ok("%s %d: cell text is vertically centered (no top / baseline aligned cell)" % (scheme, w), not tp, str(tp[:6]))
-                lg = pg.evaluate("(()=>{const v=[...document.querySelectorAll('.lg')].filter(e=>getComputedStyle(e).display!=='none');return v.map(e=>e.className)})()")
-                ok("%s %d: one logo shown, the %s one" % (scheme, w, "white" if scheme == "dark" else "ink"), lg == (["lg lg-white"] if scheme == "dark" else ["lg lg-ink"]), str(lg))
+                lg = pg.evaluate("(()=>{const v=[...document.querySelectorAll('.t5d-top .t5d-logo')].filter(e=>getComputedStyle(e).display!=='none');return v.map(e=>e.className)})()")      # ONE 2T5 document look: the kit's one masked logo, its color follows the theme
+                ok("%s %d: the kit logo is shown once" % (scheme, w), lg == ["t5d-logo"], str(lg))
                 if w >= 1180:
                     cols = pg.evaluate("[...document.querySelectorAll('h2')].filter(h=>h.textContent==='Clips').map(h=>[...h.parentElement.querySelectorAll('th')].filter(t=>t.getClientRects().length).map(t=>t.textContent))[0]")
                     ok("%s %d: Clips table keeps Size, Duration, Timecode, fps, Verified" % (scheme, w), cols and all(x in cols for x in ("Size", "Duration", "Timecode", "fps", "Verified")), str(cols))

@@ -47,18 +47,12 @@ def pdf_header(kind=None):
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.lib.units import mm
     from reportlab.platypus import Image, Paragraph, Table, TableStyle
-    name = ParagraphStyle("bn", fontName="Helvetica-Bold", fontSize=8, leading=10, textColor=colors.HexColor("#5c5650"), charSpace=1.6)
-    cells = []
-    if os.path.isfile(MARK):
-        try:
-            h = 8 * mm; cells.append(Image(MARK, width=h * 300 / 232.0, height=h))
-        except Exception:
-            cells.append("")
-    else:
-        cells.append("")
-    cells.append(Paragraph(html.escape(NAME.upper()), name))
-    t = Table([cells], colWidths=[14 * mm, 259 * mm], hAlign="LEFT")        # spans the page width (A4 landscape less 12 mm margins)
-    t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 5), ("LINEBELOW", (0, 0), (-1, 0), .6, colors.HexColor(INK))]))
+    from . import doclook                      # ONE document look: the official 2T5 logo in ink, "DIT+ REPORT" in brand red text, a brand red rule
+    name = ParagraphStyle("bn", fontName=doclook.pdf_font(True), fontSize=9, leading=11, textColor=colors.HexColor(doclook.RED_TEXT), charSpace=1.6)
+    lg = doclook.pdf_logo(9)
+    cells = [lg if lg is not None else Paragraph("<b>2T5</b>", name), Paragraph(html.escape(NAME.upper()), name)]
+    t = Table([cells], colWidths=[34 * mm, 239 * mm], hAlign="LEFT")        # spans the page width (A4 landscape less 12 mm margins)
+    t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 5), ("LINEBELOW", (0, 0), (-1, 0), .8, colors.HexColor(doclook.RED))]))
     return t
 
 
@@ -66,13 +60,19 @@ def pdf_footer(canvas, doc):
     """onFirstPage / onLaterPages: the website once, centred, and the page number at the right."""
     from reportlab.lib import colors
     from reportlab.lib.units import mm
+    from . import doclook
+    doclook.pdf_background(canvas, doc)         # the cream paper under every page (always paper, whatever theme the screen version is in)
     canvas.saveState()
     w = doc.pagesize[0]
-    canvas.setStrokeColor(colors.HexColor("#d6d3cc")); canvas.setLineWidth(.4)
+    fn = doclook.pdf_font()
+    canvas.setStrokeColor(colors.HexColor(doclook.RED)); canvas.setLineWidth(.6)
     canvas.line(doc.leftMargin, 10 * mm, w - doc.rightMargin, 10 * mm)
-    canvas.setFont("Helvetica", 7.5); canvas.setFillColor(colors.HexColor("#5c5650"))
-    tw = canvas.stringWidth(SITE, "Helvetica", 7.5)
-    canvas.drawString((w - tw) / 2.0, 5.6 * mm, SITE)
-    canvas.linkURL(URL, ((w - tw) / 2.0, 4.6 * mm, (w + tw) / 2.0, 8.6 * mm), relative=0)
-    canvas.drawRightString(w - doc.rightMargin, 5.6 * mm, "Page %d" % canvas.getPageNumber())
+    canvas.setFont(fn, 7.5); canvas.setFillColor(colors.HexColor(doclook.MUTED))
+    tw = canvas.stringWidth(SITE, fn, 7.5)
+    canvas.drawString((w - tw) / 2.0, 6.2 * mm, SITE)
+    canvas.linkURL(URL, ((w - tw) / 2.0, 5.4 * mm, (w + tw) / 2.0, 8.6 * mm), relative=0)
+    canvas.setFont(fn, 6.5)
+    canvas.drawCentredString(w / 2.0, 3.2 * mm, doclook.FOOT2)
+    canvas.setFont(fn, 7.5)
+    canvas.drawRightString(w - doc.rightMargin, 6.2 * mm, "Page %d" % canvas.getPageNumber())
     canvas.restoreState()

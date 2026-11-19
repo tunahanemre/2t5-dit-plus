@@ -391,18 +391,7 @@ def project_sections(project_id: int) -> list[dict]:
 
 def _standalone_index_html(d: dict) -> str:
     e = html.escape
-    parts = [
-        "<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>",
-        "<title>Object index - %s</title>" % e(d["project"]),
-        "<style>body{font:14px/1.45 system-ui,-apple-system,sans-serif;max-width:960px;margin:24px auto;padding:0 16px;color:#1c1e22;background:#f6f5f2}"
-        "h1{margin:0 0 4px}h2{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:#5f636c;margin:22px 0 8px}"
-        ".ban{border-left:3px solid #b7791f;background:#fff8eb;padding:8px 12px;margin:10px 0}"
-        "table{border-collapse:collapse;width:100%%;background:#fff;border:1px solid #e5e3de;font-size:13px}"
-        "th,td{padding:6px 10px;border-bottom:1px solid #e5e3de;text-align:left;vertical-align:middle}th{color:#5f636c}"
-        "dl{display:grid;grid-template-columns:220px 1fr;background:#fff;border:1px solid #e5e3de;margin:0}dt,dd{margin:0;padding:6px 10px;border-bottom:1px solid #e5e3de}dt{color:#5f636c}"
-        ".muted{color:#5f636c;font-size:12.5px}a{color:#1d4ed8;text-decoration:none}a:hover{text-decoration:underline}</style></head><body>",
-        "<h1>Object index · %s</h1>" % e(d["project"]),
-    ]
+    parts = []                                           # the ONE 2T5 document look: the kit page (dit/doclook.py) adds the logo, the title, the theme toggle and the footer
     if d["state"] == "empty":
         parts.append("<p class='muted'>%s</p>" % e(d["wording_line"]))
     elif d["state"] == "not_analyzed":
@@ -427,8 +416,8 @@ def _standalone_index_html(d: dict) -> str:
             parts.append("<h2>Slate and color chart flags</h2><dl>"
                          + "".join("<dt>%s</dt><dd>%s</dd>" % (e(str(k)), e(str(v))) for k, v in d["flags"]["kv"])
                          + "</dl>")
-    parts.append("</body></html>")
-    return "".join(parts)
+    from . import doclook
+    return doclook.page("Object index · %s" % d["project"], "".join(parts).replace("class='ban'", "class='flag'"), eyebrow="2T5 DIT+", head_title="Object index - %s" % d["project"]).decode("utf-8")
 
 
 def _default_project_row():

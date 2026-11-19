@@ -31,7 +31,7 @@
 .cb-tk{color:var(--ink)}
 .cb-sub{color:var(--muted);font:600 10px var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* "Add to track..." is a proper complete box, right-aligned, the same place in every row */
-.cb-add{box-sizing:border-box;width:64px;height:28px;padding:0;border:1px solid var(--line2);background:var(--surface2);color:var(--brand-ink);font:700 11px var(--mono);white-space:nowrap;text-align:center}
+.cb-add{box-sizing:border-box;width:64px;height:28px;padding:0;border:1px solid var(--line2);background:var(--surface2);color:var(--accent-text,var(--accent));font:700 11px var(--mono);white-space:nowrap;text-align:center}
 .cb-add:hover{background:var(--surface);border-color:var(--faint)}
 /* collapsed: a fixed 40 px rail with the vertical label */
 .cb-closed{width:40px}

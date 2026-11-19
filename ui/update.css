@@ -3,7 +3,7 @@
 .updbar[hidden]{display:none}
 .updbar.bad{border-bottom-color:var(--bad);background:color-mix(in srgb,var(--bad) 14%,var(--bg))}
 .updbar .updmsg{font-weight:700;flex:1 1 200px;min-width:0;overflow-wrap:anywhere}
-.updbar .updlink{display:inline-flex;align-items:center;min-height:32px;color:var(--brand-ink)}
+.updbar .updlink{display:inline-flex;align-items:center;min-height:32px;color:var(--accent-text,var(--accent))}
 @media (pointer:coarse),(max-width:760px){.updbar .btn,.updbar .updlink{min-height:44px}}
 /* uninstall card (Setup) */
 .plh{margin:8px 0 4px;font-weight:800;font-size:14px}.pll{margin:0 0 8px;padding-left:20px;display:flex;flex-direction:column;gap:4px;overflow-wrap:anywhere}

@@ -499,6 +499,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _static(self, path):
         if path in ("/", ""): path = "/sync-plus.html" if config.SYNC_ONLY else "/index.html"
+        elif path in ("/m", "/m/"): path = "/m.html"            # the phone page: same server, same listeners, a read-only page
         p = os.path.normpath(os.path.join(UI, path.lstrip("/")))
         if not (p == UI or p.startswith(UI.rstrip(os.sep) + os.sep)) or not os.path.isfile(p):
             return self._send(404, {"error": "not found"})
@@ -932,9 +933,9 @@ def _report(rid, q, body, h):
     hdr = [("Content-Disposition", '%s; filename="%s"' % (disp, os.path.basename(r["path"])))]
     if r["fmt"] == "html":                                                          # the report's ONE inline script (the Copy buttons) runs here by its hash; nothing else may script, and nothing may leave (only the font sheet)
         import re as _re, hashlib as _h, base64 as _b
-        m = _re.search(rb"<script>(.*?)</script>", data, _re.S)
-        sp = "'self'" if not m else "'sha256-%s'" % _b.b64encode(_h.sha256(m.group(1)).digest()).decode()
-        hdr.append(("Content-Security-Policy", "default-src 'none'; img-src data:; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src " + sp))
+        ms = _re.findall(rb"<script>(.*?)</script>", data, _re.S)                   # the 2T5 document page has three or four inline scripts (theme before paint, table roles, theme toggle, Copy buttons): each runs by its own hash
+        sp = "'self'" if not ms else " ".join(sorted({"'sha256-%s'" % _b.b64encode(_h.sha256(x).digest()).decode() for x in ms}))
+        hdr.append(("Content-Security-Policy", "default-src 'none'; img-src data:; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src data: https://fonts.gstatic.com; script-src " + sp))
     return 200, data, ct, hdr
 
 @route("GET", "/api/report/(\\d+)/where")

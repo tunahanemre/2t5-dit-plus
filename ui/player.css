@@ -65,7 +65,7 @@
 .pl-hov{position:absolute;bottom:34px;width:124px;margin-left:-62px;background:var(--surface);border:1px solid var(--line2);box-shadow:var(--shadow);padding:3px;z-index:5;pointer-events:none}
 .pl-hov img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;background:var(--wave-bg)}.pl-hov b{display:block;font:700 10.5px var(--mono);text-align:center;padding-top:2px}
 .pl-tc{display:flex;align-items:center;gap:var(--s3);flex-wrap:wrap;flex:none}
-.pl-tcv{font:600 26px var(--mono);letter-spacing:-.02em;color:var(--brand-ink)}
+.pl-tcv{font:600 26px var(--mono);letter-spacing:-.02em;color:var(--accent-text,var(--accent))}
 
 /* controls */
 .pl-ctl{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:flex-start;flex:none}

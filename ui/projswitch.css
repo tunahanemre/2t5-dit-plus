@@ -1,7 +1,7 @@
 /* Project switcher menu (projswitch.js). Overlay on <body> (fixed), so opening it moves nothing. Built on the shared .menu look (app.css). */
 #proj{display:inline-flex;align-items:center;gap:0;padding-right:0;overflow:hidden}
 #proj .pj-go{display:inline-flex;align-items:center;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-right:8px}
-#proj .pj-go:hover{color:var(--brand-ink)}
+#proj .pj-go:hover{color:var(--accent-text,var(--accent))}
 #proj .pj-caret{display:inline-flex;align-items:center;justify-content:center;align-self:stretch;min-width:26px;padding:0 8px 0 6px;border-left:1px solid var(--line2)}
 #proj .pj-caret:hover{background:var(--bg3)}
 #proj .pj-caret::after,#proj:not(:has(.pj-caret))::after{content:"";display:inline-block;width:6px;height:6px;margin:0 0 2px 0;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(45deg);vertical-align:middle}
@@ -12,4 +12,4 @@
 .pjmenu button{width:100%}
 .pjmenu .pj-n{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pjmenu hr{margin:var(--s1) 0;border:0;border-top:1px solid var(--line2);width:100%}
-.pjmenu [data-pj-new]{color:var(--brand-ink)}
+.pjmenu [data-pj-new]{color:var(--accent-text,var(--accent))}

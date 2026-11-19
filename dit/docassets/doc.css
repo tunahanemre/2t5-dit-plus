@@ -1,0 +1,224 @@
+/* 2T5 shared DOCUMENT stylesheet: one look for every generated HTML document (reports, exports, share pages, guides).
+   Built ON tokens.css: every color below is a --color-* token, never a second palette. Load tokens.css FIRST, then this file.
+
+   cream paper, Montserrat, brand red #B85450 fills and #9E443F red text, the 2T5 logo,
+   square corners ("Documents too": square everywhere). "Old documents: Leave as issued."
+   On screen: Dark / Light / Blue / System (tokens.css data-theme, device setting as the no-JS fallback).
+   Print and PDF: ALWAYS the cream paper look, whatever theme is on screen (the @media print block at the end; no Blue PDF).
+
+   Selector prefix: every class here starts with t5d- and the page wrapper is .t5d, so nothing collides with app CSS.
+   Layer: kit-doc, declared after kit-theme, so the print palette beats the on-screen theme regardless of specificity. App CSS stays unlayered and wins. */
+@layer kit-reset, kit-base, kit-theme, kit-doc;
+
+/* Montserrat, OFL 1.1 (LICENSE-THIRD-PARTY.md): ONE variable file per range, weight axis 400..800 (400/500/600/700/800 are all the kit uses).
+   Linked use: the files sit in doc-assets/fonts/ next to this stylesheet. doc-skeleton.html replaces these two url()s with base64 so a page works from file:// with no network. */
+@font-face { font-family: "Montserrat"; font-style: normal; font-weight: 400 800; font-display: swap;
+  src: url("doc-assets/fonts/montserrat-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Montserrat"; font-style: normal; font-weight: 400 800; font-display: swap;
+  src: url("doc-assets/fonts/montserrat-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-0130, U+0132-017F, U+0218-021B, U+02C7, U+02D8-02DD, U+1E9E, U+20A0-20AB, U+20AD-20C0; }
+
+@layer kit-doc {
+  :root {
+    --t5d-font: "Montserrat", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --t5d-mono: "JetBrains Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+    --t5d-measure: 880px;
+    --t5d-gutter: 16px;
+    /* The logo is ONE mask shape (--t5d-logo-url, set once per page by doc-skeleton.html: doc-assets/2t5-logo-mask.png as a data: URL, 118 px wide);
+       the page color fills it, so dark = light ink, light/blue/print = near black, hover = brand red, header and footer identical. */
+    --t5d-logo-color: var(--color-text-primary);
+  }
+
+  /* ---------- page ---------- */
+  .t5d {
+    margin: 0;
+    background: var(--color-background-body);
+    color: var(--color-text-primary);
+    font: 400 16px/1.7 var(--t5d-font);
+    font-feature-settings: "kern", "liga";
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    min-height: 100vh;
+  }
+  .t5d *, .t5d *::before, .t5d *::after { box-sizing: border-box; border-radius: 0; }
+  .t5d-page { max-width: var(--t5d-measure); margin: 0 auto; padding: 0 var(--t5d-gutter) 48px; }
+  .t5d a { color: var(--color-text-accent); text-underline-offset: 3px; }
+  .t5d a:hover { text-decoration-thickness: 2px; }
+  .t5d :focus-visible { outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color); outline-offset: var(--focus-outline-offset); }
+
+  /* ---------- type: tight headlines, wide-tracked labels ---------- */
+  .t5d h1, .t5d h2, .t5d h3, .t5d h4 { font-family: var(--t5d-font); color: var(--color-text-primary); margin: 0; }
+  .t5d h1 { font-weight: 800; font-size: clamp(30px, 6vw, 48px); line-height: 1.05; letter-spacing: -.035em; }
+  .t5d h2 { font-weight: 700; font-size: clamp(22px, 3.6vw, 30px); line-height: 1.12; letter-spacing: -.025em; margin-top: 48px; margin-bottom: 12px; }
+  .t5d h3 { font-weight: 700; font-size: 18px; line-height: 1.25; letter-spacing: -.015em; margin-top: 28px; margin-bottom: 8px; }
+  .t5d h4 { font-weight: 600; font-size: 15px; line-height: 1.3; margin-top: 20px; margin-bottom: 6px; }
+  .t5d p { margin: 0 0 14px; max-width: 70ch; }
+  .t5d ul, .t5d ol { margin: 0 0 14px; padding-left: 22px; max-width: 70ch; }
+  .t5d li { margin-bottom: 4px; }
+  .t5d hr { border: 0; border-top: 1px solid var(--color-border-strong); margin: 32px 0; }
+  .t5d-label, .t5d-eyebrow {
+    font: 600 11px/1.4 var(--t5d-font); letter-spacing: .18em; text-transform: uppercase; color: var(--color-text-secondary);
+  }
+  .t5d-eyebrow { color: var(--color-text-accent); margin: 0 0 12px; }
+  .t5d-lede { font-size: 18px; line-height: 1.6; color: var(--color-text-secondary); max-width: 62ch; }
+  .t5d-muted { color: var(--color-text-secondary); }
+  .t5d-num, .t5d-mono, .t5d code, .t5d pre, .t5d kbd { font-family: var(--t5d-mono); }
+  .t5d-num { font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+  .t5d-right { text-align: right; }
+
+  /* ---------- logo header and footer ---------- */
+  .t5d-top { padding: 40px 0 32px; text-align: center; }
+  .t5d-logo-link { display: block; text-align: center; text-decoration: none; margin-bottom: 12px; }
+  .t5d-logo-link:hover .t5d-logo { background-color: var(--color-accent); opacity: 1; }
+  .t5d-logo {
+    display: inline-block; height: 48px; aspect-ratio: 472 / 388; opacity: .85; vertical-align: top;
+    background-color: var(--t5d-logo-color);
+    -webkit-mask: var(--t5d-logo-url) center / contain no-repeat; mask: var(--t5d-logo-url) center / contain no-repeat;
+    transition: background-color .3s var(--ease-standard), opacity .3s var(--ease-standard);
+  }
+  @supports not ((mask-image: none) or (-webkit-mask-image: none)) { .t5d-logo { display: none; } }   /* never a solid block where masks are unsupported */
+  .t5d-top p { margin-left: auto; margin-right: auto; text-align: center; }
+  .t5d-top h1 { margin-top: 20px; }
+  .t5d-top .t5d-lede { margin: 16px auto 0; }
+  .t5d ul.t5d-meta { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 24px; margin: 24px 0 0; padding: 0; max-width: none; list-style: none; }
+  .t5d .t5d-meta li { margin: 0; font: 500 12px/1.6 var(--t5d-mono); color: var(--color-text-secondary); }
+  .t5d-foot { margin-top: 64px; padding-top: 32px; border-top: 1px solid var(--color-border-strong); text-align: center; }
+  .t5d-foot .t5d-logo { height: 32px; opacity: .5; margin-bottom: 16px; }
+  .t5d-foot p { margin: 0 auto; max-width: none; font: 500 12px/1.7 var(--t5d-font); letter-spacing: .04em; color: var(--color-text-secondary); }
+
+  /* ---------- theme toggle: Dark / Light / Blue / System (square, keyboard accessible) ---------- */
+  .t5d-theme { display: flex; justify-content: flex-end; align-items: center; gap: 12px; padding: 12px 0 0; }
+  .t5d-theme[hidden] { display: none; }
+  .t5d-theme-set { display: inline-flex; }
+  .t5d-theme-btn {
+    font: 600 11px/1 var(--t5d-font); letter-spacing: .12em; text-transform: uppercase;
+    height: var(--size-element-sm); padding: 0 12px; margin: 0 -1px 0 0;
+    background: var(--color-background-surface); color: var(--color-text-secondary);
+    border: 1px solid var(--color-border-control); cursor: pointer;
+  }
+  .t5d-theme-btn[aria-checked="true"] { background: var(--color-accent); color: var(--color-text-on-accent); border-color: var(--color-accent); position: relative; z-index: 1; }
+  .t5d-theme-btn:hover:not([aria-checked="true"]) { background: var(--color-background-raised); color: var(--color-text-primary); }
+  @media (forced-colors: active) {   /* the selected choice is a fill: forced colors drop fills, so mark it with the system selection pair */
+    .t5d-theme-btn { forced-color-adjust: none; background: ButtonFace; color: ButtonText; border-color: ButtonText; }
+    .t5d-theme-btn[aria-checked="true"] { background: Highlight; color: HighlightText; border-color: Highlight; }
+    .t5d-theme-btn:hover:not([aria-checked="true"]) { background: ButtonFace; color: Highlight; border-color: Highlight; }
+    .t5d-logo { forced-color-adjust: none; background-color: CanvasText; opacity: 1; }
+    .t5d-logo-link:hover .t5d-logo { background-color: LinkText; }
+  }
+
+  /* ---------- cards: square, complete borders, no one-sided stripes ---------- */
+  .t5d-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin: 16px 0 24px; }
+  .t5d-card { background: var(--color-background-surface); border: 1px solid var(--color-border-strong); padding: 20px; break-inside: avoid; }
+  .t5d-card > :first-child { margin-top: 0; }
+  .t5d-card > :last-child { margin-bottom: 0; }
+  .t5d-card h3 { margin-top: 0; }
+  .t5d-stat { font: 700 32px/1.1 var(--t5d-mono); letter-spacing: -.03em; font-variant-numeric: tabular-nums; color: var(--color-text-primary); margin: 8px 0 4px; }
+
+  /* ---------- notes: a full outline in the kind color ---------- */
+  .t5d-note { --t5d-c: var(--color-text-accent); background: var(--color-background-surface); border: 1px solid var(--t5d-c); padding: 14px 16px; margin: 16px 0; max-width: 70ch; break-inside: avoid; }
+  .t5d-note > :last-child { margin-bottom: 0; }
+  .t5d-note-t { display: block; font: 700 11px/1.4 var(--t5d-font); letter-spacing: .16em; text-transform: uppercase; color: var(--t5d-c); margin-bottom: 4px; }
+  .t5d-note.t5d-info { --t5d-c: var(--color-info); }
+  .t5d-note.t5d-ok { --t5d-c: var(--color-text-success); }
+  .t5d-note.t5d-warn { --t5d-c: var(--color-warning); }
+  .t5d-note.t5d-bad { --t5d-c: var(--color-text-error); }
+
+  /* ---------- status chips ---------- */
+  .t5d-chip {
+    --t5d-c: var(--color-text-secondary);
+    display: inline-block; font: 600 11px/1 var(--t5d-font); letter-spacing: .12em; text-transform: uppercase; white-space: nowrap;
+    padding: 5px 8px; background: var(--color-background-surface); color: var(--t5d-c); border: 1px solid var(--t5d-c);
+  }
+  .t5d-chip.t5d-ok { --t5d-c: var(--color-text-success); }
+  .t5d-chip.t5d-warn { --t5d-c: var(--color-warning); }
+  .t5d-chip.t5d-bad { --t5d-c: var(--color-text-error); }
+  .t5d-chip.t5d-info { --t5d-c: var(--color-info); }
+  .t5d-chip.t5d-brand { --t5d-c: var(--color-text-accent); }
+  .t5d-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: currentColor; margin-right: 6px; vertical-align: 1px; }
+
+  /* ---------- buttons / links as buttons ---------- */
+  .t5d-btn {
+    display: inline-block; font: 700 12px/1 var(--t5d-font); letter-spacing: .14em; text-transform: uppercase; text-decoration: none;
+    padding: 14px 22px; background: var(--color-accent); color: var(--color-text-on-accent); border: 1px solid var(--color-accent); cursor: pointer;
+  }
+  .t5d a.t5d-btn { color: var(--color-text-on-accent); }
+  .t5d-btn:hover { filter: brightness(1.08); }
+  .t5d-btn.t5d-ghost, .t5d a.t5d-btn.t5d-ghost { background: transparent; color: var(--color-text-accent); border-color: var(--color-text-accent); }
+
+  /* ---------- code ---------- */
+  .t5d code { font-size: .88em; background: var(--color-background-raised); border: 1px solid var(--color-border); padding: 1px 5px; }
+  .t5d pre { margin: 16px 0; padding: 16px; background: var(--color-background-raised); border: 1px solid var(--color-border-strong); color: var(--color-text-primary); font-size: 13px; line-height: 1.6; overflow-x: auto; break-inside: avoid; max-width: 100%; }
+  .t5d pre code { background: none; border: 0; padding: 0; font-size: inherit; }
+
+  /* ---------- tables: stack on a phone at 768px (data-l labels) ---------- */
+  .t5d-table { width: 100%; border-collapse: collapse; margin: 16px 0 24px; font-size: 14px; line-height: 1.55; background: var(--color-background-surface); border: 1px solid var(--color-border-strong); }
+  .t5d-table th, .t5d-table td { text-align: left; vertical-align: top; padding: 10px 12px; border: 1px solid var(--color-border); }
+  .t5d-table thead th { background: var(--color-background-raised); font: 600 11px/1.4 var(--t5d-font); letter-spacing: .14em; text-transform: uppercase; color: var(--color-text-secondary); border-color: var(--color-border-strong); }
+  .t5d-table td.t5d-num, .t5d-table th.t5d-num { text-align: right; white-space: nowrap; }
+  .t5d-table tfoot td { background: var(--color-background-raised); font-weight: 700; }
+  @media screen and (max-width: 768px) {
+    .t5d-table, .t5d-table tbody, .t5d-table tfoot, .t5d-table tr, .t5d-table td { display: block; width: 100%; border: 0; }
+    .t5d-table { background: none; }
+    .t5d-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }   /* header labels move into td[data-l] */
+    .t5d-table tr { background: var(--color-background-surface); border: 1px solid var(--color-border-strong); margin-bottom: 12px; }
+    .t5d-table td { padding: 8px 12px; border-bottom: 1px solid var(--color-border); text-align: left; }
+    .t5d-table td:last-child { border-bottom: 0; }
+    .t5d-table td.t5d-num { text-align: left; white-space: normal; }
+    .t5d-table td[data-l]::before { content: attr(data-l); display: block; font: 600 10px/1.4 var(--t5d-font); letter-spacing: .14em; text-transform: uppercase; color: var(--color-text-secondary); }
+    .t5d-top { padding-top: 24px; }
+    .t5d-theme { justify-content: center; flex-wrap: wrap; }
+  }
+
+  /* ---------- PRINT / PDF: always the cream paper look, whatever theme is on screen ----------
+     Same values as tokens.css [data-theme="light"]; tests/doc_check.py fails if they ever differ. */
+  /* Sheet margin = @page margin + .t5d-page padding below (11 + 3 = 14 mm each side, 13 + 3 top, 15 + 3 bottom). The 3 mm padding also keeps
+     the right-hand borders inside the box when a viewer prints by media emulation (no @page margin there): nothing sits on the clip edge. */
+  @page { size: A4; margin: 13mm 11mm 15mm; }
+  @media print {
+    :root, :root[data-theme], :root:not([data-theme]) {
+      color-scheme: light;
+      --color-background-body: #F5F1EC;
+      --color-background-surface: #FFFFFF;
+      --color-background-raised: #ECE8E1;
+      --color-track: #CDC8C1;
+      --color-text-primary: #0A0908;
+      --color-text-secondary: #4A443E;
+      --color-text-tertiary: #6B665F;
+      --color-text-disabled: #8A857E;
+      --color-accent: #B85450;
+      --color-text-accent: #9E443F;
+      --color-accent-soft: rgba(184,84,80,.09);
+      --color-text-on-accent: #FFFFFF;
+      --color-success: #1C5F3A;
+      --color-text-success: #1C5F3A;
+      --color-warning: #8A5A00;
+      --color-error: #9E443F;
+      --color-text-error: #9E443F;
+      --color-text-on-error: #FFFFFF;
+      --color-info: #1F62C9;
+      --color-border: rgba(10,9,8,.12);
+      --color-border-strong: rgba(10,9,8,.20);
+      --color-border-control: #88837C;
+    }
+    html, .t5d { background: var(--color-background-body); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .t5d { font-size: 10.5pt; line-height: 1.6; min-height: 0; }
+    .t5d-page { max-width: none; padding: 3mm; }
+    .t5d-theme, .t5d-btn.t5d-noprint { display: none !important; }
+    /* ONE logo treatment in print: header and footer the same solid near-black. The same embedded PNG is drawn as a plain background here:
+       Chrome's PDF writer puts a faint box around a masked element, a plain black image prints clean. */
+    .t5d-logo, .t5d-foot .t5d-logo { opacity: 1; -webkit-mask: none; mask: none; background: var(--t5d-logo-url) center / contain no-repeat; -webkit-print-color-adjust: exact; print-color-adjust: exact; transition: none; }
+    .t5d-top { padding: 0 0 18pt; }
+    .t5d h1, .t5d h2, .t5d h3, .t5d h4 { break-after: avoid; }
+    .t5d h2 { margin-top: 24pt; }
+    .t5d thead { display: table-header-group; }
+    .t5d tfoot { display: table-footer-group; }
+    .t5d tr, .t5d-card, .t5d-note, .t5d pre, .t5d img { break-inside: avoid; }
+    .t5d pre { white-space: pre-wrap; overflow: visible; }
+    .t5d-foot { margin-top: 32pt; break-inside: avoid; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .t5d-logo { transition: none; }
+  }
+}

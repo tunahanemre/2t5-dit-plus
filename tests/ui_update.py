@@ -183,7 +183,7 @@ try:
             until("S && S.st && document.querySelector('.tab[aria-selected=true]')", what="app painted")
             pg.wait_for_timeout(600)
             tok = pg.evaluate("""() => { const r = getComputedStyle(document.documentElement), t = (n) => { const e = document.createElement('i'); e.style.color = 'var(' + n + ')'; document.body.append(e); const c = getComputedStyle(e).color; e.remove(); return c; };
-                return {accent: t('--accent'), ink: t('--brand-ink'), btn: getComputedStyle(document.getElementById('upd-go')).backgroundColor, link: getComputedStyle(document.querySelector('#updbar a')).color}; }""")
+                return {accent: t('--accent'), ink: t('--accent-text'), btn: getComputedStyle(document.getElementById('upd-go')).backgroundColor, link: getComputedStyle(document.querySelector('#updbar a')).color}; }""")
             if theme == "light":
                 check(tok["accent"] == "rgb(184, 84, 80)" and tok["ink"] == "rgb(158, 68, 63)" and tok["btn"] == "rgb(184, 84, 80)" and tok["link"] == "rgb(158, 68, 63)", tok)
             else:
