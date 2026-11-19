@@ -12,7 +12,7 @@ quiet_first_run(env["DIT_STATE_DIR"])
 srv = subprocess.Popen([os.environ["DIT_VENV_PY"], os.path.join(os.path.dirname(__file__), "..", "server.py")], env=env, stdout=open(os.path.join(root, "srv.log"), "w"), stderr=subprocess.STDOUT)
 try:
     wait_for(lambda: srv.poll() is None and json.loads(urllib.request.urlopen("http://127.0.0.1:%d/api/health" % PORT).read()).get("ok"), 40)
-    r = subprocess.run([sys.executable, os.environ["PHONE_CHECK_PY"], "http://127.0.0.1:%d/m/" % PORT, "--views", "#live,#clips,#reports,#more", "--theme", "both", "--standalone-inset", "59", "--out", OUT], capture_output=True, text=True)
+    r = subprocess.run([sys.executable, os.environ["PHONE_CHECK_PY"], "http://127.0.0.1:%d/m/" % PORT, "--views", "#live,#clips,#reports,#more", "--theme", "both", "--theme-key", "dit-theme", "--standalone-inset", "59", "--out", OUT], capture_output=True, text=True)
     print(r.stdout[-6000:]); print(r.stderr[-1500:]); print("exit", r.returncode)
 finally:
     srv.terminate()

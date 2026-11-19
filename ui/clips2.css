@@ -81,14 +81,14 @@
 .selcount:hover{text-decoration:underline;text-underline-offset:3px}.selcount[aria-expanded=true]{background:var(--accent-soft)}
 .sd{position:fixed;top:0;right:0;bottom:0;z-index:85;width:min(400px,100vw);display:flex;flex-direction:column;background:var(--surface);border-left:1px solid var(--line2);box-shadow:var(--shadow);transform:translateX(104%);transition:transform .26s var(--ease)}
 .sd.on{transform:none}
-.sd>header{flex:none;display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 20px;border-bottom:1px solid var(--line)}.sd h2{margin:0;font:800 18px var(--sans)}.sd h2:focus{outline:none}
+.sd>header{flex:none;display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 20px;border-bottom:1px solid var(--line)}.sd h2{margin:0;font:800 18px var(--sans)}.sd h2:focus{}
 .sd-body{flex:1;overflow:auto;padding:12px 20px 16px;overscroll-behavior:contain}
 .sd-lead{margin:0 0 12px}.sd-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.sd-grid .f,.sd-w{min-width:0}.sd .f input,.sd .f select{width:100%}.sd-w{display:flex;flex-direction:column;gap:4px;margin-top:10px}
 .sd-empty{margin-top:12px}.sd-chk{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:8px}
 .sd>footer{flex:none;border-top:1px solid var(--line);padding:10px 20px 14px}
 .sd-slot{height:44px;margin-bottom:8px}.sd-msg{height:100%;overflow:auto;margin:0}
 .sd-act{display:flex;flex-wrap:wrap;gap:8px}.sd-act .btn.pri{flex:1 1 100%}
-.dk-fields .cl-f{display:grid;grid-template-columns:1fr 1fr;gap:10px}.dk-fields .f{min-width:0}.dk-fields .f input,.dk-fields .f select{width:100%}.dk-fields .fl{grid-column:1/-1}.dk-fields:focus{outline:none}
+.dk-fields .cl-f{display:grid;grid-template-columns:1fr 1fr;gap:10px}.dk-fields .f{min-width:0}.dk-fields .f input,.dk-fields .f select{width:100%}.dk-fields .fl{grid-column:1/-1}.dk-fields:focus{}
 
 /* ---------- collections: a drawer (ui/drawer.css family, same side and width as the Drives drawer; built in clipbrowse.js) ---------- */
 .lib-wrap{display:block}

@@ -3,7 +3,7 @@
    lesson (Drive+): a later plain `.top` rule overrode the safe-area padding and pushed the header under the status bar. So the header here has its own class (.mtop, not .top),
    is written as `header.mtop`, and nothing in app.css, brand.css or alerts.css can match it; the inset comes from ONE variable, --safe-top (safetop.js corrects it when an iOS
    Home Screen app reads 0 under the status bar). The phone rules are not inside a media query: /m is a phone page at any width (capped at 560 px, centered). */
-:root{--safe-top:env(safe-area-inset-top,0px);--mh:calc(56px + var(--safe-top));--mbar:49px;--tap:44px}
+:root{--mh:calc(56px + var(--safe-top));--mbar:49px}
 html{-webkit-text-size-adjust:100%}
 body.m{overscroll-behavior-y:none;-webkit-tap-highlight-color:transparent}
 .m button,.m .btn,.m [role=tab]{touch-action:manipulation;-webkit-tap-highlight-color:transparent}

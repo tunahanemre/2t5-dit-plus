@@ -17,7 +17,7 @@
 .al-panel{position:absolute;top:0;right:0;bottom:0;width:min(460px,100vw);display:flex;flex-direction:column;background:var(--surface);border-left:1px solid var(--line2);box-shadow:var(--shadow);transform:translateX(104%);transition:transform .26s var(--ease)}
 .al-drw.on .al-panel{transform:none}
 .al-panel>header{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:14px 16px 12px 20px;border-bottom:1px solid var(--line)}
-.al-panel h2{margin:0;font:800 20px var(--sans)}.al-panel h2:focus{outline:none}.al-panel h2:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.al-panel h2{margin:0;font:800 20px var(--sans)}.al-panel h2:focus{}.al-panel h2:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .al-sub{margin-top:2px;font:600 12px var(--mono);letter-spacing:.04em;color:var(--muted)}
 .al-x{display:inline-flex;align-items:center;justify-content:center;flex:none;width:44px;height:44px;border:1px solid transparent;background:none;color:var(--muted);font-size:26px;line-height:1}
 .al-x:hover{background:var(--surface2);border-color:var(--line);color:var(--ink)}

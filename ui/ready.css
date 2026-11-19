@@ -1,7 +1,7 @@
 /* 2T5 DIT+: "Get this Mac ready" (first run), the inline "Needs X: Install" notes, and Setup's "Slate reading AI" picker.
    Look A: radius 0, even borders on all sides (no left stripe), dark and light through the tokens, 390 px first. */
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
-#main h1[tabindex="-1"]:focus{outline:0}
+#main h1[tabindex="-1"]:focus{}
 .rdy-lead{max-width:70ch;color:var(--muted);margin:0 0 var(--s3)}
 .rdy-sum{margin:0 0 var(--s3)}.rdy-sum .chip{height:auto;min-height:30px;padding-top:4px;padding-bottom:4px;font-size:12px}
 .rdy-sum .chip,.rdy-panel .chip,.rdy-h .chip{white-space:normal;overflow-wrap:anywhere;max-width:100%}.rdy-panel .chip{height:auto;min-height:26px;padding-top:3px;padding-bottom:3px}

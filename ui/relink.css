@@ -19,7 +19,7 @@
 /* the right-click menu */
 .rl-menu{position:fixed;z-index:400;min-width:240px;padding:4px;background:var(--surface,#14181f);color:var(--ink,#fff);border:1px solid var(--line2,var(--faint,#444));box-shadow:0 10px 30px rgba(0,0,0,.4)}
 .rl-mi{display:block;width:100%;text-align:left;padding:7px 12px;border:0;background:transparent;color:inherit;font:inherit;cursor:pointer;white-space:nowrap}
-.rl-mi:hover,.rl-mi:focus-visible{background:var(--accent-soft,rgba(120,160,255,.18));outline:none}
+.rl-mi:hover,.rl-mi:focus-visible{background:var(--accent-soft,rgba(120,160,255,.18))}
 .rl-mi[aria-disabled=true]{opacity:.45;cursor:default}
 /* the dialog */
 .rl-dlg .rl-lead{margin:0 0 10px}
