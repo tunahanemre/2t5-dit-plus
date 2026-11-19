@@ -1,0 +1,4 @@
+Vendored from the 2T5 shared UI kit, see tools/check_docassets.py.
+fonts/montserrat-latin*.woff2 and fonts/Montserrat-Regular.ttf / Montserrat-Bold.ttf: Montserrat (SIL Open Font License 1.1),
+Copyright 2011 The Montserrat Project Authors (https://github.com/JulietaUla/Montserrat). The two TTFs are static Regular (400) and Bold (700)
+instances of the kit's latin subset, used only for the fixed chrome of the PDF reports (reportlab cannot read woff2).

@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="{{LANG}}" data-theme="{{DEFAULT_THEME}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>{{TITLE}}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<!-- Montserrat is embedded below (base64 woff2, latin + latin-ext, 400..800): the page needs no network. Only JetBrains Mono (numbers) is an online enhancement; offline it falls back to the system mono face. -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap">
+<script>
+/* Theme before first paint. The <html data-theme="{{DEFAULT_THEME}}"> attribute is the default (Always Dark; client pages may start light)
+   and is also the no-JS result. A stored dark|light|blue replaces it; a stored "system" maps the device (dark gives dark, light gives light;
+   System never picks blue). Only this script reads prefers-color-scheme, never the CSS. Storage can throw: never let it break the page. */
+(function () {
+  try {
+    var t = localStorage.getItem("2t5-theme");
+    if (t === "system") t = window.matchMedia && matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+    if (t === "dark" || t === "light" || t === "blue") document.documentElement.setAttribute("data-theme", t);
+  } catch (e) {}
+})();
+</script>
+<style>
+{{INLINE_CSS}}
+</style>
+</head>
+<body class="t5d">
+<div class="t5d-page">
+  <!-- Toggle: hidden until the script below runs, so a no-JS page shows no dead buttons and simply keeps its default theme (Dark unless DEFAULT_THEME says light). -->
+  <div class="t5d-theme" id="t5d-theme" role="radiogroup" aria-label="{{T_THEME}}" hidden>
+    <span class="t5d-label" aria-hidden="true">{{T_THEME}}</span>
+    <span class="t5d-theme-set">
+      <button type="button" class="t5d-theme-btn" role="radio" aria-checked="false" tabindex="-1" data-t5d-theme="dark">{{T_DARK}}</button>
+      <button type="button" class="t5d-theme-btn" role="radio" aria-checked="false" tabindex="-1" data-t5d-theme="light">{{T_LIGHT}}</button>
+      <button type="button" class="t5d-theme-btn" role="radio" aria-checked="false" tabindex="-1" data-t5d-theme="blue">{{T_BLUE}}</button>
+      <button type="button" class="t5d-theme-btn" role="radio" aria-checked="false" tabindex="-1" data-t5d-theme="system">{{T_SYSTEM}}</button>
+    </span>
+  </div>
+
+  <header class="t5d-top">
+    <a class="t5d-logo-link" href="https://2t5.co" aria-label="2T5 Film"><span class="t5d-logo" aria-hidden="true"></span></a>
+    <p class="t5d-eyebrow">{{EYEBROW}}</p>
+    <h1>{{TITLE}}</h1>
+    <p class="t5d-lede">{{LEDE}}</p>
+    <ul class="t5d-meta"><li>{{DOC_ID}}</li><li>{{DATE}}</li></ul>
+  </header>
+
+  <main>
+{{BODY}}
+  </main>
+
+  <footer class="t5d-foot">
+    <span class="t5d-logo" aria-hidden="true"></span>
+    <p>&copy; 2T5 Film &mdash; Berlin &middot; Istanbul</p>
+  </footer>
+</div>
+<script>
+/* Tables: explicit table roles (a stacked phone table is display:block, which can drop the native semantics) and, for any cell
+   written without one, a data-l label taken from its column header (colspan cells get the spanned headers joined with " / "). */
+(function () {
+  Array.prototype.forEach.call(document.querySelectorAll("table.t5d-table"), function (t) {
+    var heads = [], hr = t.querySelector("thead tr");
+    t.setAttribute("role", "table");
+    if (hr) Array.prototype.forEach.call(hr.cells, function (c) { heads.push(c.textContent.replace(/\s+/g, " ").trim()); });
+    Array.prototype.forEach.call(t.querySelectorAll("thead, tbody, tfoot"), function (g) { g.setAttribute("role", "rowgroup"); });
+    Array.prototype.forEach.call(t.rows, function (r) {
+      var col = 0, inHead = r.parentNode.nodeName === "THEAD";
+      r.setAttribute("role", "row");
+      Array.prototype.forEach.call(r.cells, function (c) {
+        var span = c.colSpan || 1;
+        if (c.nodeName === "TH") c.setAttribute("role", inHead ? "columnheader" : "rowheader");
+        else {
+          c.setAttribute("role", "cell");
+          if (!c.hasAttribute("data-l") && heads.length) c.setAttribute("data-l", heads.slice(col, col + span).join(" / "));
+        }
+        col += span;
+      });
+    });
+  });
+})();
+(function () {
+  var box = document.getElementById("t5d-theme");
+  if (!box) return;
+  var btns = Array.prototype.slice.call(box.querySelectorAll("[data-t5d-theme]"));
+  function stored() { try { return localStorage.getItem("2t5-theme"); } catch (e) { return null; } }
+  function current() { return stored() === "system" ? "system" : (document.documentElement.getAttribute("data-theme") || "dark"); }
+  function device() { return window.matchMedia && matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"; }
+  function paint(t) {
+    btns.forEach(function (b) { var on = b.getAttribute("data-t5d-theme") === t; b.setAttribute("aria-checked", on ? "true" : "false"); b.tabIndex = on ? 0 : -1; });
+  }
+  function choose(t, focus) {
+    document.documentElement.setAttribute("data-theme", t === "system" ? device() : t);
+    try { localStorage.setItem("2t5-theme", t); } catch (e) {}
+    paint(t);
+    if (focus) btns.filter(function (b) { return b.getAttribute("data-t5d-theme") === t; })[0].focus();
+  }
+  btns.forEach(function (b, i) {
+    b.addEventListener("click", function () { choose(b.getAttribute("data-t5d-theme"), false); });
+    b.addEventListener("keydown", function (e) {            /* roving radio group: arrows move and select, Home/End jump */
+      var n = null;
+      if (e.key === "ArrowRight" || e.key === "ArrowDown") n = (i + 1) % btns.length;
+      else if (e.key === "ArrowLeft" || e.key === "ArrowUp") n = (i + btns.length - 1) % btns.length;
+      else if (e.key === "Home") n = 0; else if (e.key === "End") n = btns.length - 1;
+      if (n === null) return;
+      e.preventDefault(); choose(btns[n].getAttribute("data-t5d-theme"), true);
+    });
+  });
+  paint(current());
+  box.hidden = false;
+})();
+</script>
+</body>
+</html>

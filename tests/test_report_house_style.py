@@ -120,11 +120,11 @@ def test_data_rate_ceiling_for_gopro_hero8_is_found_in_the_library(gopro_card):
 def test_one_brand_element_and_the_website_once(gopro_card):
     htm = reports.render_html(reports.card_doc(gopro_card)).decode()
     vis = text_of(htm.split("<main>")[1].split("<script>")[0])
-    assert htm.count("class=rk") == 1 and "DIT+ report" in htm
+    assert htm.count('<a class="t5d-logo-link"') == 1 and "DIT+ report" in htm                # the ONE 2T5 document look: the kit header carries the logo, "DIT+ report" is its eyebrow
     for gone in ("by 2T5 Film", "Made with", "FILM", "2T5 DIT+ /"):
         assert gone not in vis, gone
     assert vis.count("2t5.co") == 1
-    assert "lg-white" in htm and "lg-ink" in htm and "overflow-wrap:anywhere" not in reportdoc.CSS and "hyphens:none" in reportdoc.CSS
+    assert '<html lang="en" data-theme="dark">' in htm and 'data-t5d-theme="blue"' in htm and "border-radius" not in reportdoc.CSS and "overflow-wrap:anywhere" not in reportdoc.CSS and "hyphens:none" in reportdoc.CSS
 
 
 def test_table_rule_nowrap_and_headings_kept_with_content_in_css():
@@ -168,5 +168,5 @@ def test_the_other_reports_use_the_same_generator(gopro_card):
     from dit import reports2
     for doc in (reports.day_doc(db.one("SELECT day_id d FROM job WHERE id=?", (gopro_card,))["d"]), reports2.clips_doc(gopro_card), reports2.thumb_doc(gopro_card)):
         htm = reports2.render_html(doc).decode() if doc["level"] in ("clips", "thumbs") else reports.render_html(doc).decode()
-        assert "class=rk" in htm and "by 2T5 Film" not in htm and "Made with" not in htm and "hyphens:none" in htm
+        assert '<a class="t5d-logo-link"' in htm and "by 2T5 Film" not in htm and "Made with" not in htm and "hyphens:none" in htm
         assert reports.render_pdf(doc)[:4] == b"%PDF"

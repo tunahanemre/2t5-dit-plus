@@ -421,7 +421,7 @@ def render(rep, fmt="json"):
         return b.getvalue().encode("utf-8"), "text/csv"
     if fmt == "html":
         e = html.escape
-        out = ["<!doctype html><meta charset=utf-8><title>Sound report</title><style>body{font:14px system-ui;margin:24px}table{border-collapse:collapse;margin:8px 0 24px}td,th{border:1px solid #888;padding:4px 8px;text-align:left}</style>"]
+        out = []                                         # the kit page (dit/doclook.py) wraps this body: logo, title, Dark/Light/Blue/System, footer
         for r in rep["rolls"]:
             hd = r["header"]
             out.append("<h2>Roll %s</h2><p>%s</p>" % (e(str(r["roll"])), e(" · ".join(str(x) for x in (hd["production"], hd["date"], "Mixer: " + str(hd["mixer"]) if hd["mixer"] else "", hd["recorder"], "%s Hz" % hd["sample_rate"], "%s fps timecode (%s)" % (hd["timecode_rate"], hd["timecode_rate_source"]), hd["timecode_mode"]) if x))))
@@ -436,7 +436,9 @@ def render(rep, fmt="json"):
                     e(f["name"]), e(f["scene"] or ""), e(f["take"] or ""), "yes" if f.get("circled") else "", e(f["tc_in"] or ""), e(f["tc_out"] or ""), e(f["state"]), e(" + ".join(f["linked"])), e(", ".join(f["flags"])), e(f.get("note") or ""),
                     ("<td>%s</td>" % e("; ".join("%s %s%s" % (t["ch"], t["name"], "" if t["on_in_exports"] else " (off)") for t in f.get("tracks") or [])) if r.get("plot_changes") else ""))
                 for f in r["files"]) + "</table>")
-        return "".join(out).encode("utf-8"), "text/html; charset=utf-8"
+        from . import doclook, brand
+        out.append(brand.footer_html())
+        return doclook.page("Sound report", "".join(out), eyebrow="2T5 DIT+"), "text/html; charset=utf-8"
     raise ValueError("format must be json, csv or html")
 
 

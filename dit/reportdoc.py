@@ -12,7 +12,7 @@ House rules enforced here (the maintainer, 2026-11-11, after his first real offl
 Section kinds drawn: paras, links, kv, table (+fmt/hide), clips (groups), thumbs, tree, gallery, stats, clipblocks.  doc["appendix"] = more sections after a divider."""
 from __future__ import annotations
 import base64, calendar, hashlib, html, io, os, re, time
-from . import brand, VERSION
+from . import brand, doclook, VERSION
 
 MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 THUMB_CAP_HTML = 150
@@ -97,46 +97,32 @@ def _is_num(v):
 
 # ---------------------------------------------------------------- the house stylesheet
 CSS = """
-:root{color-scheme:light dark;--bg:#f5f1ec;--card:#fff;--alt:#eae5dd;--ink:#1a1815;--dim:#5c5650;--mut:#6b665f;--line:rgba(10,9,8,.12);--line2:rgba(10,9,8,.22);
---red:#b85450;--bad:#a8433e;--bad-bg:rgba(184,84,80,.10);--amber:#8a5200;--amber-bg:rgba(183,121,31,.14);--ok:#256b45;--ok-bg:rgba(44,122,79,.10);
---sans:Montserrat,system-ui,-apple-system,"Segoe UI",sans-serif;--mono:"JetBrains Mono",ui-monospace,Menlo,monospace;--ease:cubic-bezier(.23,1,.32,1)}
-@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#141311;--card:#1d1b19;--alt:#262320;--ink:#ece8e1;--dim:#bdb7ae;--mut:#a29c93;--line:rgba(255,255,255,.12);--line2:rgba(255,255,255,.24);
---red:#d9807c;--bad:#e8918d;--bad-bg:rgba(217,128,124,.14);--amber:#e3b25a;--amber-bg:rgba(227,178,90,.14);--ok:#6fcf9b;--ok-bg:rgba(111,207,155,.12)}}
-:root[data-theme=dark]{--bg:#141311;--card:#1d1b19;--alt:#262320;--ink:#ece8e1;--dim:#bdb7ae;--mut:#a29c93;--line:rgba(255,255,255,.12);--line2:rgba(255,255,255,.24);
---red:#d9807c;--bad:#e8918d;--bad-bg:rgba(217,128,124,.14);--amber:#e3b25a;--amber-bg:rgba(227,178,90,.14);--ok:#6fcf9b;--ok-bg:rgba(111,207,155,.12)}
-*{box-sizing:border-box}
-html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--bg);color:var(--ink);font:400 13px/1.55 var(--sans);hyphens:none;-webkit-hyphens:none;font-variant-numeric:tabular-nums;overflow-wrap:normal;word-break:normal}
-main{max-width:1180px;margin:0 auto;padding:28px 24px 36px}
-a{color:inherit}
-.rh{display:flex;align-items:center;margin:0 0 26px;padding:0 0 12px;border-bottom:1px solid var(--ink)}
-.rb{display:inline-flex;align-items:center;gap:14px;text-decoration:none}
-.lg{height:34px;width:auto;display:block}.lg-white{display:none}
-@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .lg-ink{display:none}:root:not([data-theme=light]) .lg-white{display:block}}
-:root[data-theme=dark] .lg-ink{display:none}:root[data-theme=dark] .lg-white{display:block}
-.rk{font:600 11px/1 var(--sans);letter-spacing:.18em;text-transform:uppercase;color:var(--dim);white-space:nowrap}
-.tb{margin:0 0 22px}
-.eyebrow{margin:0 0 6px;font:600 11px/1.2 var(--sans);letter-spacing:.16em;text-transform:uppercase;color:var(--red);white-space:nowrap}
-h1{margin:0 0 14px;font:700 30px/1.1 var(--sans);letter-spacing:-.02em}
+/* ONE 2T5 document look: the page, header, footer, fonts, Dark/Light/Blue/System and print come from the shared kit (dit/doclook.py); what is below is only the report BODY,
+   drawn with the kit's color tokens (the old --card/--ink/... names are kept as aliases so every rule keeps its meaning). Square corners, no radius anywhere. */
+.t5d{--t5d-measure:1320px;--card:var(--color-background-surface);--alt:var(--color-background-raised);--ink:var(--color-text-primary);--dim:var(--color-text-secondary);
+--mut:var(--color-text-tertiary);--line:var(--color-border);--line2:var(--color-border-strong);--red:var(--color-text-accent);--bad:var(--color-text-error);--bad-bg:var(--color-background-surface);
+--amber:var(--color-warning);--amber-bg:var(--color-background-surface);--ok:var(--color-text-success);--ok-bg:var(--color-background-surface);--sans:var(--t5d-font);--mono:var(--t5d-mono);--ease:cubic-bezier(.23,1,.32,1)}
+.t5d{font-size:13px;line-height:1.55;font-variant-numeric:tabular-nums;hyphens:none;-webkit-hyphens:none;overflow-wrap:normal;word-break:normal}
+.hd2 .logo{background:#fff;padding:2px}@media print{.hd2 .logo{background:none}}
 .meta{display:flex;flex-wrap:wrap;gap:6px 30px;margin:0;padding:12px 0 0;border-top:1px solid var(--line)}
 .meta div{display:flex;flex-direction:column;gap:2px}
 .meta dt{font:600 10px/1.2 var(--sans);letter-spacing:.14em;text-transform:uppercase;color:var(--mut);white-space:nowrap}
 .meta dd{margin:0;font-weight:500;white-space:nowrap}
 .tzn{margin:10px 0 0;color:var(--mut);font-size:11.5px}
 .flags{display:grid;gap:8px;margin:0 0 6px}
-.flag{border:1px solid var(--amber);background:var(--amber-bg);color:var(--ink);padding:9px 14px;border-radius:3px}
+.flag{border:1px solid var(--amber);background:var(--amber-bg);color:var(--ink);padding:9px 14px}
 .flag.bad{border-color:var(--bad);background:var(--bad-bg)}
 .sec{margin:28px 0 0}
 .sec>h2,.apx>h2{margin:0 0 10px;font:600 11px/1.3 var(--sans);letter-spacing:.16em;text-transform:uppercase;color:var(--mut);break-after:avoid;page-break-after:avoid}
 .apx-t{margin:44px 0 0;padding:12px 0 0;border-top:1px solid var(--ink);font:600 11px/1 var(--sans);letter-spacing:.18em;text-transform:uppercase;color:var(--dim);break-after:avoid}
 .sec p{margin:0 0 8px;color:var(--dim);max-width:92ch}
 .note{color:var(--mut);font-size:12px;margin:8px 0 0}
-dl.kv{display:grid;grid-template-columns:minmax(200px,24%) 1fr;margin:0;background:var(--card);border:1px solid var(--line);border-radius:3px}
+dl.kv{display:grid;grid-template-columns:minmax(200px,24%) 1fr;margin:0;background:var(--card);border:1px solid var(--line)}
 dl.kv dt,dl.kv dd{margin:0;padding:7px 14px;border-top:1px solid var(--line)}
 dl.kv dt:first-of-type,dl.kv dt:first-of-type+dd{border-top:0}
 dl.kv dt{color:var(--mut);white-space:nowrap}
 dl.kv dd{min-width:0;overflow-wrap:break-word}
-.tw{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:3px;container-type:inline-size}
+.tw{overflow-x:auto;background:var(--card);border:1px solid var(--line);container-type:inline-size}
 table.t{width:100%;border-collapse:collapse;font-size:12.5px}
 table.t th{padding:8px 11px;text-align:left;font:600 10px/1.3 var(--sans);letter-spacing:.12em;text-transform:uppercase;color:var(--mut);background:var(--alt);white-space:nowrap;border-bottom:1px solid var(--line2)}
 table.t td{padding:8px 11px;border-top:1px solid var(--line);vertical-align:middle;white-space:nowrap;hyphens:none}
@@ -149,9 +135,9 @@ table.t td.w{white-space:normal;min-width:18em}
 .mut{color:var(--mut)}
 .nb{white-space:nowrap}
 .ok{color:var(--ok)}.badt{color:var(--bad);font-weight:600}.warn{color:var(--amber)}
-.chip{display:inline-block;margin-left:6px;padding:1px 7px;border:1px solid var(--amber);background:var(--amber-bg);color:var(--amber);border-radius:99px;font:600 10px/1.5 var(--sans);letter-spacing:.06em;text-transform:uppercase;white-space:nowrap}
+.chip{display:inline-block;margin-left:6px;padding:1px 7px;border:1px solid var(--amber);background:var(--amber-bg);color:var(--amber);font:600 10px/1.5 var(--sans);letter-spacing:.06em;text-transform:uppercase;white-space:nowrap}
 .pth{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
-.cp{display:none;min-width:58px;padding:1px 8px;border:1px solid var(--line2);background:transparent;color:var(--dim);border-radius:3px;font:500 10.5px/1.6 var(--sans);cursor:pointer;white-space:nowrap}
+.cp{display:none;min-width:58px;padding:1px 8px;border:1px solid var(--line2);background:transparent;color:var(--dim);font:500 10.5px/1.6 var(--sans);cursor:pointer;white-space:nowrap}
 html.js .cp{display:inline-block}.cp:hover{color:var(--ink);border-color:var(--ink)}.cp.done{color:var(--ok);border-color:var(--ok)}
 .cl{white-space:normal!important}.cl .nm{font-weight:700;white-space:nowrap}.cl .sb{display:block;max-width:46ch;margin-top:2px;color:var(--mut);font-size:11.5px;font-weight:400}
 .cl .sb .nb+.nb:before{content:"\\00b7\\00a0";color:var(--mut)}
@@ -159,23 +145,23 @@ html.js .cp{display:inline-block}.cp:hover{color:var(--ink);border-color:var(--i
 .lo-s,.lo2-s{display:none}
 @container (max-width:1000px){.lo{display:none}.lo-s{display:inline}}
 @container (max-width:760px){.lo2{display:none}.lo2-s{display:inline}}
-td.ic,th.ic{width:1%;padding:6px 0 6px 14px}td.ic img,td.ic svg{width:88px;display:block;border-radius:2px}
+td.ic,th.ic{width:1%;padding:6px 0 6px 14px}td.ic img,td.ic svg{width:88px;display:block}
 .same{margin:8px 0 0;color:var(--mut);font-size:12px}
 .hd2{display:flex;gap:14px;align-items:center}.logo{height:40px}
 .tg{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:14px}
-.tc{margin:0;border:1px solid var(--line);background:var(--card);padding:10px;break-inside:avoid;border-radius:3px}
-.fr{display:flex;gap:4px}.fr span{flex:1;min-width:0}.fr img{width:100%;display:block;border-radius:2px}.fr small{display:block;color:var(--mut);font-size:10.5px;white-space:nowrap}
+.tc{margin:0;border:1px solid var(--line);background:var(--card);padding:10px;break-inside:avoid}
+.fr{display:flex;gap:4px}.fr span{flex:1;min-width:0}.fr img{width:100%;display:block}.fr small{display:block;color:var(--mut);font-size:10.5px;white-space:nowrap}
 figcaption{font-size:12px;margin-top:6px}figcaption b{white-space:nowrap}
 .cb{break-inside:avoid;margin:12px 0}.cb h3{margin:0 0 6px;font-size:14px}.none{color:var(--mut)}
 dl.card{grid-template-columns:42% 1fr;font-size:11.5px;margin-top:6px}dl.card dt,dl.card dd{padding:3px 8px}
 ul.tree{list-style:none;padding-left:14px;font-size:12.5px}ul.tree ul{list-style:none;padding-left:16px;border-left:1px solid var(--line)}.src{color:var(--mut);font-size:11px}
-.gal{display:flex;flex-wrap:wrap;gap:10px}.gt{margin:0;width:200px;break-inside:avoid}.gt img,.gt svg{width:100%;display:block;border-radius:2px}.gt figcaption{font-size:11px;text-align:center}
-.bar{display:inline-block;width:70%;height:9px;background:var(--line);border-radius:2px;vertical-align:middle}.bar i{display:block;height:100%;background:var(--ink);border-radius:2px}
+.gal{display:flex;flex-wrap:wrap;gap:10px}.gt{margin:0;width:200px;break-inside:avoid}.gt img,.gt svg{width:100%;display:block}.gt figcaption{font-size:11px;text-align:center}
+.bar{display:inline-block;width:70%;height:9px;background:var(--line);vertical-align:middle}.bar i{display:block;height:100%;background:var(--ink)}
 .foot{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;margin:40px 0 0;padding:12px 0 0;border-top:1px solid var(--line);color:var(--mut);font-size:11.5px}
 .bs a{text-decoration:none;font-weight:600;letter-spacing:.06em;color:var(--dim)}
-@media (max-width:768px){main{padding:18px 14px 28px}h1{font-size:24px}dl.kv{grid-template-columns:1fr}dl.kv dd{border-top:0;padding-top:0}.tg{grid-template-columns:1fr}}
-@media print{body{background:#fff;color:#111;font-size:10.5px}main{max-width:none;padding:0}.cp{display:none!important}.lg-ink{display:block!important}.lg-white{display:none!important}
-.tw{overflow:visible;border-color:#ddd}dl.kv,.tc{box-shadow:none}.sec>h2,.apx>h2{break-after:avoid}.sec{break-inside:auto}table.t tr,.flag,dl.kv dt,dl.kv dd{break-inside:avoid}}
+@media (max-width:768px){dl.kv{grid-template-columns:1fr}dl.kv dd{border-top:0;padding-top:0}.tg{grid-template-columns:1fr}}
+@media print{.cp{display:none!important}
+.tw{overflow:visible}dl.kv,.tc{box-shadow:none}.sec>h2,.apx>h2{break-after:avoid}.sec{break-inside:auto}table.t tr,.flag,dl.kv dt,dl.kv dd{break-inside:avoid}}
 """
 
 SCRIPT = ("(function(){document.documentElement.classList.add('js');"
@@ -477,12 +463,12 @@ def render_html(doc):
     kind, name = _title_parts(doc)
     meta = doc_meta(doc)
     hd = doc.get("header") or {}
-    out = ["<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>%s</title>"
-           "<link rel=stylesheet href='%s'><style>%s</style></head><body><main>" % (e(doc["title"]), FONT_LINK, CSS), brand.header_html()]
+    out = []                                   # the page chrome (logo, eyebrow, big title, theme toggle, footer, fonts) is the shared 2T5 kit page: dit/doclook.py
     logos = "".join("<img class=logo alt='' src='%s'>" % html.escape(l, quote=True) for l in hd.get("logos") or [])
     prod = hd.get("production") or ""
-    out.append("<div class=tb>%s<p class=eyebrow>%s</p><h1>%s</h1>" % ("<div class=hd2>%s<span class=mut>%s</span></div>" % (logos, e(prod)) if logos else "", e(kind or ""), e(name or doc.get("subtitle") or "")))
-    out.append("<dl class=meta>%s</dl><p class=tzn>%s</p></div>" % ("".join("<div><dt>%s</dt><dd>%s</dd></div>" % (e(k), _lt(v)) for k, v in meta), e(tz_note())))
+    if logos:
+        out.append("<div class=hd2>%s<span class=mut>%s</span></div>" % (logos, e(prod)))
+    out.append("<div class=tb><dl class=meta>%s</dl><p class=tzn>%s</p></div>" % ("".join("<div><dt>%s</dt><dd>%s</dd></div>" % (e(k), _lt(v)) for k, v in meta), e(tz_note())))
     if doc.get("flags"):
         out.append("<div class=flags>%s</div>" % "".join("<div class='flag%s'>%s</div>" % (" bad" if re.search(r"NOT safe|ONE COPY|FAILED|differed|did not decode", f) else "", _lt(f)) for f in doc["flags"]))
     for s in doc["sections"]:
@@ -497,8 +483,8 @@ def render_html(doc):
         _section_html(s2, out)
     out.append("<footer class=foot><span>Issued %s · revision %s · DIT+ %s · a correction is a new revision, this file is not edited</span>%s</footer>" % (
         e(time.strftime("%d %b %Y, %H:%M")), e(doc.get("rev", 1)), e(VERSION), brand.footer_html()))
-    out.append("</main><script>%s</script></body></html>" % SCRIPT)
-    return "".join(out).encode()
+    return doclook.page(name or doc.get("subtitle") or doc["title"], "".join(out), eyebrow=("%s · %s" % (brand.NAME, kind)) if kind else brand.NAME, doc_id="Revision %s" % doc.get("rev", 1),
+                        date=time.strftime("%d %b %Y, %H:%M"), head_title=doc["title"], extra_css=CSS, kit_tables=False, script=SCRIPT)
 
 
 # ---------------------------------------------------------------- PDF
@@ -509,7 +495,8 @@ def _pdf_kit():
     return colors, ParagraphStyle, stringWidth
 
 
-INK_, DIM_, MUT_, LINE_, ALT_, RED_, AMB_, OK_, BAD_ = "#1a1815", "#5c5650", "#6b665f", "#d9d4cc", "#eae5dd", "#b85450", "#8a5200", "#256b45", "#a8433e"
+# the kit's paper palette (tokens.css light set, via dit/doclook.py): ink, secondary, tertiary, grid, raised, brand red text, warning, success, error
+INK_, DIM_, MUT_, LINE_, ALT_, RED_, AMB_, OK_, BAD_ = doclook.INK, doclook.MUTED, "#6B665F", doclook.GRID, doclook.RAISED, doclook.RED_TEXT, doclook.WARN, doclook.OK, doclook.RED_TEXT
 AUDIT = None         # tests set a list here: render_pdf then appends every cell whose longest word is wider than its column
 PAD = 3.2
 KEYW = 128.0        # points: the key column of every key/value list (45 mm)
@@ -554,9 +541,13 @@ def render_pdf(doc):
     FS = [7.4, 7.0, 6.6, 6.2, 5.8]
     def st(size, **k):
         return ParagraphStyle("c%s%s" % (size, sorted(k.items())), parent=base, fontSize=size, leading=size * 1.32, splitLongWords=0, **k)
-    h2 = ParagraphStyle("h2", parent=base, fontName="Helvetica-Bold", fontSize=7.6, leading=10, textColor=C(MUT_), spaceBefore=15, spaceAfter=5, charSpace=1.3)
-    eyebrow = ParagraphStyle("ey", parent=base, fontName="Helvetica-Bold", fontSize=7.8, textColor=C(RED_), charSpace=1.4, spaceAfter=3)
-    title = ParagraphStyle("t", parent=base, fontName="Helvetica-Bold", fontSize=22, leading=25, spaceAfter=7)
+    MB = doclook.pdf_font(True)                # Montserrat Bold for the fixed chrome (labels, title); a text with a letter outside its latin subset falls back to Helvetica-Bold (a name never turns into a box)
+    h2 = ParagraphStyle("h2", parent=base, fontName=MB, fontSize=7.6, leading=10, textColor=C(RED_), spaceBefore=15, spaceAfter=5, charSpace=1.3)
+    h2h = ParagraphStyle("h2h", parent=h2, fontName="Helvetica-Bold")
+    eyebrow = ParagraphStyle("ey", parent=base, fontName=MB, fontSize=7.8, textColor=C(RED_), charSpace=1.4, spaceAfter=3)
+    eyebrowh = ParagraphStyle("eyh", parent=eyebrow, fontName="Helvetica-Bold")
+    title = ParagraphStyle("t", parent=base, fontName=MB, fontSize=22, leading=25, spaceAfter=7)
+    titleh = ParagraphStyle("th", parent=title, fontName="Helvetica-Bold")
     OKF, XF = "<font color='%s'><b>OK</b></font>" % OK_, "<font color='%s'><b>FAILED</b></font>" % BAD_      # Helvetica has no check mark: plain words that print everywhere
     ARR = "\u2013"
 
@@ -710,7 +701,8 @@ def render_pdf(doc):
 
     kind, name = _title_parts(doc)
     meta = doc_meta(doc)
-    fl = [brand.pdf_header(), Spacer(1, 8), Paragraph(esc((kind or "").upper()), eyebrow), Paragraph(esc(name or doc.get("subtitle") or ""), title)]
+    fl = [brand.pdf_header(), Spacer(1, 8), Paragraph(esc((kind or "").upper()), eyebrow if doclook.latin(kind or "") else eyebrowh),
+          Paragraph(esc(name or doc.get("subtitle") or ""), title if doclook.latin(name or doc.get("subtitle") or "") else titleh)]
     mc = [[PR("<font color='%s'><b>%s</b></font><br/>%s" % (MUT_, esc(k.upper()), esc(local_text(v))), 7.6) for k, v in meta]]
     if mc[0]:
         mt = Table(mc, colWidths=[W / max(1, len(mc[0]))] * len(mc[0]))
@@ -725,7 +717,7 @@ def render_pdf(doc):
 
     def section(s, label):
         start = len(fl)
-        fl.append(Paragraph(esc(label).upper(), h2))
+        fl.append(Paragraph(esc(label).upper(), h2 if doclook.latin(label) else h2h))
         for p in s.get("paras") or []:
             if p:
                 fl.append(P(p, 7.6))
@@ -800,7 +792,7 @@ def render_pdf(doc):
         section(s, s["h"])
     for n, s in enumerate(doc.get("appendix") or []):
         if n == 0:
-            fl.append(CondPageBreak(60 * mm)); fl.append(Spacer(1, 12)); fl.append(Paragraph("APPENDIX", ParagraphStyle("ap", parent=h2, textColor=C(INK_), fontName="Helvetica-Bold", fontSize=8.4)))
+            fl.append(CondPageBreak(60 * mm)); fl.append(Spacer(1, 12)); fl.append(Paragraph("APPENDIX", ParagraphStyle("ap", parent=h2, textColor=C(INK_), fontSize=8.4)))
         section(s, "%s · %s" % (chr(65 + n), s["h"]))
     fl += [Spacer(1, 10), P("Issued %s · revision %s · DIT+ %s · a correction is a new revision, this file is not edited." % (time.strftime("%d %b %Y, %H:%M"), doc.get("rev", 1), VERSION), 6.6, textColor=C(MUT_))]
     d.build(fl, onFirstPage=brand.pdf_footer, onLaterPages=brand.pdf_footer)
