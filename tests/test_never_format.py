@@ -514,7 +514,9 @@ def test_only_run_can_reach_erase():
             t = open(fp, encoding="utf-8", errors="replace").read()
             if re.search(r"^\s*(?:from\s+dit\s+import\s+[^\n#]*\bdriveformat\b|from\s+dit\.driveformat\b|import\s+dit\.driveformat\b|from\s+\.\s+import\s+[^\n#]*\bdriveformat\b|from\s+\.driveformat\b)", t, re.M):
                 importers.add(rel)
-    assert importers == {"server.py", "dit/formatselftest.py"}, importers
+    assert importers == {"server.py", "dit/formatselftest.py", "dit/phoneops.py"}, importers
+    po = open(os.path.join(ROOT, "dit", "phoneops.py"), encoding="utf-8").read()          # phone control: phoneops imports driveformat ONLY to refuse an eject of a protected drive: two read-only predicates, never a format call
+    assert set(re.findall(r"\bdriveformat\.(\w+)", po)) <= {"protected_name", "protected_uuid"}, set(re.findall(r"\bdriveformat\.(\w+)", po))
     st = open(os.path.join(ROOT, "dit", "formatselftest.py")).read()
     assert len(re.findall(r"driveformat\._erase\(", st)) == 1
 

@@ -123,7 +123,7 @@ def test_sync_routes_card_report_health_and_unmatched_have_the_agreed_shape(lite
     code, body, h = req(pa, "GET", "/api/sync/report?job_id=%d&fmt=csv" % wj)
     assert code == 200 and h["Content-Type"] == "text/csv" and b"SSND.WAV" in body
     code, body, h = req(pa, "GET", "/api/sync/report?job_id=%d&fmt=html" % wj)
-    assert code == 200 and h["Content-Type"].startswith("text/html") and b"<table>" in body
+    assert code == 200 and h["Content-Type"].startswith("text/html") and b"<table" in body
     assert req(pa, "GET", "/api/sync/report?job_id=%d&fmt=xml" % wj)[0] == 400
     assert req(pa, "GET", "/api/sync/health")[0] == 200
     un = req(pa, "GET", "/api/sync/unmatched")[1]

@@ -114,7 +114,7 @@ def test_card_json_has_every_key_and_the_numbers_equal_the_rows(lite):
     assert r["header"]["sample_rate"] == R and r["header"]["timecode_rate"] == 25.0 and r["header"]["timecode_rate_source"] == "read"
     csv_b, ct = syncstatus.render(rep, "csv")
     html_b, _ = syncstatus.render(rep, "html")
-    assert b"SND" in csv_b and b"<table>" in html_b and ct == "text/csv"
+    assert b"SND" in csv_b and b"<table" in html_b and ct == "text/csv"
     with pytest.raises(KeyError):
         syncstatus.card(99999)
 
