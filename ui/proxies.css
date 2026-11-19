@@ -18,7 +18,7 @@ html.powersaver .pulse i,html.powersaver .live i,html.powersaver .ph.cur::before
 .qj.dlg{margin:0}
 .qh{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.qn{font:800 14px var(--mono);overflow-wrap:anywhere}.qh .btn{min-height:30px;padding:0 10px;font-size:12px}
 .qg{opacity:.55!important;display:inline-flex}.qj.is-lifted{z-index:5;box-shadow:var(--shadow);position:relative;transition:none}
-.chip.run{color:var(--accent);border-color:var(--accent)}
+.chip.run{color:var(--accent-text,var(--accent));border-color:var(--accent)}
 .qcur{display:grid;grid-template-columns:minmax(0,260px) 1fr;gap:10px;align-items:center}.qcur .bar{height:8px}.qcur .mono{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .qst{display:flex;flex-wrap:wrap;gap:6px 18px}.qst span{display:flex;flex-direction:column}.qst small{font:700 10px var(--mono);text-transform:uppercase;letter-spacing:.1em;color:var(--muted)}.qst b{font-size:13px}
 .qcl{display:flex;flex-direction:column;gap:4px;margin-top:6px}

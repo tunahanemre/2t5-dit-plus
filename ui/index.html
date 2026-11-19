@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>2T5 DIT+</title>
 <!-- BRAND:begin favicon (app icon) --><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="2T5 DIT+"><link rel="apple-touch-icon" href="/assets/brand/apple-touch-icon.png"><link rel="icon" type="image/svg+xml" href="/assets/brand/favicon.svg"><link rel="icon" type="image/png" sizes="32x32" href="/assets/brand/favicon-32.png"><link rel="manifest" href="/manifest.json"><!-- BRAND:end -->
+<link rel="stylesheet" href="/tokens.css"><link rel="stylesheet" href="/theme.css"><!-- shared ui-kit three themes -->
 <link rel="stylesheet" href="/app.css">
 <link rel="stylesheet" href="/features.css">
 <link rel="stylesheet" href="/player.css">
@@ -34,8 +35,9 @@
 <link rel="stylesheet" href="/project.css">
 <link rel="stylesheet" href="/modelpick.css"><link rel="stylesheet" href="/projswitch.css">
 <link rel="stylesheet" href="/railorder.css"><link rel="stylesheet" href="/colresize.css"><link rel="stylesheet" href="/shell.css"><link rel="stylesheet" href="/wide.css"><link rel="stylesheet" href="/usersgo.css"><!-- USERS-GO: tiles, grips, pinned strip, header summary (last) --><!-- WIDE LAYOUT: page width, card grids, readable text (last) --><!-- UI2: header, rail, phone bar, spacing scale (last: wins over the older files) -->
-<script src="/window-token.js"></script><script src="/theme.js"></script><script src="/projswitch.js"></script>
+<script src="/window-token.js"></script><script src="/theme.js" data-key="dit-theme" data-migrate="light:blue"></script><script src="/projswitch.js"></script>
 <link rel="stylesheet" href="/kit-noscroll.css"><!-- NO SCROLLBARS -->
+
 </head>
 <body>
 <div class="app">
@@ -46,11 +48,7 @@
     <span class="grow"></span>
     <div class="macs stat neutral" id="stat" role="group" aria-label="Macs in this team" data-count="0"></div><!-- MACS: one computer icon per Mac, drawn by macs.js from the team list -->
     <!-- ALERTS:begin (bell + unread badge; ui/alerts.js / alerts.css) --><button type="button" class="ibtn" id="alerts-btn" aria-label="Alerts" aria-haspopup="dialog" aria-expanded="false" title="Alerts (A)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg><span class="al-badge" id="al-badge" hidden></span></button><!-- ALERTS:end -->
-    <button class="ibtn" id="theme" aria-label="Theme" aria-haspopup="menu" aria-expanded="false" title="Theme: Dark, Light or System">
-      <svg class="ti d" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
-      <svg class="ti l" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
-      <svg class="ti s" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12"/><path d="M8 20h8M12 16v4"/></svg>
-    </button>
+    <button type="button" class="ibtn" id="theme" aria-haspopup="menu" aria-expanded="false" title="Theme: Dark, Light, Blue or System"></button>
   </header>
   <div class="stp" id="stp" hidden>
     <div class="row" style="margin:0"><span class="chip" id="lrole">...</span><span id="ltext" class="grow"></span></div>

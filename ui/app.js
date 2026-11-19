@@ -482,7 +482,8 @@ function setDown(d) { if (S.down === d) return; S.down = d; document.body.classL
 setInterval(() => { if (S.down) renderConn(); }, 1000);
 function openStatus(o) { const p = $('#stp'), b = $('#stat'); p.hidden = !o; if (b.tagName === 'BUTTON') b.setAttribute('aria-expanded', String(!!o)); }
 function closeStatus() { openStatus(false); }
-/* theme: Dark / Light / System is theme.js (the header menu, loaded in <head> so the theme is set before first paint) */
+/* theme: Dark / Light / Blue / System is the shared ui-kit theme.js (the header menu, loaded in <head> so the theme is set before first paint). DITTheme = old name, kept for the test scripts. */
+window.DITTheme = window.KitTheme;
 
 /* ---------- polling ---------- */
 let stateTag = '';

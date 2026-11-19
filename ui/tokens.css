@@ -1,0 +1,205 @@
+/* 2T5 shared UI kit: tokens.
+   Token vocabulary is adapted from meta/astryx (MIT), Copyright (c) 2026 Meta Platforms, Inc. See LICENSE-THIRD-PARTY.md. Values are ours (DIT+ look A).
+
+   Layer order (first declaration wins, every kit file repeats this line): reset < base < theme.
+   App CSS stays UNLAYERED, so an app rule always beats a kit rule without !important.
+
+   Look A (the house look, fixed here once):
+     - radius 0 everywhere except --radius-full (true circles: LED dots, avatars)
+     - selected = flat solid accent fill, ink text; no glow, no gradient
+     - boxes are complete (all four sides); NO one-sided colored edge (no left stripes)
+     - --tap (36px) is the existing control height and is never changed here
+
+   THREE THEMES:
+     <html data-theme="dark">   the standard dark (DIT+ monitor look, cyan accent)
+     <html data-theme="light">  the standard warm light (2t5.co palette: #F5F1EC page, brand red #B85450 fills, #9E443F red text)
+     <html data-theme="blue">   the DIT+ blueish light (cool blue-gray surfaces, #006FA0 accent), exactly as DIT+ shows it
+   The menu reads Dark / Light / Blue / System. System is not a token set: theme.js maps the device (dark -> dark, light -> light).
+
+   ALWAYS DARK BY DEFAULT: with no data-theme attribute the page is DARK. prefers-color-scheme is NOT read
+   here: only theme.js reads the device, and only when the viewer chose System. Put data-theme="dark|light|blue" on <html> to force one.
+   NO JS NEEDED: a static page (report, rendered .md, share page) includes this one file and is dark; set data-theme for another set.
+
+   Each theme is a flat list of explicit values (no light-dark()).
+   --color-text-accent is accent used AS TEXT (links, labels). Warm light needs it (#B85450 is a fill, 3.9:1 as text); dark and blue equal --color-accent. */
+@layer kit-reset, kit-base, kit-theme;
+
+@layer kit-theme {
+  /* ======== DARK (default when nothing else applies) ======== */
+  :root, :root[data-theme="dark"] {
+    color-scheme: dark;
+    --color-background-body: #06070A;
+    --color-background-surface: #0F1115;
+    --color-background-raised: #151820;
+    --color-track: #1B2029;
+    --color-scrim: rgba(2,3,5,.7);
+    --color-text-primary: #EEF1F6;
+    --color-text-secondary: #A3ACBA;
+    --color-text-tertiary: #6E7788;
+    --color-text-disabled: #6E7788;
+    --color-accent: #35D0FF;
+    --color-text-accent: #35D0FF;
+    --color-accent-soft: rgba(53,208,255,.11);
+    --color-text-on-accent: #04141B;
+    --color-success: #2EF08A;
+    --color-text-success: #2EF08A;
+    --color-warning: #FFB224;
+    --color-error: #FF5242;
+    --color-text-error: #FF5242;
+    --color-text-on-error: #170402;
+    --color-info: #62AEFF;
+    --color-border: #222733;
+    --color-border-strong: #323947;
+    --color-border-control: #6E7788;
+    --shadow-popup-color: rgba(0,0,0,.6);
+    --theme-color: #06070A;
+  }
+
+  /* ======== LIGHT (warm, the 2t5.co palette) ======== */
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --color-background-body: #F5F1EC;
+    --color-background-surface: #FFFFFF;
+    --color-background-raised: #ECE8E1;
+    --color-track: #CDC8C1;
+    --color-scrim: rgba(10,9,8,.45);
+    --color-text-primary: #0A0908;
+    --color-text-secondary: #4A443E;
+    --color-text-tertiary: #6B665F;
+    --color-text-disabled: #8A857E;
+    --color-accent: #B85450;
+    --color-text-accent: #9E443F;
+    --color-accent-soft: rgba(184,84,80,.09);
+    --color-text-on-accent: #FFFFFF;
+    --color-success: #1C5F3A;
+    --color-text-success: #1C5F3A;
+    --color-warning: #8A5A00;
+    --color-error: #9E443F;
+    --color-text-error: #9E443F;
+    --color-text-on-error: #FFFFFF;
+    --color-info: #1F62C9;
+    --color-border: rgba(10,9,8,.12);
+    --color-border-strong: rgba(10,9,8,.20);
+    --color-border-control: #88837C;
+    --shadow-popup-color: rgba(10,9,8,.14);
+    --theme-color: #F5F1EC;
+  }
+
+  /* ======== BLUE (DIT+ blueish light) ======== */
+  :root[data-theme="blue"] {
+    color-scheme: light;
+    --color-background-body: #E7EAEF;
+    --color-background-surface: #FFFFFF;
+    --color-background-raised: #F3F5F8;
+    --color-track: #DDE2E9;
+    --color-scrim: rgba(20,26,38,.45);
+    --color-text-primary: #0A0C10;
+    --color-text-secondary: #4A5362;
+    --color-text-tertiary: #6F798A;
+    --color-text-disabled: #6F798A;
+    --color-accent: #006FA0;
+    --color-text-accent: #006FA0;
+    --color-accent-soft: rgba(0,111,160,.09);
+    --color-text-on-accent: #FFFFFF;
+    --color-success: #087A40;
+    --color-text-success: #07713B;
+    --color-warning: #9A5200;
+    --color-error: #CF2A1B;
+    --color-text-error: #B5251A;
+    --color-text-on-error: #FFFFFF;
+    --color-info: #1F62C9;
+    --color-border: #D5DAE2;
+    --color-border-strong: #BCC3CE;
+    --color-border-control: #6F798A;
+    --shadow-popup-color: rgba(20,30,50,.22);
+    --theme-color: #E7EAEF;
+  }
+
+  :root {
+    /* ---- spacing (px steps of 4, not rem: a root font-size change must not move a layout) ---- */
+    --spacing-0: 0;
+    --spacing-1: 4px;  --spacing-2: 8px;  --spacing-3: 12px; --spacing-4: 16px;
+    --spacing-5: 20px; --spacing-6: 24px; --spacing-7: 28px; --spacing-8: 32px;
+    --spacing-9: 36px; --spacing-10: 40px; --spacing-11: 44px; --spacing-12: 48px;
+
+    /* ---- control heights: md is the existing --tap, never retune it ---- */
+    --size-element-sm: 28px;
+    --size-element-md: 36px;
+    --size-element-lg: 44px;
+
+    /* ---- radius: Look A = 0 except full ---- */
+    --radius-none: 0; --radius-inner: 0; --radius-element: 0; --radius-container: 0; --radius-page: 0; --radius-chat: 0;
+    --radius-full: 9999px;
+
+    --border-width: 1px;
+
+    /* ---- type ---- */
+    --font-sans: system-ui, -apple-system, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
+    --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+    --font-size-xs: 12px; --font-size-sm: 14px; --font-size-md: 16px; --font-size-lg: 20px; --font-size-xl: 28px; --font-size-display: 32px;
+    --font-size-body: 15px;
+    --font-weight-regular: 400; --font-weight-medium: 600; --font-weight-bold: 700;
+
+    /* ---- motion ---- */
+    --duration-fast: .12s; --duration-base: .2s; --duration-slow: .4s;
+    --ease-standard: cubic-bezier(.23, 1, .32, 1);
+
+    /* ---- focus ring: ONE token set, outline only (see focus.css) ---- */
+    --focus-outline-width: 2px;
+    --focus-outline-style: solid;
+    --focus-outline-color: var(--color-accent);
+    --focus-outline-offset: 2px;
+
+    /* ---- elevation: Look A is flat; only popups get a shadow ---- */
+    --shadow-popup: 0 18px 50px var(--shadow-popup-color);
+
+    /* ---- components: fixed sizes, never content-driven ---- */
+    --dialog-w: min(560px, calc(100vw - 32px));      /* ONE size for every popup in every app */
+    --dialog-h: min(480px, calc(100dvh - 32px));
+    --toast-w: min(420px, calc(100vw - 32px));
+    --toast-inset: var(--spacing-4);
+    --skeleton-line-h: 16px;
+    --skeleton-row-h: 64px;
+    --skeleton-block-h: 160px;
+  }
+
+  /* ---- ALIASES: our short names, with the DIT+ values (round 7). An app that still defines its own
+          --accent / --s4 in unlayered CSS keeps winning, so adoption can go one token at a time. ---- */
+  :root {
+    --bg: var(--color-background-body);
+    --surface: var(--color-background-surface);
+    --surface2: var(--color-background-raised);
+    --ink: var(--color-text-primary);
+    --muted: var(--color-text-secondary);
+    --faint: var(--color-text-tertiary);
+    --line: var(--color-border);
+    --line2: var(--color-border-strong);
+    --accent: var(--color-accent);
+    --accent-text: var(--color-text-accent);
+    --accent-soft: var(--color-accent-soft);
+    --accent-ink: var(--color-text-on-accent);
+    --ok: var(--color-success);
+    --ok-text: var(--color-text-success);
+    --warn: var(--color-warning);
+    --bad: var(--color-error);
+    --bad-text: var(--color-text-error);
+    --info: var(--color-info);
+    --track: var(--color-track);
+    --scrim: var(--color-scrim);
+    --on-bad: #FFFFFF;                      /* DIT+ legacy value; white on dark-mode red is 3.3:1, contrast_check.py warns. Kit parts use --color-text-on-error. */
+    --shadow: var(--shadow-popup);
+
+    --r: var(--radius-none); --rc: var(--radius-none); --rad: var(--radius-none); --rad-s: var(--radius-none);
+
+    --t1: var(--font-size-xs); --t2: var(--font-size-sm); --t3: var(--font-size-md); --t4: var(--font-size-lg); --t5: var(--font-size-xl);
+    --hero: var(--font-size-display);
+
+    --s1: var(--spacing-1); --s2: var(--spacing-2); --s3: var(--spacing-3); --s4: var(--spacing-4); --s5: var(--spacing-6);
+    --tap: var(--size-element-md);
+    --gap: var(--spacing-4);
+
+    --mono: var(--font-mono);
+    --sans: var(--font-sans);
+    --ease: var(--ease-standard);
+  }
+}
