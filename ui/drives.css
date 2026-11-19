@@ -4,7 +4,7 @@
 .dv-top{display:flex;align-items:center;gap:var(--s3)}
 .dv-count{flex:1;font:700 12px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--accent-text,var(--accent))}
 .dv-later{border:0;background:none;color:var(--muted);font-weight:600;min-height:36px;padding:0 var(--s2);text-decoration:underline}
-.dv-later:hover{color:var(--ink)}
+@media (hover:hover){.dv-later:hover{color:var(--ink)}}
 .dv-name{margin:0;font-size:var(--t5);line-height:1.15;overflow-wrap:anywhere}
 .dv-facts{font:600 var(--t2) var(--mono);color:var(--muted);overflow-wrap:anywhere}
 .dv-why{margin:0;font-size:var(--t3);line-height:1.45}
@@ -13,7 +13,7 @@
 .dv-b{display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:6px;min-height:104px;padding:var(--s3) var(--s4);text-align:left;border:1px solid var(--line2);background:var(--surface2);color:var(--ink)}
 .dv-b b{font-size:var(--t3)}
 .dv-b span{font-size:var(--t1);line-height:1.4;color:var(--muted);font-weight:500}
-.dv-b:hover{border-color:var(--faint);background:var(--surface)}
+@media (hover:hover){.dv-b:hover{border-color:var(--faint);background:var(--surface)}}
 .dv-b.dv-def{border:2px solid var(--accent);background:var(--accent-soft);padding:calc(var(--s3) - 1px) calc(var(--s4) - 1px)}
 .dv-b.dv-def b{color:var(--accent-text,var(--accent))}
 .dv-b[disabled]{opacity:.55;cursor:not-allowed}

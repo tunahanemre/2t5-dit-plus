@@ -41,7 +41,7 @@
 
 /* ===== APP-WIDE (marked): NLE target cards: selected = same box, same inner layout, only border color + fill change (no nested ring, no glow, no hover lift) ===== */
 .nle-in{border:2px solid var(--line2);transition:border-color .15s,background-color .15s}
-.nle:hover .nle-in{transform:none}
+@media (hover:hover){.nle:hover .nle-in{transform:none}}
 .nle input:checked+.nle-in{border-color:var(--accent);background:var(--accent-soft);box-shadow:none}
 .nle input:focus-visible+.nle-in{outline:2px solid var(--ink);outline-offset:-4px}
 

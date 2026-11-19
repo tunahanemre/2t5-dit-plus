@@ -15,7 +15,7 @@
 .nd-foot .btn.pri{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);box-shadow:none}
 .nd-foot a.btn:not(.pri){color:var(--ink)}
 .nd-foot .btn.ghost{background:transparent;border-color:var(--line2);color:var(--muted)}
-.nd-foot .btn.ghost:hover{background:var(--surface2);color:var(--ink)}
+@media (hover:hover){.nd-foot .btn.ghost:hover{background:var(--surface2);color:var(--ink)}}
 @media (max-width:760px){
   .dlg.nd .dlg-body{padding:40px 24px 24px}
   .nd-h{font-size:24px}

@@ -5,7 +5,7 @@
 /* ---------- the block: fixed width, whatever the number of Macs ---------- */
 .top .macs{--mx-w:34px;display:flex;align-items:center;justify-content:flex-start;gap:2px;flex:none;width:calc(var(--mx-w)*3 + 4px);height:44px;min-width:0}
 .top .macs>.mac-ic{position:relative;flex:0 1 var(--mx-w);width:var(--mx-w);min-width:24px;height:44px;padding:0;border:1px solid transparent;background:none;color:var(--faint);display:inline-flex;align-items:center;justify-content:center;letter-spacing:0;text-transform:none}
-.top .macs>.mac-ic:hover{background:var(--surface2);border-color:var(--line)}
+@media (hover:hover){.top .macs>.mac-ic:hover{background:var(--surface2);border-color:var(--line)}}
 .top .macs>.mac-ic:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .mac-ic .mx-svg{width:24px;height:20px;overflow:visible;display:block}
 /* neutral = this Mac; green = connected; red = away or paused */

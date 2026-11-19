@@ -37,23 +37,23 @@ button,input,select,textarea{font:inherit;color:inherit}button{cursor:pointer}
 .top{display:flex;align-items:center;gap:var(--s3);padding:0 22px;height:60px;background:color-mix(in srgb,var(--bg) 70%,var(--surface));border-bottom:1px solid var(--line);min-width:0}
 .brand{font:800 15px var(--mono);letter-spacing:.14em;white-space:nowrap;color:var(--ink)}
 .tag,.chip{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border:1px solid var(--line2);font:600 11px var(--mono);letter-spacing:.04em;color:var(--muted);background:var(--surface2);white-space:nowrap}
-button.chip:hover{background:var(--surface);border-color:var(--faint)}
+@media (hover:hover){button.chip:hover{background:var(--surface);border-color:var(--faint)}}
 .chip.ok{color:var(--ok-text);border-color:color-mix(in srgb,var(--ok) 55%,transparent)}.chip.warn{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 60%,transparent)}.chip.bad{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 60%,transparent)}
 #proj{max-width:42vw;overflow:hidden;text-overflow:ellipsis;display:inline-block;line-height:24px;height:30px;color:var(--ink)}
 @media (max-width:520px){.top #proj{max-width:none;flex:1 1 0;min-width:0;text-align:left}.top>.grow{display:none}#proj .pj-d{display:none}}
 /* the link state is ONE icon (.stat, see shell.css): green both Macs connected, red when one is not */
-.ibtn{display:inline-flex;align-items:center;justify-content:center;width:var(--tap);height:var(--tap);border:1px solid transparent;background:none;color:var(--muted)}.ibtn:hover,.ibtn[aria-expanded=true]{background:var(--surface2);border-color:var(--line);color:var(--ink)}.ibtn svg{width:18px;height:18px}
+.ibtn{display:inline-flex;align-items:center;justify-content:center;width:var(--tap);height:var(--tap);border:1px solid transparent;background:none;color:var(--muted)}.ibtn[aria-expanded=true]{background:var(--surface2);border-color:var(--line);color:var(--ink)}@media (hover:hover){.ibtn:hover{background:var(--surface2);border-color:var(--line);color:var(--ink)}}.ibtn svg{width:18px;height:18px}
 /* the theme button's icon and the menu come from the shared ui-kit theme.js / theme.css */
 .stp{position:absolute;right:var(--s4);top:64px;z-index:70;width:min(440px,calc(100vw - 24px));background:var(--surface);border:1px solid var(--line2);box-shadow:var(--shadow);padding:var(--s3) var(--s4);display:flex;flex-direction:column;gap:var(--s2);font-size:var(--t2)}
 .stp .sub{font-size:var(--t1);color:var(--muted)}
 .menu{position:absolute;z-index:75;min-width:168px;background:var(--surface);border:1px solid var(--line2);box-shadow:var(--shadow);padding:4px;display:flex;flex-direction:column}
-.menu button{display:flex;align-items:center;gap:10px;min-height:38px;padding:0 12px;border:1px solid transparent;background:none;text-align:left;font-weight:600}.menu button:hover{background:var(--surface2)}
+.menu button{display:flex;align-items:center;gap:10px;min-height:38px;padding:0 12px;border:1px solid transparent;background:none;text-align:left;font-weight:600}@media (hover:hover){.menu button:hover{background:var(--surface2)}}
 .menu button[aria-checked=true]{background:var(--accent-soft);border-color:var(--accent);color:var(--accent-text,var(--accent))}.menu button svg{width:16px;height:16px;flex:none}.menu .ck{margin-left:auto;width:14px}
 
 /* ---------- navigation: icon rail on a desktop, bottom bar on a phone ---------- */
 .tabs{display:flex;gap:var(--s1);padding:0 var(--s3);background:var(--surface);border-bottom:1px solid var(--line)}
 .tab{position:relative;display:inline-flex;align-items:center;gap:8px;border:1px solid transparent;background:none;padding:0 var(--s4);height:44px;color:var(--muted);font-weight:600;font-size:var(--t2);white-space:nowrap}
-.tab[aria-selected="true"]{color:var(--accent-text,var(--accent));background:var(--accent-soft);border-color:var(--accent)}.tab:hover{color:var(--ink)}.tab[aria-selected="true"]:hover{color:var(--accent-text,var(--accent))}
+.tab[aria-selected="true"]{color:var(--accent-text,var(--accent));background:var(--accent-soft);border-color:var(--accent)}@media (hover:hover){.tab:hover{color:var(--ink)}}@media (hover:hover){.tab[aria-selected="true"]:hover{color:var(--accent-text,var(--accent))}}
 .tab .ic{display:none;width:22px;height:22px}
 .tab .badge{min-width:18px;height:18px;padding:0 5px;background:var(--bad);color:var(--on-bad);font:700 11px/18px var(--mono);text-align:center}.tab .badge:empty{display:none}
 @media (min-width:761px){
@@ -62,7 +62,7 @@ button.chip:hover{background:var(--surface);border-color:var(--faint)}
   .app>.tabs{grid-column:1;grid-row:1/span 14;height:100dvh;position:sticky;top:0;align-self:start;flex-direction:column;align-items:stretch;gap:6px;padding:12px 10px;border:0;border-right:1px solid var(--line)}
   .tab{flex-direction:column;justify-content:center;gap:5px;height:68px;padding:0;font:700 10.5px var(--mono);letter-spacing:.1em;text-transform:uppercase}
   .tab .ic{display:block;width:24px;height:24px}
-  .tab:hover{background:var(--surface2)}.tab[aria-selected="true"]:hover{background:var(--accent-soft)}
+  @media (hover:hover){.tab:hover{background:var(--surface2)}}@media (hover:hover){.tab[aria-selected="true"]:hover{background:var(--accent-soft)}}
   .tab .badge{position:absolute;top:6px;right:8px}
 }
 
@@ -85,14 +85,14 @@ h2.sec:first-child{margin-top:var(--s2)}
 
 /* ---------- controls ---------- */
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:var(--tap);padding:0 var(--s3);border:1px solid var(--line2);background:var(--surface2);font-weight:700;white-space:nowrap}
-.btn:hover{background:var(--surface);border-color:var(--faint)}.btn.pri{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);box-shadow:0 0 22px -4px var(--glow-a)}.btn.pri:hover{filter:brightness(1.07)}
-.btn.ghost{border-color:transparent;background:transparent}.btn.ghost:hover{background:var(--surface2)}.btn[disabled]{opacity:.5;cursor:not-allowed}
+@media (hover:hover){.btn:hover{background:var(--surface);border-color:var(--faint)}}.btn.pri{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);box-shadow:0 0 22px -4px var(--glow-a)}@media (hover:hover){.btn.pri:hover{filter:brightness(1.07)}}
+.btn.ghost{border-color:transparent;background:transparent}@media (hover:hover){.btn.ghost:hover{background:var(--surface2)}}.btn[disabled]{opacity:.5;cursor:not-allowed}
 .btn.big{min-height:44px;padding:0 var(--s5);font-size:var(--t3);font-weight:700}
 /* DANGER buttons: Remove, Delete, Forget, Discard, Clear this level... every button that takes something away has class "dng": a solid red background, white text (>= 5.9:1
    in both themes), a visible focus ring, and the height of every other button (it is a .btn: nothing here sets a height). tests/ui_copy_dropdowns.py audits every .dng and every destructive label. */
 :root{--dng-bg:#B8281C;--dng-bg-h:#9E2016;--dng-ink:#FFFFFF}
 .btn.dng,.btn.ghost.dng,.btn.pri.dng{background:var(--dng-bg);border-color:var(--dng-bg);color:var(--dng-ink);box-shadow:none}
-.btn.dng:hover:not([disabled]),.btn.ghost.dng:hover:not([disabled]),.btn.pri.dng:hover:not([disabled]){background:var(--dng-bg-h);border-color:var(--dng-bg-h);filter:none}
+@media (hover:hover){.btn.dng:hover:not([disabled]),.btn.ghost.dng:hover:not([disabled]),.btn.pri.dng:hover:not([disabled]){background:var(--dng-bg-h);border-color:var(--dng-bg-h);filter:none}}
 .btn.dng:focus-visible{outline:2px solid var(--ink);outline-offset:2px;box-shadow:0 0 0 5px var(--dng-bg)}
 input,select,textarea{height:var(--tap);padding:0 10px;border:1px solid var(--line2);background:var(--surface2);min-width:0;border-radius:0}textarea{height:auto;padding:var(--s2)}
 input:focus,select:focus,textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 22%,transparent)}
@@ -123,7 +123,7 @@ table{border-collapse:collapse;width:auto;max-width:100%;background:var(--surfac
 th{white-space:nowrap;color:var(--muted);font:700 10.5px var(--mono);letter-spacing:.1em;text-transform:uppercase;background:var(--surface2)}
 td .btn{min-height:32px}
 main a:not([class]),.note a:not([class]){color:var(--accent-text,var(--accent));text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
-main a:not([class]):visited{color:var(--accent-text,var(--accent))}main a:not([class]):hover{color:var(--ink)}
+main a:not([class]):visited{color:var(--accent-text,var(--accent))}@media (hover:hover){main a:not([class]):hover{color:var(--ink)}}
 input::placeholder,textarea::placeholder{color:var(--muted);opacity:1}
 th .u{text-transform:none}
 /* ONE table rule for the whole app (same as the reports): headers never wrap; a word is never broken (a column is as wide as its longest word, long text wraps only at spaces); no hyphenation */
@@ -132,10 +132,10 @@ td,th{overflow-wrap:normal;word-break:normal;hyphens:none}
 /* MADE REPORTS: day rows, offload header rows, report rows; fixed columns so the Open buttons line up in every row */
 .rtab{table-layout:auto}.rtab th:nth-child(2),.rtab td.rg-v{width:9em}.rtab th:nth-child(3),.rtab td:nth-child(3){white-space:nowrap}.rtab .rl-grp{flex-wrap:nowrap}.rtab td.mt{white-space:nowrap}
 .rtab tr.rg-day td{padding-top:var(--s4);background:var(--surface2);font:700 11.5px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
-.rtab tr.rg-h td{padding:var(--s2) 10px;cursor:pointer;background:var(--surface)}.rtab tr.rg-h:hover td{background:var(--surface2)}
-.rtab .rg-n{border:0;background:none;padding:0;margin-right:14px;color:var(--ink);font:700 var(--t2) var(--sans);cursor:pointer;text-align:left}.rtab .rg-n:hover{text-decoration:underline}
+.rtab tr.rg-h td{padding:var(--s2) 10px;cursor:pointer;background:var(--surface)}@media (hover:hover){.rtab tr.rg-h:hover td{background:var(--surface2)}}
+.rtab .rg-n{border:0;background:none;padding:0;margin-right:14px;color:var(--ink);font:700 var(--t2) var(--sans);cursor:pointer;text-align:left}@media (hover:hover){.rtab .rg-n:hover{text-decoration:underline}}
 .rtab .rg-m{color:var(--muted);font-size:var(--t1)}.rtab .rg-m .nb+.nb:before{content:"\00b7";margin:0 7px}.rtab .nb{white-space:nowrap}
-.rtab tr.rg-r td.rg-t{padding-left:22px}.rtab .rv-t{border:0;background:none;padding:0 0 0 6px;color:var(--accent);font:600 var(--t1) var(--sans);cursor:pointer;white-space:nowrap}.rtab .rv-t:hover{text-decoration:underline}
+.rtab tr.rg-r td.rg-t{padding-left:22px}.rtab .rv-t{border:0;background:none;padding:0 0 0 6px;color:var(--accent);font:600 var(--t1) var(--sans);cursor:pointer;white-space:nowrap}@media (hover:hover){.rtab .rv-t:hover{text-decoration:underline}}
 .rtab tr.rv-old td{color:var(--muted)}.rtab tr.rv-old td:first-child{padding-left:22px}
 tr.flash td{animation:offflash 2.2s var(--ease)}@keyframes offflash{0%,60%{background:var(--accent-soft,rgba(80,160,255,.18))}100%{background:transparent}}
 .btn[data-a=resolvedet]{white-space:normal;height:auto;min-height:36px;max-width:100%;text-align:left;line-height:1.3;padding-top:6px;padding-bottom:6px}
@@ -163,7 +163,7 @@ td.evs{min-width:16em}.evc{display:inline-block;white-space:nowrap;margin:0 6px 
 .state.safe{font-size:17px;font-weight:700;color:var(--ok-text);display:flex;gap:var(--s2);align-items:center;text-shadow:0 0 18px var(--glow-ok)}.state.safe svg{width:22px;height:22px;flex:none}
 .copies{display:flex;gap:var(--s2);flex-wrap:wrap}.cp{flex:1;min-width:120px;border:1px solid var(--line);padding:6px var(--s2);font-size:var(--t1);background:var(--surface2)}.cp b{display:block}.cp.ok{border-color:color-mix(in srgb,var(--ok) 60%,var(--line))}.cp.warn{border-color:var(--warn)}
 .grip{display:inline-flex;flex-direction:column;justify-content:center;gap:3px;width:26px;height:26px;padding:0 6px;flex:none;background:none;border:0;cursor:grab;opacity:0;touch-action:none;user-select:none;transition:opacity .15s}.grip i{display:block;height:2px;background:var(--muted)}
-.dc:hover .grip,.grip:focus-visible,.grid.many .grip{opacity:.55}.grip:hover{opacity:1}
+.grip:focus-visible,.grid.many .grip{opacity:.55}@media (hover:hover){.dc:hover .grip{opacity:.55}}@media (hover:hover){.grip:hover{opacity:1}}
 @media (pointer:coarse){.grid.many .grip{opacity:.7}.grip{display:none}.grid.many .grip{display:inline-flex}}
 .dc.is-shift{transition:transform .18s ease}.dc.is-lifted{z-index:5;box-shadow:var(--shadow);transition:none;position:relative}
 .strip-h{display:flex;align-items:baseline;justify-content:space-between;gap:var(--s3)}
@@ -221,7 +221,7 @@ td.evs{min-width:16em}.evc{display:inline-block;white-space:nowrap;margin:0 6px 
 .bulk{border:1px solid var(--accent);background:var(--accent-soft);padding:var(--s3);margin:var(--s1) 0 var(--s3)}
 .bulk h3{margin:0 0 4px;font-size:var(--t2)}.bulk .row{margin:6px 0}.bulk input{width:96px}.bulk input.w{width:200px}
 .clr{display:grid;grid-template-columns:26px 176px minmax(0,1fr) auto;gap:4px 18px;align-items:center;background:var(--surface);border:1px solid var(--line);box-shadow:inset 0 1px 0 var(--hi);padding:14px 16px;margin:0 0 var(--s2);cursor:pointer;position:relative}
-.clr:hover{border-color:var(--line2);box-shadow:0 8px 30px rgba(0,0,0,.18)}
+@media (hover:hover){.clr:hover{border-color:var(--line2);box-shadow:0 8px 30px rgba(0,0,0,.18)}}
 .clr.sel{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 6%,var(--surface))}
 .clr.open{border-color:var(--accent)}
 .clr .th{width:176px;height:99px;object-fit:cover;background:var(--wave-bg);border:1px solid var(--line2);display:block}
@@ -258,10 +258,10 @@ td.evs{min-width:16em}.evc{display:inline-block;white-space:nowrap;margin:0 6px 
 .pre{font-family:var(--mono);font-size:var(--t1);background:var(--surface2);border:1px solid var(--line);padding:var(--s2) 10px;overflow-wrap:anywhere}
 .pre .miss{color:var(--warn);font-weight:700}.pre .tk{color:var(--accent-text,var(--accent));font-weight:700}
 .tokgrid{display:flex;flex-wrap:wrap;gap:6px}.tokb{display:inline-flex;flex-direction:column;align-items:flex-start;min-height:44px;padding:4px 10px;border:1px solid var(--line2);background:var(--surface2);text-align:left}
-.tokb:hover{border-color:var(--accent)}.tokb b{font-family:var(--mono);font-size:var(--t1)}.tokb small{color:var(--muted);font-size:var(--t1)}.tokb.warnb{border-color:var(--warn)}
+@media (hover:hover){.tokb:hover{border-color:var(--accent)}}.tokb b{font-family:var(--mono);font-size:var(--t1)}.tokb small{color:var(--muted);font-size:var(--t1)}.tokb.warnb{border-color:var(--warn)}
 .expl{border:1px dashed var(--line2);padding:var(--s2) var(--s3);font-size:var(--t1);color:var(--muted);margin:var(--s2) 0}.expl b{color:var(--ink)}
 .pcards{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:var(--s3);margin:var(--s3) 0}
-.pcard{display:flex;flex-direction:column;gap:var(--s1);text-align:left;border:1px solid var(--line2);background:var(--surface2);padding:var(--s3);min-height:96px}.pcard:hover{border-color:var(--accent)}.pcard[aria-pressed=true]{border-color:var(--accent);background:var(--accent-soft)}
+.pcard{display:flex;flex-direction:column;gap:var(--s1);text-align:left;border:1px solid var(--line2);background:var(--surface2);padding:var(--s3);min-height:96px}@media (hover:hover){.pcard:hover{border-color:var(--accent)}}.pcard[aria-pressed=true]{border-color:var(--accent);background:var(--accent-soft)}
 .pcard b{font-size:var(--t2)}.pcard .mono{color:var(--muted);overflow-wrap:anywhere}.pcard .ex{font-size:var(--t1);overflow-wrap:anywhere}
 .rules-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:var(--s3)}
 .rule{border:1px solid var(--line);background:var(--surface2);padding:var(--s3)}.rule h4{margin:0 0 4px;font-size:var(--t2)}.rule p{margin:4px 0;font-size:var(--t1);color:var(--muted)}
@@ -329,7 +329,7 @@ td.evs{min-width:16em}.evc{display:inline-block;white-space:nowrap;margin:0 6px 
 /* hidden-offloads line (Offload): fixed 20px, painted on every poll, never added or removed */
 .hid-line{height:20px;line-height:20px;margin:0 0 var(--s2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
 .hid-line .btn.link{min-height:20px;height:20px;line-height:18px;min-width:56px;padding:0 var(--s1);border-color:transparent;background:transparent;color:var(--accent-text,var(--accent));text-decoration:underline;font-variant-numeric:tabular-nums;vertical-align:top}
-.hid-line .btn.link:hover{background:transparent;border-color:transparent}
+@media (hover:hover){.hid-line .btn.link:hover{background:transparent;border-color:transparent}}
 .hid-tab{margin-bottom:var(--s3)}
 /* "Deleted project" chip: one fixed size, plain (square, no stripe), muted in dark and light */
 .del-chip{height:22px;min-width:112px;justify-content:center;padding:0 8px;font-size:var(--t1);color:var(--muted);background:transparent;border:1px solid var(--line2);margin-left:var(--s1);text-transform:none}

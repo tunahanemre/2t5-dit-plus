@@ -28,7 +28,7 @@
 .fb-path .fb-p{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .fb-list{height:280px;overflow:auto;border:1px solid var(--line);background:var(--surface);margin:var(--s2) 0}
 .fb-list .fb-i{display:flex;align-items:center;gap:var(--s2);width:100%;height:var(--tap);min-height:var(--tap);padding:0 var(--s3);border:0;border-bottom:1px solid var(--line);background:none;text-align:left;font-weight:600}
-.fb-list .fb-i:hover,.fb-list .fb-i:focus-visible{background:var(--surface2)}
+.fb-list .fb-i:focus-visible{background:var(--surface2)}@media (hover:hover){.fb-list .fb-i:hover{background:var(--surface2)}}
 .fb-list .fb-i svg{width:18px;height:18px;flex:none;color:var(--muted)}
 .fb-list .fb-i span{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fb-list .fb-e{padding:var(--s4);color:var(--muted);font-size:var(--t2)}

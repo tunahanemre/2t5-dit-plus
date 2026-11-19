@@ -26,7 +26,7 @@
 .loc-l.bad .loc-txt{color:var(--bad-text,var(--bad))}
 .loc-l.run .loc-txt{color:var(--ink)}
 .loc-b{flex:none;height:20px;padding:0 8px;border:1px solid var(--line2);background:var(--surface2);color:var(--ink);font:700 10.5px var(--mono);cursor:pointer;white-space:nowrap}
-.loc-b:hover,.loc-chip:hover{border-color:var(--faint)}.loc-b[disabled]{opacity:.5;cursor:not-allowed}
+@media (hover:hover){.loc-b:hover,.loc-chip:hover{border-color:var(--faint)}}.loc-b[disabled]{opacity:.5;cursor:not-allowed}
 .loc-b:focus-visible,.loc-plus:focus-visible,.loc-chip:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .loc-pb{position:absolute;left:0;right:0;bottom:0;height:2px;background:var(--line)}
 .loc-pb i{display:block;height:100%;background:var(--accent);transition:width .4s var(--ease,ease)}
