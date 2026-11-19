@@ -72,7 +72,7 @@ def pytest_collection_modifyitems(items):
             it.add_marker(pytest.mark.skip(reason="tests a maintainer-only file that is not in the public tree: " + need))
     # These tests prepare or classify a plain folder as a "drive". The app refuses the Mac's own system disk, so they only pass when DIT_TEST_ROOT
     # points to a folder on an EXTERNAL volume (under /Volumes). On a bare clone or a hosted CI runner there is none: skip them, with the reason.
-    root = os.path.realpath(os.environ.get("DIT_TEST_ROOT") or "")
+    root = os.path.realpath(os.environ["DIT_TEST_ROOT"]) if os.environ.get("DIT_TEST_ROOT") else ""
     if not root.startswith("/Volumes/"):
         why = pytest.mark.skip(reason="needs DIT_TEST_ROOT on an external volume (the app refuses the system disk as a drive)")
         for it in items:
