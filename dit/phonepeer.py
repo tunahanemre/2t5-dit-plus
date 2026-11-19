@@ -164,4 +164,6 @@ def forward(slot, verb, args, origin, rid):
         return 503, {"error": "That Mac did not answer (%s), so nothing was confirmed. Look at it before you try again." % e, "away": True}
     with _CL:
         _CACHE.pop(slot, None)
+    if code in (404, 405, 501) and isinstance(j, dict) and j.get("error") in (None, "", "not found"):      # the other Mac has no such route: an older DIT+ that cannot take actions from here yet (mixed versions)
+        return 501, {"error": "That Mac runs an older DIT+ that cannot take this action yet, so nothing was done. Update DIT+ on it.", "older": True, "away": False}
     return code, (j if isinstance(j, dict) else {"error": "unexpected answer"})
