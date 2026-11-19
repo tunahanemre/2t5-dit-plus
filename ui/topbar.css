@@ -1,0 +1,35 @@
+/* 2T5 shared UI kit: top bar, icon buttons, tab bar, external-link helper (round 2: K-B1, K-B6, K-B7, K-B8). Needs tokens.css.
+   <header class="kit-topbar"><h1 class="kit-topbar__title">Name</h1><span class="kit-topbar__dot"></span><button class="kit-icon-btn">..</button> x at most 2 <button class="kit-icon-btn">...</button></header>
+   height calc(56px + var(--safe-top)), padding-top var(--safe-top); icon buttons 44 px with a built-in 8 px gap; fixed height, so a tab
+   switch never moves the bar. Slots: title, status dot, at most 2 icon buttons, one "..." button. */
+@layer kit-reset, kit-base, kit-theme;
+
+@layer kit-base {
+  .kit-topbar {
+    position: sticky; top: 0; z-index: 50; box-sizing: border-box;
+    display: flex; align-items: center; gap: 8px;
+    height: var(--topbar-h); min-height: var(--topbar-h);
+    padding: var(--safe-top) max(16px, env(safe-area-inset-right, 0px)) 0 max(16px, env(safe-area-inset-left, 0px));
+    background: var(--color-background-body); color: var(--color-text-primary);
+    border-bottom: 1px solid var(--color-border);
+  }
+  .kit-topbar__title { flex: 1 1 auto; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 700 17px/1.2 var(--font-sans); }
+  .kit-topbar__dot { flex: none; width: 10px; height: 10px; border-radius: var(--radius-full); background: var(--color-success); }
+  .kit-topbar__dot[data-state="warn"] { background: var(--color-warning); }
+  .kit-topbar__dot[data-state="bad"] { background: var(--color-error); }
+  .kit-icon-btn {
+    box-sizing: border-box; flex: none; display: inline-flex; align-items: center; justify-content: center;
+    width: 44px; height: 44px; min-width: 44px; margin: 0; padding: 0;
+    border: 1px solid transparent; border-radius: 0; background: transparent; color: var(--color-text-secondary); cursor: pointer;
+  }
+  .kit-icon-btn svg { width: 20px; height: 20px; }
+  .kit-icon-btn[aria-expanded="true"] { background: var(--color-background-raised); border-color: var(--color-border); color: var(--color-text-primary); }
+  @media (hover: hover) { .kit-icon-btn:hover { background: var(--color-background-raised); color: var(--color-text-primary); } }
+
+  /* K-B6: a bottom tab bar whose items read 8 px apart and stay 44+ px high; each item still fills its share of the bar */
+  .kit-tabbar { display: flex; gap: 8px; box-sizing: border-box; padding: 0 8px; }
+  .kit-tabbar > * { flex: 1 1 0; min-width: 0; min-height: 44px; }
+
+  /* K-B8: link that opens a new tab; ext.js adds the accessible name "Open <name> in a new tab" */
+  .kit-ext__sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}

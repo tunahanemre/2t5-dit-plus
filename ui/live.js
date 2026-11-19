@@ -206,8 +206,8 @@
   function tick() {
     const t = $('#pulse-t'), p = $('#pulse'); if (!t) return;
     const s = Math.round((Date.now() - lastAt) / 1000);
-    p.classList.toggle('off', down || !lastAt);
-    t.textContent = down ? 'Reconnecting' : !lastAt ? 'Connecting' : s < 3 ? 'Updated just now' : 'Updated ' + s + ' s ago';
+    const dn = down || (typeof S !== 'undefined' && S.down); p.classList.toggle('off', dn || !lastAt);
+    t.textContent = dn ? 'Reconnecting' : !lastAt ? 'Connecting' : s < 3 ? 'Updated just now' : 'Updated ' + s + ' s ago';
   }
   setInterval(tick, 1000);
   /* a hidden tab closes the stream (the server stops building 5 snapshots a second for nobody) and animations pause; showing it again reconnects */

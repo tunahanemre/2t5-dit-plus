@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" content="#06070A"><!-- theme.js keeps the color in step with the chosen theme -->
 <title>2T5 DIT+</title>
+<script src="/early.js"></script><script src="/safetop.js"></script><!-- Home Screen: 59 px under the status bar when iOS reports 0 -->
 <!-- BRAND:begin favicon (app icon) --><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="2T5 DIT+"><link rel="apple-touch-icon" href="/assets/brand/apple-touch-icon.png"><link rel="icon" type="image/svg+xml" href="/assets/brand/favicon.svg"><link rel="icon" type="image/png" sizes="32x32" href="/assets/brand/favicon-32.png"><link rel="manifest" href="/manifest.json"><!-- BRAND:end -->
 <link rel="stylesheet" href="/tokens.css"><link rel="stylesheet" href="/theme.css"><!-- shared ui-kit three themes -->
 <link rel="stylesheet" href="/app.css">
@@ -39,6 +40,8 @@
 <script src="/window-token.js"></script><script src="/theme.js" data-key="dit-theme" data-migrate="light:blue"></script><script src="/projswitch.js"></script>
 <link rel="stylesheet" href="/kit-noscroll.css"><!-- NO SCROLLBARS -->
 <link rel="stylesheet" href="/focus.css"><script src="/input-modality.js"></script><!-- KIT ROUND 2 (K-B3): the focus ring no rule of ours can remove -->
+<link rel="stylesheet" href="/conn.css"><link rel="stylesheet" href="/topbar.css"><!-- kit round 2: connection strip, link helper -->
+<link rel="stylesheet" href="/phonefix.css"><!-- LAST: phone and desktop fixes of the 2026-11-19 scan (fields 16 px, targets 44 px, compact tiles, tab bar 49 px, no layout shift) -->
 
 </head>
 <body>
@@ -78,7 +81,7 @@
   <div class="ro" id="rob" hidden>This page is read-only from here. Do it on the Mac the cards are plugged into.</div>
   <div class="bars-gap" id="barsgap" aria-hidden="true"></div>
   <div class="phead" id="phead"></div>
-  <main id="main"><div class="boot-mark" role="status"><span class="mk" aria-hidden="true"></span>Starting 2T5 DIT+</div><!-- BRAND: loading mark, replaced by the first screen --></main>
+  <main id="main" data-kit-data><div class="boot-mark" role="status"><span class="mk" aria-hidden="true"></span>Starting 2T5 DIT+</div><!-- BRAND: loading mark, replaced by the first screen --></main>
 </div>
 <div class="undo" id="undo" role="status" aria-live="polite" hidden></div><!-- Undo + toast sit on <body>, outside the .app stacking context, so a drawer scrim never covers the Undo button (Collections drawer) -->
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
@@ -133,6 +136,8 @@
 <script src="/macs.js"></script><!-- MACS: header icons (one per Mac), tooltip, Tailscale popup, name of this Mac (before shell.js) -->
 <script src="/shell.js"></script><!-- UI2: rail, Settings pages, link icon, collapsible groups, phone More sheet -->
 <script src="/railorder.js"></script><script src="/colresize.js"></script><script src="/hdrsum.js"></script><!-- RAIL ORDER: re-order the left tabs (drag, Option+arrows, menu), Settings > Layout (after shell.js) -->
+<script src="/ext.js"></script><script src="/conn.js"></script><script src="/sheet.js"></script><!-- kit round 2: external links, connection strip, sheet focus trap -->
 <script src="/boot.js"></script>
+<script src="/kit-boot.js" data-sw="/sw.js"></script><!-- service worker + calm offline page (kit round 2, K-02) -->
 </body>
 </html>

@@ -28,7 +28,7 @@
       fetch('/api/health', { cache: 'no-store' }).then((r) => r.json()).then((h) => { const v = d.el && d.el.querySelector('#a-ver'); if (v && h && h.version) v.textContent = 'Version ' + h.version; }).catch(() => {});
       return d;
     }
-    window.open('https://2t5.co', '_blank', 'noopener');
+    { const a = document.createElement('a'); a.href = 'https://2t5.co'; a.target = '_blank'; a.rel = 'noopener noreferrer'; document.body.appendChild(a); a.click(); a.remove(); }   /* an anchor, not window.open */
   }
   document.addEventListener('click', (e) => {
     const a = e.target.closest && e.target.closest('[data-brand-link]');

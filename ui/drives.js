@@ -68,7 +68,16 @@
     const all = [...items, ...stay];
     box.__last = Object.fromEntries(all.map((d) => [d.drive_key, d]));
     box.innerHTML = all.map(tileHtml).join('');
+    try { box.style.minHeight = ''; localStorage.setItem('dit-dvt-h', JSON.stringify({ n: all.length, h: box.offsetHeight })); } catch (e) {}      /* the measured height is the next page's reservation */
   }
+  /* NO LAYOUT SHIFT (DIT-ST-02): the state already says how many drives wait for a role; the box is made at once at the height those tiles had last time, so the cards under it do not jump when they arrive */
+  window.__dvReserve = () => {
+    try {
+      const n = (S.st && S.st.drives_pending) | 0, h = $('#cards-h'); if (!n || !h || $('#dv-tiles')) return;
+      let est = n * 200; try { const m = JSON.parse(localStorage.getItem('dit-dvt-h') || 'null'); if (m && m.n === n && m.h > 0) est = m.h; } catch (e) {}
+      const box = document.createElement('div'); box.className = 'grid'; box.id = 'dv-tiles'; box.style.minHeight = est + 'px'; h.insertAdjacentElement('afterend', box);
+    } catch (e) {}
+  };
   async function fetchPending() {
     lastFetch = Date.now();
     try { const r = await fetch('/api/drives/pending'); if (!r.ok) throw 0; const j = await r.json(); list = (Array.isArray(j) ? j : j.drives || j.pending || []).slice().sort((a, b) => (a.seen_at || '').localeCompare(b.seen_at || '')); }

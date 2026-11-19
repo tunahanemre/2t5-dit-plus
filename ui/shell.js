@@ -24,8 +24,22 @@
     if (!more || !sheet) return;
     if (o) buildSheet();
     sheet.hidden = !o; more.setAttribute('aria-expanded', String(!!o));
+    /* a bottom sheet on a phone (kit sheet.js): scrim, focus trap + inert behind it, Esc and swipe-down close, focus back to More (DIT-CTL-04) */
+    const phone = matchMedia('(max-width:760px)').matches;
+    let sc = document.getElementById('msc');
+    if (o && phone) {
+      if (!sc) { sc = document.createElement('div'); sc.id = 'msc'; sc.className = 'msc'; document.body.appendChild(sc); sc.addEventListener('click', () => sheetOpen(false)); }
+      sc.hidden = false;
+      if (window.KitSheet && !sheet._trap) sheet._trap = KitSheet.trap(sheet, { onClose: () => sheetOpen(false), opener: more, label: 'More' });
+    } else {
+      if (sc) sc.hidden = true;
+      if (sheet._trap) { const t = sheet._trap; sheet._trap = null; t.release(); }
+    }
     if (o) { const cur = sheet.querySelector(`[data-go="${(window.TABOF && TABOF[S.view]) || ''}"]`); (cur || sheet.firstElementChild).focus(); }
   }
+  /* swipe down on the sheet past 70 px closes it */
+  (() => { let y0 = null; sheet.addEventListener('touchstart', (e) => { y0 = e.touches[0].clientY; }, { passive: true });
+    sheet.addEventListener('touchend', (e) => { if (y0 != null && e.changedTouches[0].clientY - y0 > 70) sheetOpen(false); y0 = null; }, { passive: true }); })();
   if (more) {
     more.addEventListener('click', (e) => { e.stopPropagation(); sheetOpen(sheet.hidden); });
     sheet.addEventListener('click', () => { sheetOpen(false); });
@@ -40,7 +54,7 @@
   document.addEventListener('dit-view', (e) => {
     if (!more) return;
     const ov = $$('.tab[data-ov]').some((t) => t.dataset.v === e.detail.tab); more.setAttribute('aria-selected', String(ov));
-    if (sheet) sheet.hidden = true; more.setAttribute('aria-expanded', 'false');
+    if (sheet && !sheet.hidden) sheetOpen(false); more.setAttribute('aria-expanded', 'false');
   });
 
   /* ---------- collapsible groups ---------- */

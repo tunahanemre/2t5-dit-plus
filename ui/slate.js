@@ -335,9 +335,10 @@
     $('#main').innerHTML = `<div class="lib-bar">${X.sel}<input id="lq" type="search" value="${esc(L.q)}" aria-label="Search clips" placeholder="Search clips: name, camera, scene, caption, codec, checksum. Filters: kind:sound qc:clipping scene:12 take:3 circled:yes wild:yes state:unmatched" autocomplete="off"><span class="muted small" id="lcount" aria-live="polite"></span><button type="button" class="btn" id="lmore" hidden>Show more</button>
       <span class="subnav" id="lkind" role="group" aria-label="Show">${KINDS.map(([v, l]) => `<button type="button" data-kind="${v}" aria-pressed="${v === L.kind}">${l}</button>`).join('')}</span>
       <button type="button" class="btn" id="lwait" aria-pressed="false" hidden>Waiting for an agent (0)</button>
-      ${X.col}<button class="btn" id="lgrid" aria-pressed="false">Grid</button>${X.snd}<button class="btn" id="lall">Select all</button><button class="btn pri" id="lexport">Export...</button></div>
+      ${X.col}<button class="btn" id="lgrid" aria-pressed="false">Grid</button>${X.snd}<button class="btn" id="lall">Select all</button><button class="btn pri" id="lexport">Export...</button><button type="button" class="btn lbar-more" id="lbarmore" aria-expanded="false" aria-controls="lq" aria-label="More controls: find objects, collections, grid, select all">More</button></div>
       <div class="lib-wrap" id="libwrap"><div class="lib-main"><div id="lmsg" class="note" hidden></div><div class="colbar" id="colbar"></div><div id="lib"><span class="skel"></span><span class="skel"></span></div></div></div>`;
     if (window.DITClips2) { DITClips2.wire($('#main')); DITClips2.loadCols(); }
+    { const lb = $('#lbarmore'); if (lb) lb.onclick = () => { const o = $('.lib-bar').classList.toggle('open'); lb.setAttribute('aria-expanded', String(o)); }; }      /* phone: search, Export and "More" on one row; the rest opens under it */
     $('#lq').addEventListener('input', debounce(() => { L.q = $('#lq').value; load().catch((e) => KIT.say($('#lmsg'), e.message, 'bad')); }, 250));
     const main = $('#main');
     main.onchange = (e) => {

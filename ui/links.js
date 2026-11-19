@@ -5,6 +5,7 @@
    Exposes DITLinks.{buttons, openReport, openPage, openExternal, native}. Classic script; needs nothing else. */
 (() => {
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const tab = (u) => { const a = document.createElement('a'); a.href = u; a.target = '_blank'; a.rel = 'noopener noreferrer'; document.body.appendChild(a); a.click(); a.remove(); };   /* an anchor, not window.open */
   const shell = () => (window.go && window.go.main && window.go.main.Shell) || null;
   let probed = null;                                   // null = asking, true = the Go shell answers /_native/shell, false = a normal browser
   const native = () => !!shell() || probed === true || (probed === null && !!window.runtime && !!window.runtime.BrowserOpenURL);
@@ -75,7 +76,7 @@
     }
     // a normal browser: a new tab for HTML / PDF, a download for JSON / CSV
     if (dl) { const a = document.createElement('a'); a.href = '/api/report/' + id + '?download=1'; a.download = name || ''; document.body.appendChild(a); a.click(); a.remove(); }
-    else window.open('/api/report/' + id, '_blank', 'noopener');
+    else tab('/api/report/' + id);
     if (btn) state(btn, 'done', dl ? 'Downloading' : 'Opened');
     return { ok: true, action: 'browser' };
   }
@@ -87,9 +88,9 @@
       if (window.runtime && window.runtime.BrowserOpenURL && /^https:/i.test(url)) { window.runtime.BrowserOpenURL(url); return { ok: true }; }
       say((r && r.error) || 'Could not open that link.', '', 'bad'); return r;
     }
-    window.open(url, '_blank', 'noopener'); return { ok: true };
+    tab(url); return { ok: true };
   }
-  const openPage = (path) => (native() ? openExternal(path) : (window.open(path, '_blank', 'noopener'), Promise.resolve({ ok: true })));   // path = a page of this server
+  const openPage = (path) => (native() ? openExternal(path) : (tab(path), Promise.resolve({ ok: true })));   // path = a page of this server
 
   document.addEventListener('click', (e) => {
     const t = e.target.closest && e.target.closest('[data-rl-reveal], a[data-rl], a[href]');

@@ -266,10 +266,12 @@ window.DITCards = { repatch: () => { if (S.st && $('#grid')) patchCards(S.st.car
 /* ---------- views ---------- */
 async function viewOffload() {
   const m = $('#main'); if (!S.st) await poll(); const st = S.st;
+  if (!st || !Array.isArray(st.cards)) throw new TypeError('state missing');       /* the server did not answer: the page shows the calm "could not load" line, never a script error */
   m.innerHTML = `<div class="pgh"><h1 style="margin:0;font-size:var(--t4)">Offload</h1><span class="chip sf-day" id="sf-day" title="Cards of this shooting day that are verified and signed off as cleared to format in the camera"></span><span class="pulse" id="pulse" role="status"><i></i><span id="pulse-t">Live</span></span></div><div id="livemain"></div><div id="newcard"></div><div id="banner"></div>
     <h2 class="sec" id="cards-h">Cards and drives</h2><div class="grid" id="grid"></div><h2 class="sec">Earlier offloads</h2><div class="muted small hid-line" id="hid-line" style="visibility:hidden"><span id="hid-t">&nbsp;</span> <button type="button" class="btn link" id="hid-b" data-a="hidtoggle" aria-controls="hid-rows" aria-expanded="false" tabindex="-1">Show</button></div><div id="hid-rows"></div><div id="recent"></div>`;
   $('#hid-b').onclick = hidToggle;
-  S.sig.clear(); patchCards(st.cards); recent(st); banner(st); if (S.showHidden) hidRows();
+  S.sig.clear(); patchCards(st && st.cards ? st.cards : []); recent(st || {}); banner(st || {}); if (S.showHidden) hidRows();
+  if (window.__dvReserve) window.__dvReserve();                                  /* room for the drives that wait for a role, before they arrive (no layout shift) */
   if (window.__live) window.__live.mount();
 }
 function recent(st) {
@@ -453,7 +455,12 @@ async function show(v) {
   const sk = setTimeout(() => { seen.disconnect(); if (!done && my === navId && !drawn) m.innerHTML = '<span class="skel"></span><span class="skel"></span><span class="skel"></span>'; }, 300);       /* nothing that takes under 300 ms shows a placeholder */
   const pj0 = String(S.st && S.st.project ? S.st.project.id : ''), again = m.dataset.pv === v && m.dataset.pj === pj0 && window.DITKeep ? DITKeep.snap(m) : null;      /* never carried to another project */                  /* the same page drawn again (a revalidation, a second tab click): what he typed comes back */
   try { await VIEWS[v](); if (again && my === navId) DITKeep.restore(m, again); m.dataset.pv = v; m.dataset.pj = pj0; }
-  catch (e) { if (my === navId) m.innerHTML = `<div class="note bad"><b>This page did not load.</b> <span class="muted">${esc(e.message)}</span> <button class="btn" data-a="retryview">Try again</button></div>`; }
+  catch (e) {
+    /* a script error ("null is not an object (evaluating 'st.cards')") is never shown to him: one calm sentence per page, Retry on its own line (DIT-ST-01) */
+    const jsErr = e instanceof TypeError || e instanceof ReferenceError || e instanceof SyntaxError || e instanceof RangeError;
+    const nm = { offload: 'offload', reports: 'reports', setup: 'setup', alerts: 'alerts', system: 'system' }[v] || (($(`.tab[data-v="${v}"] .tl`) || {}).textContent || 'this').toLowerCase();
+    if (my === navId) m.innerHTML = `<div class="note bad"><b>The ${esc(nm)} page could not load.</b> <span class="muted">${jsErr ? 'The DIT server did not answer.' : esc(e.message)}</span><div class="err-act"><button class="btn" data-a="retryview">Try again</button></div></div>`;
+  }
   finally { done = true; clearTimeout(sk); seen.disconnect(); }
   stackify();
 }
@@ -473,6 +480,7 @@ new MutationObserver(debounce(stackify, 60)).observe($('#main') || document.body
 /* ---------- connection and header ---------- */
 function renderConn() {
   const c = $('#conn');
+  if (window.KitConn) { c.hidden = true; if (S.down) KitConn.fail(); else KitConn.ok(); return; }       /* ONE connection strip (kit conn.js): live, reconnecting, offline with the age; the data under it dims */
   if (!S.down) { c.hidden = true; return; }
   const s = S.okAt ? Math.max(0, Math.round((Date.now() - S.okAt) / 1000)) : null;
   c.hidden = false; c.innerHTML = `<span class="ctext"><b>Lost connection.</b>${s == null ? '' : ' Last update ' + (s < 5 ? 'just now' : s + ' s ago') + '.'} Retrying.</span>`;

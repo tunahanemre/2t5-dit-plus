@@ -1,0 +1,155 @@
+/* PHONE + DESKTOP FIXES of the 2026-11-19 scan (verification, phone-scan/fix/dit.md) and kit round 2 (follow-up). Loaded LAST: it wins over every older file.
+   Ids in the comments are the scan's (DIT-A11Y-01 ...). */
+
+:root{--bar:49px;--fab-h:0px}
+
+/* ---------- fields: 16 px on a phone (iOS never zooms), an edge that reads 3:1 (DIT-A11Y-01, A11Y-09) ---------- */
+input,select,textarea{border:1px solid var(--color-border-field)}
+input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]),select,textarea{border-color:var(--color-border-field)}
+@media (max-width:760px){
+  input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]),select,textarea,.ch-sel,#lq,#lfind,#np,#npc,#npg{font-size:16px!important;min-height:44px}
+}
+/* the edge of a field never moves on focus: the kit ring (focus.css, an outline) is the cue, not a faint shadow (DIT-A11Y-08) */
+input:focus,select:focus,textarea:focus{box-shadow:none}
+
+/* ---------- touch: a 44 px check target, 8 px between neighbors (DIT-A11Y-02, A11Y-04, CTL-03) ---------- */
+@media (max-width:760px){
+  input[type=checkbox],input[type=radio]{width:24px;height:24px;min-width:24px;margin:10px;transform:scale(1.8333);transform-origin:center}   /* 44 px hit box, layout 44 px */
+  .chk,.swt{gap:12px}
+  .top{gap:8px;padding-left:max(10px,env(safe-area-inset-left));padding-right:max(10px,env(safe-area-inset-right))}
+  .top .macs{--mx-w:44px;gap:8px;width:auto;flex:none}
+  .top .macs[data-count="3"],.top .macs[data-count="4"],.top .macs[data-count="5"]{width:auto}
+  .top .macs>.mac-ic{flex:none;min-width:44px;width:44px;height:44px}
+  .mac-ic .mx-svg{width:22px;height:18px}
+  .mac-ic.self::after{bottom:8px}
+  .top .ibtn{flex:none;width:44px;height:44px}
+  #stp-sub,.stp .sub{overflow-wrap:anywhere}
+  a.lnk,.ft a{display:inline-flex;align-items:center;min-height:44px}
+}
+@media (min-width:761px){
+  /* desktop: every control is at least 36 px (DIT-A11Y-03) */
+  .btn,select,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]),.ibtn,button.chip,.subnav button,.seg span,.linkbtn{min-height:36px}
+  input[type=checkbox],input[type=radio]{width:18px;height:18px}
+  .chk,.swt{min-height:36px}
+  .sgrip,.grip,.cl-t,button.linkbtn,.linkbtn,details>summary,summary{min-height:36px!important}
+  .sgrip,.grip,.cl-t{min-width:36px}
+  details>summary{display:flex;align-items:center}
+  .cl-t,.sgrip{align-self:center}
+}
+
+/* ---------- bottom tab bar: 49 px + inset, sentence case 11 px, the selected tab is a colored icon and label only (DIT-LAY-05, STD-02) ---------- */
+@media (max-width:760px){
+  .tabs{gap:8px;padding:0 8px env(safe-area-inset-bottom);height:calc(var(--bar) + env(safe-area-inset-bottom));box-sizing:border-box;border-top:1px solid var(--line)}
+  .tab{flex:1 1 0;min-width:0;height:var(--bar);min-height:44px;gap:2px;padding:0;font:600 11px/1.1 var(--sans);letter-spacing:0;text-transform:none;border:0;background:none;color:var(--muted)}
+  .tab .ic{width:22px;height:22px}
+  .tab .tl{text-transform:none;letter-spacing:0;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+  .tab[aria-selected="true"],.tab-more[aria-selected="true"]{background:none;border:0;color:var(--accent-text,var(--accent))}
+  .tab[aria-selected="true"] .tl{font-weight:700}
+  main{padding-bottom:calc(var(--bar) + env(safe-area-inset-bottom) + 24px)}
+  .undo,.toast{bottom:calc(var(--toast-inset,16px) + var(--bar) + var(--fab-h) + env(safe-area-inset-bottom))}     /* the toast clears the tab bar (K-06) */
+  .tabs .tab:focus-visible{outline-offset:-3px}
+}
+/* the More sheet: a bottom sheet with a handle, sentence-case rows, a scrim (DIT-CTL-04) */
+.msc{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.5)}.msc[hidden]{display:none}
+@media (max-width:760px){
+  .msheet{left:0;right:0;bottom:0;min-width:0;z-index:62;padding:8px 0 calc(8px + env(safe-area-inset-bottom));max-height:80dvh;overflow:auto;border-width:1px 0 0}
+  .msheet::before{content:"";display:block;width:36px;height:4px;margin:0 auto 4px;background:var(--color-border-field);flex:none}
+  .ms-i{height:48px;font:600 16px var(--sans);letter-spacing:0;text-transform:none}
+}
+
+/* ---------- header: fixed height 56 + the status-bar inset, padding-top = the inset (DIT-LAY-04) ---------- */
+@media (max-width:760px){
+  :root{--hdr-h:calc(56px + var(--safe-top))}
+  .app>.top{height:var(--hdr-h);padding-top:var(--safe-top);box-sizing:border-box}
+  #proj{min-width:0;flex:1 1 0;padding:0 8px}
+  .top .brand{padding:0;letter-spacing:.04em;gap:6px}
+  .top .brand .b-txt{letter-spacing:.04em}
+}
+
+/* ---------- Offload on a phone: compact tiles (DIT-DEN-02, LAY-03; 011) ---------- */
+@media (max-width:760px){
+  .dc{padding:12px;gap:6px}
+  .dc .state{min-height:0;line-height:1.3}
+  .dc h3{gap:6px}
+  /* drive tile: name + chips, status, free space, actions, then the Details row; ONE setup message (the card says it, the drive does not repeat it) */
+  #grid.grid>.dc.dr,#grid.grid>.dc.dr.drv{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"m m" "s s" "f d";row-gap:4px;column-gap:8px;align-items:center}
+  #grid.grid>.dc.dr .note.info,#grid.grid>.dc.dr .where+.note{display:none}
+  .dc.dr .ds{display:flex;flex-direction:column;gap:4px}
+  .dc.dr>.ds>:first-child{min-height:0}
+  #grid.grid>.dc.dr h3{grid-template-rows:auto;min-height:44px}
+  .dc.dr .dd{margin:0}
+  .dc.dr .dd summary,.dc .sec2>summary{min-height:44px;display:flex;align-items:center;padding:0 4px}
+  button.grip{width:44px;height:44px;min-width:44px}
+  button.linkbtn{min-height:44px}
+  .dc>.foot .btn{flex:1 1 calc(50% - 8px)}
+  .dvt-btns{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .dvt-btns .btn{width:100%}
+  .dvt{padding:12px}
+  .cs-setup details.sec2,.cs-setup p.muted.small{margin-top:8px}
+  .ch-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .ch-box{padding:8px;min-width:0}
+  .ch-st{min-height:0}
+  .dc .foot{padding-top:6px;gap:8px}
+  .dc .foot:empty{display:none}
+  /* the card panel: the "setup needed" note repeats the state line above it */
+  .cs-setup>.note.warn{display:none}
+  .cs-setup{gap:8px}
+  .cs-setup .ch{gap:6px}
+  .pgh{min-height:40px}
+  h2.sec{margin:var(--s4) 0 var(--s2)}
+}
+
+/* ---------- Clips on a phone: ONE search row (search, Export, More), the Show switch under it; the rest opens with More (DIT-LAY-01, CTL-05, DEN-01; ) ---------- */
+.lbar-more{display:none}
+@media (max-width:760px){
+  .lib-bar{gap:8px}
+  .lib-bar #lq{order:1;flex:1 1 0;min-width:0;max-width:none}
+  .lib-bar #lexport{order:2;flex:none}
+  .lib-bar .lbar-more{display:inline-flex;order:3;flex:none}
+  .lib-bar #lkind{order:4;flex:1 1 100%;display:flex}
+  .lib-bar #lkind button{flex:1 1 0;white-space:nowrap}
+  .lib-bar #lcount{order:5}
+  .lib-bar:not(.open)>:not(#lq):not(#lexport):not(.lbar-more):not(#lkind):not(#lcount):not(#lmore){display:none}
+  .lib-bar.open>:not(#lq):not(#lexport):not(.lbar-more):not(#lkind):not(#lcount){order:6}
+  .lib-bar .loc-bar-go{flex:1 1 100%;width:100%}
+  .lib-bar .lbar-more[aria-expanded="true"]{background:var(--surface2);border-color:var(--accent)}
+}
+.lib-bar #lkind button{white-space:nowrap}
+
+/* ---------- no layout shift: reserve the boxes that fill in after the first paint (DIT-ST-02) ---------- */
+html[data-v0="settings"] #phead,html[data-v0="settings"] #phead:empty,html[data-v0="sync"] #phead,html[data-v0="sync"] #phead:empty,body[data-tab="settings"] #phead,body[data-tab="sync"] #phead{display:block;box-sizing:border-box;min-height:68px}    /* the page-head row of Settings and Sync is drawn after the first paint */
+.macs{min-width:calc(var(--mx-w,32px)*2 + 8px)}
+@media (max-width:760px){.top .macs{min-width:96px;min-height:44px}}
+#grid:empty{min-height:160px}
+#main{min-height:60vh}
+.skel{display:block;height:96px;margin:0 0 12px;background:linear-gradient(90deg,var(--surface),var(--surface2),var(--surface));background-size:200% 100%}
+@media (prefers-reduced-motion:no-preference){.skel{animation:skelp 1.4s linear infinite}@keyframes skelp{to{background-position:-200% 0}}}
+.err-act{margin-top:var(--s2)}
+.err-act .btn{min-height:44px}
+
+/* ---------- 200% zoom: nothing is wider than the window, labels break, tab rows wrap (DIT-A11Y-05, line 5) ---------- */
+@media (max-width:320px){
+  .tabs{flex-wrap:wrap;height:auto;min-height:calc(var(--bar) + env(safe-area-inset-bottom))}
+  .tab{flex:1 1 56px}
+  .tab .tl{white-space:normal;overflow-wrap:anywhere;text-align:center}
+  .top{flex-wrap:wrap;height:auto;min-height:var(--hdr-h)}
+  .btn,.chip,.subnav button{white-space:normal;overflow-wrap:anywhere;height:auto;min-height:44px}
+  .row{flex-wrap:wrap}
+  .dc,.panel,.note{min-width:0;overflow-wrap:anywhere}
+  .subnav{display:flex;flex-wrap:wrap}.subnav button{flex:1 1 40%}
+  main{padding-left:8px;padding-right:8px}
+  #main :is(label,.f,.px-fld,.px-tile,.pcard,select,input,textarea,.chip,.sf-day,.note,.panel,.dc,button,summary,span.ex,td,th){max-width:100%;min-width:0;box-sizing:border-box}
+  #main .chip,#main .sf-day,#main button,#main td,#main th{white-space:normal;overflow-wrap:anywhere}
+  #main table{table-layout:auto;max-width:100%}
+  #main td.evs,#main .evs,#main .evc{white-space:normal}
+  #main .px-tile b,#main .px-tile .ex{white-space:normal;overflow-wrap:anywhere}
+  #main :is(.pd-grid,.px-grid,.row,.tiles){grid-template-columns:minmax(0,1fr)}
+  #main :is(div,section,article,label,button,table,form,p,h4){min-width:0!important;max-width:100%}
+  #main [class*="grid"],#main .rules,#main .px-tiles{grid-template-columns:minmax(0,1fr)!important}
+}
+.subnav button,.seg span{white-space:nowrap}
+@media (max-width:320px){.subnav button,.seg span{white-space:normal}}
+
+/* ---------- leftovers ---------- */
+.lsnd.off{opacity:1;color:var(--muted)}                         /* "Sound cards" was dimmed by opacity (contrast, DIT-A11Y-07) */
+.ft a[href*="2t5.co"],a[href="https://2t5.co"]{display:inline-flex;align-items:center;min-height:44px;min-width:44px}
