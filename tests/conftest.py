@@ -54,7 +54,10 @@ NEEDS_EXTERNAL_VOLUME = {
 
 
 NEEDS_MAINTAINER_FILE = {"test_n11_install_refuses_a_non_dual_active_or_dirty_tree": "bin/install.sh",
-                         "test_docs_and_locate_files_pass_public_leak_gate_and_wording_rules": "scripts/export-public.py"}
+                         "test_docs_and_locate_files_pass_public_leak_gate_and_wording_rules": "scripts/export-public.py",
+                         "test_install_refuses_while_an_offload_is_running": "bin/install.sh",
+                         "test_scripts_have_valid_syntax_and_no_offline_go_trap": "bin/install.sh",
+                         "test_no_backup_copies_or_personal_interpreter_are_tracked": "bin/install.sh"}
 # whole files that only make sense with real drives on an external volume (they format and erase disk images); see NEEDS_EXTERNAL_VOLUME_FILES below
 NEEDS_EXTERNAL_VOLUME_FILES = {"test_card_format.py", "test_format_copies.py", "test_format_drive.py", "test_format_flow.py", "test_format_routes.py", "test_format_rr_fixes.py"}
 
