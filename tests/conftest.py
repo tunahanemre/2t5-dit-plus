@@ -62,6 +62,7 @@ NEEDS_MAINTAINER_FILE = {"test_n11_install_refuses_a_non_dual_active_or_dirty_tr
                          "test_everything_present_is_all_ok_and_the_contract_shape": "bin/install.sh",
                          "test_each_item_faked_missing": "bin/install.sh",
                          "test_dock_tile_is_renamed_in_place": "launcher/dock_rename.py",
+                         "test_overlay_text_lists_every_verb_with_a_description_and_passes_the_leak_scan": "packaging/leak-patterns.txt",
                          "test_dependencies_md_is_generated_from_the_code_and_is_current": "bin/install.sh"}
 # whole files that only make sense with real drives on an external volume (they format and erase disk images); see NEEDS_EXTERNAL_VOLUME_FILES below
 NEEDS_EXTERNAL_VOLUME_FILES = {"test_card_format.py", "test_format_copies.py", "test_format_drive.py", "test_format_flow.py", "test_format_routes.py", "test_format_rr_fixes.py"}
