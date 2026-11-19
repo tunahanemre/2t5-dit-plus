@@ -21,7 +21,7 @@ For working DoPs and DITs. MIT licence. English only.
 | What | Needed |
 |---|---|
 | Mac | Apple silicon (M1 or later). Intel Macs are not supported |
-| macOS | 12 (Monterey) or later |
+| macOS | 14 (Sonoma) or later |
 | Disk space | about 300 MB for the app, plus room for your footage |
 | Python, ffmpeg, the program parts | included in the app. Nothing to install |
 | RED R3D (optional) | Rosetta, and the RED decoder, which the app downloads for you on request (about 216 MB) |
@@ -39,7 +39,7 @@ For working DoPs and DITs. MIT licence. English only.
    3. Confirm with your password or Touch ID, then open the app again and click **Open**.
 4. You only do this once. After that the app opens normally.
 
-On macOS 14 and earlier you can instead Control-click the app, choose Open, then Open again. On macOS 15 and later that shortcut does not work.
+On macOS 14 you can instead Control-click the app, choose Open, then Open again. On macOS 15 and later that shortcut does not work.
 Prefer Terminal? `xattr -dr com.apple.quarantine "/Applications/2T5 DIT+.app"` and then open the app.
 
 The wording of the macOS buttons can differ a little between versions.
@@ -88,7 +88,7 @@ Card rules (folder layout, file names, sidecar files, serial numbers) are writte
 
 ## Honest limits
 
-- Apple silicon and macOS 12 or later only. No Intel build, no Windows, no Linux.
+- Apple silicon and macOS 14 or later only. No Intel build, no Windows, no Linux.
 - Not notarized: macOS asks you to confirm the first start.
 - RED, ARRIRAW and Blackmagic RAW support needs each maker's own decoder or SDK, which you install or let the app fetch from the maker. They are not part of this repository.
 - English only.
