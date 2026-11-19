@@ -2,7 +2,7 @@
 import os, subprocess, sys, tempfile
 
 GATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts", "public-gate.py")
-ID = {"GIT_AUTHOR_NAME": "2T5 Film", "GIT_AUTHOR_EMAIL": "user@example.com", "GIT_COMMITTER_NAME": "2T5 Film", "GIT_COMMITTER_EMAIL": "user@example.com"}
+ID = {"GIT_AUTHOR_NAME": "2T5 Film", "GIT_AUTHOR_EMAIL": "1+x" + "@users.noreply.github.com", "GIT_COMMITTER_NAME": "2T5 Film", "GIT_COMMITTER_EMAIL": "1+x" + "@users.noreply.github.com"}
 
 
 def _git(d, *a, env=None):
