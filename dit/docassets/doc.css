@@ -10,7 +10,7 @@
    Layer: kit-doc, declared after kit-theme, so the print palette beats the on-screen theme regardless of specificity. App CSS stays unlayered and wins. */
 @layer kit-reset, kit-base, kit-theme, kit-doc;
 
-/* Montserrat, OFL 1.1 (LICENSE-THIRD-PARTY.md): ONE variable file per range, weight axis 400..800 (400/500/600/700/800 are all the kit uses).
+/* Montserrat, OFL 1.1 (THIRD-PARTY-NOTICES.md): ONE variable file per range, weight axis 400..800 (400/500/600/700/800 are all the kit uses).
    Linked use: the files sit in doc-assets/fonts/ next to this stylesheet. doc-skeleton.html replaces these two url()s with base64 so a page works from file:// with no network. */
 @font-face { font-family: "Montserrat"; font-style: normal; font-weight: 400 800; font-display: swap;
   src: url("doc-assets/fonts/montserrat-latin.woff2") format("woff2");

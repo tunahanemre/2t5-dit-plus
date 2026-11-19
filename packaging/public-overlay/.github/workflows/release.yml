@@ -4,19 +4,32 @@ on:
     tags: ["v*"]
 
 # Apple silicon only. Ad-hoc signed (no Developer ID, no notarization). Uses only the built-in GITHUB_TOKEN.
-# TODO before the first release: pin each `uses:` to a commit SHA.
+# Every `uses:` is pinned to a commit SHA (the tag is in the comment). The default token can only read; the publish job alone may write.
 permissions:
-  contents: write
-  id-token: write
-  attestations: write
+  contents: read
 
 jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - name: Leak gate over the tree and the history (a hit stops the release)
+        run: python3 scripts/public-gate.py
+
   build:
+    needs: gate
     runs-on: macos-15
     timeout-minutes: 90
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
         with:
           go-version-file: app/go.mod
       - name: Standalone Python 3.12
@@ -31,12 +44,24 @@ jobs:
           export DIT_BUNDLE_OUT="$RUNNER_TEMP/bundle"
           scripts/build-bundle.sh
           echo "BUILD_DIR=$(cat "$RUNNER_TEMP/bundle/LAST")" >> "$GITHUB_ENV"
-      - uses: actions/attest-build-provenance@v1
+      - uses: actions/attest-build-provenance@ef244123eb79f2f7a7e75d99086184180e6d0018 # v1.4.4
         with:
           subject-path: ${{ env.BUILD_DIR }}/*.dmg
-      - name: Publish the release
+      - name: Publish the release (pre-release while the version is 0.x)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --generate-notes \
+          VER="${GITHUB_REF_NAME#v}"
+          HASH="$(grep '\.dmg$' "$BUILD_DIR/SHA256SUMS.txt" | cut -d' ' -f1)"
+          {
+            echo "**Pre-release.** We have run it on our own Macs only. Please tell us what misbehaves on yours."
+            echo
+            echo "2T5 DIT+ $VER: a free Mac app that offloads camera cards with verified copies. Apple silicon, macOS 14 or later. Not notarized: see the README for the Open Anyway steps."
+            echo
+            echo "SHA-256 of the disk image: \`$HASH\` (also in SHA256SUMS.txt)."
+            echo
+            echo "Changes: see CHANGELOG.md."
+          } > "$RUNNER_TEMP/notes.md"
+          PRE=""; case "$VER" in 0.*|*-*) PRE="--prerelease";; esac
+          gh release create "$GITHUB_REF_NAME" $PRE --title "2T5 DIT+ $VER" --notes-file "$RUNNER_TEMP/notes.md" \
             "$BUILD_DIR"/*.dmg "$BUILD_DIR"/*.zip "$BUILD_DIR"/SHA256SUMS.txt

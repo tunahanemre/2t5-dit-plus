@@ -151,9 +151,6 @@ def test_new_files_on_the_card_copy_only_the_new_ones_as_the_next_roll(w):
     assert g.get("partial_of") == j["id"] and g.get("partial_new") == 1
     rels = [r["rel"] for r in db.q("SELECT rel FROM job_file WHERE job_id=?", (j2["id"],))]
     from dit import engine
-    if rels != ["PRIVATE/M4ROOT/CLIP/NEW9999.MP4"]:
-        open("/tmp/ac_dbg.txt", "w").write(repr((g, [(e["kind"], e["text"]) for e in db.q("SELECT * FROM event WHERE job_id=?", (j2["id"],))][:8], len(engine.known_files_for(j2["id"])),
-                                                                 [(r["job_id"], r["rel"], r["size"], r["mtime_ns"]) for r in db.q("SELECT job_id,rel,size,mtime_ns FROM job_file WHERE rel LIKE '%C0001.MP4' ORDER BY job_id")])))
     assert rels == ["PRIVATE/M4ROOT/CLIP/NEW9999.MP4"]
     assert j2["roll"] != j["roll"]
     assert dupcard.duplicate_info(j2) is None

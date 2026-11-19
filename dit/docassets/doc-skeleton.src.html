@@ -5,10 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark light">
 <title>{{TITLE}}</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<!-- Montserrat is embedded below (base64 woff2, latin + latin-ext, 400..800): the page needs no network. Only JetBrains Mono (numbers) is an online enhancement; offline it falls back to the system mono face. -->
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap">
+<!-- Montserrat is embedded below (base64 woff2, latin + latin-ext, 400..800): the page needs no network. The numbers use the system monospace font (JetBrains Mono if the reader has it installed); the page makes no network request. -->
 <script>
 /* Theme before first paint. The <html data-theme="{{DEFAULT_THEME}}"> attribute is the default (Always Dark; client pages may start light)
    and is also the no-JS result. A stored dark|light|blue replaces it; a stored "system" maps the device (dark gives dark, light gives light;

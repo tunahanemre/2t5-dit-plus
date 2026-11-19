@@ -9,12 +9,12 @@ For working DoPs and DITs. MIT licence. English only.
 ## What it does
 
 - Copies a camera card to two drives at once and verifies every file by reading it back (xxHash), then writes ASC MHL.
-- Never deletes or changes your media, and reads the card read-only. A report or project you delete in the app is only hidden: its files are kept in a `_deleted` folder, with an Undo.
-- Writes only to drives you have prepared yourself with one click.
+- Never deletes or changes your media, and reads the card read-only. The only thing that erases anything is **Prepare drive**: it formats a drive you pick, after you type its name and wait out a countdown. It never touches a camera card unless you switch that on, never runs for an agent and never over the network. A report or project you delete in the app is only hidden: its files are kept in a `_deleted` folder, with an Undo.
+- Writes copies only to drives you have prepared yourself (Prepare drive, with the confirmations above).
 - Makes offload reports (PDF, CSV, ALE), dailies and proxies with ffmpeg, and plays clips in the app.
 - Reads clapperboards (slates) and matches sound files to clips.
 - Four looks to choose from: Dark (the default), Light, Blue, or System (follows your Mac). The player, SYNC+ and the reports use the same look.
-- Optional: RED, ARRIRAW and Blackmagic RAW support, a second Mac, a read-only page for your phone (it names this Mac and the other Mac and follows the same look), messages to Telegram.
+- Optional: RED, ARRIRAW and Blackmagic RAW support, a second Mac, a read-only page for your phone (off in the app; it starts only when the launch file sets `DIT_BIND_TAILNET`; it names this Mac and the other Mac and follows the same look), messages to Telegram.
 
 ## Requirements
 
@@ -31,7 +31,7 @@ For working DoPs and DITs. MIT licence. English only.
 
 ## Install
 
-1. Download `2T5-DIT-plus-<version>-macos-arm64.dmg` from the [latest release](../../releases/latest). Check it if you like: `shasum -a 256 <file>` must match `SHA256SUMS.txt` on the same page.
+1. Download `2T5-DIT-plus-<version>-macos-arm64.dmg` from the [Releases page](../../releases) (every 0.x release is marked pre-release). Check it if you like: `shasum -a 256 <file>` must match `SHA256SUMS.txt` on the same page.
 2. Open the disk image and drag **2T5 DIT+** into your **Applications** folder. Do not run it from Downloads.
 3. Open it. macOS says it cannot verify the app. This app is free and is not notarized by Apple (that needs a paid developer account), so macOS stops it once:
    1. macOS says "2T5 DIT+" Not Opened, with the buttons **Done** and **Move to Bin**. Click **Done**.
@@ -55,7 +55,7 @@ Everything the app stores (database, reports, thumbnails, logs) lives in `~/Libr
 1. Your media is never deleted or changed by the app. Reports and projects you delete are hidden and kept in a `_deleted` folder.
 2. The card is read, never written.
 3. Every file is verified by reading it back.
-4. Copies are written only to drives you prepared.
+4. Copies are written only to drives you prepared. Prepare drive is the one function that erases a drive, and only one you choose, behind confirmations.
 5. No network service is on by default. The app listens on this Mac only.
 
 ## For AI agents

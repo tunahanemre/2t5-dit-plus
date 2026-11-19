@@ -248,6 +248,16 @@ def test_refused_while_a_job_runs_and_on_a_source_install_and_when_not_newer(tmp
     assert e.value.code == "not_newer"
 
 
+def test_the_install_step_refuses_any_other_owner_or_repository(tmp_path):
+    for bad in ("https://github.com/someone-else/2t5-dit-plus/releases/download/v0.3.0/", "https://github.com/%s-fork/releases/download/v0.3.0/" % updates.REPO.split("/")[0] + "x/"):
+        r = Rig(tmp_path / ("b%d" % len(bad)))
+        r.store["update_asset_url"] = bad + updates.DMG % "0.3.0"
+        r.store["update_sums_url"] = bad + updates.SUMS
+        with pytest.raises(selfupdate.UpdateError) as e:
+            r.apply()
+        assert e.value.code == "no_asset" and not r.fetched
+
+
 def test_the_updater_is_a_separate_one_shot_job(tmp_path):
     r = Rig(tmp_path)
     ctl = []

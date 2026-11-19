@@ -1,5 +1,5 @@
 /* 2T5 shared UI kit: tokens.
-   Token vocabulary is adapted from meta/astryx (MIT), Copyright (c) 2026 Meta Platforms, Inc. See LICENSE-THIRD-PARTY.md. Values are ours (DIT+ look A).
+   Token vocabulary is adapted from meta/astryx (MIT), Copyright (c) 2026 Meta Platforms, Inc. See THIRD-PARTY-NOTICES.md. Values are ours (DIT+ look A).
 
    Layer order (first declaration wins, every kit file repeats this line): reset < base < theme.
    App CSS stays UNLAYERED, so an app rule always beats a kit rule without !important.

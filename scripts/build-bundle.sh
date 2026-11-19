@@ -141,6 +141,12 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
   go build -tags production -trimpath -ldflags "-X main.buildStamp=$BUILD_ID" -o "$APP/Contents/MacOS/2T5DIT" . )
 git -C "$REPO" show "HEAD:ui/assets/brand/AppIcon.icns" > "$APP/Contents/Resources/AppIcon.icns"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
+# licence texts travel with the program (GPL v3 ffmpeg is inside): the MIT licence, the notices and the GPL text next to the app's own files
+for f in LICENSE THIRD-PARTY-NOTICES.md; do
+  git -C "$REPO" show "HEAD:$f" > "$APP/Contents/Resources/$f" 2>/dev/null || git -C "$REPO" show "HEAD:packaging/public-overlay/$f" > "$APP/Contents/Resources/$f"
+done
+git -C "$REPO" show "HEAD:vendor/ffmpeg/COPYING.GPLv3" > "$APP/Contents/Resources/COPYING.GPLv3"
+[ -s "$APP/Contents/Resources/LICENSE" ] && [ -s "$APP/Contents/Resources/THIRD-PARTY-NOTICES.md" ] && [ -s "$APP/Contents/Resources/COPYING.GPLv3" ] || die "licence files missing from the bundle"
 
 # ---- 7b. the two small companion apps, side by side in Contents/Resources: "2T5 DIT+ Player.app" and "2T5 SYNC+.app" -----------------------
 # dit/installer.py places them in ~/Applications at install; dit/filetypes.player_app() finds the Player here too. Built by their own scripts (each runs its Go tests).
@@ -169,8 +175,8 @@ if [ -f "$PATFILE" ]; then
 else
   # the public tree has no maintainer file: a neutral built-in set still runs, so a CI build can never skip the check
   # written with one character in a bracket so this file itself passes the export grep gate
-  PATS=('/Volumes/2[T]5' 'GoogleDrive[-]' '2thirt[y]5' '\.tail[0-9a-f]{4,}\.ts\.ne[t]' '\b100\.78\.[0-9]+\.[0-9]+' '2t5-secre[t]s' '2t5-mount-sentine[l]' '2t5-vault-i[d]'
-        '2[T]5-(WS|BLACK|WHITE|HUB)' '\bWS-0[0-9]' '\bBLACK-[AB]\b' '\bWHITE-[AB]\b' '\b4TEX?[0-9]' 'tunah[a]n(?!Operator['"'"'"/])' 'Claude-v[0-9]' '\b[0-9]{8,10}:AA[A-Za-z0-9_-]{30,}')
+  PATS=('GoogleDrive[-]' '\.tail[0-9a-f]{4,}\.ts\.ne[t]' '/Users/[A-Za-z0-9._-]+/Library/CloudStorage' '\bASK-[0-9]{3,}' '\bSTD-[a-z]+-[0-9]{3}' 'claude\.ai/code/sessio[n]'
+        '\b[0-9]{8,10}:AA[A-Za-z0-9_-]{30,}' 'BEGIN [A-Z ]*PRIVATE KE[Y]' '\bsk-ant-[A-Za-z0-9_-]{20,}')
   echo "no packaging/leak-patterns.txt: using the built-in neutral patterns"
 fi
 # A hit STOPS the build: no dmg, zip or checksums are made from a bundle that carries the build machine's names.

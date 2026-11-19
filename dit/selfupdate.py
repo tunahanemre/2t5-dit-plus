@@ -157,7 +157,9 @@ def preflight(store, current_version, *, busy=lambda: False, home=None, label=in
     if not app_path or not os.path.isdir(app_path):
         raise UpdateError("app_missing", "the installed app was not found at %s" % app_path)
     name = updates.DMG % ver
-    if not (host_ok(dmg_url) and host_ok(sums_url) and dmg_url.rsplit("/", 1)[-1] == name and sums_url.rsplit("/", 1)[-1] == updates.SUMS):
+    pin = "https://github.com/%s/releases/download/" % updates.REPO      # the install step itself accepts only this repository's own release downloads
+    if not (host_ok(dmg_url) and host_ok(sums_url) and dmg_url.startswith(pin) and sums_url.startswith(pin)
+            and dmg_url.rsplit("/", 1)[-1] == name and sums_url.rsplit("/", 1)[-1] == updates.SUMS):
         raise UpdateError("no_asset", "this release has no installer for this Mac (expected %s and %s)" % (name, updates.SUMS))
     return p, app_path, port, ver, name, dmg_url, sums_url
 

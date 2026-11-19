@@ -174,7 +174,6 @@ SCRIPT = ("(function(){document.documentElement.classList.add('js');"
           "document.addEventListener('copy',function(e){var s=window.getSelection();if(!s||s.isCollapsed||!s.anchorNode)return;var n=s.anchorNode.parentElement,p=n&&n.closest('.pth');"
           "if(p&&p.contains(s.focusNode)&&e.clipboardData){e.clipboardData.setData('text/plain',p.getAttribute('data-full')||'');e.preventDefault()}})})();")
 SCRIPT_HASH = "sha256-" + base64.b64encode(hashlib.sha256(SCRIPT.encode()).digest()).decode()
-FONT_LINK = "https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
 
 
 def _esc(x):

@@ -935,7 +935,7 @@ def _report(rid, q, body, h):
         import re as _re, hashlib as _h, base64 as _b
         ms = _re.findall(rb"<script>(.*?)</script>", data, _re.S)                   # the 2T5 document page has three or four inline scripts (theme before paint, table roles, theme toggle, Copy buttons): each runs by its own hash
         sp = "'self'" if not ms else " ".join(sorted({"'sha256-%s'" % _b.b64encode(_h.sha256(x).digest()).decode() for x in ms}))
-        hdr.append(("Content-Security-Policy", "default-src 'none'; img-src data:; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src data: https://fonts.gstatic.com; script-src " + sp))
+        hdr.append(("Content-Security-Policy", "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; script-src " + sp))
     return 200, data, ct, hdr
 
 @route("GET", "/api/report/(\\d+)/where")

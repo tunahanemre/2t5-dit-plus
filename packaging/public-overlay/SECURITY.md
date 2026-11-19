@@ -8,8 +8,8 @@ You can expect a first answer within a week. This is a free app maintained by a 
 
 ## What the app does and does not do
 
-- It listens on `127.0.0.1` only unless you switch on a network option in Setup.
-- It never deletes or changes your media, and reads cards read-only. Reports and projects you delete in the app are hidden and kept in a `_deleted` folder.
+- It listens on `127.0.0.1` only. (A read-only page for a phone on a tailnet exists, but it is off in the app and starts only when a maintainer sets a launch-file variable.)
+- It never deletes or changes your media, and reads cards read-only. The only thing that erases anything is Prepare drive: it formats one drive you pick, after you type its name and a countdown; never a camera card unless you switch that on, never for an agent, never over the network. Reports and projects you delete in the app are hidden and kept in a `_deleted` folder.
 - It writes only to drives you prepared yourself.
 - Writes through the local agent door need a token you issue yourself; tokens are stored as hashes.
 - It sends nothing anywhere by default. The optional Telegram messages and the slate reading AI are off until you set them up. (The built-in slate reader runs on this Mac only.) Once a day it asks GitHub's public releases list for a newer version (fixed generic name, nothing about you or your Mac; switch it off with the setting `update_check`); it installs an update only when you click Install, after checking the checksum and signature.

@@ -151,6 +151,10 @@ def _variants(s):
 
 
 # "Format a backup drive": (file, pattern names the argv line may hit, the exact token). Narrow on purpose, see the module docstring.
+# The test tripwire (dit/sysguard.py) names the erase verbs on purpose: it REFUSES them in test mode and routes the one real erase through popen(). Three exact lines, matched by file AND text.
+GUARD_ALLOW = [("dit/sysguard.py", 'MUTATING = ("mount", "unmount", "unmountdisk", "mountdisk", "eject", "erasevolume"'),
+               ("dit/sysguard.py", 'if verb in ("erasevolume", "erasedisk", "rename", "reformat", "partitiondisk"):'),
+               ("dit/sysguard.py", '"""subprocess.Popen for the one call that cannot be a run(): the erase')]
 FORMAT_ALLOW = ("dit/driveformat.py", {"diskutil erase*", "diskutil as list items"}, '"eraseVolume"')
 
 
@@ -184,6 +188,8 @@ def scan_text(text, rel="<text>"):
                     continue
                 if (rx(v) if callable(rx) else rx.search(v)):
                     if name == "rsync --delete" and any(rel == f and frag in line for f, frag in ALLOW_LINES):
+                        continue
+                    if any(rel == f and frag in line for f, frag in GUARD_ALLOW):
                         continue
                     if _format_allowed(name, rel, text, ln, line):
                         continue
@@ -452,11 +458,14 @@ def test_the_module_cannot_delete_rename_kill_or_use_a_shell():
     import ast
     tree = _driveformat_ast()
     bad_attr = {"remove", "unlink", "rmtree", "rmdir", "removedirs", "rename", "renames", "system", "kill", "killpg", "terminate", "send_signal", "popen", "execv", "execvp", "chmod", "chown", "truncate", "symlink", "link"}
-    found = []
+    found, allowed_popen = [], []
     for n in ast.walk(tree):
         if isinstance(n, ast.Call):
             fn = n.func
             name = fn.attr if isinstance(fn, ast.Attribute) else (fn.id if isinstance(fn, ast.Name) else "")
+            if name == "popen" and isinstance(fn, ast.Attribute) and isinstance(fn.value, ast.Name) and fn.value.id == "sysguard" and _in_def(open(FORMAT_FILE).read(), "_erase", n.lineno):
+                allowed_popen.append(n.lineno)            # the ONE guarded start of the erase (sysguard.popen refuses anything but a test volume in test mode)
+                continue
             if name in bad_attr:
                 found.append((n.lineno, name))
             for kw in n.keywords:
@@ -465,6 +474,7 @@ def test_the_module_cannot_delete_rename_kill_or_use_a_shell():
         if isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value in ("-f", "-force", "force", "--force", "forceUnmount", "force-unmount"):
             found.append((n.lineno, "force flag " + n.value))
     assert not found, found
+    assert len(allowed_popen) == 1, allowed_popen                  # exactly one guarded popen, in _erase
     src = open(FORMAT_FILE).read()
     for verb in ("eraseDisk", "partitionDisk", "zeroDisk", "randomDisk", "secureErase", "deleteContainer", "deleteVolume", "reformat", "resetFusion", "newfs", "mkfs"):
         assert verb not in src, verb
