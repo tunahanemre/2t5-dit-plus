@@ -1,5 +1,5 @@
-"""Runs the shared STD-phone checker (01-APPS/_shared/phone-check/phone_check.py) against /m of a private server with no drives. Not collected by pytest.
-Usage: DIT_VENV_PY=<venv python> python3 tests/run_phone_check.py OUT_DIR"""
+"""Runs the shared STD-phone checker (phone_check.py) against /m of a private server with no drives. Not collected by pytest.
+Usage: PHONE_CHECK_PY=<path to phone_check.py> DIT_VENV_PY=<venv python> python3 tests/run_phone_check.py OUT_DIR"""
 import json, os, subprocess, sys, tempfile, time, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import quiet_first_run, SANDBOX, wait_for
@@ -12,7 +12,7 @@ quiet_first_run(env["DIT_STATE_DIR"])
 srv = subprocess.Popen([os.environ["DIT_VENV_PY"], os.path.join(os.path.dirname(__file__), "..", "server.py")], env=env, stdout=open(os.path.join(root, "srv.log"), "w"), stderr=subprocess.STDOUT)
 try:
     wait_for(lambda: srv.poll() is None and json.loads(urllib.request.urlopen("http://127.0.0.1:%d/api/health" % PORT).read()).get("ok"), 40)
-    r = subprocess.run([sys.executable, "/Volumes/STUDIO-SYS-01/01-APPS/_shared/phone-check/phone_check.py", "http://127.0.0.1:%d/m/" % PORT, "--views", "#live,#clips,#reports,#more", "--theme", "both", "--standalone-inset", "59", "--out", OUT], capture_output=True, text=True)
+    r = subprocess.run([sys.executable, os.environ["PHONE_CHECK_PY"], "http://127.0.0.1:%d/m/" % PORT, "--views", "#live,#clips,#reports,#more", "--theme", "both", "--standalone-inset", "59", "--out", OUT], capture_output=True, text=True)
     print(r.stdout[-6000:]); print(r.stderr[-1500:]); print("exit", r.returncode)
 finally:
     srv.terminate()
