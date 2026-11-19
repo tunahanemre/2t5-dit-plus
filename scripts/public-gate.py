@@ -20,7 +20,7 @@ def _p(*parts):
 # every pattern is assembled from pieces so this file does not match itself
 PATTERNS = [
     ("e-mail address", re.compile(r"[A-Za-z0-9._%+-]+@(?!(?:[A-Za-z0-9-]+\.)*(?:users\.noreply\.github\.com|example\.(?:com|org|net)|localhost)\b)[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}"), True),
-    ("home folder of a person", re.compile(r"/Users/(?!user\b|runner\b|Shared\b|name\b|you\b|me\b)[A-Za-z][A-Za-z0-9._-]+"), False),
+    ("home folder of a person", re.compile(r"/Users/(?!user\b|runner\b|Shared\b|name\b|you\b|me\b|someone\b)[A-Za-z][A-Za-z0-9._-]+"), False),
     ("private drive name", re.compile(_p("/Volumes/2", "T5"), re.I), False),
     ("Google Drive account folder", re.compile(_p("GoogleDrive", "-")), False),
     ("tailnet host or address", re.compile(_p(r"\.tail[0-9a-f]{4,}\.ts", r"\.net|\b100\.78\.")), False),
