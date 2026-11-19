@@ -102,7 +102,7 @@
       bar.innerHTML = `<div class="mlk ${st === 'lost' ? 'bad' : 'calm'}">${st === 'lost' ? `Live link lost. Reconnecting...${M.lastAt ? ` Showing what it said <span id="mlink-age">${esc(ago(a))}</span> ago.` : ''}` : 'Connecting...'}</div>`;
     }
     const stp = $('#stp'); if (!stp.hidden) stpFill();
-    if (word !== M.linkSeen) { M.linkSeen = word; if (st === 'lost') say('say-assertive', 'Live link lost. Reconnecting.'); else if (st === 'live' && M.gotFrame) say('say-polite', 'Live link restored.'); }
+    if (word !== M.linkSeen) { M.linkSeen = word; paintCtl(); if (st === 'lost') say('say-assertive', 'Live link lost. Reconnecting.'); else if (st === 'live' && M.gotFrame) say('say-polite', 'Live link restored.'); }
     /* a connection that went quiet (a suspended iOS app does not always report an error): open a fresh one every 8 s while no frame arrives */
     if (!M.frozen && !document.hidden && a > 8 && Date.now() - M.lastConnect > 8000) connect();
     repaintIfChanged();
@@ -111,7 +111,7 @@
   setInterval(() => { if (!document.hidden) poll(); }, 5000);
   function stpFill() {
     const st = link(), a = age(), s = (M_STATE.raw || {});
-    $('#stp').innerHTML = `<div><b>${st === 'live' ? 'Connected' : st === 'connecting' ? 'Connecting' : 'Live link lost'}</b></div><div class="muted small">Mac seen ${a === Infinity ? 'never' : a < 3 ? 'just now' : ago(a) + ' ago'}</div><div class="muted small">${esc(roleName(s.role))}${s.version ? ' · v' + esc(s.version) : ''}</div><div class="muted small">Read-only phone page</div>`;
+    $('#stp').innerHTML = `<div><b>${st === 'live' ? 'Connected' : st === 'connecting' ? 'Connecting' : 'Live link lost'}</b></div><div class="muted small">Mac seen ${a === Infinity ? 'never' : a < 3 ? 'just now' : ago(a) + ' ago'}</div><div class="muted small">${esc(roleName(s.role))}${s.version ? ' · v' + esc(s.version) : ''}</div><div class="muted small">${PP.st && PP.st.paired ? 'Paired: ' + esc(PP.st.device) : 'Read-only until paired'}</div>`;
   }
   $('#stat').addEventListener('click', () => { const p = $('#stp'), open = p.hidden; p.hidden = !open; $('#stat').setAttribute('aria-expanded', String(open)); if (open) stpFill(); });
   document.addEventListener('pointerdown', (e) => { const p = $('#stp'); if (!p.hidden && !e.target.closest('#stp, #stat')) { p.hidden = true; $('#stat').setAttribute('aria-expanded', 'false'); } });
@@ -133,9 +133,85 @@
       <div class="mrow"><span>Address</span><b class="mono">${esc(location.host)}</b></div></div>
       ${s.link && s.link.mode === 'node' ? `<h2 class="sec">The other Mac</h2><div class="panel mlist"><div class="mrow"><span>Link</span><b>${esc(s.link.state === 'synced' ? 'Synced' : s.link.state === 'not_syncing' ? 'Not syncing' : (s.link.state || ''))}</b></div>
         ${s.link.reason ? `<p class="mp muted">${esc(s.link.reason)}</p>` : ''}</div>` : ''}
-      <h2 class="sec">This phone</h2><div class="panel"><p class="mp"><b>Read-only.</b> You can watch offloads and alerts here. Starting, stopping or changing anything is not available from the phone yet.</p></div>
-      <h2 class="sec">Add to Home Screen</h2><div class="panel"><p class="mp">In Safari tap Share, then Add to Home Screen. The icon opens this page like an app.</p></div>`;
+      <h2 class="sec">This phone</h2><div class="panel" id="mphone"></div>
+      <h2 class="sec">Add to Home Screen</h2><div class="panel"><p class="mp">In Safari tap Share, then Add to Home Screen. The icon opens this page like an app. ${location.protocol === 'http:' && !/\.ts\.net$|^100\./.test(location.hostname) ? 'This is the <b>local network</b> icon: it works with no internet, on the same Wi-Fi or hotspot as the Mac. It is paired on its own.' : 'This is the <b>Tailscale</b> icon: it works anywhere there is internet.'}</p></div>`;
+    paintPhone();
   }
+
+  /* ---------- pairing and controls ----------
+     The phone acts only when it is PAIRED (a code from the Mac, Setup, Phone) and the Mac's "Remote actions" switch is on. Controls are PCtl (ui/pctl.js), shared with the desktop page; the rules are the Mac's.
+     No control works while the live link is lost: the numbers are dimmed and the buttons say why. */
+  const PP = { st: null, err: '', busy: false };
+  async function pollPhone() {
+    try { PP.st = await api('/phone/status'); PP.err = ''; } catch (e) { PP.err = e.message; }
+    paintCtl(); if (M.tab === 'more') paintPhone();
+  }
+  function ctlCan() {
+    const s = PP.st;
+    if (!s) return { ok: false, why: 'Reading the Mac...' };
+    if (!s.paired) return { ok: false, why: 'Pair this phone first (More, This phone).' };
+    if (!s.remote_actions) return { ok: false, why: "'Remote actions' is off on the Mac (Setup, Phone). Switch it on there." };
+    if (!s.primary) return { ok: false, why: 'This Mac is not the primary: it starts and stops nothing.' };
+    if (link() !== 'live') return { ok: false, why: 'The live link is lost. Controls come back when it does.' };
+    return { ok: true, why: '' };
+  }
+  let ctlMounted = false;
+  function paintCtl() {
+    L.ro = !ctlCan().ok;
+    const host = $('#mctl'); if (!host) return;
+    if (!PP.st || !PP.st.paired) {
+      ctlMounted = false;
+      host.innerHTML = `<h2 class="sec">Controls</h2><div class="panel"><p class="mp">${PP.st ? 'This phone is not paired, so it can only watch.' : 'Reading the Mac...'} <button type="button" class="linkbtn" data-goto="more">Pair this phone</button></p></div>`;
+      return;
+    }
+    if (!ctlMounted) { ctlMounted = true; host.innerHTML = ''; PCtl.mount(host, { get: (p) => api(p), act: (slot, verb, args, rid) => api('/mac/' + slot + '/act', Object.assign({ verb }, args), rid), can: ctlCan,
+      say: (t, k) => { toast(t); say('say-polite', t); }, undo: (t, fn) => { toast(t + ' Tap Undo within 5 minutes in More.'); } }); }
+    else PCtl.repaint();
+  }
+  function paintPhone() {
+    const host = $('#mphone'); if (!host) return;
+    const s = PP.st, dev = (() => { try { return localStorage.getItem('dit-m-name') || ''; } catch (e) { return ''; } })();
+    if (!s) { host.innerHTML = `<p class="mp muted">${esc(PP.err || 'Reading the Mac...')}</p>`; return; }
+    if (host.dataset.sig === JSON.stringify([s.paired, s.device, s.remote_actions, s.lan, PP.busy, PP.err])) return;
+    host.dataset.sig = JSON.stringify([s.paired, s.device, s.remote_actions, s.lan, PP.busy, PP.err]);
+    if (s.paired) {
+      host.innerHTML = `<p class="mp"><b>Paired as ${esc(s.device)}.</b> ${s.remote_actions ? 'This phone can start, stop and eject.' : "It can watch only: 'Remote actions' is off on the Mac."}</p>
+        <div class="row" style="margin-top:12px"><button type="button" class="btn pc-btn" id="m-forget">Forget this phone</button></div><div class="note bad" id="m-pmsg" hidden></div>`;
+      $('#m-forget').addEventListener('click', forgetPhone);
+    } else {
+      const pre = (/pair=([A-Za-z0-9-]+)/.exec(location.hash) || [])[1] || '';
+      host.innerHTML = `<p class="mp"><b>Read-only.</b> On the Mac open Setup, Phone and press Pair a phone. Type the code here.</p>
+        <label class="mfld"><span>Code</span><input id="m-code" autocomplete="off" autocapitalize="characters" spellcheck="false" inputmode="text" maxlength="9" placeholder="XXXX-XXXX" value="${esc(pre)}"></label>
+        <label class="mfld"><span>Name of this phone</span><input id="m-name" autocomplete="off" maxlength="40" placeholder="My iPhone" value="${esc(dev)}"></label>
+        <div class="row" style="margin-top:12px"><button type="button" class="btn pri pc-btn" id="m-pair">Pair this phone</button></div><div class="note bad" id="m-pmsg" role="alert" hidden></div>`;
+      $('#m-pair').addEventListener('click', pairPhone);
+    }
+  }
+  async function pairPhone() {
+    const msg = $('#m-pmsg'), code = $('#m-code').value.trim(), name = $('#m-name').value.trim();
+    if (!code) { msg.hidden = false; msg.textContent = 'Type the code from the Mac.'; return; }
+    PP.busy = true; $('#m-pair').disabled = true;
+    try {
+      const r = await api('/phone/pair', { code, name: name || 'iPhone' });
+      MTOK.set(r.token); try { localStorage.setItem('dit-m-name', name); } catch (e) {}
+      $('#mphone').dataset.sig = ''; ctlMounted = false; toast('Paired.'); say('say-polite', 'This phone is paired.');
+      PP.busy = false; await pollPhone();
+    } catch (e) { PP.busy = false; $('#m-pair').disabled = false; msg.hidden = false; msg.textContent = e.message; }
+  }
+  async function forgetPhone() {
+    try { await api('/phone/forget', {}); } catch (e) { /* already unpaired on the Mac: the token is dropped either way */ }
+    MTOK.set(''); $('#mphone').dataset.sig = ''; ctlMounted = false; await pollPhone(); toast('This phone was forgotten.');
+  }
+  document.addEventListener('click', (e) => { const g = e.target.closest && e.target.closest('[data-goto]'); if (g) select(g.dataset.goto); });
+  /* the Retry MHL button of the verdict banner is the same action as the Retry in the controls: it opens the same confirm sheet */
+  document.addEventListener('click', (e) => {
+    const r = e.target.closest && e.target.closest('[data-live-retry]'); if (!r) return;
+    const id = +r.dataset.liveRetry, me = (PCtl.state().macs.find((m) => m.this) || {}).slot;
+    if (me === undefined || !ctlCan().ok) return;
+    const j = ((PCtl.state().by[me] || {}).jobs || []).find((x) => x.id === id) || { id, card: 'job ' + id };
+    PCtl.sheet('retry', me, j);
+  });
+  setInterval(() => { if (!document.hidden) pollPhone(); }, 5000);
   document.addEventListener('m-state', () => { boot(); paintState(); tick(); });
 
   /* ---------- tabs: a switch never navigates; each page keeps its scroll ---------- */
@@ -163,7 +239,7 @@
     const i = TABS.indexOf(M.tab), n = e.key === 'ArrowRight' ? (i + 1) % TABS.length : e.key === 'ArrowLeft' ? (i + TABS.length - 1) % TABS.length : e.key === 'Home' ? 0 : e.key === 'End' ? TABS.length - 1 : -1;
     if (n >= 0) { e.preventDefault(); select(TABS[n], true); }
   });
-  window.MApp = { select: (t) => select(TABS.includes(t) ? t : (t === 'live' ? 'live' : 'more')), tab: () => M.tab, tabs: () => TABS.slice() };
+  window.MApp = { poll: pollPhone, select: (t) => select(TABS.includes(t) ? t : (t === 'live' ? 'live' : 'more')), tab: () => M.tab, tabs: () => TABS.slice() };
   window.__mlive = {
     connects: () => M.connects, link, age,
     feed: (d, o) => { M.frozen = true; if (M.es) { M.es.close(); M.es = null; } M.last = d; M.gotFrame = true; M.lastAt = Date.now() - ((o && o.ageSec) || 0) * 1000; boot(); M.sig = ''; paintLive(); M.sig = signature(); tick(); },
@@ -187,7 +263,7 @@
   const h = (location.hash || '').slice(1), t0 = TABS.includes(h) ? h : null;
   paintLive(); M.sig = signature();
   if (t0 && t0 !== 'live') select(t0);
-  connect(); poll();
+  connect(); poll(); pollPhone();
   setTimeout(boot, 4000);
   /* kit round 2 (K-02): the kit service worker, scoped to the PHONE page only (/m/), so the desktop page is never served from a saved copy. ns=1: our pages say no-store but the owner's phone should still show the last page. */
   if ('serviceWorker' in navigator) addEventListener('load', () => { try { navigator.serviceWorker.register('/m/sw.js?ns=1', { scope: '/m/' }).catch(() => {}); } catch (e) {} });

@@ -132,7 +132,10 @@ DEFAULTS = {
     "gap_alert_after_min": 20,       # minutes an unexplained gap stays open before the info alert
     "clearance_verify_max_hours": 24,        # a copy last fully verified longer ago than this is a warning in the clearance panel
     "decode_budget_min": 10,         # per-job minutes for the offload-time decode; the rest continues on the idle worker
-    "remote_actions": False,         # phone / mini may act, not only read
+    "remote_actions": False,         # a PAIRED phone may act (dit/phone.py), not only read. Never "any device on the tailnet" any more (2026-11-19). Per Mac
+    "phone_lan": False,              # "Phone on this network": a third listener on this Mac's own private (Wi-Fi / hotspot) address, off by default, read-only until a phone is paired. Per Mac, owner only
+    "phone_stale_hours": 6,          # a failed, cancelled or abandoned job may be taken off the phone's list only after this many hours without activity. Per Mac, owner only
+    "phone_start_over": False,       # the phone's "Start over" (abandon a stopped job, copy the card again into a new folder): built, off until the owner says yes. Per Mac, owner only
     "tailnet_media": False,          # other devices on the tailnet may play footage, frames and sound from this Mac (off: they see the lists and thumbnails only)
     "auto_open_day": True,
     "fps_standard": 25,              # only the fallback for timeline maths when a clip has no rate. It does NOT flag clips: a clip is checked against a frame rate the project, day or camera set (Expected settings) or DIT_FPS_STANDARD

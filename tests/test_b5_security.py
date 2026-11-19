@@ -89,10 +89,10 @@ def test_remote_actions_cannot_change_where_data_goes(w, srv):
     pa, pb = srv
     db.set_setting("remote_actions", True)
     code, body, _ = req(pb, "POST", "/api/settings", {"slate_ai_provider": "local", "slate_ai_base_url": "http://203.0.113.9:8080/v1"})
-    assert code == 403 and b"slate_ai_base_url" in body
+    assert code == 403 and b"slate_ai_base_url" in body          # the owner sentence still names the settings (2026-11-19: and no setting at all is changed over a network address, see the next lines)
     assert db.get_setting("slate_ai_provider") != "local"
     assert req(pb, "POST", "/api/settings", {"remote_actions": False})[0] == 403
-    assert req(pb, "POST", "/api/settings", {"auto_open_day": False})[0] == 200          # an ordinary setting still works over the tailnet when allowed
+    assert req(pb, "POST", "/api/settings", {"auto_open_day": False})[0] == 403          # not even an ordinary setting: settings are never changed from a phone
     assert req(pa, "POST", "/api/settings", {"slate_ai_base_url": "http://127.0.0.1:8080/v1"})[0] == 200
 
 

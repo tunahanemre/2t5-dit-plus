@@ -1,0 +1,26 @@
+/* CONTROLS FOR BOTH MACS (ui/pctl.js). The DIT+ tokens only; 44 px taps; no hover rules outside a hover media query. */
+.pc-sec{margin:0 0 6px}
+.pc-mac{margin-top:18px}
+.pc-sub{font:700 12px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin:14px 0 6px}
+.pc-job,.pc-drive{padding:12px 14px;margin:8px 0;border:1px solid var(--line2);border-radius:var(--r,10px);background:var(--surface)}
+.pc-h{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.pc-n{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:16px}
+.pc-h .chip{flex:none}
+.pc-why{margin:6px 0 0;line-height:1.4}
+.pc-acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.pc-btn{min-height:44px;flex:1 1 130px}
+.pc-btn[disabled]{opacity:.5}
+.pc-safe{margin-top:6px;font-size:14px;font-weight:600}
+.pc-safe.ok{color:var(--ok)}
+.pc-safe.bad{color:var(--bad)}
+.pc-away{display:flex;align-items:center;gap:10px;line-height:1.4}
+.pc-off{margin:8px 0}
+.pc-empty{padding:10px 2px}
+.pc-body{margin:0 0 10px;font-size:15px;line-height:1.5}
+.drw-panel footer .btn{min-height:44px}
+.ps-addr{display:flex;gap:14px;margin-top:14px;align-items:center}
+.ps-qr{width:132px;flex:none;padding:6px;background:#fff;border-radius:8px}
+.ps-qr svg{display:block;width:100%;height:auto}
+.ps-at{min-width:0;overflow-wrap:anywhere}
+.ps-code{margin-top:12px;display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.ps-big{font:800 34px var(--mono);letter-spacing:.2em}

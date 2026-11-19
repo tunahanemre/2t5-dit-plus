@@ -379,7 +379,17 @@ def queue():
     if time.monotonic() - _queue_cache[0] > 2.0:
         rows = db.q("SELECT id,state,reason,source_name,card_label,total_bytes,total_files FROM job WHERE state IN ('queued','waiting','paused','blocked') ORDER BY id LIMIT 20")
         _queue_cache[:] = [time.monotonic(), rows]
-    return _queue_cache[1]
+    return _off_the_list(_queue_cache[1], "id")
+
+
+def _off_the_list(rows, key):
+    """A job taken off the list from the phone ("Remove from list", dit/phoneops.py) is not shown here. A display filter only: the job row, its files and its reports stay."""
+    try:
+        from . import phoneops
+        gone = phoneops.dismissed_ids()
+    except Exception:
+        return rows
+    return [r for r in rows if r.get(key) not in gone] if gone else rows
 
 
 _needs_cache = [0.0, []]
@@ -390,7 +400,7 @@ def needs():
     if time.monotonic() - _needs_cache[0] > 2.0:
         rows = db.q("SELECT id,state,reason,source_name,card_label FROM job WHERE state='mhl_error' ORDER BY id DESC LIMIT 10")
         _needs_cache[:] = [time.monotonic(), rows]
-    return _needs_cache[1]
+    return _off_the_list(_needs_cache[1], "id")
 
 
 def verdict(job):
@@ -419,6 +429,7 @@ def snapshot(hub):
         if jid in running:
             continue
         done.append(f)
+    done = _off_the_list(done, "job_id")
     return {"t": time.time(), "jobs": jobs, "finished": done, "queue": queue(), "needs": needs(), "peer": peer_view()}
 
 
