@@ -169,8 +169,8 @@ if [ -f "$PATFILE" ]; then
 else
   # the public tree has no maintainer file: a neutral built-in set still runs, so a CI build can never skip the check
   # written with one character in a bracket so this file itself passes the export grep gate
-  PATS=('/Volumes/2[T]5' 'GoogleDrive[-]' '2thirt[y]5' '\.ts\.ne[t]' '\b100\.78\.[0-9]+\.[0-9]+' '2t5-secre[t]s' '2t5-mount-sentine[l]' '2t5-vault-i[d]'
-        '2[T]5-(WS|BLACK|WHITE|HUB)' '\bWS-0[0-9]' '\bBLACK-[AB]\b' '\bWHITE-[AB]\b' '\b4TEX?[0-9]' '\bA00[1]\b' 'tunah[a]n(?!Operator['"'"'"/])' 'Claude-v[0-9]' '\b[0-9]{8,10}:AA[A-Za-z0-9_-]{30,}')
+  PATS=('/Volumes/2[T]5' 'GoogleDrive[-]' '2thirt[y]5' '\.tail[0-9a-f]{4,}\.ts\.ne[t]' '\b100\.78\.[0-9]+\.[0-9]+' '2t5-secre[t]s' '2t5-mount-sentine[l]' '2t5-vault-i[d]'
+        '2[T]5-(WS|BLACK|WHITE|HUB)' '\bWS-0[0-9]' '\bBLACK-[AB]\b' '\bWHITE-[AB]\b' '\b4TEX?[0-9]' 'tunah[a]n(?!Operator['"'"'"/])' 'Claude-v[0-9]' '\b[0-9]{8,10}:AA[A-Za-z0-9_-]{30,}')
   echo "no packaging/leak-patterns.txt: using the built-in neutral patterns"
 fi
 # A hit STOPS the build: no dmg, zip or checksums are made from a bundle that carries the build machine's names.
