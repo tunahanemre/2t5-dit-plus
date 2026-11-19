@@ -14,11 +14,10 @@ Nothing in this file deletes, formats or erases anything.
 """
 from __future__ import annotations
 import time
-from . import audit, db, door, driveformat, guard, phone, role as rolemod
+from . import audit, db, door, driveformat, guard, node, phone, role as rolemod
 
 STALE_STATES_DONE = ("failed", "cancelled")                       # old enough is enough
 STALE_STATES_GONE = ("paused", "queued", "waiting", "blocked")     # old enough AND the card is no longer connected
-NEVER_STALE = ("running", "done", "mhl_error", "attention", "one_copy")
 
 
 def _ts_age_s(ts):
@@ -35,6 +34,28 @@ def _human_age(s):
     return "%d min" % max(1, round(s / 60)) if s < 5400 else "%.1f hours" % (s / 3600)
 
 
+def my_slot():
+    s = node.slot()
+    return s if s >= 0 else 0                       # a Mac that is not a group node has ids in range 0
+
+
+def is_own(jid):
+    """Job ids are per Mac (id >> 40 = the Mac's slot) and the other Mac's jobs replicate in. A job belongs to the Mac that made it: only that Mac acts on it."""
+    return node.slot_of(jid) == my_slot()
+
+
+def assert_own(jid):
+    if not is_own(jid):
+        raise door.Denied("That job belongs to the other Mac: use that Mac's own controls.", 409)
+
+
+def stale_hours():
+    try:
+        return float(db.get_setting("phone_stale_hours", 6) or 6)
+    except (TypeError, ValueError):
+        return 6.0
+
+
 def _ok(**k):
     return {"ok": True, "why": "", **k}
 
@@ -45,7 +66,10 @@ def _no(why, **k):
 
 def copied(jid):
     """True when any file of the job was copied or verified, or a copy is complete: it is a real offload, never erased, never "just cancelled"."""
-    return bool(db.one("SELECT 1 FROM job_file_dest WHERE job_id=? AND state NOT IN ('pending','skipped') LIMIT 1", (jid,)) or db.one("SELECT 1 FROM job_dest WHERE job_id=? AND state='complete' LIMIT 1", (jid,)))
+    if db.one("SELECT 1 FROM job_file_dest WHERE job_id=? AND state NOT IN ('pending','skipped') LIMIT 1", (jid,)) or db.one("SELECT 1 FROM job_dest WHERE job_id=? AND state='complete' LIMIT 1", (jid,)):
+        return True
+    j = db.one("SELECT state, started FROM job WHERE id=?", (jid,))
+    return bool(j and j["state"] == "paused" and j["started"])            # stopped mid-way (a file may be half written under its .partial name while its row still says pending): a real offload, never "just cancelled" (F19)
 
 
 def _label(j):
@@ -88,7 +112,7 @@ def stale_check(hub, j):
         return _no("It still needs you (%s). It stays on the list until it is dealt with." % ("the MHL has to be redone" if st == "mhl_error" else "a copy is missing or failed"))
     if st not in STALE_STATES_DONE + STALE_STATES_GONE:
         return _no("A job in this state cannot be taken off the list.")
-    hours = float(db.get_setting("phone_stale_hours", 6) or 6)
+    hours = stale_hours()
     age = last_activity_age_s(j)
     if age is None or age < hours * 3600:
         return _no("It was active %s ago. A job can come off the list after %g hours without activity." % (_human_age(age), hours), age_s=age)
@@ -100,6 +124,7 @@ def stale_check(hub, j):
 
 
 def dismiss(hub, jid, device=None, via="phone"):
+    assert_own(jid)
     j = db.one("SELECT * FROM job WHERE id=?", (jid,))
     if not j:
         raise KeyError("no such job")
@@ -114,6 +139,7 @@ def dismiss(hub, jid, device=None, via="phone"):
 
 
 def undismiss(jid, device=None, via="phone"):
+    assert_own(jid)
     r = db.one("SELECT * FROM job_dismiss WHERE job_id=? AND restored IS NULL", (jid,))
     if not r:
         raise door.Denied("That job is not off the list.", 409)
@@ -139,10 +165,10 @@ def _bust():
 
 
 def dismissed_ids():
-    """Job ids taken off the list (a display filter only, read about every 2 s: the live stream asks every second)."""
+    """Job ids taken off the list (a display filter only, read about every 2 s: the live stream asks every second). Only while the job is still in a stale state: a removed job that later goes wrong (mhl_error, attention) comes back by itself (F15)."""
     if time.monotonic() - _cache["t"] > 2.0:
         try:
-            _cache["ids"] = frozenset(r["job_id"] for r in db.q("SELECT job_id FROM job_dismiss WHERE restored IS NULL"))
+            _cache["ids"] = frozenset(r["job_id"] for r in db.q("SELECT d.job_id FROM job_dismiss d JOIN job j ON j.id=d.job_id WHERE d.restored IS NULL AND j.state IN ('failed','cancelled','paused','queued','waiting','blocked')"))
         except Exception:
             _cache["ids"] = frozenset()
         _cache["t"] = time.monotonic()
@@ -151,10 +177,13 @@ def dismissed_ids():
 
 # ------------------------------------------------------------------------------------------------------------------ job controls
 def job_controls(hub, j):
-    """The five buttons of one job with their reasons: {stop, restart, cancel, retry, dismiss, start_over} each {ok, why}."""
+    """The six buttons of one job with their reasons: {stop, restart, cancel, retry, dismiss, start_over} each {ok, why}."""
     jid, st = j["id"], j["state"]
     running = jid in getattr(hub, "running", {})
     out = {}
+    if not is_own(jid):
+        why = "This job belongs to the other Mac: use that Mac's own controls."
+        return {k: _no(why) for k in ("stop", "restart", "cancel", "retry", "dismiss", "start_over")}
     out["stop"] = _ok() if running and st == "running" and jid not in getattr(hub, "post_phase", ()) else _no("It is not copying right now.")
     out["restart"] = _ok() if st == "paused" and not running else _no("Only a stopped job can be restarted.")
     if running or st not in hub.CANCELABLE:
@@ -198,6 +227,7 @@ def start_over_check(hub, j):
 def start_over(hub, jid, device=None):
     """Abandon the stopped job (it stays, marked cancelled with the reason; its files and `.partial` files are not touched) and copy the SAME card again into a new folder (the engine
     gives a clashing name a `-2`). One audit line per step."""
+    assert_own(jid)
     j = db.one("SELECT * FROM job WHERE id=?", (jid,))
     if not j:
         raise KeyError("no such job")
@@ -212,6 +242,9 @@ def start_over(hub, jid, device=None):
     with hub.lock:
         if jid in hub.running:
             raise door.Denied("It started working again. Stop it first.", 409)
+        c2 = start_over_check(hub, db.one("SELECT * FROM job WHERE id=?", (jid,)) or j)                 # checked again under the lock: nothing changed since the first look (F16)
+        if not c2["ok"]:
+            raise door.Denied(c2["why"], 409)
         why = "abandoned: started over from the phone%s" % (" (%s)" % device if device else "")
         db.run("UPDATE job SET state='cancelled', reason=?, finished=? WHERE id=? AND state NOT IN ('running','done')", (why[:200], db.now(), jid))
         db.run("UPDATE alert SET active=0 WHERE job_id=? AND active=1", (jid,))
@@ -220,7 +253,11 @@ def start_over(hub, jid, device=None):
             v.pop(k, None)
     audit.log("job_start_over", job=jid, card=_label(j), note="abandoned, nothing erased; the same card is copied again into a new folder")
     import threading
-    threading.Thread(target=hub._safe, args=(hub._run_start, v), daemon=True).start()
+    act = audit.actor() or {}
+    def go():
+        with audit.via(act.get("via", "phone"), **{k: x for k, x in act.items() if k != "via"}):          # the new copy's own audit lines still say who started it (F24)
+            hub._safe(hub._run_start, v)
+    threading.Thread(target=go, daemon=True).start()
     return {"ok": True, "abandoned": jid}
 
 
@@ -253,9 +290,9 @@ def eject_check(hub, mount):
         if hub.card_awaiting(v):
             reasons.append("%s has not been copied yet" % name)
         if v.get("volume_uuid"):
-            j = db.one("SELECT id,state FROM job WHERE source_uuid=? ORDER BY id DESC LIMIT 1", (v["volume_uuid"],))
+            j = db.one("SELECT id,state FROM job WHERE source_uuid=? AND (id >> 40)=? ORDER BY id DESC LIMIT 1", (v["volume_uuid"], my_slot()))             # this Mac's own jobs only: ids are per Mac (Z1)
         else:
-            j = db.one("SELECT id,state FROM job WHERE source_uuid IS NULL AND source_name=? ORDER BY id DESC LIMIT 1", (name,))
+            j = db.one("SELECT id,state FROM job WHERE source_uuid IS NULL AND source_name=? AND (id >> 40)=? ORDER BY id DESC LIMIT 1", (name, my_slot()))
         if not j or j["state"] != "done":
             reasons.append("%s is not verified on both drives yet" % name)
         elif db.get_setting("day_close_requires_clearance", False) is True:
@@ -270,8 +307,12 @@ def eject_check(hub, mount):
         for r in rows:
             lab = r["card_label"] or r["source_name"] or "job %d" % r["job_id"]
             if r["jstate"] == "cancelled":
-                if db.one("SELECT 1 FROM job_file_dest WHERE job_id=? AND role=? AND state NOT IN ('pending','skipped') LIMIT 1", (r["job_id"], r["role"])):
+                if r["dstate"] != "complete" and db.one("SELECT 1 FROM job_file_dest WHERE job_id=? AND role=? AND state NOT IN ('pending','skipped') LIMIT 1", (r["job_id"], r["role"])):
                     reasons.append("%s still has a partial copy of %s (abandoned)" % (name, lab))
+                elif r["dstate"] == "complete" and db.one("SELECT 1 FROM job_file_dest WHERE job_id=? AND role=? AND state IN ('copying','failed','mismatch') LIMIT 1", (r["job_id"], r["role"])):
+                    reasons.append("%s still has a copy of %s with a failed file (abandoned)" % (name, lab))
+                else:
+                    notes.append("%s holds the abandoned first attempt of %s: its files are all there." % (name, lab))      # a complete copy that was started over is not a reason to keep the drive (F17)
                 continue
             if r["jstate"] != "done":
                 reasons.append("%s still has a copy of %s that is not finished (%s)" % (name, lab, r["jstate"]))
@@ -322,11 +363,11 @@ def ejectable(hub):
 def controls(hub):
     """One answer for the phone's buttons: every job that matters with its reasons, every drive with its check, the waiting cards. Cheap, read-only."""
     gone = dismissed_ids()
-    rows = db.q("SELECT * FROM job WHERE state IN ('running','paused','queued','waiting','blocked','one_copy','attention','mhl_error','failed','cancelled') AND id>(SELECT COALESCE(MAX(id),0)-60 FROM job) ORDER BY id DESC")
+    rows = db.q("SELECT * FROM job WHERE state IN ('running','paused','queued','waiting','blocked','one_copy','attention','mhl_error','failed','cancelled') AND (id >> 40)=? ORDER BY id DESC LIMIT 60", (my_slot(),))          # this Mac's own range: ids are per Mac and the other Mac's jobs replicate in (F13)
     jobs = []
     for j in rows:
         if j["id"] in gone:
             continue
         jobs.append({"id": j["id"], "card": _label(j), "state": j["state"], "copied": copied(j["id"]), **{"can": job_controls(hub, j)}})
-    return {"jobs": jobs, "drives": ejectable(hub), "stale_hours": float(db.get_setting("phone_stale_hours", 6) or 6), "start_over": bool(db.get_setting("phone_start_over", False)),
-            "primary": bool(rolemod.may_offload())}
+    return {"jobs": jobs, "drives": ejectable(hub), "stale_hours": stale_hours(), "start_over": bool(db.get_setting("phone_start_over", False)),
+            "primary": bool(rolemod.may_offload()), "remote_actions": bool(db.get_setting("remote_actions", False))}

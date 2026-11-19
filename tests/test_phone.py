@@ -36,6 +36,11 @@ def srv(ask):
     server.lan_stop("test over")
 
 
+def ACT(port, hdr, verb, slot=0, host="127.0.0.1", **a):
+    """One phone button, through the one door (POST /api/mac/<slot>/act)."""
+    return call(port, "POST", "/api/mac/%d/act" % slot, {"verb": verb, **a}, hdr, host=host)
+
+
 def pair(pb, name="Test phone", host="127.0.0.1"):
     code = phone.start_pairing()["code"]
     c, j = call(pb, "POST", "/api/phone/pair", {"code": code, "name": name}, host=host)
@@ -47,13 +52,14 @@ def H(tok, rid=None):
     return {"X-DIT-Phone": tok, "X-DIT-Request-Id": rid or uuid.uuid4().hex}
 
 
-def _job(state="failed", age_h=7, card="A001", pid=None, files=0, verified=False):
+def _job(state="failed", age_h=7, card="A001", pid=None, files=0, verified=False, jid=None):
     pid = pid or db.one("SELECT id FROM project")["id"]
     day = db.one("SELECT id FROM shoot_day WHERE project_id=?", (pid,))
     did = day["id"] if day else projects.add_day(pid, "2026-11-19", "")
     ts = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(time.time() - age_h * 3600))
-    jid = db.run("INSERT INTO job(project_id,day_id,state,created,started,finished,source_name,card_label,roll,algo,total_files,total_bytes,source_path) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                 (pid, did, state, ts, ts, ts, card, card, "R01", "xxh64", files, files * 100, "/nowhere/" + card))
+    cols = "project_id,day_id,state,created,started,finished,source_name,card_label,roll,algo,total_files,total_bytes,source_path"
+    vals = (pid, did, state, ts, ts, ts, card, card, "R01", "xxh64", files, files * 100, "/nowhere/" + card)
+    jid = db.run("INSERT INTO job(%s%s) VALUES(%s%s)" % ("id," if jid else "", cols, "?," if jid else "", ",".join("?" * 13)), ((jid,) if jid else ()) + vals)
     for i in range(files):
         db.run("INSERT INTO job_file(job_id,rel,size,state) VALUES(?,?,?,?)", (jid, "f%d.mov" % i, 100, "done"))
         db.run("INSERT INTO job_file_dest(job_id,rel,role,state,verified_at) VALUES(?,?,?,?,?)", (jid, "f%d.mov" % i, "A", "verified" if verified else "failed", ts))
@@ -71,10 +77,12 @@ def test_pairing_code_is_single_use_expires_locks_and_the_token_is_kept_as_a_has
     stored = json.dumps(db.get_setting("phone_devices"))
     assert j["token"] not in stored and "token_hash" in stored                                             # only a hash is kept
     assert j["token"] not in json.dumps(audit.tail(200))                                                   # never in the audit log
-    c2 = phone.start_pairing()                                                                              # five wrong tries lock the code
-    for i in range(4):
-        assert "tries left" in call(pb, "POST", "/api/phone/pair", {"code": "WRONGCODE"})[1]["error"]
-    assert "locked" in call(pb, "POST", "/api/phone/pair", {"code": "WRONGCODE"})[1]["error"]
+    c2 = phone.start_pairing()                                                                              # 25 wrong tries (all addresses together) lock the code
+    for i in range(25):
+        phone._wrong.clear()
+        e = call(pb, "POST", "/api/phone/pair", {"code": "WRONGCODE"})[1]["error"]
+        assert ("tries left" in e) if i < 24 else ("locked" in e)
+    phone._wrong.clear()
     assert call(pb, "POST", "/api/phone/pair", {"code": c2["code"]})[0] == 403                             # the right code no longer works either
     c3 = phone.start_pairing(now=time.time() - 400)                                                         # five minutes
     assert "expired" in call(pb, "POST", "/api/phone/pair", {"code": c3["code"]})[1]["error"]
@@ -85,19 +93,19 @@ def test_unpaired_phone_reads_but_every_post_is_403(srv):
     w, pa, pb = srv
     db.set_setting("remote_actions", True)
     assert call(pb, "GET", "/api/state")[0] == 200
-    c, j = call(pb, "POST", "/api/project/active", {"id": w.pid}, H("not-a-token"))
+    c, j = ACT(pb, H("not-a-token"), "stop", job=1)
     assert c == 403 and j["code"] == "not_paired" and "paired" in j["error"]
-    assert call(pb, "POST", "/api/project/active", {"id": w.pid})[0] == 403                                  # no header at all
+    assert call(pb, "POST", "/api/mac/0/act", {"verb": "stop", "job": 1})[0] == 403                                  # no header at all
     assert call(pb, "GET", "/api/phone/controls")[0] == 403                                                  # the control surface needs the token too
 
 
 def test_paired_phone_acts_only_with_remote_actions_on_and_only_what_is_on_the_list(srv):
     w, pa, pb = srv
     tok = pair(pb)
-    c, j = call(pb, "POST", "/api/project/active", {"id": w.pid}, H(tok))
+    c, j = ACT(pb, H(tok), "stop", job=999)
     assert c == 403 and j["code"] == "remote_actions_off"                                                    # paired is not enough: the switch is the owner's
     db.set_setting("remote_actions", True)
-    assert call(pb, "POST", "/api/project/active", {"id": w.pid}, H(tok))[0] == 200
+    assert ACT(pb, H(tok), "stop", job=999)[0] == 404
     for path, body in (("/api/settings", {"keep_awake": False}), ("/api/volume/eject", {"mount": "/x"}), ("/api/project", {"name": "2026-11-NEW"}), ("/api/clearance/sign", {}),
                        ("/api/report/1/delete", {}), ("/api/drive/format/run", {}), ("/api/job/1/discard-duplicate", {}), ("/api/repl/promote", {}), ("/api/group/make", {}), ("/api/export/open", {}),
                        ("/api/project/%d/rename" % w.pid, {"name": "x"}), ("/api/drives/k1/forget", {}), ("/api/index/forget", {}), ("/api/clip/fields", {}), ("/api/report/build", {})):
@@ -105,45 +113,74 @@ def test_paired_phone_acts_only_with_remote_actions_on_and_only_what_is_on_the_l
         assert c == 403, (path, c, j)
     for meth in ("DELETE", "PUT", "PATCH"):
         assert call(pb, meth, "/api/job/1", {}, H(tok))[0] == 405
-    lines = [x for x in audit.tail(300) if x["a"] == "phone_action" and x["path"] == "/api/project/active"]
-    assert lines and lines[-1]["via"] == "phone" and lines[-1]["device"] == "Test phone" and lines[-1]["status"] == 200
-    assert any(x["a"] == "project_active" and x.get("via") == "phone" for x in audit.tail(300))              # the line the action itself wrote carries it too
+    lines = [x for x in audit.tail(300) if x["a"] == "phone_action" and x["path"] == "/api/mac/0/act"]
+    assert lines and lines[-1]["via"] == "phone" and lines[-1]["device"] == "Test phone" and lines[-1]["status"] == 404 and lines[-1]["verb"] == "stop"
 
 
 def test_agent_headers_never_act_as_a_phone(srv):
     w, pa, pb = srv
     tok = pair(pb); db.set_setting("remote_actions", True)
     for hdr in ({"Authorization": "Bearer x"}, {"X-DIT-Agent": "dit"}, {"X-Forwarded-For": "1.2.3.4"}, {"Tailscale-User-Login": "a@b"}):
-        c, j = call(pb, "POST", "/api/drives/k1234/choose", {"role": "card"}, {**H(tok), **hdr})
+        c, j = ACT(pb, {**H(tok), **hdr}, "stop", job=999)
         assert c == 403, (hdr, c, j)
     c, j = call(pa, "POST", "/api/drives/k1234/choose", {"role": "card"}, {"X-DIT-Agent": "dit"})            # the loopback guard is unchanged
     assert c == 400 and "person at the keyboard" in j["error"]
 
 
-def test_request_id_acts_once_and_is_required(srv):
+def test_request_id_acts_once_a_refusal_is_not_kept_and_an_error_frees_the_id(srv):
     w, pa, pb = srv
     tok = pair(pb); db.set_setting("remote_actions", True)
-    n0 = db.one("SELECT COUNT(*) n FROM shoot_day")["n"]
+    stale = _job("failed", 9, "R001"); other_job = _job("failed", 9, "R002")
     rid = uuid.uuid4().hex
-    c1, j1 = call(pb, "POST", "/api/day", {"project_id": w.pid, "date": "2026-11-20", "label": "x"}, H(tok, rid))
-    c2, j2 = call(pb, "POST", "/api/day", {"project_id": w.pid, "date": "2026-11-20", "label": "x"}, H(tok, rid))
-    assert c1 == c2 == 200 and j1["id"] == j2["id"] and j2.get("replayed") is True
-    assert db.one("SELECT COUNT(*) n FROM shoot_day")["n"] == n0 + 1                                          # one day, not two
-    c3, j3 = call(pb, "POST", "/api/day", {"project_id": w.pid, "date": "2026-11-21", "label": "y"}, {"X-DIT-Phone": tok})
-    assert c3 == 400 and j3["code"] == "request_id"
-    assert call(pb, "POST", "/api/day", {"project_id": w.pid, "date": "2026-11-21", "label": "y"}, H(tok, "short"))[0] == 400
-    other = pair(pb, "Second phone")                                                                           # the same id from another device is another request
-    assert call(pb, "POST", "/api/day", {"project_id": w.pid, "date": "2026-11-22", "label": "z"}, H(other, rid))[0] == 200
+    c1, j1 = ACT(pb, H(tok, rid), "dismiss", job=stale)
+    c2, j2 = ACT(pb, H(tok, rid), "dismiss", job=stale)
+    assert c1 == c2 == 200 and j2.get("replayed") is True
+    assert db.one("SELECT COUNT(*) n FROM job_dismiss")["n"] == 1                                              # acted once
+    assert ACT(pb, H(tok, rid), "dismiss", job=other_job)[0] == 422                                            # the same id for another request (F3)
+    assert ACT(pb, {"X-DIT-Phone": tok}, "dismiss", job=other_job)[1]["code"] == "request_id"
+    assert ACT(pb, H(tok, "short"), "dismiss", job=other_job)[0] == 400
+    second = pair(pb, "Second phone")                                                                            # the same id from another device is another request
+    assert ACT(pb, H(second, rid), "dismiss", job=other_job)[0] == 200
+    # F1: a refusal is not replayed: the same sheet retries with the same id once the Mac says yes
+    young = _job("failed", 1, "R003"); rid2 = uuid.uuid4().hex
+    c, j = ACT(pb, H(tok, rid2), "dismiss", job=young)
+    assert c == 409
+    db.run("UPDATE job SET created=?, started=?, finished=? WHERE id=?", ((ts := time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(time.time() - 9 * 3600))), ts, ts, young))
+    c, j = ACT(pb, H(tok, rid2), "dismiss", job=young)
+    assert c == 200 and not j.get("replayed")
+    # F2: an error inside the action frees the id (no 409 busy for ten minutes)
+    boom = {"n": 0}
+    real = phoneops.dismiss
+    def flaky(*a, **k):
+        boom["n"] += 1
+        if boom["n"] == 1: raise RuntimeError("sqlite said no")
+        return real(*a, **k)
+    pending = _job("failed", 9, "R004"); rid3 = uuid.uuid4().hex
+    phoneops.dismiss = flaky
+    try:
+        assert ACT(pb, H(tok, rid3), "dismiss", job=pending)[0] == 500
+        assert ACT(pb, H(tok, rid3), "dismiss", job=pending)[0] == 200
+    finally:
+        phoneops.dismiss = real
 
 
-def test_body_overrides_stay_on_the_mac(srv):
+def test_the_phone_list_is_exactly_its_buttons_and_every_source_of_it_agrees(srv):
+    """F7 + F44: nothing that writes onto a card, redirects the project or changes a drive's role is on the list; the list in the page, the docs and the code are the same."""
     w, pa, pb = srv
     tok = pair(pb); db.set_setting("remote_actions", True)
-    c, j = call(pb, "POST", "/api/drives/kabc123/choose", {"role": "card", "confirm_leave_off_limits": True}, H(tok))
-    assert c == 403 and "Mac" in j["error"]
-    c, j = call(pb, "POST", "/api/drive/assign", {"drive_id": 1, "project_id": w.pid, "role": "A", "force": True}, H(tok))
-    assert c == 403 and "Mac" in j["error"]
-    assert call(pb, "POST", "/api/drives/kabc123/choose", {"role": "format"}, H(tok))[0] == 403
+    for path, body in (("/api/project/active", {"id": w.pid}), ("/api/day", {"project_id": w.pid, "date": "2026-11-20"}), ("/api/card", {"project_id": w.pid, "card_label": "x"}),
+                       ("/api/drive/assign", {"drive_id": 1, "project_id": w.pid, "role": "A"}), ("/api/drives/kabc123/choose", {"role": "card"}), ("/api/job/1/resolve", {"camera_id": 1, "write_id_file": True}),
+                       ("/api/job/1/retry", {}), ("/api/job/1/pause", {}), ("/api/job/1/dismiss", {}), ("/api/phone/eject", {"mount": "/x"}), ("/api/drives/kabc123/copy", {}), ("/api/alert/1/dismiss", {})):
+        assert call(pb, "POST", path, body, H(tok))[0] == 403, path
+    assert [rx.pattern for rx in phone.POST_ALLOWED] == [r"^/api/mac/\d+/act$", r"^/api/phone/forget$"]
+    shim = open(os.path.join(os.path.dirname(server.__file__), "ui", "m-shim.js")).read()
+    assert "mac\\/\\d+\\/act" in shim.replace("\\\\", "\\") or r"mac\/\d+\/act" in shim
+    docs = open(os.path.join(os.path.dirname(server.__file__), "docs", "PHONE-API.md")).read()
+    for v in __import__("dit.phonepeer", fromlist=["x"]).VERBS:
+        assert "`%s`" % v in docs, v
+    pj = open(os.path.join(os.path.dirname(server.__file__), "ui", "pctl.js")).read()
+    for v in [x for x in __import__("dit.phonepeer", fromlist=["x"]).VERBS if x != "undismiss"]:                  # undismiss is the Undo, not a button
+        assert re.search(r"(^|[\s{,])'?%s'?\s*:\s*\{ label" % re.escape(v), pj, re.M), v
 
 
 def test_forget_and_revoke_switch_a_phone_off_and_nothing_is_deleted(srv):
@@ -151,10 +188,10 @@ def test_forget_and_revoke_switch_a_phone_off_and_nothing_is_deleted(srv):
     tok = pair(pb, "Phone A"); tok2 = pair(pb, "Phone B"); db.set_setting("remote_actions", True)
     c, j = call(pb, "POST", "/api/phone/forget", {}, {"X-DIT-Phone": tok})                                     # leaving works with no request id, with the switch off too
     assert c == 200
-    assert call(pb, "POST", "/api/project/active", {"id": w.pid}, H(tok))[1]["code"] == "not_paired"
+    assert ACT(pb, H(tok), "stop", job=999)[1]["code"] == "not_paired"
     dev = [d for d in phone.devices() if d["name"] == "Phone B"][0]
     assert call(pa, "POST", "/api/phone/device/revoke", {"id": dev["id"]})[0] == 200
-    assert call(pb, "POST", "/api/project/active", {"id": w.pid}, H(tok2))[1]["code"] == "not_paired"
+    assert ACT(pb, H(tok2), "stop", job=999)[1]["code"] == "not_paired"
     assert len(phone.devices()) == 2 and all(d["revoked"] for d in phone.devices())                           # rows stay, switched off
     assert call(pb, "POST", "/api/phone/device/revoke", {"id": dev["id"]}, H(tok2))[0] == 403               # owner action: never over a network address
 
@@ -194,23 +231,23 @@ def test_s16_dismiss_hides_only_a_stale_job_and_changes_no_file(srv):
     cancelled = _job("cancelled", 8, "A006")
     shown = lambda: {j["job_id"] for j in api.state(w.hub)["recent_jobs"]}
     assert stale in shown()
-    c, j = call(pb, "POST", "/api/job/%d/dismiss" % young, {}, H(tok))
+    c, j = ACT(pb, H(tok), "dismiss", job=young)
     assert c == 409 and "after 6 hours without activity" in j["error"] and "2.0 hours ago" in j["error"]
     for jid in (running, done, mhl):
-        assert call(pb, "POST", "/api/job/%d/dismiss" % jid, {}, H(tok))[0] == 409
-    c, j = call(pb, "POST", "/api/job/%d/dismiss" % stale, {}, H(tok))
+        assert ACT(pb, H(tok), "dismiss", job=jid)[0] == 409
+    c, j = ACT(pb, H(tok), "dismiss", job=stale)
     assert c == 200 and j["undo_s"] == 300
     assert stale not in shown() and young in shown() and cancelled in shown()                                   # gone from the list, the others stay
     row = db.one("SELECT * FROM job WHERE id=?", (stale,))
     assert row and row["state"] == "failed" and db.one("SELECT COUNT(*) n FROM job_file_dest WHERE job_id=?", (stale,))["n"] == 3     # the record, its files and its rows are all still there
     a = [x for x in audit.tail(300) if x["a"] == "job_dismissed"][-1]
     assert a["job"] == stale and a["via"] == "phone" and a["device"] == "Test phone"
-    assert call(pb, "POST", "/api/job/%d/dismiss" % stale, {}, H(tok))[0] == 409                               # already off the list
-    assert call(pb, "POST", "/api/job/%d/undismiss" % stale, {}, H(tok))[0] == 200                              # undo inside five minutes
+    assert ACT(pb, H(tok), "dismiss", job=stale)[0] == 409                               # already off the list
+    assert ACT(pb, H(tok), "undismiss", job=stale)[0] == 200                              # undo inside five minutes
     assert stale in shown()
-    call(pb, "POST", "/api/job/%d/dismiss" % stale, {}, H(tok))
+    ACT(pb, H(tok), "dismiss", job=stale)
     db.run("UPDATE job_dismiss SET at=? WHERE job_id=?", (time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(time.time() - 400)), stale))
-    c, j = call(pb, "POST", "/api/job/%d/undismiss" % stale, {}, H(tok))
+    c, j = ACT(pb, H(tok), "undismiss", job=stale)
     assert c == 403 and "Mac" in j["error"]                                                                       # later: only the Mac
     assert call(pa, "GET", "/api/jobs/dismissed")[1]["jobs"][0]["job_id"] == stale
     assert call(pa, "POST", "/api/job/%d/undismiss" % stale, {})[0] == 200 and stale in shown()
@@ -274,7 +311,7 @@ def test_s17_s18_eject_is_refused_with_the_reason_and_the_check_says_the_same(sr
     w.hub.running[j] = {"stop": __import__("threading").Event()}
     c, s = call(pb, "GET", "/api/phone/safe?drive=" + urllib.request.quote(m), None, H(tok))
     assert c == 200 and not s["ok"] and s["why"] == "a copy is running on DELIVERY-01"
-    c, e = call(pb, "POST", "/api/phone/eject", {"mount": m}, H(tok))
+    c, e = ACT(pb, H(tok), "eject", mount=m)
     assert c == 409 and e["error"] == "Not safe yet: " + s["why"] and ejects == []                              # the same words before and after the tap
     w.hub.running.pop(j)
     for label, setup, text in (("unverified", lambda: db.run("UPDATE job_dest SET mhl_ok=0 WHERE job_id=? AND role='A'", (j,)), "still has an unverified copy of A001"),
@@ -282,7 +319,7 @@ def test_s17_s18_eject_is_refused_with_the_reason_and_the_check_says_the_same(sr
         setup()
         s = call(pb, "GET", "/api/phone/safe?drive=" + urllib.request.quote(m), None, H(tok))[1]
         assert not s["ok"] and text in s["why"], (label, s)
-        assert call(pb, "POST", "/api/phone/eject", {"mount": m}, H(tok))[1]["error"] == "Not safe yet: " + s["why"]
+        assert ACT(pb, H(tok), "eject", mount=m)[1]["error"] == "Not safe yet: " + s["why"]
     db.run("UPDATE job_dest SET state='complete', mhl_ok=1 WHERE job_id=?", (j,))
     q = _job("queued", 1, "A002"); _dest(q, did, m, state="pending", mhl=None)                                  # a queued job still targets the drive
     s = call(pb, "GET", "/api/phone/safe?drive=" + urllib.request.quote(m), None, H(tok))[1]
@@ -302,12 +339,12 @@ def test_s19_eject_succeeds_only_on_a_verified_drive_once_with_the_audit_line(sr
     _dest(j, did, m); _dest(j, did2, m2, role="B")
     s = call(pb, "GET", "/api/phone/safe?drive=" + urllib.request.quote(m), None, H(tok))[1]
     assert s["ok"] and s["why"] == "" and any("1 of 2 copies of A001 stay connected" in n for n in s["notes"]) and any("Day report built" in n for n in s["notes"])
-    c, r = call(pb, "POST", "/api/phone/eject", {"mount": m}, H(tok))
+    c, r = ACT(pb, H(tok), "eject", mount=m)
     assert c == 200 and r["ejected"] == "DELIVERY-02" and r["text"] == "Safe to unplug." and ejects == [m]       # `diskutil eject` once, nothing else
     ej = [x for x in audit.tail(300) if x["a"] == "eject"][-1]
     assert ej["name"] == "DELIVERY-02" and ej["via"] == "phone" and ej["device"] == "Test iPhone"
     assert any(x["a"] == "phone_eject" and x["drive"] == "DELIVERY-02" for x in audit.tail(300))
-    assert call(pb, "POST", "/api/phone/eject", {"mount": "/no/such"}, H(tok))[0] == 400
+    assert ACT(pb, H(tok), "eject", mount="/no/such")[0] == 400
 
 
 def test_eject_never_a_protected_volume_and_a_card_follows_the_existing_rules(srv, ejects):
@@ -315,7 +352,7 @@ def test_eject_never_a_protected_volume_and_a_card_follows_the_existing_rules(sr
     tok = pair(pb); db.set_setting("remote_actions", True)
     m, did = _drive_vol(w, "STUDIO-SYS-01")
     assert "system or protected" in call(pb, "GET", "/api/phone/safe?drive=" + urllib.request.quote(m), None, H(tok))[1]["why"]
-    assert call(pb, "POST", "/api/phone/eject", {"mount": m}, H(tok))[0] == 409
+    assert ACT(pb, H(tok), "eject", mount=m)[0] == 409
     cm = _vol(w, "CARD_Z", dirs=["DCIM/100GOPRO"], uuid="U-Z", serial="SZ")
     w.hub.vols[cm] = {"kind": "card", "name": "CARD_Z", "mount": cm, "volume_uuid": "U-Z", "drive_key": "kz"}
     assert "not verified" in call(pb, "GET", "/api/phone/safe?drive=" + urllib.request.quote(cm), None, H(tok))[1]["why"]
@@ -334,9 +371,9 @@ def test_s21_s22_owner_rule_and_clearance_stay_out(srv, ejects):
     tok = pair(pb)
     for state in ("remote off", "unpaired", "agent"):
         db.set_setting("remote_actions", state != "remote off")
-        for path, body in (("/api/phone/eject", {"mount": m}), ("/api/job/%d/dismiss" % stale, {}), ("/api/job/%d/pause" % run, {}), ("/api/job/%d/cancel" % run, {})):
+        for verb, a in (("eject", {"mount": m}), ("dismiss", {"job": stale}), ("stop", {"job": run}), ("cancel", {"job": run})):
             hdr = {"unpaired": H("nope"), "agent": {**H(tok), "X-DIT-Agent": "dit"}}.get(state, H(tok))
-            assert call(pb, "POST", path, body, hdr)[0] == 403, (state, path)
+            assert ACT(pb, hdr, verb, **a)[0] == 403, (state, verb)
     db.set_setting("remote_actions", True)
     for path in ("/api/clearance/sign", "/api/clearance/withdraw", "/api/gaps/explain", "/api/clearance/5/recheck-card"):
         assert call(pb, "POST", path, {}, H(tok))[0] == 403, path
@@ -350,7 +387,7 @@ def test_the_phone_gets_no_new_door_to_media_or_settings(srv):
     listed = 0
     for m, rx, fn in server.ROUTES:
         if m != "POST": continue
-        sample = re.sub(r"\(.*?\)", "1", rx.pattern.strip("^$")).replace("\\d+", "1").replace("\\", "")
+        sample = re.sub(r"\((?:[^()]|\([^()]*\))*\)", "1", rx.pattern.strip("^$")).replace("\\d+", "1").replace("\\", "")      # nested groups too (F44)
         if phone.post_allowed(sample) or sample in phone.PUBLIC_POST or sample in server.TOKEN_POST or sample.startswith(("/api/standalone/", "/api/sp/")):
             listed += 1; continue
         c, j = call(pb, "POST", sample, {}, H(tok))
@@ -369,12 +406,12 @@ def test_job_controls_state_the_reason_before_the_tap(srv):
     assert by[busy]["can"]["stop"]["ok"] and not by[busy]["can"]["restart"]["ok"] and "running" in by[busy]["can"]["cancel"]["why"]
     assert by[paused]["can"]["restart"]["ok"] and not by[paused]["can"]["cancel"]["ok"] and "real offload" in by[paused]["can"]["cancel"]["why"]
     assert by[fresh]["can"]["cancel"]["ok"] and not by[fresh]["can"]["stop"]["ok"]
-    assert call(pb, "POST", "/api/job/%d/cancel" % paused, {}, H(tok))[0] == 409                                  # copied files: refused with the existing rule
+    assert ACT(pb, H(tok), "cancel", job=paused)[0] == 409                                  # copied files: refused with the existing rule
     assert db.one("SELECT state FROM job WHERE id=?", (paused,))["state"] == "paused"
-    assert call(pb, "POST", "/api/job/%d/pause" % fresh, {}, H(tok))[0] == 409
-    assert call(pb, "POST", "/api/job/%d/cancel" % fresh, {"reason": "<script>"}, H(tok))[0] == 200
-    assert db.one("SELECT reason FROM job WHERE id=?", (fresh,))["reason"] == "cancelled from the phone"          # free text from the network is never stored
-    assert call(pb, "POST", "/api/job/%d/resume" % paused, {}, H(tok))[0] == 200
+    assert ACT(pb, H(tok), "stop", job=fresh)[0] == 409
+    assert ACT(pb, H(tok), "cancel", job=fresh)[0] == 200
+    assert db.one("SELECT reason FROM job WHERE id=?", (fresh,))["reason"] == "cancelled from Test phone"          # free text from the network is never stored: the reason is ours
+    assert ACT(pb, H(tok), "restart", job=paused)[0] == 200
     w.hub.running.pop(busy)
 
 
@@ -441,11 +478,11 @@ def test_s12_the_lan_listener_is_off_by_default_binds_one_address_and_closes_at_
         c, j = call(port, "GET", p, host=ip)
         assert c == 403 and j["code"] == "not_paired", p
     db.set_setting("remote_actions", True)
-    assert call(port, "POST", "/api/project/active", {"id": w.pid}, host=ip)[0] == 403
-    assert call(port, "POST", "/api/project/active", {"id": w.pid}, H("nope"), host=ip)[0] == 403
+    assert call(port, "POST", "/api/mac/0/act", {"verb": "stop", "job": 999}, host=ip)[0] == 403
+    assert call(port, "POST", "/api/mac/0/act", {"verb": "stop", "job": 999}, H("nope"), host=ip)[0] == 403
     # pairing works over the LAN, then the same rules as the tailnet apply
     tok = pair(port, "LAN phone", host=ip)
-    assert call(port, "POST", "/api/project/active", {"id": w.pid}, H(tok), host=ip)[0] == 200
+    assert call(port, "POST", "/api/mac/0/act", {"verb": "stop", "job": 999}, H(tok), host=ip)[0] == 404
     assert call(port, "GET", "/api/library", None, {"X-DIT-Phone": tok}, host=ip)[0] == 200
     assert call(port, "POST", "/api/settings", {"keep_awake": False}, H(tok), host=ip)[0] == 403
     assert [d for d in phone.devices() if d["name"] == "LAN phone"][0]["kind"] == "lan"
@@ -520,3 +557,57 @@ def test_the_lan_handler_answers_nothing_while_the_switch_is_off(srv):
     finally:
         lanh.shutdown(); lanh.server_close()
         db.set_setting("phone_lan", False)
+
+
+# ------------------------------------------------------------------------------------------------ one Mac's jobs only (F13, F14, Z1)
+def test_controls_list_this_macs_own_jobs_and_never_act_on_a_replicated_job_of_the_other_mac(srv):
+    w, pa, pb = srv
+    tok = pair(pb); db.set_setting("remote_actions", True)
+    mine = _job("paused", 1, "O001", files=1, verified=True)
+    theirs = _job("paused", 1, "O002", files=1, verified=True, jid=(1 << 40) + 7)                          # slot 1's id range: a job of the other Mac that replicated in
+    ids = [x["id"] for x in call(pb, "GET", "/api/phone/controls", None, H(tok))[1]["jobs"]]
+    assert mine in ids and theirs not in ids                                                                  # F13: this Mac's job is listed although the other Mac's id is far larger
+    c, j = ACT(pb, H(tok), "restart", job=theirs)
+    assert c == 409 and "belongs to the other Mac" in j["error"]
+    assert db.one("SELECT state FROM job WHERE id=?", (theirs,))["state"] == "paused"                          # F14: not queued, not scheduled here
+    for verb in ("stop", "cancel", "retry", "dismiss", "undismiss", "start-over"):
+        assert ACT(pb, H(tok), verb, job=theirs)[0] == 409, verb
+    assert ACT(pb, H(tok), "restart", job=mine)[0] == 200
+
+
+def test_eject_reads_this_macs_own_job_for_a_card_not_the_other_macs_older_done_job(srv, ejects):
+    w, pa, pb = srv
+    tok = pair(pb); db.set_setting("remote_actions", True)
+    cm = _vol(w, "CARD_Y", dirs=["DCIM/100GOPRO"], uuid="U-Y", serial="SY")
+    w.hub.vols[cm] = {"kind": "card", "name": "CARD_Y", "mount": cm, "volume_uuid": "U-Y", "drive_key": "ky"}
+    mine = _job("failed", 1, "CARD_Y"); db.run("UPDATE job SET source_uuid='U-Y' WHERE id=?", (mine,))
+    other = _job("done", 1, "CARD_Y", jid=(1 << 40) + 9); db.run("UPDATE job SET source_uuid='U-Y' WHERE id=?", (other,))
+    s = call(pb, "GET", "/api/phone/safe?drive=" + urllib.request.quote(cm), None, H(tok))[1]
+    assert not s["ok"] and "not verified" in s["why"]                                                         # the other Mac's 'done' does not make this Mac's failed copy "safe" (Z1)
+
+
+def test_a_removed_job_that_goes_wrong_comes_back_by_itself_and_an_abandoned_complete_copy_does_not_block_eject(srv, ejects):
+    w, pa, pb = srv
+    j = _job("paused", 9, "F001", files=1, verified=True)
+    db.run("UPDATE job SET source_path='/nowhere/F001' WHERE id=?", (j,))
+    phoneops.dismiss(w.hub, j, "t"); phoneops._bust()
+    assert j in phoneops.dismissed_ids()
+    db.run("UPDATE job SET state='mhl_error' WHERE id=?", (j,)); phoneops._bust()
+    assert j not in phoneops.dismissed_ids()                                                                    # F15
+    m, did = _drive_vol(w, "DELIVERY-09")
+    a = _job("cancelled", 9, "G001", files=2, verified=True); _dest(a, did, m)                                  # abandoned by Start over, its copy complete
+    s = phoneops.eject_check(w.hub, m)
+    assert s["ok"] and any("abandoned first attempt" in n for n in s["notes"])                                  # F17
+
+
+def test_pairing_wrong_tries_pause_that_address_not_the_code(srv):
+    w, pa, pb = srv
+    c = phone.start_pairing()
+    for i in range(5):
+        call(pb, "POST", "/api/phone/pair", {"code": "WRONGCODE"})
+    code, j = call(pb, "POST", "/api/phone/pair", {"code": c["code"]})[0:2]
+    assert code == 429 and "wait 10 minutes" in j["error"]                                                      # this address is paused ...
+    assert phone.pairing_state()["state"] == "active"                                                           # ... the code is not locked (F4)
+    phone._wrong.clear()
+    assert call(pb, "POST", "/api/phone/pair", {"code": c["code"], "name": "ok"})[0] == 200
+    assert any(x["a"] == "phone_pair_failed" for x in audit.tail(100))                                          # F10

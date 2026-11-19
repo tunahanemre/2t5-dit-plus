@@ -21,11 +21,12 @@
         <label class="chk">A stopped or failed job may be taken off the phone's list after <input type="number" min="1" max="720" step="1" id="ps-hours" value="${esc(v.stale_hours)}" style="width:64px" ${dis}> hours without activity <button type="button" class="btn" id="ps-hours-save" ${dis}>Save</button></label>
       </div>
       <div class="muted small" style="margin-top:8px">A phone is reachable from this Mac's own network or Tailscale only, never from the internet. A phone acts only after it is paired with a code shown here, and only while Remote actions is on. It can never format, erase or delete anything.</div>
-      <div class="note" id="ps-msg" hidden></div>
+      <details class="ps-how"><summary>How a phone connects</summary><ol class="mp"><li>Press Pair a phone below: a code shows here for 5 minutes, one use.</li><li>On the phone scan the QR with the camera, or type the address, then Share, Add to Home Screen. The Tailscale icon is named <b>2T5 DIT+</b>, the network icon <b>2T5 DIT+ LAN</b>.</li><li>Open the icon, go to More, type the code under This phone. Each icon pairs on its own.</li><li>Remote actions above must be on for the phone to start, stop or eject. Off, it only watches.</li><li>Tailscale: sign in on the phone with the same account as this Mac. Network: the same Wi-Fi, or the phone's own hotspot with this Mac joined; if the phone asks to find devices on the local network, tap Allow.</li></ol></details>
+      <div class="note" id="ps-msg" role="status" hidden></div>
       ${addr('Tailscale (anywhere there is internet)', v.tailnet, v.tailnet.home_screen_name) || '<div class="muted small" style="margin-top:10px">Tailscale is not running on this Mac, so there is no Tailscale address.</div>'}
       ${v.phone_lan ? (lan.listening ? addr('This network (no internet needed)', lan, lan.home_screen_name) : `<div class="note bad" style="margin-top:10px">The network address is on but this Mac is not listening: ${esc(lan.why || '')}</div>`) : ''}
       <div class="row" style="margin-top:14px"><button type="button" class="btn pri" id="ps-pair" ${dis}>Pair a phone</button><span class="muted small">A code is shown for 5 minutes. It works once.</span></div>
-      <div id="ps-code" aria-live="polite"></div>
+      <div id="ps-code"></div><div class="sr" id="ps-live" role="status" aria-live="polite"></div>
       <h3 class="pc-sub">Paired phones</h3>
       ${v.devices.filter((d) => !d.revoked).length ? `<table><tr><th>Phone</th><th>Paired</th><th>Last seen</th><th>Icon</th><th></th></tr>${v.devices.filter((d) => !d.revoked).map((d) => `<tr><td>${esc(d.name)}</td><td>${esc(d.created)}</td><td>${esc(d.last_seen || '')}</td><td>${d.kind === 'lan' ? 'DIT+ LAN' : 'DIT+'}</td><td><button type="button" class="btn" data-ps-forget="${esc(d.id)}" ${dis}>Forget</button></td></tr>`).join('')}</table>` : '<div class="muted small">No phone is paired.</div>'}
       <h3 class="pc-sub">Jobs removed from the list</h3>
@@ -44,11 +45,17 @@
     const host = $('#ps-code'); if (!host) { clearInterval(timer); return; }
     const left = code ? Math.max(0, Math.round((code.until - Date.now()) / 1000)) : 0;
     if (!code || code.cancelled) { host.innerHTML = ''; return; }
-    host.innerHTML = left > 0 ? `<div class="ps-code"><div class="ps-big mono" aria-label="Pairing code ${esc(code.code.split('').join(' '))}">${esc(code.code)}</div><div class="muted small">Type this on the phone (More, Pair this phone). Valid ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}, works once.</div><button type="button" class="btn" id="ps-cancel">Cancel</button></div>` : '<div class="muted small">The code expired.</div>';
+    const live = $('#ps-live'), state = code.locked ? 'locked' : left > 0 ? 'ready' : 'expired';
+    if (code.said !== state) { code.said = state; if (live) live.textContent = state === 'ready' ? 'Pairing code ready, valid for 5 minutes.' : state === 'locked' ? 'The code was locked by wrong tries. Press Pair a phone for a new one.' : 'The pairing code expired.'; }       /* said once per change, never every second */
+    if (state !== 'ready') { host.innerHTML = `<div class="note bad ps-note">${state === 'locked' ? 'This code was locked by wrong tries. Press Pair a phone for a new one.' : 'The code expired. Press Pair a phone for a new one.'}</div>`; clearInterval(timer); return; }
+    const mmss = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+    const cur = host.querySelector('.ps-count');
+    if (cur) { cur.textContent = mmss; return; }                                       /* only the countdown text changes: nothing else is redrawn */
+    host.innerHTML = `<div class="ps-code"><div class="ps-big mono" role="img" aria-label="Pairing code ${esc(code.code.split('').join(' '))}">${esc(code.code)}</div><div class="muted small">Type this on the phone (More, Pair this phone). Valid <span class="ps-count" aria-hidden="true">${mmss}</span>, works once.</div><button type="button" class="btn" id="ps-cancel">Cancel</button></div>`;
     const c = $('#ps-cancel'); if (c) c.addEventListener('click', async () => { clearInterval(timer); code.cancelled = true; try { await api('/phone/pair/cancel', {}); } catch (e) { /* the code runs out by itself */ } drawCode(); });
-    if (left <= 0) clearInterval(timer);
   }
-  function startClock() { clearInterval(timer); drawCode(); timer = setInterval(drawCode, 1000); }
+  let tick = 0;
+  function startClock() { clearInterval(timer); drawCode(); timer = setInterval(async () => { drawCode(); if (++tick % 3 === 0 && code && !code.locked) { try { const st = await api('/phone/pairing'); if (st.state === 'locked') { code.locked = true; drawCode(); } } catch (e) { /* the clock goes on */ } } }, 1000); }
   function wire(v) {
     $$('[data-ps]').forEach((i) => i.addEventListener('change', async () => {
       try { await api('/settings', { [i.dataset.ps]: i.checked }); await poll(); say('Saved.', 'ok'); setTimeout(() => panel().catch(() => {}), 400); } catch (e) { i.checked = !i.checked; say(e.message, 'bad'); }
@@ -61,5 +68,22 @@
     $$('[data-ps-forget]').forEach((b) => b.addEventListener('click', async () => { try { await api('/phone/device/revoke', { id: b.dataset.psForget }); say('Forgotten.', 'ok'); panel().catch(() => {}); } catch (e) { say(e.message, 'bad'); } }));
     $$('[data-ps-back]').forEach((b) => b.addEventListener('click', async () => { try { const m = await mine(); await api('/mac/' + m.this + '/act', { verb: 'undismiss', job: +b.dataset.psBack }); say('Brought back.', 'ok'); panel().catch(() => {}); } catch (e) { say(e.message, 'bad'); } }));
   }
+  /* THE OFFLOAD PAGE, OTHER MAC: below This Mac's cards, a collapsible section named after the other Mac with its cards, jobs and drives and the same
+     buttons and confirm sheets. It runs through the same forwarding path (POST /api/mac/<slot>/act) and the same checks on the other Mac. An away Mac says "away" with no buttons. Collapsed on a phone
+     width so it never pushes This Mac's cards down; the choice is remembered. The page draws itself more than once, so this is rebuilt after every draw. */
+  async function otherMacs() {
+    const main = $('#main'); if (!main || S.view !== 'offload' || typeof PCtl === 'undefined') return;
+    let m; try { m = await api('/phone/macs'); } catch (e) { return; }
+    const others = (m.macs || []).filter((x) => !x.this); if (!others.length) return;
+    const old = $('#pc-offload'); if (old) old.remove();
+    const grid = $('#grid'); if (!grid) return;
+    let open = innerWidth > 760; try { const v = localStorage.getItem('dit-pc-offload'); if (v !== null) open = v === '1'; } catch (e) {}
+    const d = document.createElement('details'); d.id = 'pc-offload'; d.className = 'panel sec2'; d.open = open;
+    d.innerHTML = `<summary><b>${others.map((x) => esc(x.name)).join(', ')}</b> <span class="muted small">${others.some((x) => x.up === false) ? 'away' : 'cards, jobs and drives on the other Mac'}</span></summary><div id="pc-off-body"></div>`;
+    d.addEventListener('toggle', () => { try { localStorage.setItem('dit-pc-offload', d.open ? '1' : '0'); } catch (e) {} });
+    grid.after(d);
+    PCtl.mount($('#pc-off-body'), { others: true, get: (p) => api(p), act: (slot, verb, args) => api('/mac/' + slot + '/act', Object.assign({ verb }, args)), can: () => (S.ro ? { ok: false, why: 'This page is read-only.' } : { ok: true, why: '' }), say: (t) => toast(t) });
+  }
+  if (typeof VIEWS !== 'undefined' && VIEWS.offload) { const o0 = VIEWS.offload; VIEWS.offload = async () => { await o0(); otherMacs().catch(() => {}); }; }
   if (typeof VIEWS !== 'undefined' && VIEWS.setup) { const s0 = VIEWS.setup; VIEWS.setup = async () => { await s0(); await panel().catch((e) => { const n = document.createElement('div'); n.className = 'note'; n.textContent = 'Phone: ' + e.message; $('#main').appendChild(n); }); }; }
 })();

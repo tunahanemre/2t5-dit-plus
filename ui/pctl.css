@@ -1,18 +1,24 @@
 /* CONTROLS FOR BOTH MACS (ui/pctl.js). The DIT+ tokens only; 44 px taps; no hover rules outside a hover media query. */
 .pc-sec{margin:0 0 6px}
+.pc-fold{margin:14px 0 0;border-top:1px solid var(--line)}
+.pc-sum{display:flex;align-items:center;gap:8px;min-height:44px;cursor:pointer;list-style:none}
+.pc-sum::-webkit-details-marker{display:none}
+.pc-sum::before{content:"";width:8px;height:8px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(-45deg);transition:transform .15s;flex:none}
+.pc-fold[open]>.pc-sum::before{transform:rotate(45deg)}
+#pc-offload>summary{min-height:44px;display:flex;align-items:center;gap:8px;cursor:pointer}
+@media (prefers-reduced-motion:reduce){.pc-sum::before{transition:none}}
 .pc-mac{margin-top:18px}
 .pc-sub{font:700 12px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin:14px 0 6px}
 .pc-job,.pc-drive{padding:12px 14px;margin:8px 0;border:1px solid var(--line2);border-radius:var(--r,10px);background:var(--surface)}
 .pc-h{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
-.pc-n{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:16px}
+.pc-n{min-width:0;overflow-wrap:anywhere;font-size:16px}
 .pc-h .chip{flex:none}
 .pc-why{margin:6px 0 0;line-height:1.4}
 .pc-acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 .pc-btn{min-height:44px;flex:1 1 130px}
-.pc-btn[disabled]{opacity:.5}
 .pc-safe{margin-top:6px;font-size:14px;font-weight:600}
-.pc-safe.ok{color:var(--ok)}
-.pc-safe.bad{color:var(--bad)}
+.pc-safe.ok{color:var(--ok-text,var(--ok))}
+.pc-safe.bad{color:var(--bad-text,var(--bad))}
 .pc-away{display:flex;align-items:center;gap:10px;line-height:1.4}
 .pc-off{margin:8px 0}
 .pc-empty{padding:10px 2px}

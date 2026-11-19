@@ -54,8 +54,8 @@
     const d = M.last, o = opt(), run = d.jobs || [], fin = (d.finished || []).slice(0, 3), q = d.queue || [];
     const bad = fin.filter((f) => f.verdict && f.verdict.kind !== 'safe' || f.state === 'mhl_error');
     host.className = st === 'live' ? '' : 'stale';
-    host.innerHTML = `${bad.map((f) => `<section class="mbanner">${LR.verdictHtml(f, o)}<div class="small muted mbn">${esc(f.card || 'Job ' + f.job_id)}</div></section>`).join('')}
-      ${d.peer ? `<h2 class="sec">This Mac${M_STATE.raw && M_STATE.raw.link && M_STATE.raw.link.node ? ' · ' + esc(M_STATE.raw.link.node) : ''}</h2>` : ''}
+    host.innerHTML = `${PP.st && PP.st.paired ? '<button type="button" class="linkbtn jump" data-jump="mctl">Jump to controls</button>' : ''}${bad.map((f) => `<section class="mbanner">${LR.verdictHtml(f, o)}<div class="small muted mbn">${esc(f.card || 'Job ' + f.job_id)}</div></section>`).join('')}
+      ${d.peer ? `<h2 class="sec">Running now${M_STATE.raw && M_STATE.raw.link && M_STATE.raw.link.node ? ' · ' + esc(M_STATE.raw.link.node) : ''}</h2>` : ''}
       ${run.length ? run.map((j) => jobPanel(j, o, true)).join('') : '<div class="muted mempty" id="idle">No offload running.</div>'}
       ${LR.needsHtml((d.needs || []).filter((n) => !(d.finished || []).some((f) => f.job_id === n.id && f.state === 'mhl_error')), o)}
       ${LR.queueHtml(q)}
@@ -96,7 +96,7 @@
     const st = link(), a = age(), dot = $('#stat'), bar = $('#mlink');
     const word = st === 'live' ? 'Live' : st === 'connecting' ? 'Connecting' : 'Live link lost';
     const lab = st === 'live' ? `Connected. Mac seen ${a < 3 ? 'just now' : ago(a) + ' ago'}` : st === 'connecting' ? 'Connecting to the Mac' : `Live link lost. Last seen ${a === Infinity ? 'a while' : ago(a)} ago`;
-    dot.className = 'stat ' + (st === 'live' ? 'ok' : st === 'connecting' ? 'warn' : 'bad'); dot.title = lab; dot.setAttribute('aria-label', 'Connection status: ' + lab);
+    dot.className = 'stat ' + (st === 'live' ? 'ok' : st === 'connecting' ? 'warn' : 'bad'); if (dot.dataset.lab !== word) { dot.dataset.lab = word; dot.title = lab; dot.setAttribute('aria-label', 'Connection status: ' + word); }
     bar.hidden = st === 'live';
     if (st !== 'live') {
       bar.innerHTML = `<div class="mlk ${st === 'lost' ? 'bad' : 'calm'}">${st === 'lost' ? `Live link lost. Reconnecting...${M.lastAt ? ` Showing what it said <span id="mlink-age">${esc(ago(a))}</span> ago.` : ''}` : 'Connecting...'}</div>`;
@@ -114,9 +114,11 @@
     $('#stp').innerHTML = `<div><b>${st === 'live' ? 'Connected' : st === 'connecting' ? 'Connecting' : 'Live link lost'}</b></div><div class="muted small">Mac seen ${a === Infinity ? 'never' : a < 3 ? 'just now' : ago(a) + ' ago'}</div><div class="muted small">${esc(roleName(s.role))}${s.version ? ' · v' + esc(s.version) : ''}</div><div class="muted small">${PP.st && PP.st.paired ? 'Paired: ' + esc(PP.st.device) : 'Read-only until paired'}</div>`;
   }
   $('#stat').addEventListener('click', () => { const p = $('#stp'), open = p.hidden; p.hidden = !open; $('#stat').setAttribute('aria-expanded', String(open)); if (open) stpFill(); });
+  document.addEventListener('keydown', (e) => { const p = $('#stp'); if (e.key === 'Escape' && !p.hidden) { p.hidden = true; $('#stat').setAttribute('aria-expanded', 'false'); $('#stat').focus(); } });
   document.addEventListener('pointerdown', (e) => { const p = $('#stp'); if (!p.hidden && !e.target.closest('#stp, #stat')) { p.hidden = true; $('#stat').setAttribute('aria-expanded', 'false'); } });
 
   /* ---------- project chip and the other tabs (from /api/state) ---------- */
+  const isLan = () => location.protocol === 'http:' && !/\.ts\.net$|^100\./.test(location.hostname);
   const roleName = (r) => ({ primary: 'Primary Mac', standby: 'Standby Mac', fenced: 'Fenced Mac', unconfigured: 'No role' }[r] || 'This Mac');
   const empty = (title, line) => `<div class="list-empty"><b>${esc(title)}</b><span class="muted small">${esc(line)}</span></div>`;
   function paintState() {
@@ -134,8 +136,14 @@
       ${s.link && s.link.mode === 'node' ? `<h2 class="sec">The other Mac</h2><div class="panel mlist"><div class="mrow"><span>Link</span><b>${esc(s.link.state === 'synced' ? 'Synced' : s.link.state === 'not_syncing' ? 'Not syncing' : (s.link.state || ''))}</b></div>
         ${s.link.reason ? `<p class="mp muted">${esc(s.link.reason)}</p>` : ''}</div>` : ''}
       <h2 class="sec">This phone</h2><div class="panel" id="mphone"></div>
-      <h2 class="sec">Add to Home Screen</h2><div class="panel"><p class="mp">In Safari tap Share, then Add to Home Screen. The icon opens this page like an app. ${location.protocol === 'http:' && !/\.ts\.net$|^100\./.test(location.hostname) ? 'This is the <b>local network</b> icon: it works with no internet, on the same Wi-Fi or hotspot as the Mac. It is paired on its own.' : 'This is the <b>Tailscale</b> icon: it works anywhere there is internet.'}</p></div>`;
-    paintPhone();
+      <h2 class="sec">Removed from the list</h2><div class="panel" id="mremoved"></div>
+      <h2 class="sec">How to connect</h2><div class="panel"><ol class="mp mol">
+        <li>Add this page to the Home Screen: in Safari tap Share, then Add to Home Screen. The icon is named <b>${isLan() ? '2T5 DIT+ LAN' : '2T5 DIT+'}</b>.</li>
+        <li>${isLan() ? 'This is the <b>local network</b> icon. Put the phone on the same Wi-Fi as the Mac, or on the phone\'s own hotspot with the Mac joined. It needs no internet. If iPhone asks to find devices on the local network, tap Allow.' : 'This is the <b>Tailscale</b> icon. Sign in to Tailscale on the phone with the same account as the Mac. It works anywhere there is internet, on the same Wi-Fi or not.'}</li>
+        <li>Each icon is paired on its own: on the Mac open Setup, Phone, press Pair a phone, and type the code here under This phone. The code works once, for 5 minutes.</li>
+        <li>Remote actions must be on in Setup, Phone, or the phone can only watch.</li>
+        <li>If the Mac does not answer: check the Mac is awake and DIT+ is open, then the Wi-Fi or Tailscale on the phone.</li></ol></div>`;
+    paintPhone(); pollRemoved();
   }
 
   /* ---------- pairing and controls ----------
@@ -144,7 +152,7 @@
   const PP = { st: null, err: '', busy: false };
   async function pollPhone() {
     try { PP.st = await api('/phone/status'); PP.err = ''; } catch (e) { PP.err = e.message; }
-    paintCtl(); if (M.tab === 'more') paintPhone();
+    paintCtl(); if (M.tab === 'more') { paintPhone(); pollRemoved(); }
   }
   function ctlCan() {
     const s = PP.st;
@@ -157,7 +165,7 @@
   }
   let ctlMounted = false;
   function paintCtl() {
-    L.ro = !ctlCan().ok;
+    { const c = ctlCan(); L.ro = !c.ok; L.roNote = c.why; }
     const host = $('#mctl'); if (!host) return;
     if (!PP.st || !PP.st.paired) {
       ctlMounted = false;
@@ -165,7 +173,7 @@
       return;
     }
     if (!ctlMounted) { ctlMounted = true; host.innerHTML = ''; PCtl.mount(host, { get: (p) => api(p), act: (slot, verb, args, rid) => api('/mac/' + slot + '/act', Object.assign({ verb }, args), rid), can: ctlCan,
-      say: (t, k) => { toast(t); say('say-polite', t); }, undo: (t, fn) => { toast(t + ' Tap Undo within 5 minutes in More.'); } }); }
+      say: (t) => toast(t, 4000), undo: (t, fn) => undoToast(t, fn) }); }
     else PCtl.repaint();
   }
   function paintPhone() {
@@ -181,28 +189,51 @@
     } else {
       const pre = (/pair=([A-Za-z0-9-]+)/.exec(location.hash) || [])[1] || '';
       host.innerHTML = `<p class="mp"><b>Read-only.</b> On the Mac open Setup, Phone and press Pair a phone. Type the code here.</p>
-        <label class="mfld"><span>Code</span><input id="m-code" autocomplete="off" autocapitalize="characters" spellcheck="false" inputmode="text" maxlength="9" placeholder="XXXX-XXXX" value="${esc(pre)}"></label>
+        <label class="mfld"><span>Code</span><input id="m-code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" inputmode="text" maxlength="9" placeholder="XXXX-XXXX" aria-describedby="m-hint m-pmsg" value="${esc(pre)}"></label>
+        <p class="muted small" id="m-hint">The code is valid for 5 minutes and works once.</p>
         <label class="mfld"><span>Name of this phone</span><input id="m-name" autocomplete="off" maxlength="40" placeholder="My iPhone" value="${esc(dev)}"></label>
         <div class="row" style="margin-top:12px"><button type="button" class="btn pri pc-btn" id="m-pair">Pair this phone</button></div><div class="note bad" id="m-pmsg" role="alert" hidden></div>`;
+      $('#m-code').addEventListener('input', (e) => { e.target.value = e.target.value.toUpperCase(); });
       $('#m-pair').addEventListener('click', pairPhone);
     }
   }
   async function pairPhone() {
     const msg = $('#m-pmsg'), code = $('#m-code').value.trim(), name = $('#m-name').value.trim();
-    if (!code) { msg.hidden = false; msg.textContent = 'Type the code from the Mac.'; return; }
-    PP.busy = true; $('#m-pair').disabled = true;
+    const fail = (t) => { msg.hidden = false; msg.textContent = t; $('#m-code').setAttribute('aria-invalid', 'true'); $('#m-code').focus(); };
+    if (!code) { fail('Type the code from the Mac.'); return; }
+    PP.busy = true; $('#m-pair').setAttribute('aria-disabled', 'true');
     try {
       const r = await api('/phone/pair', { code, name: name || 'iPhone' });
       MTOK.set(r.token); try { localStorage.setItem('dit-m-name', name); } catch (e) {}
-      $('#mphone').dataset.sig = ''; ctlMounted = false; toast('Paired.'); say('say-polite', 'This phone is paired.');
-      PP.busy = false; await pollPhone();
-    } catch (e) { PP.busy = false; $('#m-pair').disabled = false; msg.hidden = false; msg.textContent = e.message; }
+      $('#mphone').dataset.sig = ''; ctlMounted = false; toast('Paired. The controls are on the Live tab.', 4000);
+      PP.busy = false; await pollPhone(); select('live');
+    } catch (e) {
+      PP.busy = false; $('#m-pair').removeAttribute('aria-disabled');
+      const t = e.message || '';
+      fail(/Cannot reach|No answer/.test(t) ? 'Cannot reach the Mac. Check the Wi-Fi or Tailscale, then try again.' : /locked/.test(t) ? 'This code was locked by wrong tries. Ask for a new code on the Mac.' : /expired/.test(t) ? 'This code has expired. Ask for a new one on the Mac.' : /no pairing/.test(t) ? 'The Mac is not waiting for a code. Press Pair a phone on the Mac first.' : /wrong code|too many/.test(t) ? t : 'The Mac did not accept the code. ' + t);
+    }
   }
   async function forgetPhone() {
     try { await api('/phone/forget', {}); } catch (e) { /* already unpaired on the Mac: the token is dropped either way */ }
     MTOK.set(''); $('#mphone').dataset.sig = ''; ctlMounted = false; await pollPhone(); toast('This phone was forgotten.');
   }
-  document.addEventListener('click', (e) => { const g = e.target.closest && e.target.closest('[data-goto]'); if (g) select(g.dataset.goto); });
+  document.addEventListener('click', (e) => { const g = e.target.closest && e.target.closest('[data-goto]'); if (g) select(g.dataset.goto); const j = e.target.closest && e.target.closest('[data-jump]'); if (j) { const n = document.getElementById(j.dataset.jump); if (n) { n.scrollIntoView({ block: 'start' }); const h = n.querySelector('h2'); if (h) { h.tabIndex = -1; h.focus(); } } } });
+  /* "Undo" after Remove from list: a message that can be tapped for 8 s (the server allows 5 minutes: the rest lives in More, Removed from the list) */
+  let utimer = 0;
+  function undoToast(text, fn) {
+    const t = $('#utoast'), b = $('#utoast-b'); $('#utoast-t').textContent = text; t.hidden = false; requestAnimationFrame(() => t.classList.add('on'));
+    const hide = () => { t.classList.remove('on'); setTimeout(() => { t.hidden = true; }, 220); clearTimeout(utimer); };
+    b.onclick = async () => { hide(); try { await fn(); toast('Back on the list.', 4000); } catch (e) { toast(e.message, 5000); } };
+    clearTimeout(utimer); utimer = setTimeout(hide, 8000);
+  }
+  async function pollRemoved() {
+    const host = $('#mremoved'); if (!host) return;
+    if (!PP.st || !PP.st.paired) { host.innerHTML = '<p class="mp muted">Pair this phone to see the jobs it removed.</p>'; return; }
+    let r; try { r = await api('/phone/hidden'); } catch (e) { host.innerHTML = `<p class="mp muted">${esc(e.message)}</p>`; return; }
+    const me = (PCtl.state().macs.find((m) => m.this) || {}).slot || 0;
+    host.innerHTML = r.jobs.length ? `<div role="list">${r.jobs.map((j) => `<div class="mrow" role="listitem"><span>${esc(j.card)}</span>${j.undo_ok ? `<button type="button" class="btn pc-btn" data-undo="${j.job}" aria-label="Bring back ${esc(j.card)}">Undo</button>` : '<span class="muted small">Bring it back on the Mac</span>'}</div>`).join('')}</div>` : '<p class="mp muted">Nothing removed. A job you remove from the list can be brought back here for 5 minutes, later on the Mac.</p>';
+    host.querySelectorAll('[data-undo]').forEach((b) => b.addEventListener('click', async () => { try { await api('/mac/' + me + '/act', { verb: 'undismiss', job: +b.dataset.undo }, 'u' + Math.random().toString(16).slice(2, 12) + Date.now().toString(16)); toast('Back on the list.', 4000); PCtl.refresh(); pollRemoved(); } catch (e) { toast(e.message, 5000); } }));
+  }
   /* the Retry MHL button of the verdict banner is the same action as the Retry in the controls: it opens the same confirm sheet */
   document.addEventListener('click', (e) => {
     const r = e.target.closest && e.target.closest('[data-live-retry]'); if (!r) return;

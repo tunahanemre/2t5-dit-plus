@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""2T5 DIT server. Binds 127.0.0.1:PORT (actions allowed) and, when the machine has one, its tailnet address (read-only unless
-remote_actions is switched on). Never 0.0.0.0, never Funnel. There is NO delete route and no handler for DELETE/PUT/PATCH."""
+"""2T5 DIT server. Binds 127.0.0.1:PORT (actions allowed) and, when the machine has one, its tailnet address (read-only; a paired phone with
+remote_actions on may do its short list of buttons). Never 0.0.0.0, never Funnel. There is NO delete route and no handler for DELETE/PUT/PATCH."""
 from __future__ import annotations
 import hashlib, json, logging, mimetypes, os, re, socket, subprocess, sys, threading, time, urllib.parse, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -229,6 +229,7 @@ class Handler(BaseHTTPRequestHandler):
     lan = False                                            # the local-network listener (class LAN): read-only until a phone is paired, private source addresses only
     _consumed = True
     _last = None                                           # (status, body) of the last JSON answer: a phone action's answer is kept under its request id
+    _bodyj = None                                          # the parsed body of this request (cached by _body)
 
     def _page_ok(self):
         if PAGE_TOKEN is None: return True
@@ -328,6 +329,13 @@ class Handler(BaseHTTPRequestHandler):
             self.rfile.readline(65537)                                    # the CRLF after the chunk
 
     def _body(self):
+        if self._bodyj is not None:                          # a phone action reads it once to fingerprint the request id; the route gets the same object
+            return self._bodyj
+        j = self._body_read()
+        self._bodyj = j
+        return j
+
+    def _body_read(self):
         n = int(self.headers.get("Content-Length") or 0)
         if n < 0: raise ValueError("bad Content-Length")
         _p = urllib.parse.urlparse(self.path).path
@@ -344,6 +352,7 @@ class Handler(BaseHTTPRequestHandler):
         return j
 
     def _dispatch(self, method):
+        self._bodyj = None
         self._raw = b""
         self._consumed = method != "POST" or not ((self.headers.get("Content-Length") or "").strip().lstrip("0") or self._chunked())
         u = urllib.parse.urlparse(self.path)
@@ -432,44 +441,39 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return dev, rid
 
-    def _phone_hook(self, path):
-        """Runs once the body is read: what a phone may not ask for inside an allowed route, and the preconditions the Mac checks again on arrival. -> (status, body) or None."""
-        def hook(body):
-            bad = phone.body_refusal(path, body)
-            if bad:
-                return 403, {"error": bad}
-            m = re.match(r"^/api/job/(\d+)/(pause|resume|cancel|retry)$", path)
-            if m:
-                j = db.one("SELECT * FROM job WHERE id=?", (int(m.group(1)),))
-                if not j:
-                    return 404, {"error": "no such job"}
-                c = phoneops.job_controls(HUB, j)[{"pause": "stop", "resume": "restart"}.get(m.group(2), m.group(2))]
-                if not c["ok"]:
-                    return 409, {"error": c["why"]}
-                if m.group(2) == "cancel":
-                    body["reason"] = "cancelled from the phone"
-            return None
-        return hook
-
     def _phone_call(self, ctx, path, qs):
-        """Run a phone action once: the same request id acts once and answers the same again; every audit line it writes says via=phone and the device; one line records the answer."""
+        """Run a phone action once: the same request id acts once and answers the same again (a refusal is NOT kept: the preconditions are checked live every time, so a retry in the same sheet can
+        succeed); every audit line it writes says via=phone and the device; one line records the verb and the answer."""
         dev, rid = ctx
+        try:
+            self._body()                                                       # read once; _body() keeps it for the route
+        except (ValueError, KeyError):
+            return self._send(400, {"error": "the body must be a JSON object"})
+        fp = hashlib.sha256(path.encode() + b"|" + (self._raw or b"")).hexdigest()[:16]
         if rid is not None:
-            state, saved = phone.idem_begin(dev["id"], rid)
+            state, saved = phone.idem_begin(dev["id"], rid, fp)
             if state == "replay":
                 code, body = saved
                 return self._send(code, {**body, "replayed": True} if isinstance(body, dict) else body)
             if state == "busy":
                 return self._send(409, {"error": "this request is already being done", "code": "busy"})
+            if state == "mismatch":
+                return self._send(422, {"error": "this request id was already used for a different action", "code": "request_id_reused"})
+        done = False
         try:
             with audit.via("phone", device=dev["name"], device_id=dev["id"]):
-                self._run_routes("POST", path, qs, hook=self._phone_hook(path))
+                self._run_routes("POST", path, qs)
                 code = self._last[0] if self._last else 0
-                if path not in ("/api/phone/forget",) and not path.startswith("/api/alert/"):
-                    audit.log("phone_action", path=path, rid=rid, status=code, kind="lan" if self.lan else "tailnet")
-        except BaseException:
-            if rid is not None:
-                phone.idem_abort(dev["id"], rid)
+                if path != "/api/phone/forget":
+                    try: asked = json.loads(self._raw.decode() or "{}")
+                    except ValueError: asked = {}
+                    audit.log("phone_action", path=path, rid=rid, status=code, kind="lan" if self.lan else "tailnet", **{k: asked[k] for k in ("verb", "job", "mount", "key") if isinstance(asked, dict) and k in asked})
+            if rid is not None and self._last and 200 <= self._last[0] < 300:
+                phone.idem_done(dev["id"], rid, self._last)                        # only a success is replayed
+                done = True
+        finally:
+            if rid is not None and not done:
+                phone.idem_abort(dev["id"], rid)                                   # a refusal or an error frees the id (F1, F2)
             raise
         if rid is not None:
             if self._last:
@@ -477,7 +481,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 phone.idem_abort(dev["id"], rid)
 
-    def _run_routes(self, method, path, qs, hook=None):
+    def _run_routes(self, method, path, qs):
         ctag = None
         if method == "GET" and COND_GET.match(path):
             ep = changetoken.db_epoch()            # read BEFORE the work: a write during it makes the next poll a miss, never a stale hit
@@ -491,9 +495,6 @@ class Handler(BaseHTTPRequestHandler):
                 if mt:
                     try:
                         body = self._body() if method == "POST" else {}
-                        if hook:
-                            refused = hook(body)
-                            if refused: return self._send(*refused)
                         res = fn(*mt.groups(), q=qs, body=body, h=self)
                         if res is SENT: return
                         if method == "POST" and isinstance(res, dict) and self.headers.get("X-DIT-Want-State") == "1" and not config.SYNC_ONLY and path not in FORMAT_POST and not path.startswith(("/api/standalone/", "/api/sp/")) and "_state" not in res:
@@ -2921,6 +2922,27 @@ def _phone_controls(q, body, h):
     return phonepeer.controls_here(HUB)
 
 
+@route("GET", "/api/phone/hidden")
+def _phone_hidden(q, body, h):
+    """The jobs THIS Mac's phones took off the list, with whether this phone can still undo it (5 minutes). For the phone's More tab."""
+    r = _paired_or_403(h)
+    if r: return r
+    out = []
+    for x in phoneops.dismissed_rows():
+        if not phoneops.is_own(x["job_id"]):
+            continue
+        age = phoneops._ts_age_s(x["at"])
+        out.append({"job": x["job_id"], "card": x.get("card_label") or x.get("source_name") or "Job %s" % x["job_id"], "state": x.get("state"), "at": x["at"], "undo_ok": age is not None and age <= phone.UNDO_S, "undo_left_s": max(0, int(phone.UNDO_S - age)) if age is not None else 0})
+    return {"jobs": out}
+
+
+@route("GET", "/api/phone/pairing")
+def _phone_pairing(q, body, h):
+    """The state of the code on the Mac's screen (none / active / used / expired / locked), so the panel can say 'locked' when wrong tries locked it. Window only."""
+    if h.read_only: return 403, {"error": "this is shown on the Mac itself"}
+    return phone.pairing_state()
+
+
 @route("GET", "/api/phone/macs")
 def _phone_macs(q, body, h):
     """This Mac and the other Macs of the group, for the one page that controls both."""
@@ -2961,7 +2983,7 @@ def _node_act(q, body, h):
     slot = _nauth(h); _need_node()
     b = body or {}
     org = b.get("origin") if isinstance(b.get("origin"), dict) else {}
-    kind = "mac" if org.get("kind") == "mac" else "phone"                     # anything but an explicit window click is treated as a phone: the stricter rule
+    kind = "mac" if org.get("kind") == "mac" and not org.get("device") else "phone"        # anything but an explicit window click is a phone: the stricter rule (a request that names a device is a phone, F8)
     if kind == "phone" and not db.get_setting("remote_actions", False):
         return 403, {"error": "actions from phones are off on this Mac: switch 'Remote actions' on in Setup, Phone here", "code": "remote_actions_off"}
     verb = b.get("verb")
@@ -2971,21 +2993,32 @@ def _node_act(q, body, h):
     device = "".join(c for c in str(org.get("device") or "") if c.isprintable())[:40]
     frm = "".join(c for c in str(org.get("mac") or "Mac %s" % slot) if c.isprintable())[:60]
     who = ("%s via %s" % (device, frm)) if device else frm
-    rid, key = str(b.get("rid") or ""), "peer%s" % slot
-    if phone.rid_ok(rid):
-        st, saved = phone.idem_begin(key, rid)
+    rid, key = str(b.get("rid") or ""), "peer%s:%s" % (slot, device)                    # per phone: two phones on the other Mac never share a request id
+    use = {k: args[k] for k in ("job", "key", "mount") if k in args}
+    fp = hashlib.sha256(json.dumps([verb, use], sort_keys=True, default=str).encode()).hexdigest()[:16]
+    tracked = phone.rid_ok(rid)
+    if tracked:
+        st, saved = phone.idem_begin(key, rid, fp)
         if st == "replay":
             return saved[0], {**saved[1], "replayed": True}
         if st == "busy":
             return 409, {"error": "this request is already being done", "code": "busy"}
-    with audit.via("other-mac", from_mac=frm, from_slot=slot, device=device, origin=kind):
-        res = _denied(lambda: phonepeer.perform(HUB, verb, {k: args[k] for k in ("job", "key", "mount") if k in args}, who=who, via="phone" if kind == "phone" else "mac"))
-        code = res[0] if isinstance(res, tuple) else 200
-        audit.log("node_act", verb=verb, status=code)
-    out = res if isinstance(res, tuple) else (200, res)
-    if phone.rid_ok(rid):
-        phone.idem_done(key, rid, out)
-    return out
+        if st == "mismatch":
+            return 422, {"error": "this request id was already used for a different action", "code": "request_id_reused"}
+    out, ok = None, False
+    try:
+        with audit.via("other-mac", from_mac=frm, from_slot=slot, device=device, origin=kind):
+            res = _denied(lambda: phonepeer.perform(HUB, verb, use, who=who, via="phone" if kind == "phone" else "mac"))
+            code = res[0] if isinstance(res, tuple) else 200
+            audit.log("node_act", verb=verb, status=code, **use)
+        out = res if isinstance(res, tuple) else (200, res)
+        if tracked and 200 <= out[0] < 300:
+            phone.idem_done(key, rid, out)                                             # only a success is replayed
+            ok = True
+        return out
+    finally:
+        if tracked and not ok:
+            phone.idem_abort(key, rid)                                                 # a refusal or an error frees the id (F1, F2)
 
 
 @route("GET", "/api/phone/safe")
@@ -3154,7 +3187,7 @@ def lan_sync(force=False):
                 lan_stop("switched off")
             LAN["why"] = "off"
             return
-        if not force and LAN["srv"] is not None and time.monotonic() - LAN["probed"] < 5.0:
+        if not force and time.monotonic() - LAN["probed"] < (5.0 if LAN["srv"] is not None else 15.0):       # no address yet: look every 15 s, not every second (F22)
             return
         LAN["probed"] = time.monotonic()
         ip, iface = phone.lan_ip()

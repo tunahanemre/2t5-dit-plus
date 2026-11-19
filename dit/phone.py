@@ -29,12 +29,15 @@ RID_HEADER = "X-DIT-Request-Id"
 ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"          # no 0 O 1 I L
 CODE_LEN = 8
 CODE_TTL_S = 300
-MAX_TRIES = 5
+MAX_TRIES = 5                                        # wrong tries from ONE address before that address is paused
+MAX_TRIES_ALL = 25                                  # wrong tries from every address together before the code is locked
+IP_PAUSE_S = 600
 UNDO_S = 300                                        # a phone may undo a "Remove from list" for 5 minutes; later only the Mac can
 IDEM_TTL_S = 600
 _RID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 _lk = threading.RLock()
 _code = {"hash": None, "expires": 0.0, "tries": 0, "state": "none"}
+_wrong = {}                                          # source address -> (wrong tries, time of the last)
 _flood = {}                                          # source address -> recent claim times
 _seen = {}
 _idem = {}                                           # (device id, request id) -> {"state", "t", "res"}
@@ -101,6 +104,9 @@ def claim(code, device_name, ip, kind, now=None):
                 _flood.pop(k, None)
         if len(recent) > 30:
             return 429, {"error": "too many tries: wait a minute"}, None
+        w = _wrong.get(ip)
+        if w and w[0] >= MAX_TRIES and now - w[1] < IP_PAUSE_S:
+            return 429, {"error": "too many wrong tries from this phone: wait 10 minutes, or ask for a new code on the Mac"}, None          # one hostile address pauses itself, not the code (F4)
         if _code["state"] != "active":
             return 403, {"error": "no pairing is in progress: start one on the Mac (Setup, Phone)"}, None
         if now > _code["expires"]:
@@ -109,11 +115,14 @@ def claim(code, device_name, ip, kind, now=None):
         n = norm_code(code)
         if len(n) != CODE_LEN or not hmac.compare_digest(_h("code", n), _code["hash"]):
             _code["tries"] += 1
-            if _code["tries"] >= MAX_TRIES:
+            _wrong[ip] = ((w[0] if w and now - w[1] < IP_PAUSE_S else 0) + 1, now)
+            audit.log("phone_pair_failed", ip=ip)                                                  # no code in the line (F10)
+            if _code["tries"] >= MAX_TRIES_ALL:
                 _code["state"] = "locked"
                 audit.log("phone_pair_locked", ip=ip)
-                return 403, {"error": "too many wrong tries: the code is locked, start a new one on the Mac"}, None
-            return 403, {"error": "wrong code (%d tries left)" % (MAX_TRIES - _code["tries"])}, None
+                return 403, {"error": "this code was locked by too many wrong tries: start a new one on the Mac"}, None
+            left = MAX_TRIES - _wrong[ip][0]
+            return 403, {"error": "wrong code (%d tries left)" % left if left > 0 else "wrong code: too many tries from this phone, wait 10 minutes"}, None
         _code.update(hash=None, state="used")
         name = "".join(c for c in str(device_name or "") if c.isprintable())[:40].strip() or "Phone"
         token = secrets.token_urlsafe(32)
@@ -168,8 +177,8 @@ def rid_ok(rid):
     return bool(rid) and bool(_RID.match(rid))
 
 
-def idem_begin(dev_id, rid):
-    """-> ("new", None) | ("replay", (code, body)) | ("busy", None). The same request id from the same device acts once."""
+def idem_begin(dev_id, rid, fp=""):
+    """-> ("new", None) | ("replay", (code, body)) | ("busy", None) | ("mismatch", None). The same request id from the same device acts once; the same id for a DIFFERENT request (fp = hash of path and body) is refused (F3)."""
     now = time.monotonic()
     with _lk:
         for k in [k for k, v in _idem.items() if now - v["t"] > IDEM_TTL_S]:
@@ -179,8 +188,10 @@ def idem_begin(dev_id, rid):
                 _idem.pop(k, None)
         e = _idem.get((dev_id, rid))
         if e is None:
-            _idem[(dev_id, rid)] = {"state": "pending", "t": now, "res": None}
+            _idem[(dev_id, rid)] = {"state": "pending", "t": now, "res": None, "fp": fp}
             return "new", None
+        if e.get("fp") != fp:
+            return "mismatch", None
         return ("replay", e["res"]) if e["state"] == "done" else ("busy", None)
 
 
@@ -197,18 +208,9 @@ def idem_abort(dev_id, rid):
 
 
 # ---------------------------------------------------------------------------------------------- what a phone may POST (default deny)
-_ID = r"(\d+)"
-_KEY = r"(?:k[0-9a-f]+|d(?::|%3A)\d+)"
 POST_ALLOWED = [re.compile(p) for p in (
-    r"^/api/drives/k[0-9a-f]+/(?:copy|start)$",              # start an offload for a card the Mac recognised
-    r"^/api/drives/" + _KEY + r"/choose$",                    # pick what a new drive is
-    r"^/api/drive/assign$",                                  # pick the backup drive (Copy A / Copy B)
-    r"^/api/project/active$", r"^/api/day$", r"^/api/card$",
-    r"^/api/job/\d+/(?:resolve|retry|pause|resume|cancel)$",  # resolve = which camera and card name; pause = Stop; resume = Restart; cancel only when nothing was copied
-    r"^/api/job/\d+/(?:dismiss|undismiss|start-over)$",
-    r"^/api/phone/eject$", r"^/api/phone/forget$",
-    r"^/api/mac/\d+/act$",                                  # the one door for every control on this Mac or on the other Mac of the group (dit/phonepeer.py)
-    r"^/api/alert/\d+/(?:dismiss|restore)$",
+    r"^/api/mac/\d+/act$",          # the ONE door for every phone button, on this Mac or on the other Mac of the group (dit/phonepeer.py VERBS)
+    r"^/api/phone/forget$",            # leaving
 )]
 PUBLIC_POST = ("/api/phone/pair",)                             # the code is the credential
 # GETs a phone on the local network may read BEFORE it is paired: the page itself, the live screen and the alerts (plan 2.2). Everything else needs the token.
@@ -217,24 +219,6 @@ LAN_PUBLIC_GET = ("/api/health", "/api/live/stream", "/api/state", "/api/alerts"
 
 def post_allowed(path):
     return any(rx.match(path) for rx in POST_ALLOWED)
-
-
-def body_refusal(path, body):
-    """What a phone may not ask for inside an allowed route (the overrides stay on the Mac). -> the sentence, or None."""
-    b = body or {}
-    if re.match(r"^/api/drives/" + _KEY + r"/choose$", path):
-        if b.get("role") not in ("card", "target", "ignore"):
-            return "a phone can answer card, backup drive or ignore"
-        if b.get("confirm_card_layout") or b.get("confirm_leave_off_limits"):
-            return "this needs your confirmation on the Mac (it changes how a drive is treated)"
-    if path == "/api/drive/assign":
-        if b.get("force"):
-            return "swapping a drive that is in use is done on the Mac"
-        if b.get("role") not in ("A", "B"):
-            return "a phone can set Copy A or Copy B"
-    if re.match(r"^/api/job/\d+/cancel$", path) and "reason" in b:
-        b.pop("reason", None)                                # the reason text is ours ("cancelled from the phone"), not free text from the network
-    return None
 
 
 # ------------------------------------------------------------------------------------------------------------------ addresses

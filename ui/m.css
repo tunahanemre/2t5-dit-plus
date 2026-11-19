@@ -114,9 +114,26 @@ html:not(.first-load) #mboot{display:none}
 .drw-panel>header .btn{min-width:var(--tap);min-height:var(--tap)}
 @media (prefers-reduced-motion:reduce){.drw-scrim,.drw-panel{transition:none}}
 
+/* ---------- the Undo toast (a tappable message for 8 s: the only way back from "Remove from list" on the phone) ---------- */
+.m .utoast{opacity:0;pointer-events:none;justify-content:space-between;z-index:75}
+.m .utoast.on{opacity:1;pointer-events:auto}
+.m .utoast[hidden]{display:none}
+.m .utoast .btn{min-height:var(--tap);min-width:88px}
+@media (prefers-reduced-motion:reduce){.m .toast,.m .utoast{transition:none}}
+
+/* ---------- control buttons: a step, a step that stops or hides work, a step that powers a drive down; a refused button stays readable ---------- */
+.pc-btn.pc-danger{border-color:var(--bad);color:var(--bad)}
+.pc-btn.pc-danger:is(:active,:focus-visible){background:color-mix(in srgb,var(--bad) 14%,transparent)}
+.pc-btn.pc-warn{border-color:var(--warn,var(--accent));color:var(--ink)}
+.pc-btn.is-off{opacity:.78;border-style:dashed;color:var(--muted)}
+.pc-go-danger,.drw-panel .btn.pc-danger{background:var(--bad);border-color:var(--bad);color:#fff}
+.m .pc-n{white-space:normal;overflow-wrap:anywhere}
+.m .jump{display:inline-flex;align-items:center;min-height:var(--tap)}
+
 /* ---------- pairing form ---------- */
 .mfld{display:flex;flex-direction:column;gap:4px;margin:10px 0 0}
 .mfld>span{font:700 12px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
 .mfld input{min-height:var(--tap);padding:0 12px;font-size:16px;border:1px solid var(--line2);border-radius:10px;background:var(--surface);color:var(--ink)}
 #m-code{font:700 20px var(--mono);letter-spacing:.18em;text-transform:uppercase}
 .m .linkbtn{min-height:var(--tap);padding:0 4px}
+.mol{padding-left:22px}.mol li{margin:8px 0}

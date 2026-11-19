@@ -65,6 +65,27 @@ def run(pw):
     pg.click("[data-ps=phone_lan]"); time.sleep(2.0)
     check("D08.switching_it_off_closes_the_port", listening() == ["127.0.0.1"], listening())
     check("D09.no_native_dialog_and_no_page_error", not dialogs and not errs, [dialogs, errs[:3]])
+    # ---- the Offload page lists the OTHER Mac (fixture answers: a Mac that is up with a stale job, one that is away)
+    posts = []
+    macs = {"macs": [{"slot": 0, "name": "MacBook", "this": True, "up": True}, {"slot": 1, "name": "Mini", "this": False, "up": True, "controllable": True}, {"slot": 2, "name": "Air", "this": False, "up": False, "controllable": True}], "this": 0}
+    ok_ = lambda ok, why="": {"ok": ok, "why": why}
+    ctl = {"1": {"mac": {"slot": 1, "name": "Mini"}, "away": False, "pending": [], "drives": [], "jobs": [{"id": 31, "card": "B001", "state": "failed", "copied": False, "can": {"stop": ok_(False), "restart": ok_(False), "cancel": ok_(False), "retry": ok_(False), "dismiss": {"ok": True, "why": "", "age_s": 32400}, "start_over": ok_(False)}}]},
+           "2": {"mac": {"slot": 2, "name": "Air"}, "away": True, "jobs": [], "drives": [], "pending": [], "why": "Air is not reachable from this Mac: its cards show here as away, with no controls."}}
+    def fx(route):
+        u = route.request.url; p = u.split("/api", 1)[1].split("?")[0]; m = re.search(r"mac=(\d+)", u)
+        if p == "/phone/macs": return route.fulfill(json=macs)
+        if p == "/phone/controls": return route.fulfill(json=ctl[m.group(1)])
+        posts.append((p, json.loads(route.request.post_data))); return route.fulfill(json={"ok": True})
+    pg.route(re.compile(r".*/api/(phone/macs|phone/controls|mac/).*"), fx)
+    pg.evaluate("show('offload')"); pg.wait_for_selector("#pc-offload", timeout=10000); time.sleep(2.5); pg.wait_for_selector("#pc-offload .pc-sec", timeout=8000)
+    order = pg.evaluate("() => { const g = document.querySelector('#grid'), d = document.querySelector('#pc-offload'); return [g.nextElementSibling === d, d.open, d.querySelector('summary').textContent]; }")
+    check("D10.the_other_macs_section_sits_under_this_macs_cards_labeled_with_its_name", order[0] and order[1] and "Mini" in order[2] and "Air" in order[2], order)
+    check("D11.an_away_mac_says_away_with_no_buttons", pg.evaluate("() => { const s = document.querySelector('#pc-offload .pc-sec[data-slot=\"2\"]'); return !!s && /away/.test(s.textContent) && !s.querySelector('[data-pc]'); }"))
+    pg.click("#pc-offload .pc-sec[data-slot='1'] [data-pc=dismiss]"); time.sleep(0.5)
+    check("D12.the_other_macs_job_opens_the_same_confirm_sheet", "B001" in pg.evaluate("() => (document.querySelector('.drw-panel h2') || {}).textContent || ''"))
+    pg.click("[data-pc-go]"); time.sleep(1.0)
+    check("D13.it_is_sent_to_the_other_macs_slot", posts == [("/mac/1/act", {"verb": "dismiss", "job": 31})], posts)
+    pg.screenshot(path=os.path.join(SHOTS, "d-offload-other-mac.png"), full_page=True)
     b.close()
 
 

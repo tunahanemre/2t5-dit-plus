@@ -19,7 +19,11 @@ async function api(path, body, rid) {
   if (t) h['X-DIT-Phone'] = t;
   if (rid) h['X-DIT-Request-Id'] = rid;
   if (body !== undefined) h['Content-Type'] = 'application/json';
-  const r = await fetch('/api' + path, body === undefined ? { headers: h } : { method: 'POST', headers: h, body: JSON.stringify(body) });
+  const ac = new AbortController(), timer = setTimeout(() => ac.abort(), 15000);          /* no answer in 15 s is said in words, never a spinner for ever */
+  let r;
+  try { r = await fetch('/api' + path, body === undefined ? { headers: h, signal: ac.signal } : { method: 'POST', headers: h, body: JSON.stringify(body), signal: ac.signal }); }
+  catch (e) { clearTimeout(timer); throw new Error(body === undefined ? 'Cannot reach the Mac. Check the Wi-Fi or Tailscale.' : 'No answer from the Mac. It may still have done it: check the list before you try again.'); }
+  clearTimeout(timer);
   const j = await r.json().catch(() => ({}));
   if (!r.ok) { const e = new Error(j.error || r.statusText); e.status = r.status; e.code = j.code; throw e; }
   return j;

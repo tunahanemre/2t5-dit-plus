@@ -83,6 +83,7 @@ def perform(hub, verb, a, who=None, via="phone"):
     j = db.one("SELECT * FROM job WHERE id=?", (jid,))
     if not j:
         raise door.Denied("No such job on this Mac.", 404)
+    phoneops.assert_own(jid)                                                  # a replicated job of the other Mac is never acted on from here (F14)
     if verb == "dismiss":
         return phoneops.dismiss(hub, jid, device=who, via=via)
     if verb == "undismiss":
@@ -113,7 +114,6 @@ def perform(hub, verb, a, who=None, via="phone"):
 
 
 def controls_here(hub):
-    from . import phone as _p
     out = phoneops.controls(hub)
     pend = []
     for p in hub.pending_drives():
@@ -142,6 +142,9 @@ def remote_controls(slot):
                 j["away"] = False
                 j["mac"] = {**(j.get("mac") or {}), "this": False, "up": True}
                 res = (200, j)
+            elif code != 200:                                                    # it answered, but not with its controls (older DIT+, a refusal): say so, never "away" (F23)
+                msg = (j.get("error") if isinstance(j, dict) else None) or "it answered with status %s" % code
+                res = (200, {"away": False, "mac": {"slot": slot, "name": nm, "this": False, "up": True}, "jobs": [], "drives": [], "pending": [], "error": "%s cannot show its controls here: %s. It may need the same DIT+ version." % (nm, msg)})
         except dual.PeerDown:
             pass
     with _CL:

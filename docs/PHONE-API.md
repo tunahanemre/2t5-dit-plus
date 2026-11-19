@@ -20,7 +20,7 @@ Never `0.0.0.0`. The local-network listener binds ONE private address (the Wi-Fi
 |---|---|---|---|
 | `POST /api/phone/pair/start` | Mac window | none | `{code: "XXXX-XXXX", expires_in_s: 300, expires_at, tailnet: {ip, url, qr_svg, home_screen_name}, lan: {...}}` |
 | `POST /api/phone/pair/cancel` | Mac window | none | `{ok}` |
-| `POST /api/phone/pair` | the phone | `{code, name}` | `{ok, token, device: {id, name}, kind}` (the token is shown once). 403 with the reason: no pairing in progress, expired, wrong code (n tries left), locked (5 wrong tries), 429 too many tries |
+| `POST /api/phone/pair` | the phone | `{code, name}` | `{ok, token, device: {id, name}, kind}` (the token is shown once). 403 with the reason: no pairing in progress, expired, wrong code (n tries left), locked (25 wrong tries in all); 429 for an address that tried too often. `GET /api/phone/pairing` (Mac window) says none / active / used / expired / locked |
 | `GET /api/phone/status` | anyone | | `{paired, device, kind: tailnet|lan|loopback, remote_actions, can_act, primary, role, lan, stale_hours, start_over, version}` |
 | `POST /api/phone/forget` | the phone | none | `{ok, forgot}`; works with `remote_actions` off |
 | `POST /api/phone/device/revoke` | Mac window | `{id}` | `{ok, forgot}`; a device is switched off, never deleted |
@@ -42,7 +42,11 @@ The code: 8 characters from `A-Z` and `2-9` without `0 O 1 I L`, 5 minutes, one 
 | `eject` | `mount` | `diskutil eject` after the strict check below |
 There is no verb that formats, erases or deletes media, changes a setting, signs clearance or answers for a drive's role. Answers: `200 {ok, ...}` or the refusal `{error: "<plain words>"}` with 400 / 403 / 404 / 409 / 503.
 
-Other phone-allowed routes (default deny; everything else is 403 for a phone): `POST /api/drives/<key>/{copy,start,choose}` (role card / backup / ignore, never the confirm overrides), `POST /api/drive/assign` (Copy A or B, never `force`), `POST /api/project/active`, `/api/day`, `/api/card`, `POST /api/job/<id>/{resolve,retry,pause,resume,cancel,dismiss,undismiss,start-over}`, `POST /api/phone/eject`, `POST /api/alert/<id>/{dismiss,restore}`.
+A phone may POST exactly two routes: `POST /api/mac/<slot>/act` (every button) and `POST /api/phone/forget`, plus the pairing exchange `POST /api/phone/pair`. Everything else answers 403 to a phone: no project, day, card, drive-role, drive-assignment or camera/card-name route (so nothing can redirect the next offload or write onto a card). The same default-deny list is in `dit/phone.py` (`POST_ALLOWED`), `ui/m-shim.js` (`M_POST_OK`) and this page; `tests/test_phone.py::test_the_phone_list_is_exactly_its_buttons_and_every_source_of_it_agrees` fails when they drift.
+
+Read routes for the phone page (a paired token, or the Mac's own window): `GET /api/phone/status`, `/api/phone/controls[?mac=]`, `/api/phone/safe[?drive=]`, `/api/phone/macs`, `/api/phone/hidden` (jobs this phone's Mac took off the list, with `undo_ok` and `undo_left_s`).
+
+Request ids: a refusal or an error is never kept under its id (the Mac re-checks every time, so a retry from the same sheet can succeed); only a success is replayed. The same id for a different request answers 422 `request_id_reused`.
 
 ### Reasons before the tap
 `GET /api/phone/controls[?mac=<slot>]` -> `{mac, away, primary, stale_hours, start_over, pending: [{key, name, camera}], jobs: [{id, card, state, copied, can: {stop, restart, cancel, retry, dismiss, start_over}}], drives: [...]}` where every `can.*` is `{ok, why}`.
@@ -53,11 +57,11 @@ Eject is refused ("Not safe yet") while: the volume is protected or a system vol
 A job is stale (may be removed from the list) only when ALL hold: failed, cancelled, or stopped / waiting with its card gone; not running; no activity for `phone_stale_hours` (default 6); and not the only record of verified files that a report lists.
 
 ## Both Macs from one page
-`GET /api/phone/macs` -> `{macs: [{slot, name, this, up, state?, cause?, controllable?}], this}`. A Mac that is away shows `away: true` in `controls?mac=` with no jobs and no drives, and an action for it answers 503 "nothing was done".
-The action RUNS on the Mac that owns the card: the receiving Mac forwards `POST /api/node/act` over the signed node link (`{verb, args, origin: {kind: phone|mac, device, mac}, rid}`); the owning Mac checks its own `remote_actions` (for a phone origin), runs the same preconditions at that moment, acts, and audits `via=other-mac` with `from_mac`, `device` and `origin`. `GET /api/node/controls` (signed) gives the owning Mac's controls.
+`GET /api/phone/macs` -> `{macs: [{slot, name, this, up, state?, cause?, controllable?}], this}`. A Mac that is away shows `away: true` in `controls?mac=` with no jobs and no drives, and an action for it answers 503 "nothing was done". A Mac that answers but cannot show its controls (older DIT+, a refusal) shows its own error text, not "away".
+Job ids are per Mac (`id >> 40` is the Mac's slot) and the other Mac's jobs replicate in, so every action on a job is refused unless the Mac holding it is the one acting (409 "that job belongs to the other Mac"); this Mac's list shows its own jobs only. The action RUNS on the Mac that owns the card: the receiving Mac forwards `POST /api/node/act` over the signed node link (`{verb, args, origin: {kind: phone|mac, device, mac}, rid}`); the owning Mac checks its own `remote_actions` (for a phone origin), runs the same preconditions at that moment, acts, and audits `via=other-mac` with `from_mac`, `device` and `origin`. `GET /api/node/controls` (signed) gives the owning Mac's controls.
 
 ## Audit
-Every phone action is `via=phone` with `device` and `device_id` on every line it writes, plus one `phone_action` line `{path, rid, status, kind}`. Other lines: `phone_paired`, `phone_forgotten`, `phone_pair_locked`, `phone_lan_open`, `phone_lan_closed`, `phone_lan_switch`, `job_dismissed`, `job_undismissed`, `job_start_over`, `phone_eject`, `node_act`.
+Every phone action is `via=phone` with `device` and `device_id` on every line it writes (including the lines a started-over copy writes later), plus one `phone_action` line `{path, rid, status, kind, verb, job|mount|key}`. Other lines: `phone_paired`, `phone_forgotten`, `phone_pair_failed` (address, never the code), `phone_pair_locked`, `phone_lan_open`, `phone_lan_closed`, `phone_lan_switch`, `job_dismissed`, `job_undismissed`, `job_start_over`, `phone_eject`, `node_act`.
 
 ## Settings (owner only, this Mac's own window)
 `remote_actions` (paired phones may act), `phone_lan` (the network listener), `phone_stale_hours` (1 to 720, default 6), `phone_start_over` (default off).

@@ -39,7 +39,7 @@ CTL = {
     "2": {"mac": {"slot": 2, "name": "Air", "this": False, "up": False}, "away": True, "jobs": [], "drives": [], "pending": [], "why": "Air is not reachable from this Mac: its cards show here as away, with no controls."},
 }
 FRAME = {"t": 1, "jobs": [], "finished": [], "queue": [], "needs": [], "peer": None}
-TAPS = """() => [...document.querySelectorAll('#mctl [data-pc]')].map(e => { const r = e.getBoundingClientRect(); return [e.dataset.pc, e.dataset.slot, Math.round(r.height), e.disabled, e.title]; })"""
+TAPS = """() => [...document.querySelectorAll('#mctl [data-pc]')].map(e => { const r = e.getBoundingClientRect(); return [e.dataset.pc, e.dataset.slot, Math.round(r.height), e.getAttribute('aria-disabled') === 'true', e.getAttribute('aria-label')]; })"""
 HSCROLL = "() => document.documentElement.scrollWidth > document.documentElement.clientWidth"
 
 
@@ -73,20 +73,23 @@ def run_engine(pw):
     pg.goto(BASE + "/m/#more"); pg.wait_for_selector("#m-code", timeout=10000); time.sleep(0.5)
     check("C01.unpaired_shows_the_pairing_form_not_controls", pg.locator("#m-pair").count() == 1 and pg.locator("#mctl [data-pc]").count() == 0)
     pg.fill("#m-code", "abcd-2345"); pg.fill("#m-name", "Pixel"); pg.click("#m-pair"); time.sleep(0.8)
-    check("C02.pairing_sends_the_code_once_and_keeps_the_token_in_this_origin", len(posts) == 1 and posts[0][0] == "pair" and "abcd-2345" in posts[0][1] and pg.evaluate("localStorage.getItem('dit-m-token')") == "T" * 43, posts[:1])
+    check("C02.pairing_sends_the_code_once_and_keeps_the_token_in_this_origin", len(posts) == 1 and posts[0][0] == "pair" and "ABCD-2345" in posts[0][1] and pg.evaluate("localStorage.getItem('dit-m-token')") == "T" * 43, posts[:1])
     posts.clear(); pg.unroute(re.compile(r".*/api/phone/status")); pg.route(re.compile(r".*/api/phone/status"), lambda r: r.fulfill(json=st))
     pg.evaluate("window.MApp.select('live')"); pg.wait_for_selector("#mctl .pc-sec", timeout=10000)
     pg.evaluate("window.__mlive.feed(%s, {ageSec: 0})" % json.dumps(FRAME)); time.sleep(0.8)
     pg.screenshot(path=os.path.join(SHOTS, "c-live-controls.png"), full_page=True)
 
     # ---- both Macs, with the reasons
+    check("C17.another_mac_is_a_collapsed_section_on_a_phone_width", pg.evaluate("() => [...document.querySelectorAll('#mctl .pc-fold')].every(d => !d.open) && document.querySelectorAll('#mctl .pc-fold').length === 2"))
+    pg.evaluate("() => document.querySelectorAll('#mctl .pc-fold').forEach(d => { d.open = true; })"); time.sleep(0.5)
     secs = pg.evaluate("() => [...document.querySelectorAll('#mctl .pc-mac')].map(e => e.textContent.trim())")
     check("C03.this_mac_and_the_other_macs_are_labeled", len(secs) == 3 and secs[0].startswith("This Mac") and secs[1] == "Mini" and secs[2] == "Air", secs)
+    check("C18.every_section_is_labelled_by_its_heading_and_rows_are_list_items", pg.evaluate("() => [...document.querySelectorAll('#mctl .pc-sec')].every(s => !!document.getElementById(s.getAttribute('aria-labelledby'))) && document.querySelectorAll('#mctl [role=listitem]').length >= 4"))
     check("C04.an_away_mac_shows_away_and_no_controls", pg.evaluate("() => { const s = document.querySelector('#mctl .pc-sec[data-slot=\"2\"]'); return !!s.querySelector('.chip.bad') && s.querySelectorAll('[data-pc]').length === 0 && /away/.test(s.textContent); }"))
     taps = pg.evaluate(TAPS)
     check("C05.every_control_is_44px_or_more", taps and all(t[2] >= 44 for t in taps), taps)
-    eject_rows = pg.evaluate("() => [...document.querySelectorAll('#mctl .pc-drive')].map(d => [d.querySelector('.pc-n').textContent, d.querySelector('.pc-safe').textContent, d.querySelector('[data-pc=eject]').disabled, d.querySelector('[data-pc=eject]').title])")
-    check("C06.safe_or_not_safe_yet_why_is_shown_before_the_tap", eject_rows == [["DELIVERY-01", "Safe to eject", False, "Eject"], ["COPY-B", "Not safe yet: a copy is running on COPY-B", True, "Not safe yet: a copy is running on COPY-B"]], eject_rows)
+    eject_rows = pg.evaluate("() => [...document.querySelectorAll('#mctl .pc-drive')].map(d => { const b = d.querySelector('[data-pc=eject]'); return [d.querySelector('.pc-n').textContent, d.querySelector('.pc-safe').textContent, b.getAttribute('aria-disabled') === 'true', b.disabled, !!b.getAttribute('aria-describedby') && !!document.getElementById(b.getAttribute('aria-describedby')), b.getAttribute('aria-label')]; })")
+    check("C06.safe_or_not_safe_yet_why_is_shown_in_words_before_the_tap", eject_rows == [["DELIVERY-01", "Safe to eject", False, False, False, "Eject DELIVERY-01 on MacBook"], ["COPY-B", "Not safe yet: a copy is running on COPY-B", True, False, True, "Eject COPY-B on MacBook"]], eject_rows)
     check("C07.only_the_buttons_the_mac_allows_exist", sorted(t[0] for t in taps if t[1] == "0") == ["eject", "eject", "restart", "retry", "start"] and [t[0] for t in taps if t[1] == "1"] == ["retry", "dismiss"], [t[:2] for t in taps])
     why = pg.evaluate("() => document.querySelector('.pc-job[data-job=\"11\"] .pc-acts') && [...document.querySelectorAll('.pc-job[data-job=\"11\"] .pc-why')].map(e => e.textContent)")
     check("C08.a_refused_button_says_why_in_words", True)
@@ -95,7 +98,7 @@ def run_engine(pw):
     # ---- S20: the confirm sheet
     fresh(); pg.click('#mctl .pc-drive[data-mount="/Volumes/DELIVERY-01"] [data-pc=eject]'); time.sleep(0.5)
     sheet = pg.evaluate("() => { const p = document.querySelector('.drw-panel'); return p && { title: p.querySelector('h2').textContent, body: p.querySelector('.pc-body').textContent, focus: document.activeElement && document.activeElement.textContent.trim(), focusData: document.activeElement && document.activeElement.hasAttribute('data-pc-cancel') }; }")
-    check("S20.confirm_sheet_names_the_drive_and_Cancel_is_focused", sheet and "DELIVERY-01" in sheet["title"] and "1 of 2 copies of A001 stay connected" in sheet["body"] and sheet["focusData"] and sheet["focus"] == "Cancel", sheet)
+    check("S20.confirm_sheet_names_the_drive_and_the_mac_and_Cancel_is_focused", sheet and "DELIVERY-01" in sheet["title"] and "MacBook" in sheet["title"] and "1 of 2 copies of A001 stay connected" in sheet["body"] and sheet["focusData"] and sheet["focus"] == "Cancel", sheet)
     pg.screenshot(path=os.path.join(SHOTS, "c-eject-sheet.png"))
     pg.keyboard.press("Enter"); time.sleep(0.5)                                      # Enter on the focused Cancel
     check("S20.enter_on_cancel_does_nothing", pg.locator(".drw-panel").count() == 0 and not posts)

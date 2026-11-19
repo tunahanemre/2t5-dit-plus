@@ -999,7 +999,7 @@ class Hub:
         """A card the user has said is a card. start=False (card_start 'ask'): protect it (read-only remount, at INSERT, so macOS adds nothing to it) and wait for 'Copy this card';
         no job, no copy. A card already mounted when the server started is not touched at all until the user clicks Copy."""
         booted_done = None
-        again = bool(v.pop("copy_again_ok", None))                 # set only by copy_again (his typed reason): the one way past the already-copied stop
+        again = bool(v.pop("copy_again_ok", None))                 # set by copy_again (a typed reason) or by the phone's Start over (an automatic reason, owner switch on): the only ways past the already-copied stop
         again_reason = v.pop("copy_again_reason", None) if again else None
         engine.forget_listing(v["mount"])            # a card that is (re)plugged is walked afresh: a kept walk of an earlier plug of this mount point is never reused (forget_listing had no caller)
         if v["mount"] in self.boot_mounts and not explicit and not v.get("readonly_mount"):
@@ -2282,6 +2282,8 @@ class Hub:
         j = db.one("SELECT state FROM job WHERE id=?", (job_id,))
         if not j:
             raise KeyError("no such job")
+        if job_id in self.running:
+            raise ValueError("job %s is running: a retry would reset files that are being copied" % job_id)      # nothing is reset under a running copy (F18)
         if j["state"] == "cancelled":
             raise ValueError("job %s was cancelled: it cannot be retried" % job_id)
         if j["state"] == "mhl_error":
