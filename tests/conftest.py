@@ -48,7 +48,15 @@ NEEDS_EXTERNAL_VOLUME = {
     "test_the_drive_copy_volume_keeps_its_own_behaviour",
     "test_pending_remembered_and_state_rows_carry_target_allowed",
     "test_ws02_ws03_ws04_are_never_cards_even_when_they_look_like_one",
+    "test_n2_the_volume_uuid_is_asked_every_time_not_cached_by_device_number",
+    "test_export_open_validates_the_file_and_calls_open_once",
 }
+
+
+NEEDS_MAINTAINER_FILE = {"test_n11_install_refuses_a_non_dual_active_or_dirty_tree": "bin/install.sh",
+                         "test_docs_and_locate_files_pass_public_leak_gate_and_wording_rules": "scripts/export-public.py"}
+# whole files that only make sense with real drives on an external volume (they format and erase disk images); see NEEDS_EXTERNAL_VOLUME_FILES below
+NEEDS_EXTERNAL_VOLUME_FILES = {"test_card_format.py", "test_format_copies.py", "test_format_drive.py", "test_format_flow.py", "test_format_routes.py", "test_format_rr_fixes.py"}
 
 
 def pytest_collection_modifyitems(items):
@@ -56,13 +64,19 @@ def pytest_collection_modifyitems(items):
     for it in items:
         if "w" in getattr(it, "fixturenames", ()):
             it.add_marker(pytest.mark.needs_images)
+    # Tests of maintainer-only files that the public tree does not carry (the maintainer's installer script).
+    repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    for it in items:
+        need = NEEDS_MAINTAINER_FILE.get(it.name.split("[")[0])
+        if need and not os.path.exists(os.path.join(repo, need)):
+            it.add_marker(pytest.mark.skip(reason="tests a maintainer-only file that is not in the public tree: " + need))
     # These tests prepare or classify a plain folder as a "drive". The app refuses the Mac's own system disk, so they only pass when DIT_TEST_ROOT
     # points to a folder on an EXTERNAL volume (under /Volumes). On a bare clone or a hosted CI runner there is none: skip them, with the reason.
     root = os.path.realpath(os.environ.get("DIT_TEST_ROOT") or "")
     if not root.startswith("/Volumes/"):
         why = pytest.mark.skip(reason="needs DIT_TEST_ROOT on an external volume (the app refuses the system disk as a drive)")
         for it in items:
-            if it.name.split("[")[0] in NEEDS_EXTERNAL_VOLUME:
+            if it.name.split("[")[0] in NEEDS_EXTERNAL_VOLUME or os.path.basename(str(it.fspath)) in NEEDS_EXTERNAL_VOLUME_FILES:
                 it.add_marker(why)
 
 
