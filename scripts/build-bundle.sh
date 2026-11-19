@@ -139,7 +139,7 @@ fi
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 ( cd "$REPO/app" && CGO_LDFLAGS="-framework UniformTypeIdentifiers -mmacosx-version-min=11.0" GOFLAGS=-mod=readonly \
   go build -tags production -trimpath -ldflags "-X main.buildStamp=$BUILD_ID" -o "$APP/Contents/MacOS/2T5DIT" . )
-git -C "$REPO" show "HEAD:launcher/2T5 DIT.app/Contents/Resources/AppIcon.icns" > "$APP/Contents/Resources/AppIcon.icns"
+git -C "$REPO" show "HEAD:ui/assets/brand/AppIcon.icns" > "$APP/Contents/Resources/AppIcon.icns"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
 # ---- 7b. the two small companion apps, side by side in Contents/Resources: "2T5 DIT+ Player.app" and "2T5 SYNC+.app" -----------------------
