@@ -71,26 +71,52 @@
   window.addEventListener('storage', (e) => { if (e.key === K) apply(get()); });
   window.KitTheme = { get, set, key: K, options: OK.slice() };
 
-  let menu = null;
+  /* The picker: on a phone (<= 760 px) a bottom SHEET (title, 52 px rows, scrim, swipe down or X to close, closes on pick);
+     on a desktop a dropdown under the button. Same markup, theme.css decides. */
+  let menu = null, scrim = null, lastBtn = null;
+  const phone = () => matchMedia('(max-width:760px)').matches;
   function close(focus) {
     if (!menu) return; menu.remove(); menu = null;
+    if (scrim) { scrim.remove(); scrim = null; }
     btns().forEach((b) => { b.setAttribute('aria-expanded', 'false'); });
-    if (focus && menu !== undefined) { const b = lastBtn; if (b && b.isConnected) b.focus(); }
+    if (focus) { const b = lastBtn; if (b && b.isConnected) b.focus(); }
   }
-  let lastBtn = null;
+  function swipe(m) {   // drag the sheet down by its title or grabber (or from the list when it is scrolled to the top); past 70 px = close
+    let y0 = null, dy = 0;
+    m.addEventListener('touchstart', (e) => {
+      const onHead = e.target.closest && e.target.closest('.kit-theme-head, .kit-theme-grab');
+      y0 = (onHead || m.scrollTop <= 0) ? e.touches[0].clientY : null; dy = 0;
+    }, { passive: true });
+    m.addEventListener('touchmove', (e) => {
+      if (y0 === null) return; dy = Math.max(0, e.touches[0].clientY - y0);
+      if (dy > 0) { m.style.transition = 'none'; m.style.transform = 'translateY(' + dy + 'px)'; }
+    }, { passive: true });
+    m.addEventListener('touchend', () => {
+      if (y0 === null) return; const d = dy; y0 = null; dy = 0;
+      if (d > 70) { close(true); return; }
+      m.style.transition = ''; m.style.transform = '';
+    }, { passive: true });
+  }
   function open(b) {
-    lastBtn = b; const cur = get();
-    menu = document.createElement('div'); menu.className = 'kit-theme-menu'; menu.id = 'thememenu'; menu.setAttribute('role', 'menu'); menu.setAttribute('aria-label', 'Theme');
+    lastBtn = b; const cur = get(), ph = phone();
     const ex = Array.isArray(window.KitThemeExtra) ? window.KitThemeExtra : [];   // app extras under the four themes: [{label, icon (svg string), run()}]
-    menu.innerHTML = ITEMS.map(([v, l]) => `<button type="button" role="menuitemradio" data-theme-set="${v}" aria-checked="${v === cur}" tabindex="${v === cur ? 0 : -1}">${IC[v]}<span>${l}</span>${v === cur ? CK : ''}</button>`).join('')
-      + (ex.length ? '<hr class="kit-theme-sep">' + ex.map((x, i) => `<button type="button" role="menuitem" data-kit-extra="${i}" tabindex="-1">${x.icon || ''}<span>${x.label}</span></button>`).join('') : '');
+    const row = (attrs, ic, label, ck) => `<button type="button" class="kit-theme-item" ${attrs}><span class="kit-theme-ico" aria-hidden="true">${ic || ''}</span><span class="kit-theme-txt">${label}</span><span class="kit-theme-ck" aria-hidden="true">${ck ? CK : ''}</span></button>`;
+    menu = document.createElement('div'); menu.className = 'kit-theme-menu'; menu.id = 'thememenu'; menu.setAttribute('role', 'dialog'); menu.setAttribute('aria-label', 'Theme');
+    menu.innerHTML = '<span class="kit-theme-grab" aria-hidden="true"></span>'
+      + '<div class="kit-theme-head"><span class="kit-theme-title">Theme</span><button type="button" class="kit-theme-x" data-kit-close aria-label="Close theme picker"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>'
+      + '<div role="radiogroup" aria-label="Theme">'
+      + ITEMS.map(([v, l]) => row(`role="radio" data-theme-set="${v}" aria-checked="${v === cur}" tabindex="${v === cur ? 0 : -1}"`, IC[v], l, v === cur)).join('') + '</div>'
+      + (ex.length ? '<hr class="kit-theme-sep">' + ex.map((x, i) => row(`data-kit-extra="${i}" tabindex="-1"`, x.icon, x.label, false)).join('') : '');
+    if (ph) { scrim = document.createElement('div'); scrim.className = 'kit-theme-scrim'; document.body.appendChild(scrim); menu.classList.add('is-in-start'); }
     document.body.appendChild(menu);
-    const r = b.getBoundingClientRect(); menu.style.position = 'fixed';
-    const below = r.bottom + 4, h = menu.offsetHeight;
-    menu.style.top = (below + h > innerHeight - 8 ? Math.max(8, r.top - h - 4) : below) + 'px';
-    menu.style.left = Math.max(8, Math.min(innerWidth - menu.offsetWidth - 8, r.right - menu.offsetWidth)) + 'px';
+    if (ph) { swipe(menu); requestAnimationFrame(() => requestAnimationFrame(() => { if (menu) menu.classList.remove('is-in-start'); })); }
+    else {
+      const r = b.getBoundingClientRect(), below = r.bottom + 4, h = menu.offsetHeight;
+      menu.style.top = (below + h > innerHeight - 8 ? Math.max(8, r.top - h - 4) : below) + 'px';
+      menu.style.left = Math.max(8, Math.min(innerWidth - menu.offsetWidth - 8, r.right - menu.offsetWidth)) + 'px';
+    }
     b.setAttribute('aria-expanded', 'true');
-    (menu.querySelector('[aria-checked=true]') || menu.firstElementChild).focus();
+    (menu.querySelector('[aria-checked=true]') || menu.querySelector('.kit-theme-item')).focus();
   }
   document.addEventListener('click', (e) => {
     const b = e.target.closest && e.target.closest('#theme, [data-kit-theme]');
@@ -99,6 +125,7 @@
     if (it) { set(it.dataset.themeSet); close(true); return; }
     const xe = e.target.closest && e.target.closest('[data-kit-extra]');
     if (xe) { const x = (window.KitThemeExtra || [])[+xe.dataset.kitExtra]; close(true); if (x && typeof x.run === 'function') x.run(); return; }
+    if (e.target.closest && e.target.closest('[data-kit-close]')) { close(true); return; }
     if (menu && !e.target.closest('.kit-theme-menu')) close(false);
   });
   document.addEventListener('keydown', (e) => {
@@ -106,7 +133,7 @@
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); return; }
     if (e.key === 'Tab') { close(false); return; }
     if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
-    e.preventDefault(); const bs = [...menu.querySelectorAll('button')], i = bs.indexOf(document.activeElement);
+    e.preventDefault(); const bs = [...menu.querySelectorAll('.kit-theme-item')], i = bs.indexOf(document.activeElement);
     const n = e.key === 'Home' ? 0 : e.key === 'End' ? bs.length - 1 : (i + (e.key === 'ArrowDown' ? 1 : bs.length - 1)) % bs.length; bs[n].focus();
   }, true);
 })();
