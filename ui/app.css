@@ -4,7 +4,7 @@
    (LED dots, the play button, label dots). "left line accents to be removed from icons and squares" -> no rule below draws a one-sided colored edge on a row, card, icon or tab;
    state and pair / camera color live in a full outline, a tint, or a small square swatch (.sw).
    Tokens, grip and arrange rules follow 01-APPS/assets/code/ui/app.css (copy, not a link). Feature components (links, sound rows, Match, drawers, tiles): features.css. */
-:root,:root[data-theme="dark"]{--bg:#06070A;--surface:#0F1115;--surface2:#151820;--ink:#EEF1F6;--muted:#A3ACBA;--faint:#6E7788;--line:#222733;--line2:#323947;--accent:#35D0FF;--accent-soft:rgba(53,208,255,.11);--accent-ink:#04141B;
+:root,:root[data-theme="dark"]{--bg:#06070A;--surface:#0F1115;--surface2:#151820;--ink:#EEF1F6;--muted:#A3ACBA;--faint:#7C8696;--line:#222733;--line2:#323947;--accent:#35D0FF;--accent-soft:rgba(53,208,255,.11);--accent-ink:#04141B;
   --ok:#2EF08A;--warn:#FFB224;--bad:#FF5242;--ok-text:#2EF08A;--bad-text:#FF5242;--info:#62AEFF;--grey:#8a8e97;--track:#1B2029;--on-bad:#fff;
   --p0:#FF7A45;--p1:#35C2FF;--p2:#B98BFF;--p3:#3DDC97;--p4:#FFCF4A;--p5:#FF5D8F;--p6:#7AA2FF;--p7:#9AA5B5;--p8:#B8E639;--on-pc:#07080B;--wave-bg:#0A0C10;
   --glow-a:color-mix(in srgb,var(--accent) 55%,transparent);--glow-ok:color-mix(in srgb,var(--ok) 60%,transparent);--glow-warn:color-mix(in srgb,var(--warn) 55%,transparent);--glow-bad:color-mix(in srgb,var(--bad) 55%,transparent);

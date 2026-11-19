@@ -35,7 +35,7 @@
     --color-scrim: rgba(2,3,5,.7);
     --color-text-primary: #EEF1F6;
     --color-text-secondary: #A3ACBA;
-    --color-text-tertiary: #6E7788;
+    --color-text-tertiary: #7C8696;   /* was #6E7788 = 4.47 / 4.19 / 3.94:1 on body / surface / raised (Shots audit A11Y-04); now 5.47 / 5.14 / 4.82 */
     --color-text-disabled: #6E7788;
     --color-accent: #35D0FF;
     --color-text-accent: #35D0FF;
