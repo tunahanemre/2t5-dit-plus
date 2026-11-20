@@ -233,6 +233,33 @@ def _label_of(c):
     return "sound", (key if avsync._unit_known(key) else (c.get("card") or "Sound")), ""
 
 
+def _device_of(c):
+    """The device a clip came from, whatever track it sits on: a camera's label (else operator, else card) for picture, the recorder (known unit key, else card) for sound."""
+    if c["kind"] == "video":
+        return names.camera_label(c["m"], c.get("card"))
+    key = avsync.recorder_key(c)
+    return key if avsync._unit_known(key) else (c.get("card") or "Sound")
+
+
+def _bound_devices(clips, cam_audio, on_tracks):
+    """{(kind, normalized device): track label}: a track belongs to the device whose clips were PLACED on it by hand (a folder drop, a drag, Move to) when those are all one device. Worked out
+    from the placements themselves, so Undo, a rename and a removed track need no bookkeeping. Two tracks of one device: the upper one."""
+    placed = {}
+    for c in clips:
+        if c["key"] in cam_audio:
+            continue
+        kind, label, hand = _label_of(c)
+        if hand:
+            placed.setdefault((kind, hand), set()).add(names.norm_label(_device_of(c)))
+    out = {}
+    for kind in KINDS:
+        for tl in on_tracks.get(kind) or []:
+            devs = placed.get((kind, tl)) or set()
+            if len(devs) == 1:
+                out.setdefault((kind, next(iter(devs))), tl)
+    return out
+
+
 def _sound_default(c):
     key = avsync.recorder_key(c)
     return names._rec_default(c) if avsync._unit_known(key) else (c.get("card") or "Sound")
@@ -308,6 +335,7 @@ def model(pid, day_id=None, roster=False):
             if vs is not None and lk.get("offset_samples") is not None and lk.get("rate"):
                 starts[c["key"]] = vs - lk["offset_samples"] / float(lk["rate"])
                 break
+    dev_track = _bound_devices(clips, cam_audio, on_tracks) if fixed else {}
     tracks = {"video": collections.OrderedDict(), "sound": collections.OrderedDict()}
     no_track, no_match, blocks = [], [], []
     seen_order = 0
@@ -315,8 +343,12 @@ def model(pid, day_id=None, roster=False):
         if c["key"] in cam_audio:
             continue
         kind, label, hand = _label_of(c)
-        if fixed and not hand and on_tracks[kind] and label not in on_set[kind]:
-            label = on_tracks[kind][0]                      # no track of its own: the first track of its kind (tracks are the ones the person has, never made up per device)
+        if fixed and not hand and on_tracks[kind]:
+            bt = dev_track.get((kind, names.norm_label(_device_of(c))))
+            if bt:
+                label = bt                                  # a track belongs to the device whose clips were placed on it: its other clips follow
+            elif label not in on_set[kind]:
+                label = on_tracks[kind][0]                  # no track of its own: the first track of its kind (tracks are the ones the person has, never made up per device)
         row = lrows.get((kind, label))
         hidden = bool(row) and not row["on"]
         t = c["m"].get("technical") or {}
