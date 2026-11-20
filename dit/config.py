@@ -5,6 +5,8 @@ import os, json, threading
 HOME = os.path.expanduser("~")
 DATA = os.environ.get("DIT_DATA") or os.path.join(HOME, "Library", "Application Support", "2T5-DIT")
 SYNC_ONLY = os.environ.get("DIT_SYNC_ONLY") == "1"          # 2T5 SYNC+'s private service: only /api/sp/*, no hub, no replication, no tailnet (dit/syncplus.py)
+PLAYER_ONLY = os.environ.get("DIT_PLAYER_ONLY") == "1"      # 2T5 Player+'s private service: only /api/standalone/* (minus the Finder switch) and the two decoder installs, no hub, no replication, no tailnet (dit/playerplus.py)
+STANDALONE_APP = os.environ.get("DIT_STANDALONE_APP") == "1"  # set by the standalone Player+ / Sync+ shells (never by DIT+ or its embedded companions): the full fence, own branding, own decoder folder
 def _volumes_dir():
     """The folder the volume watcher lists. Production: /Volumes. TEST MODE (DIT_TEST_MODE=1): never the real /Volumes: a test that gave no private folder gets an EMPTY one, and
     a test that points it at the real /Volumes is stopped here (dit/sysguard.py)."""

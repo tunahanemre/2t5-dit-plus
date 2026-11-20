@@ -1191,7 +1191,7 @@ def submit_export(sid, body):
     c = ensure_probe(get_clip(sid))
     if c.get("missing"):
         raise ValueError("the file is no longer there")
-    out_dir = body.get("out_dir") or _settings_all().get("export_dir") or os.path.join(os.path.expanduser("~"), "Movies", "2T5 DIT+")
+    out_dir = body.get("out_dir") or _settings_all().get("export_dir") or os.path.expanduser(EXPORT_DEFAULT)
     why = dest_problem(out_dir, c)
     if why:
         raise ValueError(why)
@@ -1335,7 +1335,8 @@ def reveal(jid):
 
 
 # ---------------------------------------------------------------------------------------------------------------- settings and presets (per Mac)
-DEFAULT_SETTINGS = {"export_dir": os.path.join("~", "Movies", "2T5 DIT+"), "default_preset": "edit", "lut_library_dir": "", "default_lut": "auto", "zebra": {"hi_pct": 95, "lo_pct": 5},
+EXPORT_DEFAULT = os.environ.get("DIT_PLAYER_EXPORT_DEFAULT") or os.path.join("~", "Movies", "2T5 DIT+")      # 2T5 Player+ sets its own (~/Movies/2T5 Player+), outside its data folder
+DEFAULT_SETTINGS = {"export_dir": EXPORT_DEFAULT, "default_preset": "edit", "lut_library_dir": "", "default_lut": "auto", "zebra": {"hi_pct": 95, "lo_pct": 5},
                     "false_color": {"scale": "ire", "clip_pct": 99}, "overlays": ["tc", "clip_name"], "sibling_sound": True, "theme": "system"}
 SHARED = ("show_lut_id", "make_proxies")
 

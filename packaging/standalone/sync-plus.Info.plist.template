@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key>
+	<string>2T5 Sync+</string>
+	<key>CFBundleDisplayName</key>
+	<string>2T5 Sync+</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.2t5.sync-plus</string>
+	<key>CFBundleExecutable</key>
+	<string>2T5SyncPlus</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>__VERSION__</string>
+	<key>CFBundleVersion</key>
+	<string>__BUILD__</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>__FLOOR__</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.video</string>
+	<key>LSUIElement</key>
+	<false/>
+	<key>LSRequiresNativeExecution</key>
+	<true/>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>2T5 Sync+ syncs sound to picture from files on your drives and cards. It only reads them.</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>2t5.co</string>
+</dict>
+</plist>
