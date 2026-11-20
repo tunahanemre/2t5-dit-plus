@@ -12,7 +12,6 @@ test_locate_door.py
 test_format_facts.py
 test_predeploy_fixes.py
 test_volume_rules.py
-test_audit_fixes2.py
 test_public_defaults.py
 test_doclook.py
 test_report_house_style.py
