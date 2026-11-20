@@ -1002,9 +1002,21 @@ def after_add(pid, batch):
     def refs_of(ks):
         return [{"job_id": k["job_id"], "rel": k["rel"]} for k in ks]
 
-    def new_named(root, kind, ks):
+    dev_of = {}
+    if by_root:
+        for c in avsync.load_clips(keys=[(k["job_id"], k["rel"]) for ks in by_root.values() for k in ks]):
+            dev_of[(c["job_id"], c["rel"])] = _device_of(c)
+
+    def groups_of(ks, kind):
+        """[(device, its keys)] of one kind in a folder, in a fixed order (by device label)."""
+        g = collections.OrderedDict()
+        for k in sorted((k for k in ks if k["kind"] == kind), key=lambda k: (str(dev_of.get((k["job_id"], k["rel"]), "")).casefold(), k["rel"])):
+            g.setdefault(dev_of.get((k["job_id"], k["rel"]), ""), []).append(k)
+        return list(g.items())
+
+    def new_track(base, kind, ks):
         nonlocal pos
-        body = {"action": "add", "kind": kind, "name": os.path.basename(root.rstrip("/")) or root}
+        body = {"action": "add", "kind": kind, "name": base}
         if anchor.get(kind):
             body["after_track"] = anchor[kind]
         elif pos is not None:
@@ -1013,6 +1025,19 @@ def after_add(pid, batch):
         anchor[kind] = r["track"]["id"]
         pos = None
         act({"action": "assign", "clips": refs_of(ks), "track": r["track"]["id"], "whole_drop_sound": kind == "sound"})
+        return r
+
+    def new_named(root, kind, ks):
+        """The folder's track(s) of one kind: ONE track named after the folder when it holds one device; one track per device when it holds several (cameras never share a track from a drop):
+        '<folder> <camera label>' for picture, '<folder> Rec 1', '<folder> Rec 2' for sound."""
+        base = os.path.basename(root.rstrip("/")) or root
+        gl = groups_of(ks, kind)
+        if len(gl) <= 1:
+            return new_track(base, kind, ks)
+        r = None
+        for i, (dev, dk) in enumerate(gl, 1):
+            nm = "%s %s" % (base[:max(1, 31 - len(str(dev)))], dev) if kind == "video" else "%s Rec %d" % (base[:24], i)
+            r = new_track(_unique_name(pid, kind, nm), kind, dk)
         return r
     try:
         if keys and tid in ("auto", None, ""):
@@ -1033,6 +1058,18 @@ def after_add(pid, batch):
                 batch.warnings.append(r["message"])
         elif keys:
             tkind, tlabel = _track_id(tid)
+            multi = {root for root, ks in by_root.items() if any(len(groups_of(ks, kd)) > 1 for kd in KINDS)}      # a folder of several devices is not poured onto one track: one new track per device under the target
+            if multi:
+                anchor[tkind] = tid
+                for root in multi:
+                    for kind in KINDS:
+                        kk = [k for k in by_root[root] if k["kind"] == kind]
+                        if kk:
+                            new_named(root, kind, kk)
+                keys = [k for k in keys if not any(k in by_root[r_] for r_ in multi)]
+                by_root = collections.OrderedDict((r_, v) for r_, v in by_root.items() if r_ not in multi)
+                if not keys:
+                    raise StopIteration
             r = act({"action": "assign", "clips": refs_of(keys), "track": tid, "whole_drop_sound": all(k["kind"] == "sound" for k in keys)})
             batch.warnings.append(r["message"])
             if r.get("refused"):
@@ -1043,6 +1080,8 @@ def after_add(pid, batch):
                     if red:
                         steps.append((inv, red))
                     break
+    except StopIteration:
+        pass
     except (ValueError, Refused) as e:
         batch.warnings.append(str(e))
     try:
