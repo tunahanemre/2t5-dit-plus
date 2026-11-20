@@ -81,6 +81,75 @@ def label_cameras(jid):
         db.update_meta(jid, r["rel"], put)
 
 
+# ---------------------------------------------------------------------------------------------------------------- session options
+SYNCED = ("matched", "locked", "check_drift")
+UNSYNCED = ("no_match", "candidates")                 # a clip that can be told apart from what it should match but does not: painted red, never moved to a track of its own
+KINDS = ("video", "sound")
+OPTIONS = ("sync_reorders",)                           # per kind. (unsynced_to_end is an EXPORT option now: dit/nle.py)
+
+
+def _opt_key(pid):
+    return "sync_opts_%d" % int(pid)
+
+
+def get_opts(pid):
+    """-> (options, has_record). Options per session: mode 'fixed' (tracks are only the ones in the track list; a new session has one camera and one sound track) or 'legacy' (an older session:
+    one automatic track per camera / recorder), seq (the number of Syncs so far), and the per-kind switch sync_reorders {video, sound} (default on)."""
+    o = {"mode": "legacy", "seq": 0, "sync_reorders": {"video": True, "sound": True}}
+    rec = db.get_setting(_opt_key(pid), None)
+    if isinstance(rec, dict):
+        o["mode"] = "fixed" if rec.get("mode") == "fixed" else "legacy"
+        o["seq"] = int(rec.get("seq") or 0)
+        for k in OPTIONS:
+            v = rec.get(k) or {}
+            for kind in KINDS:
+                if kind in v:
+                    o[k][kind] = bool(v[kind])
+    return o, isinstance(rec, dict)
+
+
+def _save_opts(pid, o):
+    db.set_setting(_opt_key(pid), {"mode": o["mode"], "seq": int(o["seq"]), "sync_reorders": dict(o["sync_reorders"])})
+
+
+def init_session(pid, mode=None):
+    """A new session (SYNC+) or a project's Sync tab starts with ONE camera track and ONE sound track ('Camera 1', 'Sound 1'). Idempotent. DIT_SYNC_TRACKS=legacy keeps the old
+    automatic one-track-per-device model (tests of that model)."""
+    o, has = get_opts(pid)
+    if has:
+        return o
+    o["mode"] = mode or ("legacy" if os.environ.get("DIT_SYNC_TRACKS") == "legacy" else "fixed")
+    _save_opts(pid, o)
+    if o["mode"] == "fixed":
+        for kind, lab in (("video", "Camera 1"), ("sound", "Sound 1")):
+            names.set_lane(pid, kind, lab, on=True, pos=0)
+    return o
+
+
+def ensure_session(pid, ctx="sp"):
+    """Called when the lanes are read or edited. A session with no record: SYNC+ ones are older sessions (legacy); a DIT+ project with no clips yet starts fixed, one that already has clips keeps the
+    automatic tracks it was shown so far."""
+    o, has = get_opts(pid)
+    if has:
+        return o
+    if ctx == "dit" and not db.one("SELECT 1 FROM clip c JOIN job j ON j.id=c.job_id WHERE j.project_id=? LIMIT 1", (pid,)) and not names.lane_rows(names.Book(pid)):
+        return init_session(pid)
+    return init_session(pid, "legacy")
+
+
+def _layout_rows(pid):
+    return {(r["job_id"], r["rel"]): r["start_s"] for r in db.q("SELECT job_id, rel, start_s FROM sync_layout WHERE project_id=?", (pid,))}
+
+
+def _layout_set(pid, kind, entries):
+    for (jid, rel), s in entries:
+        db.run("INSERT INTO sync_layout(project_id,kind,job_id,rel,start_s) VALUES(?,?,?,?,?) ON CONFLICT(project_id,job_id,rel) DO UPDATE SET start_s=excluded.start_s, kind=excluded.kind", (pid, kind, jid, rel, float(s)))
+
+
+def _layout_clear(pid, kind):
+    db.run("DELETE FROM sync_layout WHERE project_id=? AND kind=?", (pid, kind))
+
+
 # ---------------------------------------------------------------------------------------------------------------- reading the model
 def thumb_paths(pid):
     """{clip key: thumbnail file} for the clips of the project whose thumbnail file really exists (a row without one must not cost the page a 404)."""
@@ -195,6 +264,10 @@ def model(pid, day_id=None, roster=False):
     clips = [c for c in allc if day_id is None or c["day_id"] == day_id]
     book = names.Book(pid)
     lrows = names.lane_rows(book)
+    opts, _has = get_opts(pid)
+    fixed = opts["mode"] == "fixed"
+    on_tracks = {k: [lab for (kk, lab), row in sorted(lrows.items(), key=lambda kv: (kv[1]["pos"] if kv[1]["pos"] is not None else 10 ** 6, kv[0][1])) if kk == k and row["on"]] for k in KINDS}
+    on_set = {k: set(v) for k, v in on_tracks.items()}
     eff = avsync.effective_all()
     idx = avsync.link_index(eff)
     groups, member_of, singles = multicam.index(pid)
@@ -242,6 +315,8 @@ def model(pid, day_id=None, roster=False):
         if c["key"] in cam_audio:
             continue
         kind, label, hand = _label_of(c)
+        if fixed and not hand and on_tracks[kind] and label not in on_set[kind]:
+            label = on_tracks[kind][0]                      # no track of its own: the first track of its kind (tracks are the ones the person has, never made up per device)
         row = lrows.get((kind, label))
         hidden = bool(row) and not row["on"]
         t = c["m"].get("technical") or {}
@@ -302,6 +377,8 @@ def model(pid, day_id=None, roster=False):
         s0 = starts.get(c["key"])
         if s0 is not None:
             blk["start_s"] = round((days.get(c["day_id"], 1) - 1) * 86400 + s0, 3)
+        blk["sync_start_s"] = blk["start_s"]                   # where the sync puts the clip; start_s is where it is shown (a kept layout or an end placement can differ)
+        blk["unsynced"] = st in UNSYNCED                       # the page paints these red
         if kind == "sound":
             blk["channels"] = [{"ch": x["ch"], "name": x["name"], "on": names.channel_on(book, c, x["ch"])} for x in names.channel_names(book, c)]
         try:
@@ -321,7 +398,7 @@ def model(pid, day_id=None, roster=False):
         tr["locked_n"] += 1 if blk["placed_by_hand"] else 0
         if blk["state"] == "no_match":
             no_match.append(blk)
-    if roster:
+    if roster and not fixed:
         for cam in db.q("SELECT label FROM camera WHERE project_id=? ORDER BY id", (pid,)):
             lab = " ".join(str(cam["label"] or "").split())
             if lab and lab not in tracks["video"] and not ((lrows.get(("video", lab)) or {"on": True})["on"] is False):
@@ -342,6 +419,7 @@ def model(pid, day_id=None, roster=False):
                 tr["name"] = names.recorder_label(book, tr["label"], _sound_default(tr["_c"]) if tr["_c"] else tr["label"])
             tr.pop("_c")
         out[kind] = sorted(lst, key=lambda t: (t["pos"], t["label"]))
+    _apply_layout(pid, opts, out, blocks)
     warnings = _warnings(out["video"])
     starts_all = [b["start_s"] for b, *_ in blocks if b["start_s"] is not None]
     ends_all = [b["start_s"] + (b["dur_s"] or 0) for b, *_ in blocks if b["start_s"] is not None]
@@ -358,9 +436,21 @@ def model(pid, day_id=None, roster=False):
     nv = sum(1 for b, k, *_ in blocks if k == "video")
     ns = len(blocks) - nv
     pend = sum(1 for b, *_ in blocks if b["state"] == "matching")
-    return {"session": pid, "names_version": book.max_id(), "extent": ext, "tracks": out, "no_track": no_track, "no_match": no_match, "groups": gl, "warnings": warnings,
+    return {"session": pid, "track_mode": opts["mode"], "sync_seq": opts["seq"], "sync_options": {"sync_reorders": dict(opts["sync_reorders"])},
+            "names_version": book.max_id(), "extent": ext, "tracks": out, "no_track": no_track, "no_match": no_match, "groups": gl, "warnings": warnings,
             "counts": {"video": nv, "sound": ns, "synced": sum(1 for b, *_ in blocks if b["state"] in ("matched", "locked", "check_drift")), "no_match": len(no_match), "no_track": len(no_track), "pending": pend},
             "status": ("Matching %d clip%s" % (pend, "" if pend == 1 else "s")) if pend else ""}
+
+
+def _apply_layout(pid, opts, out, blocks):
+    """The per-kind switch sync_reorders. OFF: a clip keeps the spot it had (the stored layout) instead of the spot its sync gives it. Only start_s changes; sync_start_s keeps the synced spot.
+    (Moving unsynced clips to the end is an EXPORT option, not a layout: dit/nle.py unsynced_to_end.)"""
+    lay = _layout_rows(pid) if not all(opts["sync_reorders"].values()) else {}
+    for blk, kind, _label, _hidden, _c in blocks:
+        if not opts["sync_reorders"][kind]:
+            s = lay.get((blk["job_id"], blk["rel"]))
+            if s is not None:
+                blk["start_s"] = s
 
 
 def _warnings(video_tracks):
@@ -380,6 +470,7 @@ def media_info(pid):
 
 
 def lanes(pid, day_id=None, roster=False):
+    ensure_session(pid, "dit" if roster else "sp")
     m = model(pid, day_id, roster)
     mi = media_info(pid)
     m["media_mode"] = mi["mode"] if mi["mode"] == "raw" or mi["dailies_available"] else "raw"
@@ -413,6 +504,8 @@ def apply_ops(pid, ops):
             names.set_lane(pid, op["kind"], op["label"], op.get("on"), op.get("pos"))
         elif k == "name":
             names.set_name(pid, op["scope"], op["ref"], op.get("ch", 0), op.get("name", ""))
+        elif k == "opt":                                              # a per-kind session switch: sync_reorders
+            _set_opt(pid, op["option"], op["kind"], bool(op["value"]))
         elif k == "added":                                            # SYNC+ only: hide / restore the files one add brought in (soft: removed_at)
             from . import syncplus
             syncplus.set_batch_hidden(pid, op["batch"], bool(op.get("hidden")))
@@ -455,6 +548,120 @@ def undo(pid, redo=False):
     return {"ok": True, "message": "Undone: %s" % r["action"], "lanes_changed": True}
 
 
+# ---------------------------------------------------------------------------------------------------------------- Sync, the options, tracks made from folders
+def _set_opt(pid, option, kind, value):
+    if option not in OPTIONS or kind not in KINDS:
+        raise ValueError("option is sync_reorders, kind is video or sound")
+    o, _has = get_opts(pid)
+    if o[option][kind] == value and _has:
+        return
+    if option == "sync_reorders":
+        if value:
+            _layout_clear(pid, kind)                                   # on: clips take the spot their sync gives them
+        else:                                                           # off: every clip keeps the spot it has now
+            m = model(pid)
+            _layout_set(pid, kind, [((b["job_id"], b["rel"]), b["start_s"]) for tr in m["tracks"][kind] for b in tr["clips"] if b["start_s"] is not None])
+    o[option][kind] = value
+    _save_opts(pid, o)
+
+
+def _unique_name(pid, kind, base, m=None, skip=None):
+    """The folder's own name (at most 32 characters), with ' 2', ' 3' ... added while another track of this kind already uses it (as its label or its name)."""
+    m = m or model(pid)
+    base = " ".join(str(base or "").split())[:32].strip() or ("Camera" if kind == "video" else "Sound")
+    taken = set()
+    for t in m["tracks"][kind]:
+        if skip and t["label"] == skip:
+            continue
+        taken |= {names.norm_label(t["label"]), names.norm_label(t.get("name"))}
+    taken |= {names.norm_label(lab) for (kk, lab) in names.lane_rows(names.Book(pid)) if kk == kind}      # a removed track's name is taken too (its row is still there)
+    cand, k = base, 1
+    while names.norm_label(cand) in taken:
+        k += 1
+        suf = " %d" % k
+        cand = base[:32 - len(suf)].rstrip() + suf
+    return cand
+
+
+def _insert_track(pid, kind, label, after=None, pos=None, apply=True):
+    """Make track `label` exist and put it at an index of its kind's order: directly under track `after` (a track id), or at `pos`, else last. Every track of the kind gets its position written so
+    the order is saved. -> (inverse ops, redo ops)."""
+    m = model(pid)
+    order = [t for t in m["tracks"][kind] if t["label"] != label]
+    if after:
+        ak, al = _track_id(after)
+        idx = next((i + 1 for i, t in enumerate(order) if ak == kind and t["label"] == al), len(order))
+    elif pos is not None:
+        idx = max(0, min(int(pos), len(order)))
+    else:
+        idx = len(order)
+    red, inv = [], []
+    labels = [t["label"] for t in order]
+    labels.insert(idx, label)
+    rows = names.lane_rows(names.Book(pid))
+    for i, lab in enumerate(labels):
+        if lab == label:
+            red.append({"op": "lane", "kind": kind, "label": lab, "on": True, "pos": i})
+            inv.append({"op": "lane", "kind": kind, "label": lab, "on": False})
+        else:
+            prev = rows.get((kind, lab))
+            red.append({"op": "lane", "kind": kind, "label": lab, "pos": i})
+            old = next((t["pos"] for t in order if t["label"] == lab), None)
+            inv.append({"op": "lane", "kind": kind, "label": lab, "pos": old if old is not None else i})
+    if apply:
+        apply_ops(pid, red)
+    return inv, red
+
+
+def _rename_ops(pid, kind, label, new, m=None):
+    """Rename track `label` to `new` (a folder's name). -> (inverse ops, redo ops) or ([], []) when it already has that name."""
+    scope, ref = ("angle", names.cam_ref(label)) if kind == "video" else ("recorder_label", label)
+    bk = names.Book(pid)
+    row, _c = bk.get(scope, ref, 0)
+    prev = row["name"] if row and row["name"] else ""
+    nm = names.validate(new)
+    if nm == prev or (not prev and nm == label):
+        return [], []
+    red = [{"op": "name", "scope": scope, "ref": ref, "ch": 0, "name": nm}]
+    inv = [{"op": "name", "scope": scope, "ref": ref, "ch": 0, "name": prev}]
+    apply_ops(pid, red)
+    return inv, red
+
+
+def sync_now(pid, ctx="sp", body=None):
+    """The Sync button: evaluate what changed, then settle the layout by the per-kind switches. NEVER creates, renames, removes or hides a track and never touches a hand placement.
+    -> {sync_seq, evaluated, moves[], counts, message}; `moves` is what the page animates: per clip its track and start before and after, and its state before and after."""
+    body = body or {}
+    ensure_session(pid, ctx)
+    roster = ctx == "dit"
+    m_pre = model(pid, roster=roster)
+    done = avsync.sweep(pid, audio_ok=True, limit=10 ** 6)
+    o, _has = get_opts(pid)
+    m_mid = model(pid, roster=roster)
+    for kind in KINDS:
+        if o["sync_reorders"][kind]:
+            _layout_clear(pid, kind)
+        else:                                                           # kept layout: only clips that have no remembered spot yet (new ones) get theirs
+            have = _layout_rows(pid)
+            _layout_set(pid, kind, [((b["job_id"], b["rel"]), b["sync_start_s"]) for tr in m_mid["tracks"][kind] for b in tr["clips"]
+                                    if b["sync_start_s"] is not None and (b["job_id"], b["rel"]) not in have])
+    o["seq"] += 1
+    _save_opts(pid, o)
+    m_post = model(pid, roster=roster)
+
+    def flat(m):
+        return {b["key"]: (tr["id"], b["start_s"], b["state"]) for k in KINDS for tr in m["tracks"][k] for b in tr["clips"]}
+    a, z = flat(m_pre), flat(m_post)
+    moves = [{"key": k, "from_track": a[k][0], "to_track": z[k][0], "from_start_s": a[k][1], "to_start_s": z[k][1], "from_state": a[k][2], "to_state": z[k][2]}
+             for k in z if k in a and a[k] != z[k]]
+    n_un = sum(1 for k in KINDS for tr in m_post["tracks"][k] for b in tr["clips"] if b["unsynced"])
+    out = {"ok": True, "sync_seq": o["seq"], "evaluated": done, "moves": moves, "counts": m_post["counts"], "unsynced": n_un,
+           "message": "Synced. %d clip%s moved%s." % (len(moves), "" if len(moves) == 1 else "s", (", %d could not be synced" % n_un) if n_un else "")}
+    if body.get("return_lanes"):
+        out["lanes"] = m_post
+    return out
+
+
 # ---------------------------------------------------------------------------------------------------------------- track actions
 def _new_label(pid, kind, existing):
     base = "Camera" if kind == "video" else "Sound"
@@ -481,6 +688,9 @@ def _clip_by_key(allc, ref):
 def track_action(pid, body, ctx="sp"):
     """One edit of the track model. ctx 'sp' (SYNC+: removes clear hand placements, steps are logged for Undo) or 'dit' (the real project: a track is only hidden; the page keeps the inverse)."""
     action = body.get("action")
+    if action == "sync":
+        return sync_now(pid, ctx, body)
+    ensure_session(pid, ctx)
     allc = avsync.load_clips(pid)
     m0 = model(pid, roster=(ctx == "dit"))                      # DIT+: the camera roster are tracks too, so an empty camera track can be hidden
     book = names.Book(pid)
@@ -502,8 +712,14 @@ def track_action(pid, body, ctx="sp"):
         kind = body.get("kind")
         if kind not in ("video", "sound"):
             raise ValueError("kind is video or sound")
-        lab = _new_label(pid, kind, _all_labels(m0, kind))
-        lane_op(kind, lab, on=True, pos=len(m0["tracks"][kind]))
+        if body.get("name") or body.get("after_track") or body.get("pos") is not None:      # a named track and/or one at a chosen place (the folder drop calls this shape)
+            lab = _unique_name(pid, kind, body.get("name"), m0) if body.get("name") else _new_label(pid, kind, _all_labels(m0, kind))
+            inv_, red_ = _insert_track(pid, kind, lab, body.get("after_track"), body.get("pos"), apply=False)
+            after.extend(red_)
+            before[:0] = inv_
+        else:
+            lab = _new_label(pid, kind, _all_labels(m0, kind))
+            lane_op(kind, lab, on=True, pos=len(m0["tracks"][kind]))
         msg, extra = "Added %s." % lab, {"track": {"id": "%s|%s" % (kind, lab), "kind": kind, "label": lab, "name": lab}}
     elif action == "remove":
         kind, label = _track_id(body.get("track"))
@@ -542,6 +758,14 @@ def track_action(pid, body, ctx="sp"):
         msg, extra = "Released %s to automatic." % _plural(n, "clip"), {"moved": n}
     elif action == "sort":
         msg, extra = _sort(pid, allc, m0, field_op)
+    elif action == "sync_option":
+        option, kind, val = body.get("option"), body.get("kind"), body.get("value")
+        if option not in OPTIONS or kind not in KINDS or not isinstance(val, bool):
+            raise ValueError("sync_option takes option (sync_reorders), kind (video | sound) and value (true | false)")
+        o, _has = get_opts(pid)
+        after.append({"op": "opt", "option": option, "kind": kind, "value": val})
+        before.append({"op": "opt", "option": option, "kind": kind, "value": o[option][kind]})
+        msg = ("Sync moves %s clips to their synced spot." if val else "Sync keeps %s clips where they are.") % ("camera" if kind == "video" else "sound")
     elif action == "reorder":
         kind, label = _track_id(body.get("track"))
         lane_op(kind, label, pos=int(body["pos"]))                      # position only: never touches whether the track is shown, so Undo cannot hide it
@@ -570,7 +794,10 @@ def track_action(pid, body, ctx="sp"):
         else:
             out["message"] = "Hid track %s. Its %s now have no track." % (_name_of(m0, body["track"]), _plural(n))
         out["n"] = n
-    if ctx == "sp" and (before or after):
+    if action == "sync_option":
+        o_, _h = get_opts(pid)
+        out["sync_options"] = {"sync_reorders": dict(o_["sync_reorders"])}
+    if ctx == "sp" and (before or after) and not body.get("_nolog"):
         out["log_id"] = _log(pid, _label_for(action, msg), before, after)
     if body.get("return_lanes"):
         out["lanes"] = lanes(pid)
@@ -578,7 +805,7 @@ def track_action(pid, body, ctx="sp"):
 
 
 def _label_for(action, msg):
-    return {"add": "add track", "remove": "remove track", "assign": "move", "move": "move", "unbind": "unbind sound", "release": "release", "sort": "sort", "reorder": "reorder", "rename": "rename"}.get(action, action)
+    return {"add": "add track", "remove": "remove track", "assign": "move", "move": "move", "unbind": "unbind sound", "release": "release", "sort": "sort", "reorder": "reorder", "rename": "rename", "sync_option": "sync option"}.get(action, action)
 
 
 def _plural(n, word="clip"):
@@ -714,26 +941,85 @@ def _sort(pid, allc, m0, field_op):
 
 
 def after_add(pid, batch):
-    """After files were registered: apply the drop target (a track, a new track, auto) and collect the warnings the add result shows."""
+    """After files were registered: apply the drop target and collect the warnings the add result shows. -> (inverse ops, redo ops) of what this made besides the files (placements, new tracks,
+    renames), so the caller can log them in the SAME undo step as the add.
+    Target 'auto' (or none): a dropped FOLDER makes a new track named after it (a camera track for its picture, a sound track for its sound; both when it holds both), placed under
+    batch.after_track / at batch.pos when given. Target 'new-video' / 'new-sound': one new track of that kind, named after the folder. Target a track id: the clips go there, and a dropped
+    FOLDER also renames that track to the folder's name (single files never rename anything). A name already used by another track of the kind gets ' 2'. Sync itself never makes a track."""
     t = batch.target
     keys = [k for k in batch.keys]
-    if keys and t not in ("auto", None, ""):
-        refs = [{"job_id": k["job_id"], "rel": k["rel"]} for k in keys]
-        whole_sound = all(k["kind"] == "sound" for k in keys)
-        tid = t.get("track_id") if isinstance(t, dict) else t
-        try:
-            r = track_action(pid, {"action": "assign", "clips": refs, "track": tid, "whole_drop_sound": whole_sound}, "sp")
+    tid = t.get("track_id") if isinstance(t, dict) else t
+    steps = []                                                       # [(inverse ops, redo ops)] in the order they were done
+
+    def act(body):
+        r = track_action(pid, {**body, "_nolog": True}, "sp")
+        steps.append((r.get("inverse") or [], r.get("redo") or []))
+        return r
+    folders = {p for p in (batch.paths or []) if os.path.isdir(p)} if get_opts(pid)[0]["mode"] == "fixed" else set()      # folder tracks belong to the new default model; an older (legacy) session keeps the old drop rules
+    by_root, files = collections.OrderedDict(), []
+    for k in keys:
+        row = db.one("SELECT source_path FROM job WHERE id=?", (k["job_id"],))
+        root = row["source_path"] if row else None
+        (by_root.setdefault(root, []) if root in folders else files).append(k)
+    anchor = {"video": getattr(batch, "after_track", None), "sound": getattr(batch, "after_track", None)}
+    if anchor["video"]:
+        ak = _track_id(anchor["video"])[0]
+        anchor = {ak: anchor[ak], ("sound" if ak == "video" else "video"): None}           # only a track of the folder's own kind can be the one it goes under
+    pos = getattr(batch, "pos", None)
+
+    def refs_of(ks):
+        return [{"job_id": k["job_id"], "rel": k["rel"]} for k in ks]
+
+    def new_named(root, kind, ks):
+        nonlocal pos
+        body = {"action": "add", "kind": kind, "name": os.path.basename(root.rstrip("/")) or root}
+        if anchor.get(kind):
+            body["after_track"] = anchor[kind]
+        elif pos is not None:
+            body["pos"] = pos
+        r = act(body)
+        anchor[kind] = r["track"]["id"]
+        pos = None
+        act({"action": "assign", "clips": refs_of(ks), "track": r["track"]["id"], "whole_drop_sound": kind == "sound"})
+        return r
+    try:
+        if keys and tid in ("auto", None, ""):
+            for root, ks in by_root.items():
+                for kind in KINDS:
+                    kk = [k for k in ks if k["kind"] == kind]
+                    if kk:
+                        new_named(root, kind, kk)
+        elif keys and tid in ("new-video", "new-sound"):
+            kind = "video" if tid == "new-video" else "sound"
+            for root, ks in by_root.items():
+                kk = [k for k in ks if k["kind"] == kind]
+                if kk:
+                    new_named(root, kind, kk)
+            rest = [k for k in files if k["kind"] == kind]
+            if rest:
+                r = act({"action": "assign", "clips": refs_of(rest), "track": tid, "whole_drop_sound": kind == "sound"})
+                batch.warnings.append(r["message"])
+        elif keys:
+            tkind, tlabel = _track_id(tid)
+            r = act({"action": "assign", "clips": refs_of(keys), "track": tid, "whole_drop_sound": all(k["kind"] == "sound" for k in keys)})
             batch.warnings.append(r["message"])
             if r.get("refused"):
                 batch.warnings += sorted({x["reason"] for x in r["refused"]})
-        except (ValueError, Refused) as e:
-            batch.warnings.append(str(e))
-    elif keys and t in ("new-video", "new-sound"):
-        pass
+            for root, ks in by_root.items():                         # a folder renames the track it was dropped on (only when its own kind of clips went there)
+                if r.get("moved") and any(k["kind"] == tkind for k in ks):
+                    inv, red = _rename_ops(pid, tkind, tlabel, _unique_name(pid, tkind, os.path.basename(root.rstrip("/")) or root, skip=tlabel))
+                    if red:
+                        steps.append((inv, red))
+                    break
+    except (ValueError, Refused) as e:
+        batch.warnings.append(str(e))
     try:
         batch.warnings += _warnings(model(pid)["tracks"]["video"])
     except Exception:
         log.exception("add warnings")
+    before = [op for b, _a in reversed(steps) for op in b]
+    after = [op for _b, a in steps for op in a]
+    return before, after
 
 
 # ---------------------------------------------------------------------------------------------------------------- DIT+ clip browser

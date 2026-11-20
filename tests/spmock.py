@@ -236,7 +236,7 @@ class Service:
             return ok({"id": "b1", "state": "done", "read": 340, "of": 340, "added": {"video": 12, "sound": 4}, "skipped": [{"name": "notes.txt", "reason": "not a media file"}, {"name": "C0004.mov", "reason": "already in this session"}], "skipped_n": 2,
                        "message": "Added 12 video and 4 sound files. 2 skipped.", "warnings": [], "finished": True})
         if path == "/export/preview":
-            return ok({"target": q.get("target", ["resolve"])[0], "files": ["Session 1 - Resolve.xml", "Session 1 - Resolve track names.py", "Session 1 - names and angles.json"], "link_to": self.media,
+            return ok({"target": q.get("target", ["resolve"])[0], "files": ["Session 1 - Resolve.xml"], "link_to": self.media,
                        "warnings": [{"id": "no_dailies", "text": "3 clips have no dailies: playing RAW.", "n": 3}, {"id": "drift", "text": "Drift over a frame was corrected as separate pieces of sound: B001C002. Delete the cuts to undo it.", "n": 1}],
                        "rates": [{"fps": 25.0, "n": 6}, {"fps": 23.976, "n": 1}], "sequence_fps": 25.0, "can_split_by_rate": True, "folder": "~/Movies/2T5 SYNC+/Exports/Session 1",
                        "track_names": "Track names are in the file. Whether your editing software shows them on the track header is checked on first import.", "stale_names": 2})
@@ -248,7 +248,7 @@ class Service:
             self.exp_polls += 1
             if self.exp_cancel: return ok({"id": "x1", "state": "cancelled"})
             if self.exp_polls < 3: return ok({"id": "x1", "state": "running", "pct": 40 * self.exp_polls})
-            return ok({"id": "x1", "state": "done", "pct": 100, "files": [{"name": "Session 1 - Resolve.xml", "path": "/tmp/x/Session 1 - Resolve.xml", "bytes": 10}, {"name": "Session 1 - names and angles.json", "path": "/tmp/x/n.json", "bytes": 5}],
+            return ok({"id": "x1", "state": "done", "pct": 100, "files": [{"name": "Session 1 - Resolve.xml", "path": "/tmp/x/Session 1 - Resolve.xml", "bytes": 10}],
                        "warnings": [], "recheck": "Sound offsets re-checked to the frame: all match.", "relink_note": "The project file points at your media where it is now. If you move the media, relink it in Resolve, Premiere or Avid."})
         if path == "/export/x1/cancel": self.exp_cancel = True; return ok({"ok": True})
         if path.startswith("/clip/") and path.endswith("/thumb"):

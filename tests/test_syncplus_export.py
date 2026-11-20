@@ -46,7 +46,7 @@ def test_resolve_export_files_track_names_start_tc_and_markers(loaded):
     assert st["state"] == "done", st
     names_ = sorted(f["name"] for f in st["files"])
     stem = "Test session"
-    assert names_ == sorted(["%s - Resolve.xml" % stem, "%s - Resolve track names.py" % stem, "%s - names and angles.json" % stem]), names_
+    assert names_ == ["%s - Resolve.xml" % stem], names_                     # plain export: the timeline file only
     root, p = xml_of(st)
     seqs = root.findall(".//sequence")
     assert len(seqs) >= 2                                                  # a day sequence and a group sequence
@@ -66,10 +66,8 @@ def test_resolve_export_files_track_names_start_tc_and_markers(loaded):
     assert any(mk.findtext("name") == "SYNC" for mk in grp.findall("./marker"))
     # the originals are untouched and nothing else was made beside them
     assert md5s(sp.media) == before
-    # the Resolve script extra: SetTrackName for every named track, never run
-    py = open(next(f["path"] for f in st["files"] if f["path"].endswith(".py"))).read()
-    assert "SetTrackName" in py and "A cam" in py and "Boom" in py
-    compile(py, "x.py", "exec")
+    # the track names stay inside the XML (MZ.TrackName); no script file is written
+    assert {"A cam", "Boom"} <= {t.get("MZ.TrackName") for t in root.iter("track")}
     # an existing name is never overwritten
     st2 = run_export(sp, "resolve")
     assert all(re.search(r" - \d\.|-2", f["name"]) or f["name"].endswith("-2.xml") or "-2" in f["name"] for f in st2["files"]), [f["name"] for f in st2["files"]]
@@ -84,7 +82,7 @@ def test_premiere_edl_avid_fcpxml_file_names_and_start_tc(loaded):
         assert st["state"] == "done", (t, st)
         out[t] = sorted(f["name"] for f in st["files"])
     s = "Test session"
-    assert out["premiere"] == sorted(["%s - Premiere.xml" % s, "%s - names and angles.json" % s]) or any(n.endswith("Premiere.xml") for n in out["premiere"])
+    assert out["premiere"] == ["%s - Premiere.xml" % s]
     assert any(n.endswith(".edl") for n in out["edl"]) and any(n.endswith(".ale") for n in out["avid"]) and any(n.endswith("Final Cut Pro.fcpxml") for n in out["fcpx"])
     # the EDL record side starts at 01:00:00:00
     edl = open(os.path.join(sp.out, next(n for n in out["edl"] if n.endswith(".edl")))).read()
@@ -137,8 +135,9 @@ def test_path_prefix_and_edl_reels_map(sp):
         S.make_video(os.path.join(sp.media, card, "A001C001.mov"), mic(x), R, 25, "10:00:00:00", "2026-11-07T10:00:00Z")
     add(sp, sp.media)
     st = run_export(sp, "edl")
-    jd = json.load(open(next(f["path"] for f in st["files"] if f["path"].endswith(".json"))))
-    assert len(jd["reel_map"]) == 2 and len(set(jd["reel_map"])) == 2
+    edl_txt = open(next(f["path"] for f in st["files"] if f["path"].endswith(".edl"))).read()
+    reels = {ln.split()[1] for ln in edl_txt.splitlines() if re.match(r"^\d{3}\s", ln) and "V" in ln.split()[2:3]}
+    assert len(reels) == 2                                                   # the reel names were made unique in the EDL itself
     st = run_export(sp, "resolve", multicam="off", path_prefix={"from": os.path.realpath(sp.media), "to": "/Volumes/Shared/media"})
     txt = open(next(f["path"] for f in st["files"] if f["path"].endswith(".xml"))).read()
     assert "/Volumes/Shared/media/" in txt and os.path.realpath(sp.media) not in txt
@@ -218,9 +217,6 @@ def test_names_reach_xml_ale_json_and_the_originals_stay_untouched(loaded):
     root, p = xml_of(st)
     got = {t.get("MZ.TrackName") for t in root.iter("track")}
     assert {"Wide", "Dialog"} <= got and "A cam" not in got
-    jd = json.load(open(next(f["path"] for f in st["files"] if f["path"].endswith(".json"))))
-    assert any(a["angle"] == "Wide" for g in jd["groups"] for a in g["angles"])
-    assert any(c["name"] == "Dialog" for ch in jd["channels"] for c in ch["channels"])
     ale = run_export(sp, "avid")
     txt = open(next(f["path"] for f in ale["files"] if f["path"].endswith(".ale"))).read()
     assert "Dialog" in txt
@@ -245,15 +241,10 @@ def test_dailies_are_recognized_attached_and_export_falls_back_on_a_timecode_dif
     # default is RAW
     st = run_export(sp, "resolve", multicam="off")
     assert st["state"] == "done"
-    jd = json.load(open(next(f["path"] for f in st["files"] if f["path"].endswith(".json"))))
-    assert {c["link_mode"] for c in jd["clips"]} == {"raw"}
+    assert "A001C001_proxy" not in open(next(f["path"] for f in st["files"] if f["path"].endswith(".xml"))).read()          # RAW: the dailies file is not linked
     # Dailies mode: A links the dailies (RAW reel / name / timecode kept, dailies audio disabled), B has none and falls back
     st = run_export(sp, "resolve", multicam="off", media="dailies")
     assert st["state"] == "done", st
-    jd = json.load(open(next(f["path"] for f in st["files"] if f["path"].endswith(".json"))))
-    modes = {c["file"]: c["link_mode"] for c in jd["clips"]}
-    assert modes["A001C001.mov"] == "dailies" and modes["B001C001.mov"] == "raw (no dailies)", modes
-    assert modes["B001C001_proxy.mov"] == "raw (no dailies)"                 # the file with the wrong timecode stayed a picture clip, as the warning said
     root, p = xml_of(st)
     fa = next(f for f in root.iter("file") if f.findtext("name") == "A001C001.mov" and f.find("pathurl") is not None)
     assert "A001C001_proxy.mov" in fa.findtext("pathurl")                    # the link is the dailies file
@@ -272,8 +263,7 @@ def test_dailies_with_a_wrong_timecode_at_export_time_fall_back(loaded):
     bad = S.make_video(os.path.join(sp.root, "dail", "A001C001_proxy.mov"), mic(m["x"][:R * 6], 5), R, 25, "10:00:20:00", "2026-11-07T10:00:12Z")
     db.run("INSERT OR REPLACE INTO sp_dailies(project_id,job_id,rel,path,size,state) VALUES(?,?,?,?,?,'attached')", (sp.session, va["job_id"], va["rel"], bad, os.path.getsize(bad)))
     st = run_export(sp, "resolve", multicam="off", media="dailies")
-    jd = json.load(open(next(f["path"] for f in st["files"] if f["path"].endswith(".json"))))
-    assert {c["file"]: c["link_mode"] for c in jd["clips"]}["A001C001.mov"] == "raw (timecode differed)"
+    assert "A001C001_proxy.mov" not in open(next(f["path"] for f in st["files"] if f["path"].endswith(".xml"))).read()
     assert any("timecode or length differed" in w for w in st["warnings"])
 
 

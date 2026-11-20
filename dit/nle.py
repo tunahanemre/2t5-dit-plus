@@ -15,7 +15,7 @@ from . import db, config, avsync, slate as slatem, tc as tcm, export, audit, ale
 
 TARGETS = {"fcpx": "Final Cut Pro (FCPXML)", "premiere": "Premiere Pro (FCP7 XML)", "resolve": "DaVinci Resolve (FCP7 XML)", "avid": "Avid (ALE + AAF)", "edl": "EDL (CMX3600)"}
 OPTIONS = {"multicam": ("auto", "off", "tracks", "fcpx"), "names": (True, False), "drift": ("segments", "off"), "not_placed": ("end", "omit"), "track_attr": (False, True), "channels_on": ("default", "all"),
-           "media": ("raw", "dailies"), "omit_camera_sound": (False, True), "one_per_rate": (False, True)}
+           "media": ("raw", "dailies"), "omit_camera_sound": (False, True), "one_per_rate": (False, True), "unsynced_to_end": (False, True)}
 SEQ_START = "01:00:00:00"                         # every sequence (day and group) starts at one hour; clip source timecodes are untouched (spec 11.2)
 TRACK_NAME_ATTR = "MZ.TrackName"                  # THE carrier of a track name in xmeml. Premiere and Resolve read it (unverified until a real import / the PluralEyes reference): change it HERE only
 
@@ -57,27 +57,6 @@ def _rewrite_prefix(days, groups, pref):
     for g in groups:
         for s in g["sound"]:
             s["path"] = fix(s["path"])
-
-
-def track_names_script(xml_bytes):
-    """`<stem> - Resolve track names.py`: a small Resolve scripting file that names the tracks of the imported timelines from the track names in the XML. SYNC+ never runs it and never launches
-    Resolve; it is an extra for the case that the XML alone does not set the names on the track headers."""
-    root = ET.fromstring(xml_bytes)
-    plan = []
-    for sq in root.iter("sequence"):
-        nm = (sq.findtext("name") or "").strip()
-        vt = [t.get(TRACK_NAME_ATTR) or "" for t in sq.findall("./media/video/track")]
-        at = [t.get(TRACK_NAME_ATTR) or "" for t in sq.findall("./media/audio/track")]
-        if nm:
-            plan.append({"timeline": nm, "video": vt, "audio": at})
-    return ('"""Name the tracks of the timelines imported from the SYNC+ XML. Run it INSIDE DaVinci Resolve (Workspace > Console, or Workspace > Scripts). It only calls Timeline.SetTrackName."""\n'
-            "import json\n"
-            "PLAN = json.loads(%r)\n" % json.dumps(plan, ensure_ascii=False) +
-            "try:\n    resolve  # defined inside Resolve's console\nexcept NameError:\n    import DaVinciResolveScript as dvr\n    resolve = dvr.scriptapp('Resolve')\n"
-            "project = resolve.GetProjectManager().GetCurrentProject()\n"
-            "by_name = {project.GetTimelineByIndex(i).GetName(): project.GetTimelineByIndex(i) for i in range(1, project.GetTimelineCount() + 1)}\n"
-            "for p in PLAN:\n    tl = by_name.get(p['timeline'])\n    if not tl:\n        print('not found:', p['timeline'])\n        continue\n"
-            "    for kind in ('video', 'audio'):\n        for n, name in enumerate(p[kind], 1):\n            if name:\n                tl.SetTrackName(kind, n, name)\n")
 
 
 def seq_rate(items):
@@ -232,6 +211,8 @@ def collect(scope, opts=None):
         days.setdefault(item["day_label"], []).append(item)
     for v in days.values():
         v.sort(key=lambda i: (i["card"] or "", i["camera"], i["tc_frames"], i["name"]))
+        if opts["unsynced_to_end"]:                                   # the export option: clips with no sound linked go after the last synced clip, in their order; synced clips keep their order
+            v.sort(key=lambda i: not i["links"])
     if opts["one_per_rate"]:                                          # "One sequence per frame rate": a day with several rates becomes one sequence per rate
         nd = {}
         for dl, items in days.items():
@@ -261,6 +242,7 @@ def options_for(scope):
     if not info.get("renamed"):
         out["names"].update(enabled=False, reason="no name has been changed")
     out["not_placed"].update(enabled=bool(info.get("unpaired")), reason=None if info.get("unpaired") else "every clip has its sound linked")
+    out["unsynced_to_end"].update(enabled=bool(info.get("unpaired")), reason=None if info.get("unpaired") else "every clip is synced")
     out["track_attr"].update(enabled=True, reason="unverified in Premiere and Resolve: off unless you ask for it")
     return list(out.values())
 
@@ -984,7 +966,8 @@ def run(spec):
         warns.append("EDL: video plus the first two channels of each sound lane as AA events, offsets rounded to frames")
     elif target == "avid":
         data, w = ale.build(export.scope_jobs(spec["scope"])[0], {"groups": ["general", "slate", "format", "user", "objects", "audio", "file", "sync", "sound", "production"], "match": "source_file",
-                                                                    **({"only": {int(k): set(v) for k, v in (_only(spec["scope"]) or {}).items()}} if spec["scope"].get("kind") == "clip" else {})})
+                                                                    **({"only": {int(k): set(v) for k, v in (_only(spec["scope"]) or {}).items()}} if spec["scope"].get("kind") == "clip" else {}),
+                                                                    "unsynced_to_end": bool(opts["unsynced_to_end"])})
         files.append(export._write(folder, "%s.ale" % stem, data))
         warns += w
         try:
@@ -1000,18 +983,6 @@ def run(spec):
             except Exception as e:
                 warns.append("AAF could not be written (%s); the unfinished file %s was left, remove it by hand" % (e, os.path.basename(target_p)))
     pids = sorted({i["project_id"] for v in days.values() for i in v})
-    xml_path = next((f for f in files if str(f).endswith(".xml")), None)
-    if target == "resolve" and xml_path and spec.get("track_names_script"):                                  # the optional Resolve scripting extra (not the carrier, never run by us)
-        with open(xml_path, "rb") as xf:
-            files.append(export._write(folder, "%s - Resolve track names.py" % stem, track_names_script(xf.read()).encode("utf-8")))
-    jd = names_and_angles(days, groups_all, pids, opts)
-    jd["reel_map"] = reel_map
-    jd["sequence_start_tc"] = SEQ_START
-    jd["clips"] = [{"file": i["file"], "angle": i["angle"], "fps": i["fps"], "link_mode": i.get("link_mode", "raw"), "reel": i.get("reel") or i.get("roll") or "", "scratch_only": bool(i.get("scratch_only")),
-                    "keywords": list(i.get("keywords") or []),
-                    "sound": [{"file": lk["name"], "offset_frames": lk.get("offset_frames"), "offset_samples": lk.get("a_at_v0"), "method": lk.get("method")} for lk in i["links"]]} for v in days.values() for i in v]
-    sidecar = export._write(folder, "%s - names and angles.json" % stem, json.dumps(jd, indent=1, ensure_ascii=False).encode("utf-8"))
-    files.append(sidecar)
     from . import nle_check
     checks = nle_check.run(target, files, days)
     for p in checks["problems"][:6]:
@@ -1026,35 +997,6 @@ def run(spec):
     audit.log("nle_export", target=target, scope=spec["scope"], files=files, names_version=nv, multicam=len(groups_all), checks_ok=checks["ok"])
     return {"files": files, "warnings": warns, "folder": folder, "clips": sum(len(v) for v in days.values()), "days": list(days), "groups": len(groups_all), "names_version": nv,
             "names_stale": {"count": stale, "since": last}, "checks": {"ok": checks["ok"], "items": checks["items"], "tolerance": checks["tolerance"]}, "options": opts}
-
-
-def names_and_angles(days, groups, pids, opts):
-    """The hand-off file for scripts (the video-editor / Resolve scripting side): groups, angles, offsets in frames and samples, recorder lanes, channel names, what is not placed.
-    Recorder serials are not written (a delivery goes to people outside the shoot)."""
-    def lane_label(rec):
-        return " ".join(str(rec or "").split("|")[:2]).strip() or "recorder"
-    out = {"made": db.now(), "product": "2T5 DIT+", "names_version": {str(p): names.names_version(p)["version"] for p in pids}, "options": {k: v for k, v in opts.items()},
-           "groups": [], "channels": [], "not_placed": []}
-    for g in groups:
-        out["groups"].append({"gid": g["gid"], "name": g["name"], "fps": g["fps"], "span_s": g["span_s"], "recorder": not g["no_recorder"],
-                              "angles": [{"angle": a["angle"], "clip": a["item"]["file"], "start_frames": a["start_frames"], "start_samples": a["start_samples"], "rate": GRATE, "dur_frames": a["dur_frames"]} for a in g["angles"]],
-                              "sound": [{"file": s["name"], "lane": s["lane"], "recorder": lane_label(s.get("recorder")), "at_samples": s["at_samples"], "channels": [
-                                  {"ch": c + 1, "name": s["ch_names"][c] if len(s["ch_names"]) > c else "Tr%d" % (c + 1), "on": s["ch_on"][c] if len(s["ch_on"]) > c else True} for c in range(s["channels"])]} for s in g["sound"]]})
-    seen = set()
-    for v in days.values():
-        for i in v:
-            for lk in i["links"]:
-                if lk["name"] in seen:
-                    continue
-                seen.add(lk["name"])
-                out["channels"].append({"file": lk["name"], "channels": [{"ch": c + 1, "name": lk["ch_names"][c] if len(lk.get("ch_names") or []) > c else "Tr%d" % (c + 1),
-                                                                         "on": lk["ch_on"][c] if len(lk.get("ch_on") or []) > c else True} for c in range(lk["channels"])]})
-    for pid in pids:
-        try:
-            out["not_placed"] += multicam.groups_payload(pid)["not_placed"]
-        except Exception:
-            pass
-    return out
 
 
 def _only(scope):
