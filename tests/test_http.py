@@ -73,7 +73,11 @@ def test_cross_origin_post_refused_and_tailnet_listener_is_read_only(w, srv):
     assert req(pa, "POST", "/api/project", {"name": "a/b"})[0] == 400
     assert req(pa, "POST", "/api/project", {"name": "bad name"})[0] == 200
     db.set_setting("remote_actions", True)
-    assert req(pb, "POST", "/api/project/active", {"id": 1})[0] == 200
+    assert req(pb, "POST", "/api/mac/0/act", {"verb": "stop", "job": 999})[0] == 403          # 'remote actions' no longer means any tailnet device (2026-11-19): a PAIRED phone only (tests/test_phone.py)
+    from dit import phone
+    code = phone.start_pairing()["code"]
+    tok = json.loads(req(pb, "POST", "/api/phone/pair", {"code": code, "name": "t"})[1])["token"]
+    assert req(pb, "POST", "/api/mac/0/act", {"verb": "stop", "job": 999}, {"X-DIT-Phone": tok, "X-DIT-Request-Id": "http-test-0001"})[0] == 404          # authorized, reached the action: no such job
 
 
 def test_only_the_listed_format_routes_are_allowed_and_any_other_format_route_still_fails():

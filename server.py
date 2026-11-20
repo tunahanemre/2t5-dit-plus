@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""2T5 DIT server. Binds 127.0.0.1:PORT (actions allowed) and, when the machine has one, its tailnet address (read-only unless
-remote_actions is switched on). Never 0.0.0.0, never Funnel. There is NO delete route and no handler for DELETE/PUT/PATCH."""
+"""2T5 DIT server. Binds 127.0.0.1:PORT (actions allowed) and, when the machine has one, its tailnet address (read-only; a paired phone with
+remote_actions on may do its short list of buttons). Never 0.0.0.0, never Funnel. There is NO delete route and no handler for DELETE/PUT/PATCH."""
 from __future__ import annotations
-import hashlib, json, logging, mimetypes, os, re, socket, subprocess, sys, threading, time, urllib.parse
+import hashlib, json, logging, mimetypes, os, re, socket, subprocess, sys, threading, time, urllib.parse, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -11,6 +11,7 @@ from dit import changetoken, firstrun, player, proxy, dailies, luts, power, deco
 
 from dit import relink                                       # Relink Media
 from dit import updates, selfupdate, installer as _installer                          # daily update check (reports only) and the click-only install
+from dit import phone, phoneops, phonepeer                           # the phone companion: paired devices, controls, preconditions (docs/PHONE-API.md)
 from dit import projroot                                     # project folder at the drive root
 from dit import driveformat, formatselftest           # format a BACKUP drive (never a card): dit/driveformat.py is the only file with the erase call (docs/FORMAT-API.md)
 
@@ -22,8 +23,8 @@ FMT = None                        # the drive-format controller (primary / node 
 READY = True                     # main() sets it False until the data volume is proven and the role's parts are running
 BOOT = {"why": ""}
 log = logging.getLogger("dit.http")
-TOKEN_POST = {"/api/group/rekey", "/api/group/pairkey", "/api/group/join-request", "/api/calc/plan", "/api/calc/check", "/api/repl/fence", "/api/repl/stepdown", "/api/node/accept"}                       # machine-to-machine, bearer token, allowed on the tailnet listener
-OWNER_POST = {"/api/uninstall", "/api/uninstall/plan", "/api/update/install", "/api/update/dismiss", "/api/slate-ai/key", "/api/export/open", "/api/group/make", "/api/group/invite", "/api/group/revoke", "/api/group/rotate", "/api/group/accept", "/api/repl/promote", "/api/repl/rejoin", "/api/repl/reseed", "/api/node/choose"}   # the owner, on THIS machine's loopback listener only
+TOKEN_POST = {"/api/group/rekey", "/api/group/pairkey", "/api/group/join-request", "/api/calc/plan", "/api/calc/check", "/api/repl/fence", "/api/repl/stepdown", "/api/node/accept", "/api/node/act"}                       # machine-to-machine, bearer token, allowed on the tailnet listener
+OWNER_POST = {"/api/uninstall", "/api/uninstall/plan", "/api/update/install", "/api/update/dismiss", "/api/phone/pair/start", "/api/phone/pair/cancel", "/api/phone/device/revoke", "/api/slate-ai/key", "/api/export/open", "/api/group/make", "/api/group/invite", "/api/group/revoke", "/api/group/rotate", "/api/group/accept", "/api/repl/promote", "/api/repl/rejoin", "/api/repl/reseed", "/api/node/choose"}   # the owner, on THIS machine's loopback listener only
 
 
 FORMAT_POST = {"/api/drive/format/review", "/api/drive/format/arm", "/api/drive/format/run", "/api/drive/format/cancel", "/api/drive/format/checked", "/api/project/delivery"}     # format a backup drive: the page token AND the owner (this Mac's own window), never the tailnet, never a door verb
@@ -174,10 +175,10 @@ _pt = os.environ.get("DIT_PAGE_TOKEN")
 PAGE_TOKEN = None if _pt == "off" else (_pt or __import__("secrets").token_urlsafe(24))
 # Settings that decide where data goes or who may act: loopback owner only, even when 'remote actions' is on.
 OWNER_SETTINGS = {"telegram_mode", "nudge_on", "nudge_state", "drive_format_enabled", "card_format_allowed", "format_countdown_s", "tailnet_media", "slate_ai_provider", "slate_ai_mode", "slate_ai_base_url", "slate_ai_model", "slate_agent_fill", "drive_copy_enabled", "remote_actions", "export_folder",
-                  "assets_url", "group_rotate", "group_rotate_days",
+                  "assets_url", "group_rotate", "group_rotate_days", "phone_lan", "phone_stale_hours", "phone_start_over",
                   "clearance_verify_max_hours", "day_close_requires_clearance", "decode_budget_min", "gap_alert_after_min", "timecode_mode", "sync_multicam", "media_mode",
                   "locate_model_dir", "locate_worker_python", "locate_worker_cmd"}      # card-safety knobs and the ones that change deliverables: this Mac's own window only
-_PAGE_PATH = re.compile(r"^/api/((project|report)/\d+/(delete|restore)|collections/\d+/(hide|restore)|job/\d+/discard-duplicate|drives/k[0-9a-f]+/copy-again)$")
+_PAGE_PATH = re.compile(r"^/api/((project|report)/\d+/(delete|restore)|collections/\d+/(hide|restore)|job/\d+/discard-duplicate|job/\d+/(dismiss|undismiss|start-over)|mac/\d+/act|drives/k[0-9a-f]+/copy-again)$")
 # What goes into client deliverables (track names, multicam groups, hand sync): window-only on this Mac's own address, never over the tailnet even with remote actions on,
 # refused on a fenced machine (not an owner path, so the fence check below still applies).
 _LOCAL_WRITE = re.compile(r"^/api/(fs/(mkdir|rename)|foldertree/(project/\d+(/full|/legacy)?|templates(/[^/]+/hide)?)|camera/\d+/slug|job/\d+/choose|names|relink/(search|apply|undo|find-moved|search/[0-9a-f]+/cancel)|mc/(regroup|split|nudge|rename|release)|sync/(pair|unpair|nudge|release|track|ops)|locate/(settings(/default)?|analyze|run|start|setup|fix|pause|resume|stop|schedule|report/refresh))$")
@@ -187,7 +188,7 @@ _DRIVE_LOCAL = re.compile(r"^/api/drives/(?:k[0-9a-f]+|d(?::|%3A)\d+)/(choose|fo
 _DECODE = threading.BoundedSemaphore(2)                    # at most two footage decodes at once for the GET routes (frames, audio previews, slate images)
 
 
-_PAGE_EXACT = {"/api/settings", "/api/node/name", "/api/volume/eject", "/api/index/forget", "/api/index/restore", "/api/report/logo", "/api/report/logo/drop", "/api/fs/choose"}      # index forget/restore and the logo store are the person's clicks, not an agent's: they need the page cookie too (sec-2). eject = door verb drive.eject (privileged). The other privileged verbs: report/project delete+restore (_PAGE_PATH), group.* (OWNER_POST), drive_copy.lock/unlock (a setting, so /api/settings); card.clearance has no page route (door only)
+_PAGE_EXACT = {"/api/settings", "/api/node/name", "/api/volume/eject", "/api/phone/eject", "/api/index/forget", "/api/index/restore", "/api/report/logo", "/api/report/logo/drop", "/api/fs/choose"}      # index forget/restore and the logo store are the person's clicks, not an agent's: they need the page cookie too (sec-2). eject = door verb drive.eject (privileged). The other privileged verbs: report/project delete+restore (_PAGE_PATH), group.* (OWNER_POST), drive_copy.lock/unlock (a setting, so /api/settings); card.clearance has no page route (door only)
 
 
 _SP_STATIC_NO = {"index.html", "calc.html", "standalone.html"}          # DIT+'s own pages are not served by SYNC+'s private service
@@ -226,7 +227,10 @@ class Handler(BaseHTTPRequestHandler):
     timeout = 120                                          # a stalled client cannot hold a thread forever (audit L4)
     server_version = "2T5-DIT+/" + VERSION
     read_only = False
+    lan = False                                            # the local-network listener (class LAN): read-only until a phone is paired, private source addresses only
     _consumed = True
+    _last = None                                           # (status, body) of the last JSON answer: a phone action's answer is kept under its request id
+    _bodyj = None                                          # the parsed body of this request (cached by _body)
 
     def _page_ok(self):
         if PAGE_TOKEN is None: return True
@@ -249,6 +253,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _send(self, code, body, ctype="application/json", extra=(), cache="no-store"):
         if not isinstance(body, (bytes, bytearray)):
+            self._last = (code, body)
             body = json.dumps(body, default=str).encode()
         enc = []
         if len(body) > 1400 and _compressible(ctype) and "gzip" in (self.headers.get("Accept-Encoding") or "") and not any(k.lower() == "content-range" for k, _v in extra):
@@ -325,6 +330,13 @@ class Handler(BaseHTTPRequestHandler):
             self.rfile.readline(65537)                                    # the CRLF after the chunk
 
     def _body(self):
+        if self._bodyj is not None:                          # a phone action reads it once to fingerprint the request id; the route gets the same object
+            return self._bodyj
+        j = self._body_read()
+        self._bodyj = j
+        return j
+
+    def _body_read(self):
         n = int(self.headers.get("Content-Length") or 0)
         if n < 0: raise ValueError("bad Content-Length")
         _p = urllib.parse.urlparse(self.path).path
@@ -341,12 +353,20 @@ class Handler(BaseHTTPRequestHandler):
         return j
 
     def _dispatch(self, method):
+        self._bodyj = None
         self._raw = b""
         self._consumed = method != "POST" or not ((self.headers.get("Content-Length") or "").strip().lstrip("0") or self._chunked())
         u = urllib.parse.urlparse(self.path)
         path, qs = u.path, {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
         if not _host_ok(self.headers.get("Host")):               # DNS rebinding: a page on evil.example that resolves to this Mac sends Host: evil.example (audit H3)
             return self._send(403, {"error": "this address is not one of this machine's own names"})
+        self._last = None
+        if self.lan:                                                  # the local-network listener: private source addresses only, and only while the switch is on
+            if not phone.private_source(self.client_address[0]) or not db.get_setting("phone_lan", False):
+                self.close_connection = True
+                return self._send(403, {"error": "this listener answers phones on this Mac's own private network only"})
+            if method == "GET" and path.startswith("/api/") and path not in phone.LAN_PUBLIC_GET and not phone.device_for(self.headers, self.client_address[0]):
+                return self._send(403, {"error": "pair this phone first: the Mac (Setup, Phone) shows a code", "code": "not_paired"})        # before pairing: the page, the live screen and the alerts only
         if config.SYNC_ONLY and path.startswith("/api/") and not path.startswith("/api/sp/") and path != "/api/health":
             return self._send(404, {"error": "not found"})                    # SYNC+'s private service answers its own routes only (X1b walks the whole route table)
         if config.SYNC_ONLY and method == "GET" and not path.startswith("/api/") and path.rstrip("/") not in ("",) and not _sp_static_ok(path):
@@ -373,17 +393,96 @@ class Handler(BaseHTTPRequestHandler):
                 if _forwarded(self.headers):
                     return self._send(403, {"error": "a forwarded request cannot format a drive"})
             live = _live() or (role.role() == "fenced" and bool(re.match(r"^/api/job/\d+/pause$", path)))      # a fenced machine may still PAUSE a running copy, nothing else
-            if path in TOKEN_POST or path.startswith("/api/standalone/") or path.startswith("/api/sp/"):       # finder-open: /api/standalone/* checks loopback + its own token inside dit/standalone.py; /api/sp/* the same, in dit/syncplus.py (no 409 "not live", no page cookie: the shell token is the credential)
+            phone_ctx = None
+            if self.read_only and path in phone.PUBLIC_POST:                                                  # the pairing exchange: the code is the credential (dit/phone.py)
+                pass
+            elif self.read_only and phone.post_allowed(path):                                                 # a PAIRED phone, with Remote actions on, may do exactly this list (default deny)
+                phone_ctx = self._phone_gate(path)
+                if phone_ctx is None:
+                    return
+                if not live and path != "/api/phone/forget":
+                    return self._send(409, {"error": "this machine is not the primary (role: %s): it is read-only and starts no offload" % role.role()})
+            elif path in TOKEN_POST or path.startswith("/api/standalone/") or path.startswith("/api/sp/"):       # finder-open: /api/standalone/* checks loopback + its own token inside dit/standalone.py; /api/sp/* the same, in dit/syncplus.py (no 409 "not live", no page cookie: the shell token is the credential)
                 pass
             elif (_owner_path(path) or _LOCAL_WRITE.match(path) or _DRIVE_LOCAL.match(path)) and self.read_only:
                 return self._send(403, {"error": "this is an owner action: do it on this machine itself (its own address), not over the tailnet"})
             elif not self.read_only and _page_path(path) and not self._page_ok():
                 return self._send(403, {"error": "this action is only taken from the 2T5 DIT+ window itself (an agent uses its door)", "code": "window_token"})      # the window renews its credential and retries by itself (ui/window-token.js): nobody is asked to reload
             else:
-                if self.read_only and not db.get_setting("remote_actions", False):
-                    return self._send(403, {"error": "this address is read-only; do it on the Mac the cards are plugged into (or switch 'remote actions' on there)"})
+                if self.read_only and path != "/api/settings":                                                  # Remote actions never means "any device": a phone does only the list above, nothing else is taken over a network address (/api/settings answers for itself: it names the owner settings)
+                    return self._send(403, {"error": "this address is read-only: a paired phone can start, stop and eject, everything else is done on the Mac the cards are plugged into"})
                 if not live and not _DRIVE_LOCAL.match(path) and (not _owner_path(path) or path in CARD_SAFETY_POST or path in FORMAT_POST or CARD_SAFETY_POST_RX.match(path)):     # a card-safety record is never written on a standby, fenced or unconfigured Mac
                     return self._send(409, {"error": "this machine is not the primary (role: %s): it is read-only and starts no offload" % role.role()})
+            if phone_ctx:
+                return self._phone_call(phone_ctx, path, qs)
+        return self._run_routes(method, path, qs)
+
+    def _phone_gate(self, path):
+        """A phone's action: -> (device, request id), or None after the refusal has been sent. Needs: no proxy headers, no agent header, 'Remote actions' on (leaving, `forget`, works either way), a
+        paired-device token, and a request id."""
+        ip = self.client_address[0]
+        if _forwarded(self.headers):
+            self._send(403, {"error": "a forwarded request cannot act as a phone", "code": "forwarded"})
+            return None
+        if self.headers.get("Authorization") or self.headers.get("X-DIT-Agent"):
+            self._send(403, {"error": "a phone does not use the agent door: this is the person's own action", "code": "agent"})
+            return None
+        dev = phone.device_for(self.headers, ip)
+        if not dev:
+            self._send(403, {"error": "this phone is not paired: open Setup, Phone on the Mac for a code, then pair from More", "code": "not_paired"})
+            return None
+        if path == "/api/phone/forget":
+            return dev, None
+        if not db.get_setting("remote_actions", False):
+            self._send(403, {"error": "actions from phones are off on this Mac: switch 'Remote actions' on in Setup, Phone", "code": "remote_actions_off"})
+            return None
+        rid = self.headers.get(phone.RID_HEADER)
+        if not phone.rid_ok(rid):
+            self._send(400, {"error": "every phone action carries a request id (X-DIT-Request-Id, 8 to 64 letters, digits, - or _)", "code": "request_id"})
+            return None
+        return dev, rid
+
+    def _phone_call(self, ctx, path, qs):
+        """Run a phone action once: the same request id acts once and answers the same again (a refusal is NOT kept: the preconditions are checked live every time, so a retry in the same sheet can
+        succeed); every audit line it writes says via=phone and the device; one line records the verb and the answer."""
+        dev, rid = ctx
+        try:
+            self._body()                                                       # read once; _body() keeps it for the route
+        except (ValueError, KeyError):
+            return self._send(400, {"error": "the body must be a JSON object"})
+        fp = hashlib.sha256(path.encode() + b"|" + (self._raw or b"")).hexdigest()[:16]
+        if rid is not None:
+            state, saved = phone.idem_begin(dev["id"], rid, fp)
+            if state == "replay":
+                code, body = saved
+                return self._send(code, {**body, "replayed": True} if isinstance(body, dict) else body)
+            if state == "busy":
+                return self._send(409, {"error": "this request is already being done", "code": "busy"})
+            if state == "mismatch":
+                return self._send(422, {"error": "this request id was already used for a different action", "code": "request_id_reused"})
+        done = False
+        try:
+            with audit.via("phone", device=dev["name"], device_id=dev["id"]):
+                self._run_routes("POST", path, qs)
+                code = self._last[0] if self._last else 0
+                if path != "/api/phone/forget":
+                    try: asked = json.loads(self._raw.decode() or "{}")
+                    except ValueError: asked = {}
+                    audit.log("phone_action", path=path, rid=rid, status=code, kind="lan" if self.lan else "tailnet", **{k: asked[k] for k in ("verb", "job", "mount", "key") if isinstance(asked, dict) and k in asked})
+            if rid is not None and self._last and 200 <= self._last[0] < 300:
+                phone.idem_done(dev["id"], rid, self._last)                        # only a success is replayed
+                done = True
+        finally:
+            if rid is not None and not done:
+                phone.idem_abort(dev["id"], rid)                                   # a refusal or an error frees the id (F1, F2)
+            raise
+        if rid is not None:
+            if self._last:
+                phone.idem_done(dev["id"], rid, self._last)
+            else:
+                phone.idem_abort(dev["id"], rid)
+
+    def _run_routes(self, method, path, qs):
         ctag = None
         if method == "GET" and COND_GET.match(path):
             ep = changetoken.db_epoch()            # read BEFORE the work: a write during it makes the next poll a miss, never a stale hit
@@ -500,11 +599,17 @@ class Handler(BaseHTTPRequestHandler):
     def _static(self, path):
         if path in ("/", ""): path = "/sync-plus.html" if config.SYNC_ONLY else "/index.html"
         elif path in ("/m", "/m/"): path = "/m.html"            # the phone page: same server, same listeners, a read-only page
+        elif path == "/m/sw.js": path = "/sw.js"                # kit service worker (round 2), served under /m/ so it can only control the phone page; the page CSP ('self') applies to it
         p = os.path.normpath(os.path.join(UI, path.lstrip("/")))
         if not (p == UI or p.startswith(UI.rstrip(os.sep) + os.sep)) or not os.path.isfile(p):
             return self._send(404, {"error": "not found"})
         ct = mimetypes.guess_type(p)[0] or "application/octet-stream"
         st = os.stat(p)
+        if self.lan and os.path.basename(p) == "m.html":            # the local-network icon is its own Home Screen app: its own name and manifest, so the two icons never share a pairing by mistake (plan 2.5)
+            with open(p, "rb") as f:
+                data = f.read().replace(b'content="2T5 DIT+"', b'content="2T5 DIT+ LAN"').replace(b'href="/m-manifest.json"', b'href="/m-manifest-lan.json"').replace(b"<title>2T5 DIT+</title>", b"<title>2T5 DIT+ LAN</title>")
+            self._send(200, data, ct, extra=[("ETag", '"%x-%x-lan"' % (st.st_mtime_ns, st.st_size))], cache="no-cache")
+            return SENT
         return self._validated(p, st, ct, cookie=not self.read_only and PAGE_TOKEN is not None)
 
     def _validated(self, p, st, ct, cookie=False):
@@ -1975,6 +2080,8 @@ def _set(q, body, h):
     if unknown: raise ValueError("no such setting: %s" % ", ".join(unknown))              # never 'Saved' for a name that saves nothing
     if h.read_only and OWNER_SETTINGS & set(body):
         return 403, {"error": "these settings decide where data goes or who may act: change them on this machine itself, not over the tailnet (%s)" % ", ".join(sorted(OWNER_SETTINGS & set(body)))}
+    if h.read_only:                                                                          # 2026-11-19: no setting at all is changed over a network address, not even by a paired phone
+        return 403, {"error": "this address is read-only: settings are changed on the Mac itself"}
     if "card_format_allowed" in body:                                       # the card switch is the person at this Mac's own window: never an agent, never a forwarded request (the tailnet listener is refused above, it is an OWNER setting)
         if h.headers.get("Authorization") or h.headers.get("X-DIT-Agent"):
             return 403, {"error": "Allowing card formats belongs to the person at the keyboard: an agent cannot change it.", "code": "agent"}
@@ -2034,6 +2141,8 @@ def _set(q, body, h):
                     if not isinstance(cw, dict) or len(cw) > 200 or any(not isinstance(ck, str) or len(ck) > 200 or not isinstance(ce, dict) or any(
                             not isinstance(n, (int, float)) or isinstance(n, bool) or not 0 < n <= 5000 for n in (ce.get("w", []) if isinstance(ce.get("w", []), list) else [-1]) + list((ce.get("m") or {}).values() if isinstance(ce.get("m", {}), dict) else [-1])) for ck, ce in cw.items()):
                         raise ValueError("ui_layout cols is {list key: {w: [column widths in px]}} or {m: {column: px}}")
+            if k in ("phone_lan", "phone_start_over", "remote_actions") and not isinstance(v, bool): raise ValueError("%s is on or off" % k)
+            if k == "phone_stale_hours" and (isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or not 1 <= v <= 720): raise ValueError("phone_stale_hours is a number of hours, 1 to 720")
             if k in ("reserve_gb",) and (not isinstance(v, (int, float)) or v < 0): raise ValueError("reserve_gb must be a number of GB, 0 or more")
             if k == "reserve_gb_by_role" and (not isinstance(v, dict) or any(r not in ("A", "B", "D") or not isinstance(g, (int, float)) or g < 0 for r, g in v.items())): raise ValueError("reserve_gb_by_role is {\"A\": GB, \"B\": GB}")
             if k == "report_preset" and v not in reports2.presets() and v not in (body.get("report_presets") or {}): raise ValueError("unknown preset %s" % v)
@@ -2048,6 +2157,9 @@ def _set(q, body, h):
         db.set_setting(k, v); audit.log("setting", key=k, value=v)
         if k == "card_format_allowed": audit.log("card_format_switch", on=bool(v), host=socket.gethostname(), origin=h.headers.get("Origin"))
         if k == "slate_agent_fill" and v or k == "slate_ai_provider" and v != "none": slateagent.kick("setting-on")          # switched on / an AI chosen: clips that were waiting get their turn (debounced)
+        if k == "phone_lan": audit.log("phone_lan_switch", on=bool(v))
+    if "phone_lan" in body:
+        lan_sync(force=True)                                                                  # off closes the port (and every open connection) before this answer is sent; on binds it now
     return {"ok": True}
 
 @route("POST", "/api/alert/(\\d+)/dismiss")
@@ -2814,12 +2926,376 @@ def _rreseed(q, body, h):
     return {"ok": True, "archived": names, "restarting": True}
 
 
-def serve(host, port, handler):
-    srv = ThreadingHTTPServer((host, port), handler)
+def serve(host, port, handler, cls=ThreadingHTTPServer):
+    srv = cls((host, port), handler)
     srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True, name="http-%s" % host).start()
     log.info("listening on %s:%d (%s)", host, port, "read-only" if handler.read_only else "actions")
     return srv
+
+
+# ---------------- the phone companion (docs/PHONE-API.md) ----------------
+def _kind(h):
+    return "lan" if h.lan else ("tailnet" if h.read_only else "loopback")
+
+
+def _denied(fn):
+    """Run a phone / owner action: a refusal from the guards is its status and words, never a 500."""
+    try:
+        return fn()
+    except door.Denied as e:
+        return e.code, {"error": str(e)}
+    except KeyError as e:
+        return 404, {"error": str(e.args[0]) if e.args else "not found"}
+    except ValueError as e:
+        return 400, {"error": str(e.args[0]) if e.args else str(e)}
+
+
+def _phone_device(h):
+    """The paired device behind this request, or None. A request on this Mac's own loopback address is the person at the window: it has no device."""
+    return phone.device_for(h.headers, h.client_address[0], touch=False)
+
+
+def _paired_or_403(h):
+    if h.read_only and not _phone_device(h):
+        return 403, {"error": "this phone is not paired: open Setup, Phone on the Mac for a code", "code": "not_paired"}
+    return None
+
+
+@route("POST", "/api/phone/pair")
+def _phone_pair(q, body, h):
+    code, out, token = phone.claim(body.get("code"), body.get("name"), h.client_address[0], _kind(h))
+    if token is None:
+        return code, out
+    return {**out, "token": token, "kind": _kind(h), "note": "keep this token on the phone: it is shown once and the Mac keeps only a hash of it"}
+
+
+@route("GET", "/api/phone/status")
+def _phone_status(q, body, h):
+    dev = _phone_device(h)
+    ra = bool(db.get_setting("remote_actions", False))
+    return {"paired": bool(dev), "device": dev["name"] if dev else None, "kind": _kind(h), "remote_actions": ra, "can_act": bool(dev and ra and _live()), "primary": bool(role.may_offload()), "role": role.role(),
+            "lan": bool(db.get_setting("phone_lan", False)), "version": VERSION, "stale_hours": float(db.get_setting("phone_stale_hours", 6) or 6), "start_over": bool(db.get_setting("phone_start_over", False))}
+
+
+@route("POST", "/api/phone/forget")
+def _phone_forget(q, body, h):
+    dev = _phone_device(h)
+    if not dev:
+        return 403, {"error": "this phone is not paired", "code": "not_paired"}
+    phone.revoke(dev["id"], by="phone")
+    return {"ok": True, "forgot": dev["name"]}
+
+
+@route("GET", "/api/phone/controls")
+def _phone_controls(q, body, h):
+    """The buttons of THIS Mac (default) or of another Mac of the group (?mac=<slot>, asked live over the signed node link: an unreachable Mac answers away:true with no controls)."""
+    r = _paired_or_403(h)
+    if r: return r
+    if q.get("mac") not in (None, "") and str(q.get("mac")) != str(phonepeer.my_slot()):
+        try: slot = int(q["mac"])
+        except ValueError: return 400, {"error": "mac is a number (the Mac's slot)"}
+        return phonepeer.remote_controls(slot)
+    return phonepeer.controls_here(HUB)
+
+
+@route("GET", "/api/phone/hidden")
+def _phone_hidden(q, body, h):
+    """The jobs THIS Mac's phones took off the list, with whether this phone can still undo it (5 minutes). For the phone's More tab."""
+    r = _paired_or_403(h)
+    if r: return r
+    out = []
+    for x in phoneops.dismissed_rows():
+        if not phoneops.is_own(x["job_id"]):
+            continue
+        age = phoneops._ts_age_s(x["at"])
+        out.append({"job": x["job_id"], "card": x.get("card_label") or x.get("source_name") or "Job %s" % x["job_id"], "state": x.get("state"), "at": x["at"], "undo_ok": age is not None and age <= phone.UNDO_S, "undo_left_s": max(0, int(phone.UNDO_S - age)) if age is not None else 0})
+    return {"jobs": out}
+
+
+@route("GET", "/api/phone/pairing")
+def _phone_pairing(q, body, h):
+    """The state of the code on the Mac's screen (none / active / used / expired / locked), so the panel can say 'locked' when wrong tries locked it. Window only."""
+    if h.read_only: return 403, {"error": "this is shown on the Mac itself"}
+    return phone.pairing_state()
+
+
+@route("GET", "/api/phone/macs")
+def _phone_macs(q, body, h):
+    """This Mac and the other Macs of the group, for the one page that controls both."""
+    r = _paired_or_403(h)
+    if r: return r
+    return {"macs": phonepeer.macs(), "this": phonepeer.my_slot()}
+
+
+@route("POST", "/api/mac/(\\d+)/act")
+def _mac_act(slot, q, body, h):
+    """One door for every control, on THIS Mac or on another Mac of the group (slot in the path): start, stop, restart, cancel, retry, dismiss, undismiss, start-over, eject. On another Mac the action is
+    forwarded over the signed node link and RUNS there, after that Mac checks the same preconditions live (dit/phonepeer.py)."""
+    _human_only(h)
+    verb = (body or {}).get("verb")
+    if verb not in phonepeer.VERBS:
+        return 400, {"error": "verb is one of: " + ", ".join(phonepeer.VERBS)}
+    args = {k: body[k] for k in ("job", "key", "mount") if k in body}
+    a = audit.actor() or {}
+    slot = int(slot)
+    if slot == phonepeer.my_slot():
+        return _denied(lambda: phonepeer.perform(HUB, verb, args, who=a.get("device") or "this Mac's window", via="phone" if a.get("via") == "phone" else "mac"))
+    origin = {"kind": "phone" if a.get("via") == "phone" else "mac", "device": a.get("device"), "mac": phonepeer.this_mac()["name"]}
+    rid = h.headers.get(phone.RID_HEADER) or uuid.uuid4().hex
+    return phonepeer.forward(slot, verb, args, origin, rid)
+
+
+@route("GET", "/api/node/controls")
+def _node_controls(q, body, h):
+    """The other Mac asks what it may do here (signed, group members only): this Mac's jobs and drives with their reasons. Read only."""
+    _nauth(h); _need_node()
+    return phonepeer.controls_here(HUB)
+
+
+@route("POST", "/api/node/act")
+def _node_act(q, body, h):
+    """An action from the other Mac of the group (signed). It RUNS here: this Mac checks its own switches and the same preconditions at this moment, acts, and audits via=other-mac (with the
+    phone's name when a phone started it). A phone's action also needs THIS Mac's 'Remote actions' on."""
+    slot = _nauth(h); _need_node()
+    b = body or {}
+    org = b.get("origin") if isinstance(b.get("origin"), dict) else {}
+    kind = "mac" if org.get("kind") == "mac" and not org.get("device") else "phone"        # anything but an explicit window click is a phone: the stricter rule (a request that names a device is a phone, F8)
+    if kind == "phone" and not db.get_setting("remote_actions", False):
+        return 403, {"error": "actions from phones are off on this Mac: switch 'Remote actions' on in Setup, Phone here", "code": "remote_actions_off"}
+    verb = b.get("verb")
+    if verb not in phonepeer.VERBS:
+        return 400, {"error": "verb is one of: " + ", ".join(phonepeer.VERBS)}
+    args = b.get("args") if isinstance(b.get("args"), dict) else {}
+    device = "".join(c for c in str(org.get("device") or "") if c.isprintable())[:40]
+    frm = "".join(c for c in str(org.get("mac") or "Mac %s" % slot) if c.isprintable())[:60]
+    who = ("%s via %s" % (device, frm)) if device else frm
+    rid, key = str(b.get("rid") or ""), "peer%s:%s" % (slot, device)                    # per phone: two phones on the other Mac never share a request id
+    use = {k: args[k] for k in ("job", "key", "mount") if k in args}
+    fp = hashlib.sha256(json.dumps([verb, use], sort_keys=True, default=str).encode()).hexdigest()[:16]
+    tracked = phone.rid_ok(rid)
+    if tracked:
+        st, saved = phone.idem_begin(key, rid, fp)
+        if st == "replay":
+            return saved[0], {**saved[1], "replayed": True}
+        if st == "busy":
+            return 409, {"error": "this request is already being done", "code": "busy"}
+        if st == "mismatch":
+            return 422, {"error": "this request id was already used for a different action", "code": "request_id_reused"}
+    out, ok = None, False
+    try:
+        with audit.via("other-mac", from_mac=frm, from_slot=slot, device=device, origin=kind):
+            res = _denied(lambda: phonepeer.perform(HUB, verb, use, who=who, via="phone" if kind == "phone" else "mac"))
+            code = res[0] if isinstance(res, tuple) else 200
+            audit.log("node_act", verb=verb, status=code, **use)
+        out = res if isinstance(res, tuple) else (200, res)
+        if tracked and 200 <= out[0] < 300:
+            phone.idem_done(key, rid, out)                                             # only a success is replayed
+            ok = True
+        return out
+    finally:
+        if tracked and not ok:
+            phone.idem_abort(key, rid)                                                 # a refusal or an error frees the id (F1, F2)
+
+
+@route("GET", "/api/phone/safe")
+def _phone_safe(q, body, h):
+    """'Safe / Not safe yet: why' for one drive (?drive=<mount>) or for every connected card and drive. Read only; the same function runs again when the Eject arrives."""
+    r = _paired_or_403(h)
+    if r: return r
+    if q.get("drive"):
+        return _denied(lambda: phoneops.eject_check(HUB, q["drive"]))
+    return {"drives": phoneops.ejectable(HUB)}
+
+
+@route("POST", "/api/phone/eject")
+def _phone_eject(q, body, h):
+    """The phone's own door to the Mac's eject guard (`diskutil eject` only; never erases). Refused with the reason while anything is unsafe."""
+    _human_only(h)
+    a = audit.actor() or {}
+    return _denied(lambda: phoneops.eject(HUB, str((body or {}).get("mount") or ""), device=a.get("device")))
+
+
+@route("POST", "/api/job/(\\d+)/dismiss")
+def _job_dismiss(jid, q, body, h):
+    """'Remove from list': a flag on the job record in a per-Mac table, only for a STALE job (phoneops.stale_check). No file, copy, report, MHL or audit line is touched."""
+    _human_only(h)
+    a = audit.actor() or {}
+    return _denied(lambda: phoneops.dismiss(HUB, int(jid), device=a.get("device"), via=a.get("via") or "mac"))
+
+
+@route("POST", "/api/job/(\\d+)/undismiss")
+def _job_undismiss(jid, q, body, h):
+    _human_only(h)
+    a = audit.actor() or {}
+    return _denied(lambda: phoneops.undismiss(int(jid), device=a.get("device"), via=a.get("via") or "mac"))
+
+
+@route("POST", "/api/job/(\\d+)/start-over")
+def _job_start_over(jid, q, body, h):
+    """Abandon a stopped job (kept, marked) and copy the same card again into a new folder. Off until the owner switches it on in Setup, Phone."""
+    _human_only(h)
+    a = audit.actor() or {}
+    return _denied(lambda: phoneops.start_over(HUB, int(jid), device=a.get("device")))
+
+
+@route("GET", "/api/jobs/dismissed")
+def _jobs_dismissed(q, body, h):
+    if h.read_only: return 403, {"error": "this list is shown on the Mac itself"}
+    return {"jobs": phoneops.dismissed_rows()}
+
+
+def _qr(url):
+    try:
+        return group.qr_svg(url)
+    except Exception:
+        log.exception("qr")
+        return ""
+
+
+def _setup_view():
+    tip = tailnet_ip()
+    nm = phone.local_name()
+    on = bool(db.get_setting("phone_lan", False))
+    lan_port = LAN.get("port") or PORT
+    lan_url = ("http://%s:%d/m/" % (nm, lan_port)) if (on and nm) else None
+    ip_url = ("http://%s:%d/m/" % (LAN["ip"], lan_port)) if (on and LAN.get("srv") is not None and LAN.get("ip")) else None
+    tail_url = ("http://%s:%d/m/" % (tip, PORT)) if tip else None
+    return {"remote_actions": bool(db.get_setting("remote_actions", False)), "phone_lan": on, "phone_start_over": bool(db.get_setting("phone_start_over", False)), "stale_hours": float(db.get_setting("phone_stale_hours", 6) or 6),
+            "tailnet": {"ip": tip, "url": tail_url, "qr_svg": _qr(tail_url) if tail_url else "", "home_screen_name": "2T5 DIT+"},
+            "lan": {"on": on, "listening": LAN.get("srv") is not None, "ip": LAN.get("ip") if LAN.get("srv") is not None else None, "interface": LAN.get("iface"), "why": LAN.get("why"), "name": nm,
+                    "url": lan_url, "ip_url": ip_url, "qr_svg": _qr(lan_url or ip_url) if (lan_url or ip_url) else "", "home_screen_name": "2T5 DIT+ LAN"},
+            "devices": phone.devices(), "pairing": phone.pairing_state(), "hidden_jobs": phoneops.dismissed_rows()}
+
+
+@route("GET", "/api/phone/setup")
+def _phone_setup(q, body, h):
+    """The Mac's own Setup, Phone panel: the switches, the addresses with a QR to scan, the paired phones, the jobs taken off the list. Owner only: never over a network address."""
+    if h.read_only: return 403, {"error": "this is shown on the Mac itself, not over a network address"}
+    return _setup_view()
+
+
+@route("POST", "/api/phone/pair/start")
+def _phone_pair_start(q, body, h):
+    """Owner (window + page token): a code, XXXX-XXXX, 5 minutes, one use. The phone opens the address (scan the QR), adds it to the Home Screen, opens it and types the code in More."""
+    _human_only(h)
+    return {**phone.start_pairing(), **{k: v for k, v in _setup_view().items() if k in ("tailnet", "lan")}}
+
+
+@route("POST", "/api/phone/pair/cancel")
+def _phone_pair_cancel(q, body, h):
+    phone.cancel_pairing()
+    return {"ok": True}
+
+
+@route("POST", "/api/phone/device/revoke")
+def _phone_device_revoke(q, body, h):
+    r = phone.revoke(str((body or {}).get("id") or ""), by="mac")
+    if not r:
+        return 404, {"error": "no such paired phone"}
+    return {"ok": True, "forgot": r["name"]}
+
+
+# ---- the local-network listener: the third listener, off by default (setting phone_lan), ONE private interface address, never 0.0.0.0, read-only until a phone is paired ----
+class LanHandler(RO):
+    lan = True
+
+
+class LanServer(ThreadingHTTPServer):
+    """Refuses a connection whose source is not a private address of this Mac's network at accept time, and can cut every open connection when the switch goes off or the address changes."""
+    daemon_threads = True
+
+    def __init__(self, *a, **k):
+        self._conns = set()
+        self._cl = threading.Lock()
+        super().__init__(*a, **k)
+
+    def get_request(self):
+        sock, addr = super().get_request()
+        if not phone.private_source(addr[0]):
+            log.warning("local-network listener refused a non-private source %s", addr[0])
+            sock.close()
+            raise OSError("refused: not a private address")
+        return sock, addr
+
+    def process_request_thread(self, request, client_address):
+        with self._cl:
+            self._conns.add(request)
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            with self._cl:
+                self._conns.discard(request)
+
+    def kick(self):
+        with self._cl:
+            cs = list(self._conns)
+        for s in cs:
+            try: s.shutdown(socket.SHUT_RDWR)
+            except OSError: pass
+
+
+LAN = {"srv": None, "ip": None, "iface": None, "port": None, "why": "off", "probed": 0.0}
+LAN_EVENT = threading.Event()
+_LAN_LOCK = threading.RLock()
+
+
+def lan_stop(why="off"):
+    with _LAN_LOCK:
+        s = LAN["srv"]
+        LAN.update(srv=None, ip=None, iface=None, port=None, why=why)
+    if s is not None:
+        try:
+            s.shutdown()
+            s.server_close()
+        except Exception:
+            log.exception("lan close")
+        s.kick()
+        log.info("local-network listener closed (%s)", why)
+        audit.log("phone_lan_closed", note=why)
+
+
+def lan_sync(force=False):
+    """One pass: the listener exists exactly while the switch is on AND this Mac has a private Wi-Fi / Ethernet / hotspot address; it follows an address change by closing and binding the new
+    one. The switch going off closes it (and every open connection) before this returns."""
+    with _LAN_LOCK:
+        if not db.get_setting("phone_lan", False) or config.SYNC_ONLY:
+            if LAN["srv"] is not None:
+                lan_stop("switched off")
+            LAN["why"] = "off"
+            return
+        if not force and time.monotonic() - LAN["probed"] < (5.0 if LAN["srv"] is not None else 15.0):       # no address yet: look every 15 s, not every second (F22)
+            return
+        LAN["probed"] = time.monotonic()
+        ip, iface = phone.lan_ip()
+        if not ip:
+            if LAN["srv"] is not None:
+                lan_stop("no private network address")
+            LAN["why"] = "this Mac has no Wi-Fi, Ethernet or hotspot address on a private network"
+            return
+        if LAN["srv"] is not None and LAN["ip"] == ip:
+            return
+        if LAN["srv"] is not None:
+            lan_stop("the address changed")
+        try:
+            srv = serve(ip, PORT, LanHandler, LanServer)
+        except OSError as e:
+            LAN["why"] = "could not listen on %s: %s" % (ip, e)
+            log.warning("local-network bind %s failed: %s", ip, e)
+            return
+        LAN.update(srv=srv, ip=ip, iface=iface, port=srv.server_address[1], why="listening")
+        audit.log("phone_lan_open", ip=ip, interface=iface, note="read-only until a phone is paired")
+
+
+def lan_loop():
+    while True:
+        try:
+            if READY:
+                lan_sync()
+        except Exception:
+            log.exception("lan_sync")
+        LAN_EVENT.wait(1.0)
+        LAN_EVENT.clear()
 
 
 def tailnet_loop():
@@ -2988,6 +3464,8 @@ def main():
     serve("127.0.0.1", PORT, Handler)
     if os.environ.get("DIT_BIND_TAILNET", "1") != "0":
         threading.Thread(target=tailnet_loop, daemon=True, name="tailnet").start()
+    if os.environ.get("DIT_BIND_LAN", "1") != "0":                    # the local-network listener exists only while the owner's switch (setting phone_lan) is on: lan_loop only watches the switch
+        threading.Thread(target=lan_loop, daemon=True, name="phone-lan").start()
     boot()
     while True:
         time.sleep(3600)

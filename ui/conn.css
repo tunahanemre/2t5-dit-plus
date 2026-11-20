@@ -1,0 +1,19 @@
+/* 2T5 shared UI kit: the connection strip (pairs with conn.js, K-03). Needs tokens.css. 40 px, sticky under the status bar, square, calm. */
+@layer kit-reset, kit-base, kit-theme;
+
+@layer kit-base {
+  .kit-conn {
+    position: sticky; top: var(--safe-top, 0px); z-index: 2147482500;
+    box-sizing: border-box; min-height: 40px; margin: 0; padding: 0 max(16px, env(safe-area-inset-left, 0px)) 0 max(16px, env(safe-area-inset-right, 0px));
+    display: flex; align-items: center; gap: 10px;
+    background: var(--color-background-raised); color: var(--color-text-primary);
+    border-bottom: 1px solid var(--color-warning);
+    font: 600 14px/1.3 var(--font-sans);
+  }
+  .kit-conn[hidden] { display: none; }
+  .kit-conn[data-state="offline"] { border-bottom-color: var(--color-error); }
+  .kit-conn__sw { flex: none; width: 10px; height: 10px; background: var(--color-warning); }
+  .kit-conn[data-state="offline"] .kit-conn__sw { background: var(--color-error); }
+  .kit-conn__msg { min-width: 0; overflow-wrap: anywhere; }
+  html[data-conn="reconnecting"] [data-kit-data], html[data-conn="offline"] [data-kit-data] { opacity: .55; }
+}

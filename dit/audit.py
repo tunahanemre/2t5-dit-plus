@@ -7,6 +7,27 @@ from . import config
 
 _lock = threading.Lock()
 _last = {"h": None, "path": None}
+_actor = threading.local()          # who is acting on this thread: a paired phone sets it for the length of its request (dit/phone.py), so every line written meanwhile says via=phone
+
+
+def actor():
+    """{via, device, device_id} of the phone request running on this thread, else None."""
+    return getattr(_actor, "v", None)
+
+
+class via:
+    """`with audit.via("phone", device="The maintainer's iPhone", device_id="ab12"):` stamps every audit line written on this thread inside the block with via= and device=. Nothing else changes."""
+    def __init__(self, how, **info):
+        self.how, self.info = how, info
+
+    def __enter__(self):
+        self.prev = getattr(_actor, "v", None)
+        _actor.v = {"via": self.how, **{k: v for k, v in self.info.items() if v not in (None, "")}}
+        return self
+
+    def __exit__(self, *a):
+        _actor.v = self.prev
+        return False
 
 
 def _path():
@@ -41,7 +62,7 @@ def log(action, **kw):
             fcntl.flock(f.fileno(), fcntl.LOCK_EX)
             try:
                 prev = _tail_hash(p)
-                rec = {"t": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "a": action, **kw, "prev": prev}
+                rec = {"t": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "a": action, **(getattr(_actor, "v", None) or {}), **kw, "prev": prev}
                 body = json.dumps(rec, sort_keys=True, separators=(",", ":"))
                 rec["h"] = hashlib.sha256(body.encode()).hexdigest()
                 f.write(json.dumps(rec, sort_keys=True, separators=(",", ":")) + "\n")

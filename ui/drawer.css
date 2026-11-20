@@ -10,7 +10,7 @@
 .dw-head{flex:none;display:flex;align-items:center;gap:var(--s3);height:64px;padding:0 var(--s4) 0 var(--s5);background:var(--surface2)}
 .dw-head h2{margin:0;flex:1;min-width:0;font:800 20px var(--sans);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dw-x{flex:none;width:var(--tap);height:var(--tap);border:1px solid transparent;background:none;font-size:24px;line-height:1;color:var(--muted)}
-.dw-x:hover{background:var(--surface2);border-color:var(--line);color:var(--ink)}
+@media (hover:hover){.dw-x:hover{background:var(--surface2);border-color:var(--line);color:var(--ink)}}
 .dw-tabs{flex:none;padding:var(--s3) var(--s5) var(--s3)}
 .dw-tabrow.subnav{display:flex;flex-wrap:nowrap;width:100%;margin:0}
 .dw-tabrow.subnav button{flex:1 1 0;overflow:hidden;text-overflow:ellipsis}   /* the look is the shell's .subnav (complete boxes, solid cyan when selected) */

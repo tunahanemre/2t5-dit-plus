@@ -28,7 +28,7 @@
 
 /* ---- 3. collapse + pinned strip ---- */
 .lv-t{display:inline-flex;align-items:center;justify-content:center;flex:none;width:28px;height:28px;padding:0;border:0;background:none;color:var(--muted)}
-.lv-t:hover,.lv-t:focus-visible{color:var(--ink);background:var(--surface2)}
+.lv-t:focus-visible{color:var(--ink);background:var(--surface2)}@media (hover:hover){.lv-t:hover{color:var(--ink);background:var(--surface2)}}
 .lv-t svg{width:16px;height:16px;transition:transform .16s var(--ease,ease)}
 .lv-t[aria-expanded="false"] svg{transform:rotate(-90deg)}
 @media (pointer:coarse){.lv-t{width:44px;height:44px}}
@@ -52,7 +52,7 @@
 .hsum[hidden]{display:none}
 .hsum .hs-full,.hsum .hs-tiny{overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1 1 0}
 .hsum .hs-tiny{display:none}
-.hsum:hover{border-color:var(--faint)}
+@media (hover:hover){.hsum:hover{border-color:var(--faint)}}
 .hsum:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 body[data-view="offload"] .hsum{display:none}
 @media (max-width:700px){.hsum{width:auto;flex:0 0 auto;min-width:88px}.hsum .hs-full{display:none}.hsum .hs-tiny{display:block;flex:none}}

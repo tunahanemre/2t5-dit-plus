@@ -57,7 +57,7 @@ def run_engine(pw, name, launcher):
     b = launcher.launch(headless=True)
     errs, dialogs, posts, docs = [], [], [], []
     def newctx(scheme="dark", **kw):
-        c = b.new_context(viewport={"width": 430, "height": 932}, device_scale_factor=2, has_touch=True, is_mobile=(name == "webkit"), color_scheme=scheme, **kw)
+        c = b.new_context(viewport={"width": 430, "height": 932}, device_scale_factor=2, has_touch=True, is_mobile=(name == "webkit"), color_scheme=scheme, **dict({"service_workers": "block"}, **kw))        # a service worker would hide the page's requests from page.route() mocks: blocked here, S5 tests it on its own
         p = c.new_page()
         p.on("console", lambda m: m.type == "error" and errs.append(m.text)); p.on("pageerror", lambda e: errs.append(str(e))); p.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
         p.on("request", lambda r: (posts.append(r.url) if r.method != "GET" else None, docs.append(r.url) if r.resource_type == "document" else None))
@@ -80,9 +80,18 @@ def run_engine(pw, name, launcher):
     mf = json.loads(urllib.request.urlopen(BASE + "/m-manifest.json").read().decode()); mh = urllib.request.urlopen(BASE + "/m-manifest.json").headers.get("Content-Type", "")
     icons = {i["sizes"]: urllib.request.urlopen(BASE + i["src"]).headers.get("Content-Type") for i in mf["icons"]}
     check(P + "S4.manifest", mf["display"] == "standalone" and mf["name"] == "2T5 DIT+" and mf["short_name"] == "2T5 DIT+" and mf["start_url"] == "/m/" and mf["scope"] == "/m/" and set(icons) == {"192x192", "512x512", "180x180"} and all(v == "image/png" for v in icons.values()) and "json" in mh, {"icons": icons, "ct": mh})
-    check(P + "S4.m_and_m_slash_serve_the_page", all("2T5 DIT+" in urllib.request.urlopen(BASE + u).read().decode() and b"mtabs" in urllib.request.urlopen(BASE + u).read() for u in ("/m", "/m/")))
+    c5 = b.new_context(viewport={"width": 430, "height": 932}, service_workers="allow"); p5 = c5.new_page(); p5.goto(BASE + "/m/")                  # S5: the kit service worker is scoped to /m/ only
+    try:
+        wait_for(lambda: p5.evaluate("navigator.serviceWorker.getRegistration('/m/').then(r => !!(r && r.active))"), 10, step=0.3, what="service worker")
+    except Exception: pass
+    sw = p5.evaluate("Promise.all([navigator.serviceWorker.getRegistration('/m/'), navigator.serviceWorker.getRegistration('/')]).then(([a, r]) => ({m: a ? a.scope : null, root: r ? r.scope : null}))")
+    swh = urllib.request.urlopen(BASE + "/m/sw.js"); swcsp = swh.headers.get("Content-Security-Policy", "")
+    check(P + "S5.sw_scoped_to_the_phone_page_only", (sw["m"] or "").endswith("/m/") and sw["root"] is None and "default-src 'self'" in swcsp and "'none'" not in swcsp, [sw, swcsp])
+    c5.close()
+    check(P + "S4.m_and_m_slash_serve_the_page",all("2T5 DIT+" in urllib.request.urlopen(BASE + u).read().decode() and b"mtabs" in urllib.request.urlopen(BASE + u).read() for u in ("/m", "/m/")))
     css = urllib.request.urlopen(BASE + "/m.css").read().decode()
-    check(P + "S1.safe_top_defined_once", css.count("safe-area-inset-top") == 1, css.count("safe-area-inset-top"))
+    tk = urllib.request.urlopen(BASE + "/tokens.css").read().decode()          # kit round 2 (K-B1): the inset is defined ONCE, in the kit tokens; m.css only uses var(--safe-top)
+    check(P + "S1.safe_top_defined_once", css.count("safe-area-inset-top") == 0 and tk.count("--safe-top: env(safe-area-inset-top") == 1, [css.count("safe-area-inset-top"), tk.count("--safe-top: env(")])
     # header safe area: inject a top inset the way iOS does; the header must grow by it and keep its content below it (the bug)
     pg.add_style_tag(content=":root{--safe-top:47px !important}")
     hd = pg.evaluate("() => { const h = document.querySelector('header.top'); const cs = getComputedStyle(h); const b = document.querySelector('#brand').getBoundingClientRect(); return {h: h.getBoundingClientRect().height, pt: cs.paddingTop, brandTop: b.top}; }")
@@ -112,7 +121,23 @@ def run_engine(pw, name, launcher):
     tp = pg.evaluate("() => { const t = document.querySelector('#toast').getBoundingClientRect(), b = document.querySelector('#mtabs').getBoundingClientRect(); return {tb: Math.round(t.bottom), bt: Math.round(b.top), z: getComputedStyle(document.querySelector('#toast')).zIndex}; }")
     check(P + "P008.toast_clears_the_tab_bar", tp["tb"] <= tp["bt"] - 8 and tp["z"] == "70", tp)
     hv = pg.evaluate("() => { if (!matchMedia('(hover:none)').matches) return null; let bad = 0; const walk = (rs) => { for (const r of rs) { if (r.selectorText) { if (r.selectorText.includes(':hover')) bad++; } else if (r.cssRules && !(r instanceof CSSMediaRule && /hover/.test(r.conditionText))) walk(r.cssRules); } }; for (const s of document.styleSheets) { try { walk(s.cssRules); } catch (e) {} } return {bad, stripped: window.__mHoverStripped}; }")
-    check(P + "P010.no_sticky_hover_rules_on_a_touch_screen", hv is None or (hv["bad"] == 0 and hv["stripped"] > 0), hv)
+    check(P + "P010.no_sticky_hover_rules_on_a_touch_screen", hv is None or hv["bad"] == 0, hv)         # the scan fixes wrapped every :hover in @media (hover:hover): nothing is left to strip
+    # every visible control on /m has its styles: a computed style that differs from the browser's own default for that element (a control whose background, border and padding are all still the
+    # default is an UNSTYLED control: the gray connection square, found 2026-11-20, was one), and the connection dot has a size and a state color
+    bare = pg.evaluate("""() => {
+      const ref = {}, out = [];
+      const def = (tag, type) => { const k = tag + (type || ''); if (ref[k]) return ref[k]; const e = document.createElement(tag); if (type) e.type = type; e.style.cssText = 'all:revert;position:absolute;left:-9999px'; document.body.appendChild(e); const c = getComputedStyle(e); ref[k] = [c.backgroundColor, c.borderTopStyle, c.borderTopWidth, c.paddingTop, c.paddingLeft]; e.remove(); return ref[k]; };
+      for (const e of document.querySelectorAll('button, select, input:not([type=hidden]), textarea')) {
+        const r = e.getBoundingClientRect(), cs = getComputedStyle(e);
+        if (!r.width || !r.height || cs.visibility === 'hidden' || e.closest('[hidden], .sr')) continue;
+        const d = def(e.tagName.toLowerCase(), e.tagName === 'INPUT' ? e.type : '');
+        const mine = [cs.backgroundColor, cs.borderTopStyle, cs.borderTopWidth, cs.paddingTop, cs.paddingLeft];
+        if (mine.join('|') === d.join('|')) out.push(e.id || e.className || e.tagName);
+      }
+      return out; }""")
+    check(P + "P014.every_control_has_its_styles_not_the_browser_default", bare == [], bare)
+    dot = pg.evaluate("() => { const d = document.querySelector('#stat .sdot'), s = document.querySelector('#stat'); if (!d) return null; const c = getComputedStyle(d), b = getComputedStyle(s); return { w: d.getBoundingClientRect().width, bg: c.backgroundColor, sbg: b.backgroundColor, radius: c.borderRadius }; }")
+    check(P + "P014.the_connection_button_is_not_a_gray_square", dot and dot["w"] >= 10 and dot["bg"] not in ("rgba(0, 0, 0, 0)", "transparent") and dot["sbg"] != "rgb(239, 239, 239)", dot)
     pg.emulate_media(reduced_motion="reduce"); time.sleep(0.4)
     check(P + "P010.reduced_motion_no_running_animation", pg.evaluate("document.getAnimations().length") == 0, pg.evaluate("document.getAnimations().length")); pg.emulate_media(reduced_motion="no-preference")
     js = "".join(urllib.request.urlopen(BASE + "/" + n).read().decode() for n in ("m.js", "m-shim.js", "live-render.js"))
@@ -143,7 +168,7 @@ def run_engine(pw, name, launcher):
     check(P + "S2.tile_values", fg is not None and fg[0][1].startswith("63") and fg[1][1].startswith("412") and fg[2][1].startswith("about 6 min") and fg[3][1] == "9 min 0 s", fg)
     check(P + "S2.job_panel_is_first_panel", pg.evaluate("document.querySelector('#mlive .panel') === document.querySelector('#mlive .mjob')"))
     banner = pg.evaluate("() => { const b = document.querySelector('#mlive .mbanner .vd'); return b ? b.textContent : null; }")
-    check(P + "S2.verdict_banner_for_the_finished_fixture", banner and "Not safe to clear this card yet" in banner and "Open DIT+ on the Mac" in banner and not pg.query_selector("[data-live-retry]"), banner)
+    check(P + "S2.verdict_banner_for_the_finished_fixture", banner and "Not safe to clear this card yet" in banner and ("Open DIT+ on the Mac" in banner or "Pair this phone first" in banner) and not pg.query_selector("[data-live-retry]"), banner)
     check(P + "S2.phases_and_disks_collapsed_with_summary", pg.evaluate("() => [...document.querySelectorAll('.msecb')].map(b => [b.getAttribute('aria-expanded'), b.querySelector('.mss').textContent])") == [["false", "Copy 100%, Verify 48%, MHL 0%, Metadata 0%, Thumbnails 0%"], ["false", "2 disks"]])
     pg.click("[data-sec=phases]"); time.sleep(0.2)
     check(P + "S2.phases_toggle_opens_and_remembers", pg.evaluate("() => [document.querySelector('#sec-phases').hidden, document.querySelectorAll('#sec-phases .ph').length, JSON.parse(localStorage.getItem('dit-m-sec-open')).phases]") == [False, 6, True])

@@ -6,5 +6,5 @@
 .mp>ul[hidden]{display:none}
 .mp-g{position:sticky;top:0;padding:var(--s1) var(--s3);background:var(--surface2);color:var(--muted);font-size:var(--t1);font-weight:700;letter-spacing:.04em;text-transform:uppercase}
 .mp [role="option"]{display:flex;align-items:center;min-height:var(--tap);padding:0 var(--s3);cursor:pointer;font-size:var(--t2)}
-.mp [role="option"]:hover,.mp [role="option"][aria-selected="true"]{background:color-mix(in srgb,var(--accent) 22%,var(--surface))}
+.mp [role="option"][aria-selected="true"]{background:color-mix(in srgb,var(--accent) 22%,var(--surface))}@media (hover:hover){.mp [role="option"]:hover{background:color-mix(in srgb,var(--accent) 22%,var(--surface))}}
 .mp-none{padding:var(--s3);color:var(--muted);font-size:var(--t1)}

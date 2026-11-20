@@ -32,7 +32,7 @@ html.powersaver .pulse i,html.powersaver .live i,html.powersaver .ph.cur::before
 .px-tile{min-height:92px}
 .px-fr img,.px-fr canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;display:block}
 .px-ov{position:absolute;inset:0;user-select:none}
-.px-it{position:absolute;white-space:nowrap;line-height:1.2;font-family:var(--mono);font-weight:700;cursor:move;touch-action:none;outline:1px dashed transparent}.px-it:hover{outline-color:rgba(255,255,255,.7)}
+.px-it{position:absolute;white-space:nowrap;line-height:1.2;font-family:var(--mono);font-weight:700;cursor:move;touch-action:none;outline:1px dashed transparent}@media (hover:hover){.px-it:hover{outline-color:rgba(255,255,255,.7)}}
 .px-it.sel{outline:1px solid var(--accent)}.px-it:focus-visible{outline:2px solid var(--accent)}
 .px-rs{position:absolute;right:-5px;bottom:-5px;width:10px;height:10px;background:var(--accent);cursor:nwse-resize;border:1px solid #000}
 .px-snap{position:absolute;background:var(--accent);opacity:.9}.px-snap.v{top:0;bottom:0;width:1px}.px-snap.h{left:0;right:0;height:1px}

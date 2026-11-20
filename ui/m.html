@@ -18,7 +18,9 @@
 <link rel="stylesheet" href="/app.css">
 <link rel="stylesheet" href="/brand.css">
 <link rel="stylesheet" href="/alerts.css">
+<link rel="stylesheet" href="/pctl.css">
 <link rel="stylesheet" href="/kit-noscroll.css"><!-- NO SCROLLBARS -->
+<link rel="stylesheet" href="/focus.css"><script src="/input-modality.js"></script><!-- KIT ROUND 2 (K-B3): the focus ring no rule of ours can remove -->
 <link rel="stylesheet" href="/m.css"><!-- last: the phone rules win, and they are written so no later plain rule can undo the safe-area padding -->
 <script src="/m-shim.js"></script>
 <script src="/theme.js" data-key="dit-theme" data-migrate="light:blue"></script>
@@ -38,7 +40,7 @@
   <div class="mlink" id="mlink" hidden role="presentation"></div>
   <main id="mmain">
     <div class="boot-mark" id="mboot" role="status"><span class="mk" aria-hidden="true"></span>Starting 2T5 DIT+</div>
-    <section class="mpage" id="p-live" role="tabpanel" aria-labelledby="t-live"><div id="mlive"></div></section>
+    <section class="mpage" id="p-live" role="tabpanel" aria-labelledby="t-live"><div id="mlive"></div><div id="mctl" aria-live="off"></div></section>
     <section class="mpage" id="p-clips" role="tabpanel" aria-labelledby="t-clips" hidden><div id="mclips"></div></section>
     <section class="mpage" id="p-reports" role="tabpanel" aria-labelledby="t-reports" hidden><div id="mreports"></div></section>
     <section class="mpage" id="p-more" role="tabpanel" aria-labelledby="t-more" hidden><div id="mmore"></div></section>
@@ -52,9 +54,11 @@
   <div class="sr" id="say-polite" role="status" aria-live="polite"></div>
   <div class="sr" id="say-assertive" role="alert" aria-live="assertive"></div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div class="toast utoast" id="utoast" hidden><span id="utoast-t"></span><button type="button" class="btn pri" id="utoast-b">Undo</button></div>
 </div>
 <script src="/kit.js"></script>
 <script src="/live-render.js"></script>
+<script src="/pctl.js"></script>
 <script src="/alerts.js"></script>
 <script src="/m.js"></script>
 </body>

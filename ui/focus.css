@@ -1,0 +1,27 @@
+/* 2T5 shared UI kit: focus ring.
+   One-token focus ring under :focus-visible, adapted from meta/astryx (MIT), Copyright (c) 2026 Meta Platforms, Inc.
+   RULE: the ring is an OUTLINE. Never border, never inset box-shadow: an outline takes no layout space, so focus never moves a box.
+   With input-modality.js loaded, a pointer user never sees the ring on buttons and links; text fields always show it. */
+@layer kit-reset, kit-base, kit-theme;
+
+@layer kit-base {
+  :where(:focus-visible) {
+    outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color) !important;   /* K-B3: !important in the kit layer = an app's `outline:none` cannot remove it */
+    outline-offset: var(--focus-outline-offset) !important;
+  }
+  /* K-B3: a text field ALWAYS shows the ring. Layered !important beats an app's `input:focus{outline:none}` (even its own !important):
+     important declarations run in reverse layer order. tools/lint_outline.py fails a CSS file that removes an outline outside the kit. */
+  input:focus-visible, select:focus-visible, textarea:focus-visible, [contenteditable="true"]:focus-visible {
+    outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color) !important;
+    outline-offset: var(--focus-outline-offset) !important;
+  }
+  /* pointer modality: hide the ring on non-text controls (specificity beats the zero-specificity rule above) */
+  html[data-modality="pointer"] :focus-visible:not(input, textarea, select, [contenteditable="true"]) {
+    outline-style: none !important;
+  }
+  /* the ring needs room in clipped boxes: inset it instead of clipping it */
+  :where(.kit-dialog__body, .kit-tabs):focus-visible { outline-offset: calc(var(--focus-outline-width) * -1) !important; }
+  @media (forced-colors: active) {
+    :where(:focus-visible) { outline-color: Highlight; }
+  }
+}

@@ -266,7 +266,9 @@ def state(hub):
                                   "attached": False, "mountable": True, "mount_key": d["key"], "role": None, "state": "Connected, not mounted", "used_by": [], "days_left": None, "days_estimate": None, "mount": None, "other_projects": []})
     except Exception:
         log.exception("unmounted drive tiles")
-    recent = visible.tag_jobs([job_card(hub, j) for j in db.q("SELECT * FROM job j WHERE %s ORDER BY j.id DESC LIMIT 30" % visible.live_job_sql("j")) if j["id"] not in seen_jobs])       # SETTLED jobs of a soft-deleted project are not listed (display filter, post-deploy 2026-11-09); the others stay, tagged project_deleted
+    from . import phoneops
+    _off = phoneops.dismissed_ids()                                                   # taken off the list from the phone (a display filter; the job and its files stay)
+    recent = visible.tag_jobs([job_card(hub, j) for j in db.q("SELECT * FROM job j WHERE %s ORDER BY j.id DESC LIMIT 30" % visible.live_job_sql("j")) if j["id"] not in seen_jobs and j["id"] not in _off])       # SETTLED jobs of a soft-deleted project are not listed (display filter, post-deploy 2026-11-09); the others stay, tagged project_deleted
     # every active failure and warning always reaches the page; routine ok/info rows (a "safe to eject" per card) are capped, so an old failure never drops out behind them
     _cols = "id,kind,level,text,card_key,created,tg_state,job_id"
     _live = visible.live_alert_sql("alert")                    # a SETTLED alert of a soft-deleted project is not shown; a bad/warn one of an unsettled job stays, tagged project_deleted

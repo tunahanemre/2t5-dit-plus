@@ -8,8 +8,8 @@
 .rl-b.sec{color:var(--muted)}
 .rl-b.pri{background:var(--accent-soft);border-color:color-mix(in srgb,var(--accent) 55%,var(--line2));color:var(--accent-text,var(--accent))}
 /* hover: clear but calm. The box brightens (fill and border) */
-.rl-b.sec:hover{background:var(--surface);border-color:var(--faint);color:var(--ink)}
-.rl-b.pri:hover{background:color-mix(in srgb,var(--accent) 20%,var(--surface2));border-color:var(--accent);color:var(--accent-text,var(--accent))}
+@media (hover:hover){.rl-b.sec:hover{background:var(--surface);border-color:var(--faint);color:var(--ink)}}
+@media (hover:hover){.rl-b.pri:hover{background:color-mix(in srgb,var(--accent) 20%,var(--surface2));border-color:var(--accent);color:var(--accent-text,var(--accent))}}
 /* pressed */
 .rl-b:active:not([disabled]):not(.busy){transform:translateY(1px);background:color-mix(in srgb,var(--accent) 28%,var(--surface2));border-color:var(--accent)}
 /* keyboard focus ring (two rings so it shows on both the dark and the light page) */
@@ -23,7 +23,7 @@
 @keyframes rl-spin{to{transform:rotate(360deg)}}
 /* done / failed */
 .rl-b.done{border-color:var(--ok);color:var(--ok);background:color-mix(in srgb,var(--ok) 12%,var(--surface2))}
-.rl-b.done:hover{background:color-mix(in srgb,var(--ok) 20%,var(--surface2));border-color:var(--ok);color:var(--ok)}
+@media (hover:hover){.rl-b.done:hover{background:color-mix(in srgb,var(--ok) 20%,var(--surface2));border-color:var(--ok);color:var(--ok)}}
 .rl-b.err{border-color:var(--bad);color:var(--bad);background:color-mix(in srgb,var(--bad) 10%,var(--surface2))}
 /* the in-page message, bottom left above the toast */
 .rl-msg{position:fixed;left:var(--s4);bottom:72px;z-index:121;display:none;gap:var(--s3);align-items:center;background:var(--surface2);color:var(--ink);border:1px solid var(--accent);border-radius:0;padding:10px var(--s4);max-width:min(560px,calc(100vw - 32px));box-shadow:var(--shadow);font-size:var(--t2)}

@@ -524,7 +524,22 @@ def test_only_run_can_reach_erase():
             t = open(fp, encoding="utf-8", errors="replace").read()
             if re.search(r"^\s*(?:from\s+dit\s+import\s+[^\n#]*\bdriveformat\b|from\s+dit\.driveformat\b|import\s+dit\.driveformat\b|from\s+\.\s+import\s+[^\n#]*\bdriveformat\b|from\s+\.driveformat\b)", t, re.M):
                 importers.add(rel)
-    assert importers == {"server.py", "dit/formatselftest.py"}, importers
+    assert importers == {"server.py", "dit/formatselftest.py", "dit/phoneops.py"}, importers
+    # phone control: dit/phoneops.py may use EXACTLY two read-only predicates of driveformat, by name, to refuse an eject of a protected drive. Pinned by AST, so no other attribute,
+    # call, import form (from-import of a name, alias, `import dit.driveformat`, relative `.driveformat`), getattr, string import or bare/aliased use of the module passes.
+    po = open(os.path.join(ROOT, "dit", "phoneops.py"), encoding="utf-8").read()
+    pt = ast.parse(po)
+    ALLOWED = {"protected_name", "protected_uuid"}
+    imports = [n for n in ast.walk(pt) if isinstance(n, (ast.Import, ast.ImportFrom)) and "driveformat" in ast.dump(n)]
+    assert len(imports) == 1 and isinstance(imports[0], ast.ImportFrom) and imports[0].level == 1 and imports[0].module is None \
+        and [(a.name, a.asname) for a in imports[0].names if a.name == "driveformat"] == [("driveformat", None)], [ast.dump(n) for n in imports]     # only `from . import ..., driveformat` (no alias, no other form)
+    uses = [n for n in ast.walk(pt) if isinstance(n, ast.Name) and n.id == "driveformat"]
+    attrs = [n for n in ast.walk(pt) if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "driveformat"]
+    calls = [n for n in ast.walk(pt) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and isinstance(n.func.value, ast.Name) and n.func.value.id == "driveformat"]
+    assert len(uses) == len(attrs) >= 1, ("the module name may only appear as driveformat.<name>", len(uses), len(attrs))       # a bare use, an alias (x = driveformat), a getattr(driveformat, ...) or a pass-as-argument is a Name that is not the base of an attribute
+    assert {a.attr for a in attrs} == ALLOWED, {a.attr for a in attrs}                                                          # exactly these two, both used (a third name, or a dropped one, fails)
+    assert len(calls) == len(attrs), "each driveformat.<name> must be CALLED (a read of the predicate, never stored or passed on)"
+    assert not re.search(r"__import__|importlib|\bexec\s*\(|\beval\s*\(|sys\.modules", po), "no string or dynamic import in phoneops"            # (getattr(driveformat, ...) is already refused above: it is a bare use of the name)
     st = open(os.path.join(ROOT, "dit", "formatselftest.py")).read()
     assert len(re.findall(r"driveformat\._erase\(", st)) == 1
 

@@ -48,9 +48,12 @@
     --color-text-error: #FF5242;
     --color-text-on-error: #170402;
     --color-info: #62AEFF;
+    --color-text-gold: #D8B56A;      /* app accents that are NOT the brand accent, as TEXT (>= 4.5:1 on page, surface, raised in every theme) */
+    --color-text-purple: #B79CFF;
     --color-border: #222733;
     --color-border-strong: #323947;
     --color-border-control: #6E7788;
+    --color-border-field: #6B7585;     /* a form field's edge: >= 3:1 against page, surface and raised (was the 1.5:1 border-strong in Assets+ / Review+) */
     --shadow-popup-color: rgba(0,0,0,.6);
     --theme-color: #06070A;
   }
@@ -78,9 +81,12 @@
     --color-text-error: #9E443F;
     --color-text-on-error: #FFFFFF;
     --color-info: #1F62C9;
+    --color-text-gold: #7A5A12;
+    --color-text-purple: #6D28D9;
     --color-border: rgba(10,9,8,.12);
     --color-border-strong: rgba(10,9,8,.20);
     --color-border-control: #88837C;
+    --color-border-field: #88837C;
     --shadow-popup-color: rgba(10,9,8,.14);
     --theme-color: #F5F1EC;
   }
@@ -108,9 +114,12 @@
     --color-text-error: #B5251A;
     --color-text-on-error: #FFFFFF;
     --color-info: #1F62C9;
+    --color-text-gold: #7A5A12;
+    --color-text-purple: #6D28D9;
     --color-border: #D5DAE2;
     --color-border-strong: #BCC3CE;
     --color-border-control: #6F798A;
+    --color-border-field: #6F798A;
     --shadow-popup-color: rgba(20,30,50,.22);
     --theme-color: #E7EAEF;
   }
@@ -195,11 +204,25 @@
     --hero: var(--font-size-display);
 
     --s1: var(--spacing-1); --s2: var(--spacing-2); --s3: var(--spacing-3); --s4: var(--spacing-4); --s5: var(--spacing-6);
-    --tap: var(--size-element-md);
+    --tap: var(--size-element-md);          /* 36 desktop; 44 on a phone or any coarse pointer (line 1, K-07) */
     --gap: var(--spacing-4);
 
     --mono: var(--font-mono);
     --sans: var(--font-sans);
     --ease: var(--ease-standard);
+  }
+  @media (max-width: 760px), (pointer: coarse) { :root { --tap: var(--size-element-lg); } }   /* K-07 / K-B4: one tap size on a phone or touch, no per-app --tap */
+  :root {
+    /* K-B1: . The inset under the iOS status bar; kit safetop.js raises --safe-top in a Home Screen app where iOS reports 0. Headers are calc(56px + var(--safe-top)). */
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+    --topbar-h: calc(56px + var(--safe-top));
+  }
+}
+
+/* K-B5: ONE global reduced-motion rule. Layered !important beats an app's own !important (important layers run in reverse order), so it also stops infinite animations. */
+@layer kit-base {
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
   }
 }

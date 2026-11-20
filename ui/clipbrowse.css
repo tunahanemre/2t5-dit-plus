@@ -2,14 +2,14 @@
    collapsed width (40): nothing resizes with data (no jumps). */
 .cb{display:flex;flex-direction:column;min-height:0;min-width:0;box-sizing:border-box;background:var(--surface);border:1px solid var(--line);font-size:var(--t1)}
 .cb-tg{flex:none;display:flex;align-items:center;justify-content:space-between;gap:var(--s2);height:44px;padding:0 var(--s4);border:0;border-bottom:1px solid var(--line);background:var(--surface2);color:var(--ink);font:700 12px var(--mono);letter-spacing:.06em;text-transform:uppercase}
-.cb-tg:hover{background:var(--surface)}
+@media (hover:hover){.cb-tg:hover{background:var(--surface)}}
 .cb-chev{display:inline-block;transition:transform .15s var(--ease)}
 .cb-tg[aria-expanded=true] .cb-chev{transform:rotate(90deg)}
 .cb-body{flex:1;min-height:0;display:flex;flex-direction:column;gap:var(--s2);padding:var(--s4);overflow:hidden}
 .cb-body[hidden]{display:none}
 .cb .subnav{display:flex;flex-wrap:nowrap;gap:var(--s2);margin:0}
 .cb .subnav button{flex:1 1 0;box-sizing:border-box;min-width:0;height:32px;min-height:32px;padding:0 var(--s2);border:1px solid var(--line2);background:var(--surface);color:var(--muted);font:700 11px var(--mono);letter-spacing:.06em;text-transform:uppercase;box-shadow:none}
-.cb .subnav button:hover:not([aria-checked=true]){color:var(--ink);background:var(--surface2);border-color:var(--faint)}
+@media (hover:hover){.cb .subnav button:hover:not([aria-checked=true]){color:var(--ink);background:var(--surface2);border-color:var(--faint)}}
 .cb .subnav button[aria-checked=true]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);box-shadow:none}
 .cb-q,.cb-col,.cb select{box-sizing:border-box;height:32px;min-width:0;width:100%;padding:0 var(--s2);border:1px solid var(--line2);background:var(--surface2);color:var(--ink)}
 /* the filters: two EQUAL columns, one gap for rows and columns; a lone last one sits in column 1 */
@@ -19,7 +19,7 @@
 .cb-list{box-sizing:border-box;flex:1;min-height:112px;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;border:1px solid var(--line);background:var(--bg);scroll-snap-type:y proximity}
 .cb-row{box-sizing:border-box;position:relative;display:grid;grid-template-columns:48px minmax(0,1fr) auto;column-gap:var(--s3);align-items:center;height:56px;padding:0 var(--s3);border-bottom:1px solid var(--line);background:var(--surface);cursor:grab;scroll-snap-align:start}
 .cb-row:last-child{border-bottom:0}
-.cb-row:hover{background:var(--surface2)}
+@media (hover:hover){.cb-row:hover{background:var(--surface2)}}
 .cb-row.sel{box-shadow:inset 0 0 0 2px var(--accent);background:var(--accent-soft)}
 .cb-row:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 /* a real thumbnail and the VID / WAV placeholder are the SAME box */
@@ -31,8 +31,8 @@
 .cb-tk{color:var(--ink)}
 .cb-sub{color:var(--muted);font:600 10px var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* "Add to track..." is a proper complete box, right-aligned, the same place in every row */
-.cb-add{box-sizing:border-box;width:64px;height:28px;padding:0;border:1px solid var(--line2);background:var(--surface2);color:var(--accent-text,var(--accent));font:700 11px var(--mono);white-space:nowrap;text-align:center}
-.cb-add:hover{background:var(--surface);border-color:var(--faint)}
+.cb-add{box-sizing:border-box;width:64px;height:28px;padding:0;border:1px solid var(--line2);background:var(--surface2);color:var(--accent);font:700 11px var(--mono);white-space:nowrap;text-align:center}
+@media (hover:hover){.cb-add:hover{background:var(--surface);border-color:var(--faint)}}
 /* collapsed: a fixed 40 px rail with the vertical label */
 .cb-closed{width:40px}
 .cb-closed .cb-tg{flex-direction:column;height:100%;padding:var(--s3) 0;border-bottom:0;writing-mode:vertical-rl;justify-content:flex-start;gap:var(--s3)}

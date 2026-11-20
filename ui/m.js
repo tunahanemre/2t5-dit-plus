@@ -54,8 +54,8 @@
     const d = M.last, o = opt(), run = d.jobs || [], fin = (d.finished || []).slice(0, 3), q = d.queue || [];
     const bad = fin.filter((f) => f.verdict && f.verdict.kind !== 'safe' || f.state === 'mhl_error');
     host.className = st === 'live' ? '' : 'stale';
-    host.innerHTML = `${bad.map((f) => `<section class="mbanner">${LR.verdictHtml(f, o)}<div class="small muted mbn">${esc(f.card || 'Job ' + f.job_id)}</div></section>`).join('')}
-      ${d.peer ? `<h2 class="sec">This Mac${M_STATE.raw && M_STATE.raw.link && M_STATE.raw.link.node ? ' · ' + esc(M_STATE.raw.link.node) : ''}</h2>` : ''}
+    host.innerHTML = `${PP.st && PP.st.paired ? '<button type="button" class="linkbtn jump" data-jump="mctl">Jump to controls</button>' : ''}${bad.map((f) => `<section class="mbanner">${LR.verdictHtml(f, o)}<div class="small muted mbn">${esc(f.card || 'Job ' + f.job_id)}</div></section>`).join('')}
+      ${d.peer ? `<h2 class="sec">Running now${M_STATE.raw && M_STATE.raw.link && M_STATE.raw.link.node ? ' · ' + esc(M_STATE.raw.link.node) : ''}</h2>` : ''}
       ${run.length ? run.map((j) => jobPanel(j, o, true)).join('') : '<div class="muted mempty" id="idle">No offload running.</div>'}
       ${LR.needsHtml((d.needs || []).filter((n) => !(d.finished || []).some((f) => f.job_id === n.id && f.state === 'mhl_error')), o)}
       ${LR.queueHtml(q)}
@@ -96,13 +96,13 @@
     const st = link(), a = age(), dot = $('#stat'), bar = $('#mlink');
     const word = st === 'live' ? 'Live' : st === 'connecting' ? 'Connecting' : 'Live link lost';
     const lab = st === 'live' ? `Connected. Mac seen ${a < 3 ? 'just now' : ago(a) + ' ago'}` : st === 'connecting' ? 'Connecting to the Mac' : `Live link lost. Last seen ${a === Infinity ? 'a while' : ago(a)} ago`;
-    dot.className = 'stat ' + (st === 'live' ? 'ok' : st === 'connecting' ? 'warn' : 'bad'); dot.title = lab; dot.setAttribute('aria-label', 'Connection status: ' + lab);
+    dot.className = 'stat ' + (st === 'live' ? 'ok' : st === 'connecting' ? 'warn' : 'bad'); if (dot.dataset.lab !== word) { dot.dataset.lab = word; dot.title = lab; dot.setAttribute('aria-label', 'Connection status: ' + word); }
     bar.hidden = st === 'live';
     if (st !== 'live') {
       bar.innerHTML = `<div class="mlk ${st === 'lost' ? 'bad' : 'calm'}">${st === 'lost' ? `Live link lost. Reconnecting...${M.lastAt ? ` Showing what it said <span id="mlink-age">${esc(ago(a))}</span> ago.` : ''}` : 'Connecting...'}</div>`;
     }
     const stp = $('#stp'); if (!stp.hidden) stpFill();
-    if (word !== M.linkSeen) { M.linkSeen = word; if (st === 'lost') say('say-assertive', 'Live link lost. Reconnecting.'); else if (st === 'live' && M.gotFrame) say('say-polite', 'Live link restored.'); }
+    if (word !== M.linkSeen) { M.linkSeen = word; paintCtl(); if (st === 'lost') say('say-assertive', 'Live link lost. Reconnecting.'); else if (st === 'live' && M.gotFrame) say('say-polite', 'Live link restored.'); }
     /* a connection that went quiet (a suspended iOS app does not always report an error): open a fresh one every 8 s while no frame arrives */
     if (!M.frozen && !document.hidden && a > 8 && Date.now() - M.lastConnect > 8000) connect();
     repaintIfChanged();
@@ -111,12 +111,14 @@
   setInterval(() => { if (!document.hidden) poll(); }, 5000);
   function stpFill() {
     const st = link(), a = age(), s = (M_STATE.raw || {});
-    $('#stp').innerHTML = `<div><b>${st === 'live' ? 'Connected' : st === 'connecting' ? 'Connecting' : 'Live link lost'}</b></div><div class="muted small">Mac seen ${a === Infinity ? 'never' : a < 3 ? 'just now' : ago(a) + ' ago'}</div><div class="muted small">${esc(roleName(s.role))}${s.version ? ' · v' + esc(s.version) : ''}</div><div class="muted small">Read-only phone page</div>`;
+    $('#stp').innerHTML = `<div><b>${st === 'live' ? 'Connected' : st === 'connecting' ? 'Connecting' : 'Live link lost'}</b></div><div class="muted small">Mac seen ${a === Infinity ? 'never' : a < 3 ? 'just now' : ago(a) + ' ago'}</div><div class="muted small">${esc(roleName(s.role))}${s.version ? ' · v' + esc(s.version) : ''}</div><div class="muted small">${PP.st && PP.st.paired ? 'Paired: ' + esc(PP.st.device) : 'Read-only until paired'}</div>`;
   }
   $('#stat').addEventListener('click', () => { const p = $('#stp'), open = p.hidden; p.hidden = !open; $('#stat').setAttribute('aria-expanded', String(open)); if (open) stpFill(); });
+  document.addEventListener('keydown', (e) => { const p = $('#stp'); if (e.key === 'Escape' && !p.hidden) { p.hidden = true; $('#stat').setAttribute('aria-expanded', 'false'); $('#stat').focus(); } });
   document.addEventListener('pointerdown', (e) => { const p = $('#stp'); if (!p.hidden && !e.target.closest('#stp, #stat')) { p.hidden = true; $('#stat').setAttribute('aria-expanded', 'false'); } });
 
   /* ---------- project chip and the other tabs (from /api/state) ---------- */
+  const isLan = () => location.protocol === 'http:' && !/\.ts\.net$|^100\./.test(location.hostname);
   const roleName = (r) => ({ primary: 'Primary Mac', standby: 'Standby Mac', fenced: 'Fenced Mac', unconfigured: 'No role' }[r] || 'This Mac');
   const empty = (title, line) => `<div class="list-empty"><b>${esc(title)}</b><span class="muted small">${esc(line)}</span></div>`;
   function paintState() {
@@ -133,9 +135,116 @@
       <div class="mrow"><span>Address</span><b class="mono">${esc(location.host)}</b></div></div>
       ${s.link && s.link.mode === 'node' ? `<h2 class="sec">The other Mac</h2><div class="panel mlist"><div class="mrow"><span>Link</span><b>${esc(s.link.state === 'synced' ? 'Synced' : s.link.state === 'not_syncing' ? 'Not syncing' : (s.link.state || ''))}</b></div>
         ${s.link.reason ? `<p class="mp muted">${esc(s.link.reason)}</p>` : ''}</div>` : ''}
-      <h2 class="sec">This phone</h2><div class="panel"><p class="mp"><b>Read-only.</b> You can watch offloads and alerts here. Starting, stopping or changing anything is not available from the phone yet.</p></div>
-      <h2 class="sec">Add to Home Screen</h2><div class="panel"><p class="mp">In Safari tap Share, then Add to Home Screen. The icon opens this page like an app.</p></div>`;
+      <h2 class="sec">This phone</h2><div class="panel" id="mphone"></div>
+      <h2 class="sec">Removed from the list</h2><div class="panel" id="mremoved"></div>
+      <h2 class="sec">How to connect</h2><div class="panel"><ol class="mp mol">
+        <li>Add this page to the Home Screen: in Safari tap Share, then Add to Home Screen. The icon is named <b>${isLan() ? '2T5 DIT+ LAN' : '2T5 DIT+'}</b>.</li>
+        <li>${isLan() ? 'This is the <b>local network</b> icon. Put the phone on the same Wi-Fi as the Mac, or on the phone\'s own hotspot with the Mac joined. It needs no internet. If iPhone asks to find devices on the local network, tap Allow.' : 'This is the <b>Tailscale</b> icon. Sign in to Tailscale on the phone with the same account as the Mac. It works anywhere there is internet, on the same Wi-Fi or not.'}</li>
+        <li>Each icon is paired on its own: on the Mac open Setup, Phone, press Pair a phone, and type the code here under This phone. The code works once, for 5 minutes.</li>
+        <li>Remote actions must be on in Setup, Phone, or the phone can only watch.</li>
+        <li>If the Mac does not answer: check the Mac is awake and DIT+ is open, then the Wi-Fi or Tailscale on the phone.</li></ol></div>`;
+    paintPhone(); pollRemoved();
   }
+
+  /* ---------- pairing and controls ----------
+     The phone acts only when it is PAIRED (a code from the Mac, Setup, Phone) and the Mac's "Remote actions" switch is on. Controls are PCtl (ui/pctl.js), shared with the desktop page; the rules are the Mac's.
+     No control works while the live link is lost: the numbers are dimmed and the buttons say why. */
+  const PP = { st: null, err: '', busy: false };
+  async function pollPhone() {
+    try { PP.st = await api('/phone/status'); PP.err = ''; } catch (e) { PP.err = e.message; }
+    paintCtl(); if (M.tab === 'more') { paintPhone(); pollRemoved(); }
+  }
+  function ctlCan() {
+    const s = PP.st;
+    if (!s) return { ok: false, why: 'Reading the Mac...' };
+    if (!s.paired) return { ok: false, why: 'Pair this phone first (More, This phone).' };
+    if (!s.remote_actions) return { ok: false, why: "'Remote actions' is off on the Mac (Setup, Phone). Switch it on there." };
+    if (!s.primary) return { ok: false, why: 'This Mac is not the primary: it starts and stops nothing.' };
+    if (link() !== 'live') return { ok: false, why: 'The live link is lost. Controls come back when it does.' };
+    return { ok: true, why: '' };
+  }
+  let ctlMounted = false;
+  function paintCtl() {
+    { const c = ctlCan(); L.ro = !c.ok; L.roNote = c.why; }
+    const host = $('#mctl'); if (!host) return;
+    if (!PP.st || !PP.st.paired) {
+      ctlMounted = false;
+      host.innerHTML = `<h2 class="sec">Controls</h2><div class="panel"><p class="mp">${PP.st ? 'This phone is not paired, so it can only watch.' : 'Reading the Mac...'} <button type="button" class="linkbtn" data-goto="more">Pair this phone</button></p></div>`;
+      return;
+    }
+    if (!ctlMounted) { ctlMounted = true; host.innerHTML = ''; PCtl.mount(host, { get: (p) => api(p), act: (slot, verb, args, rid) => api('/mac/' + slot + '/act', Object.assign({ verb }, args), rid), can: ctlCan,
+      picker: true, say: (t) => toast(t, 4000), undo: (t, fn) => undoToast(t, fn) }); }
+    else PCtl.repaint();
+  }
+  function paintPhone() {
+    const host = $('#mphone'); if (!host) return;
+    const s = PP.st, dev = (() => { try { return localStorage.getItem('dit-m-name') || ''; } catch (e) { return ''; } })();
+    if (!s) { host.innerHTML = `<p class="mp muted">${esc(PP.err || 'Reading the Mac...')}</p>`; return; }
+    if (host.dataset.sig === JSON.stringify([s.paired, s.device, s.remote_actions, s.lan, PP.busy, PP.err])) return;
+    host.dataset.sig = JSON.stringify([s.paired, s.device, s.remote_actions, s.lan, PP.busy, PP.err]);
+    if (s.paired) {
+      host.innerHTML = `<p class="mp"><b>Paired as ${esc(s.device)}.</b> ${s.remote_actions ? 'This phone can start, stop and eject.' : "It can watch only: 'Remote actions' is off on the Mac."}</p>
+        <div class="row" style="margin-top:12px"><button type="button" class="btn pc-btn" id="m-forget">Forget this phone</button></div><div class="note bad" id="m-pmsg" hidden></div>`;
+      $('#m-forget').addEventListener('click', forgetPhone);
+    } else {
+      const pre = (/pair=([A-Za-z0-9-]+)/.exec(location.hash) || [])[1] || '';
+      host.innerHTML = `<p class="mp"><b>Read-only.</b> On the Mac open Setup, Phone and press Pair a phone. Type the code here.</p>
+        <label class="mfld"><span>Code</span><input id="m-code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" inputmode="text" maxlength="9" placeholder="XXXX-XXXX" aria-describedby="m-hint m-pmsg" value="${esc(pre)}"></label>
+        <p class="muted small" id="m-hint">The code is valid for 5 minutes and works once.</p>
+        <label class="mfld"><span>Name of this phone</span><input id="m-name" autocomplete="off" maxlength="40" placeholder="My iPhone" value="${esc(dev)}"></label>
+        <div class="row" style="margin-top:12px"><button type="button" class="btn pri pc-btn" id="m-pair">Pair this phone</button></div><div class="note bad" id="m-pmsg" role="alert" hidden></div>`;
+      $('#m-code').addEventListener('input', (e) => { e.target.value = e.target.value.toUpperCase(); });
+      $('#m-pair').addEventListener('click', pairPhone);
+    }
+  }
+  async function pairPhone() {
+    const msg = $('#m-pmsg'), code = $('#m-code').value.trim(), name = $('#m-name').value.trim();
+    const fail = (t) => { msg.hidden = false; msg.textContent = t; $('#m-code').setAttribute('aria-invalid', 'true'); $('#m-code').focus(); };
+    if (!code) { fail('Type the code from the Mac.'); return; }
+    PP.busy = true; $('#m-pair').setAttribute('aria-disabled', 'true');
+    try {
+      const r = await api('/phone/pair', { code, name: name || 'iPhone' });
+      MTOK.set(r.token); try { localStorage.setItem('dit-m-name', name); } catch (e) {}
+      $('#mphone').dataset.sig = ''; ctlMounted = false; toast('Paired. The controls are on the Live tab.', 4000);
+      PP.busy = false; await pollPhone(); select('live');
+    } catch (e) {
+      PP.busy = false; $('#m-pair').removeAttribute('aria-disabled');
+      const t = e.message || '';
+      fail(/Cannot reach|No answer/.test(t) ? 'Cannot reach the Mac. Check the Wi-Fi or Tailscale, then try again.' : /locked/.test(t) ? 'This code was locked by wrong tries. Ask for a new code on the Mac.' : /expired/.test(t) ? 'This code has expired. Ask for a new one on the Mac.' : /no pairing/.test(t) ? 'The Mac is not waiting for a code. Press Pair a phone on the Mac first.' : /wrong code|too many/.test(t) ? t : 'The Mac did not accept the code. ' + t);
+    }
+  }
+  async function forgetPhone() {
+    try { await api('/phone/forget', {}); } catch (e) { /* already unpaired on the Mac: the token is dropped either way */ }
+    MTOK.set(''); $('#mphone').dataset.sig = ''; ctlMounted = false; await pollPhone(); toast('This phone was forgotten.');
+  }
+  /* picking ONE Mac that is not this one shows only that Mac: the live panels above are this Mac's, so they step aside */
+  document.addEventListener('pc-paint', (e) => { const me = (e.detail.macs.find((m) => m.this) || {}).slot, p = e.detail.pick, live = $('#mlive'); if (live) live.hidden = p !== 'all' && String(me) !== p; });
+  document.addEventListener('click', (e) => { const g = e.target.closest && e.target.closest('[data-goto]'); if (g) select(g.dataset.goto); const j = e.target.closest && e.target.closest('[data-jump]'); if (j) { const n = document.getElementById(j.dataset.jump); if (n) { n.scrollIntoView({ block: 'start' }); const h = n.querySelector('h2'); if (h) { h.tabIndex = -1; h.focus(); } } } });
+  /* "Undo" after Remove from list: a message that can be tapped for 8 s (the server allows 5 minutes: the rest lives in More, Removed from the list) */
+  let utimer = 0;
+  function undoToast(text, fn) {
+    const t = $('#utoast'), b = $('#utoast-b'); $('#utoast-t').textContent = text; t.hidden = false; requestAnimationFrame(() => t.classList.add('on'));
+    const hide = () => { t.classList.remove('on'); setTimeout(() => { t.hidden = true; }, 220); clearTimeout(utimer); };
+    b.onclick = async () => { hide(); try { await fn(); toast('Back on the list.', 4000); } catch (e) { toast(e.message, 5000); } };
+    clearTimeout(utimer); utimer = setTimeout(hide, 8000);
+  }
+  async function pollRemoved() {
+    const host = $('#mremoved'); if (!host) return;
+    if (!PP.st || !PP.st.paired) { host.innerHTML = '<p class="mp muted">Pair this phone to see the jobs it removed.</p>'; return; }
+    let r; try { r = await api('/phone/hidden'); } catch (e) { host.innerHTML = `<p class="mp muted">${esc(e.message)}</p>`; return; }
+    const me = (PCtl.state().macs.find((m) => m.this) || {}).slot || 0;
+    host.innerHTML = r.jobs.length ? `<div role="list">${r.jobs.map((j) => `<div class="mrow" role="listitem"><span>${esc(j.card)}</span>${j.undo_ok ? `<button type="button" class="btn pc-btn" data-undo="${j.job}" aria-label="Bring back ${esc(j.card)}">Undo</button>` : '<span class="muted small">Bring it back on the Mac</span>'}</div>`).join('')}</div>` : '<p class="mp muted">Nothing removed. A job you remove from the list can be brought back here for 5 minutes, later on the Mac.</p>';
+    host.querySelectorAll('[data-undo]').forEach((b) => b.addEventListener('click', async () => { try { await api('/mac/' + me + '/act', { verb: 'undismiss', job: +b.dataset.undo }, 'u' + Math.random().toString(16).slice(2, 12) + Date.now().toString(16)); toast('Back on the list.', 4000); PCtl.refresh(); pollRemoved(); } catch (e) { toast(e.message, 5000); } }));
+  }
+  /* the Retry MHL button of the verdict banner is the same action as the Retry in the controls: it opens the same confirm sheet */
+  document.addEventListener('click', (e) => {
+    const r = e.target.closest && e.target.closest('[data-live-retry]'); if (!r) return;
+    const id = +r.dataset.liveRetry, me = (PCtl.state().macs.find((m) => m.this) || {}).slot;
+    if (me === undefined || !ctlCan().ok) return;
+    const j = ((PCtl.state().by[me] || {}).jobs || []).find((x) => x.id === id) || { id, card: 'job ' + id };
+    PCtl.sheet('retry', me, j);
+  });
+  setInterval(() => { if (!document.hidden) pollPhone(); }, 5000);
   document.addEventListener('m-state', () => { boot(); paintState(); tick(); });
 
   /* ---------- tabs: a switch never navigates; each page keeps its scroll ---------- */
@@ -163,7 +272,7 @@
     const i = TABS.indexOf(M.tab), n = e.key === 'ArrowRight' ? (i + 1) % TABS.length : e.key === 'ArrowLeft' ? (i + TABS.length - 1) % TABS.length : e.key === 'Home' ? 0 : e.key === 'End' ? TABS.length - 1 : -1;
     if (n >= 0) { e.preventDefault(); select(TABS[n], true); }
   });
-  window.MApp = { select: (t) => select(TABS.includes(t) ? t : (t === 'live' ? 'live' : 'more')), tab: () => M.tab, tabs: () => TABS.slice() };
+  window.MApp = { poll: pollPhone, select: (t) => select(TABS.includes(t) ? t : (t === 'live' ? 'live' : 'more')), tab: () => M.tab, tabs: () => TABS.slice() };
   window.__mlive = {
     connects: () => M.connects, link, age,
     feed: (d, o) => { M.frozen = true; if (M.es) { M.es.close(); M.es = null; } M.last = d; M.gotFrame = true; M.lastAt = Date.now() - ((o && o.ageSec) || 0) * 1000; boot(); M.sig = ''; paintLive(); M.sig = signature(); tick(); },
@@ -187,6 +296,8 @@
   const h = (location.hash || '').slice(1), t0 = TABS.includes(h) ? h : null;
   paintLive(); M.sig = signature();
   if (t0 && t0 !== 'live') select(t0);
-  connect(); poll();
+  connect(); poll(); pollPhone();
   setTimeout(boot, 4000);
+  /* kit round 2 (K-02): the kit service worker, scoped to the PHONE page only (/m/), so the desktop page is never served from a saved copy. ns=1: our pages say no-store but the owner's phone should still show the last page. */
+  if ('serviceWorker' in navigator) addEventListener('load', () => { try { navigator.serviceWorker.register('/m/sw.js?ns=1', { scope: '/m/' }).catch(() => {}); } catch (e) {} });
 })();

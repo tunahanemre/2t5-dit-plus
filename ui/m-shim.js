@@ -10,11 +10,22 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&':
 const S = { view: 'live', st: null, ro: true, okAt: 0, down: false };
 const fb = (n) => { n = +n || 0; const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; while (n >= 1000 && i < 4) { n /= 1000; i++; } return (i ? n.toFixed(n < 10 ? 2 : 1) : n) + ' ' + u[i]; };
 const CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
-async function api(path, body) {
-  if (body !== undefined) throw new Error('The phone page is read-only. Do this on the Mac.');
-  const r = await fetch('/api' + path);
+/* the paired-device token of THIS origin (the Tailscale icon and the local-network icon are two apps: each pairs once). A header, never a cookie. */
+const MTOK = { get: () => { try { return localStorage.getItem('dit-m-token') || ''; } catch (e) { return ''; } }, set: (t) => { try { t ? localStorage.setItem('dit-m-token', t) : localStorage.removeItem('dit-m-token'); } catch (e) {} } };
+const M_POST_OK = /^\/(phone\/(pair|forget)|mac\/\d+\/act)$/;       /* the only POSTs this page may send; the Mac refuses everything else anyway */
+async function api(path, body, rid) {
+  if (body !== undefined && !M_POST_OK.test(path)) throw new Error('This is not done from the phone. Do it on the Mac.');
+  const h = {}, t = MTOK.get();
+  if (t) h['X-DIT-Phone'] = t;
+  if (rid) h['X-DIT-Request-Id'] = rid;
+  if (body !== undefined) h['Content-Type'] = 'application/json';
+  const ac = new AbortController(), timer = setTimeout(() => ac.abort(), 15000);          /* no answer in 15 s is said in words, never a spinner for ever */
+  let r;
+  try { r = await fetch('/api' + path, body === undefined ? { headers: h, signal: ac.signal } : { method: 'POST', headers: h, body: JSON.stringify(body), signal: ac.signal }); }
+  catch (e) { clearTimeout(timer); throw new Error(body === undefined ? 'Cannot reach the Mac. Check the Wi-Fi or Tailscale.' : 'No answer from the Mac. It may still have done it: check the list before you try again.'); }
+  clearTimeout(timer);
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error || r.statusText);
+  if (!r.ok) { const e = new Error(j.error || r.statusText); e.status = r.status; e.code = j.code; throw e; }
   return j;
 }
 let tt;

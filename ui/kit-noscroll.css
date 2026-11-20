@@ -1,6 +1,7 @@
 /* 2T5 ui-kit: no visible scrollbars.
    ONE source rule. Page and every scroll container scroll as before (touch, trackpad, wheel, keyboard);
    only the bar is hidden, and no gutter is reserved, so the main column stays centered.
+   !important so no class rule (a dialog body, a "thin" bar, a gutter) can bring a bar or a gutter back.
    Where content is cut at an edge, the app keeps its own fade or shadow cue. Never add a custom scrollbar style anywhere. */
-html, body, * { scrollbar-width: none; scrollbar-gutter: auto; }
-html::-webkit-scrollbar, body::-webkit-scrollbar, *::-webkit-scrollbar { display: none; width: 0; height: 0; }
+html, body, * { scrollbar-width: none !important; scrollbar-gutter: auto !important; }
+html::-webkit-scrollbar, body::-webkit-scrollbar, *::-webkit-scrollbar { display: none !important; width: 0 !important; height: 0 !important; }
