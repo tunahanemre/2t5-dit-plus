@@ -76,7 +76,7 @@ class Service:
     def block(self, c):
         return {"key": c["key"], "job_id": c["job_id"], "rel": c["rel"], "name": c["name"], "kind": c["kind"], "track": c["track"], "state": c["state"],
                 "state_text": {"matched": "Matched", "locked": "Locked", "check_drift": "Check drift", "candidates": "Candidates", "not_synced": "Not synced", "matching": "Matching", "no_match": "No match"}[c["state"]],
-                "reason": c["reason"], "note": None, "start_s": c["t"], "dur_s": c["dur"], "tc": c["tc"], "placed_by_hand": c["hand"], "bound_to": c["bound"], "other_mac": c["other_mac"], "offline": c["offline"],
+                "reason": c["reason"], "note": None, "start_s": c["t"], "dur_s": c["dur"], "tc": c["tc"], "placed_by_hand": c["hand"], "bound_to": c["bound"], "other_mac": c["other_mac"], "offline": c["offline"], "unsynced": c["state"] in ("no_match", "not_synced"), "sync_start_s": c["t"],
                 "changed": False, "scratch_only": False, "not_confirmed": False, "dailies": c["dailies"], "links": c["links"], "group": c["group"], "channels": c["channels"], "thumb": None, "name_refs": self.refs(c)}
 
     def refs(self, c):
@@ -94,7 +94,8 @@ class Service:
         return {"session": self.session["id"], "names_version": 1, "media_mode": self.media, "multicam": self.mc, "media": {"dailies_available": self.dailies_available},
                 "extent": {"start_s": min(timed) if timed else None, "end_s": max(c["t"] + c["dur"] for c in self.clips if c["t"] is not None) if timed else None},
                 "tracks": tracks, "no_track": [self.block(c) for c in self.clips if c["track"] is None and c["state"] != "no_match"], "no_match": [self.block(c) for c in self.clips if c["state"] == "no_match"],
-                "groups": self.groups, "warnings": getattr(self, "warnings", []), "counts": {}, "status": ""}
+                "groups": self.groups, "warnings": getattr(self, "warnings", []), "counts": {}, "status": "", "track_mode": "default", "sync_seq": getattr(self, "sync_seq", 0),
+                "sync_options": {"sync_reorders": dict(getattr(self, "reorders", {"video": True, "sound": True}))}}
 
     def new_track(self, kind):
         n = len([x for x in self.tracks if x["kind"] == kind]) + 1
@@ -106,8 +107,19 @@ class Service:
     # ----- /track
     def track(self, b):
         a = b.get("action")
+        if a == "sync":                                                  # the Sync button: tests set svc.on_sync = a function that changes the clips and returns the moves
+            hook = getattr(self, "on_sync", None); moves = hook() if hook else []
+            return {"ok": True, "sync_seq": 1, "evaluated": len(self.clips), "moves": moves, "counts": {}, "unsynced": 0, "message": "Synced. %d clip%s moved." % (len(moves), "" if len(moves) == 1 else "s")}
+        if a == "sync_option":
+            if b.get("option") != "sync_reorders" or b.get("kind") not in ("video", "sound"): return {"error": "Unknown option."}
+            self.reorders = getattr(self, "reorders", {"video": True, "sound": True}); self.reorders[b["kind"]] = bool(b.get("value"))
+            return {"ok": True, "sync_options": {"sync_reorders": dict(self.reorders)}}
         if a == "add":
-            self.push("Added track"); t = self.new_track(b["kind"]); return self.msg("Added %s." % t["name"], {"ok": True, "track": t})
+            self.push("Added track"); t = self.new_track(b["kind"])
+            if b.get("name"): t["name"] = b["name"]
+            if b.get("after_track") and any(x["id"] == b["after_track"] for x in self.tracks):
+                self.tracks.remove(t); self.tracks.insert(next(i for i, x in enumerate(self.tracks) if x["id"] == b["after_track"]) + 1, t)
+            return self.msg("Added %s." % t["name"], {"ok": True, "track": t})
         if a == "remove":
             t = self.tr(b["track"])
             if not t: return {"error": "No such track."}

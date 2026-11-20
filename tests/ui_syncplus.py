@@ -447,9 +447,10 @@ try:
     pg.locator("[data-go]").click(); pg.wait_for_timeout(300)
     ok("export-progress-bar", pg.locator(".dw-foot [role=progressbar]").count() == 1 and pg.locator("[data-cancel]").inner_text() == "Cancel")
     ok("export-foot-fixed-height", abs(bb(pg, ".dw-foot")["height"] - foot0["height"]) < 1 and abs(bb(pg, ".dw-foot")["y"] - foot0["y"]) < 1)
+    ok("export-body-has-the-order-flag-and-no-path-prefix", svc.last_export.get("unsynced_to_end") is False and "path_prefix" not in svc.last_export, svc.last_export)
     ok("export-body-sent", svc.last_export["target"] == "resolve" and svc.last_export["track_attr"] is True and svc.last_export["folder"] == "/sandbox/out" and svc.last_export["media"] == "raw" and svc.last_export["scope"] == "session", svc.last_export)
     pg.wait_for_timeout(1800)
-    ok("export-result-block", pg.locator(".ex-files li").count() == 2 and pg.locator("[data-reveal]").count() == 2, pg.locator(".dw-body").inner_text())
+    ok("export-result-block", pg.locator(".ex-files li").count() == 1 and pg.locator("[data-reveal]").count() == 1, pg.locator(".dw-body").inner_text())      # plain export: only the timeline file
     ok("result-offsets-line", "Sound offsets re-checked to the frame: all match." in pg.locator(".dw-body").inner_text())
     ok("result-relink-note", "The project file points at your media where it is now. If you move the media, relink it in Resolve, Premiere or Avid." in pg.locator(".dw-body").inner_text())
     pg.locator("[data-reveal]").first.click(); pg.wait_for_timeout(100)
