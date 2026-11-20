@@ -125,6 +125,7 @@ try:
     n0 = len(svc.calls)
     pg.locator(".ln-mc").nth(1).click(); pg.wait_for_timeout(200)
     ok("sound-reorder-off-says-so", status(pg) == "Sound tracks: Sync keeps clips where they are.", status(pg))
+    ok("option-op-is-the-services-sync_option", {"session": 3, "action": "sync_option", "option": "sync_reorders", "kind": "sound", "value": False} in posts(svc, "/track"), posts(svc, "/track"))
     pg.locator("[data-act=syncopt]").click(); pg.wait_for_timeout(120)
     ok("per-kind-state-camera-on-sound-off", pg.locator(".ln-mc").evaluate_all("e => e.map(x => x.getAttribute('aria-checked'))") == ["true", "false"], pg.locator(".ln-mc").evaluate_all("e => e.map(x => x.getAttribute('aria-checked'))"))
     pg.keyboard.press("Escape"); pg.wait_for_timeout(100)
@@ -134,6 +135,40 @@ try:
     ok("camera-reorder-on-camera-clip-slides", "1|A001C003" in s1, s1)
     ok("sound-reorder-off-sound-clip-does-not-slide-but-is-in-place", "2|R0002.wav" not in s1 and moved(Rs, rect(pg, "2|R0002.wav")), (s1, Rs, rect(pg, "2|R0002.wav")))
     pg.wait_for_timeout(1300)
+    pg.ctx.close()
+
+    # ================================================================ 4b. the Sync button: the result's moves slide
+    svc = Service(); pg = env.sp(svc, reduced=False)
+    def hook():
+        svc.c("A001C003").update(track=T2, t=36135.0); svc.c("R0002.wav").update(t=36210.0)
+        return [{"key": "1|A001C003", "from_track": T1, "to_track": T2, "from_start_s": 36130.0, "to_start_s": 36135.0, "from_state": "candidates", "to_state": "candidates"}]
+    svc.on_sync = hook
+    ok("sync-button-and-options-are-one-box", pg.evaluate("(() => { const s = document.querySelector('[data-act=sync]').closest('.ln-seg'); return !!s && s.querySelector('[data-act=syncopt]') !== null && s.getBoundingClientRect().height === 32; })()"))
+    pg.locator("[data-act=sync]").click(); pg.wait_for_timeout(150)
+    ok("sync-button-posts-the-sync-action", {"session": 3, "action": "sync"} in posts(svc, "/track"), posts(svc, "/track"))
+    ok("sync-moves-slide-into-their-tracks", "1|A001C003" in sliding(pg) and "2|R0002.wav" in sliding(pg), sliding(pg))
+    ok("sync-says-the-services-sentence", status(pg) == "Synced. 1 clip moved.", status(pg))
+    pg.wait_for_timeout(1200); pg.ctx.close()
+
+    # ================================================================ 4c. ONE row per track: overlaps cover each other, a thin outline, one dismissible note per Sync result
+    svc = Service(); pg = env.sp(svc, reduced=True)
+    ok("no-note-without-overlaps", pg.locator(".ln-note").is_hidden())
+    svc.clips.append(blk("A001C004", "video", T1, 36065.0, 50)); reload(pg, 200)
+    tops = pg.evaluate("[...document.querySelectorAll('[data-lane=\"video|A cam\"] .blk')].map(b => [b.style.top, b.style.height])")
+    ok("one-row-every-block-same-top-and-height", len(set(map(tuple, tops))) == 1, tops)
+    ok("overlapping-clip-has-the-thin-outline-and-is-on-top", pg.evaluate("(() => { const bs = [...document.querySelectorAll('[data-lane=\"video|A cam\"] .blk')], o = document.querySelector(\".blk[data-key='1|A001C004']\"); const s = getComputedStyle(o); return o.classList.contains('ov') && s.outlineStyle === 'solid' && s.outlineWidth === '1px' && bs.indexOf(o) > bs.indexOf(document.querySelector(\".blk[data-key='1|A001C002']\")); })()"))
+    ok("note-says-which-and-what-to-do", pg.locator(".ln-note").is_visible() and pg.locator("[data-note]").inner_text() == "1 clip overlaps on A cam. Add a track or turn off reorder for camera tracks.", pg.locator("[data-note]").inner_text())
+    ok("note-is-in-the-notice-style-warn-outline-no-layout-change", pg.evaluate("(() => { const n = document.querySelector('.ln-note'); const s = getComputedStyle(n); return s.position === 'absolute' && s.borderTopStyle === 'solid' && s.borderRadius === '0px'; })()"))
+    pg.screenshot(path=os.path.join(OUT, "overlap-one-row-and-note.png"))
+    pg.locator("[data-notex]").click(); pg.wait_for_timeout(100)
+    ok("note-dismisses", pg.locator(".ln-note").is_hidden())
+    reload(pg, 200); svc.c("A001C004").update(dur=51.0); reload(pg, 200)
+    ok("no-nagging-for-the-same-overlap", pg.locator(".ln-note").is_hidden())
+    svc.clips.append(blk("A001C005", "video", T1, 36070.0, 20)); reload(pg, 200)
+    ok("a-new-overlap-shows-the-note-again", pg.locator(".ln-note").is_visible() and pg.locator("[data-note]").inner_text().startswith("2 clips overlap on A cam."), pg.locator("[data-note]").inner_text())
+    svc.clips = [c for c in svc.clips if c["name"] not in ("A001C004", "A001C005")]; reload(pg, 200)
+    ok("note-goes-when-the-overlap-goes", pg.locator(".ln-note").is_hidden())
+    ok("no-two-subrows-anymore", pg.locator(".blk.two").count() == 0)
     pg.ctx.close()
 
     # ================================================================ 5. + buttons, new-track row opens, no strips
@@ -156,6 +191,7 @@ try:
     ok("ghost-label", pg.locator(".ln-gtrk .ln-gt").inner_text() == "Add a new track: Cam C Roll 1", pg.locator(".ln-gtrk").inner_text())
     ok("ghost-dashed-semi-transparent-accent-outline", pg.evaluate("(() => { const e = document.querySelector('.ln-gtrk'); const t = getComputedStyle(e.querySelector('.ln-t')); return [parseFloat(getComputedStyle(e).opacity) < 1, t.borderTopStyle === 'dashed', t.borderTopColor]; })()")[:2] == [True, True])
     ok("hovered-track-lights-up-with-the-hint", "over" in pg.locator('[data-lane="video|A cam"]').get_attribute("class") and pg.locator(".ln-dhint").inner_text() == "Add to this track and rename it to Cam C Roll 1", pg.locator(".ln-dhint").inner_text())
+    ok("folder-drag-hides-the-sort-automatically-outline", pg.evaluate("parseFloat(getComputedStyle(document.querySelector('.ln-outline')).opacity)") == 0)
     pg.screenshot(path=os.path.join(OUT, "folder-ghost-under-a-cam.png"))
     Bl = bb(pg, '[data-lane="video|B cam"]'); over(pg, 900, Bl["y"] + 20, F)
     gb = bb(pg, ".ln-gtrk"); Bl2 = bb(pg, '[data-lane="video|B cam"]')

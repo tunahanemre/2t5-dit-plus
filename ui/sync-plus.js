@@ -210,7 +210,7 @@
       if (d.folder && d.folder.name) {
         /* ONE folder dragged (the shell sends folder:{name, nVideo, nSound}): the ghost track makes a track named after the folder directly under the hovered track; a track's row adds the clips and renames it; elsewhere nothing */
         const p = P.lanes.folderPlan(tg, d.folder);
-        if (p.kind === 'new') target = { track_id: 'new-' + p.afterKind, name: p.names[p.afterKind], names: p.names, after: p.after };
+        if (p.kind === 'new') target = { track_id: 'new-' + p.afterKind, name: p.names[p.afterKind], names: p.names, after: p.after, after_track: p.after };       /* the shell forwards after_track to POST /api/sp/add; the service names the track after the folder */
         else if (p.kind === 'track') { target = { track_id: p.track }; rename = p; }
         else target = 'none';
       }
