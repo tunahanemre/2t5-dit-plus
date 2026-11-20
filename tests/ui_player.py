@@ -130,7 +130,7 @@ try:
         dis = pg.locator('[data-src="recorder"]').is_disabled(); why = pg.get_attribute('[data-src="recorder"]', "title"); ok("recorder-disabled-with-reason", dis and "recorder" in why.lower(), why); ok("fallback-to-camera", S()["src"] == "camera"); closep(); ST["scenario"] = "ready"
 
         # ---------------- LUT on / No LUT, remembered per camera
-        openp("thumb"); wait("DITPlayer.state().gl"); ok("lut-auto-on", S()["lut"] and "contrast warm" in pg.inner_text('.pl-tools [data-pl="lut"]').lower() and pg.is_checked('input[data-plck="lut"]'), pg.inner_text('.pl-tools [data-pl="lut"]'))      # today the toolbar button NAMES the LUT; the check box in the tools drawer is the switch
+        openp("thumb"); wait("DITPlayer.state().gl"); ok("lut-auto-on", S()["lut"] and "contrast warm" in pg.inner_text('.pl-tools [data-pl="lut"]').lower().replace(chr(160), " ") and pg.is_checked('input[data-plck="lut"]'), pg.inner_text('.pl-tools [data-pl="lut"]'))      # today the toolbar button NAMES the LUT; the check box in the tools drawer is the switch
         pg.keyboard.press("Home"); sl(.5); a = px(".pl-cv", 220, 40); pg.click('input[data-plck="lut"]', force=True); sl(.4); bl = pg.evaluate("()=>{const v=document.querySelector('.pl-win video'),t=document.createElement('canvas');t.width=v.videoWidth;t.height=v.videoHeight;const g=t.getContext('2d');g.drawImage(v,0,0);return Array.from(g.getImageData(137,25,1,1).data)}")
         ok("lut-changes-the-picture", bl is not None and a != bl and sum(abs(x - y) for x, y in zip(a[:3], bl[:3])) > 12, (a, bl))
         ok("no-lut-label", not S()["lut"] and not pg.is_checked('input[data-plck="lut"]') and "No LUT" in pg.inner_text("#pl-badge"))

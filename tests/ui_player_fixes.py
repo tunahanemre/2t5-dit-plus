@@ -44,7 +44,13 @@ try:
     with sync_playwright() as p:
         b = p.chromium.launch(headless=True, args=["--enable-unsafe-swiftshader", "--use-gl=angle", "--use-angle=swiftshader", "--autoplay-policy=no-user-gesture-required"]); n_browsers = 1
         for theme in ("dark", "light"):
-            ctx = b.new_context(viewport={"width": 1440, "height": 1000}); FX.install(ctx, ST, media); pg = ctx.new_page()
+            ctx = b.new_context(viewport={"width": 1440, "height": 1000}); FX.install(ctx, ST, media)
+            import re as _re
+            LUTLIST = {"luts": [{"id": "look", "name": "Contrast warm (test)", "group": "Test", "dim": 3, "size": 17, "url": "/api/_fxlut/look.cube", "default_for": []},
+                                {"id": "wdl", "name": "Warm demo look", "group": "Test", "dim": 3, "size": 17, "url": "/api/_fxlut/look.cube"},
+                                {"id": "wdlx", "name": "Warm demo look, extended night version", "group": "Test", "dim": 3, "size": 17, "url": "/api/_fxlut/look.cube"}], "by_log": {}, "gaps": {}}
+            ctx.route(_re.compile(r".*/api/luts$"), lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(LUTLIST)))      # registered after the fixture's: it answers first
+            pg = ctx.new_page()
             pg.on("console", lambda m: m.type == "error" and errs.append(m.text)); pg.on("pageerror", lambda e: errs.append(str(e)[:200])); pg.on("dialog", lambda d: d.dismiss())
             pg.goto("http://127.0.0.1:%d/" % PORT); pg.wait_for_selector(".tab"); pg.evaluate("t=>DITTheme.set(t)", theme)
             pg.click('.tab[data-v="library"]'); pg.wait_for_selector("#lkind"); pg.click('[data-kind="video"]'); pg.wait_for_selector(".clr.vid", timeout=20000); pg.wait_for_timeout(600)
@@ -62,17 +68,23 @@ try:
             pg.evaluate("() => { const d = document.querySelector('.pl-side, .pl-dock, #pl-tools'); }")
             if SHOTS: pg.screenshot(path=os.path.join(SHOTS, "sound-panel-%s.png" % theme), clip=pg.evaluate("(() => { const r = document.querySelector('#pl-tracks').getBoundingClientRect(); return {x: Math.max(0, r.x - 16), y: Math.max(0, r.y - 40), width: r.width + 32, height: r.height + 60}; })()"))
             # ------------------------------------------------ 2. the LUT chip
-            NAME = pg.evaluate("DITPlayer.state().lutName || ''") or "Contrast warm (test)"                                 # the real LUT name the fixture serves (long enough to overflow the 120 px chip)
-            real_title = pg.get_attribute('.pl-tools [data-pl="lut"]', "title"); real_text = pg.inner_text('.pl-tools [data-pl="lut"]')
-            for nm in ("Contrast warm (test)", "Warm demo look, extended night version"):                                  # the real name, then a longer one set through the chip's own text box
-                pg.evaluate("(n) => { const s = document.querySelector('.pl-tools [data-pl=\"lut\"] .pl-lutn'); s.textContent = n; }", nm)
+            for nm in ("Warm demo look", "Warm demo look, extended night version"):                                       # picked in the View LUT list (the real path: the chip text comes from the player), the name from the shots and a longer one
+                pg.select_option("#pl-lutsel", label=nm); pg.wait_for_timeout(600)
+                real_title = pg.get_attribute('.pl-tools [data-pl="lut"]', "title"); real_text = pg.inner_text('.pl-tools [data-pl="lut"]')
                 chip = pg.evaluate("""() => { const b = document.querySelector('.pl-tools [data-pl="lut"]'), s = b.querySelector('.pl-lutn'), cs = getComputedStyle(s), br = b.getBoundingClientRect(), sr = s.getBoundingClientRect();
                   return {ws: cs.whiteSpace, ov: cs.overflow, to: cs.textOverflow, h: Math.round(br.height), sw: s.scrollWidth, cw: s.clientWidth, left_gap: Math.round(sr.left - br.left), right_gap: Math.round(br.right - sr.right), btnw: Math.round(br.width)}; }""")
                 chip["lines"] = pg.evaluate(LINES, '.pl-tools [data-pl="lut"] .pl-lutn')
                 ok("lut-chip-one-line-%s-%s" % (len(nm), theme), chip["lines"] == 1 and chip["ws"] == "nowrap", chip)
                 ok("lut-chip-ends-in-an-ellipsis-not-clipped-at-both-ends-%s-%s" % (len(nm), theme), chip["to"] == "ellipsis" and chip["ov"] == "hidden" and chip["sw"] > chip["cw"] and abs(chip["left_gap"] - chip["right_gap"]) <= 2 and chip["btnw"] <= 122, chip)
                 ok("lut-chip-same-height-as-its-neighbors-%s-%s" % (len(nm), theme), abs(chip["h"] - pg.evaluate("Math.round(document.querySelector('.pl-tools [data-pl=\"ov\"]').getBoundingClientRect().height)")) <= 1, chip)
-            ok("lut-chip-full-name-is-the-tooltip-" + theme, real_text.strip() and real_title.lower().startswith("lut: " + real_text.strip().lower()), (real_text, real_title))      # inner_text is upper-cased by the chip's CSS
+                ok("lut-chip-full-name-is-the-tooltip-%s-%s" % (len(nm), theme), real_text.strip() and real_title.lower().startswith("lut: " + nm.lower()) and (" " not in real_title), (nm, real_text, real_title))      # inner_text is upper-cased by the chip's CSS; the tooltip has the real spaces
+            # the PUBLIC build's scrub rewrites "white-space" in the CSS (history-rewrite.py turns "white-" into "studio-archive-"): the chip must stay one line WITHOUT any white-space rule
+            pg.add_style_tag(content='.pl-tools [data-pl=lut], .pl-tools [data-pl=lut] .pl-lutn, .pl-ln { white-space: normal !important; }'); pg.wait_for_timeout(200)
+            sc = pg.evaluate("""() => { const b = document.querySelector('.pl-tools [data-pl="lut"]'), s = b.querySelector('.pl-lutn'); return {ws: getComputedStyle(s).whiteSpace, h: Math.round(b.getBoundingClientRect().height), sw: s.scrollWidth, cw: s.clientWidth}; }""")
+            sc["lines"] = pg.evaluate(LINES, '.pl-tools [data-pl="lut"] .pl-lutn')
+            ok("lut-chip-one-line-even-with-no-white-space-rule-" + theme, sc["ws"] == "normal" and sc["lines"] == 1 and sc["h"] <= 40 and sc["sw"] > sc["cw"], sc)
+            ok("lut-chip-height-unchanged-without-white-space-" + theme, sc["h"] == chip["h"], (sc, chip))
+            if SHOTS: pg.screenshot(path=os.path.join(SHOTS, "lut-chip-scrubbed-css-%s.png" % theme), clip=pg.evaluate("(() => { const r = document.querySelector('.pl-tools').getBoundingClientRect(); return {x: Math.max(0, r.x - 8), y: Math.max(0, r.y - 8), width: Math.min(900, r.width + 16), height: r.height + 16}; })()"))
             if SHOTS: pg.screenshot(path=os.path.join(SHOTS, "lut-chip-%s.png" % theme), clip=pg.evaluate("(() => { const r = document.querySelector('.pl-tools').getBoundingClientRect(); return {x: Math.max(0, r.x - 8), y: Math.max(0, r.y - 8), width: Math.min(900, r.width + 16), height: r.height + 16}; })()"))
             # ------------------------------------------------ 3. the frame-line label
             pg.click('.pl-tools [data-pl="ov"]'); pg.wait_for_selector(".pl-menu"); pg.wait_for_timeout(150)

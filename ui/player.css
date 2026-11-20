@@ -195,7 +195,7 @@ html.pl-open{overscroll-behavior:none}
 .pl-wlab{position:absolute;top:8px;z-index:5;max-width:50%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:2px 8px;background:rgba(0,0,0,.6);color:#fff;font:700 11px var(--mono);letter-spacing:.06em;text-transform:uppercase;pointer-events:none}
 .pl-wlab.l{left:8px}.pl-wlab.r{right:8px}
 .pl-tools [data-pl=lut]{max-width:120px;overflow:hidden;white-space:nowrap}
-.pl-tools [data-pl=lut] .pl-lutn{display:block;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}      /* a long LUT name stays on ONE line and ends in an ellipsis (the button is a flex box: the ellipsis lives on the text's own box); the full name is the tooltip */
+.pl-tools [data-pl=lut] .pl-lutn{display:block;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}      /* a long LUT name stays on ONE line and ends in an ellipsis (the button is a flex box: the ellipsis lives on the text's own box); the full name is the tooltip. The player writes the name with non-breaking spaces, so it cannot wrap even where no nowrap rule survives (the public build's scrub rewrites that property name) */
 .pl-keys{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 10px;margin:0;font-size:11.5px;color:var(--muted)}
 .pl-keys dt{margin:0}.pl-keys dd{margin:0;align-self:center}
 .pl-keys kbd{display:inline-block;min-width:22px;padding:1px 6px;border:1px solid var(--line2);background:var(--surface2);font:700 10.5px var(--mono);color:var(--ink);text-align:center}
