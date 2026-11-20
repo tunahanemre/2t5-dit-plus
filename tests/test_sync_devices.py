@@ -139,6 +139,15 @@ def test_each_of_those_tracks_keeps_its_camera_through_sync(spf):
         assert {w[n] for n in w if n.startswith("A001")} == {"DAY1 A cam"} and {w[n] for n in w if n.startswith("B001")} == {"DAY1 B cam"}, w
 
 
+def test_a_sound_folder_of_two_recorders_shows_two_distinct_track_names(spf):
+    six_cams(spf)
+    add(spf, [os.path.join(spf.media, "SOUND")])                                                   # the folder itself: two recorders in it
+    snd = [(t["label"], t["name"], sorted(b["name"] for b in t["clips"])) for t in synclanes.lanes(spf.session)["tracks"]["sound"]]
+    assert snd == [("Sound 1", "Sound 1", []), ("SOUND Rec 1", "SOUND Rec 1", ["S001.WAV"]), ("SOUND Rec 2", "SOUND Rec 2", ["S002.WAV"])], snd      # the NAME the page shows, not only the label
+    synclanes.track_action(spf.session, {"action": "rename", "track": "sound|SOUND Rec 2", "name": "Lavs"}, "sp")
+    assert [t["name"] for t in synclanes.lanes(spf.session)["tracks"]["sound"]] == ["Sound 1", "SOUND Rec 1", "Lavs"]           # a rename still wins
+
+
 def test_a_single_camera_folder_keeps_the_plain_folder_name(spf):
     six_cams(spf)
     add(spf, [os.path.join(spf.media, "CARD_A")])

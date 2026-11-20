@@ -124,14 +124,12 @@ try:
                 print(call("POST", "/api/standalone/%s/sound" % first, {"path": snd})[0], "sound")
                 page.goto(base, wait_until="load")
                 page.wait_for_timeout(2500)
-                snap(page, "player-01-clip-playing", "a clip playing, time code, the tools panel")
-                page.keyboard.press("Space")
                 page.wait_for_timeout(1500)
                 snap(page, "player-01-clip-playing", "a clip playing, time code, the tools panel")
-                # LUT compare
+                # LUT compare: our own demo LUT from the LUT folder
                 sel = page.locator("#pl-lutsel")
                 if sel.count():
-                    sel.select_option(index=1)
+                    sel.select_option(label="Warm demo look")
                     page.wait_for_timeout(800)
                     page.locator('button[data-pl="split"]').click()
                     snap(page, "player-02-lut-compare", "the Compare wipe: source on the left, the LUT on the right")
@@ -170,8 +168,14 @@ try:
                             break
                         except Exception:
                             pass
-                page.wait_for_timeout(6000)
-                snap(page, "player-08-export-running", "an export running or finished")
+                try:
+                    page.wait_for_timeout(2500)
+                    page.wait_for_function("() => !/Running/i.test(document.body.innerText)", timeout=120000)      # innerText holds visible text only: done when no export says Running any more
+                except Exception as e:
+                    print("export wait:", str(e)[:200])
+                page.mouse.move(720, 450)
+                page.mouse.wheel(0, -3000)                  # the dialog back to its top
+                snap(page, "player-08-export-done", "an export finished: the files written and the checks")
 
             else:
                 nz = os.path.join(work, "noise.wav")
@@ -180,8 +184,8 @@ try:
                 ff("-f", "lavfi", "-i", "anoisesrc=d=10:c=pink:r=48000:a=0.5:seed=7", "-ac", "1", nz)
                 ff("-f", "lavfi", "-i", "testsrc2=s=640x360:r=25:d=10", "-i", nz, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-timecode", "10:00:00:00", "-shortest", cam)
                 ff("-i", nz, "-af", "adelay=400,volume=0.7", "-ac", "1", "-c:a", "pcm_s24le", "-write_bext", "1", "-metadata", "time_reference=1728000000", snd)
-                ff("-f", "lavfi", "-i", "smptebars=s=640x360:r=25:d=7", "-f", "lavfi", "-i", "anoisesrc=d=7:c=white:r=48000:a=0.4:seed=3", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-timecode", "10:05:00:00", "-shortest", cam2)
-                ff("-f", "lavfi", "-i", "anoisesrc=d=8:c=white:r=48000:a=0.4:seed=3", "-ac", "1", "-c:a", "pcm_s24le", "-write_bext", "1", "-metadata", "time_reference=1764000000", snd2)
+                ff("-f", "lavfi", "-i", "smptebars=s=640x360:r=25:d=7", "-f", "lavfi", "-i", "anoisesrc=d=7:c=white:r=48000:a=0.4:seed=3", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-timecode", "10:00:16:00", "-shortest", cam2)
+                ff("-f", "lavfi", "-i", "anoisesrc=d=8:c=white:r=48000:a=0.4:seed=3", "-ac", "1", "-c:a", "pcm_s24le", "-write_bext", "1", "-metadata", "time_reference=1728768000", snd2)
                 c, s = call("POST", "/api/sp/sessions", {"name": "Day 1 demo"})
                 sid = s["id"]
                 c, a = call("POST", "/api/sp/add", {"session": sid, "paths": [demo]})
@@ -196,19 +200,19 @@ try:
                         break
                     time.sleep(1.5)
                 page.goto(base, wait_until="load")
-                page.wait_for_timeout(4000)
+                page.wait_for_timeout(3000)
+                fit = page.get_by_role("button", name="Fit", exact=False)
+                if fit.count():
+                    fit.first.click()
                 snap(page, "sync-01-session-lanes", "the session lanes: camera tracks and sound tracks with matched clips")
                 # the clip drawer: click a camera clip block
-                blk = page.locator("[data-key], .ln-clip, .lane-clip, [data-clip]").first
+                blk = page.locator(".blk").first
                 if blk.count():
-                    blk.click()
+                    blk.dblclick()                           # a double click opens the clip's details drawer
+                    page.wait_for_timeout(800)
                     snap(page, "sync-02-clip-drawer", "the clip drawer for one clip")
                     page.keyboard.press("Escape")
-                # the export drawer: File > Export is a shell menu; the page listens to the same event
-                page.evaluate("() => window.runtime && window.runtime.EventsEmit && window.runtime.EventsEmit('sync:menu', {id: 'export'})")
-                ex = page.get_by_role("button", name="Export", exact=False)
-                if ex.count():
-                    ex.first.click()
+                page.locator("button:visible", has_text="Export").first.click()
                 snap(page, "sync-03-export-drawer", "the export drawer")
             print("page errors:", errs)
         finally:

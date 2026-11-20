@@ -171,6 +171,27 @@ try:
     ok("no-two-subrows-anymore", pg.locator(".blk.two").count() == 0)
     pg.ctx.close()
 
+    # ================================================================ 4d. Undo / Redo show the server's state at once: a SLOWER, OLDER answer (a poll that started before the Undo) must never overwrite it
+    svc = Service(); pg = env.sp(svc, reduced=True)
+    pg.locator("[data-addtrack=video]").click(); pg.wait_for_timeout(300)
+    ok("undo-setup-camera-3-exists", pg.locator('[data-lane="video|Camera 3"]').count() == 1)
+    held = []
+    def slow(route):
+        if route.request.method == "GET" and "/lanes" in route.request.url and not held:
+            held.append((route, svc.payload())); return                         # the stale answer: held until the test lets it go
+        svc.handler(route)
+    pg.route("**/api/sp/lanes**", slow)
+    pg.evaluate("() => { window.__stale = SYNCPLUS.state().lanes.load(); }"); pg.wait_for_timeout(150)      # a block body: evaluate must not wait for the held request
+    ok("the-older-request-is-held", len(held) == 1)
+    pg.locator("[data-act=undo]").first.click(); pg.wait_for_timeout(500)
+    ok("undo-shows-the-servers-state-at-once", pg.locator('[data-lane="video|Camera 3"]').count() == 0 and not any(t["id"] == "video|Camera 3" for t in svc.tracks), pg.locator(".ln-lane .ln-tn").all_inner_texts())
+    import json as _json
+    held[0][0].fulfill(status=200, content_type="application/json", body=_json.dumps(held[0][1])); pg.wait_for_timeout(500)
+    ok("a-stale-older-answer-does-not-bring-the-track-back", pg.locator('[data-lane="video|Camera 3"]').count() == 0 and pg.evaluate("!SYNCPLUS.state().lanes.state().d.tracks.some(t => t.id === 'video|Camera 3')"), pg.locator(".ln-lane .ln-tn").all_inner_texts())
+    pg.locator("[data-act=redo]").click(); pg.wait_for_timeout(500)
+    ok("redo-shows-the-servers-state-at-once", pg.locator('[data-lane="video|Camera 3"]').count() == 1, pg.locator(".ln-lane .ln-tn").all_inner_texts())
+    pg.ctx.close()
+
     # ================================================================ 5. + buttons, new-track row opens, no strips
     svc = Service(); pg = env.sp(svc, reduced=False)
     ok("no-strips-no-fake-rows", pg.locator(".ln-strip, .ln-strips, .ln-new").count() == 0 and pg.locator("[data-addtrack]").count() == 2)

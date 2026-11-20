@@ -148,7 +148,7 @@ const DITLanes = (() => {
     const sp = cfg.mode === 'sp', B = cfg.backend;
     const st = { d: null, key: null, sel: new Set(), rv: null, zi: Z0, scale: ZOOM[Z0], origin: 0, endS: 0, order: false, msg: '', msgKind: '', undoOne: false, hist: [], redo: [], busy: 0, next: null, fp: '', drawer: null, narrow: false,
       over: null, outline: false, timer: null, drag: null, lastCls: '', hp: 'm', hm: {}, ph: null, gen: 0,
-      opts: defaultOpts(), sliding: false, noMove: false, htmlDrag: false, fd: null, ghostAt: null, idleT: null };
+      seq: 0, applied: 0, opts: defaultOpts(), sliding: false, noMove: false, htmlDrag: false, fd: null, ghostAt: null, idleT: null };
     { const sv = lsLoad(); if (sv.hp && HPRE[sv.hp]) st.hp = sv.hp; if (sv.hm && typeof sv.hm === 'object') for (const [k, v] of Object.entries(sv.hm)) if (+v >= HMIN && +v <= HMAX) st.hm[k] = +v; }
     const saveH = () => lsSave({ hp: st.hp, hm: st.hm });
     const rowH = (t) => Math.max(HMIN, Math.min(HMAX, st.hm[t.id] || HPRE[st.hp][t.kind]));
@@ -356,8 +356,10 @@ const DITLanes = (() => {
       menu(anchor, [{ heading: 'Camera tracks' }, it('video'), '-', { heading: 'Sound tracks' }, it('sound')], { label: 'Sync options' });
     }
     async function load() {
+      const my = ++st.seq;                                                    /* every request is numbered: an OLDER answer (a poll that started before an Undo, an add, a drop) that arrives after a newer one was applied is dropped, it must not bring a removed track back */
       let d; try { d = await B.load(); } catch (e) { if (cfg.onError) cfg.onError(e); return null; }
-      apply(d); schedule(); return d;
+      if (my < st.applied) { schedule(); return st.d; }
+      st.applied = my; apply(d); schedule(); return d;
     }
     function schedule() {
       clearTimeout(st.timer); if (!cfg.poll) return;

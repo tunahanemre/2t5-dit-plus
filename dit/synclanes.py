@@ -448,7 +448,7 @@ def model(pid, day_id=None, roster=False):
             if kind == "video":
                 tr["name"] = names.angle(book, pid, tr["label"])
             else:
-                tr["name"] = names.recorder_label(book, tr["label"], _sound_default(tr["_c"]) if tr["_c"] else tr["label"])
+                tr["name"] = names.recorder_label(book, tr["label"], _sound_default(tr["_c"]) if (tr["_c"] and not fixed) else tr["label"])      # a new-model track is called what the person (or the folder it was made from) called it, never by its first clip's recorder
             tr.pop("_c")
         out[kind] = sorted(lst, key=lambda t: (t["pos"], t["label"]))
     _apply_layout(pid, opts, out, blocks)

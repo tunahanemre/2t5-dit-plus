@@ -21,8 +21,14 @@ MOVE_JS = """() => {
   c.track = to.id; c.t = c.t + 3; c.t_own = c.t; L.apply(d); return c.key; }"""
 
 
+HOLD = {"on": False, "held": [], "calls": []}
+
+
 def lanes_route(route):
+    HOLD["calls"].append((HOLD["on"], route.request.method, route.request.url[-60:]))
     r = route.fetch(); j = r.json()
+    if HOLD["on"] and route.request.method == "GET" and not HOLD["held"]:
+        HOLD["held"].append((route, r, j)); return                               # a stale answer, held until the test lets it go
     if MOVE["on"]:
         vs = j["tracks"]["video"]
         src = next((t for t in vs if t.get("clips")), None); dst = next((t for t in vs if t is not src), None)
@@ -93,6 +99,22 @@ try:
     ok("dit-enter-saves", pg.locator(".ln-lane .ln-tn").first.inner_text() == "Cam Z", pg.locator(".ln-lane .ln-tn").all_inner_texts())
     pg.locator(".ln-lane .ln-h .ln-tn").first.dblclick(); pg.keyboard.type("Nope"); pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
     ok("dit-escape-cancels", pg.locator(".ln-lane .ln-tn").first.inner_text() == "Cam Z")
+    # Undo / Redo show the server's state at once, and an OLDER answer never brings a removed track back
+    n0 = pg.locator(".ln-lane").count()
+    pg.locator("[data-addtrack=video]").click(); pg.wait_for_timeout(900)
+    ok("dit-add-track-shows", pg.locator(".ln-lane").count() == n0 + 1, pg.locator(".ln-lane .ln-tn").all_inner_texts())
+    # the page's own fetch is wrapped (a service worker answers the page's requests, so a Playwright route cannot hold one): the FIRST lanes GET is fetched now but handed back later
+    pg.evaluate("""() => { const f0 = window.fetch; window.__held = []; window.__hold = true;
+      window.fetch = function (u, o) { const p = f0.apply(this, arguments); if (window.__hold && String(u).includes('/api/sync/lanes') && !(o && o.method === 'POST')) { window.__hold = false; return p.then((r) => new Promise((res) => window.__held.push(() => res(r)))); } return p; }; }""")
+    pg.evaluate("() => { window.__stale = DITSyncTab.lanes.load(); }"); pg.wait_for_timeout(400)
+    ok("dit-the-older-request-is-held", pg.evaluate("window.__held.length") == 1)
+    pg.locator("[data-act=undo]").first.click(); pg.wait_for_timeout(1300)
+    ok("dit-undo-shows-the-servers-state-at-once", pg.locator(".ln-lane").count() == n0, pg.locator(".ln-lane .ln-tn").all_inner_texts())
+    pg.evaluate("() => { window.__held[0](); }"); pg.wait_for_timeout(700)
+    ok("dit-a-stale-older-answer-does-not-bring-the-track-back", pg.locator(".ln-lane").count() == n0, pg.locator(".ln-lane .ln-tn").all_inner_texts())
+    pg.locator("[data-act=redo]").first.click(); pg.wait_for_timeout(1300)
+    ok("dit-redo-shows-the-servers-state-at-once", pg.locator(".ln-lane").count() == n0 + 1, pg.locator(".ln-lane .ln-tn").all_inner_texts())
+    pg.locator("[data-act=undo]").first.click(); pg.wait_for_timeout(1000)
     # a FOLDER dragged from the clip browser: the ghost track under the hovered track
     pg.evaluate("""() => { const d = window.DITSyncTab.lanes.state().d; const items = d.clips.filter(c => c.kind === 'video').slice(0, 2).map(c => ({key: c.key, kind: c.kind, name: c.name})); items.folder = 'Roll 7'; DITLanes.dragged = items; }""")
     lane = pg.locator(".ln-lane").first.bounding_box()
