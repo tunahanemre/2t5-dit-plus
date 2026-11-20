@@ -130,7 +130,7 @@ elif [ -f "$BRAW_SDK/Mac/Include/BlackmagicRawAPI.h" ] && [ -f "$BRAW_SDK/Mac/In
   INC="$BRAW_SDK/Mac/Include"
   clang++ -std=c++17 -O2 -arch arm64 -mmacosx-version-min=11.0 -I"$INC" "$RT/app/tools/braw2raw.cpp" "$INC/BlackmagicRawAPIDispatch.cpp" -framework CoreFoundation -o "$RT/app/bin/braw2raw" 2>"$SCRATCH/braw.log" \
     || { cat "$SCRATCH/braw.log" >&2; die "braw2raw did not build"; }
-  clang++ -std=c++17 -O2 -arch arm64 -mmacosx-version-min=11.0 -I"$INC" "$RT/app/tools/dit-braw-frame.cpp" "$INC/BlackmagicRawAPIDispatch.cpp" -framework CoreFoundation -framework CoreServices -framework ImageIO -o "$RT/app/bin/dit-braw-frame" 2>>"$SCRATCH/braw.log" \
+  clang++ -std=c++17 -O2 -arch arm64 -mmacosx-version-min=11.0 -I"$INC" "$RT/app/tools/dit-braw-frame.cpp" "$INC/BlackmagicRawAPIDispatch.cpp" -framework CoreFoundation -framework CoreServices -framework ImageIO -framework CoreGraphics -o "$RT/app/bin/dit-braw-frame" 2>>"$SCRATCH/braw.log" \
     || { cat "$SCRATCH/braw.log" >&2; die "dit-braw-frame did not build"; }
   mkdir -p "$RT/app/data"; printf "%s\n" "$BRAW_VER" > "$RT/app/data/braw-sdk-version.txt"      # the helpers are built for this version: dit/decoders.py never uses a framework of another major version
   echo "BRAW helpers built; Blackmagic RAW runtime $BRAW_VER from $BRAW_SDK will be bundled unmodified"
