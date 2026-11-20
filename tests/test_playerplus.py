@@ -31,7 +31,7 @@ def test_route_table_walk_only_allowed_routes_answer():
         if playerplus.route_ok(method, probe):
             allowed.append((method, pat))
     for method, pat in allowed:
-        assert pat == "/api/health" or pat.startswith("/api/standalone/") or pat.startswith("/api/setup/"), (method, pat)
+        assert pat in ("/api/health", "/api/about", "/api/about/notice") or pat.startswith("/api/standalone/") or pat.startswith("/api/setup/"), (method, pat)
     assert any(p.startswith("/api/standalone/") for _, p in allowed)
 
 

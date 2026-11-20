@@ -5,7 +5,7 @@
    Reads: GET /api/health {version} (all three apps have it) and, when the server has it, GET /api/about { app, version, build, commit, components:[{name, version}], notices:[{name, file}] }
    with GET /api/about/notice?name=<name> returning the text of one bundled notice (Contents/Resources/Notices). Without /api/about the card shows what /api/health gives and the plain notices pointer. */
 const DITAbout = (() => {
-  const SITE = 'https://2t5.co', REPO = 'https://github.com/tunahanemre';
+  const SITE = 'https://2t5.co', REPO = 'https://github.com/tunahanemre/2t5-dit-plus';
   const APPS = {
     'sync-plus': { name: '2T5 Sync+', page: SITE + '/pages/sync-plus.html' },
     'player-plus': { name: '2T5 Player+', page: SITE + '/pages/player-plus.html' },

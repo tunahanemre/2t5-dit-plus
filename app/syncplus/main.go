@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"2t5-dit-app/sa"
+	"2t5-dit-app/aboutmenu"
 	"2t5-dit-app/winstate"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/menu"
@@ -198,7 +199,7 @@ func main() {
 	trackMenu.AddText("Add Sound Track", nil, func(_ *menu.CallbackData) { nat.menuEvent("add-sound-track") })
 	trackMenu.AddText("Remove Track", nil, func(_ *menu.CallbackData) { nat.menuEvent("remove-track") })
 	appMenu := menu.NewMenu()
-	appMenu.Append(menu.AppMenu())
+	appMenu.Append(aboutmenu.AppSubmenu("2T5 Sync+", func() context.Context { return nat.ctx }, func() { nat.menuEvent("about") })) // About opens the page's card (sync:menu {id:"about"}), not the plain macOS panel
 	appMenu.Append(menu.SubMenu("File", fileMenu))
 	appMenu.Append(menu.SubMenu("Edit", editMenu))
 	appMenu.Append(menu.SubMenu("Track", trackMenu))

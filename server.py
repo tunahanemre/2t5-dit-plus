@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dit import syncplus, synclanes, syncroutes, syncexport, names, playerplus, appfence
-from dit import changetoken, firstrun, player, proxy, dailies, luts, power, decoders, homecopy, config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, logos, reports3, slate, slatereader, slateagent, slateai, export, joblog, wildcards, ale, csvout, clipmeta, choice, door, group, avsync, nle, standalone, clipsets, filmstrip, nleicons, fsbrowse, mediafacts, browserapi, activity, locate, locate_api, locate_sync, VERSION
+from dit import about, changetoken, firstrun, player, proxy, dailies, luts, power, decoders, homecopy, config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, logos, reports3, slate, slatereader, slateagent, slateai, export, joblog, wildcards, ale, csvout, clipmeta, choice, door, group, avsync, nle, standalone, clipsets, filmstrip, nleicons, fsbrowse, mediafacts, browserapi, activity, locate, locate_api, locate_sync, VERSION
 
 from dit import relink                                       # Relink Media
 from dit import updates, selfupdate, installer as _installer                          # daily update check (reports only) and the click-only install
@@ -367,7 +367,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(403, {"error": "this listener answers phones on this Mac's own private network only"})
             if method == "GET" and path.startswith("/api/") and path not in phone.LAN_PUBLIC_GET and not phone.device_for(self.headers, self.client_address[0]):
                 return self._send(403, {"error": "pair this phone first: the Mac (Setup, Phone) shows a code", "code": "not_paired"})        # before pairing: the page, the live screen and the alerts only
-        if config.SYNC_ONLY and path.startswith("/api/") and not path.startswith("/api/sp/") and path != "/api/health":
+        if config.SYNC_ONLY and path.startswith("/api/") and not path.startswith("/api/sp/") and path not in ("/api/health", "/api/about", "/api/about/notice"):
             return self._send(404, {"error": "not found"})                    # SYNC+'s private service answers its own routes only (X1b walks the whole route table)
         if config.SYNC_ONLY and method == "GET" and not path.startswith("/api/") and path.rstrip("/") not in ("",) and not _sp_static_ok(path):
             return self._send(404, {"error": "not found"})
@@ -661,14 +661,31 @@ def _window_credential(q, body, h):
     if PAGE_TOKEN is None: return {"token": "", "off": True}
     return 200, {"token": PAGE_TOKEN}, "application/json", [("Set-Cookie", "dit_page_%d=%s; Path=/; HttpOnly; SameSite=Strict" % (h.server.server_address[1], PAGE_TOKEN))]
 
+@route("GET", "/api/about")
+def _about(q, body, h):
+    """The About card (ui/about.js): app, version, build, commit, components (Python, ffmpeg, BRAW) and the bundled notices' names. Read-only; the same in all three apps."""
+    from dit import about
+    return about.info()
+
+
+@route("GET", "/api/about/notice")
+def _about_notice(q, body, h):
+    """The text of ONE bundled notice (Contents/Resources/Notices only; the name must be a listed one)."""
+    from dit import about
+    t = about.notice_text(q.get("name") or "")
+    if t is None:
+        return 404, {"error": "no such notice"}
+    return 200, t.encode("utf-8"), "text/plain; charset=utf-8"
+
+
 @route("GET", "/api/health")
 def _health(q, body, h):
     if config.PLAYER_ONLY:
-        return {"version": VERSION, **playerplus.health(READY)}                       # nothing else: no role, no volumes, no jobs
+        return {"version": VERSION, "about": True, **playerplus.health(READY)}                       # nothing else: no role, no volumes, no jobs
     if config.SYNC_ONLY:
-        return {"ok": bool(READY), "version": VERSION, **syncplus.health()}         # nothing else: no role, no volumes, no jobs
+        return {"ok": bool(READY), "version": VERSION, "about": True, **syncplus.health()}         # nothing else: no role, no volumes, no jobs
     if not READY: return {"ok": False, "starting": BOOT["why"] or True, "version": VERSION, "role": role.role()}
-    return {"ok": True, "version": VERSION, "schema": db.schema_version(), "role": role.role(), "live": bool(getattr(HUB, "live", True)), "epoch": role.get().get("epoch"), "now": db.now(), "watcher": HUB.watcher.is_alive(), "ascmhl": __import__("dit.mhl", fromlist=["x"]).available(), "unmounted_diskutil": __import__("dit.unmounted", fromlist=["x"]).STATS, "volumes": len(HUB.vols), "running": list(HUB.running)}
+    return {"ok": True, "about": True, "update": True, "version": VERSION, "schema": db.schema_version(), "role": role.role(), "live": bool(getattr(HUB, "live", True)), "epoch": role.get().get("epoch"), "now": db.now(), "watcher": HUB.watcher.is_alive(), "ascmhl": __import__("dit.mhl", fromlist=["x"]).available(), "unmounted_diskutil": __import__("dit.unmounted", fromlist=["x"]).STATS, "volumes": len(HUB.vols), "running": list(HUB.running)}
 
 class _SettingsStore:
     """The tiny get/set store dit/updates.py needs, on the settings table."""

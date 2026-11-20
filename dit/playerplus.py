@@ -38,7 +38,7 @@ def assert_fenced():
 
 def route_ok(method, path):
     """True when this service answers `path` at all in player-only mode (everything else is a 404 before any handler runs)."""
-    if path == "/api/health":
+    if path == "/api/health" or (method == "GET" and path in ("/api/about", "/api/about/notice")):
         return True
     if path.startswith("/api/standalone/"):
         return path.rstrip("/") != "/api/standalone/finder-open"

@@ -692,7 +692,13 @@ const DITLanes = (() => {
       try { r = await B.op(body); } catch (e) { st.busy--; say(e.message || 'Could not do that.', 'bad'); flush(); return null; }
       if (r && r.error) { st.busy--; say(r.error, 'bad'); flush(); return null; }
       /* DIT+: the answer carries the inverse and redo operations; the page keeps them for this window session (spec 5.4). SYNC+ keeps its Undo on the server (sp_log). */
-      if (!sp && r && r.inverse && r.inverse.length) { st.hist.push({ inv: r.inverse, fwd: r.redo || [], label: o.label || '' }); if (st.hist.length > 50) st.hist.shift(); st.redo = []; }
+      let entry = null;
+      if (!sp && r && r.inverse && r.inverse.length) {
+        if (o.joinTo && st.hist.includes(o.joinTo)) { o.joinTo.inv = [...r.inverse, ...o.joinTo.inv]; o.joinTo.fwd = [...o.joinTo.fwd, ...(r.redo || [])]; entry = o.joinTo; }    /* one gesture (a folder dropped: the new track, the clips, the name) = ONE undo step: the later undo first */
+        else { entry = { inv: r.inverse, fwd: r.redo || [], label: o.label || '' }; st.hist.push(entry); if (st.hist.length > 50) st.hist.shift(); }
+        st.redo = [];
+      }
+      if (r && typeof r === 'object') Object.defineProperty(r, '_entry', { value: entry || o.joinTo || null, enumerable: false, configurable: true });
       st.busy--; st.next = null;
       st.noMove = !SYNC_OPS.includes(body.op);                                  /* a hand move is not slid (the drag was the motion); a Sync-driven change is */
       await load(); st.noMove = false;
@@ -728,12 +734,12 @@ const DITLanes = (() => {
       await act({ op: sp ? 'remove' : 'hide', track: id }, { msg, label: (sp ? 'Removed track ' : 'Hid track ') + t.name, inv: [{ op: 'show', track: id }, ...(hand.length ? [{ op: 'assign', clips: hand, track: id }] : [])] });
       void prev;
     }
-    async function renameTrack(id, name, input) {
+    async function renameTrack(id, name, input, joinTo) {
       const t = trk(id); if (!t) return true; name = name.trim();
       if (name === t.name) return true;
       if (!nameOk(name)) { say(T.names, 'bad'); if (input) input.setAttribute('aria-invalid', 'true'); return false; }
       if (tracks().some((x) => x.id !== id && x.name.toLowerCase() === name.toLowerCase())) { say('Another track is already called ' + name + '.', 'bad'); if (input) input.setAttribute('aria-invalid', 'true'); return false; }
-      await act({ op: 'rename', track: id, name }, { msg: `Renamed ${t.name} to ${name}.`, inv: [{ op: 'rename', track: id, name: t.name }], label: 'Renamed ' + t.name });
+      await act({ op: 'rename', track: id, name }, { msg: `Renamed ${t.name} to ${name}.`, inv: [{ op: 'rename', track: id, name: t.name }], label: 'Renamed ' + t.name, joinTo: joinTo || undefined });
       return true;
     }
     function startRename(id) {
@@ -766,7 +772,7 @@ const DITLanes = (() => {
           if (o.names) {                                                                    /* a folder dropped on the ghost track: the track is made named after the folder, directly under the hovered track (op add + after_track), then the clips go onto it */
             const r0 = await act({ op: 'add', kind, name: nm, after: o.afterKind === kind ? o.after : undefined }, { inv: (res) => [{ op: 'hide', track: res.track }], label: 'Added ' + nm });
             if (!r0) continue; const tid = r0.track && r0.track.id ? r0.track.id : r0.track; if (!tid) continue;
-            const r1 = await act({ op: 'assign', clips: clipsOf(arr), track: tid }, { inv: [{ op: 'release', clips: clipsOf(arr) }], label: 'Moved ' + nameOfs(arr) });
+            const r1 = await act({ op: 'assign', clips: clipsOf(arr), track: tid }, { inv: [{ op: 'release', clips: clipsOf(arr) }], label: 'Moved ' + nameOfs(arr), joinTo: r0._entry });
             if (r1) said.push(`Moved ${nameOfs(arr)} to ${nm}.`); continue;
           }
           const r = await act(Object.assign({ op: 'assign', clips: clipsOf(arr), track: kind === 'video' ? 'new-video' : 'new-sound', name: nm }, o.after && o.afterKind === kind ? { after: o.after } : {}), { inv: (res) => [{ op: 'release', clips: clipsOf(arr) }, { op: 'hide', track: res.track }], label: 'Moved ' + nameOfs(arr) });
@@ -862,8 +868,10 @@ const DITLanes = (() => {
       const p = folderPlan(tg, f); if (p.kind === 'none') return;
       const kinds = items.map((i) => i.kind);
       if (p.kind === 'new') { await dropClips(items, 'new-' + (kinds.includes(p.afterKind) ? p.afterKind : kinds[0]), false, p); return; }
+      const before = st.hist.length ? st.hist[st.hist.length - 1] : null;
       await dropClips(items, p.track, false);
-      if (p.name && items.some((i) => i.kind === trk(p.track).kind)) await renameTrack(p.track, p.name);        /* folders only: the track takes the folder's name, in place */
+      const mine = st.hist.length && st.hist[st.hist.length - 1] !== before ? st.hist[st.hist.length - 1] : null;      /* the assign this drop just made, when it made one */
+      if (p.name && items.some((i) => i.kind === trk(p.track).kind)) await renameTrack(p.track, p.name, null, mine);        /* folders only: the track takes the folder's name, in place, in the SAME undo step */
     }
 
     /* ----- the clip drawer ----- */

@@ -101,6 +101,12 @@ try:
     pg.screenshot(path=os.path.join(OUT, "dit-folder-ghost.png"))
     pg.evaluate("DITLanes.dragged = null; document.dispatchEvent(new Event('dragend'))"); pg.wait_for_timeout(300)
     ok("dit-ghost-gone-after-the-drag", pg.locator(".ln-gtrk").count() == 0)
+    # a folder dropped on the ghost track = the new track + its clips in ONE undo step (DIT+ keeps its undo in the page)
+    r = pg.evaluate("""async () => { const L = window.DITSyncTab.lanes, st = L.state(), d = st.d; const vt = d.tracks.filter(t => t.kind === 'video'); const items = d.clips.filter(c => c.kind === 'video').slice(0, 2).map(c => ({key: c.key, kind: c.kind, name: c.name}));
+      const h0 = st.hist.length, n0 = d.tracks.length; await L.dropFolder(items, {name: 'Roll 9', nVideo: 2, nSound: 0}, {ghost: 'video', after: vt[0].id});
+      const h1 = st.hist.length, n1 = L.state().d.tracks.length, named = L.state().d.tracks.some(t => t.name === 'Roll 9');
+      await L.doUndo('undo'); const n2 = L.state().d.tracks.filter(t => t.name === 'Roll 9').length; return {h0, h1, n0, n1, named, n2}; }""")
+    ok("dit-folder-ghost-drop-is-one-undo-step", r["h1"] == r["h0"] + 1 and r["named"] and r["n2"] == 0, r)
     # About from the DIT+ logo
     pg.locator("#brand").click(); pg.wait_for_timeout(700)
     ok("dit-logo-opens-the-shared-about-card", pg.locator(".ab h3").inner_text() == "2T5 DIT+" and pg.locator(".ab-links a").nth(1).get_attribute("href") == "https://2t5.co/pages/dit-plus.html" and pg.locator("[data-ab-upd]").count() == 1, pg.locator(".ab").inner_text() if pg.locator(".ab").count() else "")

@@ -31,6 +31,7 @@
     }
     { const a = document.createElement('a'); a.href = 'https://2t5.co'; a.target = '_blank'; a.rel = 'noopener noreferrer'; document.body.appendChild(a); a.click(); a.remove(); }   /* an anchor, not window.open */
   }
+  if (window.runtime && window.runtime.EventsOn) window.runtime.EventsOn('dit:about', () => about());          /* the app menu's "About 2T5 DIT+" (Go shell) opens the same card */
   document.addEventListener('click', (e) => {
     const a = e.target.closest && e.target.closest('[data-brand-link]');
     if (a && window.runtime && window.runtime.BrowserOpenURL) { e.preventDefault(); window.runtime.BrowserOpenURL(a.href); }   // the native window opens links in the default browser

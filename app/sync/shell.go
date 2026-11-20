@@ -230,6 +230,14 @@ func (s *Svc) addConfirm(paths []string, target any, confirm bool) (map[string]a
 	sess := s.session
 	s.mu.Unlock()
 	body := map[string]any{"session": sess, "paths": paths, "target": target}
+	if m, ok := target.(map[string]any); ok { // where a folder's new track goes: forwarded as after_track / pos of POST /api/sp/add
+		if a, ok := m["after_track"].(string); ok && a != "" {
+			body["after_track"] = a
+		}
+		if p, ok := m["pos"].(int); ok {
+			body["pos"] = p
+		}
+	}
 	if confirm {
 		body["confirm_drive_mirror"] = true
 	}
@@ -324,6 +332,58 @@ func classify(paths []string) dropCounts {
 	return c
 }
 
+// folderFact is what the page needs to preview a dropped FOLDER (one folder dragged): its name and how many picture / sound files it holds (hidden and `._` files left out, a bounded walk).
+func folderFact(paths []string) map[string]any {
+	if len(paths) != 1 {
+		return nil
+	}
+	st, err := os.Stat(paths[0])
+	if err != nil || !st.IsDir() {
+		return nil
+	}
+	nv, ns, seen := 0, 0, 0
+	_ = filepath.WalkDir(paths[0], func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		n := d.Name()
+		if p != paths[0] && strings.HasPrefix(n, ".") {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if seen++; seen > 20000 {
+			return filepath.SkipAll
+		}
+		if d.IsDir() {
+			return nil
+		}
+		e := strings.ToLower(filepath.Ext(n))
+		switch {
+		case audioExt[e]:
+			ns++
+		case videoExt[e]:
+			nv++
+		}
+		return nil
+	})
+	name := filepath.Base(filepath.Clean(paths[0]))
+	return map[string]any{"name": name, "nVideo": nv, "nSound": ns}
+}
+
+// DragOver tells the page where a drag is over the window and, for one folder, what it holds (the page shows its ghost track). End = DragEnd. The shell has the paths only when the platform gives them.
+func (s *Svc) DragOver(x, y int, paths []string) {
+	c := classify(paths)
+	m := map[string]any{"x": x, "y": y, "nVideo": c.NVideo, "nSound": c.NSound, "nFolder": c.NFolder}
+	if f := folderFact(paths); f != nil {
+		m["folder"] = f
+	}
+	s.emit("sync:dragover", m)
+}
+
+func (s *Svc) DragEnd() { s.emit("sync:dragend", nil) }
+
 // Dropped keeps the paths in the SHELL under a one-time id and tells the page where the drop landed and what it holds. No answer in dropWait = "auto".
 func (s *Svc) Dropped(x, y int, paths []string) string {
 	if len(paths) == 0 {
@@ -336,20 +396,31 @@ func (s *Svc) Dropped(x, y int, paths []string) string {
 	d.timer = s.afterFunc(s.dropWait, func() { _, _ = s.PlaceDrop(id, "auto") })
 	s.mu.Unlock()
 	c := classify(paths)
-	s.emit("sync:drop", map[string]any{"dropId": id, "x": x, "y": y, "nVideo": c.NVideo, "nSound": c.NSound, "nFolder": c.NFolder})
+	ev := map[string]any{"dropId": id, "x": x, "y": y, "nVideo": c.NVideo, "nSound": c.NSound, "nFolder": c.NFolder}
+	if f := folderFact(paths); f != nil {
+		ev["folder"] = f // ONE folder dropped: {name, nVideo, nSound}
+	}
+	s.emit("sync:drop", ev)
 	return id
 }
 
-// validTarget: "auto" | "new-video" | "new-sound" | {track_id: "<kind>|<label>"}. Returns the value to send on.
+// validTarget: "auto" | "new-video" | "new-sound" | "none" (cancel: nothing is added) | {track_id: "<kind>|<label>" | "new-video" | "new-sound", after_track?: "<kind>|<label>", pos?: n}. Returns the value to send on.
 func validTarget(t any) (any, bool) {
 	switch v := t.(type) {
 	case string:
-		if v == "auto" || v == "new-video" || v == "new-sound" {
+		if v == "auto" || v == "new-video" || v == "new-sound" || v == "none" {
 			return v, true
 		}
 	case map[string]any:
 		if id, ok := v["track_id"].(string); ok && id != "" && len(id) <= 300 && !strings.ContainsAny(id, "\x00\n\r") {
-			return map[string]any{"track_id": id}, true
+			out := map[string]any{"track_id": id}
+			if a, ok := v["after_track"].(string); ok && a != "" && len(a) <= 300 && !strings.ContainsAny(a, "\x00\n\r") {
+				out["after_track"] = a
+			}
+			if p, ok := v["pos"].(float64); ok && p >= 0 && p <= 1000 && p == float64(int(p)) {
+				out["pos"] = int(p)
+			}
+			return out, true
 		}
 	}
 	return nil, false
@@ -372,6 +443,9 @@ func (s *Svc) PlaceDrop(dropID string, target any) (map[string]any, error) {
 	t, good := validTarget(target)
 	if !good {
 		t = "auto"
+	}
+	if t == "none" { // the page says: this drop is not for anywhere (a folder dropped where nothing can take it): nothing is added, nothing is lost
+		return map[string]any{"ok": true, "cancelled": true}, nil
 	}
 	return s.add(d.paths, t)
 }
