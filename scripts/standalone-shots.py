@@ -108,6 +108,26 @@ try:
             errs = []
             page.on("pageerror", lambda e: errs.append(str(e)))
             page.route("**/api/**", lambda route: route.continue_(headers={**route.request.headers, "x-dit-standalone": tok()}))      # the shell's job: it adds the token to the service's routes
+            # no machine path in any shot: every path the service says (the temporary work folder, its real path under /private, the demo media, the export folder, the data folder) is shown as a neutral
+            # one, e.g. "Save to" reads ~/Movies/2T5 Sync+/Exports/Day 1 demo. Responses only; nothing is sent back to the service with these names in this flow.
+            LAB = "2T5 Sync+" if which == "sync" else "2T5 Player+"
+            neutral = []
+            for base_dir in {work, os.path.realpath(work)}:
+                neutral += [(os.path.join(base_dir, "exports"), "~/Movies/%s/Exports" % LAB), (os.path.join(base_dir, "demo"), "~/Movies/%s/Day 1 demo" % LAB),
+                            (os.path.join(base_dir, "home"), "~"), (os.path.join(base_dir, "data"), "~/Library/Application Support/%s" % LAB), (base_dir, "~/Movies/%s" % LAB)]
+            neutral.sort(key=lambda t: -len(t[0]))
+
+            def scrub(route):
+                r = route.fetch(headers={**route.request.headers, "x-dit-standalone": tok()})
+                body = r.body()
+                if "json" in (r.headers.get("content-type") or "") or "text" in (r.headers.get("content-type") or ""):
+                    t = body.decode("utf-8", "replace")
+                    for old, new in neutral:
+                        t = t.replace(old, new)
+                    body = t.encode("utf-8")
+                route.fulfill(response=r, body=body, headers={k: v for k, v in r.headers.items() if k.lower() not in ("content-length", "content-encoding")})
+            page.unroute("**/api/**")
+            page.route("**/api/**", scrub)
             base = "http://127.0.0.1:%d/" % port
 
             if which == "player":
@@ -213,6 +233,9 @@ try:
                     snap(page, "sync-02-clip-drawer", "the clip drawer for one clip")
                     page.keyboard.press("Escape")
                 page.locator("button:visible", has_text="Export").first.click()
+                bad = page.evaluate("() => { const t = document.body.innerText + [...document.querySelectorAll('input,textarea')].map((e) => e.value).join(' '); return /\\/var\\/|\\/private\\/|\\/Users\\/|\\/Volumes\\//.test(t); }")
+                print("machine path visible in the export drawer:", bad)
+                assert not bad, "a machine path is visible in the export drawer"
                 snap(page, "sync-03-export-drawer", "the export drawer")
             print("page errors:", errs)
         finally:
