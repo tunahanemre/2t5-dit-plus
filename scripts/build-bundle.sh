@@ -163,6 +163,9 @@ for f in LICENSE THIRD-PARTY-NOTICES.md; do
 done
 git -C "$REPO" show "HEAD:vendor/ffmpeg/COPYING.GPLv3" > "$APP/Contents/Resources/COPYING.GPLv3"
 [ -s "$APP/Contents/Resources/LICENSE" ] && [ -s "$APP/Contents/Resources/THIRD-PARTY-NOTICES.md" ] && [ -s "$APP/Contents/Resources/COPYING.GPLv3" ] || die "licence files missing from the bundle"
+# the About card lists what is in Contents/Resources/Notices (GET /api/about/notice reads only there): the licence texts of the program and of ffmpeg go in beside Blackmagic's two
+mkdir -p "$APP/Contents/Resources/Notices"
+for f in LICENSE THIRD-PARTY-NOTICES.md COPYING.GPLv3; do [ -s "$APP/Contents/Resources/$f" ] && cp "$APP/Contents/Resources/$f" "$APP/Contents/Resources/Notices/$f"; done
 if [ -n "$BRAW_FW" ]; then
   # Blackmagic's framework, byte for byte (ditto keeps symlinks, the seal and the signature), and its two licence files in the notices folder. Never signed or edited here.
   mkdir -p "$APP/Contents/Frameworks" "$APP/Contents/Resources/Notices"
