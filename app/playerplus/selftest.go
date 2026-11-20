@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"2t5-dit-app/sa"
 )
@@ -21,6 +22,33 @@ func ffmpeg(c *sa.Child, args ...string) error {
 		return fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// uiMode (`--selftest-ui`): starts the service, opens a demo clip through the shell, and serves the window's own handler on a loopback port for a headless browser check. No window.
+func uiMode(child *sa.Child, sh *Svc) int {
+	work, err := os.MkdirTemp("", "player-plus-ui-")
+	if err != nil {
+		fmt.Println("UI-ERROR", err)
+		return 1
+	}
+	defer os.RemoveAll(work) // our own temp folder, made one line above
+	child.Dir = filepath.Join(work, "data")
+	if err := sh.EnsureService(firstLaunchWait); err != nil {
+		fmt.Println("UI-ERROR", err)
+		return 1
+	}
+	defer child.Stop()
+	clip := filepath.Join(work, "demo.mp4")
+	if err := ffmpeg(child, "-f", "lavfi", "-i", "testsrc2=s=640x360:r=25:d=4", "-f", "lavfi", "-i", "sine=f=440:d=4", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", clip); err != nil {
+		fmt.Println("UI-ERROR", err)
+		return 1
+	}
+	if c, b, err := sh.call("POST", "/api/standalone/open", map[string]any{"paths": []string{clip}, "play": true}); err != nil || c != 200 {
+		fmt.Println("UI-ERROR open", c, string(b), err)
+		return 1
+	}
+	sa.ServeUI(sh.Handler(), 240*time.Second)
+	return 0
 }
 
 func selfTest(child *sa.Child, sh *Svc) int {

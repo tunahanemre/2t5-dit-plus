@@ -24,6 +24,51 @@ func ffmpeg(c *sa.Child, args ...string) error {
 	return nil
 }
 
+// uiMode (`--selftest-ui`): starts the service, adds a demo (camera file + recorder file) to a session through the shell, and serves the window's own handler on a loopback port for a
+// headless browser check. No window.
+func uiMode(child *sa.Child, sh *Svc) int {
+	work, err := os.MkdirTemp("", "sync-plus-ui-")
+	if err != nil {
+		fmt.Println("UI-ERROR", err)
+		return 1
+	}
+	defer os.RemoveAll(work) // our own temp folder, made one line above
+	child.Dir = filepath.Join(work, "data")
+	demo := filepath.Join(work, "demo")
+	_ = os.MkdirAll(demo, 0o700)
+	if err := sh.EnsureService(firstLaunchWait); err != nil {
+		fmt.Println("UI-ERROR", err)
+		return 1
+	}
+	defer child.Stop()
+	noise, cam, snd := filepath.Join(work, "noise.wav"), filepath.Join(demo, "A001C001.mp4"), filepath.Join(demo, "SOUND001.wav")
+	for _, a := range [][]string{
+		{"-f", "lavfi", "-i", "anoisesrc=d=8:c=pink:r=48000:a=0.5:seed=7", "-ac", "1", noise},
+		{"-f", "lavfi", "-i", "testsrc2=s=320x180:r=25:d=8", "-i", noise, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-timecode", "10:00:00:00", "-shortest", cam},
+		{"-i", noise, "-af", "adelay=400,volume=0.7", "-ac", "1", "-c:a", "pcm_s24le", "-write_bext", "1", "-metadata", "time_reference=1728000000", snd},
+	} {
+		if err := ffmpeg(child, a...); err != nil {
+			fmt.Println("UI-ERROR", err)
+			return 1
+		}
+	}
+	c, b, err := sh.call("POST", "/api/sp/sessions", map[string]any{"name": "Demo"})
+	var s map[string]any
+	_ = json.Unmarshal(b, &s)
+	sid, _ := s["id"].(float64)
+	if err != nil || c != 200 || sid == 0 {
+		fmt.Println("UI-ERROR session", c, string(b), err)
+		return 1
+	}
+	if c, b, err := sh.call("POST", "/api/sp/add", map[string]any{"session": int(sid), "paths": []string{demo}}); err != nil || c != 200 {
+		fmt.Println("UI-ERROR add", c, string(b), err)
+		return 1
+	}
+	time.Sleep(6 * time.Second) // the add and the first sweep run in the service
+	sa.ServeUI(sh.Handler(), 240*time.Second)
+	return 0
+}
+
 func selfTest(child *sa.Child, sh *Svc) int {
 	r := sa.NewReport("2T5 Sync+")
 	untouched := sa.DitSnapshot()

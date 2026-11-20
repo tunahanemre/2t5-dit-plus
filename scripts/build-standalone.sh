@@ -210,12 +210,13 @@ build_one() {   # $1 = player | sync
   local DMG="$D/$DMGNAME"
   hdiutil create -quiet -volname "$VOL" -srcfolder "$D/dmgroot" -fs HFS+ -format UDZO "$DMG"
   hdiutil verify -quiet "$DMG" || die "hdiutil verify failed"
-  local MNT="$B/mnt-$P.noindex"
-  mkdir -p "$MNT"
+  local MNT   # hdiutil refuses (Permission denied) a mount point on the external sandbox volume: the mount point is a small empty folder on the internal disk, *.noindex so Spotlight does not register the test app
+  MNT="${TMPDIR:-/tmp}/2t5-standalone-mnt-$P-$$.noindex"; mkdir "$MNT"
   hdiutil attach -quiet -readonly -nobrowse -noverify -mountpoint "$MNT" "$DMG" || die "could not attach the dmg read-only"
   local MAPP="$MNT/$DISPLAY.app" rc=0
   ( codesign --verify --deep --strict "$MAPP" && echo "mounted app signature ok" && selftest_sandbox "$MAPP" "$EXE" "$P-dmg" ) || rc=$?
   hdiutil detach -quiet "$MNT" || hdiutil detach -quiet -force "$MNT" || echo "WARNING: could not detach $MNT (our own mount)"
+  rmdir "$MNT" 2>/dev/null || true       # the empty mount-point folder only
   [ "$rc" = 0 ] || die "the checks on the mounted dmg failed"
 
   say "[$DISPLAY] report"

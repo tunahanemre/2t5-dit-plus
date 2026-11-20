@@ -126,6 +126,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "--selftest" { // before any window code: starts the real service through the real shell code, serves the UI, plays a demo clip, headless
 		os.Exit(selfTest(child, sh))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "--selftest-ui" { // the same, but serves the window's page on a loopback port for scripts/standalone-ui-check.py (a headless browser check)
+		os.Exit(uiMode(child, sh))
+	}
 	nat := &Shell{sh: sh}
 	var ctx context.Context
 	early := []string{}

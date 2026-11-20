@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -82,6 +83,26 @@ func UI(h http.Handler, path string) (int, string) {
 	defer r.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(r.Body, 4<<20))
 	return r.StatusCode, string(b)
+}
+
+// ServeUI serves the shell's own handler (the one the window uses) on a loopback port of its own and blocks until stdin closes or `limit` passes: a headless browser check (Python Playwright)
+// can then load exactly what the window loads. Prints one line `UI http://127.0.0.1:<port>/`. Nothing opens on a screen.
+func ServeUI(h http.Handler, limit time.Duration) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		fmt.Println("UI-ERROR", err)
+		return
+	}
+	srv := &http.Server{Handler: h}
+	go func() { _ = srv.Serve(l) }()
+	fmt.Printf("UI http://%s/\n", l.Addr().String())
+	done := make(chan struct{})
+	go func() { _, _ = io.Copy(io.Discard, os.Stdin); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(limit):
+	}
+	_ = srv.Close()
 }
 
 // RSSKB is the resident size of a process in KB (0 when unknown).
