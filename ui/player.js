@@ -101,7 +101,7 @@
             <div class="pl-row2">
             <div class="pl-snd" id="pl-snd"></div>
             <div class="pl-tools" role="group" aria-label="View tools">
-              <button type="button" class="btn" data-pl="lut" aria-pressed="false" title="Choose the LUT (L)">No LUT</button>
+              <button type="button" class="btn" data-pl="lut" aria-pressed="false" title="Choose the LUT (L)"><span class="pl-lutn">No LUT</span></button>
               <button type="button" class="btn pl-tg" data-pl="false" aria-pressed="false" title="False color (F)"><i class="ck" aria-hidden="true"></i><span>False color</span></button>
               <button type="button" class="btn pl-tg" data-pl="zebra" aria-pressed="false" title="Zebra (Z)"><i class="ck" aria-hidden="true"></i><span>Zebra</span></button>
               <button type="button" class="btn pl-tg" data-pl="peak" aria-pressed="false" title="Focus peaking (P)"><i class="ck" aria-hidden="true"></i><span>Peaking</span></button>
@@ -489,8 +489,8 @@
     const btn = (k, l, dis) => `<button type="button" role="radio" class="pl-sb" data-src="${k}" aria-checked="${eff === k}" ${dis ? 'disabled' : ''} title="${esc(dis ? noRecWhy : l + ': ' + sub[k])}"><b>${l}</b><small class="sr">${esc(sub[k])}</small></button>`;
     $('#pl-snd', p.root).innerHTML = `<div class="pl-src" role="radiogroup" aria-label="Sound source (A)">${btn('camera', 'Camera')}${btn('recorder', 'Recorder', !hasRec())}${btn('both', 'Both', !hasRec())}</div>`;
     const row = (t, name, line) => `<div class="pl-trk" data-trk="${t.key}"><button type="button" class="btn pl-mute" data-mute="${t.key}" aria-pressed="${t.mute}" title="${t.mute ? 'Unmute' : 'Mute'} this track" aria-label="Mute ${esc(name)}">${t.mute ? 'Muted' : 'On'}</button>
-      <div class="pl-tn"><b class="mono">${esc(name)}</b><span class="small muted">${esc(line)}</span></div><span class="mtr" data-mtr="${t.key}" aria-hidden="true"><i></i></span></div>`;
-    $('#pl-tracks', p.root).innerHTML = row(p.cam, p.cam.label, 'Camera sound, in the picture file') + (p.rec.length ? p.rec.map((t) => row(t, t.label, `${t.kind === 'camera_wav' ? 'Camera WAV' : 'Recorder'} · ${t.method || 'linked'} · ${t.offS != null ? 'offset ' + fmtOff(t.offS, t.sr, p.fps) : 'offset unknown'}${t.st === 'loading' ? ' · loading' : t.st === 'failed' ? ' · could not load' : ''}`)).join('') : `<div class="small muted">${esc(noRecWhy)}</div>`);
+      <div class="pl-tn" title="${esc([].concat(line).join(' · '))}"><b class="mono">${esc(name)}</b>${[].concat(line).map((l) => `<span class="small muted pl-ln">${esc(l)}</span>`).join('')}</div><span class="mtr" data-mtr="${t.key}" aria-hidden="true"><i></i></span></div>`;
+    $('#pl-tracks', p.root).innerHTML = row(p.cam, p.cam.label, 'Camera sound, in the picture file') + (p.rec.length ? p.rec.map((t) => row(t, t.label, [`${t.kind === 'camera_wav' ? 'Camera WAV' : 'Recorder'} · ${t.method || 'linked'}${t.st === 'loading' ? ' · loading' : t.st === 'failed' ? ' · could not load' : ''}`, t.offS != null ? 'offset ' + fmtOff(t.offS, t.sr, p.fps) : 'offset unknown'])).join('')       /* two deliberate lines, each kept on ONE line: no lone "fr)" on a line of its own */ : `<div class="small muted">${esc(noRecWhy)}</div>`);
     drawWaves(p);
   }
   /* a small waveform under each recorder track once its file is decoded (peaks per pixel column, drawn in the page ink) */
@@ -558,12 +558,13 @@
   function guides() {
     const p = P; if (!p) return; const g = $('#pl-guides', p.root), v = view(), W = v.pw, H = v.ph, a = W / H, cfg = p.cfg, F = frames();     /* W, H: the size of the (zoomed) picture, so every line sits on it */
     if (!W || !H) return; const rects = F.map(([s, r]) => { let w, h, x, y; if (r >= a) { w = W; h = W / r; x = 0; y = (H - h) / 2; } else { h = H; w = H * r; y = 0; x = (W - w) / 2 + ((cfg.off && cfg.off[s]) || 0) * (W - w) / 2; } return { s, x, y, w, h }; });
-    rects.forEach((q, i) => { q.r = rects.slice(0, i).some((o) => Math.abs(o.y - q.y) < 24 && Math.abs(o.x - q.x) < 80); });   /* two label tabs closer than a tab: the later one hangs on the right */
+    /* the label tab sits INSIDE the frame line at its TOP RIGHT, never at the top left where a burned-in timecode or name usually is; two tabs closer than a tab (same corner) stack downward, one tab lower each (q.k) */
+    rects.forEach((q, i) => { q.k = rects.slice(0, i).filter((o) => Math.abs(o.y - q.y) < 24 && Math.abs((o.x + o.w) - (q.x + q.w)) < 80).length; });
     const act = rects.find((q) => q.s === cfg.active) || rects[0] || { x: 0, y: 0, w: W, h: H };
     const px = (q) => `left:${q.x.toFixed(1)}px;top:${q.y.toFixed(1)}px;width:${q.w.toFixed(1)}px;height:${q.h.toFixed(1)}px`;
     let h = '';
     if (rects.length && cfg.op.mask > 0) h += `<div class="ov-mask" style="${px(act)};--ma:${cfg.op.mask / 100}"></div>`;
-    h += `<div class="ov-lines" style="--lo:${cfg.op.lines / 100}">${rects.map((q) => { const drag = q.w < W - 1; return `<div class="ov-fr ${colOf(q.s)}" style="${px(q)}"><button type="button" class="ov-lab${drag ? ' drag' : ''}${q.r ? ' r' : ''}" data-ovdrag="${esc(q.s)}" ${drag ? `title="Drag left or right (or Left / Right keys) to check a reframe"` : 'tabindex="-1"'} aria-label="${esc(q.s)} frame${drag ? ', adjustable' : ''}">${esc(q.s)}${drag ? ' &#8596;' : ''}</button></div>`; }).join('')}</div>`;
+    h += `<div class="ov-lines" style="--lo:${cfg.op.lines / 100}">${rects.map((q) => { const drag = q.w < W - 1; return `<div class="ov-fr ${colOf(q.s)}" style="${px(q)}"><button type="button" class="ov-lab${drag ? ' drag' : ''}${q.k ? ' stk' : ''}" style="--k:${q.k || 0}" data-ovdrag="${esc(q.s)}" ${drag ? `title="Drag left or right (or Left / Right keys) to check a reframe"` : 'tabindex="-1"'} aria-label="${esc(q.s)} frame${drag ? ', adjustable' : ''}">${esc(q.s)}${drag ? ' &#8596;' : ''}</button></div>`; }).join('')}</div>`;
     let gr = ''; const L = (cls, st) => `<i class="${cls}" style="${st}"></i>`;
     if (cfg.thirds) for (let k = 1; k < 3; k++) { gr += L('gv', `left:${(act.x + act.w * k / 3).toFixed(1)}px;top:${act.y}px;height:${act.h}px`); gr += L('gh', `top:${(act.y + act.h * k / 3).toFixed(1)}px;left:${act.x}px;width:${act.w}px`); }
     if (cfg.cross) { const cx = act.x + act.w / 2, cy = act.y + act.h / 2; gr += L('gh cr', `left:${(cx - 14).toFixed(1)}px;top:${cy.toFixed(1)}px;width:28px`) + L('gv cr', `left:${cx.toFixed(1)}px;top:${(cy - 14).toFixed(1)}px;height:28px`); }
@@ -657,7 +658,7 @@
     const sp = $('#pl-spd', r); sp.hidden = !(p.rate !== 1 || p.rev); sp.textContent = p.rev ? `${Math.abs(p.rev)}x back` : `${p.rate}x`;
     const csig = JSON.stringify(p.chapters || []) + n; if (p.csig !== csig) { p.csig = csig; $('.pl-chs', r).innerHTML = (p.chapters || []).map((c, i) => `<b style="left:${n > 1 ? (+c.start_frame || 0) / (n - 1) * 100 : 0}%" title="Chapter ${i + 1}: ${esc(String(c.file || '').split('/').pop())}"></b>`).join(''); }
     set('[data-pl="loop"]', p.loop); set('[data-pl="false"]', p.tool === 'false'); set('[data-pl="zebra"]', p.tool === 'zebra'); set('[data-pl="peak"]', p.peak); $$('.pl-tools [data-pl="sq"]', r).forEach((e) => e.setAttribute('aria-pressed', String((p.sq || 1) > 1))); set('[data-pl="split"]', p.split);
-    set('[data-pl="lut"]', lutActive() || (p.lutOn && !!p.lutName)); const lb = $('.pl-tools [data-pl="lut"]', r); lb.textContent = p.lutName || 'No LUT'; lb.title = (p.lutName ? `LUT: ${p.lutName}` : 'No LUT for this clip') + '. Click to choose (L)'; lb.setAttribute('aria-pressed', 'false'); $$('[data-pl="lut"]', r).forEach((e) => { e.disabled = !p.gl; });
+    set('[data-pl="lut"]', lutActive() || (p.lutOn && !!p.lutName)); const lb = $('.pl-tools [data-pl="lut"]', r); { const ln = $('.pl-lutn', lb); if (ln) ln.textContent = p.lutName || 'No LUT'; else lb.textContent = p.lutName || 'No LUT'; } lb.title = (p.lutName ? `LUT: ${p.lutName}` : 'No LUT for this clip') + '. Click to choose (L)'; lb.setAttribute('aria-pressed', 'false'); $$('[data-pl="lut"]', r).forEach((e) => { e.disabled = !p.gl; });
     const fsm = $('#pl-fsum', r), fl = frames().map((x) => x[0]).join(', '); if (fsm) fsm.textContent = fl; wipeSync();
     { const on = { lut: lutActive() || (p.lutOn && !!p.lutName), false: p.tool === 'false', zebra: p.tool === 'zebra', peak: !!p.peak };      /* the panel's check boxes follow the same state as the toolbar chips and the keys */
       $$('input[data-plck]', r).forEach((e) => { const s = !!on[e.dataset.plck]; e.checked = s; e.disabled = !p.gl; const sec = e.closest('.pl-sec'); if (sec) sec.toggleAttribute('data-off', !s); });

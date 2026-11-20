@@ -48,10 +48,10 @@ const DITWire = (() => {
       switch (b.op) {
         case 'add': return track(Object.assign({ action: 'add', kind: b.kind }, b.name ? { name: b.name } : {}, b.after ? { after_track: b.after } : {}));          // name + after_track: a track named after a dropped folder, directly under the hovered track
         case 'remove': case 'hide': return track({ action: 'remove', track: b.track });
-        case 'assign': return track({ action: 'assign', clips: keys(b.clips), track: b.track });
+        case 'assign': return track(Object.assign({ action: 'assign', clips: keys(b.clips), track: b.track }, b.soft ? { _soft: true } : {}));          // _soft: a FOLDER add / drop binds the track to its device and is NOT a hand placement (no lock, no "Placed by hand"); a single-clip drag stays a hand placement
         case 'sync': return track({ action: 'sync' });                                          // the Sync button: -> {ok, sync_seq, moves[], counts, unsynced, message}
         case 'sync-option': return track({ action: 'sync_option', option: 'sync_reorders', kind: b.kind, value: !!b.value });     // per kind, stored by the service (an Undo step in SYNC+): -> {sync_options}
-        case 'bind': return track({ action: 'assign', clips: keys(b.clips), track: b.track, whole_drop_sound: true });
+        case 'bind': return track(Object.assign({ action: 'assign', clips: keys(b.clips), track: b.track, whole_drop_sound: true }, b.soft ? { _soft: true } : {}));
         case 'unbind': return track({ action: 'unbind', clips: keys(b.clips) });
         case 'release': return track({ action: 'release', clips: keys(b.clips) });
         case 'sort': return track({ action: 'sort' });

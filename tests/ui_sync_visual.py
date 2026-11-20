@@ -194,6 +194,26 @@ try:
     ok("redo-shows-the-servers-state-at-once", pg.locator('[data-lane="video|Camera 3"]').count() == 1, pg.locator(".ln-lane .ln-tn").all_inner_texts())
     pg.ctx.close()
 
+    # ================================================================ 4e. a FOLDER dropped from the clip browser is a SOFT placement (_soft: no lock, no "Placed by hand"); a single-clip drag still locks
+    svc = Service(); pg = env.sp(svc, reduced=True)
+    DROP = """(a) => { const dt = new DataTransfer(); dt.setData('application/x-dit-clips', '[]'); const el = document.elementFromPoint(a[0], a[1]);
+      ['dragover', 'drop'].forEach((t) => el.dispatchEvent(new DragEvent(t, {dataTransfer: dt, bubbles: true, cancelable: true, clientX: a[0], clientY: a[1]}))); }"""
+    FOLDER = """() => { const d = SYNCPLUS.state().lanes.state().d; const it = d.clips.filter(c => c.kind === 'video').slice(0, 2).map(c => ({key: c.key, kind: c.kind, name: c.name})); it.folder = 'Roll 9'; DITLanes.dragged = it; }"""
+    B = bb(pg, '[data-lane="video|B cam"]'); pg.evaluate(FOLDER); n0 = len(posts(svc, "/track"))
+    pg.evaluate(DROP, [900, B["y"] + 20]); pg.wait_for_timeout(500)
+    asg = [c for c in posts(svc, "/track")[n0:] if c.get("action") == "assign"]
+    ok("folder-drop-on-a-track-is-a-soft-assign", asg and asg[0].get("_soft") is True and asg[0].get("track") == T2, posts(svc, "/track")[n0:])
+    A = bb(pg, '[data-lane="video|A cam"]'); pg.evaluate(FOLDER); n0 = len(posts(svc, "/track"))
+    pg.evaluate("(a) => { const dt = new DataTransfer(); dt.setData('application/x-dit-clips', '[]'); document.elementFromPoint(a[0], a[1]).dispatchEvent(new DragEvent('dragover', {dataTransfer: dt, bubbles: true, cancelable: true, clientX: a[0], clientY: a[1]})); }", [900, A["y"] + 20]); pg.wait_for_timeout(300)
+    gb = bb(pg, ".ln-gtrk"); pg.evaluate(DROP, [900, gb["y"] + gb["height"] / 2]); pg.wait_for_timeout(700)
+    new = posts(svc, "/track")[n0:]
+    ok("folder-drop-on-the-ghost-adds-the-track-then-a-soft-assign", any(c.get("action") == "add" and c.get("after_track") == T1 for c in new) and any(c.get("action") == "assign" and c.get("_soft") is True for c in new), new)
+    n0 = len(posts(svc, "/track")); pg.evaluate("() => { DITLanes.dragged = null; }")
+    c0 = svc.c("A001C003")["name"]; drag(pg, "[data-key='1|A001C003']", 1000, bb(pg, '[data-lane="video|B cam"]')["y"] + 20)
+    one = [c for c in posts(svc, "/track")[n0:] if c.get("action") == "assign"]
+    ok("single-clip-drag-still-a-hand-placement-no-soft-flag", one and "_soft" not in one[0], posts(svc, "/track")[n0:])
+    pg.ctx.close()
+
     # ================================================================ 5. + buttons, new-track row opens, no strips
     svc = Service(); pg = env.sp(svc, reduced=False)
     ok("no-strips-no-fake-rows", pg.locator(".ln-strip, .ln-strips, .ln-new").count() == 0 and pg.locator("[data-addtrack]").count() == 2)

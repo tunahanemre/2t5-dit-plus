@@ -35,10 +35,10 @@
 .ov-mask{position:absolute;box-shadow:0 0 0 100vmax rgba(0,0,0,var(--ma,.6))}
 .ov-lines{opacity:var(--lo,1)}
 .ov-fr{position:absolute;border:2px solid var(--pc,var(--accent));box-shadow:0 0 0 1px rgba(0,0,0,.45)}
-.ov-lab{position:absolute;left:-2px;top:-2px;transform:translateY(-100%);height:18px;padding:0 6px;border:0;background:var(--pc,var(--accent));color:var(--on-pc);font:800 10px var(--mono);letter-spacing:.04em;pointer-events:none;white-space:nowrap}
+.ov-lab{position:absolute;right:-2px;top:-2px;transform:translateY(-100%);height:18px;padding:0 6px;border:0;background:var(--pc,var(--accent));color:var(--on-pc);font:800 10px var(--mono);letter-spacing:.04em;pointer-events:none;white-space:nowrap}
 .ov-lab.drag{pointer-events:auto;cursor:ew-resize;touch-action:none}
 .ov-fr .ov-lab{top:-2px;transform:none;margin-top:0}
-.ov-fr .ov-lab.r{left:auto;right:-2px}
+.ov-fr .ov-lab.stk{top:calc(-2px + var(--k,0) * 20px)}              /* the label tab is at the TOP RIGHT inside the frame line (a burned-in timecode lives at the top left); a second tab in the same corner sits one tab lower */
 .ov-grid{opacity:var(--go,1)}
 .ov-grid i{position:absolute;background:rgba(255,255,255,.7);box-shadow:0 0 0 1px rgba(0,0,0,.35)}.ov-grid .gv{width:1px}.ov-grid .gh{height:1px}.ov-grid .cr{background:#fff}
 .ov-grid .sf{position:absolute;outline:1px dashed rgba(255,255,255,.85);box-shadow:0 0 0 1px rgba(0,0,0,.4)}.ov-grid .sf span{position:absolute;right:4px;bottom:3px;font:700 9px var(--mono);color:#fff;text-shadow:0 0 3px #000}
@@ -86,6 +86,7 @@
 .pl-trk{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 10px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}.pl-trk:last-child{border-bottom:0}
 .pl-mute{min-height:30px;min-width:56px;font-size:11px}.pl-mute[aria-pressed=true]{background:var(--surface2);color:var(--faint);text-decoration:line-through}
 .pl-tn{display:flex;flex-direction:column;min-width:0}.pl-tn b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
+.pl-tn .pl-ln{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}      /* every line of a track is ONE line (an ellipsis, never a wrap that leaves "fr)" alone) */
 .mtr{grid-column:1/-1;display:block;height:6px;background:var(--track);overflow:hidden}.mtr i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--ok) 0 70%,var(--warn) 70% 90%,var(--bad) 90%);transition:width .08s linear}
 .pl-vg{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin:8px 0}
 .pl-vg>.small{align-self:center;min-width:56px}                       /* Zebra / Peaking names sit level with their button groups, not below them */
@@ -193,7 +194,8 @@ html.pl-open{overscroll-behavior:none}
 .pl-wipe:focus-visible .pl-wh{outline:2px solid var(--accent);outline-offset:2px}
 .pl-wlab{position:absolute;top:8px;z-index:5;max-width:50%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:2px 8px;background:rgba(0,0,0,.6);color:#fff;font:700 11px var(--mono);letter-spacing:.06em;text-transform:uppercase;pointer-events:none}
 .pl-wlab.l{left:8px}.pl-wlab.r{right:8px}
-.pl-tools [data-pl=lut]{max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pl-tools [data-pl=lut]{max-width:120px;overflow:hidden;white-space:nowrap}
+.pl-tools [data-pl=lut] .pl-lutn{display:block;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}      /* a long LUT name stays on ONE line and ends in an ellipsis (the button is a flex box: the ellipsis lives on the text's own box); the full name is the tooltip */
 .pl-keys{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 10px;margin:0;font-size:11.5px;color:var(--muted)}
 .pl-keys dt{margin:0}.pl-keys dd{margin:0;align-self:center}
 .pl-keys kbd{display:inline-block;min-width:22px;padding:1px 6px;border:1px solid var(--line2);background:var(--surface2);font:700 10.5px var(--mono);color:var(--ink);text-align:center}

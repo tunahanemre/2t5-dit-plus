@@ -779,10 +779,10 @@ const DITLanes = (() => {
           if (o.names) {                                                                    /* a folder dropped on the ghost track: the track is made named after the folder, directly under the hovered track (op add + after_track), then the clips go onto it */
             const r0 = await act({ op: 'add', kind, name: nm, after: o.afterKind === kind ? o.after : undefined }, { inv: (res) => [{ op: 'hide', track: res.track }], label: 'Added ' + nm });
             if (!r0) continue; const tid = r0.track && r0.track.id ? r0.track.id : r0.track; if (!tid) continue;
-            const r1 = await act({ op: 'assign', clips: clipsOf(arr), track: tid }, { inv: [{ op: 'release', clips: clipsOf(arr) }], label: 'Moved ' + nameOfs(arr), joinTo: r0._entry });
+            const r1 = await act(Object.assign({ op: 'assign', clips: clipsOf(arr), track: tid }, o.soft ? { soft: true } : {}), { inv: [{ op: 'release', clips: clipsOf(arr) }], label: 'Moved ' + nameOfs(arr), joinTo: r0._entry });
             if (r1) said.push(`Moved ${nameOfs(arr)} to ${nm}.`); continue;
           }
-          const r = await act(Object.assign({ op: 'assign', clips: clipsOf(arr), track: kind === 'video' ? 'new-video' : 'new-sound', name: nm }, o.after && o.afterKind === kind ? { after: o.after } : {}), { inv: (res) => [{ op: 'release', clips: clipsOf(arr) }, { op: 'hide', track: res.track }], label: 'Moved ' + nameOfs(arr) });
+          const r = await act(Object.assign({ op: 'assign', clips: clipsOf(arr), track: kind === 'video' ? 'new-video' : 'new-sound', name: nm }, o.after && o.afterKind === kind ? { after: o.after } : {}, o.soft ? { soft: true } : {}), { inv: (res) => [{ op: 'release', clips: clipsOf(arr) }, { op: 'hide', track: res.track }], label: 'Moved ' + nameOfs(arr) });
           if (r) said.push(`Moved ${nameOfs(arr)} to ${nm}.`);
         }
         if (said.length) say(said.join(' '), 'ok', true); return;
@@ -794,16 +794,16 @@ const DITLanes = (() => {
         if (bad && !snds.length) { say(T.refuse, 'bad'); return; }
         if (bad) note = ' ' + T.refuse;
         const prev = snds.map((i) => ({ key: i.key, track: (clip(i.key) || {}).track || null }));
-        const r = await act({ op: 'assign', clips: clipsOf(snds), track: t.id }, { inv: restore(prev), label: 'Moved ' + nameOfs(snds) });
+        const r = await act(Object.assign({ op: 'assign', clips: clipsOf(snds), track: t.id }, o.soft ? { soft: true } : {}), { inv: restore(prev), label: 'Moved ' + nameOfs(snds) });
         if (r) say(`Moved ${nameOfs(snds)} to ${t.name}.` + note, bad ? 'bad' : 'ok', true); return;
       }
       /* a camera track */
       const prevV = vids.map((i) => ({ key: i.key, track: (clip(i.key) || {}).track || null }));
       let did = '';
-      if (vids.length) { const r = await act({ op: 'assign', clips: clipsOf(vids), track: t.id }, { inv: restore(prevV), label: 'Moved ' + nameOfs(vids) }); if (r) did = `Moved ${nameOfs(vids)} to ${t.name}.`; }
+      if (vids.length) { const r = await act(Object.assign({ op: 'assign', clips: clipsOf(vids), track: t.id }, o.soft ? { soft: true } : {}), { inv: restore(prevV), label: 'Moved ' + nameOfs(vids) }); if (r) did = `Moved ${nameOfs(vids)} to ${t.name}.`; }
       if (snds.length && !mixed) {                                                                       /* a whole-sound drop is BOUND to the camera */
         const prevS = snds.map((i) => ({ key: i.key, bound: (clip(i.key) || {}).bound || null }));
-        const r = await act({ op: 'bind', clips: clipsOf(snds), track: t.id }, { inv: [{ op: 'unbind', clips: clipsOf(snds) }, ...prevS.filter((p) => p.bound).map((p) => ({ op: 'bind', clips: [p.key], track: p.bound }))], label: 'Bound ' + nameOfs(snds) });
+        const r = await act(Object.assign({ op: 'bind', clips: clipsOf(snds), track: t.id }, o.soft ? { soft: true } : {}), { inv: [{ op: 'unbind', clips: clipsOf(snds) }, ...prevS.filter((p) => p.bound).map((p) => ({ op: 'bind', clips: [p.key], track: p.bound }))], label: 'Bound ' + nameOfs(snds) });
         if (r) did = `Sound bound to camera ${t.name}.`;
       }
       if (did) say(did, 'ok', true);
@@ -881,9 +881,9 @@ const DITLanes = (() => {
     async function dropFolder(items, f, tg) {
       const p = folderPlan(tg, f); if (p.kind === 'none') return;
       const kinds = items.map((i) => i.kind);
-      if (p.kind === 'new') { await dropClips(items, 'new-' + (kinds.includes(p.afterKind) ? p.afterKind : kinds[0]), false, p); return; }
+      if (p.kind === 'new') { await dropClips(items, 'new-' + (kinds.includes(p.afterKind) ? p.afterKind : kinds[0]), false, Object.assign({}, p, { soft: true })); return; }       /* soft: a FOLDER drop binds the track to its device, it is not a hand placement (no lock), same as the Sync+ add; a single-clip drag still locks */
       const before = st.hist.length ? st.hist[st.hist.length - 1] : null;
-      await dropClips(items, p.track, false);
+      await dropClips(items, p.track, false, { soft: true });
       const mine = st.hist.length && st.hist[st.hist.length - 1] !== before ? st.hist[st.hist.length - 1] : null;      /* the assign this drop just made, when it made one */
       if (p.name && items.some((i) => i.kind === trk(p.track).kind)) await renameTrack(p.track, p.name, null, mine);        /* folders only: the track takes the folder's name, in place, in the SAME undo step */
     }
