@@ -16,7 +16,7 @@ _cache = {}
 
 
 def app_id():
-    if config.PLAYER_ONLY:
+    if getattr(config, "PLAYER_ONLY", False):
         return "player-plus"
     if config.SYNC_ONLY:
         return "sync-plus"

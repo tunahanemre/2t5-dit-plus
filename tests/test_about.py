@@ -3,7 +3,7 @@ import os
 
 import pytest
 
-from dit import about, config, playerplus
+from dit import about, config
 
 
 @pytest.fixture
@@ -29,7 +29,7 @@ def test_app_id_follows_the_service_mode(monkeypatch):
     monkeypatch.setattr(config, "SYNC_ONLY", True)
     assert about.app_id() == "sync-plus"
     monkeypatch.setattr(config, "SYNC_ONLY", False)
-    monkeypatch.setattr(config, "PLAYER_ONLY", True)
+    monkeypatch.setattr(config, "PLAYER_ONLY", True, raising=False)
     assert about.app_id() == "player-plus"
 
 
@@ -50,6 +50,7 @@ def test_no_notices_folder_means_an_empty_list(monkeypatch, tmp_path):
 
 def test_routes_and_health_flags(notices, monkeypatch):
     import server
+    playerplus = pytest.importorskip("dit.playerplus")           # the standalone Player+ service exists on the public line only
     assert playerplus.route_ok("GET", "/api/about") and playerplus.route_ok("GET", "/api/about/notice") and not playerplus.route_ok("POST", "/api/about")
     out = {fn.__name__: fn for _m, rx, fn in server.ROUTES if rx.pattern in ("^/api/about$", "^/api/about/notice$")}
     assert set(out) == {"_about", "_about_notice"}
@@ -58,8 +59,15 @@ def test_routes_and_health_flags(notices, monkeypatch):
     assert code == 200 and body == b"plain notice text\n" and ctype.startswith("text/plain")
     assert out["_about_notice"]({"name": "../x"}, None, None)[0] == 404
     hl = next(fn for _m, rx, fn in server.ROUTES if rx.pattern == "^/api/health$")
-    monkeypatch.setattr(config, "PLAYER_ONLY", True)
+    monkeypatch.setattr(config, "PLAYER_ONLY", True, raising=False)
     assert hl({}, None, None)["about"] is True and "update" not in hl({}, None, None)
-    monkeypatch.setattr(config, "PLAYER_ONLY", False)
+    monkeypatch.setattr(config, "PLAYER_ONLY", False, raising=False)
+    monkeypatch.setattr(config, "SYNC_ONLY", True)
+    assert hl({}, None, None)["about"] is True
+
+
+def test_sync_only_health_says_about(monkeypatch):
+    import server
+    hl = next(fn for _m, rx, fn in server.ROUTES if rx.pattern == "^/api/health$")
     monkeypatch.setattr(config, "SYNC_ONLY", True)
     assert hl({}, None, None)["about"] is True
