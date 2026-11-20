@@ -465,12 +465,17 @@ const DITLanes = (() => {
       return h('div', { class: 'ln-sec', role: 'presentation', 'data-sec': kind, style: `height:${ROWH.sec}px` },
         h('span', { class: 'ln-sect' }, h('span', { text: label }), h('button', { type: 'button', class: 'ln-add', 'data-addtrack': kind, 'aria-label': nm, title: nm }, ico(ICON.plus))));
     }
+    const ghostDevices = (t) => (t.kind === 'video' && st.fd && st.fd.devices && st.fd.devices.length > 1 ? st.fd.devices : []);
+    const ghostH = (t) => ROWH.new * Math.max(1, ghostDevices(t).length);
     /* the ghost track of a FOLDER drag: a dashed, semi-transparent row UNDER the hovered track, same kind, "Add a new track: <folder>". Only a drop on it makes a track. */
     function ghostRow(t, W) {
       const lt = E.inner.querySelector('.ln-lane .ln-t'), w = W || (lt ? parseInt(lt.style.width, 10) : 0) || 0;
-      return h('div', { class: 'ln-row ln-gtrk k-' + t.kind, role: 'presentation', 'data-ghost': t.kind, style: `height:${ROWH.new}px` },
+      const row = (label, attr) => h('div', { class: 'ln-row ln-gtrk k-' + t.kind, role: 'presentation', 'data-ghost': attr ? t.kind : null, style: `height:${ROWH.new}px` },
         h('div', { class: 'ln-h ln-gh', role: 'presentation' }, ico(ICON.plus), h('span', { class: 'ln-tn', text: 'New track' })),
-        h('div', { class: 'ln-t', style: `width:${w}px`, role: 'presentation' }, h('span', { class: 'ln-gt', text: 'Add a new track: ' + (st.fd ? st.fd.name : '') })));
+        h('div', { class: 'ln-t', style: `width:${w}px`, role: 'presentation' }, h('span', { class: 'ln-gt', text: label })));
+      const dv = st.fd ? ghostDevices(t) : [];
+      if (dv.length > 1) return h('div', { class: 'ln-gwrap', 'data-ghost': t.kind, role: 'presentation' }, dv.map((d) => row('Add a new track: ' + d, false)));      /* a folder with several cameras: one ghost row per camera */
+      return row('Add a new track: ' + (st.fd ? st.fd.name : ''), true);
     }
     function headerEl(t, rowKey) {
       const ro = (sp ? 'Remove' : 'Hide') + ' track';
@@ -500,7 +505,7 @@ const DITLanes = (() => {
       let y = ROWH.sec;
       const put = (t) => {
         const r = lane(t); E.inner.append(r); geo.set(t.id, { y, h: rowH(t) }); y += rowH(t);
-        if (st.fd && st.ghostAt === t.id && st.fd[t.kind]) { E.ghost = ghostRow(t, W); E.inner.append(E.ghost); y += ROWH.new; }      /* the ghost track under the hovered track (a folder drag only) */
+        if (st.fd && st.ghostAt === t.id && st.fd[t.kind]) { E.ghost = ghostRow(t, W); E.inner.append(E.ghost); y += ghostH(t); }      /* the ghost track under the hovered track (a folder drag only) */
       };
       E.inner.append(sec('CAMERAS', 'video')); cams.forEach(put);
       E.inner.append(sec('SOUND', 'sound')); y += ROWH.sec; snds.forEach(put);
@@ -816,7 +821,7 @@ const DITLanes = (() => {
     function hint(id) {
       if (st.fd && id && id !== 'ghost') { const t = trk(id); if (t) setGhost(id); }
       if (st.over === id) { dragHint(); return; }
-      st.over = id; $$('.ln-row', E.inner).forEach((r) => r.classList.toggle('over', !!id && (r.dataset.lane === id || (id === 'ghost' && r.dataset.ghost != null && r === E.ghost)))); $$('.ln-lt', E.inner).forEach((r) => r.classList.toggle('over', !!id && r.dataset.lane === id)); dragHint();
+      st.over = id; $$('.ln-row', E.inner).forEach((r) => r.classList.toggle('over', !!id && (r.dataset.lane === id || (id === 'ghost' && r === E.ghost)))); if (E.ghost) E.ghost.classList.toggle('over', id === 'ghost'); $$('.ln-lt', E.inner).forEach((r) => r.classList.toggle('over', !!id && r.dataset.lane === id)); dragHint();
     }
     function outline(on) { st.outline = !!on; E.wrap.classList.toggle('dropping', !!on); if (!on) { hint(null); if (!st.htmlDrag) folderDrag(null); } dragHint(); }
     /* the hint chip over the lanes during a drag: plain add for files, add-and-rename for a folder on a track, the new-track words on the ghost */
@@ -835,7 +840,8 @@ const DITLanes = (() => {
     /* ----- folder drag: the ghost track ----- */
     function slideRow(el, into) {
       if (!el) return; if (reduced() || !el.animate) { if (!into) el.remove(); return; }
-      const keys = into ? [{ height: '0px', opacity: 0, overflow: 'hidden' }, { height: ROWH.new + 'px', opacity: 0.6, overflow: 'hidden' }] : [{ height: ROWH.new + 'px', opacity: 0.6, overflow: 'hidden' }, { height: '0px', opacity: 0, overflow: 'hidden' }];
+      const hh = el.offsetHeight || ROWH.new, multi = el.classList.contains('ln-gwrap'), op = multi ? 1 : 0.6;
+      const keys = into ? [{ height: '0px', opacity: 0, overflow: 'hidden' }, { height: hh + 'px', opacity: op, overflow: 'hidden' }] : [{ height: hh + 'px', opacity: op, overflow: 'hidden' }, { height: '0px', opacity: 0, overflow: 'hidden' }];
       const a = el.animate(keys, { duration: GHOST_MS, easing: EASE, fill: into ? 'none' : 'forwards' });
       if (!into) a.finished.then(() => el.remove(), () => el.remove());
     }
@@ -852,15 +858,19 @@ const DITLanes = (() => {
     function folderDrag(f) {
       if (!f || !f.name) { if (st.fd) { st.fd = null; setGhost(null); st.over = null; $$('.ln-row.over,.ln-lt.over', E.inner).forEach((r) => r.classList.remove('over')); } dragHint(); return; }
       const v = f.video != null ? !!f.video : !(f.nVideo === 0), s = f.sound != null ? !!f.sound : !(f.nSound === 0);
-      if (st.fd && st.fd.name === String(f.name) && st.fd.video === v && st.fd.sound === s) return;
-      st.fd = { name: String(f.name), video: v, sound: s }; dragHint();
+      const dv = (Array.isArray(f.devices) ? f.devices : []).map((d) => cleanName(typeof d === 'string' ? d : d && d.name)).filter(Boolean);       /* the cameras found in the folder (the native hook sends devices:[...]) */
+      if (st.fd && st.fd.name === String(f.name) && st.fd.video === v && st.fd.sound === s && st.fd.devices.join('|') === dv.join('|')) return;
+      st.fd = { name: String(f.name), video: v, sound: s, devices: dv }; dragHint();
     }
     /* what a folder drop means. tg = targetAt(): the ghost -> a new track named after the folder, directly under the hovered track; a track -> add and rename it; anything else -> nothing.
        Returns { kind:'new'|'track'|'none', names:{video,sound}, after, afterKind, track, name } (the host turns it into its own call). */
     function folderPlan(tg, f) {
       const nm = cleanName(f && f.name), v = f.video != null ? !!f.video : !(f.nVideo === 0), s = f.sound != null ? !!f.sound : !(f.nSound === 0);
       const uniq = (b) => { let n = b || 'Folder', i = 2; const all = tracks().map((t) => t.name.toLowerCase()); while (all.includes(n.toLowerCase())) n = (b + ' ' + i++).slice(-32); return n; };
-      if (tg && tg.ghost) { const names = { video: uniq(nm), sound: uniq(v && s ? (nm + ' Audio').slice(0, 32) : nm) }; return { kind: 'new', names, after: tg.after, afterKind: tg.ghost, name: nm }; }
+      if (tg && tg.ghost) {
+        const names = { video: uniq(nm), sound: uniq(v && s ? (nm + ' Audio').slice(0, 32) : nm) }, fdv = (Array.isArray(f.devices) ? f.devices : []).map((d) => cleanName(typeof d === 'string' ? d : d && d.name)).filter(Boolean), dv = tg.ghost === 'video' && fdv.length > 1 ? fdv.map((d) => uniq(d)) : null;
+        return { kind: 'new', names, devices: dv, after: tg.after, afterKind: tg.ghost, name: nm };            /* devices: one new camera track per camera found in the folder, in order, under the hovered track */
+      }
       if (tg && tg.track && trk(tg.track)) return { kind: 'track', track: tg.track, name: nm };
       return { kind: 'none' };
     }

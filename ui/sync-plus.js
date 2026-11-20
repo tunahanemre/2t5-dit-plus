@@ -210,7 +210,7 @@
       if (d.folder && d.folder.name) {
         /* ONE folder dragged (the shell sends folder:{name, nVideo, nSound}): the ghost track makes a track named after the folder directly under the hovered track; a track's row adds the clips and renames it; elsewhere nothing */
         const p = P.lanes.folderPlan(tg, d.folder);
-        if (p.kind === 'new') target = { track_id: 'new-' + p.afterKind, name: p.names[p.afterKind], names: p.names, after: p.after, after_track: p.after };       /* the shell forwards after_track to POST /api/sp/add; the service names the track after the folder */
+        if (p.kind === 'new') target = { track_id: 'new-' + p.afterKind, name: p.names[p.afterKind], names: p.names, devices: p.devices, after: p.after, after_track: p.after };       /* the shell forwards after_track to POST /api/sp/add; the service names the track after the folder */
         else if (p.kind === 'track') { target = { track_id: p.track }; rename = p; }
         else target = 'none';
       }
@@ -224,6 +224,7 @@
     });
     onEvent('sync:dragover', (d) => { if (!d) { P.lanes.hint(null); P.lanes.folderDrag(null); return; } P.lanes.outline(true); P.lanes.folderDrag(d.folder || null); const tg = P.lanes.targetAt(d.x, d.y); P.lanes.hint(tg.track || null); });
     onEvent('sync:dragend', () => P.lanes.outline(false));
+    onEvent('sync:dragleave', () => { P.lanes.hint(null); P.lanes.outline(false); });                              /* the native Finder drag left the window: the ghost row and the lane highlight go */
     onEvent('sync:added', (d) => { P.lanes.outline(false); if (d) startBatch(d); });
     onEvent('sync:confirm', (d) => { P.lanes.outline(false); if (d) askDrive(d); });
     onEvent('sync:error', (d) => { say((d && (d.error || d.message)) || 'Could not add the files.', 'bad'); });
