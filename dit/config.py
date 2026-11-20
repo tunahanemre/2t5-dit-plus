@@ -190,6 +190,7 @@ DEFAULTS = {
     "locate_schedule": "any",           # any (default) | hours | manual
     "locate_hours": [],                 # [{"from":"HH:MM","to":"HH:MM","days":"all" or ["mon",...]}] (hours mode)
     "locate_model_dir": "",             # the model folder (owner-only)
+    "braw_runtime_dir": "",             # "Use a newer Blackmagic RAW from...": a folder that holds BlackmagicRawAPI.framework (one of the detected copies, dit/decoders.py braw_runtimes); empty = the copy bundled in the app. Owner only
     "locate_worker_python": "",         # interpreter with torch, transformers, Pillow (owner-only; empty = off)
     "locate_worker_cmd": [],            # TEST ONLY: a command that replaces the worker (owner-only)
     "locate_min_avail_gb": 12,          # memory needed to LOAD the model (measured peak of the model about 11 GB on a 24 GB Mac, plus 1)

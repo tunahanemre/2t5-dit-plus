@@ -177,7 +177,7 @@ PAGE_TOKEN = None if _pt == "off" else (_pt or __import__("secrets").token_urlsa
 OWNER_SETTINGS = {"telegram_mode", "nudge_on", "nudge_state", "drive_format_enabled", "card_format_allowed", "format_countdown_s", "tailnet_media", "slate_ai_provider", "slate_ai_mode", "slate_ai_base_url", "slate_ai_model", "slate_agent_fill", "drive_copy_enabled", "remote_actions", "export_folder",
                   "assets_url", "group_rotate", "group_rotate_days", "phone_lan", "phone_stale_hours", "phone_start_over",
                   "clearance_verify_max_hours", "day_close_requires_clearance", "decode_budget_min", "gap_alert_after_min", "timecode_mode", "sync_multicam", "media_mode",
-                  "locate_model_dir", "locate_worker_python", "locate_worker_cmd"}      # card-safety knobs and the ones that change deliverables: this Mac's own window only
+                  "locate_model_dir", "locate_worker_python", "locate_worker_cmd", "braw_runtime_dir"}      # card-safety knobs and the ones that change deliverables: this Mac's own window only
 _PAGE_PATH = re.compile(r"^/api/((project|report)/\d+/(delete|restore)|collections/\d+/(hide|restore)|job/\d+/discard-duplicate|job/\d+/(dismiss|undismiss|start-over)|mac/\d+/act|drives/k[0-9a-f]+/copy-again)$")
 # What goes into client deliverables (track names, multicam groups, hand sync): window-only on this Mac's own address, never over the tailnet even with remote actions on,
 # refused on a fenced machine (not an owner path, so the fence check below still applies).
@@ -674,6 +674,15 @@ def _update_status():
     except selfupdate.UpdateError as e:
         installable = e.code == "busy"                     # busy only waits; every other refusal means this copy cannot install
     return {"enabled": updates.enabled(s), "current": VERSION, "tag": r["tag"], "url": r["url"], "available": r["available"], "installable": bool(r["available"] and installable), "size": r.get("size", 0), "last_result": selfupdate.last_result()}
+
+
+@route("GET", "/api/braw/runtimes")
+def _braw_runtimes(q, body, h):
+    """The Blackmagic RAW copies this Mac can use, which one is in use, and the owner's choice ('Use a newer Blackmagic RAW from...': off by default). Reads files only."""
+    rts = decoders.braw_runtimes()
+    cur = decoders.braw_lib()
+    return {"runtimes": rts, "in_use": next((r["id"] for r in rts if r["dir"] == cur), None), "chosen": db.get_setting("braw_runtime_dir", "") or "",
+            "bundled": any(r["id"] == "bundled" for r in rts)}
 
 
 @route("GET", "/api/update")
@@ -2141,6 +2150,7 @@ def _set(q, body, h):
                     if not isinstance(cw, dict) or len(cw) > 200 or any(not isinstance(ck, str) or len(ck) > 200 or not isinstance(ce, dict) or any(
                             not isinstance(n, (int, float)) or isinstance(n, bool) or not 0 < n <= 5000 for n in (ce.get("w", []) if isinstance(ce.get("w", []), list) else [-1]) + list((ce.get("m") or {}).values() if isinstance(ce.get("m", {}), dict) else [-1])) for ck, ce in cw.items()):
                         raise ValueError("ui_layout cols is {list key: {w: [column widths in px]}} or {m: {column: px}}")
+            if k == "braw_runtime_dir" and (not isinstance(v, str) or (v and v not in [r["dir"] for r in decoders.braw_runtimes() if r["compatible"]])): raise ValueError("braw_runtime_dir is empty (the copy inside the app) or a Blackmagic RAW copy on this Mac that this app can use")
             if k in ("phone_lan", "phone_start_over", "remote_actions") and not isinstance(v, bool): raise ValueError("%s is on or off" % k)
             if k == "phone_stale_hours" and (isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or not 1 <= v <= 720): raise ValueError("phone_stale_hours is a number of hours, 1 to 720")
             if k in ("reserve_gb",) and (not isinstance(v, (int, float)) or v < 0): raise ValueError("reserve_gb must be a number of GB, 0 or more")

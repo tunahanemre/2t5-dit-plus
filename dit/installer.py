@@ -296,7 +296,11 @@ def install(app_path, *, consent=False, home=None, label=DEFAULT_LABEL, port=DEF
         os.makedirs(d, exist_ok=True)
     os.chmod(p["secrets"], 0o700)
     aside = copy_runtime(src, p)
-    pl = build_plist(p, label, port, extra_env)
+    extra = dict(extra_env or {})
+    fw = os.path.normpath(os.path.join(src, "..", "..", "Frameworks"))       # <App>.app/Contents/Frameworks: the unmodified Blackmagic RAW runtime shipped with the app, when it has one
+    if os.path.isdir(os.path.join(fw, "BlackmagicRawAPI.framework")):
+        extra.setdefault("DIT_BRAW_LIB", fw)
+    pl = build_plist(p, label, port, extra)
     if os.path.isfile(p["plist"]):                                   # an earlier plist is kept, renamed
         os.makedirs(p["removed"], exist_ok=True)
         os.rename(p["plist"], os.path.join(p["removed"], os.path.basename(p["plist"]) + "." + _stamp()))

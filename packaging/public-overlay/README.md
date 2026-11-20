@@ -14,7 +14,7 @@ For working DoPs and DITs. MIT licence. English only.
 - Makes offload reports (PDF, CSV, ALE), dailies and proxies with ffmpeg, and plays clips in the app.
 - Reads clapperboards (slates) and matches sound files to clips.
 - Four looks to choose from: Dark (the default), Light, Blue, or System (follows your Mac). The player, SYNC+ and the reports use the same look.
-- Optional: RED, ARRIRAW and Blackmagic RAW support, a second Mac, your iPhone as a second screen: watch the offload and, after a one-time pairing, control it (see [docs/PHONE.md](docs/PHONE.md); the same-Wi-Fi access is off until you switch it on in Setup, Phone, and Tailscale access works while Tailscale runs), messages to Telegram.
+- Optional: RED and ARRIRAW support, and Blackmagic RAW (.braw) files, a second Mac, your iPhone as a second screen: watch the offload and, after a one-time pairing, control it (see [docs/PHONE.md](docs/PHONE.md); the same-Wi-Fi access is off until you switch it on in Setup, Phone, and Tailscale access works while Tailscale runs), messages to Telegram.
 
 ## Requirements
 
@@ -26,8 +26,7 @@ For working DoPs and DITs. MIT licence. English only.
 | Python, ffmpeg, the program parts | included in the app. Nothing to install |
 | RED R3D (optional) | Rosetta, and the RED decoder, which the app downloads for you on request (about 216 MB) |
 | ARRIRAW (optional) | the ARRI decoder, which the app downloads on request (about 76 MB) |
-| Blackmagic RAW (optional) | Blackmagic's free Blackmagic RAW Player and SDK from their website |
-| Apple Command Line Tools (optional) | only for Blackmagic RAW until a prebuilt helper ships: `xcode-select --install` |
+| Blackmagic RAW (.braw) | included in the app (Blackmagic's own runtime). Nothing to install |
 
 ## Install
 
@@ -90,7 +89,8 @@ Card rules (folder layout, file names, sidecar files, serial numbers) are writte
 
 - Apple silicon and macOS 14 or later only. No Intel build, no Windows, no Linux.
 - Not notarized: macOS asks you to confirm the first start.
-- RED, ARRIRAW and Blackmagic RAW support needs each maker's own decoder or SDK, which you install or let the app fetch from the maker. They are not part of this repository.
+- RED and ARRIRAW support needs each maker's own decoder, which the app fetches from the maker on your request. It is not part of this repository.
+- Compatible with Blackmagic RAW: .braw files are read with Blackmagic's runtime version 4.3 that comes inside the app. Cameras that need a newer runtime are not read yet; if Blackmagic RAW Player has the same version of the runtime, you can choose it in Setup, Blackmagic RAW.
 - English only.
 - Camera rules are unverified against real cards for most cameras (see above).
 

@@ -14,6 +14,7 @@
 | ascmhl | 1.2 | MIT | ASC Media Hash List reference library. |
 | numpy | 2.2.6 | BSD 3-Clause | |
 | pyaaf2 | 1.7.1 | MIT | AAF export. |
+| Blackmagic RAW runtime (BlackmagicRawAPI.framework, unmodified and signed by Blackmagic, in Contents/Frameworks) | 4.3 | Blackmagic Design's Developer License Agreement for the Blackmagic RAW SDK (the redistributable API library, royalty-free); its licence texts are in `Contents/Resources/Notices/` | Reads .braw files. The app is compatible with Blackmagic RAW; it is not made or endorsed by Blackmagic Design. Our two small helpers are built against Blackmagic's public SDK interface; none of the SDK's headers, samples or documents are in this repository or in the app. |
 | Wails (Go) | 2.12.0 | MIT | The native window. Its Go dependencies (go-ansi-parser, slicer, u, pkg/browser, pkg/errors, uniseg, samber/lo, go-reflector, mimetype, golang.org/x/net, golang.org/x/text) are MIT, BSD or similar permissive licences; `app/go.sum` pins each one. |
 
 Version numbers follow `requirements.lock`, `app/go.mod` and `vendor/ffmpeg/MANIFEST.json` at the time of each release.
@@ -24,7 +25,6 @@ Version numbers follow `requirements.lock`, `app/go.mod` and `vendor/ffmpeg/MANI
 |---|---|---|
 | RED R3D decoder (REDline, part of REDCINE-X PRO) | RED's own download page, when you switch on RED support | RED's licence applies. We do not host or redistribute it. The app downloads it to your Mac, checks its SHA-256 and adjusts its library paths locally so it can run from the app's folder. |
 | ARRIRAW decoder (art-cmd, ARRI Reference Tool) | ARRI's own download page, when you switch on ARRIRAW support | ARRI's licence applies. Not hosted or redistributed by us. |
-| Blackmagic RAW | You install Blackmagic's free RAW Player and SDK yourself | Blackmagic's licence applies. The app's small helper compiles against the SDK on your Mac. **We do not ship a prebuilt helper**, because that would redistribute SDK source. |
 | LocateAnything model (optional "find objects" feature) | Its public page, when you press Set it up | Research, non-commercial licence. You accept it yourself when you set it up. Not in the download. |
 
 ## Not shipped

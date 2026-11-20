@@ -10,6 +10,8 @@ All notable changes to 2T5 DIT+. The format follows [Keep a Changelog](https://k
 - First public source release (pre-release line `0.x`). The repository carries the complete history, cleaned of private data.
 - Four looks: Dark (default), Light, Blue and System. The player, SYNC+ and the offload reports share them. New app icon.
 - A phone page for your iPhone (`/m`): watch the live view and, once paired, control offloads. Off until you switch it on; follows the same look. See `docs/PHONE.md`.
+- Blackmagic RAW (.braw) files are read out of the box: Blackmagic's own runtime (version 4.3) is inside the app. An optional "Use a newer Blackmagic RAW from..." choice in Setup uses the copy of Blackmagic RAW Player when it has the same version.
+- The Tailscale phone address works while Tailscale is running on the Mac (read-only until a phone is paired).
 - Once-a-day update check (it only tells you; installing is your click) and **Uninstall** in the app (nothing is deleted; your data stays unless you choose the Bin).
 - `THIRD-PARTY-NOTICES.md`: every bundled component with its licence, what is fetched on request, what is never shipped.
 

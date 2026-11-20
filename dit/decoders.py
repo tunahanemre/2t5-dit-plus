@@ -12,14 +12,14 @@
 Where the two tools live (checksum-pinned by vendor/decoders/MANIFEST.json, fetched by bin/fetch-decoders.sh, never in git): `$DIT_DECODERS_DIR`, else `<app>/vendor/decoders`,
 else the installer's `decoders` folder in Application Support (outside the app folder, so a redeploy keeps it). Offline-safe: nothing is fetched at run time.
 
-Resolve itself is never used as a decoder (a project is open in it). Nothing here signs up for anything: a missing decoder is reported with the page to get it from."""
+Resolve itself is never started as a decoder (a project is open in it); only its framework FILE can be chosen as the Blackmagic RAW runtime (setting braw_runtime_dir, off by default). Nothing here signs up for anything: a missing decoder is reported with the page to get it from."""
 from __future__ import annotations
 import glob, hashlib, json, os, re, shutil, subprocess, tempfile, threading
 from fractions import Fraction
 from . import config, meta, scratch
 
 SDK_ROOTS = ["/Applications/Blackmagic RAW/Blackmagic RAW SDK/Mac"]
-LIB_CANDIDATES = [r + "/Libraries" for r in SDK_ROOTS] + ["/Applications/Blackmagic RAW/Blackmagic RAW Player.app/Contents/Frameworks",
+LIB_CANDIDATES = [r + "/Libraries" for r in SDK_ROOTS] + ["/Applications/Blackmagic RAW/Blackmagic RAW Player.app/Contents/Frameworks", "/Applications/DaVinci Resolve/DaVinci Resolve.app/Contents/Frameworks",
                                                          "/Library/Application Support/Blackmagic Design/Blackmagic RAW"]
 _APP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DECODER_DIRS = [os.path.join(_APP, "vendor", "decoders"), os.path.join(os.path.expanduser("~"), "Library", "Application Support", "2T5-DIT", "decoders"),
@@ -61,11 +61,78 @@ def ffprobe():
 
 
 # ---------------------------------------------------------------------------------------------------------------- Blackmagic RAW
-def braw_lib():
-    """The folder that holds BlackmagicRawAPI.framework, or None."""
+_BRAW_NAMES = [("sdk", "Blackmagic RAW SDK", SDK_ROOTS[0] + "/Libraries"),
+               ("player", "Blackmagic RAW Player", "/Applications/Blackmagic RAW/Blackmagic RAW Player.app/Contents/Frameworks"),
+               ("resolve", "DaVinci Resolve", "/Applications/DaVinci Resolve/DaVinci Resolve.app/Contents/Frameworks")]
+
+
+def _fw_version(d):
+    """Version string of the BlackmagicRawAPI.framework in folder d (its Info.plist), or None."""
+    try:
+        import plistlib
+        with open(os.path.join(d, "BlackmagicRawAPI.framework", "Resources", "Info.plist"), "rb") as f:
+            return str(plistlib.load(f).get("CFBundleShortVersionString") or "") or None
+    except Exception:
+        return None
+
+
+def _major(v):
+    m = re.match(r"(\d+)", v or "")
+    return int(m.group(1)) if m else None
+
+
+def braw_helper_major():
+    """The major version of the Blackmagic RAW SDK our two helpers were compiled against (the build writes it to data/braw-sdk-version.txt; on a Mac that builds them on demand it is the installed SDK).
+    A framework of ANOTHER major version has a different interface and crashes a helper built for this one, so it is never used. None = unknown (nothing is ruled out)."""
+    try:
+        with open(os.path.join(_APP, "data", "braw-sdk-version.txt")) as f:
+            return _major(f.read().strip())
+    except OSError:
+        pass
+    return _major(_fw_version(SDK_ROOTS[0] + "/Libraries"))
+
+
+def braw_runtimes():
+    """Every BlackmagicRawAPI.framework this Mac can use, in the order they are tried: [{id, label, dir, version, compatible, why}]. 'bundled' is the unmodified copy inside the app (DIT_BRAW_LIB, set
+    by the installer); the others are the copies Blackmagic's own apps keep. Reading a framework file is all that happens: no other app is started."""
+    out, seen = [], set()
     env = os.environ.get("DIT_BRAW_LIB")
-    for d in ([env] if env else []) + LIB_CANDIDATES:
-        if d and os.path.isdir(os.path.join(d, "BlackmagicRawAPI.framework")):
+    hm = braw_helper_major()
+    for rid, label, d in ([("bundled", "The copy inside this app", env)] if env else []) + _BRAW_NAMES:
+        if d and d not in seen and os.path.isdir(os.path.join(d, "BlackmagicRawAPI.framework")):
+            seen.add(d)
+            v = _fw_version(d)
+            ok = hm is None or _major(v) in (None, hm)
+            out.append({"id": rid, "label": label, "dir": d, "version": v, "compatible": ok,
+                        "why": None if ok else "version %s is newer than the reader built into this app (version %s)" % (v, hm)})
+    return out
+
+
+def braw_override():
+    """The folder the owner chose with 'Use a newer Blackmagic RAW from...' (setting braw_runtime_dir), only while it is still one of the detected, compatible copies; else None (off by default)."""
+    try:
+        from . import db
+        want = db.get_setting("braw_runtime_dir", "") or ""
+    except Exception:
+        return None
+    if want and any(r["dir"] == want and r["compatible"] for r in braw_runtimes()):
+        return want
+    return None
+
+
+def braw_lib():
+    """The folder that holds BlackmagicRawAPI.framework, or None. Order: the owner's choice, the copy bundled in the app, then the compatible copies Blackmagic's own apps keep."""
+    ov = braw_override()
+    if ov:
+        return ov
+    env = os.environ.get("DIT_BRAW_LIB")
+    if env and os.path.isdir(os.path.join(env, "BlackmagicRawAPI.framework")):
+        return env
+    for r in braw_runtimes():
+        if r["compatible"] and r["dir"] != env:
+            return r["dir"]
+    for d in LIB_CANDIDATES:                         # a folder the table above does not name (a system-wide install)
+        if os.path.isdir(os.path.join(d, "BlackmagicRawAPI.framework")) and braw_helper_major() in (None, _major(_fw_version(d))):
             return d
     return None
 

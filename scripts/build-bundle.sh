@@ -115,11 +115,27 @@ done
 say "prebuilt helpers"
 mkdir -p "$RT/app/bin"
 swiftc -O -target arm64-apple-macos12.0 "$RT/app/tools/dit-slate-ocr.swift" -o "$RT/app/bin/dit-slate-ocr" 2>"$SCRATCH/swiftc.log" || { cat "$SCRATCH/swiftc.log" >&2; die "slate reader helper did not build"; }
+BRAW_SDK="${DIT_BRAW_SDK:-/Applications/Blackmagic RAW/Blackmagic RAW SDK}"
+BRAW_FW=""; BRAW_VER=""
 if [ -n "${DIT_BRAW_PREBUILT_DIR:-}" ]; then
   for h in braw2raw dit-braw-frame; do [ -x "$DIT_BRAW_PREBUILT_DIR/$h" ] || die "$DIT_BRAW_PREBUILT_DIR/$h missing"; cp "$DIT_BRAW_PREBUILT_DIR/$h" "$RT/app/bin/$h"; done
   echo "BRAW helpers included from $DIT_BRAW_PREBUILT_DIR"
+elif [ -f "$BRAW_SDK/Mac/Include/BlackmagicRawAPI.h" ] && [ -f "$BRAW_SDK/Mac/Include/BlackmagicRawAPIDispatch.cpp" ] && [ -d "$BRAW_SDK/Mac/Libraries/BlackmagicRawAPI.framework" ]; then
+  # The SDK on this build Mac gives (1) the headers and dispatch file our two small helpers are compiled with (the compiled helpers ship, the SDK files do NOT), and
+  # (2) Blackmagic's own signed BlackmagicRawAPI.framework, shipped UNMODIFIED inside the app (Contents/Frameworks). Nothing of the SDK goes into the repository.
+  BRAW_FW="$BRAW_SDK/Mac/Libraries/BlackmagicRawAPI.framework"
+  codesign --verify --deep --strict "$BRAW_FW" || die "the Blackmagic RAW framework in the SDK does not verify"
+  lipo -archs "$BRAW_FW/Versions/A/BlackmagicRawAPI" | grep -q arm64 || die "the Blackmagic RAW framework has no arm64 slice"
+  BRAW_VER="$(plutil -extract CFBundleShortVersionString raw "$BRAW_FW/Resources/Info.plist")"
+  INC="$BRAW_SDK/Mac/Include"
+  clang++ -std=c++17 -O2 -arch arm64 -mmacosx-version-min=11.0 -I"$INC" "$RT/app/tools/braw2raw.cpp" "$INC/BlackmagicRawAPIDispatch.cpp" -framework CoreFoundation -o "$RT/app/bin/braw2raw" 2>"$SCRATCH/braw.log" \
+    || { cat "$SCRATCH/braw.log" >&2; die "braw2raw did not build"; }
+  clang++ -std=c++17 -O2 -arch arm64 -mmacosx-version-min=11.0 -I"$INC" "$RT/app/tools/dit-braw-frame.cpp" "$INC/BlackmagicRawAPIDispatch.cpp" -framework CoreFoundation -framework CoreServices -framework ImageIO -o "$RT/app/bin/dit-braw-frame" 2>>"$SCRATCH/braw.log" \
+    || { cat "$SCRATCH/braw.log" >&2; die "dit-braw-frame did not build"; }
+  mkdir -p "$RT/app/data"; printf "%s\n" "$BRAW_VER" > "$RT/app/data/braw-sdk-version.txt"      # the helpers are built for this version: dit/decoders.py never uses a framework of another major version
+  echo "BRAW helpers built; Blackmagic RAW runtime $BRAW_VER from $BRAW_SDK will be bundled unmodified"
 else
-  echo "BRAW helpers NOT included (compile on the user's Mac from the Blackmagic SDK, as today)"
+  echo "BRAW helpers and runtime NOT included (no Blackmagic RAW SDK at $BRAW_SDK; set DIT_BRAW_SDK). A build without them reads no .braw files."
 fi
 
 # ---- 6. precompile (paths in the .pyc are made generic: no build-machine paths) -----------------------------------------------------
@@ -147,6 +163,14 @@ for f in LICENSE THIRD-PARTY-NOTICES.md; do
 done
 git -C "$REPO" show "HEAD:vendor/ffmpeg/COPYING.GPLv3" > "$APP/Contents/Resources/COPYING.GPLv3"
 [ -s "$APP/Contents/Resources/LICENSE" ] && [ -s "$APP/Contents/Resources/THIRD-PARTY-NOTICES.md" ] && [ -s "$APP/Contents/Resources/COPYING.GPLv3" ] || die "licence files missing from the bundle"
+if [ -n "$BRAW_FW" ]; then
+  # Blackmagic's framework, byte for byte (ditto keeps symlinks, the seal and the signature), and its two licence files in the notices folder. Never signed or edited here.
+  mkdir -p "$APP/Contents/Frameworks" "$APP/Contents/Resources/Notices"
+  ditto "$BRAW_FW" "$APP/Contents/Frameworks/BlackmagicRawAPI.framework"
+  cp "$BRAW_SDK/Documents/License.rtf" "$APP/Contents/Resources/Notices/Blackmagic-RAW-SDK-License.rtf"
+  cp "$BRAW_SDK/Documents/Third Party Licenses.rtf" "$APP/Contents/Resources/Notices/Blackmagic-RAW-Third-Party-Licenses.rtf"
+  [ "$(shasum -a 256 "$BRAW_FW/Versions/A/BlackmagicRawAPI" | cut -d' ' -f1)" = "$(shasum -a 256 "$APP/Contents/Frameworks/BlackmagicRawAPI.framework/Versions/A/BlackmagicRawAPI" | cut -d' ' -f1)" ] || die "the Blackmagic RAW framework was changed while copying"
+fi
 
 # ---- 7b. the two small companion apps, side by side in Contents/Resources: "2T5 DIT+ Player.app" and "2T5 SYNC+.app" -----------------------
 # dit/installer.py places them in ~/Applications at install; dit/filetypes.player_app() finds the Player here too. Built by their own scripts (each runs its Go tests).
@@ -190,13 +214,17 @@ fi
 
 # ---- 10. sign every Mach-O ad hoc, then the app -------------------------------------------------------------------------------------
 say "codesign (ad hoc)"
-"$RT/python/bin/python3.12" -I "$TOOLS" machos "$APP" | while read -r f; do codesign --force --timestamp=none -s - "$f" >/dev/null 2>&1 || { echo "codesign failed: $f" >&2; exit 1; }; done
+"$RT/python/bin/python3.12" -I "$TOOLS" machos "$APP" | grep -v "/Contents/Frameworks/BlackmagicRawAPI.framework/" | while read -r f; do codesign --force --timestamp=none -s - "$f" >/dev/null 2>&1 || { echo "codesign failed: $f" >&2; exit 1; }; done
 # Signing rewrites ffmpeg / ffprobe, and dit/meta.py re-hashes them against vendor/ffmpeg/MANIFEST.json at run time (tool() is None on a mismatch = no probe, frames, playback or exports).
 # So the bundle's own manifest now gets the POST-sign hash; the pre-sign pin stays in it as pre_sign_sha256 (it was only for the download check above).
 "$RT/python/bin/python3.12" -I "$TOOLS" ffpin "$RT" || die "could not pin ffmpeg after signing"
 for A in "2T5 DIT+ Player.app" "2T5 SYNC+.app"; do codesign --force --timestamp=none -s - "$APP/Contents/Resources/$A" >/dev/null; done      # inside-out: the companions first
 codesign --force --timestamp=none -s - "$APP" >/dev/null
 codesign --verify --deep --strict "$APP" && echo "signature ok"
+if [ -n "$BRAW_FW" ]; then      # Blackmagic's own signature must still be the one on the framework in the app (nothing re-signed it)
+  codesign -dv "$APP/Contents/Frameworks/BlackmagicRawAPI.framework" 2>&1 | grep -q "TeamIdentifier=9ZGFBWLSYP" || die "the Blackmagic RAW framework in the app lost its Blackmagic signature"
+  echo "Blackmagic RAW $BRAW_VER bundled unmodified, Blackmagic signature intact"
+fi
 say "tool check: meta.tool(ffmpeg) and meta.tool(ffprobe) must resolve inside the signed app (a -version run is not enough)"
 "$RT/python/bin/python3.12" -I "$TOOLS" toolcheck "$RT" || die "ffmpeg / ffprobe do not resolve through dit.meta in the signed bundle (checksum mismatch after signing)"
 for A in "2T5 DIT+ Player.app" "2T5 SYNC+.app"; do codesign --verify --deep --strict "$APP/Contents/Resources/$A" && echo "$A signature ok"; done
