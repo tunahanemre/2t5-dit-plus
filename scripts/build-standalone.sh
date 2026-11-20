@@ -89,6 +89,28 @@ for f in ffmpeg ffprobe; do
   echo "$f ok  $(sum "$RT0/app/vendor/ffmpeg/$f")"
 done
 
+# ---- 1b. Blackmagic RAW (same way as scripts/build-bundle.sh): two small helpers built here from the SDK headers, and Blackmagic's own signed runtime shipped UNMODIFIED -----------------
+BRAW_SDK="${DIT_BRAW_SDK:-/Applications/Blackmagic RAW/Blackmagic RAW SDK}"
+BRAW_FW=""; BRAW_VER=""
+if [ -f "$BRAW_SDK/Mac/Include/BlackmagicRawAPI.h" ] && [ -f "$BRAW_SDK/Mac/Include/BlackmagicRawAPIDispatch.cpp" ] && [ -d "$BRAW_SDK/Mac/Libraries/BlackmagicRawAPI.framework" ]; then
+  say "Blackmagic RAW helpers (SDK at $BRAW_SDK)"
+  BRAW_FW="$BRAW_SDK/Mac/Libraries/BlackmagicRawAPI.framework"
+  codesign --verify --deep --strict "$BRAW_FW" || die "the Blackmagic RAW framework in the SDK does not verify"
+  lipo -archs "$BRAW_FW/Versions/A/BlackmagicRawAPI" | grep -q arm64 || die "the Blackmagic RAW framework has no arm64 slice"
+  BRAW_VER="$(plutil -extract CFBundleShortVersionString raw "$BRAW_FW/Resources/Info.plist")"
+  INC="$BRAW_SDK/Mac/Include"
+  mkdir -p "$SCRATCH/brawsrc" "$RT0/app/bin" "$RT0/app/data"
+  git -C "$REPO" archive HEAD tools/braw2raw.cpp tools/dit-braw-frame.cpp | tar -x -C "$SCRATCH/brawsrc"      # compiled here, never shipped as source
+  clang++ -std=c++17 -O2 -arch arm64 -mmacosx-version-min=11.0 -I"$INC" "$SCRATCH/brawsrc/tools/braw2raw.cpp" "$INC/BlackmagicRawAPIDispatch.cpp" -framework CoreFoundation -o "$RT0/app/bin/braw2raw" 2>"$SCRATCH/braw.log" \
+    || { cat "$SCRATCH/braw.log" >&2; die "braw2raw did not build"; }
+  clang++ -std=c++17 -O2 -arch arm64 -mmacosx-version-min=11.0 -I"$INC" "$SCRATCH/brawsrc/tools/dit-braw-frame.cpp" "$INC/BlackmagicRawAPIDispatch.cpp" -framework CoreFoundation -framework CoreServices -framework ImageIO -framework CoreGraphics -o "$RT0/app/bin/dit-braw-frame" 2>>"$SCRATCH/braw.log" \
+    || { cat "$SCRATCH/braw.log" >&2; die "dit-braw-frame did not build"; }
+  printf "%s\n" "$BRAW_VER" > "$RT0/app/data/braw-sdk-version.txt"      # the helpers are built for this version: dit/decoders.py never uses a framework of another major version
+  echo "BRAW helpers built; Blackmagic RAW runtime $BRAW_VER will be bundled unmodified"
+else
+  echo "BRAW helpers and runtime NOT included (no Blackmagic RAW SDK at $BRAW_SDK; set DIT_BRAW_SDK). These apps then read no .braw files."
+fi
+
 # ---- 2. the Go shells: tests once, then one build per app ------------------------------------------------------------------------------
 say "go test (shared child package and the two shells)"
 ( cd "$REPO/app" && DIT_NO_GUI_OPEN=1 DIT_NO_MACOS_NOTIFY=1 CGO_LDFLAGS="-framework UniformTypeIdentifiers" GOFLAGS=-mod=mod GOPROXY=off go test ./sa ./playerplus ./syncplus ) 2>&1 | grep -v "ld: warning" || die "go test failed"
@@ -125,6 +147,18 @@ selftest_sandbox() {   # $1 = app, $2 = exe name, $3 = label -> runs --selftest 
   cmp -s "$H.before" "$H.after" || { diff "$H.before" "$H.after" >&2 || true; die "a decoy of 2T5 DIT+ changed ($label)"; }
   echo "selftest ok ($label), decoys of DIT+ unchanged, no tripwire; sandbox HOME: $(find "$H" -mindepth 1 -maxdepth 3 -newer "$H.before" 2>/dev/null | wc -l | tr -d ' ') new paths"
   tail -n 1 "$out"
+}
+
+braw_check() {   # $1 = app, $2 = label: the bundled Blackmagic RAW runtime and helpers read the SDK's own sample clip (sandbox HOME, nothing outside the app but the sample, read only)
+  local app="$1" rt="$1/Contents/Resources/runtime" H="$B/sbhome-braw-$2" s="$BRAW_SDK/Media/sample.braw" out
+  mkdir -p "$H"
+  [ -f "$s" ] || { echo "BRAW: no sample.braw in the SDK: decoding was not exercised"; return 0; }
+  out="$(env -i HOME="$H" PATH=/usr/bin:/bin:/usr/sbin:/sbin PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$rt/app:$rt/site-packages" DIT_DATA="$H/d" DIT_STATE_DIR="$H/s" \
+    DIT_BRAW_LIB="$app/Contents/Frameworks" DIT_BRAW2RAW="$rt/app/bin/braw2raw" DIT_BRAW_FRAME="$rt/app/bin/dit-braw-frame" \
+    "$rt/python/bin/python3.12" -c 'import json,sys; from dit import decoders; i=decoders.braw_info(sys.argv[1]); print(json.dumps({"lib": decoders.braw_lib(), "can_decode": decoders.can_decode("braw"), "info": {k: i.get(k) for k in ("width","height","fps","frames")} if i else None}))' "$s")" || die "BRAW check could not run ($2)"
+  echo "BRAW check ($2): $out"
+  case "$out" in *'"can_decode": true'*'"width"'*) ;; *) die "the bundled Blackmagic RAW runtime did not read the SDK sample ($2)";; esac
+  case "$out" in *"$app/Contents/Frameworks"*) ;; *) die "the Blackmagic RAW runtime used is not the one inside the app ($2)";; esac
 }
 
 build_one() {   # $1 = player | sync
@@ -167,6 +201,14 @@ build_one() {   # $1 = player | sync
   done
   git -C "$REPO" show "HEAD:vendor/ffmpeg/COPYING.GPLv3" > "$APP/Contents/Resources/COPYING.GPLv3"
   [ -s "$APP/Contents/Resources/COPYING.GPLv3" ] || die "the GPL text for the bundled ffmpeg is missing"
+  if [ -n "$BRAW_FW" ]; then
+    # Blackmagic's framework, byte for byte (ditto keeps symlinks, the seal and the signature), and its two licence files in the notices folder. Never signed or edited here.
+    mkdir -p "$APP/Contents/Frameworks" "$APP/Contents/Resources/Notices"
+    ditto "$BRAW_FW" "$APP/Contents/Frameworks/BlackmagicRawAPI.framework"
+    cp "$BRAW_SDK/Documents/License.rtf" "$APP/Contents/Resources/Notices/Blackmagic-RAW-SDK-License.rtf"
+    cp "$BRAW_SDK/Documents/Third Party Licenses.rtf" "$APP/Contents/Resources/Notices/Blackmagic-RAW-Third-Party-Licenses.rtf"
+    [ "$(sum "$BRAW_FW/Versions/A/BlackmagicRawAPI")" = "$(sum "$APP/Contents/Frameworks/BlackmagicRawAPI.framework/Versions/A/BlackmagicRawAPI")" ] || die "the Blackmagic RAW framework was changed while copying"
+  fi
 
   say "[$DISPLAY] manifest and macOS floor"
   local TOOLS="$REPO/packaging/bundle_tools.py"
@@ -179,7 +221,7 @@ build_one() {   # $1 = player | sync
   plutil -lint "$APP/Contents/Info.plist" >/dev/null
 
   say "[$DISPLAY] leak scan"
-  local LEAKS=0 PATFILE="$REPO/packaging/leak-patterns.txt" PATS=() l
+  local LEAKS=0 PATFILE="${DIT_LEAK_PATTERNS:-$REPO/packaging/leak-patterns.txt}" PATS=() l
   if [ -f "$PATFILE" ]; then
     while IFS= read -r l; do case "$l" in ""|"#"*) ;; *) PATS+=("$l");; esac; done < "$PATFILE"
   else
@@ -191,13 +233,30 @@ build_one() {   # $1 = player | sync
     echo "DIT_ALLOW_LEAKS=1: this is a build of the PRIVATE line ($(grep -c . "$D/leakscan.txt") scan lines, $D/leakscan.txt). DO NOT PUBLISH IT; publish only a build made from the public export."
   fi
 
-  say "[$DISPLAY] sign every Mach-O, then the app (identity the app signing identity, via sign.sh)"
+  say "[$DISPLAY] second scan (scripts/standalone-scan.py: e-mail, home paths, tailnet addresses, the maintainer's own lists)"
+  local SCANARGS=() sf
+  for sf in ${DIT_SCAN_PATTERNS:-}; do SCANARGS+=(--patterns "$sf"); done      # the maintainer's private lists, outside the tree (space-separated file paths)
+  if ! "$PYB" -I "$REPO/scripts/standalone-scan.py" "$APP" ${SCANARGS[@]+"${SCANARGS[@]}"} > "$D/scan-own.txt" 2>&1; then
+    LEAKS=1
+    if [ "${DIT_ALLOW_LEAKS:-0}" != "1" ]; then head -n 40 "$D/scan-own.txt" >&2; die "the second scan found names, addresses or paths inside the app ($D/scan-own.txt). Nothing was packaged"; fi
+  fi
+  head -n 4 "$D/scan-own.txt"
+
+  say "[$DISPLAY] sign every Mach-O, then the app (via the signing helper DIT_SIGN_SCRIPT)"
   local LIST=() f
-  while IFS= read -r f; do LIST+=("$f"); done < <("$RT/python/bin/python3.12" -I "$TOOLS" machos "$APP")
+  while IFS= read -r f; do LIST+=("$f"); done < <("$RT/python/bin/python3.12" -I "$TOOLS" machos "$APP" | grep -v "/Contents/Frameworks/BlackmagicRawAPI.framework/")      # Blackmagic's runtime is never re-signed
   bash "$SIGN" "${LIST[@]}" > "$D/sign.log" 2>&1 || { tail -n 5 "$D/sign.log" >&2; die "signing a Mach-O failed"; }
   # Signing rewrites ffmpeg / ffprobe, and dit/meta.py re-hashes them against vendor/ffmpeg/MANIFEST.json at run time: the bundle's manifest gets the POST-sign hash (the pre-sign pin stays as pre_sign_sha256).
   "$RT/python/bin/python3.12" -I "$TOOLS" ffpin "$RT" || die "could not pin ffmpeg after signing"
-  bash "$SIGN" "$APP" >> "$D/sign.log" 2>&1 || die "signing the app failed"
+  if [ -n "$BRAW_FW" ]; then
+    # the signing helper also re-signs a framework it finds inside the app: not allowed for Blackmagic's runtime. The outer bundle is signed directly with the identity (no --deep, so nested code is left as it is).
+    [ -n "${DIT_SIGN_IDENTITY:-}" ] || die "DIT_SIGN_IDENTITY (the signing identity name) must be set when the app carries Blackmagic's runtime"
+    codesign --force --preserve-metadata=entitlements --sign "$DIT_SIGN_IDENTITY" "$APP" >> "$D/sign.log" 2>&1 || die "signing the app failed"
+    codesign -dv "$APP/Contents/Frameworks/BlackmagicRawAPI.framework" 2>&1 | grep -q "TeamIdentifier=9ZGFBWLSYP" || die "the Blackmagic RAW framework in the app lost its Blackmagic signature"
+    echo "Blackmagic RAW $BRAW_VER bundled unmodified, Blackmagic signature intact"
+  else
+    bash "$SIGN" "$APP" >> "$D/sign.log" 2>&1 || die "signing the app failed"
+  fi
   if grep -q "AD HOC" "$D/sign.log"; then echo "WARNING: some files were signed ad hoc, not with the 2T5 identity (see $D/sign.log)"; fi
   codesign --verify --deep --strict "$APP" && echo "signature ok"
   if codesign -dv --verbose=4 "$APP" 2>&1 | grep -E 'flags=.*runtime' >/dev/null; then die "the hardened-runtime flag is set (it must not be: the bundled python loads its own libraries)"; fi
@@ -205,6 +264,10 @@ build_one() {   # $1 = player | sync
 
   say "[$DISPLAY] --selftest from the signed app (sandbox HOME with decoys of DIT+)"
   selftest_sandbox "$APP" "$EXE" "$P-app"
+  if [ -n "$BRAW_FW" ]; then braw_check "$APP" "$P-app" | tee "$D/braw-check.txt"; fi
+  say "[$DISPLAY] second scan again, after signing (the signature blobs carry the signing certificate's name)"
+  "$PYB" -I "$REPO/scripts/standalone-scan.py" "$APP" ${SCANARGS[@]+"${SCANARGS[@]}"} > "$D/scan-own-postsign.txt" 2>&1 || echo "post-sign scan has hits: see $D/scan-own-postsign.txt"
+  head -n 6 "$D/scan-own-postsign.txt"
 
   say "[$DISPLAY] dmg"
   ln -s /Applications "$D/dmgroot/Applications"
@@ -230,6 +293,8 @@ build_one() {   # $1 = player | sync
     echo "python: $("$RT/python/bin/python3.12" -I -c 'import sys; print(sys.version.split()[0])')   source: $PYHOME"
     echo "ffmpeg: $("$RT/app/vendor/ffmpeg/ffmpeg" -version | head -1)"
     echo "go: $(go version)"
+    if [ -n "$BRAW_FW" ]; then echo "decoders: Blackmagic RAW $BRAW_VER bundled unmodified (Contents/Frameworks, notices in Contents/Resources/Notices) + helpers braw2raw, dit-braw-frame; RED (REDline) and ARRI (art-cmd) on demand"; else echo "decoders: none bundled (no Blackmagic RAW SDK on the build Mac); RED and ARRI on demand"; fi
+    echo "chip: arm64 only; python bundled: yes; ffmpeg + ffprobe bundled: yes"
     echo "wheels:"; sed -e 's/^#.*//' -e '/^$/d' "$REPO/packaging/standalone/$LOCK" | sed 's/^/  /'
     du -sk "$RT/python" "$RT/site-packages" "$RT/app" "$RT/app/vendor/ffmpeg" "$APP/Contents/MacOS" | sed 's/^/  KB /'
     codesign -dv --verbose=2 "$APP" 2>&1 | grep -E "Identifier|Authority|Signature|TeamIdentifier|flags" | sed 's/^/  /'

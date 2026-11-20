@@ -36,6 +36,16 @@
 	<array>
 		<dict>
 			<key>UTTypeIdentifier</key>
+			<string>com.blackmagic-design.braw</string>
+			<key>UTTypeDescription</key>
+			<string>Blackmagic RAW movie</string>
+			<key>UTTypeConformsTo</key>
+			<array><string>public.movie</string></array>
+			<key>UTTypeTagSpecification</key>
+			<dict><key>public.filename-extension</key><array><string>braw</string></array></dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
 			<string>com.red.r3d</string>
 			<key>UTTypeDescription</key>
 			<string>RED R3D movie</string>
@@ -79,6 +89,7 @@
 				<string>public.movie</string>
 				<string>public.mpeg-4</string>
 				<string>com.apple.quicktime-movie</string>
+				<string>com.blackmagic-design.braw</string>
 				<string>com.red.r3d</string>
 				<string>com.arri.ari</string>
 				<string>com.arri.arx</string>

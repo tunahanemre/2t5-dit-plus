@@ -125,6 +125,7 @@ type Child struct {
 }
 
 func isFile(p string) bool { st, err := os.Stat(p); return err == nil && st.Mode().IsRegular() }
+func isDir(p string) bool  { st, err := os.Stat(p); return err == nil && st.IsDir() }
 
 // FindRuntime: the runtime sits inside the app bundle: <App>.app/Contents/MacOS/<exe> -> Contents/Resources/runtime. RuntimeEnv-style overrides are for dev trees and tests only.
 func FindRuntime(exe string) string {
@@ -206,6 +207,15 @@ func (c *Child) BuildEnv(port int) []string {
 		"PYTHONPATH=" + filepath.Join(c.Runtime, "app") + string(os.PathListSeparator) + filepath.Join(c.Runtime, "site-packages"),
 	}
 	e = append(e, c.Spec.Extra...)
+	// Blackmagic RAW: the unmodified runtime in <App>.app/Contents/Frameworks and the two prebuilt helpers in the runtime, when the bundle has them (the same variables the DIT+ installer sets).
+	if fw := filepath.Join(c.Runtime, "..", "..", "Frameworks"); isDir(filepath.Join(fw, "BlackmagicRawAPI.framework")) {
+		e = append(e, "DIT_BRAW_LIB="+filepath.Clean(fw))
+	}
+	for _, h := range [][2]string{{"DIT_BRAW2RAW", "braw2raw"}, {"DIT_BRAW_FRAME", "dit-braw-frame"}} {
+		if f := filepath.Join(c.Runtime, "app", "bin", h[1]); isFile(f) {
+			e = append(e, h[0]+"="+f)
+		}
+	}
 	for _, k := range []string{"DIT_NO_GUI_OPEN", "DIT_NO_MACOS_NOTIFY"} {
 		if v := os.Getenv(k); v != "" {
 			e = append(e, k+"="+v)
