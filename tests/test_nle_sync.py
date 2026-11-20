@@ -38,9 +38,8 @@ def test_renamed_channels_reach_every_file_and_the_rename_warning_appears_once(s
     assert 'role="dialogue.Host"' in x
     e = run(scene, "edl")
     assert "1 Host" in open(e["files"][0]).read()
-    side = [p for p in r["files"] if p.endswith("names and angles.json")][0]
-    js = json.load(open(side))
-    assert any(c["name"] == "Host" for ch in js["channels"] for c in ch["channels"]) and "names_version" in js
+    assert [os.path.basename(p) for p in r["files"]] and not any(p.endswith((".json", ".py")) for p in r["files"])           # plain export: no side files
+    assert "Host" in open(r["files"][0], encoding="utf-8").read()
     # names=False keeps the file's own names and drops the warning
     q = run(scene, "premiere", names=False)
     assert not any(w.startswith("Channel names are renamed") for w in q["warnings"])
@@ -109,8 +108,6 @@ def test_multicam_groups_in_fcpxml_xmeml_edl_ale_and_json(scene):
     assert vnames[0].startswith("A cam | ") and vnames[1].startswith("CAMB | ")
     d = run(scene, "edl")
     assert "* MULTICAM GROUP Walk and talk ANGLE A cam" in open(d["files"][0]).read()
-    side = json.load(open([p_ for p_ in x["files"] if p_.endswith(".json")][0]))
-    assert side["groups"][0]["name"] == "Walk and talk" and [a["angle"] for a in side["groups"][0]["angles"]] == ["A cam", "CAMB"]
     off = run(scene, "premiere", multicam="off")
     assert "(multicam)" not in " ".join(s.findtext("name") for s in ET.parse(off["files"][0]).getroot().findall("project/children/sequence"))
     jobs = export.scope_jobs({"kind": "project", "id": PID()})[0]

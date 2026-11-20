@@ -94,7 +94,7 @@ def _scope(pid, body):
 
 
 def _opts(body):
-    keys = ("multicam", "names", "drift", "not_placed", "track_attr", "channels_on", "media", "omit_camera_sound", "one_per_rate")
+    keys = ("multicam", "names", "drift", "not_placed", "track_attr", "channels_on", "media", "omit_camera_sound", "one_per_rate", "unsynced_to_end")
     o = {k: body[k] for k in keys if k in body}
     o.setdefault("track_attr", True)                              # on by default in SYNC+ (spec 7.1)
     o.setdefault("media", db.get_setting("media_mode", "raw"))
@@ -113,8 +113,9 @@ def preview(pid, q):
     days, skipped, info = nle.collect(scope, opts)
     items = [i for v in days.values() for i in v]
     stem = _stem(pid)
-    files = {"resolve": ["%s - Resolve.xml" % stem, "%s - Resolve track names.py" % stem], "premiere": ["%s - Premiere.xml" % stem], "avid": ["%s.ale" % stem, "%s.aaf" % stem],
-             "fcpx": ["%s - Final Cut Pro.fcpxml" % stem], "edl": ["%s.edl" % stem]}[target] + ["%s - names and angles.json" % stem]
+    flavor = "fcpxml" if (q.get("resolve_flavor") == "fcpxml") else "xml"
+    files = {"resolve": ["%s - Resolve.%s" % (stem, flavor)], "premiere": ["%s - Premiere.xml" % stem], "avid": ["%s.ale" % stem, "%s.aaf" % stem],
+             "fcpx": ["%s - Final Cut Pro.fcpxml" % stem], "edl": ["%s.edl" % stem]}[target]        # only the timeline file(s): plain XML export
     rate_n = collections.Counter(i["fps"] for i in items)
     warns = []
 
@@ -178,7 +179,7 @@ def start(pid, body):
     free = guard.free_bytes(folder)
     if free is not None and free < 1.2 * (8 << 20):                       # the output is a few MB; the check exists mainly for the boot disk
         raise ValueError("There is not enough free space in that folder's drive.")
-    spec = {"target": target, "scope": _scope(pid, body), "folder": folder, "resolve_flavor": body.get("resolve_flavor") or "xmeml", "track_names_script": True,
+    spec = {"target": target, "scope": _scope(pid, body), "folder": folder, "resolve_flavor": body.get("resolve_flavor") or "xmeml",
             "path_prefix": body.get("path_prefix") or None, **_opts(body)}
     jid = "x" + secrets.token_hex(6)
     job = {"id": jid, "state": "running", "pct": 0.0, "files": [], "warnings": [], "recheck": "", "relink_note": "", "cancel": False, "pid": pid}

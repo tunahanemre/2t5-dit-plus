@@ -253,7 +253,7 @@ class Service:
             self.exp_polls += 1
             if self.exp_cancel: return ok({"id": "x1", "state": "cancelled"})
             if self.exp_polls < 3: return ok({"id": "x1", "state": "running", "pct": 40 * self.exp_polls})
-            return ok({"id": "x1", "state": "done", "pct": 100, "files": [{"name": "Session 1 - Resolve.xml", "path": "/tmp/x/Session 1 - Resolve.xml", "bytes": 10}, {"name": "Session 1 - names and angles.json", "path": "/tmp/x/n.json", "bytes": 5}],
+            return ok({"id": "x1", "state": "done", "pct": 100, "files": [{"name": "Session 1 - Resolve.xml", "path": "/tmp/x/Session 1 - Resolve.xml", "bytes": 10}],
                        "warnings": [], "recheck": "Sound offsets re-checked to the frame: all match.", "relink_note": "The project file points at your media where it is now. If you move the media, relink it in Resolve, Premiere or Avid."})
         if path == "/export/x1/cancel": self.exp_cancel = True; return ok({"ok": True})
         if path.startswith("/clip/") and path.endswith("/thumb"):

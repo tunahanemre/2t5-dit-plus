@@ -137,7 +137,7 @@ try:
 
     # export: preview, then a real export to a temp folder
     pg.locator("[data-act=export]").click(); pg.wait_for_timeout(1200)
-    ok("real-preview-files", pg.locator(".ex-fl li").count() >= 2 and any("names and angles.json" in x for x in pg.locator(".ex-fl li").all_inner_texts()), pg.locator(".ex-fl li").all_inner_texts())
+    ok("real-preview-files", pg.locator(".ex-fl li").count() >= 1 and not any(x.endswith((".json", ".py")) for x in pg.locator(".ex-fl li").all_inner_texts()), pg.locator(".ex-fl li").all_inner_texts())
     ok("real-preview-warnings-listed", pg.locator(".ex-w li").count() >= 1, pg.locator(".ex-w li").all_inner_texts())
     pg.locator("[data-browse]").first.click(); pg.wait_for_timeout(300)
     ok("real-browse-granted-folder", pg.locator("#ex-folder").input_value() == out, pg.locator("#ex-folder").input_value())
@@ -147,7 +147,7 @@ try:
         pg.wait_for_timeout(500)
     ok("real-export-result", pg.locator("[data-reveal]").count() >= 2, pg.locator(".dw-body").inner_text()[:300])
     files = sorted(os.listdir(out)); xml = [f for f in files if f.endswith(".xml")]
-    ok("real-export-files-on-disk", xml and any(f.endswith("names and angles.json") for f in files), files)
+    ok("real-export-files-on-disk", xml and not any(f.endswith((".json", ".py")) for f in files), files)
     if xml:
         text = open(os.path.join(out, xml[0]), encoding="utf-8").read()
         ok("real-xml-track-names-on-video-and-audio", text.count("MZ.TrackName") >= 3, text.count("MZ.TrackName"))
