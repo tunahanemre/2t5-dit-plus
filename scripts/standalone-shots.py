@@ -37,6 +37,8 @@ def ff(*a):
 port = free_port()
 home = os.path.join(work, "home")
 os.makedirs(home)
+os.makedirs(os.path.join(home, "Movies", "2T5 Player+"))      # the dialog's default folder ~/Movies/2T5 Player+/Exports needs its parent (this HOME is a temporary one)
+os.makedirs(os.path.join(home, "Movies", "2T5 Sync+"))
 env = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": home, "LANG": "en_US.UTF-8", spec[0]: "1", "DIT_STANDALONE_APP": "1", "DIT_DATA": data, "DIT_STATE_DIR": os.path.join(data, "state"),
        "DIT_DB_PATH": os.path.join(data, spec[2]), "DIT_STANDALONE_DIR": data, "DIT_TELEGRAM_ENV": os.path.join(data, "state", "none-t.env"), "DIT_REPL_TOKEN_FILE": os.path.join(data, "state", "none-r.env"),
        "DIT_PORT": str(port), "DIT_BIND_TAILNET": "0", "DIT_BIND_LAN": "0", "DIT_PARENT_PID": str(os.getpid()), "PYTHONNOUSERSITE": "1", "PYTHONDONTWRITEBYTECODE": "1",
@@ -174,27 +176,23 @@ try:
                     shots.append({"file": "player-05-sound-panel.png", "what": "the tools side panel with the Sound section: a camera track and an attached recorder file"})
                     print("shot player-05-sound-panel")
                 # playlist
-                page.locator("#sl-pl").click()
-                snap(page, "player-06-playlist", "the playlist drawer with two clips")
-                page.locator("#sl-pl").click()
+                if not page.locator("#sl-drawer").is_visible():        # the list is open by default; open it only when it is not
+                    page.locator("#sl-pl").click()
+                snap(page, "player-06-playlist", "the playlist with two clips")
                 # export
                 page.locator("#sl-ex").click()
                 snap(page, "player-07-export", "the export dialog")
-                for txt in ("Export", "Start", "Add to queue"):
-                    btn = page.get_by_role("button", name=txt, exact=False).last
-                    if btn.count():
-                        try:
-                            btn.click(timeout=2000)
-                            break
-                        except Exception:
-                            pass
                 try:
-                    page.wait_for_timeout(2500)
-                    page.wait_for_function("() => !/Running/i.test(document.body.innerText)", timeout=120000)      # innerText holds visible text only: done when no export says Running any more
+                    page.locator('[data-pxgo="now"]').last.scroll_into_view_if_needed()
+                    page.locator('[data-pxgo="now"]').last.click(timeout=5000)      # "Export now" in the dialog's footer
+                    page.wait_for_timeout(2000)
+                    page.get_by_text("done and verified").first.wait_for(state="visible", timeout=240000)      # the job card says so when the export is finished and checked
                 except Exception as e:
                     print("export wait:", str(e)[:200])
                 page.mouse.move(720, 450)
-                page.mouse.wheel(0, -3000)                  # the dialog back to its top
+                fin = page.get_by_text("done and verified").first
+                if fin.count():
+                    fin.scroll_into_view_if_needed()          # the progress and the finished files sit below the preview: show them
                 snap(page, "player-08-export-done", "an export finished: the files written and the checks")
 
             else:

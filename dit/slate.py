@@ -5,8 +5,8 @@ from __future__ import annotations
 import json, re
 from . import db, dual, node
 
-FIELDS = ("scene", "shot", "take", "roll", "camera", "episode", "flag", "circled", "label", "rating", "caption", "comment", "wild", "roomtone", "falsestart", "tc", "mos", "angle", "lane", "bound_angle")
-PLACEMENT_FIELDS = ("angle", "lane", "bound_angle")     # a HAND placement on a track (SYNC+ / DIT+ Sync lanes): present = locked against automatic sorting, cleared = automatic. Never mirrored to a linked clip.
+FIELDS = ("scene", "shot", "take", "roll", "camera", "episode", "flag", "circled", "label", "rating", "caption", "comment", "wild", "roomtone", "falsestart", "tc", "mos", "angle", "lane", "bound_angle", "soft")
+PLACEMENT_FIELDS = ("angle", "lane", "bound_angle", "soft")     # `soft` = "1": the placement came from adding / dropping a folder onto a track (the clip sits on it and binds the track to its device) and is NOT a hand lock. A HAND placement on a track (SYNC+ / DIT+ Sync lanes): present = locked against automatic sorting, cleared = automatic. Never mirrored to a linked clip.
 BOOL_FIELDS = ("flag", "circled", "wild", "roomtone", "falsestart", "mos")
 SHARED_WITH_PAIR = ("scene", "shot", "take", "episode", "flag", "circled", "label", "rating", "caption", "comment", "wild", "roomtone", "falsestart")   # an edit on a sound clip also lands on its linked video clips, and back
 LABELS = ["Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Pink", "Grey"]
