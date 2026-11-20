@@ -285,6 +285,125 @@ def _astart(a):
     return None
 
 
+def _trusted_time(c, tc_trust):
+    """Does this clip carry a time the production's clocks vouch for? Picture: a timecode (when the production jams it). Sound: its timecode. A creation time alone is NOT trusted."""
+    if c["kind"] == "video":
+        t, _fps, _d = avsync.video_tc(c)
+        return t is not None and tc_trust
+    t, _d = avsync.sound_tc(c)
+    return t is not None
+
+
+def _link_start(other_start, lk, other_is_video):
+    """Where the clip on the other side of a link starts, from the start of this side: a sound starts at (its picture's start - the offset); a picture at (its sound's start + the offset)."""
+    off = lk.get("offset_samples")
+    rate = lk.get("rate")
+    if other_start is None or off is None or not rate:
+        return None
+    return other_start - off / float(rate) if other_is_video else other_start + off / float(rate)
+
+
+def _place_starts(clips, groups, idx, by_key):
+    """{clip key: start in seconds of day} and the set of keys whose start is trusted or derived.
+    1. ANCHORS keep their timecode (picture and sound that carry a trusted one).
+    2. A sound linked to a known picture sits where its BEST link puts it (highest confidence; ties by clip key: never "the first link found").
+    3. Everything else is placed from its best link to a placed clip, best link first, until stable (chains: a DSLR linked to a recorder that is linked to the timecode camera).
+    4. A multicam group (cameras lined up by their shared audio) places the members that still have no place, measured from its best placed member; then 3 runs again.
+    A clip with only a creation time and no way to be placed keeps that time and is NOT known: it stays where it is, red (never a silent guess). Hand placements are about the track and are
+    not touched here."""
+    tc_trust = multicam._tc_trusted()
+    starts, known = {}, set()
+    for c in clips:
+        starts[c["key"]] = _vstart(c) if c["kind"] == "video" else _astart(c)
+        if _trusted_time(c, tc_trust):
+            known.add(c["key"])
+    kind = {c["key"]: c["kind"] for c in clips}
+
+    def links(k):
+        return (idx["video" if kind.get(k) == "video" else "sound"].get(k) or {}).get("links", [])
+
+    def conf(lk):
+        return float(lk.get("confidence") or 0)
+
+    def sounds_from_known_pictures():
+        for c in sorted((c for c in clips if c["kind"] == "sound"), key=lambda c: c["key"]):
+            best = None
+            for lk in links(c["key"]):
+                ok = (lk["other"]["job_id"], lk["other"]["rel"])
+                if ok not in known or not by_key.get(ok):
+                    continue
+                st = _link_start(starts.get(ok), lk, True)
+                if st is not None and (best is None or (-conf(lk), ok) < (-conf(best[1]), best[0])):
+                    best = (ok, lk, st)
+            if best and c["key"] not in done_sound:
+                starts[c["key"]] = best[2]
+                known.add(c["key"])
+                done_sound.add(c["key"])
+
+    def best_link_first():
+        changed = False
+        todo = {c["key"] for c in clips if c["key"] not in known}
+        while todo:
+            best = None
+            for k in sorted(todo):
+                for lk in links(k):
+                    ok = (lk["other"]["job_id"], lk["other"]["rel"])
+                    if ok not in known or ok not in starts:
+                        continue
+                    st = _link_start(starts.get(ok), lk, kind.get(k) == "sound")
+                    if st is None:
+                        continue
+                    cand = (-conf(lk), k, ok, st)
+                    if best is None or cand[:3] < best[:3]:
+                        best = cand
+            if best is None:
+                break
+            starts[best[1]] = best[3]
+            known.add(best[1])
+            todo.discard(best[1])
+            changed = True
+        return changed
+
+    def groups_for_the_rest():
+        changed = False
+        for gid in sorted(groups):
+            g = groups[gid]
+            members = [(m["vjob"], m["vrel"]) for m in g["members"]]
+            mm = {(m["vjob"], m["vrel"]): m for m in g["members"]}
+            ref = next((k for k in members if k in known and k in starts and k in tc_set), None) or next((k for k in members if k in known and k in starts), None)
+            if ref is None:
+                continue
+            zero = starts[ref] - mm[ref]["start_samples"] / multicam.G_RATE
+            for k in members:
+                if k not in known and k in starts:
+                    starts[k] = zero + mm[k]["start_samples"] / multicam.G_RATE
+                    known.add(k)
+                    changed = True
+        return changed
+    tc_set = set(known)
+    done_sound = set()
+    for _ in range(8):
+        before = len(known)
+        sounds_from_known_pictures()
+        best_link_first()
+        groups_for_the_rest()
+        if len(known) == before:
+            break
+    # a group none of whose members is placed by time or link keeps the old behavior: lined up from its anchor on that member's own (untrusted) time
+    for gid in sorted(groups):
+        g = groups[gid]
+        if any((m["vjob"], m["vrel"]) in known for m in g["members"]):
+            continue
+        anc = tuple(g["anchor"]) if g.get("anchor") else None
+        anchor = next((m for m in g["members"] if (m["vjob"], m["vrel"]) == anc), None) or (g["members"][0] if g["members"] else None)
+        if anchor and starts.get((anchor["vjob"], anchor["vrel"])) is not None:
+            zero = starts[(anchor["vjob"], anchor["vrel"])] - anchor["start_samples"] / multicam.G_RATE
+            for m in g["members"]:
+                if (m["vjob"], m["vrel"]) in starts:
+                    starts[(m["vjob"], m["vrel"])] = zero + m["start_samples"] / multicam.G_RATE
+    return starts, known
+
+
 def model(pid, day_id=None, roster=False):
     """The whole lanes picture of a project/session as plain dicts (no HTTP shape yet). roster=True (DIT+): the project's camera roster are camera tracks too, even when empty."""
     allc = avsync.load_clips(pid)
@@ -313,28 +432,7 @@ def model(pid, day_id=None, roster=False):
     tmap = take_map(allc)
     thumbs = thumb_paths(pid)
     by_key = {c["key"]: c for c in allc}
-    starts = {}
-    for c in clips:
-        starts[c["key"]] = _vstart(c) if c["kind"] == "video" else _astart(c)
-    # a multicam group lines its members up by their synced offsets (their own timecodes may not be jammed)
-    for gid, g in groups.items():
-        anc = tuple(g["anchor"]) if g.get("anchor") else None
-        anchor = next((m for m in g["members"] if (m["vjob"], m["vrel"]) == anc), None) or (g["members"][0] if g["members"] else None)
-        if anchor and starts.get((anchor["vjob"], anchor["vrel"])) is not None:
-            zero = starts[(anchor["vjob"], anchor["vrel"])] - anchor["start_samples"] / multicam.G_RATE
-            for m in g["members"]:
-                if (m["vjob"], m["vrel"]) in starts:
-                    starts[(m["vjob"], m["vrel"])] = zero + m["start_samples"] / multicam.G_RATE
-    # a sound file linked to a picture sits where the link puts it
-    for c in clips:
-        if c["kind"] != "sound":
-            continue
-        for lk in (idx["sound"].get(c["key"]) or {}).get("links", []):
-            v = by_key.get((lk["other"]["job_id"], lk["other"]["rel"]))
-            vs = starts.get(v["key"]) if v else None
-            if vs is not None and lk.get("offset_samples") is not None and lk.get("rate"):
-                starts[c["key"]] = vs - lk["offset_samples"] / float(lk["rate"])
-                break
+    starts, known = _place_starts(clips, groups, idx, by_key)
     dev_track = _bound_devices(clips, cam_audio, on_tracks) if fixed else {}
     tracks = {"video": collections.OrderedDict(), "sound": collections.OrderedDict()}
     no_track, no_match, blocks = [], [], []
