@@ -474,7 +474,7 @@ const DITLanes = (() => {
         h('div', { class: 'ln-h ln-gh', role: 'presentation' }, ico(ICON.plus), h('span', { class: 'ln-tn', text: 'New track' })),
         h('div', { class: 'ln-t', style: `width:${w}px`, role: 'presentation' }, h('span', { class: 'ln-gt', text: label })));
       const dv = st.fd ? ghostDevices(t) : [];
-      if (dv.length > 1) return h('div', { class: 'ln-gwrap', 'data-ghost': t.kind, role: 'presentation' }, dv.map((d) => row('Add a new track: ' + d, false)));      /* a folder with several cameras: one ghost row per camera */
+      if (dv.length > 1) return h('div', { class: 'ln-gwrap', 'data-ghost': t.kind, role: 'presentation' }, dv.map((d) => row('Add a new track: ' + st.fd.name + ' ' + d, false)));      /* a folder with several cameras: one ghost row per camera */
       return row('Add a new track: ' + (st.fd ? st.fd.name : ''), true);
     }
     function headerEl(t, rowKey) {
@@ -852,6 +852,7 @@ const DITLanes = (() => {
       if (old && old.isConnected) { old.removeAttribute('data-ghost'); old.classList.add('out'); slideRow(old, false); }
       if (!t || !st.fd || !st.fd[t.kind]) return;
       const lane = $('[data-lane="' + cssq(id) + '"]', E.inner); if (!lane) return;
+      $$('[data-ghost]', E.inner).forEach((e) => e.remove());                         /* never two ghost sets */
       st.ghostAt = id; E.ghost = ghostRow(t); lane.after(E.ghost); slideRow(E.ghost, true);
     }
     /* f: { name, video?: bool, sound?: bool } or { name, nVideo, nSound } (the shell's counts); null ends the drag */
@@ -861,6 +862,7 @@ const DITLanes = (() => {
       const dv = (Array.isArray(f.devices) ? f.devices : []).map((d) => cleanName(typeof d === 'string' ? d : d && d.name)).filter(Boolean);       /* the cameras found in the folder (the native hook sends devices:[...]) */
       if (st.fd && st.fd.name === String(f.name) && st.fd.video === v && st.fd.sound === s && st.fd.devices.join('|') === dv.join('|')) return;
       st.fd = { name: String(f.name), video: v, sound: s, devices: dv }; dragHint();
+      if (st.ghostAt) { const at = st.ghostAt; if (E.ghost) E.ghost.remove(); E.ghost = null; st.ghostAt = null; setGhost(at); }      /* a new payload at the same spot (2 cameras -> 1, or back): the ghost set is rebuilt from it, a stale row cannot stay */
     }
     /* what a folder drop means. tg = targetAt(): the ghost -> a new track named after the folder, directly under the hovered track; a track -> add and rename it; anything else -> nothing.
        Returns { kind:'new'|'track'|'none', names:{video,sound}, after, afterKind, track, name } (the host turns it into its own call). */
@@ -868,7 +870,7 @@ const DITLanes = (() => {
       const nm = cleanName(f && f.name), v = f.video != null ? !!f.video : !(f.nVideo === 0), s = f.sound != null ? !!f.sound : !(f.nSound === 0);
       const uniq = (b) => { let n = b || 'Folder', i = 2; const all = tracks().map((t) => t.name.toLowerCase()); while (all.includes(n.toLowerCase())) n = (b + ' ' + i++).slice(-32); return n; };
       if (tg && tg.ghost) {
-        const names = { video: uniq(nm), sound: uniq(v && s ? (nm + ' Audio').slice(0, 32) : nm) }, fdv = (Array.isArray(f.devices) ? f.devices : []).map((d) => cleanName(typeof d === 'string' ? d : d && d.name)).filter(Boolean), dv = tg.ghost === 'video' && fdv.length > 1 ? fdv.map((d) => uniq(d)) : null;
+        const names = { video: uniq(nm), sound: uniq(v && s ? (nm + ' Audio').slice(0, 32) : nm) }, fdv = (Array.isArray(f.devices) ? f.devices : []).map((d) => cleanName(typeof d === 'string' ? d : d && d.name)).filter(Boolean), dv = tg.ghost === 'video' && fdv.length > 1 ? fdv : null;
         return { kind: 'new', names, devices: dv, after: tg.after, afterKind: tg.ghost, name: nm };            /* devices: one new camera track per camera found in the folder, in order, under the hovered track */
       }
       if (tg && tg.track && trk(tg.track)) return { kind: 'track', track: tg.track, name: nm };
