@@ -2,8 +2,6 @@
 
 Watch your offloads from your phone and, once you pair it, control them. No App Store and no account: just an icon on your Home Screen.
 
-> Screenshots marked `[SHOT: ...]` are placeholders until the final pictures are taken.
-
 ## What your phone can do
 
 **Watch.** Progress, speed, time left and time elapsed of the running offload. Warnings as they happen (a drive filling up, a card pulled, a failed copy). When a job ends you see the verdict, and if something is wrong: **Not safe to clear this card yet**, with the reason.
@@ -20,7 +18,9 @@ Watch your offloads from your phone and, once you pair it, control them. No App 
 | **Start over** | For a stopped or failed job: begins a new job from the same card into a new folder. The old attempt stays as it is. Off until you allow it on the Mac. |
 | **Eject** | Powers down a drive so someone can pick it up, only when it is safe. |
 
-`[SHOT: the Live screen on an iPhone: progress, speed, time left, elapsed]`
+![The Live screen on an iPhone: progress, speed, time left and time elapsed](images/phone-live.png)
+
+![The phone's control buttons: Start offload, Restart, Retry and Eject](images/phone-controls.png)
 
 ## Set it up on the same Wi-Fi
 
@@ -33,8 +33,7 @@ Your phone and your Mac must be on the same Wi-Fi network. Nothing is reachable 
 5. In Safari tap **Share**, then **Add to Home Screen**. The icon is called **2T5 DIT+ LAN**. Open it.
 6. To control as well, pair the phone (next section).
 
-`[SHOT: the Mac's Setup, Phone screen with the switches, the address and the QR code]`
-`[SHOT: Safari Share sheet with "Add to Home Screen"]`
+![The Mac's Setup, Phone screen with the switches, the addresses and the QR codes](images/mac-setup-phone.png)
 
 ## Pair the phone (once per icon)
 
@@ -44,7 +43,7 @@ Your phone and your Mac must be on the same Wi-Fi network. Nothing is reachable 
 
 Each Home Screen icon is paired on its own. If you use both icons, pair both.
 
-`[SHOT: the pairing code on the Mac] [SHOT: the phone's More, This phone, Pair this phone]`
+![The pairing code on the Mac](images/mac-pairing-code.png)
 
 ## Use it from anywhere (Tailscale)
 
@@ -64,7 +63,7 @@ Both the Mac and the phone need internet for this. Over Tailscale a desktop brow
 2. Join the Mac to the iPhone's network.
 3. Follow the same-Wi-Fi steps above.
 
-Keep the phone awake and nearby: a hotspot uses battery and sleeps with the screen off. **TODO: still being tested with no cell signal at all.**
+Keep the phone awake and nearby: a hotspot uses battery and sleeps with the screen off.
 
 ## Two Macs
 
@@ -81,8 +80,6 @@ In **Setup**, **Phone**:
 - **Paired phones** table: click **Forget** next to a phone to unpair it at once. On the phone itself: **More**, **Forget this phone**. A forgotten phone can watch, but cannot control until it pairs again.
 - **Jobs removed from the list:** bring any job back here on the Mac at any time. On the phone you can undo within 5 minutes.
 
-`[SHOT: the Mac's Setup, Phone screen: the switches and the paired-phones table]`
-
 ## When the connection drops
 
 If the phone loses the Mac it shows **Live link lost. Reconnecting...** and the numbers dim. Buttons switch off. Numbers older than 90 seconds show a dash, never an old number that looks current.
@@ -98,6 +95,8 @@ Without internet, alerts do not reach your lock screen. The Mac still shows its 
 - **Eject** first shows **Safe to eject** or **Not safe yet: the reason**. It works only when nothing is reading or writing the drive, every copy on it is verified and no job still needs it. After it succeeds you see **the drive name: Safe to unplug.**
 - Signing a card as cleared is done on the Mac only, never from the phone.
 - Every confirmation names what it will touch, and **Cancel** is the highlighted choice.
+
+![The Eject confirmation on the phone](images/phone-eject.png)
 
 ## Troubleshooting
 
@@ -121,10 +120,3 @@ Each way in (same Wi-Fi, Tailscale) is its own icon with its own address. Open t
 
 **I lost my phone.**
 On the Mac, **Forget** it in the paired-phones table.
-
----
-
-### Open TODOs (remove before publishing)
-
-1. Hotspot with no cell signal: pending the on-set test.
-2. Real screenshots to replace every `[SHOT: ...]`.

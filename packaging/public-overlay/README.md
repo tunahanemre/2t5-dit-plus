@@ -14,7 +14,7 @@ For working DoPs and DITs. MIT licence. English only.
 - Makes offload reports (PDF, CSV, ALE), dailies and proxies with ffmpeg, and plays clips in the app.
 - Reads clapperboards (slates) and matches sound files to clips.
 - Four looks to choose from: Dark (the default), Light, Blue, or System (follows your Mac). The player, SYNC+ and the reports use the same look.
-- Optional: RED, ARRIRAW and Blackmagic RAW support, a second Mac, your iPhone as a second screen: watch the offload and, after a one-time pairing, control it (see [docs/PHONE.md](docs/PHONE.md); off until you switch it on in Setup, Phone), messages to Telegram.
+- Optional: RED, ARRIRAW and Blackmagic RAW support, a second Mac, your iPhone as a second screen: watch the offload and, after a one-time pairing, control it (see [docs/PHONE.md](docs/PHONE.md); the same-Wi-Fi access is off until you switch it on in Setup, Phone, and Tailscale access works while Tailscale runs), messages to Telegram.
 
 ## Requirements
 
@@ -56,7 +56,7 @@ Everything the app stores (database, reports, thumbnails, logs) lives in `~/Libr
 2. The card is read, never written.
 3. Every file is verified by reading it back.
 4. Copies are written only to drives you prepared. Prepare drive is the one function that erases a drive, and only one you choose, behind confirmations.
-5. No network service is on by default. The app listens on this Mac only.
+5. The app listens on this Mac only, apart from the optional phone access: the same Wi-Fi when you switch it on, and Tailscale when it is running. A phone controls nothing until you pair it with a code.
 
 ## For AI agents
 
