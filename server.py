@@ -6,7 +6,7 @@ import hashlib, json, logging, mimetypes, os, re, socket, subprocess, sys, threa
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from dit import syncplus, synclanes, syncroutes, syncexport, names
+from dit import syncplus, synclanes, syncroutes, syncexport, names, playerplus, appfence
 from dit import changetoken, firstrun, player, proxy, dailies, luts, power, decoders, homecopy, config, db, chain, notify, api, projects, reports, gear, audit, ident, cameras, diskindex, volumes, guard, repl, role, node, dual, calc, live, expect, reports2, logos, reports3, slate, slatereader, slateagent, slateai, export, joblog, wildcards, ale, csvout, clipmeta, choice, door, group, avsync, nle, standalone, clipsets, filmstrip, nleicons, fsbrowse, mediafacts, browserapi, activity, locate, locate_api, locate_sync, VERSION
 
 from dit import relink                                       # Relink Media
@@ -42,7 +42,7 @@ def _owner_path(path):
 def _live():
     """True only for a process that may act: a real Hub AND the primary role (a fenced machine is read-only from the moment it is fenced).
     SYNC+'s private service (DIT_SYNC_ONLY) has no role at all: it is always live, and its only credential is the shell token."""
-    if config.SYNC_ONLY:
+    if config.SYNC_ONLY or config.PLAYER_ONLY:
         return True
     return bool(getattr(HUB, "live", True)) and role.may_offload()
 
@@ -371,6 +371,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(404, {"error": "not found"})                    # SYNC+'s private service answers its own routes only (X1b walks the whole route table)
         if config.SYNC_ONLY and method == "GET" and not path.startswith("/api/") and path.rstrip("/") not in ("",) and not _sp_static_ok(path):
             return self._send(404, {"error": "not found"})
+        if config.PLAYER_ONLY and path.startswith("/api/") and not playerplus.route_ok(method, path):
+            return self._send(404, {"error": "not found"})                    # Player+'s private service answers its own routes only (an explicit allow-list, dit/playerplus.py)
+        if config.PLAYER_ONLY and method == "GET" and not path.startswith("/api/") and path.rstrip("/") not in ("",) and not playerplus.static_ok(path):
+            return self._send(404, {"error": "not found"})
         if not READY and path != "/api/health":
             return self._send(503, {"error": "starting: %s" % (BOOT["why"] or "please wait")}) if path.startswith("/api/") else self._static(path)
         if method == "GET" and path == "/_native/shell":     # the page asks once whether the Mac app's shell is in front (ui/links.js). Only the app answers 'yes' (X-DIT-Shell: 1); a browser gets an empty 'no' instead of a 404 in its console
@@ -597,7 +601,7 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
     def _static(self, path):
-        if path in ("/", ""): path = "/sync-plus.html" if config.SYNC_ONLY else "/index.html"
+        if path in ("/", ""): path = "/standalone.html" if config.PLAYER_ONLY else ("/sync-plus.html" if config.SYNC_ONLY else "/index.html")
         elif path in ("/m", "/m/"): path = "/m.html"            # the phone page: same server, same listeners, a read-only page
         elif path == "/m/sw.js": path = "/sw.js"                # kit service worker (round 2), served under /m/ so it can only control the phone page; the page CSP ('self') applies to it
         p = os.path.normpath(os.path.join(UI, path.lstrip("/")))
@@ -609,6 +613,11 @@ class Handler(BaseHTTPRequestHandler):
             with open(p, "rb") as f:
                 data = f.read().replace(b'content="2T5 DIT+"', b'content="2T5 DIT+ LAN"').replace(b'href="/m-manifest.json"', b'href="/m-manifest-lan.json"').replace(b"<title>2T5 DIT+</title>", b"<title>2T5 DIT+ LAN</title>")
             self._send(200, data, ct, extra=[("ETag", '"%x-%x-lan"' % (st.st_mtime_ns, st.st_size))], cache="no-cache")
+            return SENT
+        if config.STANDALONE_APP and os.path.basename(p) in appfence.BRANDED:      # the standalone apps show their own names (2T5 Player+, 2T5 Sync+) on the pages they share with the embedded copies
+            with open(p, "rb") as f:
+                data = appfence.brand(os.path.basename(p), f.read())
+            self._send(200, data, ct, extra=[("ETag", '"%x-%x-sa"' % (st.st_mtime_ns, len(data)))], cache="no-cache")
             return SENT
         return self._validated(p, st, ct, cookie=not self.read_only and PAGE_TOKEN is not None)
 
@@ -654,6 +663,8 @@ def _window_credential(q, body, h):
 
 @route("GET", "/api/health")
 def _health(q, body, h):
+    if config.PLAYER_ONLY:
+        return {"version": VERSION, **playerplus.health(READY)}                       # nothing else: no role, no volumes, no jobs
     if config.SYNC_ONLY:
         return {"ok": bool(READY), "version": VERSION, **syncplus.health()}         # nothing else: no role, no volumes, no jobs
     if not READY: return {"ok": False, "starting": BOOT["why"] or True, "version": VERSION, "role": role.role()}
@@ -3340,9 +3351,28 @@ def boot_sync_only():
     log.info("ready: SYNC+ service, data=%s", config.DATA)
 
 
+def boot_player_only():
+    """2T5 Player+'s private service (DIT_PLAYER_ONLY=1): the database (settings only) and a job worker for the decoder installs, NOTHING else. No chain.Hub (volume watcher, offload, card
+    formatting, drive eject), no diskindex, no dual, no repl, no role, no slate agent, no tailnet listener, no first-run check, no group, no home copy."""
+    global HUB, READY
+    from logging.handlers import RotatingFileHandler
+    playerplus.assert_fenced()                               # every state path inside the Player+ folder, or the service does not start
+    config.ensure_dirs()
+    logging.getLogger().addHandler(RotatingFileHandler(config.path("logs", "server.log"), maxBytes=5_000_000, backupCount=3))
+    syncplus.install_guards()                                # ffmpeg / ffprobe only ever open a file path (same whitelist as Sync+)
+    db.init()
+    HUB = playerplus.StubHub()
+    live.HUB = None
+    playerplus.start_worker()
+    READY = True
+    log.info("ready: Player+ service, data=%s", config.DATA)
+
+
 def boot():
     """Everything that needs the data volume and the role. Runs after the listeners are up; READY flips when it is done."""
     global HUB, IDX, READY, FMT
+    if config.PLAYER_ONLY:
+        return boot_player_only()
     if config.SYNC_ONLY:
         return boot_sync_only()
     from logging.handlers import RotatingFileHandler
@@ -3457,9 +3487,32 @@ def main_sync_only():
         time.sleep(3600)
 
 
+def main_player_only():
+    """Player+'s service: the port comes from the shell (an EPHEMERAL one, never 2560 or 2561), loopback only, no tailnet, no role. Token and nonce are written by dit/playerplus.start()."""
+    global READY, PORT
+    if int(os.environ.get("DIT_PORT", "-1")) in (2560, 2561, -1):
+        raise SystemExit("DIT_PLAYER_ONLY needs an ephemeral DIT_PORT from the shell (not 2560 or 2561)")
+    playerplus.assert_fenced()
+    READY = False
+    BOOT["why"] = "starting"
+    srv = serve("127.0.0.1", PORT, Handler)
+    PORT = srv.server_address[1]
+    playerplus.start(PORT)                                   # token, nonce, own port / pid files, parent watcher
+    try:
+        boot()
+    except Exception:
+        log.exception("Player+ service could not start")
+        playerplus.cleanup()
+        raise SystemExit(2)
+    while True:
+        time.sleep(3600)
+
+
 def main():
     global READY
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", handlers=[logging.StreamHandler()])
+    if config.PLAYER_ONLY:
+        return main_player_only()
     if config.SYNC_ONLY:
         return main_sync_only()
     if role.role() == "unconfigured" and os.environ.get("DIT_ROLE") in ("primary", "standby", "node"):

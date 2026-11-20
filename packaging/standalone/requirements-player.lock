@@ -1,0 +1,7 @@
+# 2T5 Player+: the Python parts it uses (a subset of requirements.lock, same pins). Everything else in requirements.lock belongs to offload, reports and MHL, which Player+ never runs:
+# lxml / ascmhl / click / pathspec / python-dateutil (MHL), reportlab (PDF reports), pyaaf2 (Avid export), requests / urllib3 / idna / charset-normalizer, tzdata, importlib_metadata / zipp / packaging.
+# certifi is kept for the one HTTPS download Player+ makes (a RAW decoder, checksum-verified). The --selftest of the built app proves this set is enough.
+certifi==2026.10.23
+numpy==2.2.6
+pillow==13.0.0
+xxhash==4.0.2

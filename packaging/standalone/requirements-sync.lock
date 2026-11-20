@@ -1,0 +1,8 @@
+# 2T5 Sync+: the Python parts it uses (a subset of requirements.lock, same pins). Everything else in requirements.lock belongs to offload, reports and MHL, which Sync+ never runs:
+# lxml / ascmhl / click / pathspec / python-dateutil (MHL), reportlab (PDF reports), requests / urllib3 / idna / charset-normalizer, tzdata, importlib_metadata / zipp / packaging.
+# pyaaf2 is kept for the Avid export (.aaf); certifi for the one HTTPS download a RAW decoder needs. The --selftest of the built app syncs a demo and exports it to prove this set is enough.
+certifi==2026.10.23
+numpy==2.2.6
+pillow==13.0.0
+pyaaf2==1.7.1
+xxhash==4.0.2

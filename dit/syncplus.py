@@ -82,6 +82,10 @@ def assert_fenced():
             raise RuntimeError("%s (%s) is outside the SYNC+ folder %s" % (name, p, root))
     if config.DATA_GUARD:
         raise RuntimeError("DIT_DATA_GUARD must not be set for SYNC+")
+    if config.STANDALONE_APP:                       # 2T5 Sync+ (standalone): the full fence, and its own decoder folder
+        from . import appfence
+        appfence.fence(root, "Sync+")
+        appfence.scope_decoders(root)
 
 
 def _write_private(path, data):
