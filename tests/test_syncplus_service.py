@@ -82,7 +82,7 @@ def test_x1b_every_other_route_answers_404(svc):
     server = svc.server
     n = 0
     for method, rx, fn in server.ROUTES:
-        if rx.pattern.startswith("^/api/sp/") or rx.pattern == "^/api/health$":
+        if rx.pattern.startswith("^/api/sp/") or rx.pattern in ("^/api/health$", "^/api/about$", "^/api/about/notice$"):
             continue
         path = sample(rx.pattern)
         if not rx.match(path):

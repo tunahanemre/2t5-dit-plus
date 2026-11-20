@@ -10,8 +10,10 @@ import (
 	"os"
 	"time"
 
+	"2t5-dit-app/aboutmenu"
 	"2t5-dit-app/winstate"
 	"github.com/wailsapp/wails/v2"
+	"github.com/wailsapp/wails/v2/pkg/menu"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/options/mac"
@@ -44,7 +46,16 @@ func main() {
 			os.Exit(code)
 		}
 	}
+	appMenu := menu.NewMenu()
+	appMenu.Append(aboutmenu.AppSubmenu("2T5 DIT+", a.getCtx, func() {
+		if c := a.getCtx(); c != nil {
+			wruntime.EventsEmit(c, "dit:about") // the page opens the same About card as Sync+ and Player+
+		}
+	}))
+	appMenu.Append(menu.EditMenu())
+	appMenu.Append(menu.WindowMenu())
 	opts := &options.App{
+		Menu:      appMenu,
 		Title:     "2T5 DIT+",
 		Width:     1280,
 		Height:    860,
