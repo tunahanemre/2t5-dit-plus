@@ -62,7 +62,7 @@ Walk limits: depth 8, 3,000 media files and 100,000 entries per drop, 20,000 med
 
 `POST /api/sp/refresh` `{session}` -> `{batch}` re-reads files whose size or mtime changed (`Changed since it was added` clears) and re-matches them.
 
-Shell events (Go shell, not HTTP; see `docs/sync-plus-shell.md`): `sync:drop {dropId,x,y,nVideo,nSound,nFolder}` -> the page answers `Shell.PlaceDrop(dropId, target)`; `sync:added {batch}` / `sync:error`; `sync:undo` / `sync:redo` (Cmd-Z; the page calls `Shell.TextFocus(bool)`); `sync:menu {id}`. The page tells the shell which session is open with `Shell.SetSession(id)`.
+Shell events (Go shell, not HTTP; see `docs/sync-plus-shell.md`): `sync:drop {dropId,x,y,nVideo,nSound,nFolder,folder?:{name,nVideo,nSound}}` (`folder` only when ONE folder was dropped; `sync:dragover` carries the same fields while a drag is over the window) -> the page answers `Shell.PlaceDrop(dropId, target)`; `sync:added {batch}` / `sync:error`; `sync:undo` / `sync:redo` (Cmd-Z; the page calls `Shell.TextFocus(bool)`); `sync:menu {id}`. The page tells the shell which session is open with `Shell.SetSession(id)`.
 
 ### 1.4 Lanes
 
@@ -170,6 +170,9 @@ Export file content (**structure only** until the editors have opened it):
 * xmeml: `MZ.TrackName` on every `<track>` (video AND audio) when `track_attr` (default **on** in SYNC+); the one place that writes it is `nle._track_el` (change the carrier there once PluralEyes' own XML is known). Sequence and group sequences start at timecode `01:00:00:00`. One video track per angle in a group sequence; each angle clip carries a `SYNC` clip marker, the sequence a `SYNC` marker at its start.
 * Mixed rates: the sequence rate is the most common clip rate; `one_per_rate: true` writes one sequence per rate instead.
 * Track names live in the XML only (`MZ.TrackName`); there is no side file.
+
+### About card (all three apps: DIT+, Sync+, Player+; )
+`GET /api/health` carries `about: true` (and `update: true` where an update check exists: DIT+). `GET /api/about` -> `{app: "dit-plus"|"sync-plus"|"player-plus", version, build, commit, components: [{name, version}] (Python, ffmpeg, Blackmagic RAW), notices: [{name, file}]}`. `GET /api/about/notice?name=<name>` -> the text of ONE bundled notice (`text/plain`; RTF files come back as plain text), read-only, only from `Contents/Resources/Notices` of the running app and only for a name `/api/about` lists (anything else is 404). Both are GET-only and answer in the fenced SYNC+ and Player+ services too.
 
 ## 2. DIT+ Sync tab additions (main server)
 

@@ -8,6 +8,10 @@ All notable changes to 2T5 DIT+. The format follows [Keep a Changelog](https://k
 
 ### Added
 - Two more downloads from the same source (all three need macOS 14 or later): **2T5 Player+** (a stand-alone clip player) and **2T5 Sync+** (sound and picture sync on lanes). Each has its own app, its own data folder and its own small private service; neither needs DIT+.
+- Sync+ and the DIT+ Sync tab settle clips visibly: press Sync and each clip slides to its place on its camera or sound track. A new session starts with one camera track and one sound track; Sync never makes or renames tracks. Clips that could not be synced stay on their track, marked red. Each kind (camera, sound) has a switch for whether Sync moves its clips.
+- Tracks: double-click a name to rename it. Drop a folder to make a track named after it (placed under the track you drop on), or onto a track to add its clips and rename it. One Undo step undoes the drop.
+- Timeline exports are plain: Resolve (`.xml` or `.fcpxml`), Premiere (`.xml`), Final Cut (`.fcpxml`), EDL (`.edl`), Avid (`.ale` and `.aaf`), the timeline file only. Track names travel inside the XML. An export option, "Unsynced clips at the end", writes clips with no sound linked after the last synced clip. Relinking is left to your editing software.
+- An About card (app menu, About 2T5 ...) in all three apps: version, build, bundled component versions (Python, ffmpeg, Blackmagic RAW) and the license texts that ship with the app.
 - First public source release (pre-release line `0.x`). The repository carries the complete history, cleaned of private data.
 - Four looks: Dark (default), Light, Blue and System. The player, SYNC+ and the offload reports share them. New app icon.
 - A phone page for your iPhone (`/m`): watch the live view and, once paired, control offloads. Off until you switch it on; follows the same look. See `docs/PHONE.md`.
