@@ -18,6 +18,7 @@
 #   DIT_ALLOW_DIRTY=1    build although tracked files have uncommitted changes (the build still uses HEAD, not your edits)
 set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SIGN="${DIT_SIGN_SCRIPT:-$HOME/signing/sign.sh}"      # the maintainer's signing helper: it signs every Mach-O and the app with the maintainer's own identity (set DIT_SIGN_SCRIPT to yours)
 WHICH="${1:-all}"
 case "$WHICH" in player|sync|all) ;; *) echo "usage: build-standalone.sh [player|sync|all]"; exit 2;; esac
 ASSETS="${DIT_ASSETS_FROM:-$REPO}"
@@ -35,7 +36,7 @@ sum() { shasum -a 256 "$1" | cut -d' ' -f1; }
 # ---- 0. preflight -----------------------------------------------------------------------------------------------------------------
 [ "$(uname -s)" = "Darwin" ] && [ "$(uname -m)" = "arm64" ] || die "this build is Apple silicon only (arm64)"
 for t in git go codesign hdiutil ditto rsync vtool lipo shasum curl plutil; do command -v "$t" >/dev/null || die "missing tool: $t"; done
-[ -x "$HOME/signing/sign.sh" ] || [ -f "$HOME/signing/sign.sh" ] || die "no the signing helper (the 2T5 signing identity)"
+[ -x "$SIGN" ] || [ -f "$SIGN" ] || die "no the signing helper (the 2T5 signing identity)"
 if [ -n "$(git -C "$REPO" status --porcelain --untracked-files=no)" ] && [ "${DIT_ALLOW_DIRTY:-0}" != "1" ]; then die "tracked files have uncommitted changes (commit, or set DIT_ALLOW_DIRTY=1)"; fi
 PYHOME="${DIT_PYTHON_HOME:-}"
 if [ -z "$PYHOME" ]; then
@@ -49,7 +50,7 @@ if otool -L "$PYHOME/bin/python3.12" | tail -n +2 | grep -E '/opt/homebrew|/usr/
 PYB="$PYHOME/bin/python3.12"
 mkdir -p "$B" "$SCRATCH" "$RT0" "$B/tmp"
 say "build $B  commit $BUILD_ID  python $PYHOME"
-bash "$HOME/signing/sign.sh" --prepare || true
+bash "$SIGN" --prepare || true
 
 # ---- 1. the common runtime (python, program files, ffmpeg), made once ------------------------------------------------------------------
 say "program files (git archive HEAD)"
@@ -193,10 +194,10 @@ build_one() {   # $1 = player | sync
   say "[$DISPLAY] sign every Mach-O, then the app (identity the app signing identity, via sign.sh)"
   local LIST=() f
   while IFS= read -r f; do LIST+=("$f"); done < <("$RT/python/bin/python3.12" -I "$TOOLS" machos "$APP")
-  bash "$HOME/signing/sign.sh" "${LIST[@]}" > "$D/sign.log" 2>&1 || { tail -n 5 "$D/sign.log" >&2; die "signing a Mach-O failed"; }
+  bash "$SIGN" "${LIST[@]}" > "$D/sign.log" 2>&1 || { tail -n 5 "$D/sign.log" >&2; die "signing a Mach-O failed"; }
   # Signing rewrites ffmpeg / ffprobe, and dit/meta.py re-hashes them against vendor/ffmpeg/MANIFEST.json at run time: the bundle's manifest gets the POST-sign hash (the pre-sign pin stays as pre_sign_sha256).
   "$RT/python/bin/python3.12" -I "$TOOLS" ffpin "$RT" || die "could not pin ffmpeg after signing"
-  bash "$HOME/signing/sign.sh" "$APP" >> "$D/sign.log" 2>&1 || die "signing the app failed"
+  bash "$SIGN" "$APP" >> "$D/sign.log" 2>&1 || die "signing the app failed"
   if grep -q "AD HOC" "$D/sign.log"; then echo "WARNING: some files were signed ad hoc, not with the 2T5 identity (see $D/sign.log)"; fi
   codesign --verify --deep --strict "$APP" && echo "signature ok"
   if codesign -dv --verbose=4 "$APP" 2>&1 | grep -E 'flags=.*runtime' >/dev/null; then die "the hardened-runtime flag is set (it must not be: the bundled python loads its own libraries)"; fi
