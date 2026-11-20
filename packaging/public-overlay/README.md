@@ -30,7 +30,7 @@ Install them the same way as DIT+: open the disk image, drag the app to Applicat
 | What | Needed |
 |---|---|
 | Mac | Apple silicon (M1 or later). Intel Macs are not supported |
-| macOS | 14 (Sonoma) or later |
+| macOS | 14 (Sonoma) or later, for DIT+, Player+ and Sync+ alike |
 | Disk space | about 300 MB for the app, plus room for your footage |
 | Python, ffmpeg, the program parts | included in the app. Nothing to install |
 | RED R3D (optional) | Rosetta, and the RED decoder, which the app downloads for you on request (about 216 MB) |

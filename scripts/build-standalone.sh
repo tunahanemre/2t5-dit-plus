@@ -98,12 +98,12 @@ if [ -f "$BRAW_SDK/Mac/Include/BlackmagicRawAPI.h" ] && [ -f "$BRAW_SDK/Mac/Incl
   codesign --verify --deep --strict "$BRAW_FW" || die "the Blackmagic RAW framework in the SDK does not verify"
   lipo -archs "$BRAW_FW/Versions/A/BlackmagicRawAPI" | grep -q arm64 || die "the Blackmagic RAW framework has no arm64 slice"
   BRAW_VER="$(plutil -extract CFBundleShortVersionString raw "$BRAW_FW/Resources/Info.plist")"
-  INC="$BRAW_SDK/Mac/Include"
+  INC="$BRAW_SDK/Mac/Include"; BRAW_DEF=""; case "$BRAW_VER" in 0.*|1.*|2.*|3.*|4.*|5.*) ;; *) BRAW_DEF="-DDIT_BRAW6";; esac      # SDK 6 and later: the audio callback is part of the interface
   mkdir -p "$SCRATCH/brawsrc" "$RT0/app/bin" "$RT0/app/data"
   git -C "$REPO" archive HEAD tools/braw2raw.cpp tools/dit-braw-frame.cpp | tar -x -C "$SCRATCH/brawsrc"      # compiled here, never shipped as source
-  clang++ -std=c++17 -O2 -arch arm64 -mmacosx-version-min=11.0 -I"$INC" "$SCRATCH/brawsrc/tools/braw2raw.cpp" "$INC/BlackmagicRawAPIDispatch.cpp" -framework CoreFoundation -o "$RT0/app/bin/braw2raw" 2>"$SCRATCH/braw.log" \
+  clang++ -std=c++17 -O2 -arch arm64 -mmacosx-version-min=11.0 $BRAW_DEF -I"$INC" "$SCRATCH/brawsrc/tools/braw2raw.cpp" "$INC/BlackmagicRawAPIDispatch.cpp" -framework CoreFoundation -o "$RT0/app/bin/braw2raw" 2>"$SCRATCH/braw.log" \
     || { cat "$SCRATCH/braw.log" >&2; die "braw2raw did not build"; }
-  clang++ -std=c++17 -O2 -arch arm64 -mmacosx-version-min=11.0 -I"$INC" "$SCRATCH/brawsrc/tools/dit-braw-frame.cpp" "$INC/BlackmagicRawAPIDispatch.cpp" -framework CoreFoundation -framework CoreServices -framework ImageIO -framework CoreGraphics -o "$RT0/app/bin/dit-braw-frame" 2>>"$SCRATCH/braw.log" \
+  clang++ -std=c++17 -O2 -arch arm64 -mmacosx-version-min=11.0 $BRAW_DEF -I"$INC" "$SCRATCH/brawsrc/tools/dit-braw-frame.cpp" "$INC/BlackmagicRawAPIDispatch.cpp" -framework CoreFoundation -framework CoreServices -framework ImageIO -framework CoreGraphics -o "$RT0/app/bin/dit-braw-frame" 2>>"$SCRATCH/braw.log" \
     || { cat "$SCRATCH/braw.log" >&2; die "dit-braw-frame did not build"; }
   printf "%s\n" "$BRAW_VER" > "$RT0/app/data/braw-sdk-version.txt"      # the helpers are built for this version: dit/decoders.py never uses a framework of another major version
   echo "BRAW helpers built; Blackmagic RAW runtime $BRAW_VER will be bundled unmodified"
@@ -216,6 +216,7 @@ build_one() {   # $1 = player | sync
   local FLOOR_LINE FLOOR
   FLOOR_LINE="$("$RT/python/bin/python3.12" -I "$TOOLS" floor "$RT" "$APP/Contents/MacOS/$EXE")"
   FLOOR="${FLOOR_LINE%% *}"
+  case "$FLOOR" in 1[0-3].*|[0-9].*|14) FLOOR="14.0"; FLOOR_LINE="14.0 (the one minimum macOS of the whole release: DIT+, Player+ and Sync+)";; esac      # one floor for all three apps (the Blackmagic RAW runtime needs 13.4, numpy 14)
   echo "macOS floor: $FLOOR  (set by ${FLOOR_LINE#* })"
   sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD_ID/" -e "s/__FLOOR__/$FLOOR/" "$REPO/packaging/standalone/$PLISTT" > "$APP/Contents/Info.plist"
   plutil -lint "$APP/Contents/Info.plist" >/dev/null
@@ -252,7 +253,8 @@ build_one() {   # $1 = player | sync
     # the signing helper also re-signs a framework it finds inside the app: not allowed for Blackmagic's runtime. The outer bundle is signed directly with the identity (no --deep, so nested code is left as it is).
     [ -n "${DIT_SIGN_IDENTITY:-}" ] || die "DIT_SIGN_IDENTITY (the signing identity name) must be set when the app carries Blackmagic's runtime"
     codesign --force --preserve-metadata=entitlements --sign "$DIT_SIGN_IDENTITY" "$APP" >> "$D/sign.log" 2>&1 || die "signing the app failed"
-    codesign -dv "$APP/Contents/Frameworks/BlackmagicRawAPI.framework" 2>&1 | grep -q "TeamIdentifier=9ZGFBWLSYP" || die "the Blackmagic RAW framework in the app lost its Blackmagic signature"
+    local FWSIG; FWSIG="$(codesign -dv "$APP/Contents/Frameworks/BlackmagicRawAPI.framework" 2>&1 || true)"      # into a variable: `grep -q` closing the pipe early would fail the pipeline under pipefail
+    case "$FWSIG" in *"TeamIdentifier=9ZGFBWLSYP"*) ;; *) die "the Blackmagic RAW framework in the app lost its Blackmagic signature";; esac
     echo "Blackmagic RAW $BRAW_VER bundled unmodified, Blackmagic signature intact"
   else
     bash "$SIGN" "$APP" >> "$D/sign.log" 2>&1 || die "signing the app failed"

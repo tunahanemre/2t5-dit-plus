@@ -187,6 +187,7 @@ TOOLS="$REPO/packaging/bundle_tools.py"
 "$RT/python/bin/python3.12" -I "$TOOLS" manifest "$RT" "$RT/MANIFEST.json" "$VERSION" "$BUILD_ID"
 FLOOR_LINE="$("$RT/python/bin/python3.12" -I "$TOOLS" floor "$RT" "$APP/Contents/MacOS/2T5DIT")"
 FLOOR="${FLOOR_LINE%% *}"
+case "$FLOOR" in 1[0-3].*|[0-9].*|14) FLOOR="14.0"; FLOOR_LINE="14.0 (the one minimum macOS of the whole release: DIT+, Player+ and Sync+)";; esac      # one floor for all three apps
 echo "macOS floor of the whole bundle: $FLOOR  (set by ${FLOOR_LINE#* })"
 sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD_ID/" -e "s/__FLOOR__/$FLOOR/" "$REPO/packaging/Info.plist.template" > "$APP/Contents/Info.plist"
 

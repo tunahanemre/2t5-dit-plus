@@ -18,7 +18,14 @@ GENERIC = {
     "tailnet address": rb"\b100\.(?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3}\b",
 }
 # (file suffix or path part, pattern name, exact bytes) that are known and harmless
-ALLOW = []
+ALLOW = [
+    ("tailnet address", b"100.64.0.0", "the start of the carrier-grade NAT range 100.64.0.0/10 that a tailnet uses: documentation and detection code, not an address"),
+    ("tailnet address", b"100.64.0.1", "the example address shown in a placeholder"),
+    ("tailnet address", b"100.64.0.2", "the second example address shown in a placeholder"),
+    ("home path", b"/Users/runner", "build path of a third-party wheel built on a hosted CI runner"),
+    ("home path", b"/Users/" + b"buildserver", "build path inside the pinned third-party ffmpeg binary"),
+    ("home path", b"/Users/" + b"Barney", "build path inside the python-build-standalone interpreter and its standard library"),
+]
 
 
 def load(files):
@@ -66,7 +73,7 @@ def main(argv):
             for name, rx in use:
                 for m in rx.finditer(data):
                     hit = m.group(0)
-                    if any(a[1] == name and a[2] == hit for a in ALLOW):
+                    if any(a[0] == name and a[1] == hit for a in ALLOW):
                         continue
                     groups[gname].append("%s  [%s]  %r" % (rel, name, hit[:80]))
                     break
