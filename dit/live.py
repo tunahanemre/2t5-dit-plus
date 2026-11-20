@@ -362,6 +362,8 @@ class Telemetry:
         # rate is the whole pipeline's: the card reader limits when the drives deliver about what the reader gives; otherwise the drive that kept the loop busiest limits.
         dl = [(r, m.now_mbs(now), (m.dur_total / m.own_s / 1e6) if m.own_s > 0.01 else 0.0) for r, m in wm.items() if m.total]
         best = max([x[1] for x in dl] + [0.0])
+        if rd <= 0.05 and best <= 0.05:
+            return None                           # nothing is moving (a finished or idle job): no "limited by ... 0.0 MB/s"
         if not dl or rd <= 0 or rd_cap <= 0 or best >= 0.85 * rd_cap:
             return {"text": "reader %d MB/s, limited by the card reader" % rd, "limiter": "the card reader", "mbs": round(rd, 1), "reader_mbs": round(rd, 1)}
         r, dm, _ = min(dl, key=lambda x: x[2] if x[2] > 0 else 1e12)

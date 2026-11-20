@@ -69,7 +69,7 @@
   function finHtml(j) {
     const fin = j.verdict, dt = j.data || {}, card = cardOf(j), ok = !!fin && fin.kind === 'safe';
     const phases = (j.phases || []).map((p) => `<div class="ph ${p.state}"><span class="pn">${PH[p.key]}</span>${bar(p.frac, p.state === 'skipped' ? 'idle' : '', PH[p.key] + ' progress')}<span class="small muted pv">${p.state === 'skipped' ? 'skipped' : p.state === 'done' ? dur(p.elapsed) : ''}</span></div>`).join('');
-    const mute = [['Average', mbs(j.mbs_avg)], ['Data rate', dt.gb_per_min != null ? dt.gb_per_min + ' GB/min' : null], ['Files done', j.files.done + ' of ' + j.files.total], ['Clip bitrate', dt.clip_bitrate_mbps ? dt.clip_bitrate_mbps + ' Mbit/s' : null], ['Limited by', j.bottleneck && j.bottleneck.limiter ? j.bottleneck.limiter.replace(/^the /, '') + ' (' + mbs(j.bottleneck.mbs) + ')' : null]].filter((x) => x[1] != null).map(([l, v]) => `<span>${l} <b>${v}</b></span>`).join('');
+    const mute = [['Average', mbs(j.mbs_avg)], ['Data rate', dt.gb_per_min != null ? dt.gb_per_min + ' GB/min' : null], ['Files done', j.files.done + ' of ' + j.files.total], ['Clip bitrate', dt.clip_bitrate_mbps ? dt.clip_bitrate_mbps + ' Mbit/s' : null], ['Limited by', j.bottleneck && j.bottleneck.limiter && j.bottleneck.mbs > 0.05 ? j.bottleneck.limiter.replace(/^the /, '') + ' (' + mbs(j.bottleneck.mbs) + ')' : null]].filter((x) => x[1] != null).map(([l, v]) => `<span>${l} <b>${v}</b></span>`).join('');
     const cl = camLetter(card && card.camera) || camLetter(j.card);
     const sw = cl ? `<i class="sw lg cam-${cl}" title="Camera ${cl}"></i>` : '';
     return `<section class="panel lv ${ok ? 'fin-ok' : 'fin-bad'}" data-job="${j.job_id}" data-mode="fin"${cl ? ` data-cam="${cl}"` : ''}>
@@ -81,7 +81,7 @@
   function runHtml(j) {
     const fin = null, f = j.file || {}, dt = j.data || {};
     const phases = (j.phases || []).map((p) => `<div class="ph ${p.state} ${p.key === j.phase ? 'cur' : ''}"><span class="pn">${PH[p.key]}</span>${bar(p.frac, p.state === 'skipped' ? 'idle' : '', PH[p.key] + ' progress')}<span class="small muted pv">${p.state === 'skipped' ? 'skipped' : p.mbs != null && p.state === 'active' ? mbs(p.mbs) + (p.eta != null ? ' · ' + dur(p.eta) : '') : p.state === 'done' ? dur(p.elapsed) : ''}</span></div>`).join('');
-    const mute = [['Average', mbs(j.mbs_avg)], ['Data rate', dt.gb_per_min != null ? dt.gb_per_min + ' GB/min' : null], ['Files done', j.files.done + ' of ' + j.files.total], ['Clip bitrate', dt.clip_bitrate_mbps ? dt.clip_bitrate_mbps + ' Mbit/s' : null], ['Limited by', j.bottleneck && j.bottleneck.limiter ? j.bottleneck.limiter.replace(/^the /, '') + ' (' + mbs(j.bottleneck.mbs) + ')' : null]].filter((x) => x[1] != null).map(([l, v]) => `<span>${l} <b>${v}</b></span>`).join('');
+    const mute = [['Average', mbs(j.mbs_avg)], ['Data rate', dt.gb_per_min != null ? dt.gb_per_min + ' GB/min' : null], ['Files done', j.files.done + ' of ' + j.files.total], ['Clip bitrate', dt.clip_bitrate_mbps ? dt.clip_bitrate_mbps + ' Mbit/s' : null], ['Limited by', j.bottleneck && j.bottleneck.limiter && j.bottleneck.mbs > 0.05 ? j.bottleneck.limiter.replace(/^the /, '') + ' (' + mbs(j.bottleneck.mbs) + ')' : null]].filter((x) => x[1] != null).map(([l, v]) => `<span>${l} <b>${v}</b></span>`).join('');
     const card = ((S.st && S.st.cards) || []).find((c) => c.job_id === j.job_id), cl = camLetter(j.card);
     const col = !fin && collapsed();
     const sw = `${cl ? `<i class="sw lg cam-${cl}" title="Camera ${cl}"></i>` : ''}`;

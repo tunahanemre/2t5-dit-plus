@@ -134,3 +134,15 @@ def test_peer_live_block_keeps_last_seen():
     assert v["live"][0]["card"] == "B007" and v["age_s"] < 2
     time.sleep(1.1)
     assert live.peer_view()["age_s"] >= 1.0          # link down: the page keeps showing the last state, with its age
+
+
+def test_a_finished_or_idle_job_has_no_limited_by_line():
+    """Nothing is moving (rates 0): no 'limited by the card reader 0.0 MB/s' (it used to show on every finished offload); a moving job still names its limiter."""
+    from types import SimpleNamespace as NS
+    still = NS(total=100, now_mbs=lambda now: 0.0, dev_mbs=lambda now: 0.0)
+    moving = NS(total=100, now_mbs=lambda now: 400.0, dev_mbs=lambda now: 450.0)
+    drive_ = NS(total=100, now_mbs=lambda now: 400.0, dur_total=1e9, own_s=2.0)
+    t = live.Telemetry.__new__(live.Telemetry)
+    assert t._bottleneck(still, {"A": NS(total=100, now_mbs=lambda now: 0.0, dur_total=0, own_s=0.0)}, {}, "done", 0) is None
+    b = t._bottleneck(moving, {"A": drive_}, {}, "copy", 0)
+    assert b and b["limiter"] == "the card reader" and b["mbs"] == 400.0
