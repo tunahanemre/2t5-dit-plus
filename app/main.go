@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"2t5-dit-app/aboutmenu"
+	"2t5-dit-app/dragfacts"
+	"2t5-dit-app/draghook"
 	"2t5-dit-app/winstate"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/menu"
@@ -74,7 +76,12 @@ func main() {
 				}
 			},
 		},
-		OnStartup: func(ctx context.Context) { a.setCtx(ctx); a.startup() },
+		OnStartup: func(ctx context.Context) {
+			a.setCtx(ctx)
+			a.startup()
+			hook := dragfacts.NewHook(func(ev string, d any) { wruntime.EventsEmit(ctx, ev, d) }) // the native drag hook: sync:dragover / sync:dragleave while a Finder drag is over the window
+			draghook.Install(func(kind string, x, y int, paths []string) { hook.Handle(kind, x, y, paths) })
+		},
 		Bind:      []interface{}{&Shell{a: a}}, // REPORT-LINKS: window.go.main.Shell.{OpenURL,OpenReport,Reveal}
 		Mac: &mac.Options{
 			TitleBar:   mac.TitleBarDefault(),

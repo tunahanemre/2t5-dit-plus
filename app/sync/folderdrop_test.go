@@ -1,6 +1,7 @@
 package main
 
 import (
+	"reflect"
 	"os"
 	"path/filepath"
 	"testing"
@@ -72,6 +73,11 @@ func TestPlaceDropNoneCancelsAndAfterTrackIsForwarded(t *testing.T) {
 	tg, _ := p["target"].(map[string]any)
 	if p["after_track"] != "video|Camera 1" || tg["track_id"] != "new-video" || tg["name"] != nil {
 		t.Fatalf("post %v", p)
+	}
+	id = r.svc.Dropped(1, 1, []string{f})
+	r.svc.PlaceDrop(id, map[string]any{"track_id": "new-video", "devices": []any{"B cam", "A cam", 7, "", "x\ny"}, "after_track": "video|Camera 1"})
+	if p := r.lastPost(t); !reflect.DeepEqual(p["devices"], []any{"B cam", "A cam"}) { // the page's camera names, in order; anything that is not a clean name is dropped
+		t.Fatalf("devices %v", p["devices"])
 	}
 	id = r.svc.Dropped(1, 1, []string{f})
 	r.svc.PlaceDrop(id, map[string]any{"track_id": "new-sound", "pos": float64(2)})

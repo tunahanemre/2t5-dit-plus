@@ -972,6 +972,29 @@ def _sort(pid, allc, m0, field_op):
     return "Sorted %s." % _plural(moved), {"moved": moved}
 
 
+def _order_groups(groups, want):
+    """[(device, keys)] -> [(name for the track, keys)] in the page's order. `want` = the camera names the page showed as ghost rows, in order (clean, unique): a group whose real device label equals
+    one of them takes it; the rest are paired in order with the names left, and a group with no name left keeps its own label (after the others). A name no clip belongs to makes no track."""
+    if not want:
+        return list(groups)
+    taken, out = {}, []
+    left = [w for w in want]
+    byn = {names.norm_label(w): w for w in want}
+    for dev, ks in groups:
+        w = byn.get(names.norm_label(dev))
+        if w is not None and w in left:
+            taken[id(ks)] = w
+            left.remove(w)
+    for dev, ks in groups:
+        if id(ks) not in taken and left:
+            taken[id(ks)] = left.pop(0)
+    pos = {w: i for i, w in enumerate(want)}
+    named = sorted((g for g in groups if id(g[1]) in taken), key=lambda g: pos.get(taken[id(g[1])], 10 ** 6))
+    out = [(taken[id(ks)], ks) for _dev, ks in named]
+    out += [(dev, ks) for dev, ks in groups if id(ks) not in taken]
+    return out
+
+
 def after_add(pid, batch):
     """After files were registered: apply the drop target and collect the warnings the add result shows. -> (inverse ops, redo ops) of what this made besides the files (placements, new tracks,
     renames), so the caller can log them in the SAME undo step as the add.
@@ -1035,8 +1058,10 @@ def after_add(pid, batch):
         if len(gl) <= 1:
             return new_track(base, kind, ks)
         r = None
-        for i, (dev, dk) in enumerate(gl, 1):
-            nm = "%s %s" % (base[:max(1, 31 - len(str(dev)))], dev) if kind == "video" else "%s Rec %d" % (base[:24], i)
+        want = list(getattr(batch, "devices", None) or []) if kind == "video" else []
+        for i, (dev, dk) in enumerate(_order_groups(gl, want), 1):
+            label = dev if isinstance(dev, str) else str(dev)
+            nm = "%s %s" % (base[:max(1, 31 - len(label))], label) if kind == "video" else "%s Rec %d" % (base[:24], i)
             r = new_track(_unique_name(pid, kind, nm), kind, dk)
         return r
     try:

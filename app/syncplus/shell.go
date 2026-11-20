@@ -4,6 +4,7 @@
 package main
 
 import (
+	"2t5-dit-app/dragfacts"
 	"bytes"
 	"crypto/rand"
 	"encoding/hex"
@@ -239,6 +240,9 @@ func (s *Svc) addConfirm(paths []string, target any, confirm bool) (map[string]a
 		if p, ok := m["pos"].(int); ok {
 			body["pos"] = p
 		}
+		if d, ok := m["devices"].([]string); ok {
+			body["devices"] = d
+		}
 	}
 	if confirm {
 		body["confirm_drive_mirror"] = true
@@ -334,45 +338,8 @@ func classify(paths []string) dropCounts {
 	return c
 }
 
-// folderFact is what the page needs to preview a dropped FOLDER (one folder dragged): its name and how many picture / sound files it holds (hidden and `._` files left out, a bounded walk).
-func folderFact(paths []string) map[string]any {
-	if len(paths) != 1 {
-		return nil
-	}
-	st, err := os.Stat(paths[0])
-	if err != nil || !st.IsDir() {
-		return nil
-	}
-	nv, ns, seen := 0, 0, 0
-	_ = filepath.WalkDir(paths[0], func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		n := d.Name()
-		if p != paths[0] && strings.HasPrefix(n, ".") {
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if seen++; seen > 20000 {
-			return filepath.SkipAll
-		}
-		if d.IsDir() {
-			return nil
-		}
-		e := strings.ToLower(filepath.Ext(n))
-		switch {
-		case audioExt[e]:
-			ns++
-		case videoExt[e]:
-			nv++
-		}
-		return nil
-	})
-	name := filepath.Base(filepath.Clean(paths[0]))
-	return map[string]any{"name": name, "nVideo": nv, "nSound": ns}
-}
+// folderFact is what the page needs to preview a dropped FOLDER (one folder dragged): {name, nVideo, nSound, devices:[{kind,label,n}]}; see package dragfacts (names and listings only).
+func folderFact(paths []string) map[string]any { return dragfacts.Folder(paths) }
 
 // DragOver tells the page where a drag is over the window and, for one folder, what it holds (the page shows its ghost track). End = DragEnd. The shell has the paths only when the platform gives them.
 func (s *Svc) DragOver(x, y int, paths []string) {
@@ -421,6 +388,17 @@ func validTarget(t any) (any, bool) {
 			}
 			if p, ok := v["pos"].(float64); ok && p >= 0 && p <= 1000 && p == float64(int(p)) {
 				out["pos"] = int(p)
+			}
+			if ds, ok := v["devices"].([]any); ok { // the camera names the page showed as ghost rows, in order
+				var names []string
+				for _, d := range ds {
+					if s, ok := d.(string); ok && s != "" && len(s) <= 80 && !strings.ContainsAny(s, "\x00\n\r") && len(names) < 32 {
+						names = append(names, s)
+					}
+				}
+				if len(names) > 0 {
+					out["devices"] = names
+				}
 			}
 			return out, true
 		}

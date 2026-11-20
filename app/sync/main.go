@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"2t5-dit-app/aboutmenu"
+	"2t5-dit-app/dragfacts"
+	"2t5-dit-app/draghook"
 	"2t5-dit-app/winstate"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/menu"
@@ -257,7 +259,10 @@ func main() {
 			ctx = c
 			nat.ctx = c
 			sh.notify = func(ev string, data any) { runtime.EventsEmit(c, ev, data) }
-			runtime.OnFileDrop(c, func(x, y int, paths []string) { sh.Dropped(x, y, paths) })
+			// the native drag hook: the pointer and the dragged file URLs reach the page WHILE the drag is over the window (sync:dragover / sync:dragleave); the drop path below is unchanged
+			hook := dragfacts.NewHook(func(ev string, d any) { runtime.EventsEmit(c, ev, d) })
+			draghook.Install(func(kind string, x, y int, paths []string) { hook.Handle(kind, x, y, paths) })
+			runtime.OnFileDrop(c, func(x, y int, paths []string) { hook.Reset(); sh.Dropped(x, y, paths) })
 			go func() {
 				if err := sh.EnsureService(30 * time.Second); err != nil {
 					runtime.EventsEmit(c, "sync:error", map[string]any{"error": err.Error()})
