@@ -75,6 +75,34 @@ def test_the_build_ships_the_framework_unmodified_and_never_signs_inside_it():
         assert not os.path.exists(os.path.join(root, "tools", hdr)) and not os.path.exists(os.path.join(root, hdr))
 
 
+def test_with_helpers_built_for_sdk_6_the_6x_copies_are_choosable_and_a_4x_copy_is_not(tmp_path, monkeypatch):
+    bundled = _fw(str(tmp_path / "A"), "6.0"); player = _fw(str(tmp_path / "P"), "6.1"); old = _fw(str(tmp_path / "O"), "4.3")
+    monkeypatch.setenv("DIT_BRAW_LIB", bundled)
+    monkeypatch.setattr(decoders, "braw_helper_major", lambda: 6)
+    monkeypatch.setattr(decoders, "_BRAW_NAMES", [("player", "Blackmagic RAW Player", player), ("sdk", "Blackmagic RAW SDK", old)])
+    monkeypatch.setattr(decoders, "LIB_CANDIDATES", [player, old])
+    rts = {r["id"]: r["compatible"] for r in decoders.braw_runtimes()}
+    assert rts == {"bundled": True, "player": True, "sdk": False}
+    monkeypatch.setattr(db, "get_setting", lambda k, d=None: player if k == "braw_runtime_dir" else d)
+    assert decoders.braw_lib() == player
+
+
+@pytest.mark.skipif(not (os.environ.get("DIT_BRAW_SDK_TEST") and shutil.which("clang++")), reason="set DIT_BRAW_SDK_TEST to a Blackmagic RAW SDK 6 folder (Mac/Include, Mac/Libraries, Media/sample.braw)")
+def test_the_helpers_built_for_sdk_6_read_and_decode_a_real_clip_with_the_6_framework(tmp_path):
+    sdk = os.environ["DIT_BRAW_SDK_TEST"]
+    inc, lib, clip = sdk + "/Mac/Include", sdk + "/Mac/Libraries", sdk + "/Media/sample.braw"
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    assert decoders._fw_version(lib) and decoders._major(decoders._fw_version(lib)) >= 6
+    exe = str(tmp_path / "braw2raw"); frm = str(tmp_path / "dit-braw-frame")
+    flags = ["clang++", "-std=c++17", "-O2", "-DDIT_BRAW6", "-I" + inc]
+    assert subprocess.run(flags + [root + "/tools/braw2raw.cpp", inc + "/BlackmagicRawAPIDispatch.cpp", "-framework", "CoreFoundation", "-o", exe], capture_output=True).returncode == 0
+    assert subprocess.run(flags + [root + "/tools/dit-braw-frame.cpp", inc + "/BlackmagicRawAPIDispatch.cpp", "-framework", "CoreFoundation", "-framework", "CoreServices", "-framework", "ImageIO", "-framework", "CoreGraphics", "-o", frm], capture_output=True).returncode == 0
+    info = json.loads(subprocess.run([exe, "info", clip, lib], capture_output=True, timeout=60).stdout)
+    assert info["width"] > 0 and info["frames"] >= 1, info
+    assert len(subprocess.run([exe, "frames", clip, "0", "1", "eighth", lib], capture_output=True, timeout=120).stdout) > 1000
+    assert len(subprocess.run([frm, lib, clip, "frames", "0"], capture_output=True, timeout=120).stdout) > 1000
+
+
 SDK = "/Applications/Blackmagic RAW/Blackmagic RAW SDK"
 SAMPLE = SDK + "/Media/sample.braw"
 

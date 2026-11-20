@@ -106,6 +106,9 @@ public:
 	}
 	virtual void DecodeComplete(IBlackmagicRawJob*, HRESULT) {}
 	virtual void TrimProgress(IBlackmagicRawJob*, float) {}
+#ifdef DIT_BRAW6   // SDK 6.0 added the audio read callback to the interface (a pure virtual); we never read audio through the SDK
+	virtual void ReadAudioComplete(IBlackmagicRawJob*, HRESULT, IBlackmagicRawAudioBuffer*) {}
+#endif
 	virtual void TrimComplete(IBlackmagicRawJob*, HRESULT) {}
 	virtual void SidecarMetadataParseWarning(IBlackmagicRawClip*, CFStringRef, uint32_t, CFStringRef) {}
 	virtual void SidecarMetadataParseError(IBlackmagicRawClip*, CFStringRef, uint32_t, CFStringRef) {}

@@ -165,7 +165,7 @@ def braw_bin(build=True):
         try:
             config.makedirs(os.path.dirname(out))
             tmp = out + ".%d.tmp" % os.getpid()
-            r = subprocess.run([cxx, "-std=c++17", "-O2", "-I" + inc, SRC_BRAW, inc + "/BlackmagicRawAPIDispatch.cpp", "-framework", "CoreFoundation", "-o", tmp],
+            r = subprocess.run([cxx, "-std=c++17", "-O2"] + (["-DDIT_BRAW6"] if (_major(_fw_version(SDK_ROOTS[0] + "/Libraries")) or 0) >= 6 else []) + ["-I" + inc, SRC_BRAW, inc + "/BlackmagicRawAPIDispatch.cpp", "-framework", "CoreFoundation", "-o", tmp],
                                capture_output=True, timeout=240)
             if r.returncode != 0 or not os.path.isfile(tmp):
                 return None

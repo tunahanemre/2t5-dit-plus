@@ -99,7 +99,7 @@ Card rules (folder layout, file names, sidecar files, serial numbers) are writte
 - Apple silicon and macOS 14 or later only. No Intel build, no Windows, no Linux.
 - Not notarized: macOS asks you to confirm the first start.
 - RED and ARRIRAW support needs each maker's own decoder, which the app fetches from the maker on your request. It is not part of this repository.
-- Compatible with Blackmagic RAW: .braw files are read with Blackmagic's runtime version 4.3 that comes inside the app. Cameras that need a newer runtime are not read yet; if Blackmagic RAW Player has the same version of the runtime, you can choose it in Setup, Blackmagic RAW.
+- Compatible with Blackmagic RAW: .braw files are read with Blackmagic's runtime version 6.0 that comes inside the app. If Blackmagic RAW Player carries a newer 6.x runtime, you can choose it in Setup, Blackmagic RAW.
 - English only.
 - Camera rules are unverified against real cards for most cameras (see above).
 
