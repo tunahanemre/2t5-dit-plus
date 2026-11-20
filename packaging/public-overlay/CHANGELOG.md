@@ -9,7 +9,7 @@ All notable changes to 2T5 DIT+. The format follows [Keep a Changelog](https://k
 ### Added
 - First public source release (pre-release line `0.x`). The repository carries the complete history, cleaned of private data.
 - Four looks: Dark (default), Light, Blue and System. The player, SYNC+ and the offload reports share them. New app icon.
-- A read-only phone page (`/m`) with the live view; it names this Mac and the other Mac and follows the same look.
+- A phone page for your iPhone (`/m`): watch the live view and, once paired, control offloads. Off until you switch it on; follows the same look. See `docs/PHONE.md`.
 - Once-a-day update check (it only tells you; installing is your click) and **Uninstall** in the app (nothing is deleted; your data stays unless you choose the Bin).
 - `THIRD-PARTY-NOTICES.md`: every bundled component with its licence, what is fetched on request, what is never shipped.
 

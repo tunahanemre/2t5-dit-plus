@@ -8,7 +8,7 @@ You can expect a first answer within a week. This is a free app maintained by a 
 
 ## What the app does and does not do
 
-- It listens on `127.0.0.1` only. (A read-only page for a phone on a tailnet exists, but it is off in the app and starts only when a maintainer sets a launch-file variable.)
+- It listens on `127.0.0.1` only until you switch on **Phone on this network** in Setup, Phone (off by default; a private Wi-Fi or hotspot address of this Mac only, never the internet). A phone can watch without pairing and can control only after you pair it with a one-time code shown on the Mac; every paired phone can be forgotten there at once. The phone can never format, erase or sign off a card.
 - It never deletes or changes your media, and reads cards read-only. The only thing that erases anything is Prepare drive: it formats one drive you pick, after you type its name and a countdown; never a camera card unless you switch that on, never for an agent, never over the network. Reports and projects you delete in the app are hidden and kept in a `_deleted` folder.
 - It writes only to drives you prepared yourself.
 - Writes through the local agent door need a token you issue yourself; tokens are stored as hashes.
