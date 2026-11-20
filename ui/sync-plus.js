@@ -121,7 +121,7 @@
 
   /* ---------- Settings: Remove SYNC+ data (the shell stops the service and deletes the folder's contents) ---------- */
   function openSettings() {
-    DITLanes.menu($('#sp-gear'), [{ label: 'Remove SYNC+ data...', id: 'rmdata', act: () => {
+    DITLanes.menu($('#sp-gear'), [{ label: 'About 2T5 Sync+', id: 'about', act: () => DITAbout.open({ app: 'sync-plus', back: $('#sp-gear') }) }, '-', { label: 'Remove SYNC+ data...', id: 'rmdata', act: () => {
       const d = KIT.dialog({ title: 'Remove SYNC+ data', html: '<p class="sp-p">This deletes all SYNC+ sessions, results and cached previews on this Mac. Your media files and your exports are never touched.</p><p class="sp-p" id="sp-rm-r" role="status"></p><div class="dlg-foot"><button type="button" class="btn" data-x>Cancel</button><button type="button" class="btn dng" data-ok>Remove SYNC+ data</button></div>' });
       $('[data-x]', d.el).addEventListener('click', () => d.close());
       $('[data-ok]', d.el).addEventListener('click', async (e) => {
@@ -204,17 +204,25 @@
   }
   function wireShell() {
     onEvent('sync:drop', async (d) => {
-      d = d || {}; P.lanes.outline(false);
-      const tg = P.lanes.targetAt(d.x, d.y); let target = 'auto';
-      if (tg.track === 'new-video' || tg.track === 'new-sound') target = tg.track;
-      else if (tg.track) {
+      d = d || {};
+      const tg = P.lanes.targetAt(d.x, d.y); let target = 'auto', rename = null;                                      /* read BEFORE the outline clears the ghost track */
+      P.lanes.outline(false);
+      if (d.folder && d.folder.name) {
+        /* ONE folder dragged (the shell sends folder:{name, nVideo, nSound}): the ghost track makes a track named after the folder directly under the hovered track; a track's row adds the clips and renames it; elsewhere nothing */
+        const p = P.lanes.folderPlan(tg, d.folder);
+        if (p.kind === 'new') target = { track_id: 'new-' + p.afterKind, name: p.names[p.afterKind], names: p.names, after: p.after };
+        else if (p.kind === 'track') { target = { track_id: p.track }; rename = p; }
+        else target = 'none';
+      }
+      else if (tg.track === 'new-video' || tg.track === 'new-sound') target = tg.track;
+      else if (tg.track && tg.track !== 'ghost') {
         target = { track_id: tg.track }; const t = P.lanes.state().d.tracks.find((x) => x.id === tg.track);
         if (t && t.kind === 'sound' && d.nVideo > 0 && !(d.nSound > 0)) say(DITLanes.T.refuse, 'bad');
       }
       P.pendingAdd = null;                                                                                          /* a drop's paths live in the shell */
-      const s = sh(); if (s && s.PlaceDrop) { try { const r = await s.PlaceDrop(d.dropId, target); if (r && r.refused) say(DITLanes.T.refuse, 'bad'); else if (r && (r.batch || r.needs_confirm || r.error)) startBatch(r); } catch (e) { say(e.message || String(e), 'bad'); } }
+      const s = sh(); if (s && s.PlaceDrop) { try { const r = await s.PlaceDrop(d.dropId, target); if (r && r.refused) say(DITLanes.T.refuse, 'bad'); else if (r && (r.batch || r.needs_confirm || r.error)) startBatch(r); if (rename && !(r && (r.refused || r.error))) await P.lanes.renameTrack(rename.track, rename.name); } catch (e) { say(e.message || String(e), 'bad'); } }
     });
-    onEvent('sync:dragover', (d) => { if (!d) { P.lanes.hint(null); return; } P.lanes.outline(true); const tg = P.lanes.targetAt(d.x, d.y); P.lanes.hint(tg.track || null); });
+    onEvent('sync:dragover', (d) => { if (!d) { P.lanes.hint(null); P.lanes.folderDrag(null); return; } P.lanes.outline(true); P.lanes.folderDrag(d.folder || null); const tg = P.lanes.targetAt(d.x, d.y); P.lanes.hint(tg.track || null); });
     onEvent('sync:dragend', () => P.lanes.outline(false));
     onEvent('sync:added', (d) => { P.lanes.outline(false); if (d) startBatch(d); });
     onEvent('sync:confirm', (d) => { P.lanes.outline(false); if (d) askDrive(d); });
@@ -224,6 +232,7 @@
     onEvent('sync:menu', (d) => {
       const id = d && (d.id || d);
       if (id === 'new-session') newSession(); else if (id === 'export') openExport();
+      else if (id === 'about') DITAbout.open({ app: 'sync-plus' });                                                 /* the app menu's "About 2T5 Sync+" opens this card, not the plain macOS panel */
       else if (id === 'add-camera-track') P.lanes.addTrack('video'); else if (id === 'add-sound-track') P.lanes.addTrack('sound');
       else if (id === 'remove-track') { const a = document.activeElement, rv = a && a.dataset && a.dataset.rv; const tid = rv && rv.startsWith('h:') ? rv.slice(2) : P.focusTrack; if (tid) P.lanes.removeTrack(tid); else say('Select a track first.', 'bad'); }
     });
@@ -246,7 +255,7 @@
   }
   async function openExport() {
     const st = P.lanes.state(), d0 = st.d; if (!d0) return;
-    const X = { target: 'resolve', flavor: 'xmeml', scope: 'session', folder: '', from: '', to: '', omit: false, drift: true, perRate: false, run: null, prev: null };
+    const X = { target: 'resolve', flavor: 'xmeml', scope: 'session', folder: '', omit: false, drift: true, perRate: false, unsyncedEnd: false, run: null, prev: null };
     try { const s = await SPW.settings(); X.folder = s.export_folder || ''; } catch (e) { /* the preview has a default */ }
     const dr = DITLanes.drawer({ title: 'Export', back: $('[data-act=export]'), focus: '[data-target]', onclose: () => { if (X.timer) clearTimeout(X.timer); P.exp = null; }, foot: true });
     P.exp = dr; const bd = dr.body, ft = dr.foot; dr.el.classList.add('sp-ex');
@@ -258,12 +267,14 @@
       try { pv = Object.assign(pv, await SPW.preview({ target: X.target, scope: X.scope, clips: X.scope === 'selected' ? [...P.lanes.state().sel].join(',') : '' })); } catch (e) { pv.warnings = [{ id: 'preview', text: 'Could not check the session: ' + e.message }]; }
       pv.mixed = (pv.rates || []).length > 1; X.prev = pv; if (!X.folder) X.folder = pv.folder || '';
       bd.textContent = '';
-      bd.append(
+      const tl = (pv.files || []).filter((f) => /\.(xml|fcpxml|aaf|ale|edl)$/i.test(f));      /* the timeline file(s) only: one plain line says what is written (relinking is left to the editing software) */
+      bd.append(...[                                                                    /* DOM append(null) writes the word "null": falsy sections are filtered out */
         sec('Send to', box(TARGETS, X.target, 'data-target', 'cols2')),
         X.target === 'resolve' ? sec('File type', box([{ id: 'xmeml', label: 'XML (.xml)' }, { id: 'fcpxml', label: 'FCPXML (.fcpxml)' }], X.flavor, 'data-flavor')) : null,
         sec('What', box([{ id: 'session', label: 'Whole session' }, { id: 'selected', label: n ? `Selected clips (${n})` : 'Selected clips' }], X.scope, 'data-scope'),
           h('p', { class: 'ex-link' }, 'Link to: ' + ((pv.link_to || d.media_mode) === 'dailies' ? 'Dailies' : 'RAW') + ' ', h('button', { type: 'button', class: 'ex-chg', 'data-chg': '', text: 'Change' }))),
-        sec('Where', h('div', { class: 'ex-f' }), h('div', { class: 'ex-f2' }), (pv.files || []).length ? h('ul', { class: 'ex-fl', 'aria-label': 'Files this export writes' }, pv.files.map((f) => h('li', { text: f }))) : null),
+        sec('Order', h('label', { class: 'ex-chk' }, h('input', { type: 'checkbox', 'data-xopt': 'unsyncedEnd', checked: X.unsyncedEnd }), h('span', { text: 'Move unsynced clips to the end of the timeline' }))),
+        sec('Where', h('div', { class: 'ex-f' }), tl.length ? h('p', { class: 'ex-wr', 'data-writes': '', text: 'Writes: ' + tl.join(' + ') }) : null),
         sec('Sound', h('div', { class: 'ex-opts' },
           h('button', { type: 'button', class: 'ex-o', 'data-opt': 'drift', 'aria-pressed': String(X.drift), text: 'Cut drift into pieces' }),
           h('button', { type: 'button', class: 'ex-o', 'data-opt': 'omit', 'aria-pressed': String(X.omit), text: 'Leave out camera sound' }),
@@ -271,11 +282,10 @@
         sec('Track names', h('ul', { class: 'ex-tn' }, d.tracks.slice().sort((a, b) => (a.kind === b.kind ? (a.pos || 0) - (b.pos || 0) : a.kind === 'video' ? -1 : 1)).map((t) => h('li', null, h('span', { class: 'nm', text: t.name }), h('span', { class: 'xm', text: 'in the XML' })))),
           h('p', { class: 'dwr-n', text: pv.track_names || 'Track names are in the file. Whether your editing software shows them on the track header is checked on first import.' }),
           pv.stale_names ? h('p', { class: 'dwr-n bad', text: `Names changed after this export: re-export (${pv.stale_names})` }) : null),
-        sec('Before you export', h('ul', { class: 'ex-w', 'data-w': '' }, pv.warnings.length ? pv.warnings.map((w) => h('li', { text: w.text || String(w) })) : [h('li', { class: 'ok', text: 'Nothing to warn about.' })])));
-      $('.ex-f', bd).innerHTML = DITFieldRow.html({ id: 'ex-folder', label: 'Folder', value: X.folder, placeholder: pv.folder || '~/Movies/2T5 SYNC+/Exports', browse: { label: 'Browse…' }, keep: true, hint: '', mono: true });      // label and values are escaped by fieldrow.js
-      $('.ex-f2', bd).innerHTML = DITFieldRow.html({ id: 'ex-from', label: 'Path prefix: replace', value: X.from, placeholder: '/Volumes/Drive-A', mono: true }) + DITFieldRow.html({ id: 'ex-to', label: 'with', value: X.to, placeholder: '/Volumes/Shared', mono: true });
-      ui = { folder: $('#ex-folder', bd), from: $('#ex-from', bd), to: $('#ex-to', bd), hint: $('#ex-folder-h', bd) };
-      ['input', 'change'].forEach((ev) => { ui.folder.addEventListener(ev, () => { X.folder = ui.folder.value; ui.hint.textContent = ''; }); ui.from.addEventListener(ev, () => { X.from = ui.from.value; }); ui.to.addEventListener(ev, () => { X.to = ui.to.value; }); });
+        sec('Before you export', h('ul', { class: 'ex-w', 'data-w': '' }, pv.warnings.length ? pv.warnings.map((w) => h('li', { text: w.text || String(w) })) : [h('li', { class: 'ok', text: 'Nothing to warn about.' })]))].filter(Boolean));
+      $('.ex-f', bd).innerHTML = DITFieldRow.html({ id: 'ex-folder', label: 'Save to', value: X.folder, placeholder: pv.folder || '~/Movies/2T5 SYNC+/Exports', browse: { label: 'Change' }, keep: true, hint: '', mono: true });      // label and values are escaped by fieldrow.js
+      ui = { folder: $('#ex-folder', bd), hint: $('#ex-folder-h', bd) };
+      ['input', 'change'].forEach((ev) => { ui.folder.addEventListener(ev, () => { X.folder = ui.folder.value; ui.hint.textContent = ''; }); });
       radioKeys(bd); foot('idle');
     }
     function foot(mode) {
@@ -294,6 +304,7 @@
       else if (b.dataset.chg !== undefined) { dr.close(true); const m = $('[data-sw=media] button[aria-checked=true]') || $('[data-sw=media] button'); if (m) m.focus(); }
       else if (b.dataset.reveal) { const s = sh(); if (s && s.Reveal) s.Reveal(b.dataset.reveal); }
     });
+    bd.addEventListener('change', (e) => { const c = e.target.closest && e.target.closest('[data-xopt]'); if (c) X[c.dataset.xopt] = !!c.checked; });
     ft.addEventListener('click', async (e) => {
       const b = e.target.closest('button'); if (!b) return;
       if (b.dataset.x !== undefined) dr.close();
@@ -304,7 +315,7 @@
     async function run() {
       if (!X.folder.trim()) { ui.hint.textContent = 'Choose a folder first.'; ui.hint.classList.add('bad'); ui.folder.focus(); return; }
       const d = P.lanes.state().d, body = { target: X.target, scope: X.scope, clips: X.scope === 'selected' ? [...P.lanes.state().sel] : undefined, folder: X.folder.trim(), media: d.media_mode, multicam: d.multicam, track_attr: true,
-        omit_camera_sound: X.omit, drift: X.drift ? 'segments' : 'off', one_per_rate: X.perRate, path_prefix: X.from.trim() ? { from: X.from.trim(), to: X.to.trim() } : undefined, resolve_flavor: X.target === 'resolve' ? X.flavor : undefined };
+        omit_camera_sound: X.omit, drift: X.drift ? 'segments' : 'off', one_per_rate: X.perRate, unsynced_to_end: X.unsyncedEnd, resolve_flavor: X.target === 'resolve' ? X.flavor : undefined };
       let r; try { r = await SPW.exportStart(body); } catch (e) { ui.hint.textContent = e.message || 'Could not export there.'; ui.hint.classList.add('bad'); ui.folder.focus(); return; }
       if (r.error) { ui.hint.textContent = r.error; ui.hint.classList.add('bad'); return; }
       X.run = r.export || r.id; foot('run'); poll();

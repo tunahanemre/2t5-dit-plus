@@ -1,0 +1,20 @@
+/* ABOUT CARD (ui/about.js): tokens from app.css only, radius 0, complete boxes. One card for 2T5 Sync+, Player+ and DIT+. */
+.ab{display:flex;flex-direction:column;gap:var(--s4);min-width:0;color:var(--ink)}
+.ab-head{display:flex;align-items:center;gap:var(--s4)}
+.ab-head .mk{flex:none;width:60px;height:46px}
+.ab-id{min-width:0}
+.ab-id h3{margin:0;font:800 var(--t4)/1.2 var(--sans)}
+.ab-ver,.ab-comp{margin:var(--s1) 0 0;font:600 12px var(--mono);color:var(--muted)}
+.ab-links{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2) var(--s4)}
+.ab-links a,.ab-lk{color:var(--accent-text,var(--accent));font:700 13px var(--sans);text-decoration:underline;background:none;border:0;padding:0;cursor:pointer}
+.ab-lk[hidden]{display:none}
+.ab-um{font:600 12px var(--mono);color:var(--muted)}
+.ab-sec{display:flex;flex-direction:column;gap:var(--s3);align-items:flex-start}
+.ab-notices{align-self:stretch;max-height:240px;overflow:auto;border:1px solid var(--line2);background:var(--surface2);padding:var(--s3)}
+.ab-notices[hidden]{display:none}
+.ab-n h4{margin:0 0 var(--s1);font:700 12px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.ab-n p{margin:0 0 var(--s3);font-size:var(--t1);overflow-wrap:anywhere}
+.ab-pre{margin:0 0 var(--s3);padding:var(--s2);border:1px solid var(--line);background:var(--surface);font:500 11px/1.4 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;max-height:160px;overflow:auto}
+.ab-c{margin:0;font:600 11px var(--mono);color:var(--muted)}
+.ab .dlg-foot{display:flex;justify-content:flex-end}
+.ab-bare{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:300;width:min(480px,calc(100vw - 32px));padding:var(--s5);border:1px solid var(--line2);background:var(--surface);box-shadow:var(--shadow)}

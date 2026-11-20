@@ -22,7 +22,8 @@ const DITWire = (() => {
       return { key: b.key, name: b.name || b.key, kind: b.kind, track: tid, t: b.start_s != null ? b.start_s : null, t_own: b.start_s != null ? b.start_s : null, dur: b.dur_s || 0,
         state: b.offline ? 'offline' : (STATE[b.state] || 'notsynced'), reason: b.reason || null, hand: !!b.placed_by_hand, bound: trackFor(b.bound_to), group: b.group || null, pair: l ? l.pair : null,
         no_dailies: !b.dailies, other_mac: !!b.other_mac, link: l ? { name: l.name, method: l.method, offset_frames: l.offset_frames, key: l.key } : null, channels: b.channels || [], tc: b.tc || null,
-        not_confirmed: !!b.not_confirmed, scratch_only: !!b.scratch_only, changed: !!b.changed, name_refs: b.name_refs || null, thumb: b.thumb || null, film: b.film || null, peaks: b.peaks || null, fps: b.fps || null };
+        not_confirmed: !!b.not_confirmed, scratch_only: !!b.scratch_only, changed: !!b.changed, name_refs: b.name_refs || null, thumb: b.thumb || null, film: b.film || null, peaks: b.peaks || null, fps: b.fps || null,
+        prev_track: b.prev_track != null ? trackFor(b.prev_track) : null, prev_t: b.prev_start_s != null ? b.prev_start_s : (b.prev_t != null ? b.prev_t : null) };      // where the clip was before the last sync, if the service says (the slide starts there when the old payload does not have the clip)
     };
     ['video', 'sound'].forEach((k) => ((raw.tracks && raw.tracks[k]) || []).forEach((t) => (t.clips || []).forEach((b) => { if (b && b.key) clips.set(b.key, map(b, t.id)); })));
     (raw.no_track || []).forEach((b) => { if (b && b.key) clips.set(b.key, map(b, null)); });
@@ -30,7 +31,7 @@ const DITWire = (() => {
     const list = [...clips.values()], dl = list.filter((c) => !c.no_dailies).length;
     const avail = raw.media && raw.media.dailies_available != null ? !!raw.media.dailies_available : dl > 0;
     return { session: { id: raw.session }, media_mode: raw.media_mode || (raw.media && raw.media.mode) || 'raw', multicam: raw.multicam || 'auto', dailies_count: avail ? Math.max(dl, 1) : 0, time_base: 0, extent: raw.extent || null,
-      tracks, clips: list, groups: raw.groups || [], warnings: raw.warnings || [], names_version: raw.names_version, counts: raw.counts || null, status: raw.status || '', undo: { can_undo: false, can_redo: false, label: '' } };
+      tracks, clips: list, groups: raw.groups || [], options: raw.sync_options || null, warnings: raw.warnings || [], names_version: raw.names_version, counts: raw.counts || null, status: raw.status || '', undo: { can_undo: false, can_redo: false, label: '' } };
   }
 
   /* shared operation translation. ctx: {mode, api, scope:{session}|{project_id, day_id}, last: ()=>model} */
@@ -45,7 +46,8 @@ const DITWire = (() => {
       switch (b.op) {
         case 'add': return track({ action: 'add', kind: b.kind });
         case 'remove': case 'hide': return track({ action: 'remove', track: b.track });
-        case 'assign': return track({ action: 'assign', clips: keys(b.clips), track: b.track });
+        case 'assign': return track(Object.assign({ action: 'assign', clips: keys(b.clips), track: b.track }, b.after ? { name: b.name, after: b.after } : {}));          // name + after only for a folder dropped on the ghost track (a new track named after the folder, directly under track `after`): the backend needs a position for it
+        case 'sync-option': return { ok: true, stub: true };                                    // STUB until the backend op exists: {kind:'video'|'sound', option:'reorder', value:bool}, stored per session and kind
         case 'bind': return track({ action: 'assign', clips: keys(b.clips), track: b.track, whole_drop_sound: true });
         case 'unbind': return track({ action: 'unbind', clips: keys(b.clips) });
         case 'release': return track({ action: 'release', clips: keys(b.clips) });

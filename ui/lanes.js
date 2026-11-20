@@ -7,6 +7,14 @@
               groups:[{gid,name}], undo:{can_undo,can_redo,label} }.
    Layout contract (house rule: nothing on the page may jump): a fixed scale per zoom step; Fit only on press; the origin is frozen when a session loads, the extent only grows to the right;
    a block being matched is PENDING and moves once, when its result is final; polling re-renders only when the payload changed and never while a drag, rename, menu or field is active; no auto-scroll.
+   VISUAL SYNC ("sync and move clips in their tracks visually like PluralEyes"): every clip is drawn on a track. A clip whose track is null (or gone) sits on the FIRST track of its kind; there are no No track / No match strips.
+   A clip that cannot be synced (state nomatch / notsynced) stays on its track as a solid RED box (the danger token); its tooltip and the inspector say why. When a new payload changes where clips are drawn, the clips SLIDE there (FLIP: measure,
+   invert, play; Web Animations on transform only; ~520 ms ease-out; all at once as one wave). Nothing slides while a drag, rename, menu or field is active (the payload is queued and applied after), with prefers-reduced-motion, in the phone list,
+   for a kind whose "Let Sync reorder clips" is off, or when the payload carries no change of place. Optional per-clip fields prev_track / prev_t (where the clip was before the last sync) are used when the old payload does not have the clip.
+   Sync options menu (per kind, video = camera tracks, sound = sound tracks): "Let Sync reorder clips" (default on). Payload: options:{video:{reorder},sound:{reorder}}; op {op:'sync-option', kind, option:'reorder', value}.
+   ("Move unsynced clips to the end of the timeline" is an EXPORT option, in the export drawer, not here.)
+   FOLDER DRAG: folderDrag({name, video, sound}) opens a dashed ghost track "Add a new track: <folder>" directly under the hovered track (same kind, it moves with the drag). Dropping ON the ghost makes a track named after the folder at that spot;
+   dropping on a track's row (header or timeline, which lights up) adds the clips and renames the track; anywhere else does nothing. A track is also added with the + in the CAMERAS / SOUND headers.
    Names are put on the page with textContent only (spec 10, sec-8): this file builds the DOM with h(), never innerHTML for a name.
    Look A: radius 0, no one-sided stripes, complete boxes, solid cyan for the selected switch; tokens from app.css. Wording: spec 13, US spelling. */
 const DITLanes = (() => {
@@ -46,6 +54,7 @@ const DITLanes = (() => {
     dots: '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>',
     cam: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="13" height="12"/><path d="M16 10l5-3v10l-5-3"/></svg>',
     mic: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg>',
+    plus: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="square" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
     chev: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>'
   };
 
@@ -63,6 +72,13 @@ const DITLanes = (() => {
   const $ = (s, r) => (r || document).querySelector(s), $$ = (s, r) => [...(r || document).querySelectorAll(s)];
   const isText = (el) => !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
   let uid = 0;
+  const defaultOpts = () => ({ video: { reorder: true }, sound: { reorder: true } });
+  const SLIDE_MS = 520, WAVE_MS = 14, WAVE_MAX = 240, EASE = 'cubic-bezier(.22,1,.36,1)', GHOST_MS = 200, MAXFLY = 150;
+  const reduced = () => { try { return matchMedia('(prefers-reduced-motion:reduce)').matches; } catch (e) { return true; } };
+  const SYNC_OPS = ['sort', 'media', 'multicam'];                              /* operations whose result is a Sync: their moves slide */
+  const RED = { nomatch: 1, notsynced: 1 };                                    /* states that stay on their track as a solid red box */
+  const cleanName = (s) => String(s || '').replace(/[\/\\:*?"<>|%;=\[\],'.]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 32).trim();
+  const cssq = (s) => (window.CSS && CSS.escape ? CSS.escape(s) : String(s).replace(/["\\]/g, '\\$&'));
 
   /* ---------- the drawer (right side, ui/drawer.css family "dwr"), shared with the export drawer ---------- */
   function drawer(o) {
@@ -104,7 +120,9 @@ const DITLanes = (() => {
     $$('.ln-menu').forEach((m) => m.remove());
     const m = h('div', { class: 'ln-menu', role: 'menu', 'aria-label': (o && o.label) || '' });
     items.forEach((it) => { if (it === '-') { m.append(h('div', { class: 'ln-msep', role: 'separator' })); return; }
-      const b = h('button', { type: 'button', role: 'menuitem', class: 'ln-mi', text: it.label, disabled: it.disabled, tabindex: '-1', 'data-mi': it.id || '' }); b.addEventListener('click', () => { close(true); it.act && it.act(); }); m.append(b); });
+      if (it.heading) { m.append(h('div', { class: 'ln-mh', role: 'presentation', text: it.heading })); return; }
+      const chk = 'checked' in it;                                                                          /* a check item: role menuitemcheckbox, the mark is drawn by CSS (the label stays plain text) */
+      const b = h('button', { type: 'button', role: chk ? 'menuitemcheckbox' : 'menuitem', 'aria-checked': chk ? String(!!it.checked) : null, class: 'ln-mi' + (chk ? ' ln-mc' : ''), text: it.label, disabled: it.disabled, tabindex: '-1', 'data-mi': it.id || '' }); b.addEventListener('click', () => { close(true); it.act && it.act(); }); m.append(b); });
     document.body.append(m);
     const r = anchor.getBoundingClientRect(); m.style.top = Math.min(innerHeight - m.offsetHeight - 6, r.bottom + 2) + 'px'; m.style.left = Math.max(6, Math.min(innerWidth - m.offsetWidth - 6, r.left)) + 'px';
     anchor.setAttribute('aria-expanded', 'true');
@@ -129,13 +147,14 @@ const DITLanes = (() => {
   function create(host, cfg) {
     const sp = cfg.mode === 'sp', B = cfg.backend;
     const st = { d: null, key: null, sel: new Set(), rv: null, zi: Z0, scale: ZOOM[Z0], origin: 0, endS: 0, order: false, msg: '', msgKind: '', undoOne: false, hist: [], redo: [], busy: 0, next: null, fp: '', drawer: null, narrow: false,
-      over: null, outline: false, timer: null, drag: null, lastCls: '', hp: 'm', hm: {}, ph: null, gen: 0 };
+      over: null, outline: false, timer: null, drag: null, lastCls: '', hp: 'm', hm: {}, ph: null, gen: 0,
+      opts: defaultOpts(), sliding: false, noMove: false, htmlDrag: false, fd: null, ghostAt: null, idleT: null };
     { const sv = lsLoad(); if (sv.hp && HPRE[sv.hp]) st.hp = sv.hp; if (sv.hm && typeof sv.hm === 'object') for (const [k, v] of Object.entries(sv.hm)) if (+v >= HMIN && +v <= HMAX) st.hm[k] = +v; }
     const saveH = () => lsSave({ hp: st.hp, hm: st.hm });
     const rowH = (t) => Math.max(HMIN, Math.min(HMAX, st.hm[t.id] || HPRE[st.hp][t.kind]));
     const fps = () => { const c = st.d && st.d.clips.find((x) => x.kind === 'video' && +x.fps > 0); return c ? +c.fps : (+cfg.fps > 0 ? +cfg.fps : FPS0); };
     const E = {};                                                          /* the static frame (built once) */
-    const summary = () => (st.d ? pl(st.d.clips.length, 'clip') + ' on ' + pl(st.d.tracks.length, 'track') + (st.d.dailies_count > 0 ? '' : ' \u00b7 No dailies yet') : '');
+    const summary = () => (st.d ? pl(st.d.clips.length, 'clip') + ' on ' + pl(st.d.tracks.length, 'track') + (st.d.dailies_count > 0 ? '' : ' \u00b7 No dailies yet') + (st.d.clips.some((c) => !effTrack(c)) ? ' \u00b7 ' + pl(st.d.clips.filter((c) => !effTrack(c)).length, 'clip') + ' need a track' : '') : '');
     const say = (t, kind, undoable, link) => {
       st.msg = t || ''; st.msgKind = kind || ''; st.undoOne = !!undoable;
       E.status.textContent = link && link.before != null ? link.before : (st.msg || summary()); E.status.className = 'ln-st ' + (kind || ''); E.status.title = st.msg;
@@ -152,6 +171,10 @@ const DITLanes = (() => {
     const kindTracks = (k) => tracks().filter((t) => t.kind === k).sort((a, b) => (a.pos || 0) - (b.pos || 0));
     const cname = (c) => c.name || c.key;
     const stateOf = (c) => (c.state === 'cand' ? 'candidates' : c.state) || 'matched';
+    const isRed = (c) => !!RED[stateOf(c)];
+    /* the track a clip is DRAWN on: its own, or (no track, or a track that is gone) the first track of its kind. No strips. */
+    const effTrack = (c, d) => { d = d || st.d; if (!d) return null; if (c.track && d.tracks.some((t) => t.id === c.track)) return c.track; const f = d.tracks.filter((t) => t.kind === c.kind).sort((a, b) => (a.pos || 0) - (b.pos || 0))[0]; return f ? f.id : null; };
+    const optOf = (kind) => st.opts[kind === 'sound' ? 'sound' : 'video'];
     const timeOf = (c) => { const s = stateOf(c); return s === 'pending' ? (c.t_own != null ? c.t_own : null) : (c.t != null ? c.t : (c.t_own != null ? c.t_own : null)); };
     const fmtT = (s, base) => {
       s = Math.round(s + (base || 0)); const sign = s < 0 ? '-' : ''; s = Math.abs(s);
@@ -179,6 +202,7 @@ const DITLanes = (() => {
         seg('', 'History', cell('undo', 'Undo', { disabled: true }), cell('redo', 'Redo', { disabled: true })),
         sw('media', 'Media', [['dailies', 'Dailies', { class: 'ln-c ln-dly' }], ['raw', 'RAW']]),
         sw('mc', 'Multicam', [['auto', 'Auto'], ['off', 'Off']]),
+        h('button', { type: 'button', class: 'btn ln-b', 'data-act': 'syncopt', 'aria-haspopup': 'menu', 'aria-expanded': 'false', title: 'Sync options: let Sync reorder clips, per camera and sound tracks' }, 'Sync options'),
         h('div', { class: 'ln-seg', 'data-seg': 'zoom' }, h('span', { class: 'ln-gl', text: 'Zoom' }), cell('zout', '\u2212', { 'aria-label': 'Zoom out', title: 'Zoom out (Cmd-minus, Cmd-scroll, pinch)' }), cell('fit', 'Fit', { 'aria-label': 'Fit the whole session', 'aria-pressed': 'false', title: 'Fit the whole session (Shift-Z, Cmd-0)' }), cell('zin', '+', { 'aria-label': 'Zoom in', title: 'Zoom in (Cmd-plus, Cmd-scroll, pinch)' })),        h('button', { type: 'button', class: 'btn ln-b', 'data-act': 'selmenu', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, 'More ', ico(ICON.chev)),
         h('span', { class: 'ln-grow' }), sp ? h('button', { type: 'button', class: 'btn pri ln-b', 'data-act': 'export', text: 'Export' }) : null);
       E.inner = h('div', { class: 'ln-inner', role: 'grid', 'aria-label': 'Tracks and clips' });
@@ -186,24 +210,18 @@ const DITLanes = (() => {
       E.empty = h('div', { class: 'ln-empty', hidden: true }, h('p', { text: sp ? T.emptySp : T.emptyDit }),
         sp ? h('div', { class: 'ln-eb' }, btn('addfiles', 'Add files', { class: 'btn pri ln-b' }), btn('addfolder', 'Add folder')) : null);
       E.outline = h('div', { class: 'ln-outline' }, h('span', { text: T.dropAuto }));
-      E.wrap = h('div', { class: 'ln-wrap' }, E.scroll, E.empty, E.outline);
-      E.strips = h('div', { class: 'ln-strips' });
+      E.dhint = h('div', { class: 'ln-dhint', role: 'status', 'aria-live': 'polite', hidden: true });
+      E.wrap = h('div', { class: 'ln-wrap' }, E.scroll, E.empty, E.outline, E.dhint);
       E.status = h('span', { class: 'ln-st', role: 'status', 'aria-live': 'polite' });
       E.ulink = h('button', { type: 'button', class: 'ln-ulink', 'data-act': 'undo', text: 'Undo', style: 'visibility:hidden' });
       E.right = h('span', { class: 'ln-sr' });
       E.sbar = h('div', { class: 'ln-sbar' }, E.status, E.ulink, h('span', { class: 'ln-grow' }), sp ? null : h('span', { class: 'ln-uhint', text: T.undoWin }), E.right);
-      host.append(E.tb, E.wrap, E.strips, E.sbar);
-      E.sl = { notrack: stripEl('notrack', T.noTrack), nomatch: stripEl('nomatch', T.noMatch) };
-      E.strips.append(E.sl.notrack.root, E.sl.nomatch.root);
-    }
-    function stripEl(id, label) {
-      const cnt = h('span', { class: 'ln-cnt' }), list = h('div', { class: 'ln-sc', role: 'row', 'data-rvrow': id });
-      return { id, cnt, list, root: h('section', { class: 'ln-strip', 'data-strip': id, 'aria-label': label }, h('div', { class: 'ln-sh' }, h('h3', { text: label }), cnt), list) };
+      host.append(E.tb, E.wrap, E.sbar);
     }
 
     /* ----- data in ----- */
     function reset(d) {
-      st.sel.clear(); st.rv = null; st.hist = []; st.redo = []; st.scale = ZOOM[Z0]; st.zi = Z0; computeExtent(d, true);
+      st.sel.clear(); st.rv = null; st.hist = []; st.redo = []; st.scale = ZOOM[Z0]; st.zi = Z0; st.opts = defaultOpts(); st.fd = null; st.ghostAt = null; E.ghost = null; computeExtent(d, true);
     }
     function computeExtent(d, full) {
       const timed = d.clips.map((c) => ({ t: timeOf(c), c })).filter((x) => x.t != null);
@@ -214,18 +232,106 @@ const DITLanes = (() => {
         if (timed.length && d.extent && isFinite(d.extent.start_s) && isFinite(d.extent.end_s)) { st.origin = Math.floor(Math.min(st.origin, d.extent.start_s)); st.endS = Math.max(st.endS, d.extent.end_s); }
       } else if (timed.length) st.endS = Math.max(st.endS, ...timed.map((x) => x.t + (+x.c.dur || 0)));          /* the extent only grows to the right: nothing already placed moves */
     }
-    function apply(d) {
-      if (!d) return;
-      if (st.busy) { st.next = d; return; }
-      const fp = JSON.stringify(d); if (fp === st.fp && st.d) return;
+    function readOpts(d) {                                                     /* the payload's Sync options win over the local copy */
+      if (d && d.options && typeof d.options === 'object') ['video', 'sound'].forEach((k) => { const o = d.options[k]; if (!o || typeof o !== 'object') return; if (typeof o.reorder === 'boolean') st.opts[k].reorder = o.reorder; });
+    }
+    const interacting = () => !!(st.busy || st.drag || st.fd || st.htmlDrag || $('.ln-menu') || isText(document.activeElement));
+    const canAnimate = () => !reduced() && !st.narrow && !document.hidden && !!st.d && E.scroll.clientWidth > 0;
+    /* does a new payload change where any clip is DRAWN (track, time, or the red-to-end rule), or add clips? (only then is there anything to slide) */
+    function placeChanged(old, d) {
+      const om = new Map(old.clips.map((c) => [c.key, c]));
+      for (const c of d.clips) {
+        const o = om.get(c.key);
+        if (!o) { if (c.prev_track != null || c.prev_t != null || om.size) return true; continue; }
+        if (effTrack(o, old) !== effTrack(c, d)) return true;
+        const a = timeOf(o), b = timeOf(c); if ((a == null) !== (b == null) || (a != null && Math.abs(a - b) > 1e-6)) return true;
+      }
+      return d.tracks.some((t) => !old.tracks.some((x) => x.id === t.id));
+    }
+    function commit(d, fp, first) {
       const sid = d.session ? d.session.id : '';
-      const first = !st.d || st.key !== sid;
       st.fp = fp; st.d = d;
       if (first) { st.key = sid; st.fitted = false; reset(d); } else { computeExtent(d, false); [...st.sel].forEach((k) => { if (!clip(k)) st.sel.delete(k); }); }
+      readOpts(d);
       paint(); toolbar(); if (!st.msg) say('');
       if (cfg.onData) cfg.onData(d);
       const w = (d.warnings || []).join(' ');                                  /* a server warning (e.g. cameras that could not be told apart) is said once when it appears */
       if (w && w !== st.lastWarn) say(w, 'warn'); st.lastWarn = w;
+    }
+    function apply(d) {
+      if (!d) return;
+      if (st.busy || st.sliding) { st.next = d; return; }
+      const fp = JSON.stringify(d); if (fp === st.fp && st.d) return;
+      const sid = d.session ? d.session.id : '';
+      const first = !st.d || st.key !== sid;
+      if (!first && canAnimate() && placeChanged(st.d, d)) {
+        if (interacting()) { st.next = d; watchIdle(); return; }              /* never under a drag, rename, menu or field: queued, applied when it ends */
+        transition(st.d, d, fp); return;
+      }
+      commit(d, fp, first);
+    }
+    function watchIdle() {
+      if (st.idleT) return;
+      st.idleT = setInterval(() => { if (!host.isConnected) { clearInterval(st.idleT); st.idleT = null; return; } if (interacting() || st.sliding) return; clearInterval(st.idleT); st.idleT = null; flush(); }, 200);
+    }
+
+    /* ----- the slide (FLIP): measure where every block is, draw the new layout, then play each moved block from its old spot to its new one (transform only, so it runs on the GPU) ----- */
+    function measure() {
+      const m = new Map(); if (st.narrow || !E.inner) return m;
+      $$('.blk[data-bx]', E.inner).forEach((b) => { const r = b.getBoundingClientRect(); m.set(b.dataset.key, { x: r.left, y: r.top, w: r.width, h: r.height }); });
+      return m;
+    }
+    const settle = () => { st.sliding = false; flush(); };
+    function playSlide(rec, o) {
+      if (!rec || st.narrow || reduced() || !E.scroll.clientWidth) { settle(); return; }
+      const sr = E.scroll.getBoundingClientRect(), hit = (x, y, w, hh) => x < sr.right && x + w > sr.left + HDR && y < sr.bottom && y + hh > sr.top;
+      const fly = [], land = [];
+      $$('.blk[data-bx]', E.inner).forEach((b) => {
+        const k = b.dataset.key, c = clip(k); if (!c) return;
+        const r = b.getBoundingClientRect(), f = rec.get(k), gate = o.ignoreReorder || optOf(c.kind).reorder !== false;
+        if (f) {
+          if (!o.moves || !gate) return;
+          const dx = f.x - r.left, dy = f.y - r.top; if (Math.abs(dx) < 1.5 && Math.abs(dy) < 1.5) return;
+          if (!hit(f.x, f.y, f.w, f.h) && !hit(r.left, r.top, r.width, r.height)) return;
+          fly.push({ b, dx, dy, x: r.left });
+        } else if (o.old && !o.old.clips.some((x) => x.key === k)) {
+          const tn = effTrack(c), lane = b.closest('[data-lane]'), pl0 = c.prev_track && c.prev_track !== tn ? $('[data-lane="' + cssq(c.prev_track) + '"]', E.inner) : null, tm = timeOf(c);
+          const dx = c.prev_t != null && tm != null ? (c.prev_t - tm) * st.scale : 0, dy = pl0 && lane ? pl0.getBoundingClientRect().top - lane.getBoundingClientRect().top : 0;
+          if ((c.prev_t != null || c.prev_track != null) && gate && o.moves && (Math.abs(dx) >= 1.5 || Math.abs(dy) >= 1.5)) fly.push({ b, dx, dy, x: r.left });
+          else if (o.landing) land.push(b);
+        }
+      });
+      const run = [];
+      fly.sort((a, b) => a.x - b.x).slice(0, MAXFLY).forEach((f, i) => {            /* one wave: nearest-left first, a small stagger, all moving together */
+        f.b.classList.add('fly');
+        const a = f.b.animate([{ transform: 'translate(' + f.dx + 'px,' + f.dy + 'px)' }, { transform: 'translate(0px,0px)' }], { duration: SLIDE_MS, delay: Math.min(i * WAVE_MS, WAVE_MAX), easing: EASE, fill: 'backwards' });
+        run.push(a.finished.then(() => f.b.classList.remove('fly'), () => f.b.classList.remove('fly')));
+      });
+      if (land.length <= 60) land.forEach((b, i) => run.push(b.animate([{ opacity: 0, transform: 'translateY(-8px)' }, { opacity: 1, transform: 'translateY(0px)' }], { duration: 260, delay: Math.min(i * WAVE_MS, WAVE_MAX), easing: EASE, fill: 'backwards' }).finished.catch(() => {})));
+      if (!run.length) { settle(); return; }
+      st.sliding = true; let done = false; const end = () => { if (done) return; done = true; settle(); };
+      Promise.all(run).then(end, end); setTimeout(end, 1500);
+    }
+    /* a payload that adds a track: phase 1 draws the new track(s) opening (height) with the clips still where they were, phase 2 moves the clips */
+    function transition(old, d, fp) {
+      const fresh = d.tracks.filter((t) => !old.tracks.some((x) => x.id === t.id)).map((t) => t.id), mv = !st.noMove;
+      const go = () => { const rec = measure(); st.sliding = false; commit(d, fp, false); playSlide(rec, { moves: mv, landing: true, old }); };
+      if (!fresh.length) { go(); return; }
+      st.sliding = true; st.d = Object.assign({}, d, { clips: old.clips }); st.fp = ''; paint();
+      fresh.forEach((id) => { const row = $('[data-lane="' + cssq(id) + '"]', E.inner); if (row) row.animate([{ height: '0px', opacity: 0, overflow: 'hidden' }, { height: row.style.height, opacity: 1, overflow: 'hidden' }], { duration: GHOST_MS, easing: EASE }); });
+      setTimeout(() => { if (!host.isConnected) return; if (interacting()) { st.sliding = false; commit(d, fp, false); settle(); return; } go(); }, GHOST_MS + 30);
+    }
+    /* Sync options (per kind). "Let Sync reorder clips" is stored by the backend per session and kind; until the op exists the toggle is kept here (the wire answers a stub). */
+    async function setOpt(kind, option, value) {
+      const prev = st.opts[kind][option]; st.opts[kind][option] = value;
+      let r = null; try { r = await B.op({ op: 'sync-option', kind, option, value }); } catch (e) { r = { error: e.message || 'Could not save that.' }; }
+      if (r && r.error) { st.opts[kind][option] = prev; say(r.error, 'bad'); return; }
+      say((kind === 'video' ? 'Camera tracks: ' : 'Sound tracks: ') + (value ? 'Sync can reorder clips.' : 'Sync keeps clips where they are.'), 'ok');
+      load();
+    }
+    function optMenu(anchor) {
+      const it = (kind) => ({ label: 'Let Sync reorder clips', id: 'reorder-' + kind, checked: optOf(kind).reorder !== false, act: () => setOpt(kind, 'reorder', optOf(kind).reorder === false) });
+      menu(anchor, [{ heading: 'Camera tracks' }, it('video'), '-', { heading: 'Sound tracks' }, it('sound')], { label: 'Sync options' });
     }
     async function load() {
       let d; try { d = await B.load(); } catch (e) { if (cfg.onError) cfg.onError(e); return null; }
@@ -281,7 +387,7 @@ const DITLanes = (() => {
 
     /* ----- layout ----- */
     function laneBlocks(t) {
-      const sc = st.scale, cs = st.d.clips.filter((c) => c.track === t.id && stateOf(c) !== 'nomatch');
+      const sc = st.scale, cs = st.d.clips.filter((c) => effTrack(c) === t.id);
       const items = []; let acc = LPAD, end = 0;
       cs.forEach((c) => {
         const tm = timeOf(c), w = Math.max(MINW, (+c.dur || 0) * sc);
@@ -324,7 +430,6 @@ const DITLanes = (() => {
       if (st.narrow) paintList(cams, snds, info); else paintWide(cams, snds, info, W);
       const hasAny = d.clips.length > 0; E.empty.hidden = hasAny;
       E.empty.classList.toggle('on', !hasAny);
-      paintStrips();
       E.scroll.scrollLeft = sx; E.scroll.scrollTop = sy;
       if (!st.narrow) { tickRefresh(true); decorate(); } zoomUi();
       /* roving tabindex: exactly one stop */
@@ -333,12 +438,25 @@ const DITLanes = (() => {
       if (actRv && act && !document.contains(act)) { const again = all.find((x) => x.dataset.rv === actRv); if (again) again.focus({ preventScroll: true }); }
     }
 
+    /* a section header: "CAMERAS +" / "SOUND +". The + is the way to add an empty track (a compact icon button, not a fake row). */
+    function secEl(label, kind) {
+      const nm = kind === 'video' ? 'Add camera track' : 'Add sound track';
+      return h('div', { class: 'ln-sec', role: 'presentation', 'data-sec': kind, style: `height:${ROWH.sec}px` },
+        h('span', { class: 'ln-sect' }, h('span', { text: label }), h('button', { type: 'button', class: 'ln-add', 'data-addtrack': kind, 'aria-label': nm, title: nm }, ico(ICON.plus))));
+    }
+    /* the ghost track of a FOLDER drag: a dashed, semi-transparent row UNDER the hovered track, same kind, "Add a new track: <folder>". Only a drop on it makes a track. */
+    function ghostRow(t, W) {
+      const lt = E.inner.querySelector('.ln-lane .ln-t'), w = W || (lt ? parseInt(lt.style.width, 10) : 0) || 0;
+      return h('div', { class: 'ln-row ln-gtrk k-' + t.kind, role: 'presentation', 'data-ghost': t.kind, style: `height:${ROWH.new}px` },
+        h('div', { class: 'ln-h ln-gh', role: 'presentation' }, ico(ICON.plus), h('span', { class: 'ln-tn', text: 'New track' })),
+        h('div', { class: 'ln-t', style: `width:${w}px`, role: 'presentation' }, h('span', { class: 'ln-gt', text: 'Add a new track: ' + (st.fd ? st.fd.name : '') })));
+    }
     function headerEl(t, rowKey) {
       const ro = (sp ? 'Remove' : 'Hide') + ' track';
       const hd = h('div', { class: 'ln-h', role: 'rowheader', tabindex: '-1', 'data-rv': 'h:' + t.id, 'data-track': t.id, 'aria-label': (t.kind === 'video' ? 'Camera track ' : 'Sound track ') + t.name },
         ico(t.kind === 'video' ? ICON.cam : ICON.mic, 'ln-k'), h('span', { class: 'ln-tn', text: t.name, title: t.name }),
         h('button', { type: 'button', class: 'ln-hm', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': 'Track options for ' + t.name, 'data-hm': t.id, tabindex: '-1' }, ico(ICON.dots)));
-      hd.title = t.name + '. F2 renames, Delete removes the track.' + ' ' + ro;
+      hd.title = t.name + '. Double-click the name or press F2 to rename, Delete removes the track.' + ' ' + ro;
       return hd;
     }
     function paintWide(cams, snds, info, W) {
@@ -349,8 +467,8 @@ const DITLanes = (() => {
         rt.append(h('div', { class: 'ln-phf', hidden: st.ph == null, style: st.ph == null ? '' : `left:${Math.round((st.ph - st.origin) * st.scale) + LPAD}px`, text: st.ph == null ? '' : fmtTC(st.ph, base) }));
       }
       E.inner.append(ruler); tkR = null;
-      let top = ROWH.sec + 0; const geo = new Map(), rowsIn = [];
-      const sec = (t) => h('div', { class: 'ln-sec', role: 'presentation', style: `height:${ROWH.sec}px` }, h('span', { text: t }));
+      const geo = new Map(); E.ghost = null;
+      const sec = (t, kind) => secEl(t, kind);
       const lane = (t) => {
         const lb = info.get(t.id), hh = rowH(t);
         const r = h('div', { class: 'ln-row ln-lane k-' + t.kind, role: 'row', 'data-lane': t.id, 'data-rvrow': t.id, style: `height:${hh}px` }, headerEl(t), h('div', { class: 'ln-t', style: `width:${W}px`, role: 'presentation' }),
@@ -358,18 +476,13 @@ const DITLanes = (() => {
         const tt = $('.ln-t', r); lb.items.forEach((it) => tt.append(blockEl(it.c, it, hh - 6, false)));
         r.classList.toggle('over', st.over === t.id); return r;
       };
-      const nrow = (k) => {
-        const id = k === 'video' ? 'new-video' : 'new-sound';
-        return h('div', { class: 'ln-row ln-new', role: 'row', 'data-new': id, 'data-rvrow': id, style: `height:${ROWH[k]}px` },
-          h('div', { class: 'ln-h ln-nh', role: 'rowheader', tabindex: '-1', 'data-rv': 'n:' + id, 'aria-label': k === 'video' ? T.newCam : T.newSnd, title: k === 'video' ? T.newCam : T.newSnd }, h('span', { class: 'ln-tn', text: k === 'video' ? 'New camera track' : 'New sound track' })), h('div', { class: 'ln-t', style: `width:${W}px`, role: 'presentation' }));
-      };
-      E.inner.append(sec('CAMERAS')); top += 0;
       let y = ROWH.sec;
-      cams.forEach((t) => { const r = lane(t); E.inner.append(r); geo.set(t.id, { y, h: rowH(t) }); y += rowH(t); });
-      const nc = nrow('video'); E.inner.append(nc); if (st.over === 'new-video') nc.classList.add('over'); y += ROWH.video;
-      E.inner.append(sec('SOUND')); y += ROWH.sec;
-      snds.forEach((t) => { const r = lane(t); E.inner.append(r); geo.set(t.id, { y, h: rowH(t) }); y += rowH(t); });
-      const ns = nrow('sound'); E.inner.append(ns); if (st.over === 'new-sound') ns.classList.add('over');
+      const put = (t) => {
+        const r = lane(t); E.inner.append(r); geo.set(t.id, { y, h: rowH(t) }); y += rowH(t);
+        if (st.fd && st.ghostAt === t.id && st.fd[t.kind]) { E.ghost = ghostRow(t, W); E.inner.append(E.ghost); y += ROWH.new; }      /* the ghost track under the hovered track (a folder drag only) */
+      };
+      E.inner.append(sec('CAMERAS', 'video')); cams.forEach(put);
+      E.inner.append(sec('SOUND', 'sound')); y += ROWH.sec; snds.forEach(put);
       /* multicam groups: a thin box around the members, an editable name */
       const gl = h('div', { class: 'ln-groups', style: `left:${HDR}px` }); const gro = new Map();
       cams.forEach((t) => { info.get(t.id).items.forEach((it) => { if (it.c.group) { const g = gro.get(it.c.group) || { x0: 1e9, x1: 0, y0: 1e9, y1: 0 }; const gg = geo.get(t.id); g.x0 = Math.min(g.x0, it.x); g.x1 = Math.max(g.x1, it.x + it.w); g.y0 = Math.min(g.y0, gg.y); g.y1 = Math.max(g.y1, gg.y + gg.h); gro.set(it.c.group, g); } }); });
@@ -424,18 +537,10 @@ const DITLanes = (() => {
         });
         return sec;
       };
-      E.inner.append(h('div', { class: 'ln-sec', role: 'presentation' }, h('span', { text: 'CAMERAS' })));
+      E.inner.append(secEl('CAMERAS', 'video'));
       cams.forEach((t) => E.inner.append(mk(t)));
-      E.inner.append(h('div', { class: 'ln-sec', role: 'presentation' }, h('span', { text: 'SOUND' })));
+      E.inner.append(secEl('SOUND', 'sound'));
       snds.forEach((t) => E.inner.append(mk(t)));
-    }
-    function paintStrips() {
-      const d = st.d, nt = d.clips.filter((c) => (c.track == null || !trk(c.track)) && stateOf(c) !== 'nomatch'), nm = d.clips.filter((c) => stateOf(c) === 'nomatch');
-      [['notrack', nt], ['nomatch', nm]].forEach(([id, cs]) => {
-        const s = E.sl[id]; s.list.textContent = ''; s.cnt.textContent = cs.length ? String(cs.length) : '';
-        if (!cs.length) s.list.append(h('span', { class: 'ln-none', text: T.none }));
-        cs.forEach((c) => { const b = blockEl(c, null, 34, true); b.classList.add('sb'); if (id === 'nomatch' && c.reason) b.append(h('span', { class: 'ln-br', text: c.reason })); s.list.append(b); });
-      });
     }
 
     /* ----- the pictures in the bars (Resolve's Filmstrip / waveform track view) -----
@@ -516,7 +621,7 @@ const DITLanes = (() => {
       const sl = E.scroll.scrollLeft, vw = E.scroll.clientWidth - HDR, v0 = sl - DECM, v1 = sl + vw + DECM;
       $$('.blk[data-bx]', E.inner).forEach((b) => {
         const bx = +b.dataset.bx, bw = +b.dataset.bw; if (bx + bw < v0 || bx > v1) return;
-        const c = clip(b.dataset.key); if (!c) return; const hh = Math.max(8, b.clientHeight - 2), a = Math.floor(Math.max(0, v0 - bx)), z = Math.ceil(Math.min(bw, v1 - bx));
+        const c = clip(b.dataset.key); if (!c || isRed(c)) return;                  /* a red (unsynced) clip stays a plain solid box: no picture over it */ const hh = Math.max(8, b.clientHeight - 2), a = Math.floor(Math.max(0, v0 - bx)), z = Math.ceil(Math.min(bw, v1 - bx));
         if (c.kind === 'video') filmDecor(b, c, a, z, hh); else if (c.kind === 'sound') waveDecor(b, c, a, z, hh);
       });
     }
@@ -568,7 +673,8 @@ const DITLanes = (() => {
       /* DIT+: the answer carries the inverse and redo operations; the page keeps them for this window session (spec 5.4). SYNC+ keeps its Undo on the server (sp_log). */
       if (!sp && r && r.inverse && r.inverse.length) { st.hist.push({ inv: r.inverse, fwd: r.redo || [], label: o.label || '' }); if (st.hist.length > 50) st.hist.shift(); st.redo = []; }
       st.busy--; st.next = null;
-      await load();
+      st.noMove = !SYNC_OPS.includes(body.op);                                  /* a hand move is not slid (the drag was the motion); a Sync-driven change is */
+      await load(); st.noMove = false;
       const refused = r && r.refused && r.refused.length ? r.refused[0].reason : '';
       if (refused) say(refused, 'bad', !!(r && r.moved));
       else if (o.msg || (r && r.message)) say((r && r.message) || (typeof o.msg === 'function' ? o.msg(r) : o.msg), 'ok', true);       /* the server's own sentence wins (spec 13 wording is applied there) */
@@ -583,7 +689,7 @@ const DITLanes = (() => {
         if (sp) { const r = await B.undo(dir); if (r && r.error) { say(r.error, 'bad'); st.busy--; return; } }
         else { const from = dir === 'undo' ? st.hist : st.redo, to = dir === 'undo' ? st.redo : st.hist, x = from.pop(); const r = await B.replay(dir === 'undo' ? x.inv : x.fwd); if (r && r.error) { from.push(x); throw new Error(r.error); } to.push(x); }
       } catch (e) { st.busy--; say(e.message || 'Could not undo that.', 'bad'); return; }
-      st.busy--; st.next = null; await load(); say(dir === 'undo' ? 'Undone.' : 'Redone.', 'ok', false); toolbar();
+      st.busy--; st.next = null; st.noMove = true; await load(); st.noMove = false; say(dir === 'undo' ? 'Undone.' : 'Redone.', 'ok', false); toolbar();
     }
 
     const NEXTNAME = (k) => { const ts = kindTracks(k), base = k === 'video' ? 'Camera ' : 'Sound '; let n = ts.length + 1; while (ts.some((t) => t.name === base + n)) n++; return base + n; };
@@ -594,8 +700,8 @@ const DITLanes = (() => {
     }
     async function removeTrack(id) {
       const t = trk(id); if (!t) return;
-      const n = st.d.clips.filter((c) => c.track === id).length, prev = st.d.clips.filter((c) => c.track === id).map((c) => c.key);
-      const had = n ? ` Its ${pl(n, 'clip')} now ${n === 1 ? 'has' : 'have'} no track.` : ' It had no clips.';
+      const n = st.d.clips.filter((c) => effTrack(c) === id).length, prev = st.d.clips.filter((c) => c.track === id).map((c) => c.key), rest = kindTracks(t.kind).filter((x) => x.id !== id);
+      const had = n ? (rest.length ? ` Its ${pl(n, 'clip')} moved to ${rest[0].name}.` : ` Its ${pl(n, 'clip')} now ${n === 1 ? 'has' : 'have'} no track.`) : ' It had no clips.';
       const msg = sp ? `Removed track ${t.name}.${had} Your files are not touched.` : `Hid track ${t.name}.${had}`;
       const hand = st.d.clips.filter((c) => c.track === id && c.hand).map((c) => c.key);
       await act({ op: sp ? 'remove' : 'hide', track: id }, { msg, label: (sp ? 'Removed track ' : 'Hid track ') + t.name, inv: [{ op: 'show', track: id }, ...(hand.length ? [{ op: 'assign', clips: hand, track: id }] : [])] });
@@ -615,7 +721,7 @@ const DITLanes = (() => {
       tn.replaceWith(inp); st.busy++; inp.focus(); inp.select(); let done = false;
       const end = (commit) => {
         if (done) return; done = true;
-        const finish = () => { st.busy--; const f = st.next; st.next = null; if (f) apply(f); else paint(); const again = byRv('h:' + id); if (again) rvFocus(again, false); };
+        const finish = () => { inp.blur(); st.busy--; const f = st.next; st.next = null; if (f) apply(f); else paint(); const again = byRv('h:' + id); if (again) rvFocus(again, false); };
         if (!commit) { finish(); return; }
         renameTrack(id, inp.value, inp).then((ok) => { if (ok) finish(); else { done = false; inp.focus(); } });
       };
@@ -624,7 +730,8 @@ const DITLanes = (() => {
     }
 
     /* The drop rules (spec 4, 5.2, 5.3): a track row INCLUDING its gaps is that track; a new track comes only from the dashed rows. items: [{key, kind, name}] */
-    async function dropClips(items, target, from) {
+    async function dropClips(items, target, from, o) {                      /* o (a folder dropped on the ghost track): { names:{video,sound}, after: <track id>, afterKind } */
+      o = o || {};
       if (!items.length || !st.d) return;
       const vids = items.filter((i) => i.kind === 'video'), snds = items.filter((i) => i.kind === 'sound'), mixed = vids.length && snds.length;
       const clipsOf = (a) => a.map((i) => i.key);
@@ -634,8 +741,8 @@ const DITLanes = (() => {
         if (vids.length) calls.push(['video', vids]); if (snds.length) calls.push(['sound', snds]);
         const said = [];
         for (const [kind, arr] of calls) {
-          const nm = NEXTNAME(kind);
-          const r = await act({ op: 'assign', clips: clipsOf(arr), track: kind === 'video' ? 'new-video' : 'new-sound', name: nm }, { inv: (res) => [{ op: 'release', clips: clipsOf(arr) }, { op: 'hide', track: res.track }], label: 'Moved ' + nameOfs(arr) });
+          const nm = (o.names && o.names[kind]) || NEXTNAME(kind);
+          const r = await act(Object.assign({ op: 'assign', clips: clipsOf(arr), track: kind === 'video' ? 'new-video' : 'new-sound', name: nm }, o.after && o.afterKind === kind ? { after: o.after } : {}), { inv: (res) => [{ op: 'release', clips: clipsOf(arr) }, { op: 'hide', track: res.track }], label: 'Moved ' + nameOfs(arr) });
           if (r) said.push(`Moved ${nameOfs(arr)} to ${nm}.`);
         }
         if (said.length) say(said.join(' '), 'ok', true); return;
@@ -668,15 +775,69 @@ const DITLanes = (() => {
     function targetAt(x, y) {
       if (!st.d || (!st.d.tracks.length && !st.d.clips.length)) return { auto: true };                 /* an empty session: everything is Auto */
       const el = document.elementFromPoint(x, y); if (!el || !E.wrap.contains(el)) return { auto: true };
-      const l = el.closest('[data-lane]'); if (l) return { track: l.dataset.lane };
-      const n = el.closest('[data-new]'); if (n) return { track: n.dataset.new };
-      const insideLanes = el.closest('.ln-inner'); if (insideLanes) { const last = E.inner.lastElementChild; void last; }
-      /* below the last row = a new track of the dropped kind (spec 4) */
-      const rows = $$('.ln-row[data-new]', E.inner), ln = rows[rows.length - 1]; if (ln && y > ln.getBoundingClientRect().bottom && E.scroll.getBoundingClientRect().bottom > y) return { track: ln.dataset.new };
-      return { auto: true };
+      const g = el.closest('[data-ghost]'); if (g) return { track: 'ghost', ghost: g.dataset.ghost, after: st.ghostAt };
+      const l = el.closest('[data-lane]'); if (l) return { track: l.dataset.lane };                /* the whole row of a track: header AND timeline */
+      return st.fd ? { none: true } : { auto: true };                                              /* a folder dropped anywhere else does nothing */
     }
-    function hint(id) { if (st.over === id) return; st.over = id; $$('.ln-row', E.inner).forEach((r) => r.classList.toggle('over', !!id && (r.dataset.lane === id || r.dataset.new === id))); $$('.ln-lt', E.inner).forEach((r) => r.classList.toggle('over', !!id && r.dataset.lane === id)); }
-    function outline(on) { st.outline = !!on; E.wrap.classList.toggle('dropping', !!on); if (!on) hint(null); }
+    /* hover: a track's whole row (header AND timeline) lights up; during a FOLDER drag the ghost track opens under it (and moves when the drag moves to another track) */
+    function hint(id) {
+      if (st.fd && id && id !== 'ghost') { const t = trk(id); if (t) setGhost(id); }
+      if (st.over === id) { dragHint(); return; }
+      st.over = id; $$('.ln-row', E.inner).forEach((r) => r.classList.toggle('over', !!id && (r.dataset.lane === id || (id === 'ghost' && r.dataset.ghost != null && r === E.ghost)))); $$('.ln-lt', E.inner).forEach((r) => r.classList.toggle('over', !!id && r.dataset.lane === id)); dragHint();
+    }
+    function outline(on) { st.outline = !!on; E.wrap.classList.toggle('dropping', !!on); if (!on) { hint(null); if (!st.htmlDrag) folderDrag(null); } dragHint(); }
+    /* the hint chip over the lanes during a drag: plain add for files, add-and-rename for a folder on a track, the new-track words on the ghost */
+    function dragHint() {
+      let tx = '';
+      if (st.fd || st.outline || st.htmlDrag) {
+        const lane = st.over && st.over !== 'ghost' ? trk(st.over) : null;
+        if (st.over === 'ghost') tx = 'Drop to add as a new track';
+        else if (lane && st.fd) tx = 'Add to this track and rename it to ' + (cleanName(st.fd.name) || st.fd.name);
+        else if (lane) tx = 'Add to this track';
+        else if (st.fd) tx = 'Hover a track, then drop on it or on the new track';
+      }
+      E.dhint.textContent = tx; E.dhint.hidden = !tx;
+      E.wrap.classList.toggle('fd', !!st.fd);
+    }
+    /* ----- folder drag: the ghost track ----- */
+    function slideRow(el, into) {
+      if (!el) return; if (reduced() || !el.animate) { if (!into) el.remove(); return; }
+      const keys = into ? [{ height: '0px', opacity: 0, overflow: 'hidden' }, { height: ROWH.new + 'px', opacity: 0.6, overflow: 'hidden' }] : [{ height: ROWH.new + 'px', opacity: 0.6, overflow: 'hidden' }, { height: '0px', opacity: 0, overflow: 'hidden' }];
+      const a = el.animate(keys, { duration: GHOST_MS, easing: EASE, fill: into ? 'none' : 'forwards' });
+      if (!into) a.finished.then(() => el.remove(), () => el.remove());
+    }
+    function setGhost(id) {
+      const t = id ? trk(id) : null, same = st.ghostAt === id && E.ghost && E.ghost.isConnected;
+      if (same) return;
+      const old = E.ghost; E.ghost = null; st.ghostAt = null;
+      if (old && old.isConnected) { old.removeAttribute('data-ghost'); old.classList.add('out'); slideRow(old, false); }
+      if (!t || !st.fd || !st.fd[t.kind]) return;
+      const lane = $('[data-lane="' + cssq(id) + '"]', E.inner); if (!lane) return;
+      st.ghostAt = id; E.ghost = ghostRow(t); lane.after(E.ghost); slideRow(E.ghost, true);
+    }
+    /* f: { name, video?: bool, sound?: bool } or { name, nVideo, nSound } (the shell's counts); null ends the drag */
+    function folderDrag(f) {
+      if (!f || !f.name) { if (st.fd) { st.fd = null; setGhost(null); st.over = null; $$('.ln-row.over,.ln-lt.over', E.inner).forEach((r) => r.classList.remove('over')); } dragHint(); return; }
+      const v = f.video != null ? !!f.video : !(f.nVideo === 0), s = f.sound != null ? !!f.sound : !(f.nSound === 0);
+      if (st.fd && st.fd.name === String(f.name) && st.fd.video === v && st.fd.sound === s) return;
+      st.fd = { name: String(f.name), video: v, sound: s }; dragHint();
+    }
+    /* what a folder drop means. tg = targetAt(): the ghost -> a new track named after the folder, directly under the hovered track; a track -> add and rename it; anything else -> nothing.
+       Returns { kind:'new'|'track'|'none', names:{video,sound}, after, afterKind, track, name } (the host turns it into its own call). */
+    function folderPlan(tg, f) {
+      const nm = cleanName(f && f.name), v = f.video != null ? !!f.video : !(f.nVideo === 0), s = f.sound != null ? !!f.sound : !(f.nSound === 0);
+      const uniq = (b) => { let n = b || 'Folder', i = 2; const all = tracks().map((t) => t.name.toLowerCase()); while (all.includes(n.toLowerCase())) n = (b + ' ' + i++).slice(-32); return n; };
+      if (tg && tg.ghost) { const names = { video: uniq(nm), sound: uniq(v && s ? (nm + ' Audio').slice(0, 32) : nm) }; return { kind: 'new', names, after: tg.after, afterKind: tg.ghost, name: nm }; }
+      if (tg && tg.track && trk(tg.track)) return { kind: 'track', track: tg.track, name: nm };
+      return { kind: 'none' };
+    }
+    async function dropFolder(items, f, tg) {
+      const p = folderPlan(tg, f); if (p.kind === 'none') return;
+      const kinds = items.map((i) => i.kind);
+      if (p.kind === 'new') { await dropClips(items, 'new-' + (kinds.includes(p.afterKind) ? p.afterKind : kinds[0]), false, p); return; }
+      await dropClips(items, p.track, false);
+      if (p.name && items.some((i) => i.kind === trk(p.track).kind)) await renameTrack(p.track, p.name);        /* folders only: the track takes the folder's name, in place */
+    }
 
     /* ----- the clip drawer ----- */
     function openClip(key, back) {
@@ -686,7 +847,7 @@ const DITLanes = (() => {
       const dr = drawer({ title: cname(c), back: back || document.activeElement, onclose: () => { st.drawer = null; } });
       st.drawer = dr; const bd = dr.body;
       const sect = (t, ...k) => h('section', { class: 'dwr-sec' }, h('h3', { text: t }), ...k);
-      const s = stateOf(c), t = trk(c.track);
+      const s = stateOf(c), t = trk(effTrack(c));
       const th = cfg.thumb ? cfg.thumb(c) : null;
       const ratios = (window.DITPlayer && DITPlayer.ratios) ? DITPlayer.ratios : [];
       const pvMsg = h('p', { class: 'dwr-n', 'data-pvmsg': '' });
@@ -819,6 +980,7 @@ const DITLanes = (() => {
         else if (a === 'fit') { fitNow(); toolbar(); }
         else if (a === 'addtrack') menu(b, [{ label: 'Add camera track', act: () => addTrack('video') }, { label: 'Add sound track', act: () => addTrack('sound') }], { label: 'Add track' });
         else if (a === 'selmenu') selMenu(b);
+        else if (a === 'syncopt') optMenu(b);
         else if (a === 'addfiles') cfg.addFiles && cfg.addFiles(null); else if (a === 'addfolder') cfg.addFolder && cfg.addFolder(); else if (a === 'export') cfg.onExport && cfg.onExport();
         return;
       }
@@ -827,7 +989,7 @@ const DITLanes = (() => {
       const hm = e.target.closest('[data-hm]'); if (hm) { trackMenu(hm, hm.dataset.hm); return; }
       const mv = e.target.closest('[data-move]'); if (mv) { moveMenu(mv, [mv.dataset.move]); return; }
       const gn = e.target.closest('[data-gname]'); if (gn) { startGroupRename(gn); return; }
-      const nh = e.target.closest('[data-rv^="n:"]'); if (nh) { addTrack(nh.dataset.rv === 'n:new-video' ? 'video' : 'sound'); return; }
+      const ad = e.target.closest('[data-addtrack]'); if (ad) { addTrack(ad.dataset.addtrack === 'video' ? 'video' : 'sound'); return; }
       const bl = e.target.closest('.blk');
       if (bl && !st.drag) {
         const k = bl.dataset.key;
@@ -837,6 +999,8 @@ const DITLanes = (() => {
       const hd = e.target.closest('.ln-h[data-rv]'); if (hd) rvFocus(hd, false);
     });
     host.addEventListener('dblclick', (e) => { const bl = e.target.closest('.blk'); if (bl) openClip(bl.dataset.key, bl); });
+    /* double-click a track's name: an inline field (Enter or blur saves, Escape cancels; the existing rename op, text only) */
+    host.addEventListener('dblclick', (e) => { const tn = e.target.closest && e.target.closest('.ln-h .ln-tn'), hd = tn && tn.closest('[data-track]'); if (hd) { e.preventDefault(); startRename(hd.dataset.track); } });
     host.addEventListener('focusin', (e) => { const x = e.target.closest && e.target.closest('[data-rv]'); if (x && x.dataset.rv !== st.rv) { $$('[data-rv]', host).forEach((y) => { y.tabIndex = y === x ? 0 : -1; }); st.rv = x.dataset.rv; } });
     host.addEventListener('keydown', (e) => {
       const el = e.target; if (isText(el)) return;
@@ -846,7 +1010,7 @@ const DITLanes = (() => {
       if (!rv) return;
       const kind = rv.dataset.rv[0], id = rv.dataset.rv.slice(2);
       if (['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) { e.preventDefault(); rvMove(e, rv); return; }
-      if (e.key === 'Enter') { e.preventDefault(); if (kind === 'b') { openClip(id, rv); } else if (kind === 'n') addTrack(id === 'new-video' ? 'video' : 'sound'); else if (kind === 'h') { const hm = $('[data-hm]', rv); if (hm) trackMenu(hm, id); } return; }
+      if (e.key === 'Enter') { e.preventDefault(); if (kind === 'b') { openClip(id, rv); } else if (kind === 'h') { const hm = $('[data-hm]', rv); if (hm) trackMenu(hm, id); } return; }
       if (e.key === ' ' && kind === 'b') { e.preventDefault(); const s = new Set(st.sel); s.has(id) ? s.delete(id) : s.add(id); setSel([...s]); toolbar(); return; }
       if ((e.key === 'm' || e.key === 'M') && kind === 'b' && !e.metaKey && !e.ctrlKey) { e.preventDefault(); const ks = st.sel.has(id) ? [...st.sel] : [id]; if (!st.sel.has(id)) setSel([id]); moveMenu(rv, ks); return; }
       if (e.key === 'F2' && kind === 'h') { e.preventDefault(); startRename(id); return; }
@@ -882,9 +1046,19 @@ const DITLanes = (() => {
       document.addEventListener('pointermove', move, true); document.addEventListener('pointerup', up, true); document.addEventListener('keydown', esc, true);
     });
     /* HTML5 drag from the clip browser (clip keys only, never paths) */
-    host.addEventListener('dragover', (e) => { if (!api.dragItems(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; const tg = targetAt(e.clientX, e.clientY); hint(tg.track || null); });
-    host.addEventListener('dragleave', (e) => { if (!host.contains(e.relatedTarget)) hint(null); });
-    host.addEventListener('drop', (e) => { const it = api.dragItems(e); if (!it) return; e.preventDefault(); const tg = targetAt(e.clientX, e.clientY); hint(null); if (tg.track) dropClips(it, tg.track, false); });
+    /* a drag from the clip browser may carry a folder: DITLanes.dragged.folder = the folder's name (the items are its clips) */
+    const folderOf = (it) => (it && it.folder ? { name: it.folder, video: it.some((i) => i.kind === 'video'), sound: it.some((i) => i.kind === 'sound') } : null);
+    const dragEnd = () => { st.htmlDrag = false; folderDrag(null); hint(null); dragHint(); flush(); };
+    host.addEventListener('dragover', (e) => {
+      const it = api.dragItems(e); if (!it) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move';
+      st.htmlDrag = true; folderDrag(folderOf(it)); const tg = targetAt(e.clientX, e.clientY); hint(tg.track || null);
+    });
+    host.addEventListener('dragleave', (e) => { if (!host.contains(e.relatedTarget)) dragEnd(); });
+    host.addEventListener('drop', (e) => {
+      const it = api.dragItems(e); if (!it) return; e.preventDefault(); const tg = targetAt(e.clientX, e.clientY), f = folderOf(it); dragEnd();
+      if (f) { dropFolder(it, f, tg); return; }                                                     /* a folder: the ghost makes a track, a track row adds + renames, elsewhere nothing */
+      if (tg.track && tg.track !== 'ghost') dropClips(it, tg.track, false);
+    });
     new ResizeObserver(() => { const n = host.clientWidth > 0 && host.clientWidth < 760; if (st.d && n !== st.narrow && !st.busy) paint(); else if (st.d) { zoomUi(); tickRefresh(false); decorate(); } }).observe(host);
 
     /* zoom with the pointer: Cmd-scroll (or Ctrl-scroll, which is how a trackpad pinch arrives in Chrome) zooms around the cursor's time; a plain scroll and Shift-scroll keep scrolling (the browser's own).
@@ -931,6 +1105,7 @@ const DITLanes = (() => {
 
     const api = {
       el: host, state: () => st, load, apply, say, setSel, openClip, dropClips, targetAt, hint, outline, drawer, menu, doUndo, removeTrack, addTrack, renameTrack, startRename, paint, toolbar,
+      folderDrag, folderPlan, dropFolder, setOpt, effTrack, optOf, sliding: () => st.sliding,
       dragItems: (e) => { const dt = e.dataTransfer; if (!dt || ![...(dt.types || [])].includes('application/x-dit-clips')) return null; if (DITLanes.dragged) return DITLanes.dragged; try { return JSON.parse(dt.getData('application/x-dit-clips')); } catch (x) { return null; } },
       zoomTo: (s, x) => setScale(s, x), fit: fitNow, fitScale, setPlayhead, fmtTC, statusRight: () => E.right, T, destroy: () => { clearTimeout(st.timer); host.textContent = ''; }, E
     };
@@ -941,7 +1116,8 @@ const DITLanes = (() => {
       e.preventDefault(); doUndo(e.shiftKey ? 'redo' : 'undo');
     };
     document.addEventListener('keydown', kz);
-    const baseDestroy = api.destroy; api.destroy = () => { document.removeEventListener('keydown', kz); document.removeEventListener('keydown', kzoom); baseDestroy(); };
+    document.addEventListener('dragend', dragEnd);
+    const baseDestroy = api.destroy; api.destroy = () => { document.removeEventListener('dragend', dragEnd); clearInterval(st.idleT); document.removeEventListener('keydown', kz); document.removeEventListener('keydown', kzoom); baseDestroy(); };
     frame(); bindZoom(); toolbar(); say('');
     if (cfg.initial) apply(cfg.initial); else load();
     return api;
