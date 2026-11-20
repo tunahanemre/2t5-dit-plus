@@ -22,6 +22,7 @@
     </section>`;
   }
   function about() {
+    if (typeof DITAbout !== 'undefined') return DITAbout.open({ app: 'dit-plus' });          /* the one shared About card */
     const body = card('about');
     if (typeof KIT !== 'undefined' && KIT.dialog) {          // top-level const in a classic script is NOT window.KIT
       const d = KIT.dialog({ title: 'About 2T5 DIT+', html: body });

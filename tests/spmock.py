@@ -118,7 +118,12 @@ class Service:
             return self.msg("Removed track %s. Its %d clips now have no track. Your files are not touched." % (t["name"], n), {"ok": True, "n": n})
         if a == "assign":
             self.push("Moved clips"); tid = b["track"]; ks = [c0["job_id"] for c0 in b["clips"]]
-            if tid in ("new-video", "new-sound"): tid = self.new_track(CAM if tid == "new-video" else SND)["id"]
+            if tid in ("new-video", "new-sound"):
+                nt = self.new_track(CAM if tid == "new-video" else SND)
+                if b.get("name"): nt["name"] = b["name"]                               # a folder dropped on the ghost track: named after the folder
+                if b.get("after") and any(x["id"] == b["after"] for x in self.tracks):   # ... and placed directly under the hovered track
+                    self.tracks.remove(nt); self.tracks.insert(next(i for i, x in enumerate(self.tracks) if x["id"] == b["after"]) + 1, nt)
+                tid = nt["id"]
             names = []
             for k in b["clips"]:
                 c = next((x for x in self.clips if x["job_id"] == k["job_id"] and x["rel"] == k["rel"]), None)
@@ -236,7 +241,7 @@ class Service:
             return ok({"id": "b1", "state": "done", "read": 340, "of": 340, "added": {"video": 12, "sound": 4}, "skipped": [{"name": "notes.txt", "reason": "not a media file"}, {"name": "C0004.mov", "reason": "already in this session"}], "skipped_n": 2,
                        "message": "Added 12 video and 4 sound files. 2 skipped.", "warnings": [], "finished": True})
         if path == "/export/preview":
-            return ok({"target": q.get("target", ["resolve"])[0], "files": ["Session 1 - Resolve.xml", "Session 1 - Resolve track names.py", "Session 1 - names and angles.json"], "link_to": self.media,
+            return ok({"target": q.get("target", ["resolve"])[0], "files": {"avid": ["Session 1.ale", "Session 1.aaf"], "edl": ["Session 1.edl"], "premiere": ["Session 1 - Premiere.xml"], "fcpx": ["Session 1 - Final Cut Pro.fcpxml"]}.get(q.get("target", ["resolve"])[0], ["Session 1 - Resolve.xml"]), "link_to": self.media,
                        "warnings": [{"id": "no_dailies", "text": "3 clips have no dailies: playing RAW.", "n": 3}, {"id": "drift", "text": "Drift over a frame was corrected as separate pieces of sound: B001C002. Delete the cuts to undo it.", "n": 1}],
                        "rates": [{"fps": 25.0, "n": 6}, {"fps": 23.976, "n": 1}], "sequence_fps": 25.0, "can_split_by_rate": True, "folder": "~/Movies/2T5 SYNC+/Exports/Session 1",
                        "track_names": "Track names are in the file. Whether your editing software shows them on the track header is checked on first import.", "stale_names": 2})

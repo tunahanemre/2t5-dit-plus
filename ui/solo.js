@@ -195,7 +195,7 @@
     files.forEach((f) => { if (AUD.test(f.name)) dropAudio(f); else if (f.path) paths.push(f.path); });
     if (paths.length) openPaths(paths); else if (files.some((f) => !AUD.test(f.name))) toast('Open video files from Finder, or drag them onto the app', 4000);
   });
-  if (window.runtime && window.runtime.EventsOn) { window.runtime.EventsOn('standalone:playlist', () => pollSession()); window.runtime.EventsOn('standalone:sound', (d) => { if (d && (d.id === T.cur || !d.id)) syncSound(T.cur); }); }
+  if (window.runtime && window.runtime.EventsOn) { window.runtime.EventsOn('standalone:about', () => { if (typeof DITAbout !== 'undefined') DITAbout.open({ app: 'player-plus' }); }); window.runtime.EventsOn('standalone:playlist', () => pollSession()); window.runtime.EventsOn('standalone:sound', (d) => { if (d && (d.id === T.cur || !d.id)) syncSound(T.cur); }); }
 
   /* ------------------------------------------------------------ a missing decoder: the first-run item, inline */
   const gateHtml = (g) => `<span class="rdy-need" data-rdy-need>Needs <b>${esc(g.name || g.dep)}</b>: ${g.can_install ? `<button type="button" class="btn" data-solo-install="${esc(g.dep)}">Install</button>` : (g.how && g.how.url ? `<a class="btn" target="_blank" rel="noopener noreferrer" href="${esc(g.how.url)}" data-brand-link>${esc(g.how.label || 'Get it')}</a>` : (g.how && g.how.command ? `<code>${esc(g.how.command)}</code>` : '<span class="muted">see Player settings</span>'))}</span>`;
@@ -312,6 +312,7 @@
       <fieldset><legend>Decoders</legend>${gl.length ? gl.map(([k, g]) => `<div class="st-dec"><b>${esc(nm[k] || k)}</b><span class="chip ${g ? 'warn' : 'ok'}">${g ? 'Missing' : 'Ready'}</span>${g ? gateHtml(g) : ''}</div>`).join('') : '<div class="small muted">No decoder information from this Mac.</div>'}</fieldset>
       <div class="small muted">Power saver and Make proxies are shared with 2T5 DIT+ on this Mac. Shortcuts: <kbd class="k">&#8984;E</kbd> export <kbd class="k">&#8984;P</kbd> playlist <kbd class="k">&#8984;,</kbd> settings.</div></div>` });
     dlg.el.classList.add('px-settings'); const el = dlg.el;
+    { const g = el.querySelector('.st-g'); if (g && typeof DITAbout !== 'undefined') { const f = document.createElement('fieldset'), lg = document.createElement('legend'), b = document.createElement('button'); lg.textContent = 'About'; b.type = 'button'; b.className = 'btn'; b.textContent = 'About 2T5 Player+'; b.addEventListener('click', () => DITAbout.open({ app: 'player-plus', back: b })); f.append(lg, b); g.append(f); } }      /* */
     el.addEventListener('change', async (e) => {
       const t = e.target;
       if (t.dataset.st) saveSetting(t.dataset.st, t.type === 'checkbox' ? t.checked : t.value);
