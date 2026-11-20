@@ -496,7 +496,7 @@ def model(pid, day_id=None, roster=False):
             reason = relink.info(c["job_id"], c["rel"]).get("reason")            # Media Offline, with why (Drive X not plugged in / File not found at ...)
         blk = {"key": "%d|%s" % c["key"], "job_id": c["job_id"], "rel": c["rel"], "name": c["name"], "kind": kind, "track": None, "state": st, "state_text": STATE_TEXT[st], "reason": reason,
                "note": (e or {}).get("note") if e else None, "start_s": None, "dur_s": (float(t["duration"]) if t.get("duration") else (c["m"].get("sound") or {}).get("duration")),
-               "tc": t.get("timecode") or (c["m"].get("sound") or {}).get("tc_label"), "fps": t.get("fps"), "folder": c.get("card"), "placed_by_hand": bool(hand) or bool(bound),
+               "tc": t.get("timecode") or (c["m"].get("sound") or {}).get("tc_label"), "fps": t.get("fps"), "folder": c.get("card"), "placed_by_hand": (bool(hand) or bool(bound)) and not slatem.get_own(c["m"], "soft", ""),
                "bound_to": names.angle(book, pid, bound) if bound else None, "offline": path is None, "changed": changed, "links": links, "group": gid,
                "scratch_only": bool(kind == "video" and t.get("audio") and not links), "not_confirmed": False, "camera_audio": [l["name"] for l in links if str(l.get("method") or "").startswith("camera-wav")],
                "other_mac": False, "day": days.get(c["day_id"]), "channels": [], "take": None, "thumb": thumb_url(c["job_id"], c["rel"], thumbs.get(c["key"]) or (True if path is None and kind == "video" else None), off=path is None), "name_refs": name_refs(c, kind, label)}
@@ -875,7 +875,7 @@ def track_action(pid, body, ctx="sp"):
         placed = [c for c in allc if _label_of(c)[0] == kind and _label_of(c)[1] == label and _label_of(c)[2]]
         if ctx == "sp":
             for c in placed:
-                field_op(c, {"angle": ""} if kind == "video" else {"lane": ""})
+                field_op(c, {"angle": "", "soft": ""} if kind == "video" else {"lane": "", "soft": ""})
         lane_op(kind, label, on=False)
         n_before = tr["n"]
         ops_now = list(after)
@@ -978,6 +978,7 @@ def _siblings(allc, c):
 
 def _assign(pid, body, allc, m0, field_op, lane_op):
     target = body.get("track")
+    soft = "1" if body.get("_soft") else ""                           # a folder add / drop binds the track to its device; only a drag, Move to or an explicit lock is a hand placement
     refs = body.get("clips") or []
     if not refs:
         raise ValueError("no clips given")
@@ -1031,18 +1032,18 @@ def _assign(pid, body, allc, m0, field_op, lane_op):
             cur = _label_of(c)
             if cur[1] == tl and not cur[2]:
                 continue
-            field_op(c, {"angle": tl})
+            field_op(c, {"angle": tl, "soft": soft})
             moved += 1
         elif tk == "sound":
             for x in todo:
                 cur = _label_of(x)
                 if cur[1] == tl:
                     continue
-                field_op(x, {"lane": tl, "bound_angle": ""} if slatem.get_own(x["m"], "bound_angle", "") else {"lane": tl})
+                field_op(x, {"lane": tl, "soft": soft, "bound_angle": ""} if slatem.get_own(x["m"], "bound_angle", "") else {"lane": tl, "soft": soft})
                 moved += 1
         else:                                                  # sound onto a camera track
             if whole_sound:
-                field_op(c, {"bound_angle": tl})
+                field_op(c, {"bound_angle": tl, "soft": soft})
                 moved += 1
             else:
                 f = {k: "" for k in PLACE if slatem.get_own(c["m"], k, "")}
@@ -1161,7 +1162,7 @@ def after_add(pid, batch):
         r = act(body)
         anchor[kind] = r["track"]["id"]
         pos = None
-        act({"action": "assign", "clips": refs_of(ks), "track": r["track"]["id"], "whole_drop_sound": kind == "sound"})
+        act({"action": "assign", "clips": refs_of(ks), "track": r["track"]["id"], "whole_drop_sound": kind == "sound", "_soft": True})
         return r
 
     def new_named(root, kind, ks):
@@ -1193,7 +1194,7 @@ def after_add(pid, batch):
                     new_named(root, kind, kk)
             rest = [k for k in files if k["kind"] == kind]
             if rest:
-                r = act({"action": "assign", "clips": refs_of(rest), "track": tid, "whole_drop_sound": kind == "sound"})
+                r = act({"action": "assign", "clips": refs_of(rest), "track": tid, "whole_drop_sound": kind == "sound", "_soft": True})
                 batch.warnings.append(r["message"])
         elif keys:
             tkind, tlabel = _track_id(tid)
@@ -1209,7 +1210,7 @@ def after_add(pid, batch):
                 by_root = collections.OrderedDict((r_, v) for r_, v in by_root.items() if r_ not in multi)
                 if not keys:
                     raise StopIteration
-            r = act({"action": "assign", "clips": refs_of(keys), "track": tid, "whole_drop_sound": all(k["kind"] == "sound" for k in keys)})
+            r = act({"action": "assign", "clips": refs_of(keys), "track": tid, "whole_drop_sound": all(k["kind"] == "sound" for k in keys), "_soft": True})
             batch.warnings.append(r["message"])
             if r.get("refused"):
                 batch.warnings += sorted({x["reason"] for x in r["refused"]})

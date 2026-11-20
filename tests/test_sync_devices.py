@@ -148,6 +148,52 @@ def test_a_sound_folder_of_two_recorders_shows_two_distinct_track_names(spf):
     assert [t["name"] for t in synclanes.lanes(spf.session)["tracks"]["sound"]] == ["Sound 1", "SOUND Rec 1", "Lavs"]           # a rename still wins
 
 
+def flags(sp_, kind="video"):
+    return {b["name"]: b["placed_by_hand"] for t in synclanes.lanes(sp_.session)["tracks"][kind] for b in t["clips"]}
+
+
+def test_adding_a_folder_binds_the_track_but_is_not_a_hand_placement(spf):
+    six_cams(spf)
+    add(spf, [os.path.join(spf.media, "CARD_A")])                                           # the folder makes track CARD_A and the clips sit on it
+    add(spf, [os.path.join(spf.media, "SOUND")])
+    assert flags(spf) == {"A001C001.mov": False, "A001C002.mov": False, "A001C003.mov": False}, flags(spf)        # no lock, no "Placed by hand"
+    assert set(flags(spf, "sound").values()) == {False}
+    lanes = synclanes.lanes(spf.session)
+    assert all(t["locked_n"] == 0 for t in lanes["tracks"]["video"] + lanes["tracks"]["sound"])
+    x = S.speech(10, R, 3)
+    S.make_video(os.path.join(spf.media, "CARD_A", "A001C004.mov"), mic(x[:R * 4], 31), R, 25, "10:01:00:00", "2026-11-07T10:01:00Z")
+    add(spf, [os.path.join(spf.media, "CARD_A", "A001C004.mov")])                           # the binding still works: a single file from that camera joins the track
+    assert where(spf)["A001C004.mov"] == "CARD_A" and flags(spf)["A001C004.mov"] is False
+
+
+def test_dropping_a_folder_on_a_track_is_not_a_hand_placement_either(spf):
+    six_cams(spf)
+    add(spf, [os.path.join(spf.media, "CARD_B")], "video|Camera 1")
+    assert set(flags(spf).values()) == {False}
+
+
+def test_a_real_drag_still_locks_and_release_unlocks(spf):
+    six_cams(spf)
+    add(spf, [os.path.join(spf.media, "CARD_A")])
+    a1 = next(c for c in avsync.load_clips(spf.session) if c["name"] == "A001C001.mov")
+    synclanes.track_action(spf.session, {"action": "assign", "clips": [{"job_id": a1["job_id"], "rel": a1["rel"]}], "track": "video|Camera 1"}, "sp")        # a drag / Move to
+    f = flags(spf)
+    assert f["A001C001.mov"] is True and f["A001C002.mov"] is False
+    synclanes.track_action(spf.session, {"action": "release", "clips": [{"job_id": a1["job_id"], "rel": a1["rel"]}]}, "sp")
+    assert flags(spf)["A001C001.mov"] is False
+    synclanes.undo(spf.session)                                                              # Undo puts the lock back exactly
+    assert flags(spf)["A001C001.mov"] is True
+
+
+def test_a_clip_dragged_off_a_folder_track_becomes_a_real_lock(spf):
+    six_cams(spf)
+    add(spf, [os.path.join(spf.media, "CARD_A")])
+    synclanes.track_action(spf.session, {"action": "add", "kind": "video", "name": "Other"}, "sp")
+    a2 = next(c for c in avsync.load_clips(spf.session) if c["name"] == "A001C002.mov")
+    synclanes.track_action(spf.session, {"action": "assign", "clips": [{"job_id": a2["job_id"], "rel": a2["rel"]}], "track": "video|Other"}, "sp")
+    assert flags(spf)["A001C002.mov"] is True and where(spf)["A001C002.mov"] == "Other"
+
+
 def test_a_single_camera_folder_keeps_the_plain_folder_name(spf):
     six_cams(spf)
     add(spf, [os.path.join(spf.media, "CARD_A")])
