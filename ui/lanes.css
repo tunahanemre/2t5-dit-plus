@@ -58,7 +58,10 @@
 .ln-gtrk .ln-gt{position:sticky;left:calc(var(--s4) + 176px);display:inline-block;max-width:60vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:30px;font:700 12px/30px var(--sans);color:var(--ink)}
 .ln-gtrk.over{opacity:1}
 .ln-gtrk.over .ln-t{background:var(--accent-soft)}
-.ln-gtrk.out{pointer-events:none}
+.ln-gtrk.out,.ln-gwrap.out{pointer-events:none}
+.ln-gwrap{overflow:hidden}
+.ln-gwrap.over .ln-gtrk{opacity:1}
+.ln-gwrap.over .ln-gtrk .ln-t{background:var(--accent-soft)}
 /* the hint over the lanes during a drag: it floats (nothing moves) */
 .ln-dhint{position:absolute;left:50%;bottom:var(--s3);transform:translateX(-50%);z-index:25;max-width:calc(100% - 2*var(--s4));padding:var(--s2) var(--s4);border:1px solid var(--accent);background:var(--surface);color:var(--ink);font:700 12px var(--mono);letter-spacing:.03em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
 .ln-dhint[hidden]{display:none}

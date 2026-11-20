@@ -225,6 +225,15 @@ try:
     over(pg, 900, A["y"] + 20, {"name": "A.B:C", "nVideo": 1, "nSound": 0}); gb = bb(pg, ".ln-gtrk")
     c = drop(pg, 900, gb["y"] + 10, {"name": "A.B:C", "nVideo": 1, "nSound": 0}, did="g4")
     ok("folder-name-is-cleaned-to-a-valid-track-name", c and c[0][2].get("name") == "A B C", c)
+    FD = {"name": "DAY1", "nVideo": 6, "nSound": 0, "devices": ["DAY1 A cam", "DAY1 B cam"]}
+    A = bb(pg, '[data-lane="video|A cam"]'); over(pg, 900, A["y"] + 20, FD)
+    ok("two-cameras-in-the-folder-one-ghost-row-per-camera", pg.locator(".ln-gwrap .ln-gtrk").count() == 2 and pg.locator(".ln-gwrap .ln-gt").all_inner_texts() == ["Add a new track: DAY1 A cam", "Add a new track: DAY1 B cam"], pg.locator(".ln-gwrap").inner_text() if pg.locator(".ln-gwrap").count() else "none")
+    gw = bb(pg, ".ln-gwrap"); A2 = bb(pg, '[data-lane="video|A cam"]')
+    ok("camera-ghost-rows-sit-under-the-hovered-track", abs(gw["y"] - (A2["y"] + A2["height"])) <= 2 and abs(gw["height"] - 80) <= 2, (gw, A2))
+    c = drop(pg, 900, gw["y"] + 10, FD, did="g5")
+    ok("drop-on-the-camera-ghosts-sends-one-new-track-per-camera", c and c[0][2].get("track_id") == "new-video" and c[0][2].get("devices") == ["DAY1 A cam", "DAY1 B cam"] and c[0][2].get("after") == T1, c)
+    over(pg, 900, A["y"] + 20, FD); emit(pg, "sync:dragleave", {}); pg.wait_for_timeout(250)
+    ok("native-dragleave-removes-the-ghost-and-the-highlight", pg.locator(".ln-gwrap, .ln-gtrk").count() == 0 and not pg.evaluate("[...document.querySelectorAll('.ln-lane.over')].length"))
     pg.ctx.close()
 
     # ================================================================ 7. rename by double-click: Enter / blur save, Escape cancels, text only
