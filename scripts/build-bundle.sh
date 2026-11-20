@@ -223,7 +223,8 @@ for A in "2T5 DIT+ Player.app" "2T5 SYNC+.app"; do codesign --force --timestamp=
 codesign --force --timestamp=none -s - "$APP" >/dev/null
 codesign --verify --deep --strict "$APP" && echo "signature ok"
 if [ -n "$BRAW_FW" ]; then      # Blackmagic's own signature must still be the one on the framework in the app (nothing re-signed it)
-  codesign -dv "$APP/Contents/Frameworks/BlackmagicRawAPI.framework" 2>&1 | grep -q "TeamIdentifier=9ZGFBWLSYP" || die "the Blackmagic RAW framework in the app lost its Blackmagic signature"
+  FWSIG="$(codesign -dv "$APP/Contents/Frameworks/BlackmagicRawAPI.framework" 2>&1 || true)"      # into a variable: `grep -q` closing the pipe early would fail the pipeline under pipefail
+  case "$FWSIG" in *"TeamIdentifier=9ZGFBWLSYP"*) ;; *) die "the Blackmagic RAW framework in the app lost its Blackmagic signature";; esac
   echo "Blackmagic RAW $BRAW_VER bundled unmodified, Blackmagic signature intact"
 fi
 say "tool check: meta.tool(ffmpeg) and meta.tool(ffprobe) must resolve inside the signed app (a -version run is not enough)"
