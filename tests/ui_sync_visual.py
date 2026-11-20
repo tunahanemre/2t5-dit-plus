@@ -215,6 +215,27 @@ try:
     ok("single-clip-drag-still-a-hand-placement-no-soft-flag", one and "_soft" not in one[0], posts(svc, "/track")[n0:])
     pg.ctx.close()
 
+    # ================================================================ 4f. the waveform: steady loud sound (white noise) is NOT drawn as one solid warning-color block; a spike in quiet sound still is
+    svc = Service(); svc.clips = [blk("S_STEADY.wav", "sound", T3, 36000, 40, peaks="/api/sp/peaks/steady"), blk("S_SPIKY.wav", "sound", T3, 36050, 40, peaks="/api/sp/peaks/spiky")]
+    pg = env.sp(svc, reduced=True); pg.wait_for_timeout(1500)
+    WAVE = """(k) => { const b = document.querySelector(".blk[data-key='" + k + "'] canvas.ln-wc"); if (!b) return null; const g = b.getContext('2d'), w = b.width, h = b.height, d = g.getImageData(0, Math.round(h / 2) - 1, w, 3).data; const cs = getComputedStyle(document.querySelector('.ln-root'));
+      const lum = (s) => { const t = document.createElement('i'); t.style.color = s; document.body.append(t); const c = getComputedStyle(t).color.match(/[\\d.]+/g).map(Number); t.remove(); return c; };
+      const ok = lum(cs.getPropertyValue('--ok').trim() || '#3DDC97'), hot = lum(cs.getPropertyValue('--warn').trim() || '#FFCF4A'); let nOk = 0, nHot = 0;
+      for (let x = 0; x < w; x++) { const i = (1 * w + x) * 4; if (!d[i + 3]) continue; const r = [d[i], d[i + 1], d[i + 2]], dist = (a) => Math.abs(a[0] - r[0]) + Math.abs(a[1] - r[1]) + Math.abs(a[2] - r[2]); if (dist(hot) < dist(ok)) nHot++; else nOk++; } return [nOk, nHot]; }"""
+    st = pg.evaluate(WAVE, "2|S_STEADY.wav"); sp_ = pg.evaluate(WAVE, "2|S_SPIKY.wav")
+    ok("waveform-canvases-drawn", st is not None and sp_ is not None and st[0] + st[1] > 20 and sp_[0] + sp_[1] > 20, (st, sp_))
+    ok("steady-loud-sound-is-the-normal-wave-color-not-all-warning", st and st[1] <= 0.05 * (st[0] + st[1]), st)
+    ok("a-spike-in-quiet-sound-is-still-warning-colored", sp_ and 0 < sp_[1] <= 0.2 * (sp_[0] + sp_[1]), sp_)
+    pg.ctx.close()
+
+    # ================================================================ 4g. Add files / Add folder: dimmed ONLY when the page has no app shell (a plain browser cannot open the file dialogs); inside the app they are enabled and not dimmed (light theme)
+    pg = env.sp(Service(), theme="light", reduced=True)
+    ok("with-the-app-shell-add-files-and-folder-are-enabled-and-not-dimmed", pg.evaluate("[...document.querySelectorAll('[data-act=addfiles],[data-act=addfolder]')].every(b => !b.disabled && getComputedStyle(b).opacity === '1')") and pg.locator("[data-act=addfiles]").count() == 2)
+    pg.ctx.close()
+    pg = env.sp(Service(), theme="light", shell=False, reduced=True)
+    ok("without-the-app-shell-they-are-disabled-with-the-reason-as-tooltip", pg.evaluate("[...document.querySelectorAll('[data-act=addfiles],[data-act=addfolder]')].every(b => b.disabled && getComputedStyle(b).opacity !== '1' && b.title === 'Open SYNC+ as an app to add files.')"))
+    pg.ctx.close()
+
     # ================================================================ 5. + buttons, new-track row opens, no strips
     svc = Service(); pg = env.sp(svc, reduced=False)
     ok("no-strips-no-fake-rows", pg.locator(".ln-strip, .ln-strips, .ln-new").count() == 0 and pg.locator("[data-addtrack]").count() == 2)

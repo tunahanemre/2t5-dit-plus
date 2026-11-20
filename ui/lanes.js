@@ -618,12 +618,18 @@ const DITLanes = (() => {
       for (let ci = 0; ci < nch; ci++) {
         const mid = band * ci + band / 2, amp = band / 2 - 1, ch = src.channels[ci];
         g.fillStyle = col.line; g.fillRect(0, Math.round(mid), w, 1);
+        const cols = new Array(w);
         for (let x = 0; x < w; x++) {
           const ta = t0 + x / sc, tb = t0 + (x + 1) / sc, i0 = Math.max(0, Math.floor((ta - src.t0) / bt)), i1 = Math.min(bins - 1, Math.max(i0, Math.floor((tb - src.t0) / bt)));
           if (ta > src.t1 || tb < src.t0) continue;
           let lo = 0, hi = 0; for (let i = i0; i <= i1; i++) { if (ch.min[i] < lo) lo = ch.min[i]; if (ch.max[i] > hi) hi = ch.max[i]; }
-          const pk = Math.max(hi, -lo) * gain, y1 = mid - Math.min(1, hi * gain) * amp, y2 = mid - Math.max(-1, lo * gain) * amp;
-          g.fillStyle = pk >= 0.85 ? col.hot : col.wave; g.fillRect(x, y1, 1, Math.max(1, y2 - y1));        /* a spike (a clap, a slate) is drawn in the warning color: it is the thing the eye looks for when syncing */
+          cols[x] = [lo, hi];
+        }
+        const pks = cols.filter(Boolean).map((c) => Math.max(c[1], -c[0]) * gain).sort((a, b) => a - b), med = pks.length ? pks[pks.length >> 1] : 0;
+        for (let x = 0; x < w; x++) {
+          const c = cols[x]; if (!c) continue;
+          const pk = Math.max(c[1], -c[0]) * gain, y1 = mid - Math.min(1, c[1] * gain) * amp, y2 = mid - Math.max(-1, c[0] * gain) * amp;
+          g.fillStyle = pk >= 0.85 && pk >= med * 1.5 ? col.hot : col.wave; g.fillRect(x, y1, 1, Math.max(1, y2 - y1));        /* a SPIKE (a clap, a slate: well above the steady level) is drawn in the warning color, the thing the eye looks for when syncing; steady loud material (noise, a tone, a limited mix) is not "all spikes" */
         }
         if (ci) { g.fillStyle = col.line; g.fillRect(0, band * ci, w, 1); }
       }
