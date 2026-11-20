@@ -790,6 +790,13 @@ REPLICATOR = None
 def link_info(hub=None):
     r = role.get()
     base = {"role": r["role"], "epoch": r.get("epoch"), "node": role.node_id(), "peer": r.get("peer") or config.PEER}
+    if r["role"] == "node":                                  # dual-active (dit/dual.py): there is no primary / standby here, so say what the REAL link says (never "No role set ... read-only")
+        try:
+            from . import dual
+            real = dual.link_info(hub) or {}
+        except Exception:
+            real = {}
+        return {**base, **real, "role": "node", "text": real.get("text") or "Dual-active: both Macs can offload. The link status is on /api/node/link."}
     if r["role"] == "standby" and REPLICATOR is not None:
         return {**base, **REPLICATOR.info()}
     if r["role"] == "primary":
