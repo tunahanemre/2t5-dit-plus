@@ -157,6 +157,48 @@ def test_with_reorder_off_the_clips_stay_put_and_only_their_state_updates(spf):
     assert abs(starts(spf)["C0001.mov"]["start_s"] - (DAY0 + 30)) <= 0.04
 
 
+def test_the_sync_message_counts_what_moved_since_the_pages_last_picture_even_if_the_worker_moved_it(spf):
+    x = speech()
+    recorder(spf, x)
+    cam_a(spf, x, 2)
+    dslr(spf, x, 30, 1)
+    add(spf, files(spf))
+    synclanes.lanes(spf.session)                                                                  # the page's picture: nothing is placed yet
+    sweep(spf.session)                                                                            # the background worker places the clips BEFORE the press
+    r = synclanes.track_action(spf.session, {"action": "sync"}, "sp")
+    assert r["moves"] and "0 clips moved" not in r["message"] and r["message"].startswith("Synced. ") and "moved" in r["message"], r["message"]
+    n = len(r["moves"])
+    assert r["message"].startswith("Synced. %d clip%s moved" % (n, "" if n == 1 else "s"))
+    assert any(mv["key"] and abs(mv["to_start_s"] - mv["from_start_s"]) > 1 for mv in r["moves"])   # the DSLR really travelled hours
+    r2 = synclanes.track_action(spf.session, {"action": "sync"}, "sp")                            # nothing new this time
+    assert r2["moves"] == [] and r2["message"].startswith("Synced. Everything was already in place"), r2["message"]
+    assert "0 clips moved" not in r2["message"]
+
+
+def test_if_the_page_already_saw_the_clips_in_place_the_press_says_so(spf):
+    x = speech()
+    recorder(spf, x)
+    cam_a(spf, x, 2)
+    dslr(spf, x, 30, 1)
+    add(spf, files(spf))
+    sweep(spf.session)
+    synclanes.lanes(spf.session)                                                                  # the page polled after the worker placed them: it already shows the synced picture
+    r = synclanes.track_action(spf.session, {"action": "sync"}, "sp")
+    assert r["moves"] == [] and "Everything was already in place" in r["message"]
+
+
+def test_a_unsynced_count_still_rides_on_the_message(spf):
+    x = speech()
+    recorder(spf, x)
+    other = S.speech(10, R, 99)
+    S.make_video(os.path.join(spf.media, "CARD_C", "C0009.mov"), mic(other[:R * 4], 33), R, 25, None, "2026-11-07T19:30:00Z")
+    add(spf, files(spf))
+    sweep(spf.session)
+    synclanes.lanes(spf.session)
+    r = synclanes.track_action(spf.session, {"action": "sync"}, "sp")
+    assert "could not be synced" in r["message"] and r["message"].endswith(".")
+
+
 def test_a_creation_time_only_clip_nobody_can_link_stays_where_it_is_and_is_red(spf):
     x = speech()
     recorder(spf, x)

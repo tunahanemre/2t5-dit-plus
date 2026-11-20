@@ -262,10 +262,10 @@ const DITLanes = (() => {
     function noteUpdate() {
       const ov = overlaps(), sig = ov.map((o) => o.t.id + ':' + o.ks.join(',')).join('|');
       if (!ov.length) { st.noteSeen = ''; E.note.hidden = true; return; }
+      const n = ov.reduce((a, o) => a + o.n, 0), kinds = new Set(ov.map((o) => o.t.kind)), where = ov.length === 1 ? ov[0].t.name : pl(ov.length, 'track');
+      $('[data-note]', E.note).textContent = `${pl(n, 'clip')} overlap${n === 1 ? 's' : ''} on ${where}. Add a track or turn off reorder${kinds.size === 1 ? ' for ' + (kinds.has('video') ? 'camera' : 'sound') + ' tracks' : ' in Sync options'}.`;      /* the text always carries the CURRENT track name (a rename repaints it); only a NEW overlap pattern shows it again after a dismissal */
       if (sig === st.noteSeen) return;
       st.noteSeen = sig;
-      const n = ov.reduce((a, o) => a + o.n, 0), kinds = new Set(ov.map((o) => o.t.kind)), where = ov.length === 1 ? ov[0].t.name : pl(ov.length, 'track');
-      $('[data-note]', E.note).textContent = `${pl(n, 'clip')} overlap${n === 1 ? 's' : ''} on ${where}. Add a track or turn off reorder${kinds.size === 1 ? ' for ' + (kinds.has('video') ? 'camera' : 'sound') + ' tracks' : ' in Sync options'}.`;
       E.note.hidden = false;
     }
     function commit(d, fp, first) {

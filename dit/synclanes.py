@@ -599,9 +599,24 @@ def media_info(pid):
     return {"mode": db.get_setting("media_mode", "raw"), "dailies_available": any(syncmedia.dailies_for(c["job_id"], c["rel"]) for c in avsync.load_clips(pid) if c["kind"] == "video")}
 
 
+_SHOWN = {}                                                          # pid -> {clip key: (track id, start_s, state)} as the page last saw it (the answer of lanes())
+
+
+def _flat(m):
+    return {b["key"]: (tr["id"], b["start_s"], b["state"]) for k in KINDS for tr in m["tracks"][k] for b in tr["clips"]}
+
+
+def _remember_shown(pid, m):
+    _SHOWN[pid] = _flat(m)
+    if len(_SHOWN) > 64:
+        _SHOWN.pop(next(iter(_SHOWN)))
+
+
 def lanes(pid, day_id=None, roster=False):
     ensure_session(pid, "dit" if roster else "sp")
     m = model(pid, day_id, roster)
+    if day_id is None:
+        _remember_shown(pid, m)                                           # what the page has now been shown: Sync's "moved" count is measured from it
     mi = media_info(pid)
     m["media_mode"] = mi["mode"] if mi["mode"] == "raw" or mi["dailies_available"] else "raw"
     m["media"] = {"mode": m["media_mode"], "dailies_available": mi["dailies_available"], "dailies_label": "Dailies" if mi["dailies_available"] else "Dailies (none yet)"}
@@ -765,6 +780,7 @@ def sync_now(pid, ctx="sp", body=None):
     ensure_session(pid, ctx)
     roster = ctx == "dit"
     m_pre = model(pid, roster=roster)
+    seen = _SHOWN.get(pid)                                                   # what the page last showed; the background sweep may already have placed clips since (or before) the press
     done = avsync.sweep(pid, audio_ok=True, limit=10 ** 6)
     o, _has = get_opts(pid)
     m_mid = model(pid, roster=roster)
@@ -779,14 +795,14 @@ def sync_now(pid, ctx="sp", body=None):
     _save_opts(pid, o)
     m_post = model(pid, roster=roster)
 
-    def flat(m):
-        return {b["key"]: (tr["id"], b["start_s"], b["state"]) for k in KINDS for tr in m["tracks"][k] for b in tr["clips"]}
-    a, z = flat(m_pre), flat(m_post)
+    a, z = (seen if seen is not None else _flat(m_pre)), _flat(m_post)           # measured from the page's last picture (not from just before the press), so a clip the worker already moved still counts
     moves = [{"key": k, "from_track": a[k][0], "to_track": z[k][0], "from_start_s": a[k][1], "to_start_s": z[k][1], "from_state": a[k][2], "to_state": z[k][2]}
-             for k in z if k in a and a[k] != z[k]]
+             for k in z if k in a and (a[k][0] != z[k][0] or a[k][1] != z[k][1] or a[k][2] != z[k][2])]
+    _SHOWN[pid] = z
     n_un = sum(1 for k in KINDS for tr in m_post["tracks"][k] for b in tr["clips"] if b["unsynced"])
+    head = ("Synced. %d clip%s moved" % (len(moves), "" if len(moves) == 1 else "s")) if moves else "Synced. Everything was already in place"
     out = {"ok": True, "sync_seq": o["seq"], "evaluated": done, "moves": moves, "counts": m_post["counts"], "unsynced": n_un,
-           "message": "Synced. %d clip%s moved%s." % (len(moves), "" if len(moves) == 1 else "s", (", %d could not be synced" % n_un) if n_un else "")}
+           "message": head + ((", %d could not be synced" % n_un) if n_un else "") + "."}
     if body.get("return_lanes"):
         out["lanes"] = m_post
     return out

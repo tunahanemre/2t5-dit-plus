@@ -166,6 +166,8 @@ try:
     ok("no-nagging-for-the-same-overlap", pg.locator(".ln-note").is_hidden())
     svc.clips.append(blk("A001C005", "video", T1, 36070.0, 20)); reload(pg, 200)
     ok("a-new-overlap-shows-the-note-again", pg.locator(".ln-note").is_visible() and pg.locator("[data-note]").inner_text().startswith("2 clips overlap on A cam."), pg.locator("[data-note]").inner_text())
+    pg.locator('.ln-h[data-track="video|A cam"] .ln-tn').dblclick(); pg.keyboard.type("Cam One"); pg.keyboard.press("Enter"); pg.wait_for_timeout(500)
+    ok("note-uses-the-current-track-name-after-a-rename", "overlap on Cam One." in pg.locator("[data-note]").inner_text() or "on Cam One." in pg.locator("[data-note]").inner_text(), pg.locator("[data-note]").inner_text())
     svc.clips = [c for c in svc.clips if c["name"] not in ("A001C004", "A001C005")]; reload(pg, 200)
     ok("note-goes-when-the-overlap-goes", pg.locator(".ln-note").is_hidden())
     ok("no-two-subrows-anymore", pg.locator(".blk.two").count() == 0)
