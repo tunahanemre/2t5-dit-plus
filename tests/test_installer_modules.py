@@ -35,7 +35,7 @@ def test_install_copies_runtime_writes_plist_and_never_touches_real_launchagents
     pl = plistlib.load(open(p["plist"], "rb"))
     assert pl["Label"] == "test.dit.sandbox" and pl["ProgramArguments"][0] == os.path.join(p["runtime"], "python", "bin", "python3.12")
     env = pl["EnvironmentVariables"]
-    assert env["DIT_PORT"] == "2599" and env["DIT_ROLE"] == "node" and env["DIT_SLOT"] == "0" and env["DIT_BIND_TAILNET"] == "0"
+    assert env["DIT_PORT"] == "2599" and env["DIT_ROLE"] == "node" and env["DIT_SLOT"] == "0" and env["DIT_BIND_TAILNET"] == "1"
     assert env["DIT_EXCLUDED_VOLUMES"] == "" and env["DIT_SYSTEM_VOLUMES"] == "" and env["DIT_DRIVE_COPY_VOLUME"] == ""
     assert env["PATH"] == "/usr/bin:/bin:/usr/sbin:/sbin" and "homebrew" not in str(env).lower()
     assert all(v.startswith(home) or not v.startswith("/Users") for v in env.values())
@@ -185,6 +185,33 @@ def test_flush_marks_shown_and_digests_a_backlog():
     assert macnotify.flush_pending(db, runner=lambda c: shown.append(c) or True) == 3 and len(shown) == 3 and len(db.ran) == 3
     many = FakeDb([{"id": i, "level": "info", "text": "t", "card_key": None} for i in range(9)]); shown.clear()
     assert macnotify.flush_pending(many, runner=lambda c: shown.append(c) or True) == 9 and len(shown) == 1
+
+
+def test_the_tailnet_listener_binds_only_while_tailscale_gives_this_mac_an_address(monkeypatch):
+    """The installed app sets DIT_BIND_TAILNET=1: server.tailnet_loop still binds nothing until a tailnet address exists, and binds exactly that one address, read-only."""
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    import server
+
+    class Stop(Exception):
+        pass
+
+    def run(ips):
+        bound, seq = [], iter(ips)
+        monkeypatch.setattr(server, "tailnet_ip", lambda: next(seq))
+        monkeypatch.setattr(server, "serve", lambda ip, port, handler: bound.append((ip, handler)))
+        calls = {"n": 0}
+        def sleep2(_):
+            calls["n"] += 1
+            if calls["n"] >= len(ips):
+                raise Stop
+        monkeypatch.setattr(server.time, "sleep", sleep2)
+        with pytest.raises(Stop):
+            server.tailnet_loop()
+        return bound
+
+    assert run([None, None, None]) == []                                      # Tailscale not running: nothing listens
+    b = run([None, "100.64.0.7", "100.64.0.7"])                              # it starts later: one bind, the read-only handler, not again
+    assert [x[0] for x in b] == ["100.64.0.7"] and b[0][1] is server.RO
 
 
 def test_failure_keeps_the_alert_pending():

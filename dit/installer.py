@@ -133,7 +133,7 @@ def build_plist(p, label=DEFAULT_LABEL, port=DEFAULT_PORT, extra_env=None):
         "DIT_EXCLUDED_VOLUMES": "",
         "DIT_SYSTEM_VOLUMES": "",
         "DIT_DRIVE_COPY_VOLUME": "",
-        "DIT_BIND_TAILNET": "0",
+        "DIT_BIND_TAILNET": "1",          # the read-only tailnet listener binds only while Tailscale gives this Mac a tailnet address (server.tailnet_loop); a phone still has to be paired to control
     }
     for var, rel in (("DIT_SLATE_OCR", "dit-slate-ocr"), ("DIT_BRAW2RAW", "braw2raw"), ("DIT_BRAW_FRAME", "dit-braw-frame")):     # prebuilt helpers shipped in the bundle: no compiler on the user's Mac
         f = os.path.join(rt, "app", "bin", rel)
