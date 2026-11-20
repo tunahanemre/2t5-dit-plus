@@ -26,7 +26,7 @@ SKIP_FILES = {".DS_Store"}
 MAX_BYTES = 5_000_000
 # binaries that ship (or are fetched, checksum-pinned by vendor/*/MANIFEST.json) and cannot be read as text. Listed BY PATH; any other binary fails the scan.
 KNOWN_BINARIES = ["app/icon.png", "launcher/2T5 DIT.app/Contents/Resources/AppIcon.icns", "ui/assets/brand/*.png", "ui/assets/brand/*.icns",
-                  "vendor/ffmpeg/ffmpeg", "vendor/ffmpeg/ffprobe", "vendor/decoders/*", "dit/docassets/*.png", "dit/docassets/fonts/*", "app/build/*", "app/*.test"]
+                  "vendor/ffmpeg/ffmpeg", "vendor/ffmpeg/ffprobe", "vendor/decoders/*", "dit/docassets/*.png", "dit/docassets/fonts/*", "docs/images/*.png", "app/build/*", "app/*.test"]
 # the two bundled ffmpeg / ffprobe executables (git-ignored, checksum-pinned by vendor/ffmpeg/MANIFEST.json, shipped by install.sh) are over MAX_BYTES by nature: accepted BY PATH and only when the file
 # really is a Mach-O executable (magic bytes), never a script. Any other oversized or binary file still fails.
 BUNDLED_MACHO = ("vendor/ffmpeg/ffmpeg", "vendor/ffmpeg/ffprobe")

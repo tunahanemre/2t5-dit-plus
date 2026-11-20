@@ -16,6 +16,15 @@ For working DoPs and DITs. MIT licence. English only.
 - Four looks to choose from: Dark (the default), Light, Blue, or System (follows your Mac). The player, SYNC+ and the reports use the same look.
 - Optional: RED and ARRIRAW support, and Blackmagic RAW (.braw) files, a second Mac, your iPhone as a second screen: watch the offload and, after a one-time pairing, control it (see [docs/PHONE.md](docs/PHONE.md); the same-Wi-Fi access is off until you switch it on in Setup, Phone, and Tailscale access works while Tailscale runs), messages to Telegram.
 
+## Also in this release: Player+ and Sync+
+
+Two small apps made from the same code, each its own download and its own app (you do not need DIT+ to use them):
+
+- **2T5 Player+** plays camera files straight from a folder or the Finder: ProRes, H.264, HEVC, Blackmagic RAW and, with the maker's decoder, RED and ARRIRAW. Frames, sound, and exports. It only reads your files and has no offload, no card formatting and no network service.
+- **2T5 Sync+** matches separate sound recordings to clips (timecode, clapper and waveform) and shows the result on lanes, with undo. It works on your files in place and writes nothing next to them.
+
+Install them the same way as DIT+: open the disk image, drag the app to Applications, and confirm the first start (see Install above).
+
 ## Requirements
 
 | What | Needed |

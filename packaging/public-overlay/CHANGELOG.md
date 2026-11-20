@@ -7,6 +7,7 @@ All notable changes to 2T5 DIT+. The format follows [Keep a Changelog](https://k
 ## [0.1.0] - pre-release
 
 ### Added
+- Two more downloads from the same source: **2T5 Player+** (a stand-alone clip player) and **2T5 Sync+** (sound and picture sync on lanes). Each has its own app, its own data folder and its own small private service; neither needs DIT+.
 - First public source release (pre-release line `0.x`). The repository carries the complete history, cleaned of private data.
 - Four looks: Dark (default), Light, Blue and System. The player, SYNC+ and the offload reports share them. New app icon.
 - A phone page for your iPhone (`/m`): watch the live view and, once paired, control offloads. Off until you switch it on; follows the same look. See `docs/PHONE.md`.

@@ -1,0 +1,27 @@
+# The quick list the hosted CI runs (the files that pass on a bare clone of this repository without ffmpeg and without an external volume).
+# The full suite runs every night on the maintainers' Mac. One file name per line; add a file here only after it passes on a clean clone.
+test_public_gate.py
+test_selfupdate.py
+test_uninstall.py
+test_installer_modules.py
+test_never_format.py
+test_public_build.py
+test_b9_release.py
+test_first_run.py
+test_locate_door.py
+test_format_facts.py
+test_predeploy_fixes.py
+test_volume_rules.py
+test_audit_fixes2.py
+test_public_defaults.py
+test_doclook.py
+test_report_house_style.py
+test_report_links.py
+test_braw_runtime.py
+test_f3_ui_contract.py
+test_unmounted.py
+test_macs.py
+test_sec_review_fixes.py
+test_live.py
+test_phone.py
+test_phone_dual.py
