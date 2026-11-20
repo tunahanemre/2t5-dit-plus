@@ -72,7 +72,7 @@ try:
                 ok("lut-chip-one-line-%s-%s" % (len(nm), theme), chip["lines"] == 1 and chip["ws"] == "nowrap", chip)
                 ok("lut-chip-ends-in-an-ellipsis-not-clipped-at-both-ends-%s-%s" % (len(nm), theme), chip["to"] == "ellipsis" and chip["ov"] == "hidden" and chip["sw"] > chip["cw"] and abs(chip["left_gap"] - chip["right_gap"]) <= 2 and chip["btnw"] <= 122, chip)
                 ok("lut-chip-same-height-as-its-neighbors-%s-%s" % (len(nm), theme), abs(chip["h"] - pg.evaluate("Math.round(document.querySelector('.pl-tools [data-pl=\"ov\"]').getBoundingClientRect().height)")) <= 1, chip)
-            ok("lut-chip-full-name-is-the-tooltip-" + theme, real_text.strip() and real_title.startswith("LUT: " + real_text.strip()), (real_text, real_title))
+            ok("lut-chip-full-name-is-the-tooltip-" + theme, real_text.strip() and real_title.lower().startswith("lut: " + real_text.strip().lower()), (real_text, real_title))      # inner_text is upper-cased by the chip's CSS
             if SHOTS: pg.screenshot(path=os.path.join(SHOTS, "lut-chip-%s.png" % theme), clip=pg.evaluate("(() => { const r = document.querySelector('.pl-tools').getBoundingClientRect(); return {x: Math.max(0, r.x - 8), y: Math.max(0, r.y - 8), width: Math.min(900, r.width + 16), height: r.height + 16}; })()"))
             # ------------------------------------------------ 3. the frame-line label
             pg.click('.pl-tools [data-pl="ov"]'); pg.wait_for_selector(".pl-menu"); pg.wait_for_timeout(150)
@@ -87,6 +87,7 @@ try:
             ok("two-labels-in-one-corner-stack-and-never-overlap-" + theme, len(labs) == 2 and not ov and sum(1 for x in labs if x["stk"]) == 1, labs)
             fr = pg.evaluate("(() => { const r = document.querySelector('#pl-frame').getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; })()")
             ok("labels-stay-inside-the-picture-" + theme, all(x["r"] <= fr[2] + 3 and x["l"] >= fr[0] - 1 for x in labs), (labs, fr))
+            if pg.locator(".pl-menu").count(): pg.click('.pl-tools [data-pl="ov"]'); pg.wait_for_timeout(250)            # close the overlay menu: the shot shows the picture
             if SHOTS: pg.screenshot(path=os.path.join(SHOTS, "frame-label-%s.png" % theme), clip={"x": fr[0] - 4, "y": fr[1] - 4, "width": fr[2] - fr[0] + 8, "height": min(260, fr[3] - fr[1]) + 8})
             ctx.close()
     ok("no-console-errors", not errs, errs)

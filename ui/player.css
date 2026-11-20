@@ -35,10 +35,10 @@
 .ov-mask{position:absolute;box-shadow:0 0 0 100vmax rgba(0,0,0,var(--ma,.6))}
 .ov-lines{opacity:var(--lo,1)}
 .ov-fr{position:absolute;border:2px solid var(--pc,var(--accent));box-shadow:0 0 0 1px rgba(0,0,0,.45)}
-.ov-lab{position:absolute;right:-2px;top:-2px;transform:translateY(-100%);height:18px;padding:0 6px;border:0;background:var(--pc,var(--accent));color:var(--on-pc);font:800 10px var(--mono);letter-spacing:.04em;pointer-events:none;white-space:nowrap}
+.ov-lab{position:absolute;right:0;top:0;transform:translateY(-100%);height:18px;padding:0 6px;border:0;background:var(--pc,var(--accent));color:var(--on-pc);font:800 10px var(--mono);letter-spacing:.04em;pointer-events:none;white-space:nowrap}
 .ov-lab.drag{pointer-events:auto;cursor:ew-resize;touch-action:none}
-.ov-fr .ov-lab{top:-2px;transform:none;margin-top:0}
-.ov-fr .ov-lab.stk{top:calc(-2px + var(--k,0) * 20px)}              /* the label tab is at the TOP RIGHT inside the frame line (a burned-in timecode lives at the top left); a second tab in the same corner sits one tab lower */
+.ov-fr .ov-lab{top:0;transform:none;margin-top:0}
+.ov-fr .ov-lab.stk{top:calc(var(--k,0) * 20px)}             /* the label tab is at the TOP RIGHT inside the frame line (a burned-in timecode lives at the top left); a second tab in the same corner sits one tab lower */
 .ov-grid{opacity:var(--go,1)}
 .ov-grid i{position:absolute;background:rgba(255,255,255,.7);box-shadow:0 0 0 1px rgba(0,0,0,.35)}.ov-grid .gv{width:1px}.ov-grid .gh{height:1px}.ov-grid .cr{background:#fff}
 .ov-grid .sf{position:absolute;outline:1px dashed rgba(255,255,255,.85);box-shadow:0 0 0 1px rgba(0,0,0,.4)}.ov-grid .sf span{position:absolute;right:4px;bottom:3px;font:700 9px var(--mono);color:#fff;text-shadow:0 0 3px #000}

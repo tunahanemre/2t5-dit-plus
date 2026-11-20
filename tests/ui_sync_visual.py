@@ -209,7 +209,8 @@ try:
     new = posts(svc, "/track")[n0:]
     ok("folder-drop-on-the-ghost-adds-the-track-then-a-soft-assign", any(c.get("action") == "add" and c.get("after_track") == T1 for c in new) and any(c.get("action") == "assign" and c.get("_soft") is True for c in new), new)
     n0 = len(posts(svc, "/track")); pg.evaluate("() => { DITLanes.dragged = null; }")
-    c0 = svc.c("A001C003")["name"]; drag(pg, "[data-key='1|A001C003']", 1000, bb(pg, '[data-lane="video|B cam"]')["y"] + 20)
+    sb = bb(pg, "[data-key='1|A001C003']"); pg.mouse.move(sb["x"] + sb["width"] / 2, sb["y"] + sb["height"] / 2); pg.mouse.down(); pg.mouse.move(sb["x"] + 20, sb["y"] + 40, steps=3)
+    pg.mouse.move(1000, bb(pg, '[data-lane="video|B cam"]')["y"] + 20, steps=8); pg.mouse.up(); pg.wait_for_timeout(500)
     one = [c for c in posts(svc, "/track")[n0:] if c.get("action") == "assign"]
     ok("single-clip-drag-still-a-hand-placement-no-soft-flag", one and "_soft" not in one[0], posts(svc, "/track")[n0:])
     pg.ctx.close()
