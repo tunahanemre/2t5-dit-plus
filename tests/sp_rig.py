@@ -43,6 +43,7 @@ def sp(monkeypatch):
     r = Rig()
     r.root, r.data, r.out, r.media = root, data, out, os.path.join(root, "media")
     os.makedirs(r.media, exist_ok=True)
+    monkeypatch.setenv("DIT_SYNC_TRACKS", "legacy")               # the tests of the older model (one automatic track per device); the tests of the new default say fixed (tests/test_sync_tracks.py)
     r.session = syncplus.new_session("Test session")["id"]
     yield r
     from dit import nle

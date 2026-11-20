@@ -233,6 +233,8 @@ def build(job_ids, opts=None):
     if "general" not in groups:
         groups.insert(0, "general")                            # always
     rows = clip_dicts(job_ids, o)
+    if o.get("unsynced_to_end"):                                   # the export option: clips with no sound / picture linked go last, synced clips keep their order
+        rows.sort(key=lambda r: not ((r["c"].get("link") or {}).get("links")))
     fps, vf, warn = header_rate(rows, o.get("project_fps", "auto"), bool(o.get("allow_mixed_fps")))
     cols = [c for g in groups for c in GROUP_COLS[g]]
     o2 = {**o, "match": o.get("match") if o.get("match") in MATCH else "source_file"}

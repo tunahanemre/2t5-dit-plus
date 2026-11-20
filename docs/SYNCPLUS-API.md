@@ -150,7 +150,7 @@ Rename (any track, channel, group) uses the existing `POST /api/names` (DIT+) / 
 `GET /api/sp/export/preview?session=&target=resolve|premiere|avid|fcpx|edl&scope=session|selected&clips=<key,key>` ->
 
 ```json
-{"target": "resolve", "files": ["<stem> - Resolve.xml", "<stem> - Resolve track names.py", "<stem> - names and angles.json"],
+{"target": "resolve", "files": ["<stem> - Resolve.xml"],
  "link_to": "raw", "warnings": [{"id": "no_dailies", "text": "3 clips have no dailies: playing RAW.", "n": 3}],
  "rates": [{"fps": 25.0, "n": 6}, {"fps": 23.976, "n": 1}], "sequence_fps": 25.0, "can_split_by_rate": true,
  "folder": "/Users/.../Movies/2T5 SYNC+/Exports/<session>", "track_names": "Track names are in the file. Whether your editing software shows them on the track header is checked on first import.",
@@ -158,17 +158,18 @@ Rename (any track, channel, group) uses the existing `POST /api/names` (DIT+) / 
 ```
 Warning ids: `no_dailies, mixed_rates, drift, no_track, changed, offline, removable, track_names_unverified, hand_pair_no_proof, low_confidence`.
 
-`POST /api/sp/export` `{session, target, scope?, clips?, folder?, media?: "raw"|"dailies", multicam?: "auto"|"off"|"tracks"|"fcpx", track_attr?: true, omit_camera_sound?: false, one_per_rate?: false, path_prefix?: {from, to}, resolve_flavor?: "xmeml"|"fcpxml", drift?: "segments"|"off", channels_on?: "default"|"all"}` -> `{export: "<id>"}`.
+`POST /api/sp/export` `{session, target, scope?, clips?, folder?, media?: "raw"|"dailies", multicam?: "auto"|"off"|"tracks"|"fcpx", track_attr?: true, omit_camera_sound?: false, one_per_rate?: false, path_prefix?: {from, to} (kept for old callers; the UI does not send it: relinking is left to Resolve), unsynced_to_end?: false, resolve_flavor?: "xmeml"|"fcpxml", drift?: "segments"|"off", channels_on?: "default"|"all"}` -> `{export: "<id>"}`.
 `GET /api/sp/export/<id>` -> `{id, state: "running"|"done"|"cancelled"|"error", pct, files: [{name, path, bytes}], warnings: [..], recheck: "Sound offsets re-checked to the frame: all match.", relink_note, error?}`; `POST /api/sp/export/<id>/cancel` -> `{ok}`.
 Folder rule: the folder is refused (400, `Choose a folder that is not one of your media folders.`) when it is the same as, inside, or an ancestor of a registered source root, or is the SYNC+ data folder, iCloud Drive, a card volume, or any excluded / system / drive-copy volume (the Drive-copy volume and any cloud mirror included). Default `~/Movies/2T5 SYNC+/Exports/<session>/` with the marker `.2t5-sync-plus-output`.
 
-Files (`<stem>` = `export._safe(session name)`; an existing name is never overwritten: `-2`, `-3`): Resolve `.xml` (default) or `.fcpxml` + `Resolve track names.py` + JSON; Premiere `.xml` + JSON; Avid `.ale` + `.aaf` (if pyaaf2) + JSON; Final Cut `.fcpxml` + JSON; EDL `.edl` + JSON.
+Files (`<stem>` = `export._safe(session name)`; an existing name is never overwritten: `-2`, `-3`): ONLY the timeline file (plain export, no `Resolve track names.py`, no `names and angles.json`): Resolve `<stem> - Resolve.xml` (or `.fcpxml` with `resolve_flavor: "fcpxml"`); Premiere `<stem> - Premiere.xml`; Final Cut `<stem> - Final Cut Pro.fcpxml`; EDL `<stem>.edl`; Avid `<stem>.ale` + `<stem>.aaf` (if pyaaf2), Avid's own pair.
+`unsynced_to_end: true` (default false; same option for every target and for the DIT+ NLE export): clips with no sound linked are written after the last synced clip, in their original order; synced clips keep their order and positions. Lanes and the session are untouched. `nle.options_for` lists it (`enabled` only when some clip has no sound linked).
 
 Export file content (**structure only** until the editors have opened it):
 
 * xmeml: `MZ.TrackName` on every `<track>` (video AND audio) when `track_attr` (default **on** in SYNC+); the one place that writes it is `nle._track_el` (change the carrier there once PluralEyes' own XML is known). Sequence and group sequences start at timecode `01:00:00:00`. One video track per angle in a group sequence; each angle clip carries a `SYNC` clip marker, the sequence a `SYNC` marker at its start.
 * Mixed rates: the sequence rate is the most common clip rate; `one_per_rate: true` writes one sequence per rate instead.
-* JSON `<stem> - names and angles.json`: groups, angles, offsets in frames AND samples, channel names, not placed + reasons, `link_mode` per clip, reel-to-file map.
+* Track names live in the XML only (`MZ.TrackName`); there is no side file.
 
 ## 2. DIT+ Sync tab additions (main server)
 

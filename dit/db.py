@@ -119,6 +119,7 @@ CREATE TABLE IF NOT EXISTS track_name(
   id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, scope TEXT NOT NULL, ref TEXT NOT NULL, ch INTEGER NOT NULL DEFAULT 0, field TEXT NOT NULL DEFAULT 'name',
   name TEXT NOT NULL DEFAULT '', from_name TEXT, supersedes INTEGER, who TEXT, via TEXT, created TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS ix_track_name_k ON track_name(project_id, scope, ref, ch);
+CREATE TABLE IF NOT EXISTS sync_layout(project_id INTEGER NOT NULL, kind TEXT NOT NULL DEFAULT "", job_id INTEGER NOT NULL, rel TEXT NOT NULL, start_s REAL NOT NULL, PRIMARY KEY(project_id, job_id, rel));      -- where a clip sits while "Sync reorders" is off for its kind (written at the switch and at Sync; cleared when it is on)
 CREATE TRIGGER IF NOT EXISTS track_name_no_update BEFORE UPDATE ON track_name WHEN dit_applying()=0 BEGIN SELECT RAISE(ABORT,'track_name is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS track_name_no_delete BEFORE DELETE ON track_name WHEN dit_applying()=0 BEGIN SELECT RAISE(ABORT,'track_name is append-only'); END;
 CREATE TABLE IF NOT EXISTS pjob(

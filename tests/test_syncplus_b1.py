@@ -126,7 +126,7 @@ def test_a_node_on_the_old_code_pauses_sync_cleanly_and_resumes_when_both_are_on
     # 1. both sides pause, say so, and say why
     wait_for(lambda: all(n.link().get("state") == "not_syncing" and "different version" in (n.link().get("reason") or "") for n in (w.a, w.b)), 60, what="both nodes paused for the version")
     # 2. new-code node keeps writing (lane rows: add, add, hide; and a later project) while paused
-    for body in ({"action": "add", "kind": "video"}, {"action": "add", "kind": "sound"}, {"action": "remove", "track": "video|Cam A"}):
+    for body in ({"action": "add", "kind": "video"}, {"action": "add", "kind": "sound"}, {"action": "remove", "track": "video|Camera 1"}):
         assert w.a.post("/api/sync/track", {"project_id": pa, **body})[0] == 200
     assert w.a.post("/api/project", {"name": "2026-11-AFTER-LANES", "client": "Y"})[0] == 200
     assert w.b.post("/api/project", {"name": "2026-11-OLD-WHILE-PAUSED", "client": "Z"})[0] == 200

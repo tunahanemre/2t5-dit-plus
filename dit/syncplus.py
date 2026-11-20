@@ -285,6 +285,8 @@ def new_session(name):
     pid = db.run("INSERT INTO project(name,client,created) VALUES(?,?,?)", (n, "SYNC+", db.now()))
     db.run("INSERT OR REPLACE INTO sp_session(project_id,removed,opened) VALUES(?,0,?)", (pid, db.now()))
     db.set_setting("sp_last_session", pid)
+    from . import synclanes
+    synclanes.init_session(pid)                       # one camera track and one sound track
     return {"id": pid, "name": n}
 
 
@@ -497,6 +499,7 @@ class Batch:
     def __init__(self, session, paths, target):
         self.id = "b" + secrets.token_hex(6)
         self.session, self.paths, self.target = session, paths, target
+        self.after_track = self.pos = None                    # a dropped folder makes its track under this track id / at this index
         self.state, self.read, self.of = "reading", 0, 0
         self.added = {"video": 0, "sound": 0}
         self.skipped: list = []
@@ -525,7 +528,7 @@ def _end_message(b):
     return "Added %d video and %d sound files." % (v, s) + (" %d skipped." % len(b.skipped) if b.skipped else "")
 
 
-def add(session, paths, target="auto", confirm_mirror=False):
+def add(session, paths, target="auto", confirm_mirror=False, after_track=None, pos=None):
     """Start adding dropped paths. -> {batch} at once, or {needs_confirm} (a Google Drive folder, asked once per session). A refused root raises Refused."""
     pid = need_session(session)
     if not isinstance(paths, list) or not paths or len(paths) > 5000:
@@ -547,6 +550,8 @@ def add(session, paths, target="auto", confirm_mirror=False):
         db.run("INSERT INTO sp_session(project_id,removed,opened,mirror_ok) VALUES(?,0,?,?) ON CONFLICT(project_id) DO UPDATE SET mirror_ok=excluded.mirror_ok",
                (pid, db.now(), json.dumps(sorted(ok_roots | set(mirror)))))
     b = Batch(pid, real, target)
+    b.after_track = after_track if isinstance(after_track, str) and "|" in after_track else None
+    b.pos = int(pos) if isinstance(pos, int) and not isinstance(pos, bool) and pos >= 0 else None
     with _lock:
         BATCHES[b.id] = b
         for old in [k for k, v in BATCHES.items() if v.finished and k != b.id][:-20]:
@@ -697,9 +702,9 @@ def _do_batch(b):
             else:
                 b.skipped.append((os.path.basename(r["rel"]), "not a media file"))
     from . import synclanes
-    synclanes.after_add(pid, b)
+    inv_ops, red_ops = synclanes.after_add(pid, b)
     if jobs or n_dail:                                                # Undo / Redo of "add files": a soft hide of this batch's rows (never a delete)
-        synclanes._log(pid, "add files", [{"op": "added", "batch": b.id, "hidden": True}], [{"op": "added", "batch": b.id, "hidden": False}])
+        synclanes._log(pid, "add files", [{"op": "added", "batch": b.id, "hidden": True}] + inv_ops, [{"op": "added", "batch": b.id, "hidden": False}] + red_ops)      # the placements, new tracks and renames of a folder drop are part of the SAME undo step
     avsync.kick()
 
 
