@@ -94,7 +94,7 @@ def _settings_set(q, body, h):
 # ---------------------------------------------------------------------------------------------------------------- adding
 @rt("POST", "add")
 def _add(q, body, h):
-    return syncplus.add(body.get("session"), body.get("paths"), body.get("target") or "auto", bool(body.get("confirm_drive_mirror")), body.get("after_track"), body.get("pos"))
+    return syncplus.add(body.get("session"), body.get("paths"), body.get("target") or "auto", bool(body.get("confirm_drive_mirror")), body.get("after_track"), body.get("pos"), body.get("devices"))
 
 
 @rt("GET", "added")

@@ -499,6 +499,7 @@ class Batch:
     def __init__(self, session, paths, target):
         self.id = "b" + secrets.token_hex(6)
         self.session, self.paths, self.target = session, paths, target
+        self.devices = None                                   # the camera names a dropped folder's tracks are made for, in order (the page's ghost rows)
         self.after_track = self.pos = None                    # a dropped folder makes its track under this track id / at this index
         self.state, self.read, self.of = "reading", 0, 0
         self.added = {"video": 0, "sound": 0}
@@ -528,7 +529,7 @@ def _end_message(b):
     return "Added %d video and %d sound files." % (v, s) + (" %d skipped." % len(b.skipped) if b.skipped else "")
 
 
-def add(session, paths, target="auto", confirm_mirror=False, after_track=None, pos=None):
+def add(session, paths, target="auto", confirm_mirror=False, after_track=None, pos=None, devices=None):
     """Start adding dropped paths. -> {batch} at once, or {needs_confirm} (a Google Drive folder, asked once per session). A refused root raises Refused."""
     pid = need_session(session)
     if not isinstance(paths, list) or not paths or len(paths) > 5000:
@@ -552,6 +553,7 @@ def add(session, paths, target="auto", confirm_mirror=False, after_track=None, p
     b = Batch(pid, real, target)
     b.after_track = after_track if isinstance(after_track, str) and "|" in after_track else None
     b.pos = int(pos) if isinstance(pos, int) and not isinstance(pos, bool) and pos >= 0 else None
+    b.devices = [" ".join(d.split())[:32] for d in devices if isinstance(d, str) and d.strip()][:32] if isinstance(devices, list) else None
     with _lock:
         BATCHES[b.id] = b
         for old in [k for k, v in BATCHES.items() if v.finished and k != b.id][:-20]:

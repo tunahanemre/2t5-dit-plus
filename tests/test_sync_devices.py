@@ -154,6 +154,46 @@ def test_a_two_camera_folder_dropped_on_a_track_makes_tracks_under_it_and_leaves
     assert next(t["name"] for t in synclanes.lanes(spf.session)["tracks"]["video"] if t["label"] == "Camera 1") == "Camera 1"
 
 
+def test_the_pages_device_list_sets_the_order_and_names_of_the_camera_tracks(spf):
+    six_cams(spf, "DAY1")
+    synclanes.track_action(spf.session, {"action": "add", "kind": "video", "name": "Second"}, "sp")
+    add(spf, [os.path.join(spf.media, "DAY1")], "auto", after_track="video|Camera 1", devices=["B cam", "A cam"])
+    assert [t for t, _ in tracks_of(spf, "video")] == ["Camera 1", "DAY1 B cam", "DAY1 A cam", "Second"], tracks_of(spf, "video")        # the page's order, under after_track
+    v = dict(tracks_of(spf, "video"))
+    assert v["DAY1 B cam"] == ["B001C001.mov", "B001C002.mov", "B001C003.mov"] and v["DAY1 A cam"] == ["A001C001.mov", "A001C002.mov", "A001C003.mov"]
+    synclanes.undo(spf.session)                                                                           # ONE undo step
+    assert [t for t, _ in tracks_of(spf, "video")] == ["Camera 1", "Second"] and [t for t, _ in tracks_of(spf, "sound")] == ["Sound 1"]
+
+
+def test_a_device_name_the_page_guessed_differently_still_pairs_in_order(spf):
+    six_cams(spf, "DAY1")
+    add(spf, [os.path.join(spf.media, "DAY1")], "auto", devices=["Cam X", "Cam Y", "Cam Z"])         # three names for two real cameras: the first two pair in order, the spare makes no track
+    got = [t for t, _ in tracks_of(spf, "video")]
+    assert got == ["Camera 1", "DAY1 Cam X", "DAY1 Cam Y"], got
+    assert sum(len(c) for t, c in tracks_of(spf, "video") if t != "Camera 1") == 6
+
+
+def test_a_bad_device_list_is_ignored(spf):
+    six_cams(spf, "DAY1")
+    add(spf, [os.path.join(spf.media, "DAY1")], "auto", devices="nope")
+    assert [t for t, _ in tracks_of(spf, "video")] == ["Camera 1", "DAY1 A cam", "DAY1 B cam"]
+
+
+def test_the_http_add_route_takes_devices(spf):
+    from dit import syncroutes
+    six_cams(spf, "DAY1")
+    out = syncroutes._add({}, {"session": spf.session, "paths": [os.path.join(spf.media, "DAY1")], "target": "auto", "devices": ["B cam", "A cam"], "after_track": "video|Camera 1"}, None)
+    b = out["batch"] if isinstance(out, dict) else None
+    assert b
+    for _ in range(300):
+        st = syncplus.batch_doc(b)
+        if st is None or st.get("finished") or st.get("state") == "done":
+            break
+        import time
+        time.sleep(0.2)
+    assert [t for t, _ in tracks_of(spf, "video")] == ["Camera 1", "DAY1 B cam", "DAY1 A cam"], tracks_of(spf, "video")
+
+
 def test_two_camera_folder_at_a_chosen_position(spf):
     six_cams(spf, "DAY1")
     synclanes.track_action(spf.session, {"action": "add", "kind": "video", "name": "Second"}, "sp")
