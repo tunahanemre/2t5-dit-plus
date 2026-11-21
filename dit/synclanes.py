@@ -758,6 +758,41 @@ def _insert_track(pid, kind, label, after=None, pos=None, apply=True):
     return inv, red
 
 
+DEFAULT_TRACK = {"video": "Camera 1", "sound": "Sound 1"}
+
+
+def _empty_default(pid, m, kind, ignore=()):
+    """The session's own starting track of this kind when it is still EMPTY and was never renamed (new model only), else None. A user-named or non-empty track is never one. `ignore` = the
+    clips that are being added / moved right now: they sit on the first track until they are placed, so they do not count as its content."""
+    if get_opts(pid)[0]["mode"] != "fixed":
+        return None
+    skip = {(int(r["job_id"]), r["rel"]) for r in ignore or [] if isinstance(r, dict) and "job_id" in r and "rel" in r}
+    for t in m["tracks"][kind]:
+        if t["label"] == DEFAULT_TRACK[kind] and not [b for b in t["clips"] if (b["job_id"], b["rel"]) not in skip] and (t.get("name") or t["label"]) == t["label"]:
+            return t
+    return None
+
+
+def _move_ops(pid, kind, label, after=None, pos=None):
+    """Put an EXISTING track at a place in its kind's order (directly under track `after`, or at `pos`): the positions of every track of the kind are written so the order is saved. Unlike
+    _insert_track it never turns the track on or off. -> (inverse ops, redo ops); nothing is applied."""
+    m = model(pid)
+    order = [t for t in m["tracks"][kind] if t["label"] != label]
+    if after:
+        ak, al = _track_id(after)
+        idx = next((i + 1 for i, t in enumerate(order) if ak == kind and t["label"] == al), len(order))
+    elif pos is not None:
+        idx = max(0, min(int(pos), len(order)))
+    else:
+        return [], []
+    labels = [t["label"] for t in order]
+    labels.insert(idx, label)
+    old = {t["label"]: t["pos"] for t in m["tracks"][kind]}
+    red = [{"op": "lane", "kind": kind, "label": lab, "pos": i} for i, lab in enumerate(labels)]
+    inv = [{"op": "lane", "kind": kind, "label": lab, "pos": old.get(lab, i)} for i, lab in enumerate(labels)]
+    return inv, red
+
+
 def _rename_ops(pid, kind, label, new, m=None):
     """Rename track `label` to `new` (a folder's name). -> (inverse ops, redo ops) or ([], []) when it already has that name."""
     scope, ref = ("angle", names.cam_ref(label)) if kind == "video" else ("recorder_label", label)
@@ -858,7 +893,21 @@ def track_action(pid, body, ctx="sp"):
         kind = body.get("kind")
         if kind not in ("video", "sound"):
             raise ValueError("kind is video or sound")
-        if body.get("name") or body.get("after_track") or body.get("pos") is not None:      # a named track and/or one at a chosen place (the folder drop calls this shape)
+        dt = _empty_default(pid, m0, kind, body.get("except_clips")) if (body.get("take_default") and body.get("name")) else None
+        if dt:                                                                                 # a folder takes over the empty starting track instead of leaving it empty: renamed, moved, ONE undo step
+            lab = dt["label"]
+            nm = names.validate(_unique_name(pid, kind, body.get("name"), m0, skip=lab))
+            scope, ref = ("angle", names.cam_ref(lab)) if kind == "video" else ("recorder_label", lab)
+            after.append({"op": "name", "scope": scope, "ref": ref, "ch": 0, "name": nm})
+            before.insert(0, {"op": "name", "scope": scope, "ref": ref, "ch": 0, "name": ""})
+            at = body.get("after_track")
+            if at and at == "%s|%s" % (kind, lab):
+                at = None                                                                       # dropped on / under the very track that is taken over: it stays where it is
+            inv_, red_ = _move_ops(pid, kind, lab, at, None if (body.get("after_track") and not at) else body.get("pos"))
+            after.extend(red_)
+            before[:0] = inv_
+            msg, extra = "Added %s." % nm, {"track": {"id": "%s|%s" % (kind, lab), "kind": kind, "label": lab, "name": nm}, "took_default": True}
+        elif body.get("name") or body.get("after_track") or body.get("pos") is not None:      # a named track and/or one at a chosen place (the folder drop calls this shape)
             lab = _unique_name(pid, kind, body.get("name"), m0) if body.get("name") else _new_label(pid, kind, _all_labels(m0, kind))
             inv_, red_ = _insert_track(pid, kind, lab, body.get("after_track"), body.get("pos"), apply=False)
             after.extend(red_)
@@ -866,7 +915,8 @@ def track_action(pid, body, ctx="sp"):
         else:
             lab = _new_label(pid, kind, _all_labels(m0, kind))
             lane_op(kind, lab, on=True, pos=len(m0["tracks"][kind]))
-        msg, extra = "Added %s." % lab, {"track": {"id": "%s|%s" % (kind, lab), "kind": kind, "label": lab, "name": lab}}
+        if not dt:
+            msg, extra = "Added %s." % lab, {"track": {"id": "%s|%s" % (kind, lab), "kind": kind, "label": lab, "name": lab}}
     elif action == "remove":
         kind, label = _track_id(body.get("track"))
         tr = next((t for t in m0["tracks"][kind] if t["label"] == label), None)
@@ -1152,9 +1202,9 @@ def after_add(pid, batch):
             g.setdefault(dev_of.get((k["job_id"], k["rel"]), ""), []).append(k)
         return list(g.items())
 
-    def new_track(base, kind, ks):
+    def new_track(base, kind, ks, ignore=None):
         nonlocal pos
-        body = {"action": "add", "kind": kind, "name": base}
+        body = {"action": "add", "kind": kind, "name": base, "take_default": True, "except_clips": refs_of(ignore if ignore is not None else ks)}              # the empty starting track is taken over first (the folder's own clips do not count as its content)
         if anchor.get(kind):
             body["after_track"] = anchor[kind]
         elif pos is not None:
@@ -1177,7 +1227,7 @@ def after_add(pid, batch):
         for i, (dev, dk) in enumerate(_order_groups(gl, want), 1):
             label = dev if isinstance(dev, str) else str(dev)
             nm = "%s %s" % (base[:max(1, 31 - len(label))], label) if kind == "video" else "%s Rec %d" % (base[:24], i)
-            r = new_track(_unique_name(pid, kind, nm), kind, dk)
+            r = new_track(_unique_name(pid, kind, nm), kind, dk, ignore=ks)
         return r
     try:
         if keys and tid in ("auto", None, ""):

@@ -30,7 +30,7 @@ def ref(c):
 
 
 def tracks(sp_, kind):
-    return [(t["label"], sorted(b["name"] for b in t["clips"])) for t in synclanes.lanes(sp_.session)["tracks"][kind]]
+    return [(t["name"], sorted(b["name"] for b in t["clips"])) for t in synclanes.lanes(sp_.session)["tracks"][kind]]
 
 
 def files_of(sp_, *rels):
@@ -149,13 +149,13 @@ def mixed_folder(sp_):
 def test_a_dropped_picture_folder_makes_a_camera_track_named_after_it(spf):
     make_set(spf)
     add(spf, [os.path.join(spf.media, "CARD_A")])
-    assert tracks(spf, "video") == [("Camera 1", []), ("CARD_A", ["A001C001.mov"])] and tracks(spf, "sound") == [("Sound 1", [])]
+    assert tracks(spf, "video") == [("CARD_A", ["A001C001.mov"])] and tracks(spf, "sound") == [("Sound 1", [])]          # the folder took over the empty Camera 1
 
 
 def test_a_dropped_sound_folder_makes_a_sound_track_named_after_it(spf):
     make_set(spf)
     add(spf, [os.path.join(spf.media, "SOUND")])
-    assert tracks(spf, "sound") == [("Sound 1", []), ("SOUND", ["S001.WAV"])] and tracks(spf, "video") == [("Camera 1", [])]
+    assert tracks(spf, "sound") == [("SOUND", ["S001.WAV"])] and tracks(spf, "video") == [("Camera 1", [])]          # the sound folder took over the empty Sound 1
 
 
 def test_a_mixed_folder_makes_one_track_of_each_kind_with_its_name(spf):
@@ -168,7 +168,7 @@ def test_a_folder_name_already_used_gets_a_2(spf):
     make_set(spf)
     synclanes.track_action(spf.session, {"action": "add", "kind": "video", "name": "CARD_A"}, "sp")
     add(spf, [os.path.join(spf.media, "CARD_A")])
-    assert [t for t, _ in tracks(spf, "video")] == ["Camera 1", "CARD_A", "CARD_A 2"] and dict(tracks(spf, "video"))["CARD_A 2"] == ["A001C001.mov"]
+    assert [t for t, _ in tracks(spf, "video")] == ["CARD_A 2", "CARD_A"] and dict(tracks(spf, "video"))["CARD_A 2"] == ["A001C001.mov"]
 
 
 def test_a_folder_dropped_on_a_track_renames_it_a_file_does_not_and_the_rename_undoes_with_the_add(spf):
@@ -197,7 +197,7 @@ def test_the_folder_track_is_placed_under_the_hovered_track_and_the_order_is_sav
     synclanes.track_action(spf.session, {"action": "add", "kind": "video", "name": "Second"}, "sp")
     synclanes.track_action(spf.session, {"action": "add", "kind": "video", "name": "Third"}, "sp")
     add(spf, [os.path.join(spf.media, "CARD_A")], "auto", after_track="video|Camera 1")
-    assert [t for t, _ in tracks(spf, "video")] == ["Camera 1", "CARD_A", "Second", "Third"]
+    assert [t for t, _ in tracks(spf, "video")] == ["CARD_A", "Second", "Third"]                  # the hovered track was the empty default: it became CARD_A in place
     synclanes.undo(spf.session)
     assert [t for t, _ in tracks(spf, "video")] == ["Camera 1", "Second", "Third"]                       # undo takes the track away and keeps the others in order
     add(spf, [os.path.join(spf.media, "CARD_B")], "auto", pos=0)

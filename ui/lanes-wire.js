@@ -46,7 +46,7 @@ const DITWire = (() => {
     async function op(b) {
       const m = L();
       switch (b.op) {
-        case 'add': return track(Object.assign({ action: 'add', kind: b.kind }, b.name ? { name: b.name } : {}, b.after ? { after_track: b.after } : {}));          // name + after_track: a track named after a dropped folder, directly under the hovered track
+        case 'add': return track(Object.assign({ action: 'add', kind: b.kind }, b.name ? { name: b.name } : {}, b.after ? { after_track: b.after } : {}, b.takeDefault ? { take_default: true, except_clips: keys(b.takeDefault) } : {}));          // name + after_track: a track named after a dropped folder, directly under the hovered track
         case 'remove': case 'hide': return track({ action: 'remove', track: b.track });
         case 'assign': return track(Object.assign({ action: 'assign', clips: keys(b.clips), track: b.track }, b.soft ? { _soft: true } : {}));          // _soft: a FOLDER add / drop binds the track to its device and is NOT a hand placement (no lock, no "Placed by hand"); a single-clip drag stays a hand placement
         case 'sync': return track({ action: 'sync' });                                          // the Sync button: -> {ok, sync_seq, moves[], counts, unsynced, message}

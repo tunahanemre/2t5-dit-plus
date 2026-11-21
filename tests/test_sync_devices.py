@@ -38,7 +38,7 @@ def where(sp_):
     out = {}
     for t in synclanes.lanes(sp_.session)["tracks"]["video"]:
         for b in t["clips"]:
-            out[b["name"]] = t["label"]
+            out[b["name"]] = t["name"]
     return out
 
 
@@ -86,7 +86,7 @@ def test_a_track_binds_to_the_device_of_the_first_clips_placed_on_it(spf):
     w = where(spf)
     assert {w[n] for n in w if n.startswith("A001")} == {"Wide"} and {w[n] for n in w if n.startswith("B001")} == {"Tele"}, w          # the other A / B clips follow their camera
     synclanes.track_action(spf.session, {"action": "rename", "track": wide, "name": "Wide cam"}, "sp")                # a rename keeps the tie
-    assert {where(spf)[n] for n in where(spf) if n.startswith("A001")} == {"Wide"}
+    assert {where(spf)[n] for n in where(spf) if n.startswith("A001")} == {"Wide cam"}
 
 
 def test_a_track_made_from_a_dropped_folder_binds_to_that_folders_camera(spf):
@@ -113,16 +113,16 @@ def test_a_clip_added_later_from_that_camera_joins_its_track(spf):
 
 
 def tracks_of(sp_, kind):
-    return [(t["label"], sorted(b["name"] for b in t["clips"])) for t in synclanes.lanes(sp_.session)["tracks"][kind]]
+    return [(t["name"], sorted(b["name"] for b in t["clips"])) for t in synclanes.lanes(sp_.session)["tracks"][kind]]
 
 
 def test_a_folder_of_two_cameras_and_two_recorders_makes_one_track_per_device(spf):
     six_cams(spf, "DAY1")
     add(spf, [os.path.join(spf.media, "DAY1")])
     v, s = dict(tracks_of(spf, "video")), dict(tracks_of(spf, "sound"))
-    assert [t for t, _ in tracks_of(spf, "video")] == ["Camera 1", "DAY1 A cam", "DAY1 B cam"], tracks_of(spf, "video")
+    assert [t for t, _ in tracks_of(spf, "video")] == ["DAY1 A cam", "DAY1 B cam"], tracks_of(spf, "video")           # the first camera took over the empty default track
     assert v["DAY1 A cam"] == ["A001C001.mov", "A001C002.mov", "A001C003.mov"] and v["DAY1 B cam"] == ["B001C001.mov", "B001C002.mov", "B001C003.mov"]    # cameras never share a track from a drop
-    assert [t for t, _ in tracks_of(spf, "sound")] == ["Sound 1", "DAY1 Rec 1", "DAY1 Rec 2"] and s["DAY1 Rec 1"] and s["DAY1 Rec 2"] and not (set(s["DAY1 Rec 1"]) & set(s["DAY1 Rec 2"])), s
+    assert [t for t, _ in tracks_of(spf, "sound")] == ["DAY1 Rec 1", "DAY1 Rec 2"] and s["DAY1 Rec 1"] and s["DAY1 Rec 2"] and not (set(s["DAY1 Rec 1"]) & set(s["DAY1 Rec 2"])), s
     assert synclanes.undo_state(spf.session)["undo_label"] == "add files"
     synclanes.undo(spf.session)                                                                           # ONE undo step takes all the tracks and the placements away
     assert [t for t, _ in tracks_of(spf, "video")] == ["Camera 1"] and [t for t, _ in tracks_of(spf, "sound")] == ["Sound 1"]
@@ -143,9 +143,9 @@ def test_a_sound_folder_of_two_recorders_shows_two_distinct_track_names(spf):
     six_cams(spf)
     add(spf, [os.path.join(spf.media, "SOUND")])                                                   # the folder itself: two recorders in it
     snd = [(t["label"], t["name"], sorted(b["name"] for b in t["clips"])) for t in synclanes.lanes(spf.session)["tracks"]["sound"]]
-    assert snd == [("Sound 1", "Sound 1", []), ("SOUND Rec 1", "SOUND Rec 1", ["S001.WAV"]), ("SOUND Rec 2", "SOUND Rec 2", ["S002.WAV"])], snd      # the NAME the page shows, not only the label
+    assert snd == [("Sound 1", "SOUND Rec 1", ["S001.WAV"]), ("SOUND Rec 2", "SOUND Rec 2", ["S002.WAV"])], snd      # the NAME the page shows, not only the label
     synclanes.track_action(spf.session, {"action": "rename", "track": "sound|SOUND Rec 2", "name": "Lavs"}, "sp")
-    assert [t["name"] for t in synclanes.lanes(spf.session)["tracks"]["sound"]] == ["Sound 1", "SOUND Rec 1", "Lavs"]           # a rename still wins
+    assert [t["name"] for t in synclanes.lanes(spf.session)["tracks"]["sound"]] == ["SOUND Rec 1", "Lavs"]           # a rename still wins
 
 
 def flags(sp_, kind="video"):
@@ -197,23 +197,22 @@ def test_a_clip_dragged_off_a_folder_track_becomes_a_real_lock(spf):
 def test_a_single_camera_folder_keeps_the_plain_folder_name(spf):
     six_cams(spf)
     add(spf, [os.path.join(spf.media, "CARD_A")])
-    assert [t for t, _ in tracks_of(spf, "video")] == ["Camera 1", "CARD_A"]
+    assert [t for t, _ in tracks_of(spf, "video")] == ["CARD_A"]                                     # it took over the empty default track
 
 
 def test_a_two_camera_folder_dropped_on_a_track_makes_tracks_under_it_and_leaves_that_track_alone(spf):
     six_cams(spf, "DAY1")
     synclanes.track_action(spf.session, {"action": "add", "kind": "video", "name": "Second"}, "sp")
     add(spf, [os.path.join(spf.media, "DAY1")], "video|Camera 1")
-    assert [t for t, _ in tracks_of(spf, "video")] == ["Camera 1", "DAY1 A cam", "DAY1 B cam", "Second"], tracks_of(spf, "video")
-    assert dict(tracks_of(spf, "video"))["Camera 1"] == []                                                # nothing was poured onto it and it was not renamed
-    assert next(t["name"] for t in synclanes.lanes(spf.session)["tracks"]["video"] if t["label"] == "Camera 1") == "Camera 1"
+    assert [t for t, _ in tracks_of(spf, "video")] == ["DAY1 A cam", "DAY1 B cam", "Second"], tracks_of(spf, "video")
+    assert "Camera 1" not in dict(tracks_of(spf, "video"))                                                # the empty default track became the first camera's track and it was not renamed
 
 
 def test_the_pages_device_list_sets_the_order_and_names_of_the_camera_tracks(spf):
     six_cams(spf, "DAY1")
     synclanes.track_action(spf.session, {"action": "add", "kind": "video", "name": "Second"}, "sp")
     add(spf, [os.path.join(spf.media, "DAY1")], "auto", after_track="video|Camera 1", devices=["B cam", "A cam"])
-    assert [t for t, _ in tracks_of(spf, "video")] == ["Camera 1", "DAY1 B cam", "DAY1 A cam", "Second"], tracks_of(spf, "video")        # the page's order, under after_track
+    assert [t for t, _ in tracks_of(spf, "video")] == ["DAY1 B cam", "DAY1 A cam", "Second"], tracks_of(spf, "video")        # the page's order, under after_track
     v = dict(tracks_of(spf, "video"))
     assert v["DAY1 B cam"] == ["B001C001.mov", "B001C002.mov", "B001C003.mov"] and v["DAY1 A cam"] == ["A001C001.mov", "A001C002.mov", "A001C003.mov"]
     synclanes.undo(spf.session)                                                                           # ONE undo step
@@ -224,14 +223,14 @@ def test_a_device_name_the_page_guessed_differently_still_pairs_in_order(spf):
     six_cams(spf, "DAY1")
     add(spf, [os.path.join(spf.media, "DAY1")], "auto", devices=["Cam X", "Cam Y", "Cam Z"])         # three names for two real cameras: the first two pair in order, the spare makes no track
     got = [t for t, _ in tracks_of(spf, "video")]
-    assert got == ["Camera 1", "DAY1 Cam X", "DAY1 Cam Y"], got
-    assert sum(len(c) for t, c in tracks_of(spf, "video") if t != "Camera 1") == 6
+    assert got == ["DAY1 Cam X", "DAY1 Cam Y"], got
+    assert sum(len(c) for t, c in tracks_of(spf, "video")) == 6
 
 
 def test_a_bad_device_list_is_ignored(spf):
     six_cams(spf, "DAY1")
     add(spf, [os.path.join(spf.media, "DAY1")], "auto", devices="nope")
-    assert [t for t, _ in tracks_of(spf, "video")] == ["Camera 1", "DAY1 A cam", "DAY1 B cam"]
+    assert [t for t, _ in tracks_of(spf, "video")] == ["DAY1 A cam", "DAY1 B cam"]
 
 
 def test_the_http_add_route_takes_devices(spf):
@@ -246,11 +245,11 @@ def test_the_http_add_route_takes_devices(spf):
             break
         import time
         time.sleep(0.2)
-    assert [t for t, _ in tracks_of(spf, "video")] == ["Camera 1", "DAY1 B cam", "DAY1 A cam"], tracks_of(spf, "video")
+    assert [t for t, _ in tracks_of(spf, "video")] == ["DAY1 B cam", "DAY1 A cam"], tracks_of(spf, "video")
 
 
 def test_two_camera_folder_at_a_chosen_position(spf):
     six_cams(spf, "DAY1")
     synclanes.track_action(spf.session, {"action": "add", "kind": "video", "name": "Second"}, "sp")
     add(spf, [os.path.join(spf.media, "DAY1")], "auto", after_track="video|Camera 1")
-    assert [t for t, _ in tracks_of(spf, "video")] == ["Camera 1", "DAY1 A cam", "DAY1 B cam", "Second"]
+    assert [t for t, _ in tracks_of(spf, "video")] == ["DAY1 A cam", "DAY1 B cam", "Second"]

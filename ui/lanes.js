@@ -783,7 +783,7 @@ const DITLanes = (() => {
         for (const [kind, arr] of calls) {
           const nm = (o.names && o.names[kind]) || NEXTNAME(kind);
           if (o.names) {                                                                    /* a folder dropped on the ghost track: the track is made named after the folder, directly under the hovered track (op add + after_track), then the clips go onto it */
-            const r0 = await act({ op: 'add', kind, name: nm, after: o.afterKind === kind ? o.after : undefined }, { inv: (res) => [{ op: 'hide', track: res.track }], label: 'Added ' + nm });
+            const r0 = await act({ op: 'add', kind, name: nm, after: o.afterKind === kind ? o.after : undefined, takeDefault: clipsOf(arr) }, { inv: (res) => [{ op: 'hide', track: res.track }], label: 'Added ' + nm });
             if (!r0) continue; const tid = r0.track && r0.track.id ? r0.track.id : r0.track; if (!tid) continue;
             const r1 = await act(Object.assign({ op: 'assign', clips: clipsOf(arr), track: tid }, o.soft ? { soft: true } : {}), { inv: [{ op: 'release', clips: clipsOf(arr) }], label: 'Moved ' + nameOfs(arr), joinTo: r0._entry });
             if (r1) said.push(`Moved ${nameOfs(arr)} to ${nm}.`); continue;
