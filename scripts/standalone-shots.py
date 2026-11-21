@@ -217,6 +217,16 @@ try:
                     if '"state": "matched"' in json.dumps(l):
                         break
                     time.sleep(1.5)
+                # the page runs here in a plain browser, without the app's shell: give it a stand-in shell (as tests/spmock.py SHELL_JS does) whose pickers open nothing, so ADD FILES and ADD FOLDER
+                # are enabled as they are in the real app (a plain browser shows them disabled, which is misleading in a product picture)
+                page.add_init_script("""
+                  window.__spShell = {
+                    PickFiles: async () => [], PickFolder: async () => '', PickExportFolder: async () => '', Reveal: () => {},
+                    PlaceDrop: async () => ({ok: true}), OpenDitPlus: async () => ({ok: false}), ConfirmDrop: async () => ({ok: true}),
+                    SetSession: () => {}, TextFocus: () => {}, RemoveData: async () => [], Quit: () => {}
+                  };
+                  try { localStorage.setItem('dit-fs-mode', 'native'); } catch (e) {}
+                """)
                 page.goto(base, wait_until="load")
                 page.wait_for_timeout(3000)
                 fit = page.get_by_role("button", name="Fit", exact=False)
