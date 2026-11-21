@@ -95,7 +95,8 @@ def test_every_variable_of_the_file_is_one_the_installer_carries_into_the_plist(
     sys.path.insert(0, os.path.join(ROOT, "bin"))
     import install_env
     sh = open(os.path.join(ROOT, "bin", "install.sh")).read()
-    missing = set(_sourced_env()) - set(install_env.SHELL_KEYS)
+    # the installer carries the listed keys AND, since 2026-11-09, every other DIT_ key it finds in the maintainer file (install_env.maintainer_keys: a new key needs no list entry)
+    missing = set(_sourced_env()) - set(install_env.SHELL_KEYS) - set(install_env.maintainer_keys(ENV_FILE))
     assert not missing, sorted(missing)
     assert 'dit-maintainer.env' in sh and 'set -a' in sh                       # the file is sourced with export on
 

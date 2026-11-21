@@ -16,7 +16,8 @@ BELL_ONLY = {"one_copy", "drive_missing", "internal_full", "server_down", "sync_
              "gaps_open", "door", "disk_nearly_full", "internal_low", "not_primary", "no_drive", "excluded_plugged", "drive_other_project", "folder_suffix",
              "verify_method_changed", "roll_clash", "unresolved_identity", "camera_mismatch", "drive_formatted", "clearance_withdrawn", "gaps_at_close",
              "tree_invalid", "tree_failed", "tree_role_failed", "move_failed", "decode_failed", "role_choice", "clearance_invalid",
-             "sync_drift", "sync_sound_card", "sync_tc_jam"}
+             "sync_drift", "sync_sound_card", "sync_tc_jam",
+             "already_copied", "update_available"}        # 2026-11-21: both are information for the bell (a card that was already copied; a newer version exists), never a Telegram line (Telegram = milestones, completions, big fails)
 
 
 def test_tiers_of_named_kinds():

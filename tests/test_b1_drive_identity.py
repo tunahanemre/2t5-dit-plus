@@ -75,8 +75,11 @@ def test_disk_images_are_ignored_by_default(ask, monkeypatch):
     v = _plug(w, m)
     assert v["kind"] == "system" and not w.notes and not w.hub.pending_drives()
     db.set_setting("allow_disk_images", True)
-    _unplug(w, m)
-    assert _plug(w, m)["kind"] == "needs_choice"
+    try:
+        _unplug(w, m)
+        assert _plug(w, m)["kind"] == "needs_choice"
+    finally:
+        db.set_setting("allow_disk_images", False)       # the test database lives for the whole run: left on, every later format test said "This is a disk image, not a drive" (night run 2026-11-21: 120 failures)
 
 
 def test_weak_folder_names_on_a_big_or_mixed_drive_are_not_a_card(tmp_path):
