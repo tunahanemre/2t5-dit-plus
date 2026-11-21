@@ -9,7 +9,7 @@
     no dialog is ever shown: the answer is a mock path (DIT_FS_CHOOSE_MOCK, or `cancel` to answer {cancelled:true})."""
 from __future__ import annotations
 import errno, os, re, tempfile, time, unicodedata
-from . import audit, choice, config, engine, guard, volumes as volmod, wildcards
+from . import audit, choice, config, engine, guard, sysguard, volumes as volmod, wildcards
 
 MAX_DIRS = 2000
 ILLEGAL_CHARS = set('/\\:*?"<>|')
