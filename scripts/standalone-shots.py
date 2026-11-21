@@ -199,11 +199,14 @@ try:
                 nz = os.path.join(work, "noise.wav")
                 cam, snd = os.path.join(demo, "A001C001.mov"), os.path.join(demo, "SOUND_004.wav")
                 cam2, snd2 = os.path.join(demo, "A001C002.mov"), os.path.join(demo, "SOUND_005.wav")
+                # the same speech-like level on the camera's audio and the recorder's: syllables of different loudness with a gap every 1.6 s, so the waveform is not a flat band in the pictures
+                # and the two stay the same signal (the match is by waveform)
+                ENV = "volume='if(lt(mod(t,1.6),0.35),0.03,0.25+0.75*abs(sin(2*PI*t*1.7))*(0.55+0.45*sin(2*PI*t*0.31)))':eval=frame"
                 ff("-f", "lavfi", "-i", "anoisesrc=d=10:c=pink:r=48000:a=0.5:seed=7", "-ac", "1", nz)
                 ff("-f", "lavfi", "-i", "testsrc2=s=640x360:r=25:d=10", "-i", nz, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-timecode", "10:00:00:00", "-shortest", cam)
                 ff("-i", nz, "-af", "adelay=400,volume=0.7", "-ac", "1", "-c:a", "pcm_s24le", "-write_bext", "1", "-metadata", "time_reference=1728000000", snd)
-                ff("-f", "lavfi", "-i", "smptebars=s=640x360:r=25:d=7", "-f", "lavfi", "-i", "anoisesrc=d=7:c=white:r=48000:a=0.4:seed=3", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-timecode", "10:00:16:00", "-shortest", cam2)
-                ff("-f", "lavfi", "-i", "anoisesrc=d=8:c=white:r=48000:a=0.4:seed=3", "-ac", "1", "-c:a", "pcm_s24le", "-write_bext", "1", "-metadata", "time_reference=1728768000", snd2)
+                ff("-f", "lavfi", "-i", "smptebars=s=640x360:r=25:d=7", "-f", "lavfi", "-i", "anoisesrc=d=7:c=white:r=48000:a=0.4:seed=3", "-af", ENV, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-timecode", "10:00:16:00", "-shortest", cam2)
+                ff("-f", "lavfi", "-i", "anoisesrc=d=8:c=white:r=48000:a=0.4:seed=3", "-af", ENV, "-ac", "1", "-c:a", "pcm_s24le", "-write_bext", "1", "-metadata", "time_reference=1728768000", snd2)
                 c, s = call("POST", "/api/sp/sessions", {"name": "Day 1 demo"})
                 sid = s["id"]
                 c, a = call("POST", "/api/sp/add", {"session": sid, "paths": [demo]})
