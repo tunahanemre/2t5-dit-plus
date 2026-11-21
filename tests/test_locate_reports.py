@@ -283,14 +283,11 @@ def test_keywords_exported_to_ale_fcpxml_dtd_xmeml_edl_and_json(lite, monkeypatc
         mc3 = [el.text for el in xroot.iter("mastercomment3") if el.text]
         assert mc3 and any(t.startswith("Objects (AI-estimated): ") and "possible color chart" in t and "gray card" not in t for t in mc3)
 
-    # 4) EDL carries `* KEYWORDS:` and sidecar JSON carries `keywords`
+    # 4) EDL carries `* KEYWORDS:`
     r_edl = nle.run({"target": "edl", "scope": {"kind": "project", "id": pid}, "folder": out_dir})
     edl_txt = open(r_edl["files"][0], encoding="utf-8").read()
     assert "* KEYWORDS: " in edl_txt and "possible color chart" in edl_txt and "gray card" not in edl_txt
-    sidecar = json.loads(open(r_edl["files"][1], encoding="utf-8").read())
-    by_file = {c["file"]: c["keywords"] for c in sidecar["clips"]}
-    assert "car" in by_file[os.path.basename(c1[1])] and "possible color chart" in by_file[os.path.basename(c1[1])]
-    assert by_file[os.path.basename(c2[1])] == []
+    assert len(r_edl["files"]) == 1                                   # plain export (2026-11-20): the timeline file only; the keywords travel in the EDL comment above, there is no names-and-angles JSON any more
 
 
 # ------------------------------------------------------------------ T27b: public leak gate and user-facing wording on LOCATE.md + AGENTS.md + locate files

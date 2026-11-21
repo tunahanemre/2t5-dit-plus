@@ -281,7 +281,7 @@ def test_backup_drive_marker_is_not_written_onto_a_camera_card(w, monkeypatch):
     new_project(w)
     m = os.path.join(w.root, "SONYCARD")
     os.makedirs(os.path.join(m, "PRIVATE", "M4ROOT", "CLIP")); os.makedirs(os.path.join(m, "DCIM"))
-    with pytest.raises(ValueError, match="camera card"):
+    with pytest.raises(ValueError, match="folder layout like a"):
         w.hub.prepare_drive(m)
     assert sorted(os.listdir(m)) == ["DCIM", "PRIVATE"]
 

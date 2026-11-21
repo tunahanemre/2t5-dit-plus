@@ -40,6 +40,7 @@ def test_an_unreadable_file_is_skipped_once_and_logged_and_the_job_says_so(w, ca
     assert dest(j["id"], "A")["state"] == "complete" and dest(j["id"], "B")["state"] == "complete"     # everything readable is copied and verified
     assert any(e["kind"] == "skipped_unreadable" for e in db.q("SELECT kind FROM event WHERE job_id=?", (j["id"],)))
     careful.eio.clear()                                                                              # the card was re-seated: an explicit Retry reads it again, once
+    wait_for(lambda: j["id"] not in w.hub.running, 30, what="the finished job leaves the running table")      # the state is final a moment before the worker's cleanup (live panel, speeds) ends: Retry then refuses a running job
     w.hub.retry(j["id"])
     j = wait_for(lambda: (x := db.one("SELECT * FROM job WHERE id=?", (j["id"],))) and x["state"] == "done" and x, 90, what="done after retry")
     assert tree_hash(os.path.join(a, dest(1, "A")["rel_dir"]), ("ascmhl",)) == tree_hash(os.path.join(b, dest(1, "B")["rel_dir"]), ("ascmhl",))
