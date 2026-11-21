@@ -76,7 +76,7 @@ class Service:
     def block(self, c):
         return {"key": c["key"], "job_id": c["job_id"], "rel": c["rel"], "name": c["name"], "kind": c["kind"], "track": c["track"], "state": c["state"],
                 "state_text": {"matched": "Matched", "locked": "Locked", "check_drift": "Check drift", "candidates": "Candidates", "not_synced": "Not synced", "matching": "Matching", "no_match": "No match"}[c["state"]],
-                "reason": c["reason"], "note": None, "start_s": c["t"], "dur_s": c["dur"], "tc": c["tc"], "placed_by_hand": c["hand"], "bound_to": c["bound"], "other_mac": c["other_mac"], "offline": c["offline"], "unsynced": c["state"] in ("no_match", "not_synced"), "sync_start_s": c["t"],
+                "reason": c["reason"], "note": None, "start_s": c["t"], "dur_s": c["dur"], "tc": c["tc"], "placed_by_hand": c["hand"], "bound_to": c["bound"], "other_mac": c["other_mac"], "offline": c["offline"], "unsynced": c["state"] in ("no_match", "not_synced"), "sync_start_s": c["t"], "peaks": c.get("peaks"),
                 "changed": False, "scratch_only": False, "not_confirmed": False, "dailies": c["dailies"], "links": c["links"], "group": c["group"], "channels": c["channels"], "thumb": None, "name_refs": self.refs(c)}
 
     def refs(self, c):
@@ -268,6 +268,10 @@ class Service:
             return ok({"id": "x1", "state": "done", "pct": 100, "files": [{"name": "Session 1 - Resolve.xml", "path": "/tmp/x/Session 1 - Resolve.xml", "bytes": 10}],
                        "warnings": [], "recheck": "Sound offsets re-checked to the frame: all match.", "relink_note": "The project file points at your media where it is now. If you move the media, relink it in Resolve, Premiere or Avid."})
         if path == "/export/x1/cancel": self.exp_cancel = True; return ok({"ok": True})
+        if path.startswith("/peaks/"):                                  # min / max per bin: "steady" = the same level everywhere (white noise, a tone, a limited mix), "spiky" = quiet with a loud clap every 60 bins
+            kind = path.split("/")[2]; n = int((q.get("n") or ["200"])[0])
+            mx = [0.4] * n if kind == "steady" else [0.4 if i % 60 == 30 else 0.08 for i in range(n)]
+            return ok({"n": n, "t0": 0, "t1": 40, "channels": [{"min": [-v for v in mx], "max": mx}]})
         if path.startswith("/clip/") and path.endswith("/thumb"):
             route.fulfill(status=200, content_type="image/svg+xml", body='<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="#334"/><circle cx="160" cy="90" r="40" fill="#68a"/></svg>'); return
         return ok({"error": "unmocked " + path}, 404)
