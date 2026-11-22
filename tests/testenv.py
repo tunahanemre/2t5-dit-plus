@@ -61,11 +61,13 @@ if not os.environ.get('DIT_TEST_CLASSIC_SCROLLBAR'):
         _orig_ctx, _orig_page = _PwBrowser.new_context, _PwBrowser.new_page
 
         def _new_context(self, *a, **k):
+            k.setdefault("service_workers", "block")      # the kit's service worker (ui/sw.js, network first) answers the page's fetches ITSELF: a Playwright route / mock never sees them. Page scripts that test the worker pass "allow" (ui_m).
             c = _orig_ctx(self, *a, **k)
             if not os.environ.get('DIT_CLASSIC_SCROLLBARS'): c.add_init_script(_OVERLAY)      # tests/ui2_rig.py DIT_CLASSIC_SCROLLBARS=1 (ui_macs, ui_no_jumps, ui_wide...) test the classic 15 px bar ON PURPOSE: left alone
             return c
 
         def _new_page(self, *a, **k):
+            k.setdefault("service_workers", "block")
             pg = _orig_page(self, *a, **k)
             if not os.environ.get('DIT_CLASSIC_SCROLLBARS'): pg.context.add_init_script(_OVERLAY)
             return pg
