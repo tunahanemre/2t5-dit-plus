@@ -82,7 +82,7 @@ try:
     ok("real-media-starts-raw-dailies-none-yet", pg.locator("[data-sw=media] button[aria-checked=true]").inner_text().lower() == "raw" and "no dailies yet" in pg.locator("[data-sw=media] button").first.get_attribute("title").lower())
     ok("real-ruler-time-of-day", pg.locator(".ln-ruler .tick").count() > 2 and pg.locator(".ln-ruler .tick").first.inner_text().count(":") == 2, pg.locator(".ln-ruler .tick").first.inner_text())
     ok("real-no-console-errors-load", not errs, errs)
-    F = [".ln-tb", ".ln-ruler", ".ln-strip[data-strip=notrack]", ".ln-sbar"]
+    F = [".ln-tb", ".ln-ruler", ".ln-sbar"]      # the frame: the No track / No match strips are gone (every clip is on a track), so there is no strip box to keep still
     a = boxes(pg, F)
 
     # add a track: the service's own sentence
@@ -137,7 +137,8 @@ try:
 
     # export: preview, then a real export to a temp folder
     pg.locator("[data-act=export]").click(); pg.wait_for_timeout(1200)
-    ok("real-preview-files", pg.locator(".ex-fl li").count() >= 1 and not any(x.endswith((".json", ".py")) for x in pg.locator(".ex-fl li").all_inner_texts()), pg.locator(".ex-fl li").all_inner_texts())
+    wr = pg.locator("[data-writes]").inner_text() if pg.locator("[data-writes]").count() else ""      # the Where section: "Writes: <the timeline file>" (only the timeline file, no side files)
+    ok("real-preview-files", wr.startswith("Writes: ") and wr.rstrip().endswith((".xml", ".fcpxml")) and not any(x in wr for x in (".json", ".py")), wr)
     ok("real-preview-warnings-listed", pg.locator(".ex-w li").count() >= 1, pg.locator(".ex-w li").all_inner_texts())
     pg.locator("[data-browse]").first.click(); pg.wait_for_timeout(300)
     ok("real-browse-granted-folder", pg.locator("#ex-folder").input_value() == out, pg.locator("#ex-folder").input_value())
@@ -145,7 +146,7 @@ try:
     for _ in range(90):
         if pg.locator("[data-reveal]").count() or pg.locator(".dw-body .dwr-n.bad").count(): break
         pg.wait_for_timeout(500)
-    ok("real-export-result", pg.locator("[data-reveal]").count() >= 2, pg.locator(".dw-body").inner_text()[:300])
+    ok("real-export-result", pg.locator("[data-reveal]").count() == 1, pg.locator(".dw-body").inner_text()[:300])      # a plain export writes only the timeline file
     files = sorted(os.listdir(out)); xml = [f for f in files if f.endswith(".xml")]
     ok("real-export-files-on-disk", xml and not any(f.endswith((".json", ".py")) for f in files), files)
     if xml:
