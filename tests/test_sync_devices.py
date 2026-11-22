@@ -253,3 +253,11 @@ def test_two_camera_folder_at_a_chosen_position(spf):
     synclanes.track_action(spf.session, {"action": "add", "kind": "video", "name": "Second"}, "sp")
     add(spf, [os.path.join(spf.media, "DAY1")], "auto", after_track="video|Camera 1")
     assert [t for t, _ in tracks_of(spf, "video")] == ["DAY1 A cam", "DAY1 B cam", "Second"]
+
+
+def test_a_soft_lane_does_not_hide_the_recorder_unit():
+    """A sound file a folder add put on a track (soft lane) still names its recorder by make + model + serial, so a channel rename can apply to the whole recorder; a lane placed by hand is the person's lane."""
+    m = {"sound": {"recorder": {"make": "Sound Devices", "model": "833", "serial": "SN100"}}, "user": {"lane": {"v": "Sound 1"}, "soft": {"v": "1"}}}
+    assert avsync.recorder_key({"m": m, "job_id": 1}) == "Sound Devices|833|SN100"
+    m["user"]["soft"] = {"v": ""}
+    assert avsync.recorder_key({"m": m, "job_id": 1}) == "user:Sound 1"

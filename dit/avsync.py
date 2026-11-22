@@ -516,8 +516,8 @@ def group_id(akey):
 
 def recorder_key(a):
     lane = user_val(a["m"], "lane")
-    if lane:
-        return "user:%s" % lane                      # a hand-placed sound file: the person's lane, never a known unit (see _unit_known)
+    if lane and not user_val(a["m"], "soft"):         # a soft lane (a folder add or drop put the file there) is not a hand placement: the unit still names the recorder
+        return "user:%s" % lane                   # a hand-placed sound file: the person's lane, never a known unit (see _unit_known)
     r = (a["m"].get("sound") or {}).get("recorder") or {}
     # Identity is make + model + SERIAL. The BWF originator_reference (`unit_id`) is a unique id of each FILE (EBU R99), not of the device, so it never names a recorder.
     return "|".join(str(x) for x in (r.get("make"), r.get("model"), r.get("serial"))) if (r.get("serial") or r.get("model")) else "job%s" % a["job_id"]
