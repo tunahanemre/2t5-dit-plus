@@ -304,7 +304,7 @@ def register_attached(mount, dev_entry=None, image=None):
 def _write(rec):
     rec = {k: v for k, v in rec.items() if k != "_file"}
     path = os.path.join(fake_dir(), _key(rec["mount"]) + ".plist")
-    tmp = path + ".tmp%d" % os.getpid()
+    tmp = path + ".tmp%d.%d" % (os.getpid(), threading.get_ident())      # per thread: two threads writing one record must not share a temp file
     with open(tmp, "wb") as f:
         plistlib.dump(rec, f)
     os.replace(tmp, path)
@@ -424,6 +424,9 @@ def _live(rec, d):
     d = dict(d)
     m = rec.get("mount", "")
     mounted = (not rec.get("unmounted")) and os.path.ismount(m)
+    if not mounted and rec.get("moved_to") and "MountPoint" in d:
+        d["MountPoint"] = rec["moved_to"]                    # an erase mounted the new volume under /Volumes: reported, never opened (no statvfs)
+        return d
     if "MountPoint" in d or mounted:
         d["MountPoint"] = m if mounted else ""
     if mounted:
@@ -506,6 +509,9 @@ def _fake_diskutil(argv, timeout):
                 STATS["refresh"] += 1
                 _log("refresh", rec["mount"])
                 rec = register_attached(rec["mount"], rec.get("device"), rec.get("image")) or rec
+            elif rec is not None and rec.get("stale"):
+                rec = _refresh_stale_by_device(rec) or rec           # an erase remounted the volume elsewhere (see _refresh_stale_by_device)
+                kind = "vol" if t.replace("/dev/", "") == rec.get("device") else kind
             if rec is None:
                 _log("fake-miss", "info %s" % t)
                 return _done(argv, 1, b"", b"Could not find disk: %s\n" % t.encode())
@@ -531,6 +537,8 @@ def _fake_diskutil(argv, timeout):
                 w = _whole(wanted[0])
                 for r in recs:
                     if r.get("whole") == w:
+                        if r.get("stale") and not os.path.ismount(r.get("mount", "")):
+                            r = _refresh_stale_by_device(r) or r      # the post-erase check lists the disk first: it must see the new volume name
                         disks = _live_list(r).get("AllDisksAndPartitions", [])
                         break
                 else:
@@ -611,6 +619,38 @@ def _mark_stale(target):
     if rec:
         rec = dict(rec); rec["stale"] = True
         _write(rec)
+
+
+def _refresh_stale_by_device(rec):
+    """An erase makes diskutil mount the NEW volume under /Volumes/<new name>, so the old private mount path is no longer a mount and the stale record (old name, old UUID) could never be refreshed
+    through that path: the app read the pre-erase facts for ever and reported "the new volume was not found". Look again, once, by the device the TEST created (read-only `diskutil info` / `list`
+    of that device), and refresh the record IN PLACE (same key, same private mount). Where diskutil mounted the volume is kept as `moved_to` and only REPORTED (as the MountPoint); the tripwire
+    never lets anything open that /Volumes path, so the app's own `rehome` (unmount, mount back under the private root) is what brings the volume home. Disk IMAGES only; -> the record or None."""
+    dev = rec.get("device") or ""
+    if not rec.get("image") or not re.fullmatch(r"disk\d+s\d+", dev):
+        return None
+    info = _plist_of(["diskutil", "info", "-plist", dev])
+    if not info or info.get("DeviceIdentifier") != dev or info.get("BusProtocol") != "Disk Image":
+        return None
+    whole = rec.get("whole") or _whole(dev)
+    new = dict(rec)
+    new.pop("stale", None)
+    new["info"] = info
+    t = _real(["diskutil", "info", dev])
+    new["text"] = t.stdout.decode("utf-8", "replace") if t.returncode == 0 else ""
+    if whole:
+        new["winfo"] = _plist_of(["diskutil", "info", "-plist", whole])
+        new["wlist"] = _plist_of(["diskutil", "list", "-plist", whole])
+    mp = info.get("MountPoint") or ""
+    if mp and os.path.realpath(mp) != os.path.realpath(rec.get("mount", "")):
+        new["moved_to"] = mp
+    else:
+        new.pop("moved_to", None)
+    new["at"] = time.time()
+    STATS["refresh"] += 1
+    _log("refresh-by-device", "%s %s" % (dev, mp))
+    _write(new)
+    return new
 
 
 def _fake_hdiutil(argv, timeout):
