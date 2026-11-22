@@ -71,8 +71,8 @@ def test_filmstrip_never_reads_a_source_card_and_says_so_when_no_copy_is_connect
     db.run("UPDATE job_dest SET root=? WHERE job_id=?", (os.path.join(pj.root, "nowhere"), jid))       # the verified copies are gone; the job's source_path is still a card path
     db.run("UPDATE job SET source_path=? WHERE id=?", (os.path.join(pj.root, "CARD1"), jid))
     st = filmstrip.status(cid(jid, "CLIP/A001.mp4"), 10)
-    assert st["state"] == "off" and st["why"] == "no_media" and st["frames"] == []
-    assert filmstrip.wait_idle(5) and not os.path.isdir(filmstrip.cache_dir(jid, "CLIP/A001.mp4"))
+    assert st["state"] == "ready" and st.get("offline") is True and st["why"] == "offline" and all("off=1" in f["url"] for f in st["frames"])      # Media Offline (relink): the offline picture is shown, never the card
+    assert filmstrip.wait_idle(5) and not os.path.isdir(filmstrip.cache_dir(jid, "CLIP/A001.mp4"))                                              # nothing was cut from the source card
 
 
 def test_filmstrip_uses_the_player_proxy_when_there_is_one(pj):
@@ -175,24 +175,26 @@ def test_browse_lists_folders_only_and_the_mounted_ordinary_volumes_only(fs):
     r = server._fs_browse({}, {}, _LOCAL)                                       # no path = Home
     assert r["path"] == os.path.realpath(fs.home) and r["parent"] == os.path.dirname(os.path.realpath(fs.home))
     assert [d["name"] for d in r["dirs"]] == ["Documents"]                    # no files, no dot folders
-    assert [v["name"] for v in r["volumes"]] == ["Home", "SHOOT-DRIVE"]       # system (STUDIO-SYS-04, STUDIO-SYS-02 = drive copy), excluded (A001), unmounted, hidden, and the boot-disk link are not offered
+    assert [v["name"] for v in r["volumes"]] == ["Home", "STUDIO-SYS-04", "SHOOT-DRIVE"]       # system volumes like STUDIO-SYS-04 show like any other drive; the drive copy (STUDIO-SYS-02), excluded (A001), unmounted, hidden and the boot-disk link are not offered
     d = server._fs_browse({"path": os.path.join(fs.home, "Documents")}, {}, _LOCAL)
     assert [x["name"] for x in d["dirs"]] == ["Exports"] and d["dirs"][0]["path"].endswith("Documents/Exports") and d["parent"] == os.path.realpath(fs.home)
     v = server._fs_browse({"path": fs.vols}, {}, _LOCAL)                          # the Volumes folder itself lists only the allowed volumes
-    assert [x["name"] for x in v["dirs"]] == ["SHOOT-DRIVE"]
+    assert [x["name"] for x in v["dirs"]] == ["STUDIO-SYS-04", "SHOOT-DRIVE"]
     sub = server._fs_browse({"path": os.path.join(fs.vols, "SHOOT-DRIVE", "Projects")}, {}, _LOCAL)
     assert [x["name"] for x in sub["dirs"]] == ["Deep"]
 
 
 def test_a_protected_drive_cannot_be_browsed_even_by_typing_its_path(fs):
-    for name in ("STUDIO-SYS-04", "STUDIO-SYS-02", "A001"):
+    for name in ("STUDIO-SYS-02", "A001"):                                                    # the drive copy and the off-limits drive stay refused, even by typing the path
         for sub in ("", "Projects", "Projects/Deep"):
             code, body = server._fs_browse({"path": os.path.join(fs.vols, name, sub)}, {}, _LOCAL)
             assert code == 403 and "protected" in body["error"] and "Deep" not in json.dumps(body)
+    ws4 = server._fs_browse({"path": os.path.join(fs.vols, "STUDIO-SYS-04", "Projects")}, {}, _LOCAL)      # a system volume like STUDIO-SYS-04 browses like any other drive (his decision 2026-11-22)
+    assert isinstance(ws4, dict) and [x["name"] for x in ws4["dirs"]] == ["Deep"]
     assert server._fs_browse({"path": os.path.join(fs.home, "nope")}, {}, _LOCAL)[0] == 404
     with pytest.raises(ValueError):
         fsbrowse.browse("bad\0path")
-    r = server._fs_browse({"path": os.path.join(fs.vols, "SHOOT-DRIVE", "Projects", "..", "..", "STUDIO-SYS-04")}, {}, _LOCAL)       # .. tricks are resolved first, then refused
+    r = server._fs_browse({"path": os.path.join(fs.vols, "SHOOT-DRIVE", "Projects", "..", "..", "STUDIO-SYS-02")}, {}, _LOCAL)       # .. tricks are resolved first, then refused
     assert r[0] == 403
 
 
