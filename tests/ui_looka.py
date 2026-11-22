@@ -53,8 +53,8 @@ try:
 
         # ---- theme: menu with three choices, remembered, System follows the OS
         pg.click("#theme"); pg.wait_for_selector("#thememenu")
-        out["theme_items"] = pg.eval_on_selector_all("#thememenu button", "n=>n.map(x=>x.innerText.trim())")
-        assert out["theme_items"] == ["Dark", "Light", "System"], out["theme_items"]
+        out["theme_items"] = pg.eval_on_selector_all("#thememenu [data-theme-set]", "n=>n.map(x=>x.innerText.trim())")      # the shared theme menu: Dark, Light, Blue, System (the menu also holds a close button with no text)
+        assert out["theme_items"] == ["Dark", "Light", "Blue", "System"], out["theme_items"]
         pg.click('[data-theme-set="light"]'); assert pg.evaluate("document.documentElement.dataset.theme") == "light"
         pg.reload(); pg.wait_for_selector(".tab"); assert pg.evaluate("document.documentElement.dataset.theme") == "light" and pg.evaluate("localStorage.getItem('dit-theme')") == "light"
         pg.click("#theme"); pg.keyboard.press("Escape"); assert pg.locator("#thememenu").count() == 0 and pg.evaluate("document.activeElement.id") == "theme"

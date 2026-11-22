@@ -3,6 +3,8 @@ usage: python3 ui_browser_mkdir_page.py <cfg.json>     cfg: {port, engine, phase
 Prints one JSON line {checks, fails}. Runs under the Python that has playwright (the pyenv one); the server runs in the pytest process."""
 import json, os, sys, time
 
+if len(sys.argv) < 2:      # a HELPER of tests/ui_browser_mkdir.py (it writes the config and starts this one): run alone it has nothing to do (the nightly runner lists it with the other ui_ scripts)
+    print("skip: helper of ui_browser_mkdir.py, needs the config that script writes"); sys.exit(0)
 cfg = json.load(open(sys.argv[1]))
 from playwright.sync_api import sync_playwright
 

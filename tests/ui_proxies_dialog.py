@@ -6,7 +6,7 @@ import json, os, subprocess, sys, tempfile, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import SANDBOX, wait_for, quiet_first_run
 import player_fixture as FX
-OUT = sys.argv[1]
+OUT = sys.argv[1] if len(sys.argv) > 1 else __import__("tempfile").mkdtemp(prefix="uipd-shots-")
 PORT = int(os.environ.get("DIT_TEST_PORT", 2643))
 SB = __import__("tempfile").gettempdir() + "/dit-sandbox/dit-server"
 here = os.path.dirname(os.path.abspath(__file__))

@@ -153,7 +153,7 @@ try:
     ok("heights-are-kept-after-a-reload", H(".ln-lane.k-sound") == 84, H(".ln-lane.k-sound"))
     pg.locator(".ln-lane.k-sound .ln-rz").dblclick(); pg.wait_for_timeout(200); ok("double-click-restores-the-preset", H(".ln-lane.k-sound") == 44)
     # ---- filmstrip (the video bar that is most in view)
-    VIS = "(() => { const v = document.querySelector('.ln-scroll').getBoundingClientRect(); let best = null, bo = 0; document.querySelectorAll('.ln-lane.k-video .blk').forEach(b => { const r = b.getBoundingClientRect(); const o = Math.min(r.right, v.right) - Math.max(r.left, v.left + 176); if (o > bo) { bo = o; best = b; } }); return best; })()"
+    VIS = "(() => { const v = document.querySelector('.ln-scroll').getBoundingClientRect(); let best = null, bo = 0; document.querySelectorAll('.ln-lane.k-video .blk:not(.red)').forEach(b => { const r = b.getBoundingClientRect(); const o = Math.min(r.right, v.right) - Math.max(r.left, v.left + 176); if (o > bo) { bo = o; best = b; } }); return best; })()"
     def tiles():
         return pg.evaluate("(() => { const b = %s; const v = document.querySelector('.ln-scroll').getBoundingClientRect(), r = b.getBoundingClientRect(); const x0 = Math.max(r.left, v.left + 176), x1 = Math.min(r.right, v.right);"
                            " const t = [...b.querySelectorAll('.ln-ft')].map(e => e.getBoundingClientRect()); const cover = (x) => t.some(e => e.left <= x && e.right >= x);"

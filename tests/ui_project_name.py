@@ -133,7 +133,12 @@ try:
                 for vw_name in ("offload", "library"):
                     p2.evaluate("show('%s')" % vw_name); p2.wait_for_timeout(900)
                     o = p2.evaluate("[document.documentElement.scrollHeight, document.documentElement.clientHeight]")
-                    ok(eng + ": %dx%d %s has no phantom scroll" % (vw, vh, vw_name), o[0] <= o[1], o)
+                    # PHANTOM scroll = height the page has beyond its content and the bottom bar's reserve (main's padding-bottom). When the content itself is taller than a short phone (the new kit's Offload page is 701 px of
+                    # content under the 56 px header at 390 wide), the page scrolls for real: that is not a phantom. extra <= 2 px means every pixel below the window belongs to content or to the reserve.
+                    extra = p2.evaluate("() => { const m = document.getElementById('main'); const kids = [...m.children].filter(e => getComputedStyle(e).position !== 'fixed'); const last = Math.max(0, ...kids.map(e => e.getBoundingClientRect().bottom + scrollY)); return Math.round(document.documentElement.scrollHeight - last - parseFloat(getComputedStyle(m).paddingBottom)); }")
+                    if o[0] > o[1] and extra <= 2: o = [o[1], o[1]]      # content-driven scroll: not phantom
+                    bad = [] if o[0] <= o[1] else p2.evaluate("() => [...document.querySelectorAll('body *')].map(e => ({t: e.tagName + '.' + (typeof e.className === 'string' ? e.className : '') + '#' + e.id, b: Math.round(e.getBoundingClientRect().bottom), pos: getComputedStyle(e).position, pb: getComputedStyle(e).paddingBottom, mb: getComputedStyle(e).marginBottom})).filter(x => x.b > innerHeight && x.pos !== 'fixed').slice(-5)")
+                    ok(eng + ": %dx%d %s has no phantom scroll" % (vw, vh, vw_name), o[0] <= o[1], (o, bad))
             br.close()
 finally:
     srv.terminate()

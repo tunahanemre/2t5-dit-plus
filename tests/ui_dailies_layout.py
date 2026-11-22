@@ -12,7 +12,7 @@ import json, os, subprocess, sys, tempfile, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import SANDBOX, wait_for, quiet_first_run
 import player_fixture as FX
-OUT = sys.argv[1]
+OUT = sys.argv[1] if len(sys.argv) > 1 else __import__("tempfile").mkdtemp(prefix="uidl-shots-")      # the nightly runner passes a folder only when the FIRST line with the word "usage" names it
 PORT = int(os.environ.get("DIT_TEST_PORT", 2641))
 SB = __import__("tempfile").gettempdir() + "/dit-sandbox/dit-server"
 here = os.path.dirname(os.path.abspath(__file__))

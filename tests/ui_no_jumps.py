@@ -173,8 +173,12 @@ try:
     ok("lut-toggle-select-aligned", abs(l0["bt"] - l0["st"]) < .6 and abs(l0["bh"] - l0["sh"]) < .6, l0)
     ok("lut-hint-under", 7.5 <= l0["ht"] - l0["hb"] <= 12.5, l0)
     pg.screenshot(path=os.path.join(shots, "dialog-lut-row-dark-1440.png")) if shots else None
+    PVN = "(() => { const n = document.querySelector('.px-pvn'), p = document.querySelector('.px-pvw'); return [n ? Math.round(n.getBoundingClientRect().height * 10) / 10 : null, p ? Math.round(p.getBoundingClientRect().height * 10) / 10 : null, n ? n.textContent.trim().slice(0, 90) : null]; })()"
+    pvn0 = pg.evaluate(PVN)
     pg.click("[data-pxlut]"); pg.wait_for_timeout(500)
-    ok("dailies-page-toggle-no-jump", len(pgb0) >= 3 and pg.evaluate(PGB) == pgb0, [pgb0[:3], pg.evaluate(PGB)[:3]])
+    pvn1 = pg.evaluate(PVN)      # the LUT note (.px-pvn, min-height 40) and the preview box: which of them grew or shrank when the LUT toggled
+    pgb1 = pg.evaluate(PGB); diff = [(a, b) for a, b in zip(pgb0, pgb1) if a != b][:3] + ([("len", len(pgb0), len(pgb1))] if len(pgb0) != len(pgb1) else [])
+    ok("dailies-page-toggle-no-jump", len(pgb0) >= 3 and pgb1 == pgb0, (diff or [pgb0[:3], pgb1[:3]], "preview note + box before/after:", pvn0, pvn1))
     l1 = pg.evaluate("""(()=>{const r=document.querySelector('.px-lutrow');return JSON.stringify(r.getBoundingClientRect())})()""")
     ok("lut-toggle-no-move", l1 == l0["rect"] or abs(json.loads(l1)["height"] - json.loads(l0["rect"])["height"]) < 1.5, (l1, l0["rect"]))
     # dialog: only the x stays while the dialog scrolls (a tall test dialog; the proxies popup that used to show this is gone)
@@ -189,7 +193,7 @@ try:
     ph = rig.page(390, 844, "dark", mock=mock)
     slots = ph.evaluate("[...document.querySelectorAll('#tabs .tab')].filter(t=>t.offsetParent).map(t=>{const r=t.getBoundingClientRect(),l=t.querySelector('.tl').getBoundingClientRect();return [t.querySelector('.tl').textContent,Math.round(r.height),Math.round(l.height),t.scrollWidth<=t.clientWidth+1]})")
     ok("phone-five-slots", len(slots) == 5 and [s[0] for s in slots] == ["Offload", "Project", "Clips", "Dailies", "More"], slots)
-    ok("phone-labels-one-line-no-clip", all(s[1] == 58 and s[2] < 16 and s[3] for s in slots), slots)
+    ok("phone-labels-one-line-no-clip", all(s[1] == 49 and s[2] < 16 and s[3] for s in slots), slots)      # the kit's bottom bar is 49 px tall (it was 58 before the shared kit)
     a = boxes(ph, SHELL + ["main"])
     ph.click("#tab-more"); ph.wait_for_timeout(400)
     ok("phone-sheet-open", ph.is_visible("#msheet") and len(ph.query_selector_all("#msheet .ms-i")) == 5)
@@ -257,7 +261,7 @@ try:
         g = pb.evaluate("(()=>{const b=document.getElementById('bars').getBoundingClientRect(),p=document.getElementById('phead').getBoundingClientRect(),t=document.querySelector('.app>.top').getBoundingClientRect(),g=document.getElementById('barsgap').getBoundingClientRect();return {barsTop:b.top,barsBottom:b.bottom,pheadTop:p.top,hdrBottom:t.bottom,gap:g.height,bh:parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--bars-h'))}})()")
         ok("banner-band-reserves-no-overlap-%d" % w, g["barsTop"] >= g["hdrBottom"] - .6 and g["pheadTop"] >= g["barsBottom"] - .6 and abs(g["gap"] - g["bh"]) < .6, g)
         pb.evaluate("window.scrollTo(0, 400)"); pb.wait_for_timeout(300)
-        ok("banner-band-header-sticky-%d" % w, abs(boxes(pb, [".app>.top"])[".app>.top"][1]) < .6 and pb.evaluate("window.scrollY") > 100 and abs(boxes(pb, ["#bars"])["#bars"][1] - 60) < 1.5, (boxes(pb, [".app>.top", "#bars"]), pb.evaluate("window.scrollY")))
+        ok("banner-band-header-sticky-%d" % w, abs(boxes(pb, [".app>.top"])[".app>.top"][1]) < .6 and pb.evaluate("window.scrollY") > 100 and abs(boxes(pb, ["#bars"])["#bars"][1] - boxes(pb, [".app>.top"])[".app>.top"][3]) < 1.5, (boxes(pb, [".app>.top", "#bars"]), pb.evaluate("window.scrollY")))      # the bars sit right under the sticky header, whatever its height (60 on a Mac, 56 on a phone in the kit)
         pb.evaluate("window.scrollTo(0, 0)")
         walk(pb, "settings-%d-banner" % w, "setup", ["setup", "alerts", "group", "agents", "system"], "#phead .subnav", None)
         pb.context.close()

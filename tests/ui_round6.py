@@ -5,7 +5,7 @@ import json, os, subprocess, sys, time, urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from helpers import SANDBOX
-shots = sys.argv[1]; os.makedirs(shots, exist_ok=True)
+shots = sys.argv[1] if len(sys.argv) > 1 else __import__("tempfile").mkdtemp(prefix="uir6-shots-"); os.makedirs(shots, exist_ok=True)
 root = os.path.join(SANDBOX, "r6-ui", "run-%d" % int(time.time())); os.makedirs(root)
 PY = os.environ.get("DIT_VENV_PY", sys.executable); PORT = 2580
 seed = json.loads(subprocess.check_output([PY, os.path.join(HERE, "ui_r5_seed.py"), root]).decode().strip().splitlines()[-1])

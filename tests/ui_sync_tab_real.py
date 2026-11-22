@@ -39,7 +39,8 @@ try:
     # the seed clips have no thumbnail file, yet /api/sync/browse rows name a /api/thumb URL: those 404s are the ONLY errors allowed (a backend finding: return thumb:null when none exists)
     ok("real-only-thumb-404s", all(u.startswith("/api/thumb/") for _, u in bad), sorted(set(bad)))
     ok("real-no-other-console-errors", len(pg.errs) <= len(bad) and all("404" in e for e in pg.errs), pg.errs)
-    ok("real-missing-thumb-falls-back-to-mark", pg.locator(".cb-row .cb-nt").count() >= 1 and pg.evaluate("[...document.querySelectorAll('img.cb-th')].filter(i => i.complete && i.naturalWidth === 0).length") == 0, pg.locator(".cb-row .cb-nt").count())
+    # every row shows a picture or the text mark, never a broken-image icon. With the bundled ffmpeg present (the nightly clone has it) the server makes real thumbnails for the seed clips, so no mark is needed; without it the 404 falls back to the mark.
+    ok("real-missing-thumb-falls-back-to-mark", pg.locator(".cb-row").count() >= 1 and pg.locator(".cb-row .cb-nt, .cb-row img.cb-th").count() >= pg.locator(".cb-row").count() and pg.evaluate("[...document.querySelectorAll('img.cb-th')].filter(i => i.complete && i.naturalWidth === 0).length") == 0, (pg.locator(".cb-row").count(), pg.locator(".cb-row .cb-nt").count(), pg.locator(".cb-row img.cb-th").count()))
 finally:
     n = 1 if rig.browser is not None else 0
     rig.close()

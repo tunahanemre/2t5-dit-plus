@@ -5,7 +5,7 @@ usage: DIT_VENV_PY=<python> UI_BROWSER=chromium|webkit python3 tests/ui_relink.p
 import json, os, shutil, subprocess, sys, tempfile, time, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import SANDBOX, wait_for, quiet_first_run
-OUT = sys.argv[1]
+OUT = sys.argv[1] if len(sys.argv) > 1 else __import__("tempfile").mkdtemp(prefix="uirl-shots-")
 PORT = int(os.environ.get("DIT_TEST_PORT", 2871))
 ENGINE = os.environ.get("UI_BROWSER", "chromium")
 SB = __import__("tempfile").gettempdir() + "/dit-sandbox/dit-server"
