@@ -43,14 +43,14 @@ type Shell struct {
 }
 
 // PickFiles: the Add Files dialog. Returns the chosen paths (granted: the page then POSTs them to /api/sp/add). [] = cancelled.
-func (n *Shell) PickFiles() []string {
+func (n *Shell) PickFiles(_ string) []string { // the page passes the track id (unused: a drop places, a dialog adds)
 	ps, _ := runtime.OpenMultipleFilesDialog(n.ctx, runtime.OpenDialogOptions{Title: "Add video and sound files"})
 	n.sh.Grant(ps...)
 	return append([]string{}, ps...)
 }
 
 // PickFolder: choose a folder to add (granted, for adding). "" = cancelled.
-func (n *Shell) PickFolder() string {
+func (n *Shell) PickFolder(_ string) string {
 	p, _ := runtime.OpenDirectoryDialog(n.ctx, runtime.OpenDialogOptions{Title: "Add a folder of video and sound files"})
 	if p != "" {
 		n.sh.Grant(p)
