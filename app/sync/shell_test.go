@@ -321,6 +321,7 @@ func newRig(t *testing.T) *rig {
 	// the child is "running": a closed-open done channel
 	c.done = make(chan struct{})
 	r.svc = NewSvc(c)
+	r.svc.ready.Store(true) // this fake child stands for one that already proved itself
 	r.svc.afterFunc = r.tim.after
 	r.svc.newID = func() string { return "d" + string(rune('0'+len(r.evData))) }
 	r.svc.notify = func(ev string, data any) {
@@ -560,6 +561,7 @@ func TestAServiceThatRefusesThePageIsAPlainPageNotJSON(t *testing.T) {
 	os.WriteFile(c.TokenFile(), []byte("tok1"), 0o600)
 	c.done = make(chan struct{})
 	s := NewSvc(c)
+	s.ready.Store(true)
 	w := httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
 	body := w.Body.String()

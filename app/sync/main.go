@@ -132,7 +132,8 @@ func (n *Shell) OpenDitPlus() map[string]any {
 // The page sends the id as a STRING (ui/sync-plus.js: SetSession(String(P.sid))); Wails decodes arguments with encoding/json, which cannot put "12" into an int64, so the call was rejected
 // silently and every add went out with session 0 ("No such session"). Any JSON number or numeric string is accepted.
 func (n *Shell) SetSession(id any) {
-	v, _ := sessionID(id)
+	v, ok := sessionID(id)
+	shellLog(n.sh.child.Dir, "SetSession %v -> %d ok=%v", id, v, ok)
 	n.sh.mu.Lock()
 	n.sh.session = v
 	n.sh.mu.Unlock()
@@ -208,6 +209,8 @@ func (n *Shell) menuEvent(id string) {
 
 func main() {
 	child := NewChild()
+	shellLog(child.Dir, "start %s", buildStamp)
+	keepCrashLog(child.Dir) // a Go fatal error prints to stderr, which is nowhere when Finder starts the app: keep it in <data folder>/logs/crash.log
 	sh := NewSvc(child)
 	if len(os.Args) > 1 && os.Args[1] == "--selftest" { // no window: start the private service, prove its identity, stop it
 		err := sh.EnsureService(30 * time.Second)
@@ -286,8 +289,9 @@ func main() {
 			sh.notify = func(ev string, data any) { runtime.EventsEmit(c, ev, data) }
 			// the native drag hook: the pointer and the dragged file URLs reach the page WHILE the drag is over the window (sync:dragover / sync:dragleave); the drop path below is unchanged
 			hook := dragfacts.NewHook(func(ev string, d any) { runtime.EventsEmit(c, ev, d) })
-			draghook.Install(func(kind string, x, y int, paths []string) { hook.Handle(kind, x, y, paths) })
-			runtime.OnFileDrop(c, func(x, y int, paths []string) { hook.Reset(); sh.Dropped(x, y, paths) })
+			dq := newDragQueue(hook, func(x, y int, paths []string) { sh.Dropped(x, y, paths) }) // the AppKit callback only queues (see dragqueue.go)
+			draghook.Install(dq.Native)
+			runtime.OnFileDrop(c, dq.Dropped)
 			go func() {
 				if err := sh.EnsureService(30 * time.Second); err != nil {
 					runtime.EventsEmit(c, "sync:error", map[string]any{"error": err.Error()})
@@ -298,7 +302,7 @@ func main() {
 				}
 			}()
 		},
-		OnShutdown: func(_ context.Context) { child.Stop() },
+		OnShutdown: func(_ context.Context) { shellLog(child.Dir, "shutdown (the window closed or Quit)"); child.Stop() },
 		Mac: &mac.Options{
 			TitleBar:   mac.TitleBarDefault(),
 			About:      &mac.AboutInfo{Title: "2T5 SYNC+", Message: "Syncs sound to picture from files where they are. Reads your files, never changes them; part of 2T5 DIT+."},

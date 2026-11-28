@@ -9,7 +9,7 @@ import (
 // The page calls Shell.SetSession(String(P.sid)). Wails decodes each argument with encoding/json into the method's parameter type; an int64 parameter rejects "12", the call failed silently and
 // every add went to the service with session 0 ("No such session"). This decodes exactly like Wails does.
 func TestSetSessionTakesWhatThePageSends(t *testing.T) {
-	sh := &Svc{}
+	sh := &Svc{child: &Child{Dir: t.TempDir()}}
 	m := reflect.ValueOf(&Shell{sh: sh}).MethodByName("SetSession")
 	for _, in := range []string{`"12"`, `12`} {
 		arg := reflect.New(m.Type().In(0))
