@@ -284,3 +284,48 @@ def test_a_sync_toggle_off_does_nothing(lite):
     wav_card(lite, "SND", x)
     vj, vr = cam_card(lite, "CAM", mic(sl(x, 12.36, 10)), "10:00:12:09")
     assert avsync.sweep() == 0 and avsync.effective_all() == {}
+
+
+def _within(secs, fn):
+    """Run fn in a thread; fail (instead of hanging the suite) when it does not finish in `secs`."""
+    import threading
+    box = {}
+    t = threading.Thread(target=lambda: box.update(r=fn()), daemon=True)
+    t.start(); t.join(secs)
+    assert not t.is_alive(), "did not finish within %s s (infinite loop)" % secs
+    return box["r"]
+
+
+def test_sound_env_finishes_and_keeps_the_time_base_when_the_last_block_is_under_one_bin(tmp_path):
+    """A WAV whose frame count leaves a tail of under 48 frames after the last full block used to loop forever (pos never advanced)."""
+    for k, frames in enumerate((960000 + 17, 960000 + 47, 960000 + 48, 1920000 + 32, 4047872, 5000)):    # tails 17, 47, 0, 0..., 32 (the real GoPro WAV), a tiny file
+        x = S.speech(frames / R + 1, R, 30 + k)[:frames]
+        p = S.write_wav(str(tmp_path / ("w%d.wav" % k)), np.stack([x, x * 0.5], axis=1), R, 16)
+        a = {"m": {"sound": {"rate": R}, "checksum": {"value": "env-tail-%d" % k}}}
+        env = _within(30, lambda: avsync.sound_env(a, p))
+        assert len(env) == frames // 48, (frames, len(env))                       # bin i is exactly frames 48i .. 48i+47: the tail under 1 ms is dropped
+        pcm = (np.clip(x, -1, 1) * 32767).astype("<i2").astype(np.float64) / 32768
+        pcm2 = (np.clip(x * 0.5, -1, 1) * 32767).astype("<i2").astype(np.float64) / 32768
+        want_last = (np.abs(pcm[(frames // 48 - 1) * 48:frames // 48 * 48]) + np.abs(pcm2[(frames // 48 - 1) * 48:frames // 48 * 48])).mean() / 2
+        assert abs(float(env[-1]) - want_last) < 1e-4, (frames, float(env[-1]), want_last)       # the last full bin carries the right samples, not shifted by the tail
+        assert abs(float(env[0]) - (np.abs(pcm[:48]) + np.abs(pcm2[:48])).mean() / 2) < 1e-4
+
+
+def test_a_clip_longer_than_its_wav_uses_the_overlap_and_a_tiny_wav_says_too_short(tmp_path, monkeypatch):
+    """The GoPro chapter shape: an 18.72 s clip against an 18.688 s WAV that starts 96 ms after the picture. It used to return None (no result at all)."""
+    x = S.speech(20, R, 41)
+    off = 4606                                                       # WAV sample 0 = picture 0.0960 s: the engine's offset is -4606
+    cam = mic(x[:int(18.72 * R)])
+    wavx = x[off:off + int(18.688 * R)]
+    p = S.write_wav(str(tmp_path / "gh03.wav"), np.stack([wavx, wavx * 0.5], axis=1), R, 16)
+    monkeypatch.setattr(avsync, "camera_audio", lambda v, path, rate, start, dur: cam[int(start * rate):int((start + dur) * rate)])
+    v = {"rel": "GH03.MP4", "m": {"technical": {"audio": True, "fps": 50.0, "duration": 18.72}}}
+    a = {"m": {"sound": {"rate": R}, "checksum": {"value": "gh03"}}}
+    r = _within(60, lambda: avsync.wave_align(v, "x.mp4", a, p))
+    assert r is not None and not r.get("too_short")
+    assert abs(r["a_at_v0"] - (-off)) <= 1 and r["conf"] >= avsync.MATCH_MIN, r
+    # a sound file too short to hold even the minimum window: a named result, not None
+    tiny = S.write_wav(str(tmp_path / "tiny.wav"), x[:int(2.5 * R)], R, 16)
+    a2 = {"m": {"sound": {"rate": R}, "checksum": {"value": "tiny"}}}
+    r2 = _within(30, lambda: avsync.wave_align(v, "x.mp4", a2, tiny))
+    assert r2 is not None and r2["too_short"] is True and r2["conf"] == 0.0 and "too short" in r2["note"]

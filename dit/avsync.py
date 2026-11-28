@@ -33,6 +33,8 @@ CAND_MIN = 0.25            # below this a candidate is not even listed
 DRIFT_FRAMES = 1.0
 COARSE_HZ = 1000
 WINDOW_S = 20.0
+MIN_WINDOW_S = 3.0         # the shortest stretch the waveform search will use; below it the result says "too short" (never a silent None)
+WINDOW_MARGIN_S = 1.0      # a window is cut this much shorter than the sound file, so the two starts may differ by up to this
 SOUND_EXT = {".wav", ".bwf", ".w64", ".aif", ".aiff", ".flac", ".mp3", ".m4a", ".aac"}
 STILL_EXT = metam.STILL_EXT
 NO_AUDIO_DECODE = {".braw", ".r3d", ".arx", ".ari", ".crm"}       # ffmpeg cannot demux these: timecode / slate only (BRAW needs the Blackmagic SDK)
@@ -295,11 +297,10 @@ def sound_env(a, path):
             break
         m = np.abs(b).mean(axis=1)
         n = len(m) // d * d
-        parts.append(m[:n].reshape(-1, d).mean(axis=1).astype(np.float32))
-        pos += len(b)
-        if len(b) % d:
-            pos -= len(b) % d
-    env = np.concatenate(parts) if parts else np.zeros(0, np.float32)
+        if n:
+            parts.append(m[:n].reshape(-1, d).mean(axis=1).astype(np.float32))
+        pos += len(b)                                          # always advances. `blk` is a multiple of d, so only the LAST block can end inside a bin: that tail (under 1 ms) is dropped, like `_env` does for the camera side, so bin i is still exactly frames i*d .. (i+1)*d
+    env =np.concatenate(parts) if parts else np.zeros(0, np.float32)
     with _lock:
         if len(_env_cache) > 12:
             _env_cache.pop(next(iter(_env_cache)))
@@ -379,7 +380,15 @@ def wave_align(v, vpath, a, apath, want_drift=True):
     if head is None or len(head) < rate:
         return None
     W = int(min(len(head), WINDOW_S * rate))
-    if len(head) > W:                                         # the loudest stretch of the first minute carries the most information
+    room = int(info["frames"] - WINDOW_MARGIN_S * rate)       # a window must fit inside the WAV (with room for the offset between the two starts): a short take against a short WAV uses the overlap that exists
+    shrunk = W > room
+    if shrunk:
+        W = room
+    if W < MIN_WINDOW_S * rate:
+        return {"conf": 0.0, "z": 0.0, "too_short": True, "note": "the sound file (%.1f s) or the clip is too short to compare: needs a stretch of at least %.0f s inside both" % (info["frames"] / rate, MIN_WINDOW_S + WINDOW_MARGIN_S)}
+    if shrunk and len(head) > W:                              # the window was cut to fit the sound file: the middle of the clip overlaps the file whichever start is later, by up to half the margin
+        st = (len(head) - W) // 2
+    elif len(head) > W:                                       # the loudest stretch of the first minute carries the most information
         c2 = np.concatenate([[0.0], np.cumsum(head.astype(np.float64) ** 2)])
         e = c2[W:] - c2[:-W]
         st = int(np.argmax(e))
@@ -394,7 +403,7 @@ def wave_align(v, vpath, a, apath, want_drift=True):
     env_c = _env(win, rate)
     c = _ncc(env_w, env_c)
     if c is None:
-        return None
+        return {"conf": 0.0, "z": 0.0, "too_short": True, "note": "the sound file is too short to compare against the clip"}
     k = int(np.argmax(c))
     z = _z(c, k, guard=COARSE_HZ // 2)
     d = int(round(rate / COARSE_HZ))
