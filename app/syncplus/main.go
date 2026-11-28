@@ -163,6 +163,7 @@ func (n *Shell) menuEvent(id string) {
 
 func main() {
 	child := newChild()
+	keepCrashLog(child.Dir) // a Go fatal error (e.g. a signal in native code) prints to stderr, which is nowhere when Finder/`open` starts the app: keep it in <data folder>/logs/crash.log
 	sh := NewSvc(child)
 	if len(os.Args) > 1 && os.Args[1] == "--selftest" { // before any window code: starts the real service through the real shell code, serves the UI, syncs a demo clip, headless
 		os.Exit(selfTest(child, sh))
@@ -237,8 +238,9 @@ func main() {
 			sh.notify = func(ev string, data any) { runtime.EventsEmit(c, ev, data) }
 			// the native drag hook: the pointer and the dragged file URLs reach the page WHILE the drag is over the window (sync:dragover / sync:dragleave); the drop path below is unchanged
 			hook := dragfacts.NewHook(func(ev string, d any) { runtime.EventsEmit(c, ev, d) })
-			draghook.Install(func(kind string, x, y int, paths []string) { hook.Handle(kind, x, y, paths) })
-			runtime.OnFileDrop(c, func(x, y int, paths []string) { hook.Reset(); sh.Dropped(x, y, paths) })
+			dq := newDragQueue(hook, func(x, y int, paths []string) { sh.Dropped(x, y, paths) }) // the AppKit callback only queues (see dragqueue.go)
+			draghook.Install(dq.Native)
+			runtime.OnFileDrop(c, dq.Dropped)
 			go func() {
 				if err := sh.EnsureService(firstLaunchWait); err != nil {
 					runtime.EventsEmit(c, "sync:error", map[string]any{"error": err.Error()})

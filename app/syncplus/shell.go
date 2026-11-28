@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"2t5-dit-app/sa"
@@ -44,6 +45,12 @@ type Svc struct {
 	child  *sa.Child
 	client *http.Client
 
+	startMu   sync.Mutex  // one start of the service at a time
+	ready     atomic.Bool // the child proved itself (not merely started)
+	readyWait time.Duration
+	startFn   func(time.Duration) error // tests only: replaces child.Start
+	runningFn func() bool               // tests only: replaces child.Running
+
 	mu       sync.Mutex
 	token    string
 	session  int64
@@ -64,7 +71,7 @@ type Svc struct {
 }
 
 func NewSvc(child *sa.Child) *Svc {
-	return &Svc{child: child, client: &http.Client{Timeout: 10 * time.Second}, debounce: 250 * time.Millisecond, dropWait: 1500 * time.Millisecond,
+	return &Svc{child: child, readyWait: 15 * time.Second, client: &http.Client{Timeout: 10 * time.Second}, debounce: 250 * time.Millisecond, dropWait: 1500 * time.Millisecond,
 		drops: map[string]*drop{}, held: map[string]*drop{}, exported: map[string]bool{}, afterFunc: time.AfterFunc, newID: randID}
 }
 
@@ -86,11 +93,16 @@ func (s *Svc) emit(ev string, data any) {
 
 // ---------------------------------------------------------------------------------------------------------------- service + token
 // EnsureService starts the private service when it is not running and proves who answers. Never opens a window.
+// One start at a time (startMu), and "ready" means the child PROVED itself (Child.Start returned nil), not just "its process exists": Child.Running() is already true while the python
+// child is still loading, so a window request that trusted it dialed a port nobody listened on yet (the "connection refused" page).
 func (s *Svc) EnsureService(wait time.Duration) error {
-	if s.child.Running() {
+	s.startMu.Lock()
+	defer s.startMu.Unlock()
+	if s.isRunning() && s.ready.Load() {
 		return nil
 	}
-	if err := s.child.Start(wait); err != nil {
+	s.ready.Store(false)
+	if err := s.startChild(wait); err != nil {
 		s.setErr(err.Error())
 		return err
 	}
@@ -98,7 +110,45 @@ func (s *Svc) EnsureService(wait time.Duration) error {
 	s.token = s.child.Token()
 	s.mu.Unlock()
 	s.setErr("")
+	s.ready.Store(true)
 	return nil
+}
+
+func (s *Svc) isRunning() bool {
+	if s.runningFn != nil {
+		return s.runningFn()
+	}
+	return s.child.Running()
+}
+
+func (s *Svc) startChild(wait time.Duration) error {
+	if s.startFn != nil {
+		return s.startFn(wait)
+	}
+	return s.child.Start(wait)
+}
+
+// waitReady is what a window request calls before it is proxied: if a start is in flight it waits for it (short backoff, at most `wait`); if nothing is starting it starts the service itself.
+// The error page is for a real failure only (the start failed, or it is still not up after `wait`).
+func (s *Svc) waitReady(wait time.Duration) error {
+	deadline := time.Now().Add(wait)
+	backoff := 25 * time.Millisecond
+	for {
+		if s.isRunning() && s.ready.Load() {
+			return nil
+		}
+		if s.startMu.TryLock() { // nobody is starting it: do it here (EnsureService takes the lock itself)
+			s.startMu.Unlock()
+			return s.EnsureService(25 * time.Second)
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("the Sync+ service is still starting (waited %d s). Choose Try again.", int(wait.Seconds()))
+		}
+		time.Sleep(backoff)
+		if backoff < 500*time.Millisecond {
+			backoff *= 2
+		}
+	}
 }
 
 func (s *Svc) readToken() string {
@@ -551,8 +601,8 @@ func (s *Svc) Handler() http.Handler {
 			http.Error(w, `{"error":"that address is not in its plain form"}`, http.StatusBadRequest)
 			return
 		}
-		if !s.child.Running() && !strings.HasPrefix(r.URL.Path, apiPrefix) {
-			if err := s.EnsureService(25 * time.Second); err != nil {
+		if !strings.HasPrefix(r.URL.Path, apiPrefix) {
+			if err := s.waitReady(s.readyWait); err != nil {
 				rp.ErrorHandler(w, r, err)
 				return
 			}
