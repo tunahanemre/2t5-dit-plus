@@ -390,7 +390,9 @@ FINE_OK_Z, FINE_CAP = 6.0, 0.45     # the fine stage must find a peak at least t
 FINE_PAD_S = 0.15           # the fine (GCC-PHAT) stage may move the coarse answer by at most this much: it can never jump to another beat
 WIN_S, WIN_MAX = 15.0, 12      # music and other hard material: the clip is cut into up to WIN_MAX evenly spaced stretches of WIN_S seconds and each one is aligned on its own (raw waveform, GCC-PHAT)
 WIN_Z = 5.5                    # a stretch counts when its peak stands this far above its own background. Calibrated on synthetic room-microphone music, the GoPro card and the RITMO set: a true stretch has median z 7 (10th percentile 5.5), a stretch at a wrong shift median 5 (90th percentile 6.8), so ONE stretch proves nothing; it is the AGREEMENT of the offsets that does (false accept 0.2 % per random wrong shift, 0.6 % for the best of three shifts, 0 of 18 recorded wrong pairs)
-WIN_LO, WIN_HI = 0.30, 0.55    # confidence 0 when this share of the stretches (or less) agree, 1 when this share or more do; 0.5 (MATCH_MIN) is a share of 0.425
+WIN_CANDS = 5                  # whole-clip peaks the stretches are tried at (a song with exact repeats can hide the true shift below the third peak)
+ALT_MARGIN, AMBIG_MARGIN, RATIO_CLEAR = 0.25, 0.25, 1.5    # ties go to the whole-clip winner: another shift needs this much more of the stretches (share) to beat it; two shifts whose shares differ by less are near-equal, and then the answer is "ambiguous: check" unless the whole-clip winner leads its runner-up by this ratio
+WIN_LO, WIN_HI = 0.30, 0.55   # confidence 0 when this share of the stretches (or less) agree, 1 when this share or more do; 0.5 (MATCH_MIN) is a share of 0.425
 WIN_BAND_S = 0.06              # stretches whose answers lie within this much of each other agree (a take's clock drift over minutes is under 40 ms)
 WIN_PRE_NCC = 0.15             # the stretches are only tried when the whole-clip search found at least this much correlation at its best shift
 WIN_PAD_S = 0.2
@@ -674,34 +676,56 @@ def _agree(info, apath, rate, off, spans, wins):
         if i - j + 1 > len(inb):
             inb = srt[j:i + 1]
     need = 3                                                   # three agreeing stretches at least, and so at least three stretches that fit inside the sound file (one or two prove nothing: a wrong shift with a tiny overlap showed a single lucky peak)
+    total = max(n, sum(1 for w in wins if w is not None))      # the share is of ALL the stretches of the clip, not of those that happen to fit at this shift: a wrong shift with a small overlap must not win on a few lucky stretches
     conf = 0.0
     if n >= 3 and len(inb) >= need:
-        conf = max(0.0, min(1.0, (len(inb) / float(n) - WIN_LO) / (WIN_HI - WIN_LO)))
-    return {"n": n, "good": good, "inb": inb, "conf": round(conf, 3), "rows": rows}
+        conf = max(0.0, min(1.0, (len(inb) / float(total) - WIN_LO) / (WIN_HI - WIN_LO)))
+    return {"n": n, "total": total, "good": good, "inb": inb, "conf": round(conf, 3), "rows": rows}
 
 
-def _rescue(res, fps, info, apath, rate, L, r, dec, d, bps, spans, wins, conf_c):
-    """The whole-clip curve says 'a decent peak, but the runner-up is close' (a song heard through a room microphone). Try the three best shifts: each one is checked by aligning the
-    evenly spaced stretches of the camera on their own; the shift most of them agree on wins. Writes the offset, confidence, drift and the counts into `res` and returns True when the
+def _choose(cs, rate, ratio):
+    """Which of the shifts the stretches were tried at is the answer, and is it ambiguous? `cs` = [{off, share, conf}], the first one is the shift that won the whole-clip search.
+    Ties go to that winner: another shift beats it only when it holds ALT_MARGIN more of the stretches and passes on its own. When the answer and the best other shift hold nearly the
+    same share (under AMBIG_MARGIN) and the other one is a candidate (confidence CAND_MIN or more), a song that repeats has two places that fit: the answer is 'ambiguous: check' and is
+    never placed, unless the whole-clip winner leads its own runner-up by RATIO_CLEAR. -> (pick, text or None)."""
+    c0 = cs[0]
+    alt = max(cs[1:], key=lambda c: (c["conf"], c["share"]), default=None)
+    pick = alt if (alt and alt["conf"] >= MATCH_MIN and alt["share"] - c0["share"] >= ALT_MARGIN) else c0
+    rival = max([c for c in cs if c is not pick], key=lambda c: c["share"], default=None)
+    amb = None
+    if rival and rival["conf"] >= CAND_MIN and pick["share"] - rival["share"] < AMBIG_MARGIN and not (pick is c0 and ratio >= RATIO_CLEAR):
+        amb = "ambiguous: check. The sound fits at %.3f s and at %.3f s, which repeat in the music, and neither leads clearly" % (pick["off"] / float(rate), rival["off"] / float(rate))
+    return pick, amb
+
+
+def _rescue(res, fps, info, apath, rate, L, r, dec, d, bps, spans, wins, conf_c, ratio):
+    """The whole-clip curve says 'a decent peak, but the runner-up is close' (a song heard through a room microphone). Try the five best shifts: each one is checked by aligning the
+    evenly spaced stretches of the camera on their own; the share of ALL stretches that agree is its score, and `_choose` keeps the whole-clip winner on a tie. Writes the offset, confidence, drift and the counts into `res` and returns True when the
     stretches raise the confidence above the whole-clip one."""
-    cands = [c for c in _top_peaks(L, r, 3, int(bps * 1.0) // dec + 1) if c[1] >= max(0.10, 0.6 * float(np.nanmax(r)))]
-    best = None
-    for lag_i, _n in cands:
-        off_i = lag_i * dec * d
-        ag = _agree(info, apath, rate, off_i, spans, wins)
-        key = (ag["conf"], len(ag["inb"]), sum(x[2] for x in ag["inb"]))
-        if best is None or key > best[0]:
-            best = (key, off_i, ag)
-    if best is None or best[2]["conf"] <= conf_c:
+    cs = []
+    for lag_i, ncc_i in [c for c in _top_peaks(L, r, WIN_CANDS, int(bps * 1.0) // dec + 1) if c[1] >= max(0.10, 0.5 * float(np.nanmax(r)))]:
+        ag = _agree(info, apath, rate, lag_i * dec * d, spans, wins)
+        cs.append({"off": lag_i * dec * d, "ncc": ncc_i, "ag": ag, "share": (len(ag["inb"]) / float(ag["total"])) if ag["n"] >= 3 else 0.0, "conf": ag["conf"]})
+    if not cs:
         return False
-    _k, off_i, ag = best
+    pick, amb = _choose(cs, rate, ratio)
+    res["alts"] = [{"shift_s": round(c["off"] / float(rate), 3), "ncc": round(c["ncc"], 3), "agree": len(c["ag"]["inb"]), "n": c["ag"]["n"], "total": c["ag"]["total"], "conf": c["conf"]} for c in cs]
+    conf_p = min(pick["conf"], 0.45) if amb else pick["conf"]
+    if amb:
+        res["ambiguous"] = amb
+    if conf_p <= conf_c and not amb:
+        return False
+    off_i, ag = pick["off"], pick["ag"]
+    if not ag["inb"]:
+        res.update(conf=conf_p)
+        return True
     good = ag["good"]
     med = float(np.median([g[1] for g in ag["inb"]]))
     core = sorted([g for g in good if abs(g[1] - med) <= 0.3 * rate], key=lambda g: g[0])
     third = max(1, len(core) // 3)
     head, tail = core[:third], core[-third:]
     a_head = int(np.median([g[1] for g in head]))
-    res.update(conf=ag["conf"], a_at_v0=a_head, z_fine=round(float(max(g[2] for g in ag["inb"])), 1), agree=len(ag["inb"]), n_win=ag["n"], window_start_s=round(float(np.median([g[3] for g in head])), 3),
+    res.update(conf=conf_p, a_at_v0=a_head, z_fine=round(float(max(g[2] for g in ag["inb"])), 1), agree=len(ag["inb"]), n_win=ag["n"], window_start_s=round(float(np.median([g[3] for g in head])), 3),
                method_note="stretches")
     t_h, t_t = float(np.median([g[3] for g in head])), float(np.median([g[3] for g in tail]))
     if len(core) >= 2 and t_t - t_h > 10.0:
@@ -763,7 +787,7 @@ def wave_align(v, vpath, a, apath, want_drift=True):
     t0, t1 = max(0.0, -off / rate), min(cdur, (info["frames"] - off) / rate)
     res["overlap_s"] = round(max(0.0, t1 - t0), 1)
     if conf_c < MATCH_MIN and ncc >= WIN_PRE_NCC and t1 - t0 >= 3.0 and any(w is not None for w in gwins):
-        ag = _rescue(res, (v["m"].get("technical") or {}).get("fps") or 25, info, apath, rate, Lc, rc, dec, d, bps, gspans, gwins, conf_c)       # a correlation that is decent but not alone at its height: music, a repeating beat
+        ag = _rescue(res, (v["m"].get("technical") or {}).get("fps") or 25, info, apath, rate, Lc, rc, dec, d, bps, gspans, gwins, conf_c, ratio)       # a correlation that is decent but not alone at its height: music, a repeating beat
         if ag:
             return res
     if conf_c <= 0.0 or t1 - t0 < 3.0:
@@ -1086,6 +1110,9 @@ def evaluate(v, pool, audio_ok=True, camwav=None, fam=None):
             if cl and (ev.get("slate") or ev.get("time")):
                 off, conf, method = cl["a_at_v0"], cl["conf"] + (0.1 if ev.get("slate") else 0), "clap"
         cd = {"ajob": a["job_id"], "arel": a["rel"], "aname": a["name"], "score": round(max(sc, conf), 3), "method": method, "offset": off, "evidence": {k: ev.get(k) for k in ("tc", "slate", "time")}}
+        if wv and wv.get("ambiguous"):                              # the sound fits at two shifts that repeat in the music: listed as a candidate with its reason, never placed
+            cd["ambiguous"] = wv["ambiguous"]
+            cd["score"] = max(cd["score"], round(float(wv.get("conf") or 0), 3), CAND_MIN)
         cands.append(cd)
         if method and conf >= MATCH_MIN and off is not None:
             lk = _mklink(v, a, off, method, conf, ev, extra)

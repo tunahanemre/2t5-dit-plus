@@ -110,12 +110,18 @@ def video_reason(c, info):
         return "no timecode and no camera audio to match on"
     if not t.get("audio"):
         return "no camera audio, so it cannot be matched by sound (timecode and slate found nothing)"
+    amb = next((x["ambiguous"] for x in (info or {}).get("cands", []) if x.get("ambiguous")), None)
+    if amb:
+        return amb
     if best >= avsync.CAND_MIN:
         return "weak match (best %.2f, needs %.2f)" % (best, avsync.MATCH_MIN)
     return "no sound file found that fits it"
 
 
 def sound_reason(c, info, any_video):
+    amb = next((x["ambiguous"] for x in (info or {}).get("cands", []) if x.get("ambiguous")), None)
+    if amb:
+        return amb
     if info and info.get("cands"):
         return "weak match (best %.2f, needs %.2f)" % (max(x["score"] for x in info["cands"]), avsync.MATCH_MIN)
     if not any_video:
