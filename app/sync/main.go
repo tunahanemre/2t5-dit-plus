@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
 	"2t5-dit-app/aboutmenu"
@@ -32,14 +34,14 @@ type Shell struct {
 }
 
 // PickFiles: the Add Files dialog. Returns the chosen paths (granted: the page then POSTs them to /api/sp/add). [] = cancelled.
-func (n *Shell) PickFiles() []string {
+func (n *Shell) PickFiles(_ string) []string { // the page passes the track id (unused: a drop places, a dialog adds)
 	ps, _ := runtime.OpenMultipleFilesDialog(n.ctx, runtime.OpenDialogOptions{Title: "Add video and sound files"})
 	n.sh.Grant(ps...)
 	return append([]string{}, ps...)
 }
 
 // PickFolder: choose a folder to add (granted, for adding). "" = cancelled.
-func (n *Shell) PickFolder() string {
+func (n *Shell) PickFolder(_ string) string {
 	p, _ := runtime.OpenDirectoryDialog(n.ctx, runtime.OpenDialogOptions{Title: "Add a folder of video and sound files"})
 	if p != "" {
 		n.sh.Grant(p)
@@ -127,7 +129,30 @@ func (n *Shell) OpenDitPlus() map[string]any {
 }
 
 // SetSession: the page tells the shell which session new files are added to.
-func (n *Shell) SetSession(id int64) { n.sh.mu.Lock(); n.sh.session = id; n.sh.mu.Unlock() }
+// The page sends the id as a STRING (ui/sync-plus.js: SetSession(String(P.sid))); Wails decodes arguments with encoding/json, which cannot put "12" into an int64, so the call was rejected
+// silently and every add went out with session 0 ("No such session"). Any JSON number or numeric string is accepted.
+func (n *Shell) SetSession(id any) {
+	v, _ := sessionID(id)
+	n.sh.mu.Lock()
+	n.sh.session = v
+	n.sh.mu.Unlock()
+}
+
+// sessionID reads the id the page sent: a JSON number or a numeric string. ok=false (and 0) for anything else.
+func sessionID(v any) (int64, bool) {
+	switch x := v.(type) {
+	case float64:
+		return int64(x), x == float64(int64(x))
+	case int64:
+		return x, true
+	case int:
+		return int64(x), true
+	case string:
+		n, err := strconv.ParseInt(strings.TrimSpace(x), 10, 64)
+		return n, err == nil
+	}
+	return 0, false
+}
 
 // TextFocus: the page reports whether a text field has focus; Cmd-Z then belongs to the field, not to the session.
 func (n *Shell) TextFocus(on bool) { n.sh.mu.Lock(); n.sh.textFoc = on; n.sh.mu.Unlock() }
