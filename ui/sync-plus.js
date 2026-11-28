@@ -212,7 +212,8 @@
         const p = P.lanes.folderPlan(tg, d.folder);
         if (p.kind === 'new') target = { track_id: 'new-' + p.afterKind, name: p.names[p.afterKind], names: p.names, devices: p.devices, after: p.after, after_track: p.after };       /* the shell forwards after_track to POST /api/sp/add; the service names the track after the folder */
         else if (p.kind === 'track') { target = { track_id: p.track }; rename = p; }
-        else target = 'none';
+        else if (p.kind === 'auto') target = 'auto';
+        else { target = 'none'; say('Drop the folder on a track, or on the new track row that opens under it.', 'bad'); }
       }
       else if (tg.track === 'new-video' || tg.track === 'new-sound') target = tg.track;
       else if (tg.track && tg.track !== 'ghost') {

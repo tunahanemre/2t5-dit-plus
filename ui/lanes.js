@@ -836,7 +836,7 @@ const DITLanes = (() => {
 
     /* where does a point land? track row (any part) > dashed row > auto */
     function targetAt(x, y) {
-      if (!st.d || (!st.d.tracks.length && !st.d.clips.length)) return { auto: true };                 /* an empty session: everything is Auto */
+      if (!st.d || !st.d.clips.length) return { auto: true };                 /* an empty session (the empty-state card covers the lanes): everything is Auto; a dropped folder makes its own track(s), named after it */
       const el = document.elementFromPoint(x, y); if (!el || !E.wrap.contains(el)) return { auto: true };
       const g = el.closest('[data-ghost]'); if (g) return { track: 'ghost', ghost: g.dataset.ghost, after: st.ghostAt };
       const l = el.closest('[data-lane]'); if (l) return { track: l.dataset.lane };                /* the whole row of a track: header AND timeline */
@@ -899,6 +899,7 @@ const DITLanes = (() => {
         return { kind: 'new', names, devices: dv, after: tg.after, afterKind: tg.ghost, name: nm };            /* devices: one new camera track per camera found in the folder, in order, under the hovered track */
       }
       if (tg && tg.track && trk(tg.track)) return { kind: 'track', track: tg.track, name: nm };
+      if (tg && tg.auto) return { kind: 'auto' };                                   /* nothing under the pointer to land on (an empty session): the service makes a track per folder, named after it (the PluralEyes way) */
       return { kind: 'none' };
     }
     async function dropFolder(items, f, tg) {
