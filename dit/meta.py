@@ -7,7 +7,7 @@ from . import config
 BIN = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]
 MEDIA_EXT = {".mov", ".mp4", ".mxf", ".avi", ".mts", ".m2ts", ".r3d", ".braw", ".arx", ".ari", ".crm", ".mkv", ".mp3", ".wav", ".aac", ".m4a",
              ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".dng", ".cr3", ".arw", ".nef", ".exr", ".dpx", ".bwf",
-             ".insv", ".360", ".insp"}
+             ".insv", ".360", ".insp", ".glv"}
 STILL_EXT = {".insp", ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".dng", ".cr3", ".arw", ".nef", ".exr", ".dpx"}
 NEEDS_TOOL = {".r3d": "RED (REDline / exiftool)", ".braw": "Blackmagic RAW SDK", ".arx": "ARRI tool", ".ari": "ARRI tool", ".crm": "Canon tool"}
 

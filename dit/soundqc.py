@@ -56,17 +56,59 @@ def read_block(path, info, start, count):
     return None
 
 
-def decode_ffmpeg(path, rate, mono=True, start=None, dur=None, timeout=300):
-    """float32 mono samples at `rate` through ffmpeg (any container, any codec). Used for the camera's scratch audio. None when nothing could be decoded."""
-    ff = meta.tool("ffmpeg")
-    if not ff or not HAVE_NP:
-        return None
+def _ff_cmd(ff, path, rate, mono, start, dur, tracks):
+    """The ffmpeg command line for decoding a camera's audio to raw float32. `tracks` > 1: a file with that many separate MONO audio streams (an ARRIRAW MXF carries 5): all of them are
+    summed into one mono signal (amix, no normalisation) instead of reading only the first."""
     cmd = [ff, "-v", "error", "-nostdin"]
     if start:
         cmd += ["-ss", "%.4f" % start]
     if dur:
         cmd += ["-t", "%.4f" % dur]
-    cmd += ["-i", path, "-vn", "-map", "0:a:0?", "-ac", "1" if mono else "2", "-ar", str(int(rate)), "-f", "f32le", "-"]
+    cmd += ["-i", path, "-vn"]
+    if tracks and tracks > 1:
+        cmd += ["-filter_complex", "".join("[0:a:%d]" % i for i in range(tracks)) + "amix=inputs=%d:normalize=0:dropout_transition=0[m]" % tracks, "-map", "[m]"]
+    else:
+        cmd += ["-map", "0:a:0?"]
+    return cmd + ["-ac", "1" if mono else "2", "-ar", str(int(rate)), "-f", "f32le", "-"]
+
+
+def stream_ffmpeg(path, rate, tracks=0, chunk=1 << 20, timeout=1800):
+    """Generator of float32 mono blocks (about `chunk` samples) of a whole file's audio, decoded in ONE pass (so a long take costs one decode and no memory beyond a block, and a
+    block boundary can never move the samples). Yields nothing when ffmpeg is missing or the file has no audio."""
+    ff = meta.tool("ffmpeg")
+    if not ff or not HAVE_NP:
+        return
+    import time
+    p = subprocess.Popen(power.bg(_ff_cmd(ff, path, rate, True, None, None, tracks)), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    t0, rest = time.time(), b""
+    try:
+        while True:
+            b = p.stdout.read(chunk * 4)
+            if not b:
+                break
+            b = rest + b
+            n = len(b) // 4 * 4
+            rest = b[n:]
+            if n:
+                yield np.frombuffer(b[:n], "<f4").astype(np.float32)
+            if time.time() - t0 > timeout:
+                break
+    finally:
+        try:
+            p.stdout.close()
+        except OSError:
+            pass
+        if p.poll() is None:
+            p.kill()
+        p.wait()
+
+
+def decode_ffmpeg(path, rate, mono=True, start=None, dur=None, timeout=300, tracks=0):
+    """float32 mono samples at `rate` through ffmpeg (any container, any codec). Used for the camera's scratch audio. None when nothing could be decoded."""
+    ff = meta.tool("ffmpeg")
+    if not ff or not HAVE_NP:
+        return None
+    cmd = _ff_cmd(ff, path, rate, mono, start, dur, tracks)
     try:
         r = subprocess.run(power.bg(cmd), capture_output=True, timeout=timeout)
     except (subprocess.TimeoutExpired, OSError):

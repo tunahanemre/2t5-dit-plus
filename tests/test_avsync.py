@@ -318,7 +318,7 @@ def test_a_clip_longer_than_its_wav_uses_the_overlap_and_a_tiny_wav_says_too_sho
     cam = mic(x[:int(18.72 * R)])
     wavx = x[off:off + int(18.688 * R)]
     p = S.write_wav(str(tmp_path / "gh03.wav"), np.stack([wavx, wavx * 0.5], axis=1), R, 16)
-    monkeypatch.setattr(avsync, "camera_audio", lambda v, path, rate, start, dur: cam[int(start * rate):int((start + dur) * rate)])
+    monkeypatch.setattr(avsync, "camera_stream", lambda v, path, rate: iter([cam[i:i + (1 << 20)] for i in range(0, len(cam), 1 << 20)]))
     v = {"rel": "GH03.MP4", "m": {"technical": {"audio": True, "fps": 50.0, "duration": 18.72}}}
     a = {"m": {"sound": {"rate": R}, "checksum": {"value": "gh03"}}}
     r = _within(60, lambda: avsync.wave_align(v, "x.mp4", a, p))
