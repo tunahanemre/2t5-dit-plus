@@ -388,6 +388,12 @@ MIN_OVERLAP_S = 20.0          # a shift is only scored when at least this much (
 SCORE_LO, SCORE_HI = 0.10, 0.30          # coarse score ncc * (1 - 1/ratio): at or below LO confidence 0, at or above HI confidence 1 (calibrated on the GoPro card pairs and the RITMO set, see the round 2 report)
 FINE_OK_Z, FINE_CAP = 6.0, 0.45     # the fine stage must find a peak at least this far above its background (wrong pairs measured 3.4-4.6, true pairs 10-780), else the confidence is capped below MATCH_MIN
 FINE_PAD_S = 0.15           # the fine (GCC-PHAT) stage may move the coarse answer by at most this much: it can never jump to another beat
+WIN_S, WIN_MAX = 15.0, 12      # music and other hard material: the clip is cut into up to WIN_MAX evenly spaced stretches of WIN_S seconds and each one is aligned on its own (raw waveform, GCC-PHAT)
+WIN_Z = 5.5                    # a stretch counts when its peak stands this far above its own background. Calibrated on synthetic room-microphone music, the GoPro card and the RITMO set: a true stretch has median z 7 (10th percentile 5.5), a stretch at a wrong shift median 5 (90th percentile 6.8), so ONE stretch proves nothing; it is the AGREEMENT of the offsets that does (false accept 0.2 % per random wrong shift, 0.6 % for the best of three shifts, 0 of 18 recorded wrong pairs)
+WIN_LO, WIN_HI = 0.30, 0.55    # confidence 0 when this share of the stretches (or less) agree, 1 when this share or more do; 0.5 (MATCH_MIN) is a share of 0.425
+WIN_BAND_S = 0.06              # stretches whose answers lie within this much of each other agree (a take's clock drift over minutes is under 40 ms)
+WIN_PRE_NCC = 0.15             # the stretches are only tried when the whole-clip search found at least this much correlation at its best shift
+WIN_PAD_S = 0.2
 DRIFT_PAD_S = 0.4
 DRIFT_MIN_OVERLAP_S = 40.0
 WAVE_MAX = 16                # recorders tried per camera (best evidence and best date first)
@@ -426,6 +432,49 @@ class _EnvAcc:
         return tuple(np.concatenate(p) if p else np.zeros(0, np.float32) for p in self.parts)
 
 
+_coded_cache: dict = {}
+
+
+def _coded_audio(path):
+    """The decoded samples of a non-RIFF sound file ((array [frames, ch], rate)), cached (the last two files)."""
+    try:
+        st = os.stat(path)
+        ck = (path, st.st_size, st.st_mtime_ns)
+    except OSError:
+        return None
+    with _lock:
+        if ck in _coded_cache:
+            return _coded_cache[ck]
+    got = soundqc.decode_coded(path)
+    if got is None:
+        return None
+    with _lock:
+        if len(_coded_cache) > 1:
+            _coded_cache.pop(next(iter(_coded_cache)))
+        _coded_cache[ck] = got
+    return got
+
+
+def sound_info(path):
+    """bwf.read's dict for a RIFF wave; for any other sound file (mp3, m4a, aac, flac, aiff, caf) a dict of the same shape ({ok, frames, format: {rate, channels}, coded: True}) made from
+    the decoded file, with the decoder delay already dropped, so a master in mp3 is matched like the wave of the same master."""
+    info = bwf.read(path)
+    if info.get("ok") or not soundqc.is_coded_name(path):
+        return info
+    got = _coded_audio(path)
+    if got is None:
+        return info
+    arr, rate = got
+    return {"ok": True, "coded": True, "frames": len(arr), "format": {"rate": rate, "channels": arr.shape[1]}, "problems": []}
+
+
+def _read_block(path, info, start, count):
+    if info.get("coded"):
+        got = _coded_audio(path)
+        return None if got is None else got[0][start:start + count]
+    return soundqc.read_block(path, info, start, count)
+
+
 def wave_env(a, path):
     """Round 2 envelope of a whole sound file (one pass, cached by checksum): -> (env float32, peak). None when the file cannot be read."""
     s = a["m"]["sound"]
@@ -433,13 +482,13 @@ def wave_env(a, path):
     with _lock:
         if ck in _env_cache:
             return _env_cache[ck]
-    info = bwf.read(path)
+    info = sound_info(path)
     if not info.get("ok") or not info.get("frames"):
         return None
     d = max(1, int(round(info["format"]["rate"] / COARSE_HZ)))
     acc, blk, pos = _EnvAcc(d), d * 20000, 0
     while pos < info["frames"]:
-        b = soundqc.read_block(path, info, pos, blk)
+        b = _read_block(path, info, pos, blk)
         if b is None or not len(b):
             break
         acc.feed(b)
@@ -464,17 +513,35 @@ def camera_env(v, vpath, rate):
             return _cam_cache[ck]
     d = max(1, int(round(rate / COARSE_HZ)))
     acc = _EnvAcc(d)
+    spans = _grid(float((v["m"].get("technical") or {}).get("duration") or 0))
+    want = [(int(round(s * rate)), int(round(w * rate))) for s, w in spans]
+    pieces, pos = [[] for _ in want], 0
     for blk in camera_stream(v, vpath, rate):
         acc.feed(blk)
+        for i, (s, n) in enumerate(want):                          # the evenly spaced stretches the music-confidence check needs come from this same pass
+            lo, hi = max(s, pos), min(s + n, pos + len(blk))
+            if hi > lo:
+                pieces[i].append(blk[lo - pos:hi - pos])
+        pos += len(blk)
     if not acc.n:
         return None
-    out = (acc.env(), acc.peak, acc.n / float(rate))
+    wins = [np.concatenate(p) if p else None for p in pieces]
+    out = (acc.env(), acc.peak, acc.n / float(rate), spans, wins)
     if ck:
         with _lock:
-            if len(_cam_cache) > 6:
+            if len(_cam_cache) > 4:
                 _cam_cache.pop(next(iter(_cam_cache)))
             _cam_cache[ck] = out
     return out
+
+
+def _grid(dur):
+    """Evenly spaced stretches of a clip, [(start s, seconds)]: the same ones for every recorder it is tried against, so the camera is decoded once."""
+    n = min(WIN_MAX, max(3, int(dur // (WIN_S * 1.2))))            # at least three stretches (the rule needs three that agree), up to WIN_MAX of WIN_S seconds
+    w = min(WIN_S, dur / (n * 1.1))
+    if w < 4.0:
+        return []                                                  # a clip under about 13 s has no room for three stretches that carry enough sound
+    return [(float(s), float(w)) for s in np.linspace(0.3, dur - w - 0.3, n)]
 
 
 def _feat(e):
@@ -559,7 +626,7 @@ def _fine(win, info, apath, rate, off, t_s, pad):
         return None
     exp = int(off + t_s * rate)
     s0 = max(0, exp - pad)
-    seg = soundqc.read_block(apath, info, s0, len(win) + 2 * pad)
+    seg = _read_block(apath, info, s0, len(win) + 2 * pad)
     if seg is None or len(seg) <= len(win):
         return None
     seg = seg.mean(axis=1) if seg.shape[1] > 1 else seg[:, 0]
@@ -569,6 +636,79 @@ def _fine(win, info, apath, rate, off, t_s, pad):
     if (lag <= 2 and s0 > 0) or (lag >= len(seg) - len(win) - 2 and s0 + len(seg) < info["frames"]):       # the best peak sits on the edge of the search range: it is not a peak of this place, it may be another beat
         return int(s0 + lag - t_s * rate), 0.0
     return int(round(s0 + lag - t_s * rate)), z
+
+
+def _top_peaks(L, r, k, sep):
+    """The k best shifts of a correlation curve, each at least `sep` bins from the others: [(shift, ncc)]."""
+    r2 = np.where(np.isnan(r), -np.inf, r).astype(np.float64)
+    out = []
+    for _ in range(k):
+        i = int(np.argmax(r2))
+        if not np.isfinite(r2[i]):
+            break
+        out.append((int(L[i]), float(r2[i])))
+        r2[max(0, i - sep):i + sep + 1] = -np.inf
+    return out
+
+
+def _agree(info, apath, rate, off, spans, wins):
+    """Align each evenly spaced stretch of the camera on its own against the sound file around the shift `off`, and count how many of them agree (music heard through a room
+    microphone repeats itself, so the whole-clip curve has several nearly equal peaks; the raw waveforms of single stretches do not repeat). -> {n, good, inb, conf}: n stretches that fit
+    inside the file, good = those whose peak is WIN_Z above its background, inb = the largest group of good ones whose answers lie within WIN_BAND_S, conf from the share of n in it."""
+    pad, rows = int(WIN_PAD_S * rate), []
+    for (s, w), win in zip(spans, wins):
+        if win is None:
+            continue
+        exp = off + int(s * rate)
+        if exp - pad < 0 or exp + len(win) + pad > info["frames"]:
+            continue
+        f = _fine(win, info, apath, rate, off, s, pad)
+        if f is not None:
+            rows.append((s + w / 2.0, f[0], f[1], s))                  # (middle of the stretch, offset it found, its peak z, its start)
+    n = len(rows)
+    good = [r for r in rows if r[2] >= WIN_Z]
+    srt, inb, j, band = sorted(good, key=lambda r: r[1]), [], 0, WIN_BAND_S * rate
+    for i in range(len(srt)):
+        while srt[i][1] - srt[j][1] > band:
+            j += 1
+        if i - j + 1 > len(inb):
+            inb = srt[j:i + 1]
+    need = 3                                                   # three agreeing stretches at least, and so at least three stretches that fit inside the sound file (one or two prove nothing: a wrong shift with a tiny overlap showed a single lucky peak)
+    conf = 0.0
+    if n >= 3 and len(inb) >= need:
+        conf = max(0.0, min(1.0, (len(inb) / float(n) - WIN_LO) / (WIN_HI - WIN_LO)))
+    return {"n": n, "good": good, "inb": inb, "conf": round(conf, 3), "rows": rows}
+
+
+def _rescue(res, fps, info, apath, rate, L, r, dec, d, bps, spans, wins, conf_c):
+    """The whole-clip curve says 'a decent peak, but the runner-up is close' (a song heard through a room microphone). Try the three best shifts: each one is checked by aligning the
+    evenly spaced stretches of the camera on their own; the shift most of them agree on wins. Writes the offset, confidence, drift and the counts into `res` and returns True when the
+    stretches raise the confidence above the whole-clip one."""
+    cands = [c for c in _top_peaks(L, r, 3, int(bps * 1.0) // dec + 1) if c[1] >= max(0.10, 0.6 * float(np.nanmax(r)))]
+    best = None
+    for lag_i, _n in cands:
+        off_i = lag_i * dec * d
+        ag = _agree(info, apath, rate, off_i, spans, wins)
+        key = (ag["conf"], len(ag["inb"]), sum(x[2] for x in ag["inb"]))
+        if best is None or key > best[0]:
+            best = (key, off_i, ag)
+    if best is None or best[2]["conf"] <= conf_c:
+        return False
+    _k, off_i, ag = best
+    good = ag["good"]
+    med = float(np.median([g[1] for g in ag["inb"]]))
+    core = sorted([g for g in good if abs(g[1] - med) <= 0.3 * rate], key=lambda g: g[0])
+    third = max(1, len(core) // 3)
+    head, tail = core[:third], core[-third:]
+    a_head = int(np.median([g[1] for g in head]))
+    res.update(conf=ag["conf"], a_at_v0=a_head, z_fine=round(float(max(g[2] for g in ag["inb"])), 1), agree=len(ag["inb"]), n_win=ag["n"], window_start_s=round(float(np.median([g[3] for g in head])), 3),
+               method_note="stretches")
+    t_h, t_t = float(np.median([g[3] for g in head])), float(np.median([g[3] for g in tail]))
+    if len(core) >= 2 and t_t - t_h > 10.0:
+        drift = int(np.median([g[1] for g in tail])) - a_head
+        res.update(drift_samples=int(drift), drift_t_s=round(t_t, 3), drift_frames=round(drift / rate * fps, 3), drift_flag=abs(drift / rate * fps) > DRIFT_FRAMES,
+                   drift_ppm=round(drift / ((t_t - t_h) * rate) * 1e6, 1))
+    return True
 
 
 def wave_align(v, vpath, a, apath, want_drift=True):
@@ -581,14 +721,14 @@ def wave_align(v, vpath, a, apath, want_drift=True):
     ext = os.path.splitext(v["rel"])[1].lower()
     if ext in NO_AUDIO_DECODE or not (v["m"].get("technical") or {}).get("audio"):
         return None
-    info = bwf.read(apath)
+    info = sound_info(apath)
     if not info.get("ok") or not info.get("frames"):
         return None
     rate = info["format"]["rate"]
     cam = camera_env(v, vpath, rate)
     if cam is None:
         return None
-    ecs, peak, cdur = cam
+    ecs, peak, cdur, gspans, gwins = cam
     if peak < 1e-4:
         return {"conf": 0.0, "z": 0.0, "note": "the camera audio is silent"}
     we = wave_env(a, apath)
@@ -613,15 +753,19 @@ def wave_align(v, vpath, a, apath, want_drift=True):
         lag_, ncc_, z_, ratio_ = _peak_stats(L, r, int(bps * 0.5) // dec + 1)
         cf, sc = _coarse_conf(ncc_, ratio_)
         if best is None or sc > best[0]:
-            best = (sc, cf, lag_, ncc_, z_, ratio_, fx, fy, fname, ecs[fi])
+            best = (sc, cf, lag_, ncc_, z_, ratio_, fx, fy, fname, ecs[fi], L, r)
     if best is None:
         return {"conf": 0.0, "z": 0.0, "too_short": True, "note": "no stretch of the clip overlaps the sound file long enough to compare"}
-    score, conf_c, lag, ncc, z, ratio, fx, fy, fname, ec = best
+    score, conf_c, lag, ncc, z, ratio, fx, fy, fname, ec, Lc, rc = best
     off = lag * dec * d                                            # sound-file sample at the clip's first frame (coarse)
     res = {"a_at_v0": int(off), "conf": conf_c, "z": round(z, 1), "ncc": round(ncc, 3), "ratio": round(ratio, 2), "score": score, "feature": fname, "rate": rate, "window_start_s": None,
            "drift_frames": None, "drift_flag": False, "overlap_s": None, "audio_tracks": ("mix of %d mono tracks" % _audio_tracks(v)) if _audio_tracks(v) else None}
     t0, t1 = max(0.0, -off / rate), min(cdur, (info["frames"] - off) / rate)
     res["overlap_s"] = round(max(0.0, t1 - t0), 1)
+    if conf_c < MATCH_MIN and ncc >= WIN_PRE_NCC and t1 - t0 >= 3.0 and any(w is not None for w in gwins):
+        ag = _rescue(res, (v["m"].get("technical") or {}).get("fps") or 25, info, apath, rate, Lc, rc, dec, d, bps, gspans, gwins, conf_c)       # a correlation that is decent but not alone at its height: music, a repeating beat
+        if ag:
+            return res
     if conf_c <= 0.0 or t1 - t0 < 3.0:
         return res                                                 # nothing to refine or measure: a weak result keeps its coarse offset and its zero
     pad = int(max(FINE_PAD_S, 2.0 * dec * d / rate) * rate)
@@ -802,15 +946,17 @@ def _snd(a):
 
 def backup_copies(pool):
     """{backup key: kept key}: exact duplicates of a recorder file (same checksum, or same iXML FILE_UID at the same start and length). One copy is linked; the others are listed
-    as 'backup copy of <name>' with no track and no extra lane (a sound team's second card is not a second recorder)."""
+    as 'backup copy of <name>' with no track and no extra lane (a sound team's second card is not a second recorder). Only within one SESSION (project): the same footage added to a
+    second session is not a backup copy of the first session's file, it is that session's own sound (it used to be hidden from every session but the first)."""
     groups = {}
     for a in pool:
         s, ck = _snd(a), (a["m"].get("checksum") or {}).get("value")
         uid = (s.get("ixml") or {}).get("file_uid")
+        pj = a.get("project_id")
         if ck:
-            groups.setdefault(("ck", ck, s.get("channels"), s.get("frames")), []).append(a)
+            groups.setdefault(("ck", pj, ck, s.get("channels"), s.get("frames")), []).append(a)
         if uid:
-            groups.setdefault(("uid", uid, s.get("tc_samples"), s.get("frames"), s.get("channels")), []).append(a)
+            groups.setdefault(("uid", pj, uid, s.get("tc_samples"), s.get("frames"), s.get("channels")), []).append(a)
     out = {}
     for lst in groups.values():
         if len(lst) > 1:
@@ -833,7 +979,7 @@ def families(pool, dups=None):
         fs = (s.get("ixml") or {}).get("file_set") or {}
         rk = recorder_key(a)
         if fs.get("family_uid") or fs.get("family_name"):
-            k = ("uid", rk, fs.get("family_uid") or fs.get("family_name"), s.get("tc_samples"), s.get("frames"))
+            k = ("uid", a.get("project_id"), rk, fs.get("family_uid") or fs.get("family_name"), s.get("tc_samples"), s.get("frames"))
         elif s.get("tc_samples") is not None and s.get("frames") and _unit_known(rk):
             # no FILE_SET: only a recorder we can tell apart (a serial), the same start and length, the SAME scene and take written in iXML, and a track name of its own in each
             # file. Two overlapping files of one unit with no such marks stay what they were: one is the stronger match, the other a candidate (UNVERIFIED against a real mono
@@ -842,7 +988,7 @@ def families(pool, dups=None):
             tn = [t.get("name") for t in ((s.get("ixml") or {}).get("tracks") or []) if t.get("name")]
             if not (sl["scene"] and sl["take"] and tn):
                 continue
-            k = ("tc", rk, s["tc_samples"], s["frames"], sl["scene"], sl["take"])
+            k = ("tc", a.get("project_id"), rk, s["tc_samples"], s["frames"], sl["scene"], sl["take"])
         else:
             continue
         fam.setdefault(k, []).append(a)

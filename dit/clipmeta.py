@@ -37,9 +37,9 @@ def build(job_id, read_root_dir, tele=None):
         m = meta.probe(p)
         th = []
         snd = None
-        if soundclip.is_wav(f["rel"]):                    # a sound file gets the same record a video clip does: header facts, QC, a waveform for the thumbnail
+        if soundclip.is_wav(f["rel"]) or soundclip.is_coded(f["rel"]):                    # a sound file gets the same record a video clip does: header facts, QC, a waveform for the thumbnail (an mp3 / m4a / aac / flac master: what ffprobe said, so it can be matched)
             try:
-                snd, th = soundclip.describe(p, m, tdir, "%s/%s" % (job_id, f["rel"]))
+                snd, th = soundclip.describe(p, m, tdir, "%s/%s" % (job_id, f["rel"])) if soundclip.is_wav(f["rel"]) else soundclip.describe_coded(p, m)
             except Exception as e:
                 snd = {"ok": False, "error": "sound analysis failed: %s" % e, "chips": [{"id": "corrupt", "level": "bad", "text": "Sound analysis failed: %s" % e}]}
         m["_sound"] = snd

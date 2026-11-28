@@ -20,6 +20,58 @@ def db_of(x):
     return round(20 * math.log10(x), 2) if x and x > 1e-9 else -120.0
 
 
+CODED_EXT = {".mp3", ".m4a", ".aac", ".flac", ".aif", ".aiff", ".caf"}            # sound files that are not RIFF waves: ffmpeg decodes them, bwf.py cannot read them
+
+
+def is_coded_name(rel):
+    return os.path.splitext(rel)[1].lower() in CODED_EXT
+
+
+def coded_skip(path):
+    """Samples ffmpeg's decode of this file starts AFTER the first sample of the sound the maker meant (a decoder / encoder delay that no tag tells ffmpeg about): measured against the
+    source wave on 2026-11-29 with ffmpeg 9.0.2. An mp3 with the encoder's Xing / Info tag (LAME writes it) decodes exactly; an mp3 WITHOUT it starts 1105 samples late (576 encoder +
+    529 decoder delay); a raw ADTS .aac starts 1024 late; an mp4 / m4a (edit list), flac, aiff and caf decode exactly. -> samples to drop from the front of the decode."""
+    ext = os.path.splitext(path)[1].lower()
+    if ext == ".aac":
+        return 1024
+    if ext == ".mp3":
+        try:
+            with open(path, "rb") as f:
+                head = f.read(10)
+                skip = 0
+                if head[:3] == b"ID3":
+                    skip = 10 + ((head[6] & 0x7F) << 21 | (head[7] & 0x7F) << 14 | (head[8] & 0x7F) << 7 | (head[9] & 0x7F))
+                f.seek(skip)
+                blk = f.read(1024)
+        except OSError:
+            return 0
+        i = next((k for k in range(len(blk) - 1) if blk[k] == 0xFF and (blk[k + 1] & 0xE0) == 0xE0), None)       # the first frame header; the encoder's tag sits in the first frame's side info
+        return 0 if (i is not None and (b"Xing" in blk[i:i + 64] or b"Info" in blk[i:i + 64])) else 1105
+    return 0
+
+
+def decode_coded(path, timeout=900):
+    """A whole mp3 / m4a / aac / flac / aiff / caf as float32 [frames, 1 or 2] at ITS OWN sample rate, the decoder delay dropped (coded_skip) -> (array, rate) or None. More than two
+    channels are mixed to two. A master is minutes long: 10 min of stereo at 48 kHz is 230 MB, so callers cache the result and keep only a couple of files."""
+    ff, fp = meta.tool("ffmpeg"), meta.tool("ffprobe")
+    if not ff or not fp or not HAVE_NP:
+        return None
+    try:
+        pr = subprocess.run(power.bg([fp, "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=sample_rate,channels", "-of", "csv=p=0", path]), capture_output=True, timeout=60)
+        rate, ch = [int(x) for x in pr.stdout.decode().strip().split(",")[:2]]
+    except (ValueError, subprocess.TimeoutExpired, OSError):
+        return None
+    ch = 1 if ch <= 1 else 2
+    try:
+        r = subprocess.run(power.bg([ff, "-v", "error", "-nostdin", "-i", path, "-vn", "-map", "0:a:0", "-ac", str(ch), "-ar", str(rate), "-f", "f32le", "-"]), capture_output=True, timeout=timeout)
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    if r.returncode != 0 or len(r.stdout) < 4 * ch:
+        return None
+    x = np.frombuffer(r.stdout[:len(r.stdout) // (4 * ch) * 4 * ch], "<f4").reshape(-1, ch)
+    return x[coded_skip(path):].astype(np.float32), rate
+
+
 def is_sound_name(rel):
     return os.path.splitext(rel)[1].lower() in (".wav", ".bwf", ".w64", ".aif", ".aiff", ".flac", ".mp3", ".m4a", ".aac")
 

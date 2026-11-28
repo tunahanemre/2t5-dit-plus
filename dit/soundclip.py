@@ -11,6 +11,28 @@ def is_wav(rel):
     return os.path.splitext(rel)[1].lower() in WAV_EXT
 
 
+def is_coded(rel):
+    return soundqc.is_coded_name(rel)
+
+
+def describe_coded(path, probe):
+    """-> (sound dict, []) for a sound file that is not a RIFF wave (mp3, m4a, aac, flac, aiff, caf): what ffprobe said (`probe`, from meta.probe) as the same sound record, so the file enters the
+    match pool like a recorder file. No timecode, no iXML, no QC numbers (nothing to read them from); the decoder delay is in `skip` and `frames` is counted after it."""
+    rate = int(probe.get("audio_rate") or 0)
+    ch = int(probe.get("audio_channels") or 0)
+    dur = float(probe.get("duration") or 0)
+    if not rate or not ch or not dur:
+        probe["note"] = "sound file not readable: no audio stream found"
+        return {"ok": False, "error": "no audio stream found", "chips": [{"id": "corrupt", "level": "bad", "text": "No audio stream found"}]}, []
+    skip = soundqc.coded_skip(path)
+    frames = max(0, int(round(dur * rate)) - skip)
+    snd = {"ok": True, "rate": rate, "bits": probe.get("audio_bits"), "channels": ch, "float": True, "frames": frames, "duration": round(frames / float(rate), 6), "start_seconds": None,
+           "tc_samples": None, "tc_source": None, "tc_fps": None, "tc_label": None, "drop": False, "bext": None, "ixml": None, "tc_fps_source": "assumed", "flags": {}, "recorder": {},
+           "problems": [], "tracks": None, "chips": [], "track_names": ["Tr%d" % (i + 1) for i in range(ch)], "coded": probe.get("codec") or os.path.splitext(path)[1].lstrip("."), "skip": skip}
+    probe.update(audio_tracks=ch, readable=True)
+    return snd, []
+
+
 def tc_fps_of(info):
     ix = info.get("ixml") or {}
     f = ix.get("tc_fps")
