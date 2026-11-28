@@ -107,7 +107,15 @@ func (n *Shell) ConfirmDrop(holdID string, read bool) map[string]any {
 }
 
 // SetSession: the page tells the shell which session new files are added to.
-func (n *Shell) SetSession(id int64) { n.sh.mu.Lock(); n.sh.session = id; n.sh.mu.Unlock() }
+// The page sends the id as a STRING (ui/sync-plus.js: SetSession(String(P.sid))); Wails decodes the arguments with encoding/json, which cannot put "12" into an int64, so the call was
+// rejected silently and every add went out with session 0 ("No such session"). Any JSON number or numeric string is accepted now.
+func (n *Shell) SetSession(id any) {
+	v, ok := sessionID(id)
+	n.sh.mu.Lock()
+	n.sh.session = v
+	n.sh.mu.Unlock()
+	shellLog(n.sh.child.Dir, "SetSession %v -> %d ok=%v", id, v, ok)
+}
 
 // TextFocus: the page reports whether a text field has focus; Cmd-Z then belongs to the field, not to the session.
 func (n *Shell) TextFocus(on bool) { n.sh.mu.Lock(); n.sh.textFoc = on; n.sh.mu.Unlock() }
@@ -163,6 +171,7 @@ func (n *Shell) menuEvent(id string) {
 
 func main() {
 	child := newChild()
+	shellLog(child.Dir, "start %s", buildStamp)
 	keepCrashLog(child.Dir) // a Go fatal error (e.g. a signal in native code) prints to stderr, which is nowhere when Finder/`open` starts the app: keep it in <data folder>/logs/crash.log
 	sh := NewSvc(child)
 	if len(os.Args) > 1 && os.Args[1] == "--selftest" { // before any window code: starts the real service through the real shell code, serves the UI, syncs a demo clip, headless
@@ -251,7 +260,7 @@ func main() {
 				}
 			}()
 		},
-		OnShutdown: func(_ context.Context) { child.Stop() }, // closing the window quits the app and ends the service: nothing keeps running
+		OnShutdown: func(_ context.Context) { shellLog(child.Dir, "shutdown (the window closed or Quit)"); child.Stop() }, // closing the window quits the app and ends the service: nothing keeps running
 		Mac: &mac.Options{
 			TitleBar:   mac.TitleBarDefault(),
 			About:      &mac.AboutInfo{Title: "2T5 Sync+", Message: "Syncs sound to picture from files where they are. Reads your files, never changes them.\n2t5.co"},

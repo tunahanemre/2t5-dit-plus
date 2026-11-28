@@ -282,6 +282,7 @@ func (s *Svc) addConfirm(paths []string, target any, confirm bool) (map[string]a
 	s.mu.Lock()
 	sess := s.session
 	s.mu.Unlock()
+	shellLog(s.child.Dir, "add: session=%d paths=%d", sess, len(paths))
 	body := map[string]any{"session": sess, "paths": paths, "target": target}
 	if m, ok := target.(map[string]any); ok { // where a folder's new track goes: forwarded as after_track / pos of POST /api/sp/add
 		if a, ok := m["after_track"].(string); ok && a != "" {

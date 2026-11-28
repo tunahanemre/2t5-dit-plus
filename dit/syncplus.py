@@ -247,7 +247,7 @@ def added_batches(pid):
 def _session_row(pid):
     r = db.one("SELECT p.id, p.name, p.created, COALESCE(s.removed,0) removed, s.opened FROM project p LEFT JOIN sp_session s ON s.project_id=p.id WHERE p.id=?", (int(pid),))
     if not r:
-        raise Refused("No such session", 404)
+        raise Refused("No such session (id %r)" % (pid,), 404)
     return r
 
 
