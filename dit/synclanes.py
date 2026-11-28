@@ -108,6 +108,26 @@ def get_opts(pid):
     return o, isinstance(rec, dict)
 
 
+# ---- sync attempts: a clip that no Sync run has processed yet is NEUTRAL (grey) in SYNC+, not red. Red means "tried, no match".
+# One row per clip a Sync run has processed (the Sync button, sync_now): kept in the database, so it survives a reload and a restart. A clip added later has no row until the next Sync.
+_ATTEMPT_SQL = "CREATE TABLE IF NOT EXISTS sp_attempt(project_id INTEGER NOT NULL, job_id INTEGER NOT NULL, rel TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY(project_id, job_id, rel))"
+
+
+def attempted_keys(pid):
+    """-> set of (job_id, rel) that a Sync run has processed in this session."""
+    try:
+        return {(r["job_id"], r["rel"]) for r in db.q("SELECT job_id, rel FROM sp_attempt WHERE project_id=?", (int(pid),))}
+    except Exception:                                    # no table yet: nothing was attempted
+        return set()
+
+
+def mark_attempted(pid, seq):
+    """Called by a Sync run once it has processed the session's clips."""
+    db.run(_ATTEMPT_SQL)
+    for c in avsync.load_clips(pid):
+        db.run("INSERT OR IGNORE INTO sp_attempt(project_id, job_id, rel, seq) VALUES(?,?,?,?)", (int(pid), c["job_id"], c["rel"], int(seq)))
+
+
 def _save_opts(pid, o):
     db.set_setting(_opt_key(pid), {"mode": o["mode"], "seq": int(o["seq"]), "sync_reorders": dict(o["sync_reorders"])})
 
@@ -419,6 +439,7 @@ def model(pid, day_id=None, roster=False):
     groups, member_of, singles = multicam.index(pid)
     has_sound = any(c["kind"] == "sound" for c in allc)
     has_video = any(c["kind"] == "video" for c in allc)
+    tried = None if roster else attempted_keys(pid)               # DIT+ (roster): every clip counts as tried, its colors are unchanged
     unm = {}
     try:
         for k, rows in syncstatus.annotate_unmatched().items():
@@ -508,7 +529,8 @@ def model(pid, day_id=None, roster=False):
         if s0 is not None:
             blk["start_s"] = round((days.get(c["day_id"], 1) - 1) * 86400 + s0, 3)
         blk["sync_start_s"] = blk["start_s"]                   # where the sync puts the clip; start_s is where it is shown (a kept layout or an end placement can differ)
-        blk["unsynced"] = st in UNSYNCED                       # the page paints these red
+        blk["unsynced"] = st in UNSYNCED                       # the page paints these red, once a Sync has tried them (attempted), grey before
+        blk["attempted"] = True if tried is None else ((c["job_id"], c["rel"]) in tried)
         if kind == "sound":
             blk["channels"] = [{"ch": x["ch"], "name": x["name"], "on": names.channel_on(book, c, x["ch"])} for x in names.channel_names(book, c)]
         try:
@@ -828,6 +850,8 @@ def sync_now(pid, ctx="sp", body=None):
                                     if b["sync_start_s"] is not None and (b["job_id"], b["rel"]) not in have])
     o["seq"] += 1
     _save_opts(pid, o)
+    if not roster:
+        mark_attempted(pid, o["seq"])                                       # every clip of the session has now been through a Sync run
     m_post = model(pid, roster=roster)
 
     a, z = (seen if seen is not None else _flat(m_pre)), _flat(m_post)           # measured from the page's last picture (not from just before the press), so a clip the worker already moved still counts

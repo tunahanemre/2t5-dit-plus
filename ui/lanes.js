@@ -38,6 +38,7 @@ const DITLanes = (() => {
     newCam: 'Drop here for a new camera track', newSnd: 'Drop here for a new sound track', dropAuto: 'Drop to sort automatically',
     refuse: 'Sound tracks hold sound only. Drop picture on a camera track.', none: 'None', noTrack: 'No track', noMatch: 'No match',
     emptySp: 'Drop video and sound files or folders here.',
+    notYet: 'Not synced yet',
     emptyDit: 'No clips on tracks yet. Drag clips from the clip browser onto a track.',
     names: 'Track names can have 1 to 32 characters and cannot include / \\ : * ? " < > | % ; = [ ] , \' or .',
     undoWin: 'Undo covers this window session.'
@@ -124,7 +125,7 @@ const DITLanes = (() => {
       const chk = 'checked' in it;                                                                          /* a check item: role menuitemcheckbox, the mark is drawn by CSS (the label stays plain text) */
       const b = h('button', { type: 'button', role: chk ? 'menuitemcheckbox' : 'menuitem', 'aria-checked': chk ? String(!!it.checked) : null, class: 'ln-mi' + (chk ? ' ln-mc' : ''), text: it.label, disabled: it.disabled, tabindex: '-1', 'data-mi': it.id || '' }); b.addEventListener('click', () => { close(true); it.act && it.act(); }); m.append(b); });
     document.body.append(m);
-    const r = anchor.getBoundingClientRect(); m.style.top = Math.min(innerHeight - m.offsetHeight - 6, r.bottom + 2) + 'px'; m.style.left = Math.max(6, Math.min(innerWidth - m.offsetWidth - 6, r.left)) + 'px';
+    const r = anchor.getBoundingClientRect(); m.style.top = (r.bottom + 2 + m.offsetHeight > innerHeight - 6 ? Math.max(6, r.top - m.offsetHeight - 2) : r.bottom + 2) + 'px';   /* near the bottom (the SYNC band) the menu opens upward, never over the button */ m.style.left = Math.max(6, Math.min(innerWidth - m.offsetWidth - 6, r.left)) + 'px';
     anchor.setAttribute('aria-expanded', 'true');
     const its = () => $$('.ln-mi:not([disabled])', m);
     const close = (acted) => { m.remove(); anchor.setAttribute('aria-expanded', 'false'); document.removeEventListener('keydown', key, true); document.removeEventListener('mousedown', off, true); if (o && o.onclose) o.onclose(); if (!acted && anchor.focus && document.contains(anchor)) anchor.focus(); };
@@ -171,7 +172,12 @@ const DITLanes = (() => {
     const kindTracks = (k) => tracks().filter((t) => t.kind === k).sort((a, b) => (a.pos || 0) - (b.pos || 0));
     const cname = (c) => c.name || c.key;
     const stateOf = (c) => (c.state === 'cand' ? 'candidates' : c.state) || 'matched';
-    const isRed = (c) => !!(RED[stateOf(c)] || c.unsynced);                       /* the service's "unsynced" flag, or a state that cannot be synced */
+    /* three colors: a clip that cannot be synced is GREY until a Sync run has tried it (attempted === false, SYNC+ only; DIT+ always sends attempted), then RED; a synced clip is GREEN */
+    const cannot = (c) => !!(RED[stateOf(c)] || c.unsynced);                      /* the service's "unsynced" flag, or a state that cannot be synced */
+    const isRed = (c) => cannot(c) && c.attempted !== false;
+    const isGrey = (c) => cannot(c) && c.attempted === false;
+    const isGreen = (c) => cfg.mode === 'sp' && !cannot(c) && (stateOf(c) === 'matched' || stateOf(c) === 'locked' || stateOf(c) === 'drift');
+    const stText = (c) => (isGrey(c) ? T.notYet : STATE[stateOf(c)]);
     /* the track a clip is DRAWN on: its own, or (no track, or a track that is gone) the first track of its kind. No strips. */
     const effTrack = (c, d) => { d = d || st.d; if (!d) return null; if (c.track && d.tracks.some((t) => t.id === c.track)) return c.track; const f = d.tracks.filter((t) => t.kind === c.kind).sort((a, b) => (a.pos || 0) - (b.pos || 0))[0]; return f ? f.id : null; };
     const optOf = (kind) => st.opts[kind === 'sound' ? 'sound' : 'video'];
@@ -202,7 +208,7 @@ const DITLanes = (() => {
         seg('', 'History', cell('undo', 'Undo', { disabled: true }), cell('redo', 'Redo', { disabled: true })),
         sw('media', 'Media', [['dailies', 'Dailies', { class: 'ln-c ln-dly' }], ['raw', 'RAW']]),
         sw('mc', 'Multicam', [['auto', 'Auto'], ['off', 'Off']]),
-        seg('', 'Sync', cell('sync', 'Sync', { title: 'Sync the clips now' }), cell('syncopt', ico(ICON.chev), { 'aria-label': 'Sync options', title: 'Sync options: let Sync reorder clips, per camera and sound tracks', 'aria-haspopup': 'menu', 'aria-expanded': 'false' })),
+        sp ? null : seg('', 'Sync', cell('sync', 'Sync', { title: 'Sync the clips now' }), cell('syncopt', ico(ICON.chev), { 'aria-label': 'Sync options', title: 'Sync options: let Sync reorder clips, per camera and sound tracks', 'aria-haspopup': 'menu', 'aria-expanded': 'false' })),
         h('div', { class: 'ln-seg', 'data-seg': 'zoom' }, h('span', { class: 'ln-gl', text: 'Zoom' }), cell('zout', '\u2212', { 'aria-label': 'Zoom out', title: 'Zoom out (Cmd-minus, Cmd-scroll, pinch)' }), cell('fit', 'Fit', { 'aria-label': 'Fit the whole session', 'aria-pressed': 'false', title: 'Fit the whole session (Shift-Z, Cmd-0)' }), cell('zin', '+', { 'aria-label': 'Zoom in', title: 'Zoom in (Cmd-plus, Cmd-scroll, pinch)' })),        h('button', { type: 'button', class: 'btn ln-b', 'data-act': 'selmenu', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, 'More ', ico(ICON.chev)),
         h('span', { class: 'ln-grow' }), sp ? h('button', { type: 'button', class: 'btn pri ln-b', 'data-act': 'export', text: 'Export' }) : null);
       E.inner = h('div', { class: 'ln-inner', role: 'grid', 'aria-label': 'Tracks and clips' });
@@ -217,7 +223,11 @@ const DITLanes = (() => {
       E.ulink = h('button', { type: 'button', class: 'ln-ulink', 'data-act': 'undo', text: 'Undo', style: 'visibility:hidden' });
       E.right = h('span', { class: 'ln-sr' });
       E.sbar = h('div', { class: 'ln-sbar' }, E.status, E.ulink, h('span', { class: 'ln-grow' }), sp ? null : h('span', { class: 'ln-uhint', text: T.undoWin }), E.right);
-      host.append(E.tb, E.wrap, E.sbar);
+      /* SYNC+: SYNC is THE action: one big filled button, centered in its own band under the lanes (the lanes end above it, so no clip is ever covered); the options caret is attached to it. DIT+ keeps the small toolbar copy. */
+      E.syncbar = sp ? h('div', { class: 'ln-syncbar' }, h('div', { class: 'ln-sync-g', role: 'group', 'aria-label': 'Sync' },
+        h('button', { type: 'button', class: 'ln-sync', 'data-act': 'sync', title: 'Sync the clips now' }, 'SYNC'),
+        h('button', { type: 'button', class: 'ln-syncopt', 'data-act': 'syncopt', 'aria-label': 'Sync options', title: 'Sync options: let Sync reorder clips, per camera and sound tracks', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, ico(ICON.chev)))) : null;
+      host.append(...[E.tb, E.wrap, E.syncbar, E.sbar].filter(Boolean));
     }
 
     /* ----- data in ----- */
@@ -350,7 +360,11 @@ const DITLanes = (() => {
       load();
     }
     /* the Sync button: the service evaluates and settles the layout, answers { moves:[{key, from_track, to_track, from_start_s, to_start_s, ...}], message }; the new payload is drawn and the clips slide (act() loads it, SYNC_OPS slide) */
-    async function syncNow() { const b = $('[data-act=sync]', E.tb); if (b) b.disabled = true; try { await act({ op: 'sync' }, {}); } finally { if (b) b.disabled = false; } }
+    async function syncNow() {
+      const b = $('[data-act=sync]', host), lab = b ? b.textContent : ''; st.syncing = true;
+      if (b) { b.disabled = true; b.classList.add('busy'); b.setAttribute('aria-busy', 'true'); if (sp) b.textContent = 'SYNCING…'; }
+      try { await act({ op: 'sync' }, {}); } finally { st.syncing = false; if (b) { b.classList.remove('busy'); b.removeAttribute('aria-busy'); b.textContent = lab; } toolbar(); }
+    }
     function optMenu(anchor) {
       const it = (kind) => ({ label: 'Let Sync reorder clips', id: 'reorder-' + kind, checked: optOf(kind).reorder !== false, act: () => setOpt(kind, 'reorder', optOf(kind).reorder === false) });
       menu(anchor, [{ heading: 'Camera tracks' }, it('video'), '-', { heading: 'Sound tracks' }, it('sound')], { label: 'Sync options' });
@@ -371,6 +385,9 @@ const DITLanes = (() => {
     function toolbar() {
       const d = st.d; if (!d) return;
       const setSw = (id, val, dis) => $$('[data-sw="' + id + '"] button', E.tb).forEach((b) => { const on = b.dataset.v === val; b.setAttribute('aria-checked', String(on)); b.tabIndex = on ? 0 : -1; if (dis && dis[b.dataset.v] != null) { b.disabled = !!dis[b.dataset.v]; } });
+      const sb = $('[data-act=sync]', host), so = $('[data-act=syncopt]', host);
+      if (sb && sp && !st.syncing) { const nothing = !(d.clips && d.clips.length); sb.disabled = nothing; sb.title = nothing ? 'Nothing to sync yet: add video and sound files' : 'Sync the clips now'; }   /* SYNC+: disabled while there is nothing to sync, busy while a Sync runs */
+      if (so && sp) so.disabled = !!st.syncing || !(d.clips && d.clips.length);
       const none = !(d.dailies_count > 0);
       setSw('media', none ? 'raw' : (d.media_mode === 'dailies' ? 'dailies' : 'raw'), { dailies: none });
       const dly = $('.ln-dly', E.tb); dly.title = none ? 'No dailies yet. SYNC+ plays and links the RAW files until dailies are dropped in or made in DIT+.' : 'Play and link dailies where a clip has them';
@@ -425,16 +442,16 @@ const DITLanes = (() => {
       let runEnd = -1e9; items.forEach((it) => { it.ov = it.x < runEnd - 1; runEnd = Math.max(runEnd, it.x + it.w); });
       return { items, end: Math.max(end, tail - 8) };
     }
-    const tip = (c) => [cname(c), STATE[stateOf(c)] + (c.reason ? ' (' + c.reason + ')' : ''), c.hand ? 'Placed by hand' : '', c.bound ? 'Bound to ' + ((trk(c.bound) || {}).name || '') : '', c.other_mac ? 'Placed on this Mac only' : ''].filter(Boolean).join('. ');
+    const tip = (c) => [cname(c), stText(c) + (c.reason ? ' (' + c.reason + ')' : ''), c.hand ? 'Placed by hand' : '', c.bound ? 'Bound to ' + ((trk(c.bound) || {}).name || '') : '', c.other_mac ? 'Placed on this Mac only' : ''].filter(Boolean).join('. ');
 
     function blockEl(c, it, hgt, compact) {
       const s = stateOf(c), style = it ? `left:${it.x}px;width:${it.w}px;top:0px;height:${hgt}px` : '';
       const bound = c.bound ? (trk(c.bound) || {}).name : '';
       const extras = [bound ? 'Bound to ' + bound : '', st.d.media_mode === 'dailies' && c.no_dailies ? 'RAW' : '', c.other_mac ? 'Placed on this Mac only' : '', c.not_confirmed ? 'Not confirmed' : '', c.scratch_only ? 'scratch only' : '', c.changed ? 'Changed since it was added' : ''].filter(Boolean);
-      const state = h('span', { class: 'ln-bs', text: [STATE[s]].concat(extras).join(' \u00b7 ') });
+      const state = h('span', { class: 'ln-bs', text: [stText(c)].concat(extras).join(' \u00b7 ') });
       const lockTip = [s === 'locked' ? 'Locked' : '', c.hand ? 'Placed by hand' : ''].filter(Boolean).join(' \u00b7 ');
       const mk = (svg, cls, tip) => { const i = ico(svg, cls); i.setAttribute('title', tip); return i; };
-      const b = h('div', { class: `blk s-${s} ${c.pair ? pcOf(c.pair) : ''}${st.sel.has(c.key) ? ' sel' : ''}${it && it.early ? ' early' : ''}${it && it.ov ? ' ov' : ''}${isRed(c) ? ' red' : ''}${compact ? ' cmp' : ''}`, role: 'gridcell', tabindex: '-1', 'data-key': c.key, 'data-group': c.group || null, 'data-rv': 'b:' + c.key,
+      const b = h('div', { class: `blk s-${s} ${c.pair ? pcOf(c.pair) : ''}${st.sel.has(c.key) ? ' sel' : ''}${it && it.early ? ' early' : ''}${it && it.ov ? ' ov' : ''}${isRed(c) ? ' red' : isGrey(c) ? ' grey' : isGreen(c) ? ' green' : ''}${compact ? ' cmp' : ''}`, role: 'gridcell', tabindex: '-1', 'data-key': c.key, 'data-group': c.group || null, 'data-rv': 'b:' + c.key,
         'aria-selected': String(st.sel.has(c.key)), 'aria-label': tip(c), title: tip(c), style, 'data-bx': it && !compact ? String(it.x) : null, 'data-bw': it && !compact ? String(it.w) : null, 'data-sh': it && it.sh ? String(it.sh) : null },
         h('span', { class: 'ln-bn' }, h('span', { class: 'ln-bt', text: cname(c) }), lockTip ? mk(ICON.lock, 'ln-hl', lockTip) : null, s === 'drift' ? mk(ICON.warn, 'ln-hw', 'Check drift' + (c.reason ? ': ' + c.reason : '')) : null, c.pair ? h('i', { class: 'sw', 'aria-hidden': 'true' }) : null), state);
       return b;
@@ -655,7 +672,7 @@ const DITLanes = (() => {
       const sl = E.scroll.scrollLeft, vw = E.scroll.clientWidth - HDR, v0 = sl - DECM, v1 = sl + vw + DECM;
       $$('.blk[data-bx]', E.inner).forEach((b) => {
         const bx = +b.dataset.bx, bw = +b.dataset.bw; if (bx + bw < v0 || bx > v1) return;
-        const c = clip(b.dataset.key); if (!c || isRed(c)) return;                  /* a red (unsynced) clip stays a plain solid box: no picture over it */ const hh = Math.max(8, b.clientHeight - 2), a = Math.floor(Math.max(0, v0 - bx)), z = Math.ceil(Math.min(bw, v1 - bx));
+        const c = clip(b.dataset.key); if (!c || isRed(c) || isGrey(c)) return;                  /* a red (unsynced) clip stays a plain solid box: no picture over it */ const hh = Math.max(8, b.clientHeight - 2), a = Math.floor(Math.max(0, v0 - bx)), z = Math.ceil(Math.min(bw, v1 - bx));
         if (c.kind === 'video') filmDecor(b, c, a, z, hh); else if (c.kind === 'sound') waveDecor(b, c, a, z, hh);
       });
     }
@@ -918,7 +935,7 @@ const DITLanes = (() => {
       bd.append(sect('Preview', pv, pvMsg, sel ? h('div', { class: 'ln-pvc' }, h('label', { text: 'Frame line' }), sel) : null,
         h('p', { class: 'dwr-n', text: (st.d.media_mode === 'dailies' && !c.no_dailies ? 'Dailies' : 'RAW') + (c.no_dailies && st.d.media_mode === 'dailies' ? ': no dailies for this clip, playing RAW.' : '') })));
       const facts = h('dl', { class: 'dwr-kv' }); const kv = (k, v) => { if (v == null || v === '') return; facts.append(h('dt', { text: k }), h('dd', { text: v })); };
-      kv('State', STATE[s] + (c.reason ? ' (' + c.reason + ')' : '')); kv('Track', t ? t.name : T.noTrack); kv('Kind', c.kind === 'video' ? 'Picture' : 'Sound'); kv('Duration', c.dur ? fmtT(c.dur, null) : ''); kv('Timecode', c.tc);
+      kv('State', stText(c) + (c.reason ? ' (' + c.reason + ')' : '')); kv('Track', t ? t.name : T.noTrack); kv('Kind', c.kind === 'video' ? 'Picture' : 'Sound'); kv('Duration', c.dur ? fmtT(c.dur, null) : ''); kv('Timecode', c.tc);
       bd.append(sect('Checks', facts, c.other_mac ? h('p', { class: 'dwr-n', text: 'Placed on this Mac only' }) : null));
       const hold = h('div', { class: 'dwr-act' });
       if (c.hand) hold.append(h('button', { type: 'button', class: 'btn', 'data-rel': c.key, text: 'Release to automatic' }));
@@ -1028,7 +1045,7 @@ const DITLanes = (() => {
     /* ----- events ----- */
     host.addEventListener('click', (e) => {
       const b = e.target.closest('[data-act]');
-      if (b && E.tb.contains(b) || (b && E.sbar.contains(b)) || (b && E.empty.contains(b))) {
+      if (b && E.tb.contains(b) || (b && E.sbar.contains(b)) || (b && E.empty.contains(b)) || (b && E.syncbar && E.syncbar.contains(b))) {
         const a = b.dataset.act;
         if (a === 'undo') doUndo('undo'); else if (a === 'redo') doUndo('redo');
         else if (a === 'zin' || a === 'zout') { if (zRaf) { cancelAnimationFrame(zRaf); zRaf = 0; } setScale(st.scale * (a === 'zin' ? 2 : 0.5)); toolbar(); }

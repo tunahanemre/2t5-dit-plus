@@ -143,7 +143,7 @@ try:
         svc.c("A001C003").update(track=T2, t=36135.0); svc.c("R0002.wav").update(t=36210.0)
         return [{"key": "1|A001C003", "from_track": T1, "to_track": T2, "from_start_s": 36130.0, "to_start_s": 36135.0, "from_state": "candidates", "to_state": "candidates"}]
     svc.on_sync = hook
-    ok("sync-button-and-options-are-one-box", pg.evaluate("(() => { const s = document.querySelector('[data-act=sync]').closest('.ln-seg'); return !!s && s.querySelector('[data-act=syncopt]') !== null && s.getBoundingClientRect().height === 32; })()"))
+    ok("sync-button-and-options-are-one-box", pg.evaluate("(() => { const s = document.querySelector('[data-act=sync]').closest('.ln-sync-g'); return !!s && s.querySelector('[data-act=syncopt]') !== null && s.getBoundingClientRect().height === 48; })()"))   # the big SYNC at the bottom center, the options caret attached
     pg.locator("[data-act=sync]").click(); pg.wait_for_timeout(150)
     ok("sync-button-posts-the-sync-action", {"session": 3, "action": "sync"} in posts(svc, "/track"), posts(svc, "/track"))
     ok("sync-moves-slide-into-their-tracks", "1|A001C003" in sliding(pg) and "2|R0002.wav" in sliding(pg), sliding(pg))

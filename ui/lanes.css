@@ -106,6 +106,12 @@ body.ln-dragging,body.ln-dragging *{cursor:grabbing!important}
 .blk.red{background:var(--bad);border-color:var(--bad);color:var(--on-pc)}
 .blk.red .ln-bs,.blk.red .ln-hl{color:var(--on-pc)}
 .blk.red.sel{background:var(--bad);box-shadow:inset 0 0 0 2px var(--on-pc)}
+/* SYNC+: three colors. Not tried by a Sync yet = neutral grey; tried and no match = red (above); synced = green (a tint and a green edge, so the picture and wave stay visible) */
+.blk.grey{background:var(--grey);background-image:none;border-color:var(--grey);color:var(--on-pc)}
+.blk.grey .ln-bs,.blk.grey .ln-hl{color:var(--on-pc)}
+.blk.grey.sel{background:var(--grey);box-shadow:inset 0 0 0 2px var(--on-pc)}
+.blk.green{border-color:var(--ok);background-color:color-mix(in srgb,var(--ok) 38%,var(--surface))}
+.blk.green .ln-bs{color:var(--ok-text)}
 /* overlap on one track: the later clip covers the earlier one; a thin outline keeps both edges readable */
 .blk.ov{outline:1px solid var(--ink);outline-offset:-1px}
 .blk.ov.sel{outline-color:var(--accent)}
@@ -117,6 +123,16 @@ body.ln-dragging,body.ln-dragging *{cursor:grabbing!important}
 /* a block while it slides (Web Animations on transform): above its neighbours */
 .blk.fly{z-index:5;will-change:transform}
 /* status line */
+/* SYNC+: the SYNC band: its own row between the lanes and the status row, SYNC centered, big, filled with the accent. The lanes (.ln-wrap) take what is left, so nothing is covered. */
+.ln-syncbar{flex:none;height:72px;display:flex;align-items:center;justify-content:center;border-top:1px solid var(--line);background:color-mix(in srgb,var(--bg) 70%,var(--surface))}
+.ln-sync-g{display:inline-flex;align-items:stretch;height:48px}
+.ln-sync,.ln-syncopt{border:1px solid var(--accent);background:var(--accent);color:var(--accent-ink);font:800 16px var(--mono);letter-spacing:.18em;cursor:pointer;margin:0}
+.ln-sync{min-width:220px;padding:0 var(--s6,32px) 0 calc(var(--s6,32px) + .18em)}
+.ln-syncopt{width:44px;padding:0;border-left:1px solid color-mix(in srgb,var(--accent-ink) 35%,transparent);display:inline-flex;align-items:center;justify-content:center}
+@media (hover:hover){.ln-sync:not(:disabled):hover,.ln-syncopt:not(:disabled):hover{filter:brightness(1.08)}}
+.ln-sync:focus-visible,.ln-syncopt:focus-visible{outline:3px solid var(--ink);outline-offset:2px;z-index:1}
+.ln-sync:disabled,.ln-syncopt:disabled{background:var(--surface2);border-color:var(--line2);color:var(--faint);cursor:default;filter:none}
+.ln-sync.busy:disabled{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);opacity:.75;cursor:progress}
 .ln-sbar{flex:none;height:24px;display:flex;align-items:center;gap:var(--s2);padding:0 var(--s4);border-top:1px solid var(--line);background:var(--surface2);font:600 11px var(--mono);overflow:hidden;white-space:nowrap}
 .ln-st{min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--ink)}.ln-st.bad{color:var(--bad-text)}.ln-st.ok{color:var(--ink)}.ln-st.warn{color:var(--warn)}
 .blk .ln-hl,.blk .ln-hw{flex:none;color:var(--muted);display:inline-flex}.blk .ln-hw{color:var(--warn)}

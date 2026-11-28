@@ -76,7 +76,7 @@ class Service:
     def block(self, c):
         return {"key": c["key"], "job_id": c["job_id"], "rel": c["rel"], "name": c["name"], "kind": c["kind"], "track": c["track"], "state": c["state"],
                 "state_text": {"matched": "Matched", "locked": "Locked", "check_drift": "Check drift", "candidates": "Candidates", "not_synced": "Not synced", "matching": "Matching", "no_match": "No match"}[c["state"]],
-                "reason": c["reason"], "note": None, "start_s": c["t"], "dur_s": c["dur"], "tc": c["tc"], "placed_by_hand": c["hand"], "bound_to": c["bound"], "other_mac": c["other_mac"], "offline": c["offline"], "unsynced": c["state"] in ("no_match", "not_synced"), "sync_start_s": c["t"], "peaks": c.get("peaks"),
+                "reason": c["reason"], "note": None, "start_s": c["t"], "dur_s": c["dur"], "tc": c["tc"], "placed_by_hand": c["hand"], "bound_to": c["bound"], "other_mac": c["other_mac"], "offline": c["offline"], "unsynced": c["state"] in ("no_match", "not_synced"), "attempted": c.get("attempted", True), "sync_start_s": c["t"], "peaks": c.get("peaks"),
                 "changed": False, "scratch_only": False, "not_confirmed": False, "dailies": c["dailies"], "links": c["links"], "group": c["group"], "channels": c["channels"], "thumb": None, "name_refs": self.refs(c)}
 
     def refs(self, c):
