@@ -58,7 +58,7 @@ try:
     svc = Service(empty=True); pg = env.sp(svc)
     FRAME = [".ln-tb", ".ln-ruler", ".ln-sbar", ".ln-wrap", ".sp-top"]
     b0 = boxes(pg, FRAME)
-    ok("empty-sentence", pg.locator(".ln-empty p").inner_text() == "Drop video and sound files or folders here. They are read where they are; nothing is copied.", pg.locator(".ln-empty p").inner_text())
+    ok("empty-sentence", pg.locator(".ln-empty p").inner_text() == "Drop video and sound files or folders here.", pg.locator(".ln-empty p").inner_text())
     ok("empty-buttons", pg.locator(".ln-empty .btn").all_inner_texts() == ["Add files", "Add folder"], pg.locator(".ln-empty .btn").all_inner_texts())
     ok("empty-visible", pg.locator(".ln-empty").is_visible())
     ok("frame-heights", [round(b0[k][3]) for k in FRAME[:3]] == [44, 32, 24], [b0[k][3] for k in FRAME[:3]])      # toolbar 44, ruler 32 (room for CLIP ORDER), status 24

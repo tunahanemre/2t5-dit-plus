@@ -37,7 +37,7 @@ const DITLanes = (() => {
   const T = {
     newCam: 'Drop here for a new camera track', newSnd: 'Drop here for a new sound track', dropAuto: 'Drop to sort automatically',
     refuse: 'Sound tracks hold sound only. Drop picture on a camera track.', none: 'None', noTrack: 'No track', noMatch: 'No match',
-    emptySp: 'Drop video and sound files or folders here. They are read where they are; nothing is copied.',
+    emptySp: 'Drop video and sound files or folders here.',
     emptyDit: 'No clips on tracks yet. Drag clips from the clip browser onto a track.',
     names: 'Track names can have 1 to 32 characters and cannot include / \\ : * ? " < > | % ; = [ ] , \' or .',
     undoWin: 'Undo covers this window session.'
