@@ -401,6 +401,13 @@ DRIFT_MIN_OVERLAP_S = 40.0
 WAVE_MAX = 16                # recorders tried per camera (best evidence and best date first)
 DETREND_BINS = 2001
 _cam_cache: dict = {}
+PCM_KEEP_BYTES = 400 * 1000 * 1000        # the camera audio of the clip being aligned (float32 mono: 400 MB = 34 minutes at 48 kHz) stays in memory between the whole-clip pass and the fine stage; longer clips are read again
+_pcm_keep: dict = {}                      # {cache key of camera_env: [blocks]}: at most ONE clip, dropped when its evaluation ends (pcm_drop)
+
+
+def pcm_drop():
+    with _lock:
+        _pcm_keep.clear()
 
 
 class _EnvAcc:
@@ -518,7 +525,14 @@ def camera_env(v, vpath, rate):
     spans = _grid(float((v["m"].get("technical") or {}).get("duration") or 0))
     want = [(int(round(s * rate)), int(round(w * rate))) for s, w in spans]
     pieces, pos = [[] for _ in want], 0
+    kept, kept_n = [], 0                                           # the blocks of this ONE pass, held (up to PCM_KEEP_BYTES) for the fine-stage stretches, so the file is not read a second time
     for blk in camera_stream(v, vpath, rate):
+        if kept is not None:
+            kept_n += blk.nbytes
+            if kept_n > PCM_KEEP_BYTES:
+                kept = None
+            else:
+                kept.append(blk)
         acc.feed(blk)
         for i, (s, n) in enumerate(want):                          # the evenly spaced stretches the music-confidence check needs come from this same pass
             lo, hi = max(s, pos), min(s + n, pos + len(blk))
@@ -529,6 +543,10 @@ def camera_env(v, vpath, rate):
         return None
     wins = [np.concatenate(p) if p else None for p in pieces]
     out = (acc.env(), acc.peak, acc.n / float(rate), spans, wins)
+    with _lock:
+        _pcm_keep.clear()
+        if ck and kept:
+            _pcm_keep[ck] = kept
     if ck:
         with _lock:
             if len(_cam_cache) > 4:
@@ -611,7 +629,14 @@ def _cam_windows(v, vpath, rate, spans):
     want = [(int(round(s * rate)), int(round(w * rate))) for s, w in spans]
     out = [[] for _ in want]
     end, pos = max((s + n for s, n in want), default=0), 0
-    for blk in camera_stream(v, vpath, rate):
+    try:
+        st = os.stat(vpath)
+        ck = (vpath, st.st_size, st.st_mtime_ns, rate, ENV_VER)
+    except OSError:
+        ck = None
+    with _lock:
+        held = _pcm_keep.get(ck) if ck else None                  # the blocks camera_env already decoded in its pass: the very same samples, no second read of the file
+    for blk in (iter(held) if held else camera_stream(v, vpath, rate)):
         for i, (s, n) in enumerate(want):
             lo, hi = max(s, pos), min(s + n, pos + len(blk))
             if hi > lo:
@@ -1080,6 +1105,7 @@ def evaluate(v, pool, audio_ok=True, camwav=None, fam=None):
             else:
                 skipped = skipped or ("the %s is not on this Mac" % ("picture file" if not vpath else "sound file"))
         results.append((sc, a, ev, wv, apath))
+    pcm_drop()                                              # this clip's audio is not needed again: free the memory
     links = []
     for sc, a, ev, wv, apath in results:
         method, conf, off, extra = None, 0.0, None, {}
@@ -1515,6 +1541,7 @@ def pair(vjob, vrel, ajob, arel, offset_samples=None, offset_frames=None, replac
     else:
         vp, ap = media_path(v["job_id"], v["rel"]), media_path(a["job_id"], a["rel"])
         wv = wave_align(v, vp, a, ap) if (vp and ap) else None
+        pcm_drop()
         if wv and wv.get("conf", 0) >= MATCH_MIN and "a_at_v0" in wv:
             off, extra = wv["a_at_v0"], {k: wv.get(k) for k in ("drift_frames", "drift_flag")}
             method = "manual (waveform)"

@@ -87,6 +87,35 @@ def _run_err(cmd, timeout=30):
         return None, str(e)
 
 
+_PJ = {}
+_PJ_LOCK = __import__("threading").Lock()
+PROBE_ARGS = ["-v", "error", "-print_format", "json", "-show_format", "-show_streams"]
+
+
+def ffprobe_json(path, timeout=30):
+    """-> (ffprobe's JSON text or None, first stderr line). ONE ffprobe run per file as it is on disk (path, size, mtime): adding a clip asks twice (the quick look that splits a drop into
+    days, then the clip record), and each run reads the container header (1 to 10 MB of a camera file), so the second answer comes from the first run."""
+    ff = tool("ffprobe")
+    if not ff:
+        return None, "the media reader is not installed"
+    try:
+        st = os.stat(path)
+        key = (path, st.st_size, st.st_mtime_ns)
+    except OSError:
+        key = None
+    if key:
+        with _PJ_LOCK:
+            if key in _PJ:
+                return _PJ[key], ""
+    out, err = _run_err([ff] + PROBE_ARGS + [path], timeout)
+    if out is not None and key:
+        with _PJ_LOCK:
+            if len(_PJ) >= 32:
+                _PJ.pop(next(iter(_PJ)))
+            _PJ[key] = out
+    return out, err
+
+
 def is_media(rel):
     return os.path.splitext(rel)[1].lower() in MEDIA_EXT
 
@@ -219,7 +248,7 @@ def probe(path):
     ff = tool("ffprobe")
     data = None
     if ff and ext not in (".r3d", ".arx", ".ari", ".crm"):
-        out, perr = _run_err([ff, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", path])
+        out, perr = ffprobe_json(path)
         if not out and perr:
             m["probe_error"] = perr[:300]
         if out:

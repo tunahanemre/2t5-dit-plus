@@ -108,6 +108,15 @@ def read_block(path, info, start, count):
     return None
 
 
+# Reading a camera file for its SOUND only (2T5 Sync+ never needs the picture): the picture, subtitle and data streams are dropped (-vn -sn -dn), so the demuxer skips them, and the
+# input is read in 4 KB pieces. An MP4 / MOV that interleaves its audio in small pieces (an Insta360 .insv: one piece per frame) is otherwise read 32 KB per piece, 8 times the audio
+# it holds (measured 2026-11-29: 20 s of an .insv = 21.8 MB read, 4.5 MB with this; the decoded samples are the same). For the video containers whose stream facts sit in the
+# header (mov / mp4 family) the stream probe stops after 32 KB instead of reading a whole picture frame or two (about 5 MB of a ProRes clip) for nothing.
+AUDIO_ONLY_IN = ["-blocksize", "4096"]
+LEAN_PROBE_IN = ["-probesize", "32768", "-analyzeduration", "0"]
+LEAN_PROBE_EXT = {".mov", ".mp4", ".m4v", ".insv", ".braw", ".360", ".glv", ".lrv"}
+
+
 def _ff_cmd(ff, path, rate, mono, start, dur, tracks):
     """The ffmpeg command line for decoding a camera's audio to raw float32. `tracks` > 1: a file with that many separate MONO audio streams (an ARRIRAW MXF carries 5): all of them are
     summed into one mono signal (amix, no normalisation) instead of reading only the first."""
@@ -116,7 +125,8 @@ def _ff_cmd(ff, path, rate, mono, start, dur, tracks):
         cmd += ["-ss", "%.4f" % start]
     if dur:
         cmd += ["-t", "%.4f" % dur]
-    cmd += ["-i", path, "-vn"]
+    cmd += AUDIO_ONLY_IN + (LEAN_PROBE_IN if os.path.splitext(path)[1].lower() in LEAN_PROBE_EXT else [])
+    cmd += ["-i", path, "-vn", "-sn", "-dn"]
     if tracks and tracks > 1:
         cmd += ["-filter_complex", "".join("[0:a:%d]" % i for i in range(tracks)) + "amix=inputs=%d:normalize=0:dropout_transition=0[m]" % tracks, "-map", "[m]"]
     else:

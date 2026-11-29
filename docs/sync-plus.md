@@ -25,6 +25,8 @@ Uninstall: Settings > `Remove SYNC+ data...` deletes the contents of that folder
 Each add makes one pseudo job per (folder, recording date): state `inplace`, one `job_dest` (role A, the folder's realpath), one `job_file` per media file with `src_hash = "inplace:<size>:<mtime_ns>"` (a replaced file changes it; `Refresh changed files` re-reads it). No row is ever a copy: nothing here can say "safe to format". The only writes are the data folder and the export folder the person chose. `ffmpeg`/`ffprobe` get `-protocol_whitelist file` (`syncplus.guard_argv`, installed as a `subprocess` wrapper in this mode).
 an off-limits drive is refused as a source; every other drive is a read-only source and never a write target.
 
+**What a camera file is read for (sound only).** Adding a clip reads its container header once (one `ffprobe`, shared by the quick look and the clip record, `meta.ffprobe_json`), the few frames of its thumbnails (seek first, one decode each) and nothing else of the picture. Sync reads the camera's AUDIO stream and nothing of the picture: `-vn -sn -dn`, so the demuxer skips the picture data, `-blocksize 4096` (an MP4 that interleaves its audio in small pieces, like an Insta360 `.insv`, is not read 32 KB per piece) and, for the mov / mp4 family, a 32 KB stream probe. The audio is decoded in ONE pass; the fine stage cuts its stretches from the blocks of that pass (kept in memory up to 400 MB, `avsync.PCM_KEEP_BYTES`) instead of reading the file again. `tests/test_syncplus_audio_only.py` pins it.
+
 ## Track model
 
 * Auto-sort is virtual (nothing written). A hand placement writes exactly one clip user field: `angle` (video), `lane` (sound), `bound_angle` (sound bound to one camera). Present = locked.

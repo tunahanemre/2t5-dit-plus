@@ -469,20 +469,12 @@ def quick(path):
     if not ff:
         out.update(ok=False, why="the media reader is not installed")
         return out
-    try:
-        r = subprocess.run([ff, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", path], capture_output=True, timeout=30)
-    except subprocess.TimeoutExpired:
-        out.update(ok=False, why="no answer in time")
-        return out
-    except OSError as e:
-        out.update(ok=False, why=str(e))
-        return out
-    if r.returncode != 0:
-        err = r.stderr.decode(errors="ignore").strip().splitlines()
-        out.update(ok=False, why=(err[0] if err else "unreadable")[:160])
+    raw, why = meta.ffprobe_json(path)                                   # the same ffprobe run the clip record reads next (one header read, not two)
+    if raw is None:
+        out.update(ok=False, why=(why or "unreadable")[:160])
         return out
     try:
-        d = json.loads(r.stdout.decode() or "{}")
+        d = json.loads(raw.decode() or "{}")
     except ValueError:
         out.update(ok=False, why="unreadable")
         return out
