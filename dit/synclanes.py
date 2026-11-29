@@ -413,12 +413,22 @@ def _place_starts(clips, groups, idx, by_key):
     # A group none of whose members is placed by time or link (cameras lined up by their sound alone, no recorder, clocks that mean nothing) is an ISLAND: its members sit exactly where the
     # sound says relative to each other, and they count as synced. Where the island sits on the page is not known, so the islands are laid one after the other, the earliest first (by
     # the clock of the member that starts first, only to order them), 30 s apart, after whatever the clocks did place.
-    free = [gid for gid in sorted(groups) if not any((m["vjob"], m["vrel"]) in known for m in groups[gid]["members"])]
+    # "No member is placed by a sound recorder" is the test, not "no member has a clock": cameras whose timecode or creation time is wrong (on different days, or restarting at zero) and that
+    # were lined up by their sound must sit where the sound says, never at the clock of the member that happens to carry a timecode.
+    def clocks_agree(g):
+        """The members that carry a trusted timecode: do their clocks differ by what the sound says (within a second)? Then the clocks are right and place the group (a DSLR follows camera A's timecode)."""
+        tcm_ = [m for m in g["members"] if (m["vjob"], m["vrel"]) in tc_set and (m["vjob"], m["vrel"]) in starts]
+        if not tcm_:
+            return False
+        r0 = tcm_[0]
+        return all(abs((starts[(m["vjob"], m["vrel"])] - starts[(r0["vjob"], r0["vrel"])]) - (m["start_samples"] - r0["start_samples"]) / multicam.G_RATE) <= 1.0 for m in tcm_[1:])
+    free = [gid for gid in sorted(groups) if not any(links((m["vjob"], m["vrel"])) for m in groups[gid]["members"]) and (not clocks_agree(groups[gid]) or len({by_key[(m["vjob"], m["vrel"])]["day_id"] for m in groups[gid]["members"] if (m["vjob"], m["vrel"]) in by_key}) > 1)]
     own = {}
     for gid in free:
         first = min(groups[gid]["members"], key=lambda m: (m["start_samples"], m["vjob"], m["vrel"]))
         own[gid] = (starts.get((first["vjob"], first["vrel"])) is None, starts.get((first["vjob"], first["vrel"])) or 0.0, gid)
-    base = max([starts[k] + float((by_key[k]["m"].get("technical") or {}).get("duration") or 0) for k in known if k in starts and k in by_key], default=None)
+    in_free = {(m["vjob"], m["vrel"]) for gid in free for m in groups[gid]["members"]}
+    base = max([starts[k] + float((by_key[k]["m"].get("technical") or {}).get("duration") or 0) for k in known if k in starts and k in by_key and k not in in_free], default=None)
     cursor = 0.0 if base is None else base + 60.0
     for gid in sorted(free, key=lambda g_: own[g_]):
         g = groups[gid]
@@ -512,7 +522,7 @@ def model(pid, day_id=None, roster=False):
             else:
                 st = "no_match" if has_video else "not_synced"
         gid = member_of.get(c["key"])
-        if kind == "video" and gid and st in ("not_synced", "no_match", "candidates") and c["key"] in island:
+        if kind == "video" and gid and st in ("not_synced", "no_match", "candidates"):
             st = "matched"                                          # lined up with other cameras by their sound (no recorder, no clock): matched to them, and said so in its links
             mine = next((m for m in groups[gid]["members"] if (m["vjob"], m["vrel"]) == c["key"]), None)
             for ed in (mine or {}).get("edges") or []:
@@ -598,8 +608,10 @@ def model(pid, day_id=None, roster=False):
         out[kind] = sorted(lst, key=lambda t: (t["pos"], t["label"]))
     _apply_layout(pid, opts, out, blocks)
     warnings = _warnings(out["video"])
-    starts_all = [b["start_s"] for b, *_ in blocks if b["start_s"] is not None]
-    ends_all = [b["start_s"] + (b["dur_s"] or 0) for b, *_ in blocks if b["start_s"] is not None]
+    placed_ = [b for b, *_ in blocks if b["start_s"] is not None]
+    placed_ = [b for b in placed_ if b["state"] in SYNCED] or placed_           # the page frames what was synced; a clip that fits nothing stays at its own clock, out of the frame, instead of stretching it over days
+    starts_all = [b["start_s"] for b in placed_]
+    ends_all = [b["start_s"] + (b["dur_s"] or 0) for b in placed_]
     ext = {"start_s": None, "end_s": None}
     if starts_all:
         span = max(ends_all) - min(starts_all)

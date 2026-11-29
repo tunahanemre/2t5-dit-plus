@@ -146,7 +146,7 @@ def test_every_clip_is_read_once_for_all_its_pairs(sp, monkeypatch):
 
 def test_an_edge_that_would_stack_one_camera_is_refused_by_the_group_builder():
     def v(cam, rel, dur):
-        return {"key": (1, rel), "job_id": 1, "rel": rel, "name": rel, "project_id": 1, "day_id": 1, "m": {"user": {"angle": {"v": cam}}, "technical": {"duration": dur}}, "card": None}
+        return {"key": (1, rel), "job_id": 1, "rel": rel, "name": rel, "project_id": 1, "day_id": 1, "m": {"camera": {"label": cam}, "technical": {"duration": dur}}, "card": None}
     a1, a2, b = v("A", "a1", 100), v("A", "a2", 100), v("B", "b", 300)
     E = lambda d, c: {"d": int(d * 48000), "conf": c, "method": "waveform", "notes": [], "wave": "ran"}
     edges = {((1, "a1"), (1, "b")): E(10, 0.9), ((1, "a2"), (1, "b")): E(20, 0.8)}      # both A clips would sit inside B at 10 s and 20 s: 90 s on top of each other

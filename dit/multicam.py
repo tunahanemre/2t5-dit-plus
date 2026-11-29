@@ -252,7 +252,7 @@ def _facts(v):
     m = avsync._local_dt(t.get("date"))
     sl = avsync.video_slate(v["m"])
     sid = (avsync._norm_id(sl["scene"]), avsync._norm_id(sl["take"])) if sl["scene"] and sl["take"] else None
-    return {"v": v, "lab": _norm_label(angle_of(v)), "s": s, "fps": fps, "d": d, "e": (m - _EPOCH).total_seconds() if m else None, "slate": sid, "audio": bool(t.get("audio")), "day": v["day_id"]}
+    return {"v": v, "lab": _cam_id(v), "s": s, "fps": fps, "d": d, "e": (m - _EPOCH).total_seconds() if m else None, "slate": sid, "audio": bool(t.get("audio")), "day": v["day_id"]}
 
 
 def _tc_trusted():
@@ -286,6 +286,12 @@ def _cheap(a, b):
 
 def angle_of(v):
     return names.angle_of(v["m"], v.get("card"))           # a hand placement (user field `angle`) first, else the clip's original camera label
+
+
+def _cam_id(v):
+    """WHICH CAMERA a clip came from, for 'a camera cannot be on two clips at once' and 'compare with the other cameras': the clip's ORIGINAL camera label (its body, reel letter or folder), never
+    the track a person (or a dropped file list) put it on: a file list dropped on one track must not turn five cameras into one."""
+    return _norm_label(names.camera_label(v["m"], v.get("card")))
 
 
 def _norm_label(s):
@@ -373,10 +379,10 @@ def _camera_overlap(posa, posb, nodes, shift):
     worst = None
     tol = OVERLAP_TOL_S * G_RATE
     for ka, pa in posa.items():
-        la = _norm_label(angle_of(nodes[ka]))
+        la = _cam_id(nodes[ka])
         da = float((nodes[ka]["m"].get("technical") or {}).get("duration") or 0) * G_RATE
         for kb, pb in posb.items():
-            if _norm_label(angle_of(nodes[kb])) != la:
+            if _cam_id(nodes[kb]) != la:
                 continue
             pb2 = pb + shift
             db_ = float((nodes[kb]["m"].get("technical") or {}).get("duration") or 0) * G_RATE
@@ -503,8 +509,11 @@ def effective(project_id=None):
     """{row key: {state, locked, data, pending, created, kind}}: the newest manual / release row, else the newest non-pending `mc` row (a result made without the media never replaces
     one made with it), else the newest `mc` row. state 'dissolved' rows are dropped."""
     rows = db.q("SELECT * FROM av_sync WHERE kind IN ('mc','mc_manual','mc_release') ORDER BY created DESC, id DESC")
+    mine = {j["id"] for j in db.q("SELECT id FROM job WHERE project_id=?", (int(project_id),))} if project_id is not None else None      # a session sees only its own groups
     ctl, newest, good = {}, {}, {}
     for r in rows:
+        if mine is not None and r["vjob"] not in mine:
+            continue
         k = (r["vjob"], r["vrel"])
         if r["kind"] in ("mc_manual", "mc_release"):
             ctl.setdefault(k, r)
@@ -732,7 +741,7 @@ def _sweep_project(pid, clips, audio_ok, force=False):
         v = nodes[k]
         if k in [tuple(r) for r in now_rows]:
             continue
-        others = [x for x in vids if x["key"] != k and _norm_label(angle_of(x)) != _norm_label(angle_of(v))]
+        others = [x for x in vids if x["key"] != k and _cam_id(x) != _cam_id(v)]
         t = v["m"].get("technical") or {}
         had_cand = bool(cand.get(k)) and any(edges.get(tuple(sorted((k, b["key"])))) for _s, b in cand.get(k, []))
         weak = best_conf.get(k, 0)
@@ -749,10 +758,21 @@ def _sweep_project(pid, clips, audio_ok, force=False):
             state, reason = "not_placed", _not_placed_reason(v, weak, None, True)
         elif no_proof and others:
             state, reason = "not_placed", _not_placed_reason(v, weak, None, True)
+        elif k in twins:
+            state, reason = "not_placed", "the second lens file of the same take as %s, which is not placed" % os.path.basename(twins[k][1])
         elif compared:
-            state, reason = "alone", "its sound was compared with %d clip%s of the other cameras and fits none of them" % (len(compared), "" if len(compared) == 1 else "s")
+            state, reason = "not_placed", "its sound was compared with %d clip%s of the other cameras and fits none of them" % (len(compared), "" if len(compared) == 1 else "s")
+        elif others:                                                    # EVERY clip that is not placed says why
+            dur = float(t.get("duration") or 0)
+            if t.get("audio") and dur and dur < avsync.MIN_WINDOW_S:
+                reason = "too short to compare by sound (%.1f s, it needs at least %d s)" % (dur, avsync.MIN_WINDOW_S)
+            elif t.get("audio"):
+                reason = "its sound could not be compared (silent, or no other camera has sound to compare with)"
+            else:
+                reason = _not_placed_reason(v, weak, None, True)
+            state = "not_placed"
         else:
-            state, reason = "alone", ""
+            state, reason = "alone", "no other camera in this session to compare it with"
         now_rows.add(k)
         res = _put("mc", k, state, {"reason": reason, "edges": [], "best": round(weak, 3)}, sig=fp2, note=avsync.wave_note("skipped(the other Mac's media)" if wave_state.get(k) == "skipped" else ("deferred" if wave_state.get(k) else None)), pending=1 if wave_state.get(k) else 0)
         wrote += 1 if res else 0
