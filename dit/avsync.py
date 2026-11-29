@@ -36,7 +36,7 @@ WINDOW_S = 20.0
 MIN_WINDOW_S = 3.0         # the shortest clip or sound file the waveform search will use; below it the result says "too short" (never a silent None)
 SOUND_EXT = {".wav", ".bwf", ".w64", ".aif", ".aiff", ".flac", ".mp3", ".m4a", ".aac"}
 STILL_EXT = metam.STILL_EXT
-NO_AUDIO_DECODE = {".braw", ".r3d", ".arx", ".ari", ".crm"}       # ffmpeg cannot demux these: timecode / slate only (BRAW needs the Blackmagic SDK)
+NO_AUDIO_DECODE = {".r3d", ".arx", ".ari", ".crm"}       # ffmpeg cannot demux these: timecode / slate only. (.braw is NOT in the list: ffmpeg reads its audio stream, the picture is never touched)
 SHARED_FIELDS = ("scene", "shot", "take", "episode", "flag", "circled", "label", "rating", "caption", "comment", "wild", "roomtone", "falsestart")
 _wake = threading.Event()
 SKIPPED = {"n": 0}                                          # worker passes skipped because nothing changed (tests, measurement)
@@ -478,6 +478,8 @@ def sound_info(path):
 
 
 def _read_block(path, info, start, count):
+    if info.get("reader"):                                      # another camera's audio held in memory (dit/camalign.py): float32 (n, 1)
+        return info["reader"](start, count)
     if info.get("coded"):
         got = _coded_audio(path)
         return None if got is None else got[0][start:start + count]
@@ -723,17 +725,23 @@ def _choose(cs, rate, ratio):
     return pick, amb
 
 
-def _rescue(res, fps, info, apath, rate, L, r, dec, d, bps, spans, wins, conf_c, ratio):
+def _rescue(res, fps, info, apath, rate, L, r, dec, d, bps, spans, wins, conf_c, ratio, floor=0.10, strict=False):
     """The whole-clip curve says 'a decent peak, but the runner-up is close' (a song heard through a room microphone). Try the five best shifts: each one is checked by aligning the
     evenly spaced stretches of the camera on their own; the share of ALL stretches that agree is its score, and `_choose` keeps the whole-clip winner on a tie. Writes the offset, confidence, drift and the counts into `res` and returns True when the
     stretches raise the confidence above the whole-clip one."""
     cs = []
-    for lag_i, ncc_i in [c for c in _top_peaks(L, r, WIN_CANDS, int(bps * 1.0) // dec + 1) if c[1] >= max(0.10, 0.5 * float(np.nanmax(r)))]:
+    for lag_i, ncc_i in [c for c in _top_peaks(L, r, WIN_CANDS, int(bps * 1.0) // dec + 1) if c[1] >= max(floor, 0.5 * float(np.nanmax(r)))]:
         ag = _agree(info, apath, rate, lag_i * dec * d, spans, wins)
         cs.append({"off": lag_i * dec * d, "ncc": ncc_i, "ag": ag, "share": (len(ag["inb"]) / float(ag["total"])) if ag["n"] >= 3 else 0.0, "conf": ag["conf"]})
     if not cs:
         return False
     pick, amb = _choose(cs, rate, ratio)
+    if strict and not amb:                                         # camera against camera: material that repeats EXACTLY (a sampled loop, a looped backing track) fits at every repeat. Another shift at which at least two stretches
+        for c in cs:                                               # fit and nearly all of those that fit agree is not luck: the clips cannot say which repeat they are on, so nothing is placed
+            n_c, g_c = c["ag"]["n"], len(c["ag"]["inb"])
+            if c is not pick and n_c >= 2 and g_c >= 2 and g_c >= 0.8 * n_c:
+                amb = "ambiguous: check. The sound fits at %.3f s and at %.3f s, which repeat in the music, and neither leads clearly" % (pick["off"] / float(rate), c["off"] / float(rate))
+                break
     res["alts"] = [{"shift_s": round(c["off"] / float(rate), 3), "ncc": round(c["ncc"], 3), "agree": len(c["ag"]["inb"]), "n": c["ag"]["n"], "total": c["ag"]["total"], "conf": c["conf"]} for c in cs]
     conf_p = min(pick["conf"], 0.45) if amb else pick["conf"]
     if amb:
@@ -760,7 +768,7 @@ def _rescue(res, fps, info, apath, rate, L, r, dec, d, bps, spans, wins, conf_c,
     return True
 
 
-def wave_align(v, vpath, a, apath, want_drift=True):
+def wave_align(v, vpath, a, apath, want_drift=True, x=None):
     """Waveform alignment of the camera's own audio against a sound file, nothing else (no timecode, date or name): {a_at_v0 (the sound file's sample at the clip's first frame; negative = the
     file starts after the picture), conf, z, ncc, ratio, z_fine, window_start_s, drift_samples / drift_ppm / drift_frames / drift_flag, audio_tracks}. None when either side has no usable audio.
     Coarse: the camera's WHOLE audio (not a head) against the WHOLE file at every shift where they overlap, so a camera that rolled long before or after the recorder is found. Fine: GCC-PHAT
@@ -768,23 +776,25 @@ def wave_align(v, vpath, a, apath, want_drift=True):
     if not HAVE_NP:
         return None
     ext = os.path.splitext(v["rel"])[1].lower()
-    if ext in NO_AUDIO_DECODE or not (v["m"].get("technical") or {}).get("audio"):
+    if x is None and (ext in NO_AUDIO_DECODE or not (v["m"].get("technical") or {}).get("audio")):
         return None
-    info = sound_info(apath)
+    # `x` (dit/camalign.py): camera against CAMERA. {cam: (env, peak, seconds, spans, stretches) of the first camera, info: the other camera's audio as a sound-file dict with a `reader`,
+    # we: its (env, peak), wins: stretches of the first camera cut at given spans, hz: the coarse envelope rate}: everything below is then the very same search, tie-break and confidence rule
+    info = x["info"] if x else sound_info(apath)
     if not info.get("ok") or not info.get("frames"):
         return None
     rate = info["format"]["rate"]
-    cam = camera_env(v, vpath, rate)
+    cam = x["cam"] if x else camera_env(v, vpath, rate)
     if cam is None:
         return None
     ecs, peak, cdur, gspans, gwins = cam
     if peak < 1e-4:
         return {"conf": 0.0, "z": 0.0, "note": "the camera audio is silent"}
-    we = wave_env(a, apath)
+    we = x["we"] if x else wave_env(a, apath)
     if we is None:
         return None
     ews = we[0]
-    d = max(1, int(round(rate / COARSE_HZ)))
+    d = max(1, int(round(rate / (x["hz"] if x else COARSE_HZ))))
     bps = rate / float(d)                                           # bins per second
     short = min(len(ecs[0]), len(ews[0]))
     if short < MIN_WINDOW_S * bps:
@@ -793,7 +803,7 @@ def wave_align(v, vpath, a, apath, want_drift=True):
     dec = max(1, int(math.ceil((len(ecs[0]) + len(ews[0])) / 8e6)))      # a very long pair is searched at 1/dec of the resolution first
     best = None
     for fi, fname in enumerate(("hp", "abs")):                      # two views of the same sound; the one in which the two files agree best decides (a synthetic noise floor can hide one, a rumble the other)
-        fx, fy = _feat(ews[fi]), _feat(ecs[fi])
+        fx, fy = (x["feat_y"][fi], x["feat_x"][fi]) if x and x.get("feat_x") else (_feat(ews[fi]), _feat(ecs[fi]))
         if dec > 1:
             fx, fy = fx[:len(fx) // dec * dec].reshape(-1, dec).mean(axis=1), fy[:len(fy) // dec * dec].reshape(-1, dec).mean(axis=1)
         L, r = _xcorr_masked(fx, fy, max(1, minov // dec))
@@ -811,8 +821,8 @@ def wave_align(v, vpath, a, apath, want_drift=True):
            "drift_frames": None, "drift_flag": False, "overlap_s": None, "audio_tracks": ("mix of %d mono tracks" % _audio_tracks(v)) if _audio_tracks(v) else None}
     t0, t1 = max(0.0, -off / rate), min(cdur, (info["frames"] - off) / rate)
     res["overlap_s"] = round(max(0.0, t1 - t0), 1)
-    if conf_c < MATCH_MIN and ncc >= WIN_PRE_NCC and t1 - t0 >= 3.0 and any(w is not None for w in gwins):
-        ag = _rescue(res, (v["m"].get("technical") or {}).get("fps") or 25, info, apath, rate, Lc, rc, dec, d, bps, gspans, gwins, conf_c, ratio)       # a correlation that is decent but not alone at its height: music, a repeating beat
+    if conf_c < MATCH_MIN and ncc >= (x["pre_ncc"] if x and "pre_ncc" in x else WIN_PRE_NCC) and t1 - t0 >= 3.0 and any(w is not None for w in gwins):
+        ag = _rescue(res, (v["m"].get("technical") or {}).get("fps") or 25, info, apath, rate, Lc, rc, dec, d, bps, gspans, gwins, conf_c, ratio, (x["floor"] if x and "floor" in x else 0.10), bool(x))       # a correlation that is decent but not alone at its height: music, a repeating beat
         if ag:
             return res
     if conf_c <= 0.0 or t1 - t0 < 3.0:
@@ -834,7 +844,7 @@ def wave_align(v, vpath, a, apath, want_drift=True):
         w_b = int(min(10.0, q - 0.5) * bps)
         st_b = _loudest(guide, int((t1 - q) * bps), int((t1 - 0.5) * bps), w_b)
         spans.append((st_b / bps, w_b / bps))
-    wins = _cam_windows(v, vpath, rate, spans)
+    wins = x["wins"](spans) if x else _cam_windows(v, vpath, rate, spans)
     t_a = st_a / bps
     fa = _fine(wins[0], info, apath, rate, off, t_a, pad)
     fb, t_b, wide = None, (st_b / bps if two else None), int(DRIFT_PAD_S * rate)

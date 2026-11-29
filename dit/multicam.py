@@ -9,17 +9,18 @@ Times are samples at 48000 on the group's own timeline, the earliest camera at 0
 Nothing here edits a media file."""
 from __future__ import annotations
 import hashlib, json, logging, os, threading
-from . import avsync, db, names, syncstatus, tc as tcm, audit
+from . import avsync, camalign, db, names, syncstatus, tc as tcm, audit
 
 log = logging.getLogger("dit.multicam")
 G_RATE = 48000
 VERSION = 2                       # bump when the alignment method changes (invalidates cached pair results)
 TC_ONLY_CAP = 0.45                # a timecode-only link the sound or the clip dates disagree with stays below avsync.MATCH_MIN (0.5): it is not grouped
 MAX_PER_CLIP = 4                  # candidate partners per clip
-MAX_PAIRS_PER_PROJECT = 400       # hard cap of audio comparisons per sweep of a project
+MAX_PAIRS_PER_PROJECT = 20000     # hard cap of audio comparisons per sweep of a project (every clip against every clip of the other cameras: 200 clips are 20,000 pairs)
 _pair_cache: dict = {}
 _lock = threading.RLock()
 _seen_fp: dict = {}
+_sweep_lock = threading.Lock()
 
 
 # ------------------------------------------------------------------------------------------------------------------------------ camera to camera alignment (M1)
@@ -85,13 +86,19 @@ def cam_align(va, pa, vb, pb, rate=G_RATE):
     for v in (va, vb):
         if os.path.splitext(v["rel"])[1].lower() in avsync.NO_AUDIO_DECODE or not (v["m"].get("technical") or {}).get("audio"):
             return None
-    r = _find(va, pa, vb, pb, rate)
-    if r and r["conf"] >= avsync.MATCH_MIN:
-        return {"b_at_a0": r["y_at_x0"], "conf": r["conf"], "z": r["z"], "rate": rate}
-    r2 = _find(vb, pb, va, pa, rate)
-    if r2 and (r is None or r2["conf"] > r["conf"]):
-        return {"b_at_a0": -r2["y_at_x0"], "conf": r2["conf"], "z": r2["z"], "rate": rate}
-    return {"b_at_a0": r["y_at_x0"], "conf": r["conf"], "z": r["z"], "rate": rate} if r else None
+    # 2026-11-29: the same search as camera against recorder (dit/camalign.py): whole clip against whole clip at every shift, the evenly spaced stretches, the tie-break and the
+    # 'ambiguous: check' state. (It used to look for a loud stretch of one clip in the first 180 s of the other, with a confidence that did not separate right from wrong.)
+    ca, cb = camalign.audio_of(va, pa), camalign.audio_of(vb, pb)
+    if ca is None or cb is None:
+        return None
+    r = camalign.align(va, ca, vb, cb)
+    if not r or "b_at_a0" not in r:
+        return None
+    out = {"b_at_a0": r["b_at_a0"], "conf": r.get("conf", 0.0), "z": r.get("z"), "rate": G_RATE}
+    for k in ("ambiguous", "ncc", "ratio", "agree", "n_win", "drift_frames", "drift_flag", "drift_ppm", "overlap_s"):
+        if r.get(k) is not None:
+            out[k] = r[k]
+    return out
 
 
 def recorder_derived(la, lb):
@@ -130,7 +137,7 @@ def _dates_apart(a, b, da, db_):
 def edge(a, b, la, lb, audio_ok=True, budget=None):
     """Evidence that cameras a and b shot the same time: {d (start(b) - start(a), samples at 48000), conf, method, notes, wave: ran|skipped|none, reason?} or None when there is no
     evidence at all. Strongest first: shared recorder link, timecode (checked against the waveform), waveform alone."""
-    key = (a["m"].get("checksum", {}).get("value") or a["key"], b["m"].get("checksum", {}).get("value") or b["key"], VERSION, _tc_trusted())
+    key = (a["m"].get("checksum", {}).get("value") or a["key"], a["rel"], b["m"].get("checksum", {}).get("value") or b["key"], b["rel"], VERSION, _tc_trusted())      # the file name too: two different files of one size written in the same second share an 'inplace:size:time' checksum
     with _lock:
         if key in _pair_cache and _pair_cache[key].get("wave") != "skipped":
             return _pair_cache[key]
@@ -196,7 +203,7 @@ def edge(a, b, la, lb, audio_ok=True, budget=None):
                 res["conf"] = min(res["conf"], TC_ONLY_CAP)
                 res["tc_only_rejected"] = True
         elif wv:
-            res = {"d": wd, "conf": wv["conf"], "method": "waveform", "notes": [], "wave": wave, "weak": True}
+            res = {"d": wd, "conf": wv["conf"], "method": "waveform", "notes": ([wv["ambiguous"]] if wv.get("ambiguous") else []), "wave": wave, "weak": True}
         elif wave in ("skipped", "deferred"):
             res = {"d": None, "conf": 0.0, "method": None, "notes": [], "wave": wave}
     if res is None:
@@ -336,10 +343,13 @@ def candidates(vids, dates):
                 c = _cheap_f(fa, fb, tc_trust)
                 if c:
                     sc.append((c, fb["v"]))
-            if not sc and fa["audio"]:                           # nothing cheap to go on: the closest clips of the same day that have audio, a few only
-                sc = [(1, fb["v"]) for fb in [f for f in pl["same_day_audio"] if f is not fa and f["lab"] != fa["lab"]][:3]]
             sc.sort(key=lambda t: (-t[0], t[1]["job_id"], t[1]["rel"]))
-            out[a["key"]] = sc[:MAX_PER_CLIP]
+            sc = sc[:MAX_PER_CLIP]
+            if fa["audio"]:                                       # camera against camera works on SOUND, like camera against recorder: every clip of every other camera that has audio is
+                have = {x[1]["key"] for x in sc}                  # a candidate, whatever its date, timecode or shoot day (the clocks of cameras are often wrong, and a clock is not evidence of sound)
+                sc += sorted(((1, fb["v"]) for fb in facts if fb is not fa and fb["audio"] and fb["lab"] != fa["lab"] and fb["v"]["key"] not in have),
+                             key=lambda t: (t[1]["job_id"], t[1]["rel"]))
+            out[a["key"]] = sc
     return out
 
 
@@ -355,18 +365,49 @@ def _find_root(p, x):
     return x
 
 
-def build_groups(vids, edges, links_of, fps_of=None):
+OVERLAP_TOL_S = 1.0               # two clips of ONE camera cannot be on the timeline at the same time: an edge that would put them more than this on top of each other is refused
+
+
+def _camera_overlap(posa, posb, nodes, shift):
+    """Do two components, the second moved by `shift` samples, put two clips of ONE camera on top of each other? -> (keyA, keyB, seconds) of the worst or None."""
+    worst = None
+    tol = OVERLAP_TOL_S * G_RATE
+    for ka, pa in posa.items():
+        la = _norm_label(angle_of(nodes[ka]))
+        da = float((nodes[ka]["m"].get("technical") or {}).get("duration") or 0) * G_RATE
+        for kb, pb in posb.items():
+            if _norm_label(angle_of(nodes[kb])) != la:
+                continue
+            pb2 = pb + shift
+            db_ = float((nodes[kb]["m"].get("technical") or {}).get("duration") or 0) * G_RATE
+            ov = min(pa + da, pb2 + db_) - max(pa, pb2)
+            if ov > tol and (worst is None or ov > worst[2] * G_RATE):
+                worst = (ka, kb, ov / G_RATE)
+    return worst
+
+
+def build_groups(vids, edges, links_of, fps_of=None, no_overlap=False, refused_out=None):
     """vids: video clip dicts; edges: {(ka, kb): edge dict with d = start(kb) - start(ka)}; links_of: {vkey: [recorder links]}.
-    -> (groups, leftovers). A group = {members: {vkey: start_samples}, tree_edges, dropped, notes, anchor}."""
+    -> (groups, leftovers). A group = {members: {vkey: start_samples}, tree_edges, dropped, notes, anchor}.
+    no_overlap (the automatic grouping): an edge that would put two clips of one camera on top of each other is refused (the more certain edges were taken first), and said so."""
     nodes = {v["key"]: v for v in vids}
     cand = [(e["conf"], ka, kb, e) for (ka, kb), e in edges.items() if e and e.get("d") is not None and e["conf"] >= avsync.MATCH_MIN and ka in nodes and kb in nodes]
     cand.sort(key=lambda t: (-t[0], t[1], t[2]))
     parent = {k: k for k in nodes}
-    tree, rest = [], []
+    cpos = {k: {k: 0} for k in nodes}                              # per component root: member -> start (samples) on the component's own timeline
+    tree, rest, refused = [], [], []
     for conf, ka, kb, e in cand:
         ra, rb = _find_root(parent, ka), _find_root(parent, kb)
         if ra != rb:
+            shift = cpos[rb][kb] - e["d"] - cpos[ra][ka]           # ra's members move by this to sit where the edge says (start(kb) - start(ka) = d)
+            if no_overlap:
+                bad = _camera_overlap(cpos[rb], cpos[ra], nodes, shift)
+                if bad:
+                    refused.append((ka, kb, e, bad))
+                    continue
             parent[ra] = rb
+            for k, p in cpos.pop(ra).items():                       # ra's members join rb's timeline
+                cpos[rb][k] = p + shift
             tree.append((ka, kb, e))
         else:
             rest.append((ka, kb, e))
@@ -403,6 +444,15 @@ def build_groups(vids, edges, links_of, fps_of=None):
                     msg = "%s and %s disagree by %.2f s through the other cameras" % (angle_of(nodes[ka]), angle_of(nodes[kb]), abs(pred - e["d"]) / G_RATE)
                     notes[ka].append(msg); notes[kb].append(msg)
         groups.append({"members": pos, "tree": tree, "notes": notes, "dropped": dropped, "edges": {k: [] for k in members}})
+    for ka, kb, e, bad in refused:
+        msg = "%s and %s fit by sound, but that would put %s and %s of one camera %.0f s on top of each other, so they are not placed together" % (
+            os.path.basename(ka[1]), os.path.basename(kb[1]), os.path.basename(bad[0][1]), os.path.basename(bad[1][1]), bad[2])
+        for g in groups:
+            for k in (ka, kb):
+                if k in g["notes"]:
+                    g["notes"][k].append(msg)
+        if refused_out is not None:
+            refused_out.append((ka, kb, msg))
     in_group = {k for g in groups for k in g["members"]}
     return groups, [k for k in nodes if k not in in_group]
 
@@ -535,9 +585,28 @@ def sweep(project_id=None, audio_ok=True, force=False, clips=None):
         return 0
     clips = avsync.load_clips(project_id) if clips is None else clips
     wrote = 0
-    for pid in sorted({c["project_id"] for c in clips}):
-        wrote += _sweep_project(pid, [c for c in clips if c["project_id"] == pid], audio_ok, force)
+    with _sweep_lock:                                               # one camera-to-camera sweep at a time (the worker and the Sync button must not both read every clip)
+        for pid in sorted({c["project_id"] for c in clips}):
+            wrote += _sweep_project(pid, [c for c in clips if c["project_id"] == pid], audio_ok, force)
     return wrote
+
+
+def _lens_twins(vids):
+    """{(job, rel) of a second lens file: (job, rel) of the first} for the takes dit/takes.py calls 'lens files' (Insta360 _00_ / _10_: one recording, two lenses, the same sound)."""
+    from . import takes
+    out, by_job = {}, {}
+    for v in vids:
+        by_job.setdefault(v["job_id"], []).append(v)
+    for jid, lst in by_job.items():
+        try:
+            tks = takes.group([{"rel": v["rel"], "size": v["m"].get("size") or 0, "tech": v["m"].get("technical") or {}} for v in lst])
+        except Exception:
+            continue
+        for tk in tks:
+            if tk.get("kind") == "lens files" and len(tk["members"]) > 1:
+                for m in tk["members"][1:]:
+                    out[(jid, m)] = (jid, tk["members"][0])
+    return out
 
 
 def _locked_keys(project_id):
@@ -578,10 +647,18 @@ def _sweep_project(pid, clips, audio_ok, force=False):
         if not force and _seen_fp.get(pid) == fp2:
             return 0
     dates = {r["id"]: r["date"] for r in db.q("SELECT id,date FROM shoot_day WHERE project_id=?", (pid,))}
-    cand = candidates(vids, dates)
+    twins = _lens_twins(vids)                                       # the second lens file of a 360 take (Insta360 _00_ / _10_) is the same recording: it follows its leader and is never compared on its own
     nodes = {v["key"]: v for v in vids}
+    prim = [v for v in vids if v["key"] not in twins]
+    cand = candidates(prim, dates)
     edges, best_conf, wave_state = {}, {}, {}
     budget = [MAX_PAIRS_PER_PROJECT]
+    if audio_ok and avsync.HAVE_NP:
+        try:                                                        # every clip's audio is read ONCE (a few at a time), then all the pairs are compared from memory
+            camalign.prefetch([(v, avsync.media_path(*v["key"])) for v in prim if (v["m"].get("technical") or {}).get("audio") and os.path.splitext(v["rel"])[1].lower() not in avsync.NO_AUDIO_DECODE
+                               and avsync.media_path(*v["key"]) and len(cand.get(v["key"], [])) > 0])
+        except Exception:
+            log.exception("camera audio read")
     for ka, lst in sorted(cand.items()):
         for _s, b in lst:
             kk = tuple(sorted((ka, b["key"])))
@@ -596,7 +673,18 @@ def _sweep_project(pid, clips, audio_ok, force=False):
                     if e.get("wave") in ("skipped", "deferred"):
                         wave_state[k] = e["wave"]
     fps_of = {k: float((v["m"].get("technical") or {}).get("fps") or 25) for k, v in nodes.items()}
-    groups, left = build_groups(vids, {k: e for k, e in edges.items() if e}, links_of, fps_of)
+    refused: list = []
+    groups, left = build_groups(prim, {k: e for k, e in edges.items() if e}, links_of, fps_of, no_overlap=True, refused_out=refused)
+    refused_msg = {}
+    for ka, kb, msg in refused:
+        refused_msg.setdefault(ka, msg)
+        refused_msg.setdefault(kb, msg)
+    for g in groups:                                                # a lens file of a take sits where its leader sits
+        for fk, lk in twins.items():
+            if lk in g["members"]:
+                g["members"][fk] = g["members"][lk]
+                g["notes"][fk] = ["the second lens file of the same take as %s: placed with it" % os.path.basename(lk[1])]
+    left = list(left) + [fk for fk, lk in twins.items() if lk in left]
     wrote = 0
     prev_eff = effective(pid)
     now_rows = set()
@@ -644,17 +732,25 @@ def _sweep_project(pid, clips, audio_ok, force=False):
         v = nodes[k]
         if k in [tuple(r) for r in now_rows]:
             continue
-        others = [x for x in vids if x["key"] != k and _norm_label(angle_of(x)) != _norm_label(angle_of(v)) and x["day_id"] == v["day_id"]]
+        others = [x for x in vids if x["key"] != k and _norm_label(angle_of(x)) != _norm_label(angle_of(v))]
         t = v["m"].get("technical") or {}
         had_cand = bool(cand.get(k)) and any(edges.get(tuple(sorted((k, b["key"])))) for _s, b in cand.get(k, []))
         weak = best_conf.get(k, 0)
         no_proof = (not t.get("audio") and not t.get("timecode"))
-        if wave_state.get(k):
+        compared = [b for _s, b in cand.get(k, []) if edges.get(tuple(sorted((k, b["key"])))) is not None and (edges[tuple(sorted((k, b["key"])))] or {}).get("wave") == "ran"]
+        amb = next((n for kk, e in edges.items() if e and k in kk for n in (e.get("notes") or []) if str(n).startswith("ambiguous")), None)
+        if k in refused_msg:
+            state, reason = "not_placed", refused_msg[k]
+        elif amb:
+            state, reason = "not_placed", amb
+        elif wave_state.get(k):
             state, reason = "not_placed", _not_placed_reason(v, weak, wave_state[k], bool(others))
         elif had_cand and weak >= avsync.CAND_MIN:
             state, reason = "not_placed", _not_placed_reason(v, weak, None, True)
         elif no_proof and others:
             state, reason = "not_placed", _not_placed_reason(v, weak, None, True)
+        elif compared:
+            state, reason = "alone", "its sound was compared with %d clip%s of the other cameras and fits none of them" % (len(compared), "" if len(compared) == 1 else "s")
         else:
             state, reason = "alone", ""
         now_rows.add(k)

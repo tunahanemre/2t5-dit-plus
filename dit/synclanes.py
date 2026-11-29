@@ -402,6 +402,7 @@ def _place_starts(clips, groups, idx, by_key):
         return changed
     tc_set = set(known)
     done_sound = set()
+    island = set()                                                  # clips placed only by camera-to-camera sound: their start already is a position on the page (no day offset)
     for _ in range(8):
         before = len(known)
         sounds_from_known_pictures()
@@ -409,19 +410,28 @@ def _place_starts(clips, groups, idx, by_key):
         groups_for_the_rest()
         if len(known) == before:
             break
-    # a group none of whose members is placed by time or link keeps the old behavior: lined up from its anchor on that member's own (untrusted) time
-    for gid in sorted(groups):
+    # A group none of whose members is placed by time or link (cameras lined up by their sound alone, no recorder, clocks that mean nothing) is an ISLAND: its members sit exactly where the
+    # sound says relative to each other, and they count as synced. Where the island sits on the page is not known, so the islands are laid one after the other, the earliest first (by
+    # the clock of the member that starts first, only to order them), 30 s apart, after whatever the clocks did place.
+    free = [gid for gid in sorted(groups) if not any((m["vjob"], m["vrel"]) in known for m in groups[gid]["members"])]
+    own = {}
+    for gid in free:
+        first = min(groups[gid]["members"], key=lambda m: (m["start_samples"], m["vjob"], m["vrel"]))
+        own[gid] = (starts.get((first["vjob"], first["vrel"])) is None, starts.get((first["vjob"], first["vrel"])) or 0.0, gid)
+    base = max([starts[k] + float((by_key[k]["m"].get("technical") or {}).get("duration") or 0) for k in known if k in starts and k in by_key], default=None)
+    cursor = 0.0 if base is None else base + 60.0
+    for gid in sorted(free, key=lambda g_: own[g_]):
         g = groups[gid]
-        if any((m["vjob"], m["vrel"]) in known for m in g["members"]):
+        if not g["members"]:
             continue
-        anc = tuple(g["anchor"]) if g.get("anchor") else None
-        anchor = next((m for m in g["members"] if (m["vjob"], m["vrel"]) == anc), None) or (g["members"][0] if g["members"] else None)
-        if anchor and starts.get((anchor["vjob"], anchor["vrel"])) is not None:
-            zero = starts[(anchor["vjob"], anchor["vrel"])] - anchor["start_samples"] / multicam.G_RATE
-            for m in g["members"]:
-                if (m["vjob"], m["vrel"]) in starts:
-                    starts[(m["vjob"], m["vrel"])] = zero + m["start_samples"] / multicam.G_RATE
-    return starts, known
+        for m in g["members"]:
+            k = (m["vjob"], m["vrel"])
+            if k in by_key:
+                starts[k] = cursor + m["start_samples"] / multicam.G_RATE
+                known.add(k)
+                island.add(k)
+        cursor += max(m["start_samples"] / multicam.G_RATE + float(m.get("dur_s") or 0) for m in g["members"]) + 30.0
+    return starts, known, island
 
 
 def model(pid, day_id=None, roster=False):
@@ -453,7 +463,7 @@ def model(pid, day_id=None, roster=False):
     tmap = take_map(allc)
     thumbs = thumb_paths(pid)
     by_key = {c["key"]: c for c in allc}
-    starts, known = _place_starts(clips, groups, idx, by_key)
+    starts, known, island = _place_starts(clips, groups, idx, by_key)
     dev_track = _bound_devices(clips, cam_audio, on_tracks) if fixed else {}
     tracks = {"video": collections.OrderedDict(), "sound": collections.OrderedDict()}
     no_track, no_match, blocks = [], [], []
@@ -501,7 +511,17 @@ def model(pid, day_id=None, roster=False):
                 st = "candidates"
             else:
                 st = "no_match" if has_video else "not_synced"
+        gid = member_of.get(c["key"])
+        if kind == "video" and gid and st in ("not_synced", "no_match", "candidates") and c["key"] in island:
+            st = "matched"                                          # lined up with other cameras by their sound (no recorder, no clock): matched to them, and said so in its links
+            mine = next((m for m in groups[gid]["members"] if (m["vjob"], m["vrel"]) == c["key"]), None)
+            for ed in (mine or {}).get("edges") or []:
+                w = ed.get("with") or [None, ""]
+                links.append({"key": "%s|%s" % (w[0], w[1]), "name": os.path.basename(str(w[1])), "method": "camera sound" if ed.get("method") in (None, "waveform") else ed.get("method"), "confidence": ed.get("conf"),
+                              "offset_frames": None, "offset_samples": ed.get("samples"), "drift_frames": None, "drift_ppm": None, "pair": None, "lane": None, "locked": False, "camera": True})
         reason = (unm.get(c["key"]) or {}).get("reason") if st == "no_match" else None
+        if kind == "video" and not reason and st in ("not_synced", "no_match") and (singles.get(c["key"]) or {}).get("reason"):
+            reason = singles[c["key"]]["reason"]                    # camera against camera said why: compared with N clips and fits none, or 'ambiguous: check', or it would stack one camera
         if st == "candidates":                                      # why it is only a candidate: the music repeats ("ambiguous: check ..."), or the match is weak (best 0.31, needs 0.50)
             try:
                 reason = syncstatus.video_reason(c, e) if kind == "video" else syncstatus.sound_reason(c, info, has_video)
@@ -532,7 +552,7 @@ def model(pid, day_id=None, roster=False):
             blk["take"] = {"id": "%d|%s" % (c["job_id"], tk["id"]), "kind": tk["kind"], "parts": len(tk["members"]), "leader": tk["members"][0] == c["rel"], "basis": tk["basis"]}
         s0 = starts.get(c["key"])
         if s0 is not None:
-            blk["start_s"] = round((days.get(c["day_id"], 1) - 1) * 86400 + s0, 3)
+            blk["start_s"] = round((0 if c["key"] in island else (days.get(c["day_id"], 1) - 1) * 86400) + s0, 3)
         blk["sync_start_s"] = blk["start_s"]                   # where the sync puts the clip; start_s is where it is shown (a kept layout or an end placement can differ)
         blk["unsynced"] = st in UNSYNCED                       # the page paints these red, once a Sync has tried them (attempted), grey before
         blk["attempted"] = True if tried is None else ((c["job_id"], c["rel"]) in tried)
@@ -844,6 +864,10 @@ def sync_now(pid, ctx="sp", body=None):
     m_pre = model(pid, roster=roster)
     seen = _SHOWN.get(pid)                                                   # what the page last showed; the background sweep may already have placed clips since (or before) the press
     done = avsync.sweep(pid, audio_ok=True, limit=10 ** 6)
+    try:
+        done += multicam.sweep(pid, audio_ok=True)                           # camera against camera, by sound (one sweep at a time; nothing is redone when nothing changed)
+    except Exception:
+        log.exception("camera to camera sweep")
     o, _has = get_opts(pid)
     m_mid = model(pid, roster=roster)
     for kind in KINDS:

@@ -92,7 +92,8 @@ def test_the_camera_audio_is_read_once_per_clip_and_the_offsets_are_unchanged(sp
     orig = avsync.camera_stream
 
     def counting(v, path, rate):
-        passes.append(os.path.basename(path))
+        if rate == 48000:                                          # camera against recorder (camera against camera reads at 16 kHz, once per clip: tests/test_syncplus_cam2cam.py)
+            passes.append(os.path.basename(path))
         return orig(v, path, rate)
     monkeypatch.setattr(avsync, "camera_stream", counting)
     avsync._cam_cache.clear()
