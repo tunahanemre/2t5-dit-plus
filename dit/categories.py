@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 from . import meta
 
-AUDIO_EXT = {".wav", ".mp3", ".aac", ".m4a", ".bwf", ".aif", ".aiff", ".flac"}
+AUDIO_EXT = {".wav", ".mp3", ".aac", ".m4a", ".bwf", ".aif", ".aiff", ".flac", ".caf"}
 DOC_EXT = {".pdf", ".txt", ".rtf", ".doc", ".docx", ".xls", ".xlsx", ".csv", ".html", ".htm", ".md", ".pages", ".numbers", ".odt"}
 PROXY_DIRS = {"proxy", "proxies", "transcoded", "transcodes", "clip_proxy", "sub", "lrv_proxy"}
 PROXY_EXT = {".lrv"}

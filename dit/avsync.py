@@ -1300,7 +1300,8 @@ def link_index(eff=None):
         for c in e["cands"]:
             ak = (c["ajob"], c["arel"])
             sound.setdefault(ak, {"state": "candidates", "locked": False, "links": [], "cands": []})
-            sound[ak]["cands"].append({"score": c["score"], "method": c.get("method"), "pair": pair_id(k, ak), "other": {"job_id": k[0], "rel": k[1], "name": vname, "kind": "video"}})
+            sound[ak]["cands"].append({"score": c["score"], "method": c.get("method"), "pair": pair_id(k, ak), "other": {"job_id": k[0], "rel": k[1], "name": vname, "kind": "video"},
+                                       **({"ambiguous": c["ambiguous"]} if c.get("ambiguous") else {})})
     for ak, i in sound.items():
         i["state"] = "matched" if i["links"] else ("candidates" if i["cands"] else "unmatched")
     return {"video": video, "sound": sound}

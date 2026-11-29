@@ -502,6 +502,11 @@ def model(pid, day_id=None, roster=False):
             else:
                 st = "no_match" if has_video else "not_synced"
         reason = (unm.get(c["key"]) or {}).get("reason") if st == "no_match" else None
+        if st == "candidates":                                      # why it is only a candidate: the music repeats ("ambiguous: check ..."), or the match is weak (best 0.31, needs 0.50)
+            try:
+                reason = syncstatus.video_reason(c, e) if kind == "video" else syncstatus.sound_reason(c, info, has_video)
+            except Exception:
+                log.exception("candidate reason")
         gid = member_of.get(c["key"])
         path = avsync.media_path(c["job_id"], c["rel"])
         from . import syncplus
