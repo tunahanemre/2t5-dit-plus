@@ -112,7 +112,69 @@ def read_block(path, info, start, count):
 # input is read in 4 KB pieces. An MP4 / MOV that interleaves its audio in small pieces (an Insta360 .insv: one piece per frame) is otherwise read 32 KB per piece, 8 times the audio
 # it holds (measured 2026-11-29: 20 s of an .insv = 21.8 MB read, 4.5 MB with this; the decoded samples are the same). For the video containers whose stream facts sit in the
 # header (mov / mp4 family) the stream probe stops after 32 KB instead of reading a whole picture frame or two (about 5 MB of a ProRes clip) for nothing.
-AUDIO_ONLY_IN = ["-blocksize", "4096"]
+import contextlib, plistlib, threading
+_DRIVES: dict = {}                                  # st_dev -> {"key": whole-disk name or st_dev, "ssd": True / False / None}
+_SLOTS: dict = {}                                   # drive key -> Semaphore
+_dlock = threading.Lock()
+SSD_PARALLEL = int(os.environ.get("DIT_SSD_READERS", "3"))   # readers at once on a solid-state drive; a spinning or unknown drive gets ONE
+
+
+def drive_of(path):
+    """-> {key, ssd} of the physical drive that holds `path`: the whole-disk device (disk4 for /dev/disk4s2), so two volumes of one disk count as one drive. ssd is None when the system
+    does not say (many USB drives): such a drive is treated as spinning."""
+    try:
+        dev = os.stat(path).st_dev
+    except OSError:
+        return {"key": "?", "ssd": None}
+    with _dlock:
+        if dev in _DRIVES:
+            return _DRIVES[dev]
+    info = {"key": "dev%d" % dev, "ssd": None}
+    try:                                                         # the volume's block device (/dev/disk4s2 has this st_rdev): its whole disk is disk4
+        import glob, re
+        for nd in glob.glob("/dev/disk*"):
+            if os.stat(nd).st_rdev == dev:
+                m = re.match(r"/dev/(disk\d+)", nd)
+                if m:
+                    info["key"] = m.group(1)
+                    break
+    except OSError:
+        pass
+    if not os.environ.get("PYTEST_CURRENT_TEST"):               # solid state or not, as the system says (a USB drive often says nothing: None = treated as spinning)
+        try:
+            r = subprocess.run(["/usr/sbin/diskutil", "info", "-plist", info["key"] if info["key"].startswith("disk") else path], capture_output=True, timeout=8)
+            d = plistlib.loads(r.stdout) if r.returncode == 0 else {}
+            if isinstance(d.get("SolidState"), bool):
+                info["ssd"] = d["SolidState"]
+        except Exception:
+            pass
+    with _dlock:
+        _DRIVES[dev] = info
+    return info
+
+
+@contextlib.contextmanager
+def drive_slot(path):
+    """Audio reads from ONE physical drive run one at a time (a spinning drive asked for several files at once seeks back and forth and reads a few MB/s); different drives, and a
+    solid-state one up to SSD_PARALLEL, run in parallel."""
+    d = drive_of(path)
+    with _dlock:
+        sem = _SLOTS.setdefault(d["key"], threading.Semaphore(SSD_PARALLEL if d["ssd"] else 1))
+    with sem:
+        yield d
+
+
+def read_blocksize(path):
+    """Bytes per read for the audio of a camera file. 4 KB where reads are cheap to scatter (solid state), SPIN_BLOCK on a spinning or unknown drive. DIT_AUDIO_BLOCKSIZE overrides (measurement)."""
+    env = os.environ.get("DIT_AUDIO_BLOCKSIZE")
+    if env:
+        return int(env)
+    return 4096 if drive_of(path)["ssd"] else SPIN_BLOCK.get(os.path.splitext(path)[1].lower(), SPIN_BLOCK_DEFAULT)
+
+
+SPIN_BLOCK = {}                                       # per container, from measurement on a spinning drive (see the read-order report); empty = the default
+SPIN_BLOCK_DEFAULT = 4096
+AUDIO_ONLY_IN = ["-blocksize", "4096"]              # kept for callers that name it; _ff_cmd asks read_blocksize()
 LEAN_PROBE_IN = ["-probesize", "32768", "-analyzeduration", "0"]
 LEAN_PROBE_EXT = {".mov", ".mp4", ".m4v", ".insv", ".braw", ".360", ".glv", ".lrv"}
 
@@ -125,7 +187,7 @@ def _ff_cmd(ff, path, rate, mono, start, dur, tracks):
         cmd += ["-ss", "%.4f" % start]
     if dur:
         cmd += ["-t", "%.4f" % dur]
-    cmd += AUDIO_ONLY_IN + (LEAN_PROBE_IN if os.path.splitext(path)[1].lower() in LEAN_PROBE_EXT else [])
+    cmd += ["-blocksize", str(read_blocksize(path))] + (LEAN_PROBE_IN if os.path.splitext(path)[1].lower() in LEAN_PROBE_EXT else [])
     cmd += ["-i", path, "-vn", "-sn", "-dn"]
     if tracks and tracks > 1:
         cmd += ["-filter_complex", "".join("[0:a:%d]" % i for i in range(tracks)) + "amix=inputs=%d:normalize=0:dropout_transition=0[m]" % tracks, "-map", "[m]"]
@@ -141,28 +203,29 @@ def stream_ffmpeg(path, rate, tracks=0, chunk=1 << 20, timeout=1800):
     if not ff or not HAVE_NP:
         return
     import time
-    p = subprocess.Popen(power.bg(_ff_cmd(ff, path, rate, True, None, None, tracks)), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    t0, rest = time.time(), b""
-    try:
-        while True:
-            b = p.stdout.read(chunk * 4)
-            if not b:
-                break
-            b = rest + b
-            n = len(b) // 4 * 4
-            rest = b[n:]
-            if n:
-                yield np.frombuffer(b[:n], "<f4").astype(np.float32)
-            if time.time() - t0 > timeout:
-                break
-    finally:
+    with drive_slot(path):                                       # one pass at a time from one physical drive (held until the pass ends or the generator is closed)
+        p = subprocess.Popen(power.bg(_ff_cmd(ff, path, rate, True, None, None, tracks)), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        t0, rest = time.time(), b""
         try:
-            p.stdout.close()
-        except OSError:
-            pass
-        if p.poll() is None:
-            p.kill()
-        p.wait()
+            while True:
+                b = p.stdout.read(chunk * 4)
+                if not b:
+                    break
+                b = rest + b
+                n = len(b) // 4 * 4
+                rest = b[n:]
+                if n:
+                    yield np.frombuffer(b[:n], "<f4").astype(np.float32)
+                if time.time() - t0 > timeout:
+                    break
+        finally:
+            try:
+                p.stdout.close()
+            except OSError:
+                pass
+            if p.poll() is None:
+                p.kill()
+            p.wait()
 
 
 def decode_ffmpeg(path, rate, mono=True, start=None, dur=None, timeout=300, tracks=0):
@@ -172,7 +235,8 @@ def decode_ffmpeg(path, rate, mono=True, start=None, dur=None, timeout=300, trac
         return None
     cmd = _ff_cmd(ff, path, rate, mono, start, dur, tracks)
     try:
-        r = subprocess.run(power.bg(cmd), capture_output=True, timeout=timeout)
+        with drive_slot(path):
+            r = subprocess.run(power.bg(cmd), capture_output=True, timeout=timeout)
     except (subprocess.TimeoutExpired, OSError):
         return None
     if r.returncode != 0 or len(r.stdout) < 4:

@@ -120,6 +120,8 @@ def _decode(v, path):
 def prefetch(items, workers=3):
     """Read the audio of many clips at once ([(v, path)]), a few at a time (the drive, not the processor, is what they wait for)."""
     import concurrent.futures as cf
+    from . import soundqc
+    items = sorted((it for it in items if it[1]), key=lambda it: (soundqc.drive_of(it[1])["key"], it[1]))     # one drive's files in folder order (a spinning drive reads them one after the other, see soundqc.drive_slot)
     with cf.ThreadPoolExecutor(workers) as ex:
         list(ex.map(lambda it: audio_of(*it), items))
 
