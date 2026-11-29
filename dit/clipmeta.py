@@ -72,7 +72,7 @@ def build(job_id, read_root_dir, tele=None):
             rec = {
                 "schema": "2t5-dit-clip/1", "file": f["rel"], "name": os.path.basename(f["rel"]), "size": f["size"],
                 "technical": {k: m.get(k) for k in ("container", "codec", "width", "height", "fps", "fps_flag", "fps_expected", "duration", "timecode", "tc_out", "reel", "audio",
-                                                   "date", "camera", "lens", "body_serial", "note", "readable",
+                                                   "date", "camera", "lens", "body_serial", "body_make", "body_model", "body_uuid", "note", "readable",
                                                    "profile", "pix_fmt", "bit_depth", "transfer", "primaries", "video_bps", "vfr", "sar", "dar", "make", "model", "software", "firmware",
                                                    "audio_text", "audio_tracks", "audio_channels", "audio_rate", "audio_bits", "audio_names", "asa", "fstop", "shutter_angle",
                                                    "wb_kelvin", "tint", "look", "sensor_fps", "lens_model", "focus_distance", "nd", "gps", "scene", "shot", "take", "episode",

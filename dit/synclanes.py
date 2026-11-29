@@ -35,7 +35,7 @@ def _reel_letter(t, rel):
 def _auto_label(pid, m, rel, root):
     """No camera row exists for a file read in place: its camera is its body (make + model + serial), else its reel letter, else its source folder. -> label (stored once per key)."""
     t = m.get("technical") or {}
-    make, model, ser = (t.get("make") or "").strip(), (t.get("model") or "").strip(), str(t.get("body_serial") or "").strip()
+    make, model, ser = multicam.body_of(t)                       # the header's own make / model / serial (or camera UUID): the same body the matching tells cameras apart by
     if ser or (make and model):
         key = "body|%s|%s|%s" % (make, model, ser)
         base = (" ".join(x for x in (make, model) if x) or "Camera") + ((" " + ser[-4:]) if ser else "")
@@ -607,7 +607,7 @@ def model(pid, day_id=None, roster=False):
             tr.pop("_c")
         out[kind] = sorted(lst, key=lambda t: (t["pos"], t["label"]))
     _apply_layout(pid, opts, out, blocks)
-    warnings = _warnings(out["video"])
+    warnings = _warnings(out["video"], *_identity(allc))
     placed_ = [b for b, *_ in blocks if b["start_s"] is not None]
     placed_ = [b for b in placed_ if b["state"] in SYNCED] or placed_           # the page frames what was synced; a clip that fits nothing stays at its own clock, out of the frame, instead of stretching it over days
     starts_all = [b["start_s"] for b in placed_]
@@ -642,16 +642,38 @@ def _apply_layout(pid, opts, out, blocks):
                 blk["start_s"] = s
 
 
-def _warnings(video_tracks):
-    """Cameras that could not be told apart: an automatic folder track whose clips overlap in time cannot be one camera."""
+def _warnings(video_tracks, ident=None, followers=None):
+    """Cameras that could not be told apart: an automatic 'Camera N' track whose clips overlap in time cannot be one camera. With `ident` ({clip key: camera id}, the identity the matching uses)
+    only two clips of the SAME camera identity that overlap count (cameras the files tell apart are not the problem), and `followers` (a RAW file's proxy, a 360 take's second lens file: the same
+    recording twice, so they overlap by nature) never count."""
     w = []
     for tr in video_tracks:
-        if not re.fullmatch(r"Camera \d+", tr["label"]) or tr["n"] < 2:
+        if not re.fullmatch(r"Camera \d+", str(tr.get("name") or tr["label"])) or tr["n"] < 2:           # still called 'Camera N': nobody named it, and no folder made it
             continue
-        iv = sorted((b["start_s"], b["start_s"] + (b["dur_s"] or 0)) for b in tr["clips"] if b["start_s"] is not None and not b["placed_by_hand"])
-        if any(iv[i][1] - 0.5 > iv[i + 1][0] for i in range(len(iv) - 1)):
+        iv = sorted((b["start_s"], b["start_s"] + (b["dur_s"] or 0), (ident or {}).get(b["key"])) for b in tr["clips"]
+                    if b["start_s"] is not None and not b["placed_by_hand"] and b["key"] not in (followers or ()))
+        if ident is None:
+            hit = any(iv[i][1] - 0.5 > iv[i + 1][0] for i in range(len(iv) - 1))
+        else:                                                          # a clip that overlaps another clip of the same identity: compare every pair that starts before this one ends
+            hit = any(iv[j][1] - 0.5 > iv[i][0] and iv[i][2] == iv[j][2] for i in range(len(iv)) for j in range(i) if iv[j][1] - 0.5 > iv[i][0])
+        if hit:
             w.append("%d clips could not be told apart by camera and are on one track. Drop each camera's files on its own track." % tr["n"])
     return w
+
+
+def _track_base(c):
+    """The name a camera's track gets when it is made from a dropped file list: the camera's folder (what a dropped folder's track is called)."""
+    card, sub = multicam.camera_folder(c)
+    return sub or card or "Camera"
+
+
+def _identity(clips):
+    """({'job|rel': camera id}, {'job|rel' of the clips that are the same recording as another}) for the picture clips: what the warning and the file-list tracks go by."""
+    vids = [c for c in clips if c["kind"] == "video"]
+    ids = multicam.camera_groups(vids)
+    twins = multicam._lens_twins(vids)
+    twins.update(multicam._stem_twins(vids, set(twins)))
+    return {"%d|%s" % k: v for k, v in ids.items()}, {"%d|%s" % k for k in twins}
 
 
 def media_info(pid):
@@ -1294,6 +1316,43 @@ def after_add(pid, batch):
             nm = "%s %s" % (base[:max(1, 31 - len(label))], label) if kind == "video" else "%s Rec %d" % (base[:24], i)
             r = new_track(_unique_name(pid, kind, nm), kind, dk, ignore=ks)
         return r
+    def camera_tracks(ks):
+        """A dropped FILE LIST (no folder): one track per camera, by the camera identity the matching uses (`multicam._cam_id`: the body in the header, else the camera's folder; a RAW file's
+        proxy and a 360 take's second lens file follow their recording), named after the camera's folder the way a dropped folder's track is. A camera that already has a track from an earlier
+        drop gets its new files there; a lone camera and no track made yet leave the files on the first track as before. A clip a person already placed by hand never moves (these are new files)."""
+        vk = [k for k in ks if k["kind"] == "video"]
+        if not vk:
+            return
+        allv = [c for c in avsync.load_clips(pid) if c["kind"] == "video"]
+        ids = multicam.camera_groups(allv)
+        by_key = {c["key"]: c for c in allv}
+        mine = {(k["job_id"], k["rel"]) for k in vk}
+        have = collections.defaultdict(set)                           # camera id -> the track(s) its earlier clips sit on (a hand or folder-drop placement)
+        on = {lab for (kk_, lab), row in names.lane_rows(names.Book(pid)).items() if kk_ == "video" and row["on"]}
+        for c in allv:
+            if c["key"] in mine:
+                continue
+            _k, lab, hand = _label_of(c)
+            if hand and lab in on:
+                have[ids[c["key"]]].add(lab)
+        groups = collections.OrderedDict()
+        for k in sorted(vk, key=lambda k: (k["job_id"], k["rel"])):
+            groups.setdefault(ids.get((k["job_id"], k["rel"])), []).append(k)
+        if len(groups) < 2 and not have:                              # one camera and no camera track made yet: nothing to split
+            return
+        todo = list(groups.items())
+        for i, g in sorted(todo, key=lambda ig: _track_base(by_key[(ig[1][0]["job_id"], ig[1][0]["rel"])])):
+            if len(have.get(i, ())) == 1:
+                act({"action": "assign", "clips": refs_of(g), "track": "video|%s" % next(iter(have[i])), "_soft": True})
+                continue
+            first = by_key[(g[0]["job_id"], g[0]["rel"])]
+            base = _track_base(first)
+            same = [j for j, _g in todo if j != i and _track_base(by_key[(_g[0]["job_id"], _g[0]["rel"])]) == base]
+            if same:                                                  # two cameras in one folder: the folder and the body
+                mk, md, _s = multicam.body_of(first["m"].get("technical") or {})
+                base = "%s %s" % (base[:max(1, 31 - len(md or mk or "Camera"))], md or mk or "Camera")
+            new_track(_unique_name(pid, "video", base[:31]), "video", g, ignore=vk)
+
     try:
         if keys and tid in ("auto", None, ""):
             for root, ks in by_root.items():
@@ -1301,6 +1360,8 @@ def after_add(pid, batch):
                     kk = [k for k in ks if k["kind"] == kind]
                     if kk:
                         new_named(root, kind, kk)
+            if files and get_opts(pid)[0]["mode"] == "fixed":
+                camera_tracks(files)
         elif keys and tid in ("new-video", "new-sound"):
             kind = "video" if tid == "new-video" else "sound"
             for root, ks in by_root.items():
@@ -1340,7 +1401,7 @@ def after_add(pid, batch):
     except (ValueError, Refused) as e:
         batch.warnings.append(str(e))
     try:
-        batch.warnings += _warnings(model(pid)["tracks"]["video"])
+        batch.warnings += _warnings(model(pid)["tracks"]["video"], *_identity(avsync.load_clips(pid)))
     except Exception:
         log.exception("add warnings")
     before = [op for b, _a in reversed(steps) for op in b]

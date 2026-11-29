@@ -52,10 +52,11 @@ def test_a_file_list_and_folders_give_the_same_cameras_and_the_same_placement(sp
 def test_the_same_body_is_one_camera_whatever_the_folder_or_reel(sp):
     def clip(make, model, serial, card, reel):
         return {"kind": "video", "key": (1, card), "rel": "x.mov", "card": card, "m": {"technical": {"make": make, "model": model, "body_serial": serial, "reel": reel}}}
-    a, b = clip("Apple", "iPhone 16 Pro", "", "01-A", "A001"), clip("Apple", "iPhone 16 Pro", "", "09-Z", "A777")
+    a, b = clip("Apple", "iPhone 16 Pro", "SN1", "01-A", "A001"), clip("Apple", "iPhone 16 Pro", "SN1", "09-Z", "A777")
     c, d = clip("Blackmagic", "Pocket 6K", "123", "00-R-BMC", "A003"), clip("", "", "", "00-R-BMC", "A003")
     e = clip("", "", "", "02-R-OTHER", "A003")
-    assert multicam._cam_id(a) == multicam._cam_id(b)                                  # the same body, whatever folder or reel
+    assert multicam._cam_id(a) == multicam._cam_id(b)                                  # the same body (serial), whatever folder or reel
+    assert multicam._cam_id(clip("Apple", "iPhone 16 Pro", "", "01-A", "A001")) != multicam._cam_id(clip("Apple", "iPhone 16 Pro", "", "09-Z", "A001"))      # make + model, no serial: two folders are two phones
     assert multicam._cam_id(c) != multicam._cam_id(a)
     assert multicam._cam_id(d) != multicam._cam_id(e)                                  # no body: same reel letter, different folders = different cameras
     assert multicam._cam_id(d) == multicam._cam_id({**d, "rel": "Proxies/y.mov"})      # the same folder: the same camera

@@ -109,7 +109,7 @@ def _local_dt(s):
     return d
 
 
-_CLIP_SQL = ("SELECT c.job_id, c.rel, c.meta_json, j.project_id, j.day_id, j.card_label, j.source_name, d.date day_date FROM clip c JOIN job j ON j.id=c.job_id "
+_CLIP_SQL = ("SELECT c.job_id, c.rel, c.meta_json, j.project_id, j.day_id, j.card_label, j.source_name, j.source_path, d.date day_date FROM clip c JOIN job j ON j.id=c.job_id "
              "LEFT JOIN shoot_day d ON d.id=j.day_id")
 _SOUND_PREFILTER = "(c.meta_json LIKE '%\"sound\":%' OR " + " OR ".join("LOWER(c.rel) LIKE '%%%s'" % e for e in sorted(SOUND_EXT)) + ")"       # a superset of kind_of()=='sound' decided in SQL without parsing JSON
 _PICTURE_PREFILTER = "c.meta_json LIKE '%\"width\":%'"
@@ -125,7 +125,7 @@ def _clip_row(r, want=None):
     if k == "other" or (want and k != want):
         return None
     return {"job_id": r["job_id"], "rel": r["rel"], "name": os.path.basename(r["rel"]), "kind": k, "m": m, "project_id": r["project_id"], "day_id": r["day_id"],
-            "day_date": r["day_date"], "card": r["card_label"] or r["source_name"], "key": (r["job_id"], r["rel"])}
+            "day_date": r["day_date"], "card": r["card_label"] or r["source_name"], "root": r["source_path"], "key": (r["job_id"], r["rel"])}
 
 
 def load_clips(project_id=None, job_id=None, keys=None, sound_only=False):
@@ -1473,12 +1473,12 @@ class Worker(threading.Thread):
 
 # ---------------------------------------------------------------------------------------------------------------- manual
 def _clip(job_id, rel):
-    r = db.one("SELECT c.job_id, c.rel, c.meta_json, j.project_id, j.day_id, j.card_label, j.source_name FROM clip c JOIN job j ON j.id=c.job_id WHERE c.job_id=? AND c.rel=?", (int(job_id), rel))
+    r = db.one("SELECT c.job_id, c.rel, c.meta_json, j.project_id, j.day_id, j.card_label, j.source_name, j.source_path FROM clip c JOIN job j ON j.id=c.job_id WHERE c.job_id=? AND c.rel=?", (int(job_id), rel))
     if not r:
         raise KeyError("no such clip: %s" % rel)
     m = json.loads(r["meta_json"] or "{}")
     return {"job_id": r["job_id"], "rel": r["rel"], "name": os.path.basename(r["rel"]), "kind": kind_of(m), "m": m, "project_id": r["project_id"], "day_id": r["day_id"], "key": (r["job_id"], r["rel"]),
-            "card": r["card_label"] or r["source_name"]}
+            "card": r["card_label"] or r["source_name"], "root": r["source_path"]}
 
 
 def _current_links(vkey):

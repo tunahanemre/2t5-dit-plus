@@ -84,7 +84,7 @@ def tc_samples_of(label, fps, rate=48000):
     return int(round(tc.label_to_seconds(label, fps) * rate))
 
 
-def make_video(path, audio, rate=48000, fps=25, tc="10:00:00:00", creation="2026-11-07T10:00:00Z", dur=None, audio_codec="pcm_s16le", has_audio=True, fmt="mov"):
+def make_video(path, audio, rate=48000, fps=25, tc="10:00:00:00", creation="2026-11-07T10:00:00Z", dur=None, audio_codec="pcm_s16le", has_audio=True, fmt="mov", tags=None):
     """A small H.264 clip with timecode and a scratch audio track (`audio`: mono float array at `rate`, or None). Returns the path."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     ff = meta.tool("ffmpeg")
@@ -97,7 +97,10 @@ def make_video(path, audio, rate=48000, fps=25, tc="10:00:00:00", creation="2026
     if audio is not None and has_audio:
         write_wav(tmpw, audio, rate, 16)
         cmd += ["-i", tmpw, "-c:a", audio_codec, "-shortest"]
-    cmd += ["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-g", "12"] + (["-timecode", tc] if tc else []) + ["-metadata", "creation_time=" + creation, "-f", fmt, path]
+    cmd += ["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-g", "12"] + (["-timecode", tc] if tc else []) + ["-metadata", "creation_time=" + creation]
+    if tags:                                                      # header tags a camera writes (make, model, serial, camera UUID ...): name -> value, as the container's own metadata keys
+        cmd += ["-movflags", "use_metadata_tags"] + [x for k, v in tags.items() for x in ("-metadata", "%s=%s" % (k, v))]
+    cmd += ["-f", fmt, path]
     subprocess.run(cmd, check=True, capture_output=True)
     if os.path.exists(tmpw):
         os.remove(tmpw)

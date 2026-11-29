@@ -238,6 +238,31 @@ def _exif_extra(path, fps):
         return {}
 
 
+_BODY_MAKE = ("com.apple.quicktime.make", "make", "manufacturer", "encoder_device_manufacturer", "com.apple.proapps.manufacturer")
+_BODY_MODEL = ("com.apple.quicktime.model", "model", "camera_type", "com.blackmagic-design.cameratype")
+_BODY_SERIAL = ("serial_number", "serialnumber", "camera_serial_number", "body_serial_number", "com.apple.quicktime.serialnumber", "com.blackmagic-design.camera.serialnumber")
+_BODY_UUID = ("camera_id", "com.blackmagic-design.cinemacamera.uuid")
+_COMMENT_CAMERA = re.compile(r"^\s*(\S+)\s+(?:digital\s+)?camera\s+(\S.*?)\s*$", re.I)           # "FUJIFILM DIGITAL CAMERA X-T4"
+
+
+def body_tags(tags):
+    """The camera BODY the container header names, from the ffprobe format + stream tags already read (lower-cased keys): {'body_make', 'body_model', 'body_serial', 'body_uuid'} with only the
+    ones the file carries. Make and model from the QuickTime / BRAW / Resolve-proxy keys, the maker's own comment ("FUJIFILM DIGITAL CAMERA X-T4") when nothing else says; a serial or the
+    camera's own UUID (Blackmagic) makes it THIS body and not just this model. Nothing is read from the file besides the tags."""
+    def first(keys):
+        for k in keys:
+            v = str(tags.get(k) or "").strip()
+            if v:
+                return v
+        return ""
+    out = {"body_make": first(_BODY_MAKE), "body_model": first(_BODY_MODEL), "body_serial": first(_BODY_SERIAL), "body_uuid": first(_BODY_UUID)}
+    if not (out["body_make"] and out["body_model"]):
+        mt = _COMMENT_CAMERA.match(str(tags.get("comment") or ""))
+        if mt:
+            out["body_make"], out["body_model"] = out["body_make"] or mt.group(1), out["body_model"] or mt.group(2)
+    return {k: v for k, v in out.items() if v}
+
+
 def probe(path):
     ext = os.path.splitext(path)[1].lower()
     m = {"name": os.path.basename(path), "size": None, "readable": False}
@@ -275,6 +300,7 @@ def probe(path):
             val = next((tags[k] for k in keys if tags.get(k)), None)
             if val:
                 m[k_out] = val
+        m.update(body_tags(tags))                                                   # which body made the file (make, model, serial / camera UUID), for telling cameras apart
         m.update(audio_info([x for x in data.get("streams", []) if x.get("codec_type") == "audio"]))
         if db_get("exif_extra", True):
             m.update(_exif_extra(path, m.get("fps")))
@@ -291,7 +317,10 @@ def probe(path):
                 m.update(readable=True, camera=" ".join(x for x in (e.get("Make"), e.get("Model")) if x) or m.get("camera"),
                          lens=e.get("LensModel"), width=e.get("ImageWidth"), height=e.get("ImageHeight"),
                          fps=e.get("FrameRate"), duration=e.get("Duration"), codec=e.get("CompressorID") or m.get("codec"),
-                         timecode=e.get("TimeCode") or m.get("timecode"), body_serial=e.get("SerialNumber") or e.get("InternalSerialNumber"))
+                         timecode=e.get("TimeCode") or m.get("timecode"), body_serial=e.get("SerialNumber") or e.get("InternalSerialNumber") or m.get("body_serial"))
+                for k_, v_ in (("body_make", e.get("Make")), ("body_model", e.get("Model"))):
+                    if v_ and not m.get(k_):
+                        m[k_] = str(v_).strip()
                 if m.get("fps"):
                     m["fps_flag"] = _fps_off(m["fps"])
             except Exception:

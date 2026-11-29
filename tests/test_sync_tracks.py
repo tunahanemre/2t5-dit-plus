@@ -57,7 +57,8 @@ def test_a_new_session_has_one_camera_track_and_one_sound_track(spf):
 
 def test_clips_go_to_the_first_track_of_their_kind_and_to_a_device_track_the_person_added(spf):
     make_set(spf); second_recorder(spf)
-    add(spf, files_of(spf, "CARD_A/A001C001.mov", "CARD_B/B001C001.mov", "SOUND/S001.WAV", "SOUND2/S777.WAV"))         # files: no folder, so no track is made from them
+    add(spf, files_of(spf, "CARD_A/A001C001.mov", "SOUND/S001.WAV", "SOUND2/S777.WAV"))                              # files of ONE camera: no folder, so no track is made from them
+    add(spf, files_of(spf, "CARD_B/B001C001.mov"))                                                                  # (two cameras in one list get a track each: tests/test_syncplus_cam2cam_tracks.py)
     sweep(spf.session)
     assert tracks(spf, "video") == [("Camera 1", ["A001C001.mov", "B001C001.mov"])] and tracks(spf, "sound") == [("Sound 1", ["S001.WAV", "S777.WAV"])]
     lab = named(spf, "A001C001.mov")["m"]["camera"]["label"]
@@ -72,7 +73,9 @@ def test_clips_go_to_the_first_track_of_their_kind_and_to_a_device_track_the_per
 # ------------------------------------------------------------------------------------------------ Sync
 def test_sync_settles_makes_no_track_flags_unsynced_and_keeps_hand_placements(spf):
     make_set(spf); unknown_video(spf)
-    add(spf, files_of(spf, "CARD_A/A001C001.mov", "CARD_B/B001C001.mov", "CARD_X/X001C001.mov", "SOUND/S001.WAV"))
+    add(spf, files_of(spf, "CARD_A/A001C001.mov", "SOUND/S001.WAV"))
+    add(spf, files_of(spf, "CARD_B/B001C001.mov"))
+    add(spf, files_of(spf, "CARD_X/X001C001.mov"))                                                                 # one camera per drop: they stay on the first track
     before = synclanes.lanes(spf.session)
     b = named(spf, "B001C001.mov")
     synclanes.track_action(spf.session, {"action": "assign", "clips": [ref(b)], "track": "video|Camera 1"}, "sp")          # a hand placement

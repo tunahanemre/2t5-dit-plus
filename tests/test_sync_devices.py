@@ -34,6 +34,15 @@ def allfiles(sp_):
     return [os.path.join(dp, n) for dp, _d, fn in os.walk(sp_.media) for n in sorted(fn) if n.lower().endswith((".mov", ".wav"))]
 
 
+def add_each_camera_alone(sp_):
+    """One drop per camera (and one for the sound): a list that holds several cameras gets a track each (tests/test_syncplus_cam2cam_tracks.py); these tests are about clips that have NO track of their own."""
+    files = allfiles(sp_)
+    for card in ("CARD_A", "CARD_B", "SOUND"):
+        part = [f for f in files if "/%s/" % card in f]
+        if part:
+            add(sp_, part)
+
+
 def where(sp_):
     out = {}
     for t in synclanes.lanes(sp_.session)["tracks"]["video"]:
@@ -48,7 +57,7 @@ def labels(sp_):
 
 def test_the_engine_tracks_tie_to_the_clips_device_label(spf):
     six_cams(spf)
-    add(spf, allfiles(spf))
+    add_each_camera_alone(spf)
     sweep(spf.session)
     lab = labels(spf)
     a, b = {lab[n] for n in lab if n.startswith("A001")}, {lab[n] for n in lab if n.startswith("B001")}
@@ -65,7 +74,7 @@ def test_the_engine_tracks_tie_to_the_clips_device_label(spf):
 
 def test_only_camera_1_exists_all_cameras_go_there(spf):
     six_cams(spf)
-    add(spf, allfiles(spf))
+    add_each_camera_alone(spf)
     sweep(spf.session)
     synclanes.track_action(spf.session, {"action": "sync"}, "sp")
     w = where(spf)
@@ -74,7 +83,7 @@ def test_only_camera_1_exists_all_cameras_go_there(spf):
 
 def test_a_track_binds_to_the_device_of_the_first_clips_placed_on_it(spf):
     six_cams(spf)
-    add(spf, allfiles(spf))
+    add_each_camera_alone(spf)
     sweep(spf.session)
     ids = {c["name"]: {"job_id": c["job_id"], "rel": c["rel"]} for c in avsync.load_clips(spf.session) if c["kind"] == "video"}
     r = synclanes.track_action(spf.session, {"action": "add", "kind": "video", "name": "Wide"}, "sp")

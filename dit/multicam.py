@@ -8,7 +8,7 @@ earliest camera): a peer sees a regroup whole or not at all. Alone / candidates 
 Times are samples at 48000 on the group's own timeline, the earliest camera at 0. The group's frame rate is its anchor's; every start is converted from samples to frames there.
 Nothing here edits a media file."""
 from __future__ import annotations
-import hashlib, json, logging, os, threading
+import hashlib, json, logging, os, re, threading
 from . import avsync, camalign, db, names, syncstatus, tc as tcm, audit
 
 log = logging.getLogger("dit.multicam")
@@ -291,16 +291,61 @@ def angle_of(v):
 _SIDECAR_DIRS = {"proxies", "proxy", "dailies", "lrv", "thumbs", "thumbnails", "sidecar", "misc"}
 
 
-def _cam_id(v):
-    """WHICH CAMERA a clip came from, for 'a camera cannot be on two clips at once' and 'compare with the other cameras': the clip's ORIGINAL camera label (its body, reel letter or folder), never
-    the track a person (or a dropped file list) put it on: a file list dropped on one track must not turn five cameras into one."""
-    t = v["m"].get("technical") or {}
-    make, model, ser = str(t.get("make") or "").strip(), str(t.get("model") or "").strip(), str(t.get("body_serial") or "").strip()
-    if ser or (make and model):                                  # the strongest evidence: the same body (make + model + serial)
-        return _norm_label("body|%s|%s|%s" % (make, model, ser))
-    # else the folder the clip came from (a camera's own folder). A reel letter on its own is NOT evidence: two cameras that both call their reel A, in different folders, are two cameras.
+_CORP = re.compile(r"[\s,]+(inc\.?|incorporated|corp\.?|corporation|co\.?,?\s*ltd\.?|ltd\.?|llc|gmbh|company)$", re.I)
+
+
+def body_of(t):
+    """(make, model, serial) of the camera BODY a clip's header names (`technical`: the make / model / body_serial the probe read, else the body_make / body_model / body_uuid of the BRAW,
+    Resolve-proxy and maker-comment tags). Cleaned so the same body reads the same in a BRAW file and in its proxy: no 'Inc.' after the make, no make repeated in front of the model.
+    The serial is the body's own serial number, else the camera's UUID (Blackmagic). Empty strings where the file says nothing."""
+    make = str(t.get("make") or t.get("body_make") or "").strip()
+    model = str(t.get("model") or t.get("body_model") or "").strip()
+    ser = str(t.get("body_serial") or t.get("body_uuid") or "").strip()
+    make = _CORP.sub("", make).strip()
+    first = make.split(" ")[0].casefold() if make else ""
+    parts = model.split(" ", 1)
+    if first and len(parts) == 2 and parts[0].casefold() == first:
+        model = parts[1].strip()
+    model = re.sub(r"\s+\d+(\.\d+)?\s*mm$", "", model, flags=re.I)         # a phone's tag names the lens in use ("iPhone 16 Pro Max 24mm", 48mm, 13mm): one body, not three
+    return make, model, ser
+
+
+def camera_folder(v):
+    """(folder name, first camera sub-folder) the clip came from. A file list dropped from a camera's own Proxies / dailies folder is that camera's: the folder is the one above."""
+    card = v.get("card") or (v["m"].get("camera") or {}).get("label") or ""
+    root = v.get("root") or ""
+    if root and os.path.basename(root.rstrip("/")).casefold() in _SIDECAR_DIRS:
+        card = os.path.basename(os.path.dirname(root.rstrip("/"))) or card
     sub = [p for p in os.path.dirname(v.get("rel") or "").split("/") if p and p.casefold() not in _SIDECAR_DIRS][:1]       # a camera folder inside a dropped folder; its Proxies / dailies folder is the same camera
-    return _norm_label("folder|%s|%s" % (v.get("card") or (v["m"].get("camera") or {}).get("label") or "", "/".join(sub)))
+    return card, "/".join(sub)
+
+
+def _cam_id(v):
+    """WHICH CAMERA a clip came from, for 'a camera cannot be on two clips at once' and 'compare with the other cameras': never the track a person (or a dropped file list) put it on (a file list
+    dropped on one track must not turn five cameras into one) and never a reel letter on its own. In order of strength:
+    - the same BODY: make + model + serial (or the camera's UUID) read from the header: one camera in whatever folder, two bodies of one model in one folder are two cameras;
+    - make + model with no serial: the model in its camera folder (two phones of one model in two folders are two cameras; two different models never are one);
+    - nothing in the header: its camera folder (the job's folder, plus the first sub-folder when a whole parent folder was dropped; Proxies / dailies belong to the camera)."""
+    t = v["m"].get("technical") or {}
+    make, model, ser = body_of(t)
+    folder = "%s|%s" % camera_folder(v)
+    if ser:
+        return _norm_label("body|%s|%s|%s" % (make, model, ser))
+    if make and model:
+        return _norm_label("model|%s|%s|%s" % (make, model, folder))
+    return _norm_label("folder|" + folder)
+
+
+def camera_groups(vids):
+    """{clip key: camera id} for the picture clips given: `_cam_id` of each, and a clip that is the SAME recording as another (a RAW file's proxy that lost its tags, a 360 take's second lens
+    file) takes its leader's camera. This is the identity the sweep compares by, so a dropped file list shows one track per camera the way folders do."""
+    ids = {v["key"]: _cam_id(v) for v in vids}
+    twins = _lens_twins(vids)
+    twins.update(_stem_twins(vids, set(twins)))
+    for f, lead in twins.items():
+        if lead in ids and f in ids:
+            ids[f] = ids[lead]
+    return ids
 
 
 def _norm_label(s):
