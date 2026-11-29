@@ -288,10 +288,19 @@ def angle_of(v):
     return names.angle_of(v["m"], v.get("card"))           # a hand placement (user field `angle`) first, else the clip's original camera label
 
 
+_SIDECAR_DIRS = {"proxies", "proxy", "dailies", "lrv", "thumbs", "thumbnails", "sidecar", "misc"}
+
+
 def _cam_id(v):
     """WHICH CAMERA a clip came from, for 'a camera cannot be on two clips at once' and 'compare with the other cameras': the clip's ORIGINAL camera label (its body, reel letter or folder), never
     the track a person (or a dropped file list) put it on: a file list dropped on one track must not turn five cameras into one."""
-    return _norm_label(names.camera_label(v["m"], v.get("card")))
+    t = v["m"].get("technical") or {}
+    make, model, ser = str(t.get("make") or "").strip(), str(t.get("model") or "").strip(), str(t.get("body_serial") or "").strip()
+    if ser or (make and model):                                  # the strongest evidence: the same body (make + model + serial)
+        return _norm_label("body|%s|%s|%s" % (make, model, ser))
+    # else the folder the clip came from (a camera's own folder). A reel letter on its own is NOT evidence: two cameras that both call their reel A, in different folders, are two cameras.
+    sub = [p for p in os.path.dirname(v.get("rel") or "").split("/") if p and p.casefold() not in _SIDECAR_DIRS][:1]       # a camera folder inside a dropped folder; its Proxies / dailies folder is the same camera
+    return _norm_label("folder|%s|%s" % (v.get("card") or (v["m"].get("camera") or {}).get("label") or "", "/".join(sub)))
 
 
 def _norm_label(s):
@@ -618,6 +627,27 @@ def _lens_twins(vids):
     return out
 
 
+def _stem_twins(vids, taken):
+    """{follower: leader} for the SAME recording held twice (a RAW file and its proxy / dailies: same name stem, same length to a frame, different file): the biggest file leads, the other is placed
+    with it and never compared. Asked the same way for a dropped file list and for dropped folders, so both give the same placement."""
+    import collections
+    by = collections.defaultdict(list)
+    for v in vids:
+        if v["key"] in taken:
+            continue
+        d = (v["m"].get("technical") or {}).get("duration")
+        if d:
+            by[(os.path.splitext(os.path.basename(v["rel"]))[0].casefold(), round(float(d) * 25))].append(v)
+    out = {}
+    for lst in by.values():
+        if len(lst) > 1 and len({os.path.splitext(v["rel"])[1].lower() for v in lst}) > 1:
+            lead = max(lst, key=lambda v: (v["m"].get("size") or 0, v["rel"]))
+            for v in lst:
+                if v is not lead:
+                    out[v["key"]] = lead["key"]
+    return out
+
+
 def _locked_keys(project_id):
     """Clips that belong to a person's group or were set alone by hand: the automatic grouping leaves them out."""
     eff = effective(project_id)
@@ -656,7 +686,9 @@ def _sweep_project(pid, clips, audio_ok, force=False):
         if not force and _seen_fp.get(pid) == fp2:
             return 0
     dates = {r["id"]: r["date"] for r in db.q("SELECT id,date FROM shoot_day WHERE project_id=?", (pid,))}
-    twins = _lens_twins(vids)                                       # the second lens file of a 360 take (Insta360 _00_ / _10_) is the same recording: it follows its leader and is never compared on its own
+    twins = _lens_twins(vids)
+    twins.update(_stem_twins(vids, set(twins)))                     # a RAW file and its proxy are one recording too
+    # the second lens file of a 360 take (Insta360 _00_ / _10_) is the same recording: it follows its leader and is never compared on its own
     nodes = {v["key"]: v for v in vids}
     prim = [v for v in vids if v["key"] not in twins]
     cand = candidates(prim, dates)
@@ -692,7 +724,7 @@ def _sweep_project(pid, clips, audio_ok, force=False):
         for fk, lk in twins.items():
             if lk in g["members"]:
                 g["members"][fk] = g["members"][lk]
-                g["notes"][fk] = ["the second lens file of the same take as %s: placed with it" % os.path.basename(lk[1])]
+                g["notes"][fk] = ["the same recording as %s (its other lens file or its proxy): placed with it" % os.path.basename(lk[1])]
     left = list(left) + [fk for fk, lk in twins.items() if lk in left]
     wrote = 0
     prev_eff = effective(pid)
@@ -759,7 +791,7 @@ def _sweep_project(pid, clips, audio_ok, force=False):
         elif no_proof and others:
             state, reason = "not_placed", _not_placed_reason(v, weak, None, True)
         elif k in twins:
-            state, reason = "not_placed", "the second lens file of the same take as %s, which is not placed" % os.path.basename(twins[k][1])
+            state, reason = "not_placed", "the same recording as %s (its other lens file or its proxy), which is not placed" % os.path.basename(twins[k][1])
         elif compared:
             state, reason = "not_placed", "its sound was compared with %d clip%s of the other cameras and fits none of them" % (len(compared), "" if len(compared) == 1 else "s")
         elif others:                                                    # EVERY clip that is not placed says why
