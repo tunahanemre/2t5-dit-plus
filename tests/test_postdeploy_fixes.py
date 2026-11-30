@@ -462,7 +462,8 @@ def _strings_of(path):
         if "/*" in s:
             s = s.split("/*", 1)[0]; in_block = True
         s = re.sub(r"(^|\s)//.*$", "", s)
-        if re.search(r"\b(?:[Cc]entre|[Gg]rey)\w*", s):
+        code = re.sub(r"\bisGrey\b|' grey'", "", s)               # lanes.js: the helper isGrey() and the CSS class name 'grey' (lanes.css .blk.grey) are code, not text a person reads
+        if re.search(r"\b(?:[Cc]entre|[Gg]rey)\w*", code):
             out.append((i, s.strip()[:140]))
     return out
 

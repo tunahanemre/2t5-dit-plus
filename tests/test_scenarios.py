@@ -213,6 +213,58 @@ def test_the_format_allowance_in_the_static_scan_is_one_line_in_one_file():
         assert "eraseVolume" in _without_the_one_format_call(bad)
 
 
+_APP_BUNDLE_MOVES = ("shutil.move(app_path, res[\"old_app\"])",
+                     "shutil.move(new_copy, app_path)",
+                     "shutil.move(app_path, os.path.join(os.path.dirname(old_app), \"failed-new-\" + os.path.basename(app_path) + \"-\" + st))",
+                     "shutil.move(old_app, app_path)")
+
+
+def _without_the_four_app_bundle_moves(src):
+    """dit/selfupdate.py -> src without its four app-bundle moves, each exactly once as written; any other line (or a changed move) stays and is flagged by the scan."""
+    out = list(src.splitlines())
+    for mv in _APP_BUNDLE_MOVES:
+        hits = [i for i, l in enumerate(out) if l.strip() == mv]
+        if len(hits) != 1:
+            return src
+        out[hits[0]] = ""
+    return "\n".join(out)
+
+
+_SYSGUARD_FAKE_REGISTRY = ("os.remove(os.path.join(fake_dir(), \"tripwire.log\"))",
+                           "os.replace(tmp, path)",
+                           "os.remove(os.path.join(fake_dir(), _key(mount) + \".plist\"))",
+                           "os.remove(os.path.join(fake_dir(), hashlib.sha1((\"nomount:\" + str(whole)).encode()).hexdigest()[:16] + \".plist\"))")
+
+
+def _without_the_fake_registry_lines(src):
+    """dit/sysguard.py (test mode only): the four lines that write or remove ITS OWN records in DIT_TEST_FAKE_DIR (the fake volume registry of a test run), each exactly once as written."""
+    out = list(src.splitlines())
+    for mv in _SYSGUARD_FAKE_REGISTRY:
+        hits = [i for i, l in enumerate(out) if l.strip() == mv]
+        if len(hits) != 1:
+            return src
+        out[hits[0]] = ""
+    return "\n".join(out)
+
+
+def test_the_sysguard_exemption_is_exactly_four_lines_in_the_fake_registry():
+    real = open(os.path.join(os.path.dirname(__file__), "..", "dit", "sysguard.py")).read()
+    bad = re.compile(r"os\.remove|os\.unlink|rmtree|os\.rmdir|os\.replace|shutil\.move")
+    assert bad.search(real) and not bad.search(_without_the_fake_registry_lines(real))
+    assert bad.search(_without_the_fake_registry_lines(real + "\n    os.remove(x)\n"))
+    assert bad.search(_without_the_fake_registry_lines(real.replace('os.remove(os.path.join(fake_dir(), "tripwire.log"))', 'os.remove("tripwire.log")', 1)))
+    assert "fake_dir()" in real.split("def unregister(mount):")[1].split("def ")[0]        # the removed record is always inside the registry folder
+
+
+def test_the_selfupdate_exemption_is_exactly_four_app_bundle_moves():
+    real = open(os.path.join(os.path.dirname(__file__), "..", "dit", "selfupdate.py")).read()
+    bad = re.compile(r"shutil\.move|os\.remove|os\.unlink|rmtree|os\.rmdir|os\.replace")
+    assert bad.search(real) and not bad.search(_without_the_four_app_bundle_moves(real))
+    assert bad.search(_without_the_four_app_bundle_moves(real + "\n    shutil.move(x, y)\n"))
+    assert bad.search(_without_the_four_app_bundle_moves(real.replace("shutil.move(new_copy, app_path)", "shutil.move(new_copy, '/')", 1)))
+    assert bad.search(_without_the_four_app_bundle_moves(real + "\n    shutil.rmtree(x)\n"))
+
+
 def test_static_no_delete_or_format_code_in_the_package():
     root = os.path.join(os.path.dirname(__file__), "..", "dit")
     bad = re.compile(r"os\.remove|os\.unlink|rmtree|os\.rmdir|removedirs|os\.replace|shutil\.move|eraseDisk|eraseVolume|\bnewfs|reformat\(|secureErase|zeroDisk|\.truncate\(|\.unlink\(|\.rmdir\(|os\.removexattr")
@@ -229,6 +281,13 @@ def test_static_no_delete_or_format_code_in_the_package():
             if fn == "syncplus.py":          # the exact exemption of scan_allow.py: its cleanup() unlinks its own token / port / pid files, nothing else may unlink
                 from scan_allow import without_the_syncplus_cleanup
                 src = without_the_syncplus_cleanup(src)
+            if fn == "selfupdate.py":        # the click-only self update moves the APP BUNDLE aside (never deletes it) and puts the new one, and back on a failed health check: exactly these four moves, nothing else
+                src = _without_the_four_app_bundle_moves(src)
+            if fn == "sysguard.py":          # test-mode plumbing: its own fake volume records in DIT_TEST_FAKE_DIR (the real /Volumes is never touched; pinned below)
+                src = _without_the_fake_registry_lines(src)
+            if fn == "playerplus.py":        # the same exact exemption for the standalone Player+ service: cleanup() unlinks its own token / port / pid files (tests/test_scan_allow_playerplus.py)
+                from scan_allow import without_the_playerplus_cleanup
+                src = without_the_playerplus_cleanup(src)
             src = re.sub(r'""".*?"""', "", src, flags=re.S)
             src = "\n".join(l for l in src.splitlines() if not l.strip().startswith("#"))
             if fn == "driveformat.py":

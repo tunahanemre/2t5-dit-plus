@@ -1,0 +1,42 @@
+"""The no-delete scan has ONE exemption in dit/playerplus.py (tests/scan_allow.py), the same shape as the one in dit/syncplus.py. It is exact: any other unlink there, or of any other path, still fails the scan."""
+import os
+import re
+
+from scan_allow import without_the_playerplus_cleanup
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BAD = re.compile(r"os\.remove|os\.unlink|rmtree|os\.rmdir|removedirs|os\.replace|shutil\.move|\.unlink\(|\.rmdir\(")
+REAL = open(os.path.join(ROOT, "dit", "playerplus.py")).read()
+
+
+def flagged(src):
+    return bool(BAD.search(without_the_playerplus_cleanup(src)))
+
+
+def test_the_real_file_passes_only_through_the_exemption():
+    assert BAD.search(REAL), "the file no longer unlinks: drop the exemption"
+    assert not flagged(REAL)
+
+
+def test_an_unlink_anywhere_else_in_the_file_still_fails():
+    assert flagged(REAL + "\n\ndef other(p):\n    os.unlink(p)\n")
+    assert flagged(REAL + "\n\ndef x(p):\n    os.remove(p)\n")
+    assert flagged(REAL + "\n\ndef y(p):\n    shutil.rmtree(p)\n")
+
+
+def test_a_changed_cleanup_loses_the_exemption():
+    i = REAL.index("def cleanup():")
+    head, seg = REAL[:i], REAL[i:]
+    for old, new in (('"player-plus.pid"', '"player-plus.pid", "state.db"'),
+                     ("os.unlink(appdir(n))", "os.unlink(n)"),
+                     ("os.unlink(appdir(n))", "os.unlink(os.path.expanduser('~/x'))"),
+                     ("except OSError:\n            pass", "except OSError:\n            raise")):
+        assert old in seg, old
+        assert flagged(head + seg.replace(old, new, 1)), (old, new)
+    assert flagged(REAL.replace("def cleanup():", "def cleanup(extra=None):", 1))
+    assert flagged(REAL + "\n\ndef cleanup():\n    pass\n")
+
+
+def test_the_syncplus_reference_does_not_exempt_the_player_file():
+    from scan_allow import without_the_syncplus_cleanup
+    assert BAD.search(without_the_syncplus_cleanup(REAL))
