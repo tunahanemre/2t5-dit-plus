@@ -57,7 +57,7 @@ def folder_check(pid, folder):
         vroot = os.path.join(os.path.realpath(config.VOLUMES), top)
         if guard.excluded_uuid(guard.volume_uuid(vroot)):
             return "%s is excluded (never written to)." % top
-        if any(os.path.exists(os.path.join(vroot, m)) for m in CARD_MARKS if m in ("DCIM", "PRIVATE", "CONTENTS", "XDROOT", "BPAV", "AVF_INFO", "MP_ROOT")):
+        if export.on_camera_card(vroot):
             return "Choose a folder that is not on a camera card."
     return None
 

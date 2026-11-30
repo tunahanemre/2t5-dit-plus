@@ -1237,12 +1237,12 @@ def _do_export(jid):
     c = ensure_probe(get_clip(j["clip_id"]))
     preset = j["preset"]
     out_dir = j["out_dir"]
-    if not os.path.isdir(out_dir):
-        os.mkdir(out_dir)                                           # one level, inside a folder that exists (checked when the job was made)
-    why = dest_problem(out_dir, c)
+    why = dest_problem(out_dir, c)                                  # first: nothing is made in a folder that is refused
     if why:
         j.update(state="failed", reason=why)
         return
+    if not os.path.isdir(out_dir):
+        os.mkdir(out_dir)                                           # one level, inside a folder that exists (checked when the job was made)
     work = os.path.join(out_dir, "dit-px-export-%s" % jid)          # our own scratch name (dit/scratch.py removes only these)
     os.mkdir(work)
     j.update(state="running", started=time.time(), waiting=None)

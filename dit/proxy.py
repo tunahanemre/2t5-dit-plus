@@ -236,6 +236,8 @@ def build_player(job_id, rel, runner):
             n = r.get("frames") or f["frames"] or 0
             chapters.append({"file": f["rel"], "start_frame": start, "frames": n})
             start += n
+        if not err and len(parts) > 1 and any(c in p for p in parts for c in "\r\n\x00"):
+            err = "a file name with a line break in it cannot be joined into one proxy"        # the join list has one line per file: a break in a name would add a line of its own
         if not err and len(parts) > 1:
             lst = out + ".list.txt"
             with open(lst, "w") as fh:

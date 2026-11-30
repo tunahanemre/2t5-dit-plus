@@ -686,7 +686,8 @@ class Offload:
                 guard.safe_mkdirs(d["root"], d["rel_dir"] + "/" + os.path.dirname(rel))
                 if os.path.lexists(final):
                     raise OSError(errno.EEXIST, "name clash: %s already exists and is never replaced" % rel)
-                fh = open(final + ".partial", "wb")
+                fd_ = os.open(final + ".partial", os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o666)           # a symlink planted as the partial name is refused, never followed (a regular leftover is truncated as before)
+                fh = os.fdopen(fd_, "wb")
                 self._fd(rel, role, "copying")
                 outs[role] = [fh, final + ".partial", final]
             except Exception as e:

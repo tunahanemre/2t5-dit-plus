@@ -15,6 +15,14 @@ def _safe(s):
     return re.sub(r"[^\w .,()+-]+", "_", str(s)).strip(" .") or "x"
 
 
+CARD_ROOT_MARKS = ("DCIM", "PRIVATE", "CONTENTS", "XDROOT", "BPAV", "AVF_INFO", "MP_ROOT")      # a camera card's root folders: a volume that has one is a card
+
+
+def on_camera_card(volume_root):
+    """True when the volume at `volume_root` looks like a camera card (one place for the export folders of DIT+ and SYNC+)."""
+    return any(os.path.exists(os.path.join(volume_root, m)) for m in CARD_ROOT_MARKS)
+
+
 def folder_ok(folder):
     """-> error text or None."""
     if not folder or not os.path.isabs(folder):
@@ -32,6 +40,8 @@ def folder_ok(folder):
             return "%s is excluded (never written to)" % top
         if guard.excluded_uuid(guard.volume_uuid(os.path.join(vol_root, top))):
             return "%s is excluded (never written to)" % top
+        if on_camera_card(os.path.join(vol_root, top)):
+            return "choose a folder that is not on a camera card"
     if not os.access(real, os.W_OK):
         return "that folder is not writable"
     return None
