@@ -63,8 +63,8 @@ _NUMBER = re.compile(r"^[-+]?\d+(?:[.,]\d+)?$")
 
 def safe_cell(v):
     """Spreadsheet formula injection: a TEXT cell that starts with = + - @ (or a tab or carriage return, which some spreadsheets skip before reading a formula) gets a leading apostrophe, so it is shown as text.
-    Only strings are touched: a real number, and a string that is only a plain number (-2, +1.5), stays as it is. The one helper for every CSV this app writes."""
-    if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r") and not _NUMBER.match(v):
+    Only strings are touched: a real number, a string that is only a plain number (-2, +1.5) and the lone "-" the reports use for "nothing here" stay as they are. The one helper for every CSV this app writes."""
+    if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r") and v != "-" and not _NUMBER.match(v):
         return "'" + v
     return v
 

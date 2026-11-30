@@ -67,6 +67,12 @@ def test_a_formula_in_a_text_cell_gets_the_apostrophe(cell, shown):
     assert csvout.safe_cell(cell).startswith(shown)
 
 
+def test_the_lone_dash_placeholder_stays_a_dash_but_other_dash_text_does_not():
+    assert csvout.safe_cell("-") == "-"
+    assert csvout.safe_cell("--") == "'--" and csvout.safe_cell("-A") == "'-A" and csvout.safe_cell(" -") == " -" and csvout.safe_cell("-\t") == "'-\t"
+    assert csvout.safe_row(["-", "=1+1", "x"]) == ["-", "'=1+1", "x"]
+
+
 def test_real_numbers_and_plain_number_text_stay_numbers():
     assert csvout.safe_cell(-2) == -2 and csvout.safe_cell(-2.5) == -2.5 and csvout.safe_cell(None) is None
     assert csvout.safe_cell("-2") == "-2" and csvout.safe_cell("+1.5") == "+1.5" and csvout.safe_cell("-0,5") == "-0,5"
