@@ -403,7 +403,7 @@ def _section_html(s, out, rev_label=None):
         if p:
             out.append("<p%s>%s</p>" % (" class=warn" if str(p).startswith("Unexplained:") else "", _lt(p)))      # an unexplained camera sequence break is amber
     if s.get("links"):
-        lks = [("<a href='%s'>%s %s</a>" % (html.escape(str(lk["href"]), quote=True), e(lk["label"]), e(lk["count"]))) if lk.get("href") else ("%s %s" % (e(lk["label"]), e(lk["count"]))) for lk in s["links"]]
+        lks = [("<a href='%s'>%s %s</a>" % (html.escape(doclook.safe_href(lk["href"]), quote=True), e(lk["label"]), e(lk["count"]))) if doclook.safe_href(lk.get("href")) else ("%s %s" % (e(lk["label"]), e(lk["count"]))) for lk in s["links"]]
         out.append("<p class=obj-idx><b>Clips with:</b> " + " · ".join(lks) + "</p>")
     kv = _kv_clean(s.get("kv") or [], s.get("keep_empty"))            # an empty row is never printed
     if kv:

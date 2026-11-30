@@ -390,6 +390,7 @@ def project_sections(project_id: int) -> list[dict]:
 
 
 def _standalone_index_html(d: dict) -> str:
+    from . import doclook
     e = html.escape
     parts = []                                           # the ONE 2T5 document look: the kit page (dit/doclook.py) adds the logo, the title, the theme toggle and the footer
     if d["state"] == "empty":
@@ -405,7 +406,7 @@ def _standalone_index_html(d: dict) -> str:
             lks = []
             for lk in d["links"]:
                 txt = "%s %s" % (e(str(lk["label"])), e(str(lk["count"])))
-                lks.append(("<a href='%s'>%s</a>" % (e(str(lk["href"]), quote=True), txt)) if lk.get("href") else txt)
+                lks.append(("<a href='%s'>%s</a>" % (e(doclook.safe_href(lk["href"]), quote=True), txt)) if doclook.safe_href(lk.get("href")) else txt)
             parts.append("<p><b>Clips with:</b> " + " · ".join(lks) + "</p>")
             parts.append("<h2>Clips per object</h2><table><tr><th>Object</th><th>Clips</th><th>Clip names</th></tr>"
                          + "".join("<tr><td>%s</td><td>%s</td><td>%s</td></tr>" % (e(str(r[0])), e(str(r[1])), e(str(r[2]))) for r in d["table_rows"])
@@ -416,7 +417,6 @@ def _standalone_index_html(d: dict) -> str:
             parts.append("<h2>Slate and color chart flags</h2><dl>"
                          + "".join("<dt>%s</dt><dd>%s</dd>" % (e(str(k)), e(str(v))) for k, v in d["flags"]["kv"])
                          + "</dl>")
-    from . import doclook
     return doclook.page("Object index · %s" % d["project"], "".join(parts).replace("class='ban'", "class='flag'"), eyebrow="2T5 DIT+", head_title="Object index - %s" % d["project"]).decode("utf-8")
 
 

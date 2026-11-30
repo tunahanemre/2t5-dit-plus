@@ -91,6 +91,16 @@ def latin(text, bold=False):
     return all(0x20 <= ord(c) <= 0xFF for c in str(text))
 
 
+def safe_href(h):
+    """A link target a report may carry: this server's own path ('/...' but not '//host'), an in-page anchor ('#...') or an http(s) address. Anything else (javascript:, data:, file: ...) -> '' (no link)."""
+    s = str(h or "").strip()
+    if not s or any(ord(c) < 32 for c in s):
+        return ""
+    if (s.startswith("/") and not s.startswith("//")) or s.startswith("#") or s.lower().startswith(("http://", "https://")):
+        return s
+    return ""
+
+
 def page(title, body, eyebrow="2T5 DIT+", lede="", doc_id="", date=None, head_title=None, extra_css=None, kit_tables=True, script=""):
     """A complete self-contained HTML page (bytes). `body` is trusted HTML the caller already escaped; every other argument is escaped here.
     extra_css: the page's own CSS after the kit (default: the generic report body rules); kit_tables: give every <table> the kit shape;

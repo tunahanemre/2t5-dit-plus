@@ -272,6 +272,12 @@ def _decoding(h, fn):
         _DECODE.release()
 
 
+STREAMS_MAX_PER_SOURCE, STREAMS_MAX_TOTAL = 8, 64               # open event streams on the phone listeners
+_STREAMS = {"total": 0, "by": {}}
+_STREAMS_LOCK = threading.Lock()
+APP_CSP = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'"       # no page of this server may be framed by another site
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"                          # keep-alive: the page polls every 1.5 s, one connection instead of one per request
     timeout = 120                                          # a stalled client cannot hold a thread forever (audit L4)
@@ -318,8 +324,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", cache)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Frame-Options", "DENY")
         if not any(k.lower() == "content-security-policy" for k, _v in extra):      # a route may state its own (the report page: one hashed inline script); two headers would AND together
-            self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'")
+            self.send_header("Content-Security-Policy", APP_CSP)
         for k, v in extra: self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
@@ -344,7 +351,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(416, {"error": "range not satisfiable"}, extra=[("Content-Range", "bytes */%d" % size)])
             code = 206
         self.send_response(code)
-        for k, v in (("Content-Type", fb.ctype), ("Content-Length", str(b - a + 1)), ("Accept-Ranges", "bytes"), ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff")):
+        for k, v in (("Content-Type", fb.ctype), ("Content-Length", str(b - a + 1)), ("Accept-Ranges", "bytes"), ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
+                     ("X-Frame-Options", "DENY"), ("Content-Security-Policy", "frame-ancestors 'none'")):
             self.send_header(k, v)
         if code == 206:
             self.send_header("Content-Range", "bytes %d-%d/%d" % (a, b, size))
@@ -370,7 +378,10 @@ class Handler(BaseHTTPRequestHandler):
         while True:
             line = self.rfile.readline(65537).split(b";")[0].strip()
             if not line: raise ValueError("bad chunked body")
-            size = int(line, 16)
+            try:
+                size = int(line, 16)
+            except ValueError:
+                raise ValueError("bad chunked body") from None
             if size < 0: raise ValueError("bad chunked body")
             if size == 0:
                 while self.rfile.readline(65537).strip(): pass            # trailers, up to the blank line
@@ -387,8 +398,11 @@ class Handler(BaseHTTPRequestHandler):
         return j
 
     def _body_read(self):
-        n = int(self.headers.get("Content-Length") or 0)
-        if n < 0: raise ValueError("bad Content-Length")
+        try:
+            n = int((self.headers.get("Content-Length") or "0").strip() or 0)
+        except (ValueError, UnicodeError):
+            raise ValueError("the Content-Length is not a number") from None          # a fixed sentence: nothing of Python's own error text goes back
+        if n < 0: raise ValueError("the Content-Length is not a number")
         _p = urllib.parse.urlparse(self.path).path
         _lim = 20_000_000 if _p == "/api/luts" else 3_000_000 if _p == "/api/report/logo" else 2_000_000      # a 2 MB logo is 2.7 MB as base64
         if n > _lim: raise ValueError("body too large")
@@ -398,7 +412,10 @@ class Handler(BaseHTTPRequestHandler):
             raw = self.rfile.read(n) if n else b"{}"
         self._consumed = True
         self._raw = raw if n else b""                     # exactly the bytes the sender signed (an empty body is signed as empty)
-        j = json.loads(raw.decode() or "{}")
+        try:                                                                            # the size is capped above; the depth by the parser's own limit (a RecursionError, never a 500)
+            j = json.loads(raw.decode("utf-8") or "{}")
+        except (ValueError, RecursionError):                                           # bad JSON, bad UTF-8 or too deep: one fixed sentence
+            raise ValueError("the body must be a JSON object") from None
         if not isinstance(j, dict): raise ValueError("the body must be a JSON object")
         return j
 
@@ -432,9 +449,9 @@ class Handler(BaseHTTPRequestHandler):
         if method == "GET" and not path.startswith("/api/"):
             return self._static(path)
         if method == "GET" and path == "/api/live/stream":
-            return self._sse(qs)
+            return self._capped_stream(self._sse, qs)
         if method == "GET" and path == "/api/state/stream":              # INSTANT: the state pushed when it changes (read-only, same answer and same viewer rules as GET /api/state)
-            return self._sse_state(qs)
+            return self._capped_stream(self._sse_state, qs)
         if method not in ("GET", "POST"):
             return self._send(405, {"error": "no such method: this server has no delete, replace or edit route"}, extra=[("Allow", "GET, POST")])
         if method == "POST":
@@ -583,6 +600,32 @@ class Handler(BaseHTTPRequestHandler):
                         return self._send(500, {"error": "server error: %s" % type(e).__name__})
         self._send(404, {"error": "not found"})
 
+    def _capped_stream(self, fn, qs):
+        """The two event streams are open to a phone before it is paired: on the phone listeners only so many stay open at once, in all and from one address (429 beyond). The Mac's own window is not counted."""
+        if not self.read_only:
+            return fn(qs)
+        src = self.client_address[0]
+        with _STREAMS_LOCK:
+            if _STREAMS["total"] >= STREAMS_MAX_TOTAL or _STREAMS["by"].get(src, 0) >= STREAMS_MAX_PER_SOURCE:
+                over = True
+            else:
+                over = False
+                _STREAMS["total"] += 1
+                _STREAMS["by"][src] = _STREAMS["by"].get(src, 0) + 1
+        if over:
+            self.close_connection = True
+            return self._send(429, {"error": "too many live streams are open: close one and try again", "code": "too_many_streams"}, extra=[("Retry-After", "5")])
+        try:
+            return fn(qs)
+        finally:
+            with _STREAMS_LOCK:
+                _STREAMS["total"] -= 1
+                n = _STREAMS["by"].get(src, 1) - 1
+                if n > 0:
+                    _STREAMS["by"][src] = n
+                else:
+                    _STREAMS["by"].pop(src, None)
+
     def _sse(self, qs):
         """Server-Sent Events: one `data:` frame every 1/hz s (default 5 Hz, 1..10) built from the engine's own counters. Nothing is
         written to the database and no file is read. `max_s` ends the stream (tests); otherwise it runs until the page goes away."""
@@ -593,7 +636,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, {"error": "hz and max_s are numbers"})
         self.send_response(200)
         for k, v in (("Content-Type", "text/event-stream"), ("Cache-Control", "no-store"), ("Connection", "close"), ("X-Accel-Buffering", "no"),
-                     ("X-Content-Type-Options", "nosniff")):
+                     ("X-Content-Type-Options", "nosniff"), ("X-Frame-Options", "DENY"), ("Content-Security-Policy", "frame-ancestors 'none'")):
             self.send_header(k, v)
         self.end_headers()
         self.close_connection = True
@@ -627,8 +670,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(503, {"error": "starting"})
         self.send_response(200)
         for k, v in (("Content-Type", "text/event-stream"), ("Cache-Control", "no-store"), ("Connection", "close"), ("X-Accel-Buffering", "no"),
-                     ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "no-referrer"),
-                     ("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'")):
+                     ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "no-referrer"), ("X-Frame-Options", "DENY"),
+                     ("Content-Security-Policy", APP_CSP)):
             self.send_header(k, v)
         self.end_headers()
         self.close_connection = True
@@ -843,16 +886,36 @@ def _os_user():
         return "user"
 
 
+def _unpaired_lan(h):
+    """True for a request on the local-network listener from a phone that is not paired (yet)."""
+    try:
+        return bool(getattr(h, "lan", False)) and not phone.device_for(h.headers, h.client_address[0], touch=False)
+    except Exception:
+        return bool(getattr(h, "lan", False))
+
+
+MINIMAL_ALERT_KEYS = ("id", "kind", "level", "text", "created")
+
+
+def _minimal_state(st):
+    """What a phone that has not paired may read from /api/state: the version, this Mac's role, whether it is live and the alerts' words. No user name, project, settings, cards, drive names or paths."""
+    return {"version": st.get("version"), "now": st.get("now"), "role": st.get("role"), "live": st.get("live"), "read_only": True, "minimal": True, "paired": False,
+            "alerts": [{k: a.get(k) for k in MINIMAL_ALERT_KEYS} for a in (st.get("alerts") or []) if isinstance(a, dict)][:40]}
+
+
 def _state_build(h, inm):
     """The /api/state answer for handler h, as (code, body_bytes, tag). 304 (no body) when `inm` (the tag the caller holds) is still current. Shared by GET /api/state, the push stream
     (GET /api/state/stream) and the fresh state attached to a POST answer, so all three say exactly the same thing to the same viewer."""
     # perf-07: when nothing the answer is made of has moved since the answer the page holds (database commits, volumes, link, gap warm-up, re-checks; see dit/changetoken.py),
     # answer 304 BEFORE doing any of the work. A running copy, or any change, gives the full answer.
-    extra = [bool(h.read_only), role.role(), node.configured(), _live(), db.get_setting("remote_actions", False)]
+    mini = _unpaired_lan(h)
+    extra = [bool(h.read_only), role.role(), node.configured(), _live(), db.get_setting("remote_actions", False), mini]
     ctok = changetoken.state_token(HUB, extra)
     if ctok and inm and _STATE_TAGS.get(ctok) == inm:
         return 304, b"", inm
     st = {**api.state(HUB), "os_user": _os_user(), "read_only": bool((h.read_only and not db.get_setting("remote_actions", False)) or not _live()), "role": role.role(), "dual": node.configured(), "drive_choice": not h.read_only}
+    if mini:
+        st = _minimal_state(st)
     # An unchanged screen answers 304 with no body (review speed-7: ~48 KB/s per idle window). The tag ignores the clock and the 'N s ago' link text, which change every second.
     lk = st.get("link") or {}
     # Free space on the internal disk moves by a few bytes all the time; only the rounded percent counts.
@@ -1127,9 +1190,16 @@ def _report(rid, q, body, h):
     hdr = [("Content-Disposition", '%s; filename="%s"' % (disp, os.path.basename(r["path"])))]
     if r["fmt"] == "html":                                                          # the report's ONE inline script (the Copy buttons) runs here by its hash; nothing else may script, and nothing may leave (only the font sheet)
         import re as _re, hashlib as _h, base64 as _b
-        ms = _re.findall(rb"<script>(.*?)</script>", data, _re.S)                   # the 2T5 document page has three or four inline scripts (theme before paint, table roles, theme toggle, Copy buttons): each runs by its own hash
+        ms, _i = [], data.find(b"<script>")                                         # plain find() calls: linear however the file is built
+        while _i != -1:
+            _j = data.find(b"</script>", _i + 8)
+            if _j == -1:
+                break
+            ms.append(data[_i + 8:_j])
+            _i = data.find(b"<script>", _j + 9)
+        # the 2T5 document page has three or four inline scripts (theme before paint, table roles, theme toggle, Copy buttons): each runs by its own hash
         sp = "'self'" if not ms else " ".join(sorted({"'sha256-%s'" % _b.b64encode(_h.sha256(x).digest()).decode() for x in ms}))
-        hdr.append(("Content-Security-Policy", "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; script-src " + sp))
+        hdr.append(("Content-Security-Policy", "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; frame-ancestors 'none'; script-src " + sp))
     return 200, data, ct, hdr
 
 @route("GET", "/api/report/(\\d+)/where")
