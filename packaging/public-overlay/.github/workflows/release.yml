@@ -18,6 +18,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Leak gate over the tree and the history (a hit stops the release)
         run: python3 scripts/public-gate.py
 
@@ -28,10 +29,11 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      # no checkout: the job writes a release and needs no files of the repository, so the write token never sits in a checked-out .git
       - name: Open the draft pre-release (pre-release while the version is 0.x)
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           VER="${GITHUB_REF_NAME#v}"
           {

@@ -6,8 +6,10 @@ The phone page `/m` and a later native app use only these routes plus the live s
 | Where the request comes from | Reads | Actions |
 |---|---|---|
 | This Mac's own window (loopback, page token) | everything | everything it could before |
-| Tailscale address (read-only listener) | the same read-only API as before | a PAIRED phone, with `remote_actions` on, only the list below |
-| Local network (third listener, setting `phone_lan`, off by default) | before pairing: the page, `/api/health`, `/api/live/stream`, `/api/state`, `/api/alerts`, `/api/phone/status`; after pairing: the tailnet's read-only set | as the tailnet |
+| Tailscale address (read-only listener) | the same read-only API as before. Any device on this tailnet can read it without pairing: project and client names, the drive and report lists and the audit tail. Footage, frames and thumbnails stay behind `tailnet_media` | a PAIRED phone, with `remote_actions` on, only the list below. Pairing is needed to act, not to read |
+| Local network (third listener, setting `phone_lan`, off by default) | before pairing: the page, `/api/health`, `/api/live/stream`, `/api/alerts`, `/api/phone/status` and a MINIMAL `/api/state` (see below); after pairing: the tailnet's read-only set | as the tailnet |
+
+An unpaired phone on the local network gets `GET /api/state` as `{version, now, role, live, read_only: true, minimal: true, paired: false, alerts: [{id, kind, level, text, created}], seq}`: no user name, project, day, settings, cards, drive names or paths. The same request from a paired phone, or from the tailnet, returns the full state. The local-network listener speaks plain http, so the pairing code and the paired-device token cross the Wi-Fi in cleartext: pair on a network you trust, or use the tailnet address (encrypted by Tailscale).
 Never `0.0.0.0`. The local-network listener binds ONE private address (the Wi-Fi, Ethernet or iPhone-hotspot address), refuses a source that is not private (RFC 1918, link-local, loopback), is rebound when the address changes and is closed, with every open connection, the moment the switch goes off. Footage, frames and sound stay behind `tailnet_media` on both.
 
 ## Credentials

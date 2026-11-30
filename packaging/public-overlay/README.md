@@ -39,7 +39,7 @@ Install them the same way as DIT+: open the disk image, drag the app to Applicat
 
 ## Install
 
-1. Download `2T5-DIT-plus-<version>-macos-arm64.dmg` from the [Releases page](../../releases) (every 0.x release is marked pre-release). Check it if you like: `shasum -a 256 <file>` must match `SHA256SUMS.txt` on the same page.
+1. Download `2T5-DIT-plus-<version>-macos-arm64.dmg` from the [Releases page](../../releases) (every 0.x release is marked pre-release). Check it before you open it: `shasum -a 256 <file>` must match `SHA256SUMS.txt` on the same page, and the SHA-256 listed on the product page. Nothing in the app proves who published a download, so take it only from this project's own Releases page.
 2. Open the disk image and drag **2T5 DIT+** into your **Applications** folder. Do not run it from Downloads.
 3. Open it. macOS says it cannot verify the app. This app is free and is not notarized by Apple (that needs a paid developer account), so macOS stops it once:
    1. macOS says "2T5 DIT+" Not Opened, with the buttons **Done** and **Move to Bin**. Click **Done**.
@@ -78,11 +78,13 @@ For contributors only (users install the disk image from Releases). You need App
 scripts/build-bundle.sh
 ```
 
-builds `2T5 DIT+.app` and the `.dmg` in `app/build/bundle`.
+builds `2T5 DIT+.app` and the `.dmg` in `app/build/bundle`. That build is signed ad hoc, so it needs no signing identity.
+
+The **Player+** and **Sync+** builds (`scripts/build-standalone.sh`) are signed by the maintainer's signing helper: they need `DIT_SIGN_SCRIPT` (a script that signs every Mach-O file and the app) and, when the app carries Blackmagic's runtime, `DIT_SIGN_IDENTITY`. That script has no unsigned or ad hoc mode; to build them yourself, point `DIT_SIGN_SCRIPT` at a script of your own that signs ad hoc (`codesign --force -s -`).
 
 ## Updates
 
-Once a day the app asks GitHub's public releases list whether a newer version exists. That one request carries a fixed generic name and nothing about you or your Mac (GitHub sees your IP address, as with any web request). Switch it off with the setting `update_check`. It only tells you; it never installs by itself. When you click **Install the update**, the app downloads that release's disk image and its checksum list from this repository, checks the checksum and the signature, moves the old app aside (not deleted), starts the new one and checks it is healthy, and puts the old one back if it is not. It never does this while an offload is running. Your data folder is kept. You can always do it by hand from the [Releases](../../releases) page.
+Once a day the app asks GitHub's public releases list whether a newer version exists. That one request carries a fixed generic name and nothing about you or your Mac (GitHub sees your IP address, as with any web request). Switch it off with the setting `update_check`. It only tells you; it never installs by itself. When you click **Install the update**, the app downloads that release's disk image and its checksum list from this repository, checks the download against the checksum published with that release and that the app bundle is intact (this does not prove who published it: update only from this project's own releases), moves the old app aside (not deleted), starts the new one and checks it is healthy, and puts the old one back if it is not. It never does this while an offload is running. Your data folder is kept. You can always do it by hand from the [Releases](../../releases) page.
 
 ## Which cameras have been tested
 
