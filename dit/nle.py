@@ -8,7 +8,7 @@ audio kept but disabled/muted, scene / shot / take / notes carried as metadata. 
   edl       CMX3600 EDL, V + AA events per day (the plain fallback)
 Only video clips that HAVE a link are exported (the rest are listed in the warnings). Media is referenced where the verified copy is; nothing is copied or changed."""
 from __future__ import annotations
-import os, re, json, urllib.parse
+import os, re, json, unicodedata, urllib.parse
 from fractions import Fraction
 import xml.etree.ElementTree as ET
 from . import db, config, avsync, slate as slatem, tc as tcm, export, audit, ale, bwf, names, multicam, syncmedia
@@ -480,7 +480,25 @@ def fcpxml(days, title="2T5 DIT+", groups=None):
     return _xml(root, '<!DOCTYPE fcpxml>')
 
 
+_XML_BAD = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f￾￿\ud800-\udfff]")      # not allowed in XML 1.0, plus lone surrogates (they cannot be encoded as UTF-8)
+
+
+def _xml_text(s):
+    """A text node or attribute value a name from the card could poison: characters XML cannot hold are dropped, so the file always parses and always encodes."""
+    return _XML_BAD.sub("", s) if isinstance(s, str) and s else s
+
+
+def _edl_text(v):
+    """One field of an EDL line: every line break, control, format, line / paragraph separator, surrogate and private-use character becomes a space, so a file name or a note can never start a line of its own."""
+    s = "" if v is None else str(v)
+    return "".join(" " if unicodedata.category(ch) in ("Cc", "Cf", "Cs", "Co", "Zl", "Zp") else ch for ch in s)
+
+
 def _xml(root, doctype=""):
+    for el in root.iter():
+        el.text, el.tail = _xml_text(el.text), _xml_text(el.tail)
+        for k, v in list(el.attrib.items()):
+            el.attrib[k] = _xml_text(v)
     ET.indent(root)
     body = ET.tostring(root, encoding="unicode")
     return ('<?xml version="1.0" encoding="UTF-8"?>\n' + (doctype + "\n" if doctype else "") + body + "\n").encode("utf-8")
@@ -777,7 +795,7 @@ def edl(days, title="2T5 DIT+", reelmap=None):
     for dl, items in days.items():
         fps = seq_rate(items)
         drop = bool(next((i["drop"] for i in items if i["fps"] == fps), items[0]["drop"])) and tcm.nominal(fps) in (30, 60)          # drop frame is the SEQUENCE rate's, never another clip's
-        out += ["FCM: %s" % ("DROP FRAME" if drop else "NON-DROP FRAME"), "* DAY: %s" % dl, ""]
+        out += ["FCM: %s" % ("DROP FRAME" if drop else "NON-DROP FRAME"), "* DAY: %s" % _edl_text(dl), ""]
         hour = tcm.label_to_frames("01:00:00:00", fps, drop)                                                                       # record side starts at 01:00:00:00
         for i in items:
             d = max(1, int(round(i["dur_frames"] / float(i["fps"]) * fps)))
@@ -790,8 +808,8 @@ def edl(days, title="2T5 DIT+", reelmap=None):
             src_in, src_out = tcm.frames_to_label(t0, fps, drop), tcm.frames_to_label(t0 + d, fps, drop)
             reel = _unique_reel(re.sub(r"[^A-Z0-9]", "", (i["reel"] or i["roll"] or i["name"]).upper())[:8] or "AX", "%s|%s|%s" % (i.get("card") or "", i.get("camera") or "", os.path.dirname(i.get("raw_path") or i["path"])), reelmap)      # clips of one card share a reel; the same reel name on ANOTHER card / camera gets a suffix
             n += 1
-            out += ["%03d  %-8s V     C        %s %s %s %s" % (n, reel, src_in, src_out, rec_in, rec_out), "* FROM CLIP NAME: %s" % i["file"],
-                    "* SCENE %s SHOT %s TAKE %s%s" % (i["scene"], i["shot"], i["take"], " CIRCLED" if i["circled"] else ""), ("* NOTES: " + i["notes"]) if i["notes"] else "* CAMERA: %s" % i["camera"]]
+            out += ["%03d  %-8s V     C        %s %s %s %s" % (n, reel, src_in, src_out, rec_in, rec_out), "* FROM CLIP NAME: %s" % _edl_text(i["file"]),
+                    "* SCENE %s SHOT %s TAKE %s%s" % (_edl_text(i["scene"]), _edl_text(i["shot"]), _edl_text(i["take"]), " CIRCLED" if i["circled"] else ""), ("* NOTES: " + _edl_text(i["notes"])) if i["notes"] else "* CAMERA: %s" % _edl_text(i["camera"])]
             if i.get("keywords"):
                 kws = []
                 for k in i["keywords"]:
@@ -809,7 +827,7 @@ def edl(days, title="2T5 DIT+", reelmap=None):
                 if cur:
                     out.append("* KEYWORDS: " + cur)
             if i.get("mc"):
-                out.append("* MULTICAM GROUP %s ANGLE %s" % (re.sub(r"[\r\n]", " ", i["mc"]["group"]), re.sub(r"[\r\n]", " ", i["mc"]["angle"])))
+                out.append("* MULTICAM GROUP %s ANGLE %s" % (_edl_text(i["mc"]["group"]), _edl_text(i["mc"]["angle"])))
             out.append("")
             for lk in i["links"]:
                 lo, hi = lk["seg"]
@@ -819,8 +837,8 @@ def edl(days, title="2T5 DIT+", reelmap=None):
                 r0, r1 = tcm.frames_to_label(hour + pos + int(round(lo * fps)), fps, drop), tcm.frames_to_label(hour + pos + int(round(hi * fps)), fps, drop)
                 n += 1
                 out += ["%03d  %-8s AA    C        %s %s %s %s" % (n, _unique_reel(re.sub(r"[^A-Z0-9]", "", (lk.get("tape") or lk["name"]).upper())[:8] or "SND", "snd|%s" % lk["path"], reelmap), s_in, s_out, r0, r1),
-                        "* FROM CLIP NAME: %s" % lk["name"], "* SOUND LANE %d (%s), SYNC %s, OFFSET %.2f FRAMES" % (lk.get("lane", 1), lk.get("recorder", ""), lk.get("method"), lk.get("offset_frames", 0)),
-                        "* TRACKS: " + "; ".join("%d %s%s" % (c + 1, nm, "" if (lk["ch_on"][c] if len(lk.get("ch_on") or []) > c else True) else " (off)") for c, nm in enumerate(lk.get("ch_names") or [])), ""]
+                        "* FROM CLIP NAME: %s" % _edl_text(lk["name"]), "* SOUND LANE %d (%s), SYNC %s, OFFSET %.2f FRAMES" % (lk.get("lane", 1), _edl_text(lk.get("recorder", "")), _edl_text(lk.get("method")), lk.get("offset_frames", 0)),
+                        "* TRACKS: " + "; ".join("%d %s%s" % (c + 1, _edl_text(nm), "" if (lk["ch_on"][c] if len(lk.get("ch_on") or []) > c else True) else " (off)") for c, nm in enumerate(lk.get("ch_names") or [])), ""]
             pos += d
     return ("\n".join(out) + "\n").encode("utf-8")
 
@@ -836,7 +854,7 @@ def aaf(days, path):
         for dl, items in days.items():
             fps = items[0]["fps"]
             rate = Fraction(tcm.exact(fps)).limit_denominator(1001)
-            comp = f.create.CompositionMob(dl + " sequence")
+            comp = f.create.CompositionMob(_xml_text(dl + " sequence"))
             f.content.mobs.append(comp)
             vslot = comp.create_picture_slot(rate)
             vseq = f.create.Sequence(media_kind="picture")
@@ -844,8 +862,8 @@ def aaf(days, path):
             aslots = {}
             pos = 0
             for i in items:
-                mm = f.create.MasterMob(i["name"])
-                sm = f.create.SourceMob(i["file"])
+                mm = f.create.MasterMob(_xml_text(i["name"]))
+                sm = f.create.SourceMob(_xml_text(i["file"]))
                 f.content.mobs.append(mm)
                 f.content.mobs.append(sm)
                 desc = f.create.ImportDescriptor()
@@ -864,7 +882,7 @@ def aaf(days, path):
                         if key not in aslots:
                             sl = comp.create_sound_slot(rate)
                             try:
-                                sl.name = (lk.get("ch_names") or [])[ch - 1]                 # the track name, as the slot name (UNVERIFIED in Avid)
+                                sl.name = _xml_text((lk.get("ch_names") or [])[ch - 1])                 # the track name, as the slot name (UNVERIFIED in Avid)
                             except Exception:
                                 pass
                             seq = f.create.Sequence(media_kind="sound")
@@ -876,7 +894,7 @@ def aaf(days, path):
                         if start_f > filled:
                             seq.components.append(f.create.Filler("sound", start_f - filled))
                         n = max(1, int(round((hi - lo) * fps)))
-                        smob = f.create.SourceMob(lk["name"])
+                        smob = f.create.SourceMob(_xml_text(lk["name"]))
                         f.content.mobs.append(smob)
                         d2 = f.create.ImportDescriptor()
                         l2 = f.create.NetworkLocator()

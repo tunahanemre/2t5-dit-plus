@@ -628,7 +628,7 @@ def build_cmd(facts, preset, out, hw, lutinfo, total_frames):
     if tl:
         md += ["-metadata:s:v:0", "timecode=%s" % tl]
     if not player:
-        md += ["-metadata:s:v:0", "reel_name=%s" % facts["reel"]]
+        md += ["-metadata:s:v:0", "reel_name=%s" % re.sub(r"[\x00-\x1f\x7f-\x9f  ]", " ", str(facts["reel"]))]
     fmt = "mxf" if preset.get("avid") else ("mp4" if player else "mov")
     argv = [ff, "-v", "error", "-y"] + inputs + vmap + ["-vf", ",".join(vf)] + _vcodec_args(preset["codec"], hw, W, H) + ["-fps_mode", "passthrough"] + ctrl + md + \
            (["-movflags", "+faststart"] if fmt in ("mov", "mp4") else []) + (["-frames:v", str(int(total_frames)), "-t", "%.6f" % (total_frames / float(facts["ratio"]))] if total_frames else []) + ["-f", fmt, out]

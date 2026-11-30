@@ -361,7 +361,8 @@ def render_pdf(doc):
 
 
 def render_csv(doc):
-    b = io.StringIO(); w = csv.writer(b)
+    from . import csvout                                  # (csvout imports reports2, which imports this module: so here, at call time)
+    b = io.StringIO(); w = csvout.safe_writer(csv.writer(b))
     for s in list(doc["sections"]) + list(doc.get("appendix") or []):          # the appendix (full paths, every file with its checksum, the evidence) is in the CSV too
         if s.get("clips") is not None:
             w.writerow([s["h"]])
@@ -549,7 +550,8 @@ def handover(day_id, incomplete=None):
     doc = day_doc(day_id)
     ale_data, ale_warn = ale_for_day(day_id, True)
     files = {"%s_D%02d.ale" % (_safe(proj["name"]), day["n"]): ale_data, "day_report.pdf": render_pdf(doc), "day_report.html": render_html(doc), "day_report.csv": render_csv(doc)}
-    paths = io.StringIO(); w = csv.writer(paths); w.writerow(["job", "copy", "path"])
+    from . import csvout
+    paths = io.StringIO(); w = csvout.safe_writer(csv.writer(paths)); w.writerow(["job", "copy", "path"])
     mhls = []
     for j in db.q("SELECT id FROM job WHERE day_id=?", (day_id,)):
         for d in db.q("SELECT * FROM job_dest WHERE job_id=? AND state='complete'", (j["id"],)):

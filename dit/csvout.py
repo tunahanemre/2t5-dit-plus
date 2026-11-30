@@ -1,7 +1,7 @@
 """CSV export with the options a spreadsheet user needs: separator (automatic follows the Mac's region), timecodes kept as text, every value quoted,
 ISO dates with the time zone, raw seconds and bytes. Our own writer; the layout (columns) comes from a report layout."""
 from __future__ import annotations
-import datetime, locale
+import datetime, locale, re
 from . import columns, reports2, db
 
 DEFAULTS = {"sep": "auto", "tc_as_string": True, "quote": "all", "iso_dates": True, "raw_numbers": True}
@@ -58,8 +58,32 @@ def clip_rows(job_id, layout="Standard", opts=None):
     return cols, rows
 
 
+_NUMBER = re.compile(r"^[-+]?\d+(?:[.,]\d+)?$")
+
+
+def safe_cell(v):
+    """Spreadsheet formula injection: a TEXT cell that starts with = + - @ (or a tab or carriage return, which some spreadsheets skip before reading a formula) gets a leading apostrophe, so it is shown as text.
+    Only strings are touched: a real number, and a string that is only a plain number (-2, +1.5), stays as it is. The one helper for every CSV this app writes."""
+    if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r") and not _NUMBER.match(v):
+        return "'" + v
+    return v
+
+
+def safe_row(cells):
+    return [safe_cell(c) for c in cells]
+
+
+class safe_writer:
+    """Wraps a csv.writer: every row goes through safe_row."""
+    def __init__(self, w):
+        self._w = w
+
+    def writerow(self, row):
+        return self._w.writerow(safe_row(row))
+
+
 def _q(v, sep, force):
-    s_ = "" if v is None else str(v)
+    s_ = "" if v is None else str(safe_cell(v))
     if force or any(ch in s_ for ch in (sep, '"', "\n", "\r")):
         return '"%s"' % s_.replace('"', '""')
     return s_
