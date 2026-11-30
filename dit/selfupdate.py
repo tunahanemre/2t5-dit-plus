@@ -3,10 +3,13 @@
 What one update does, in order (each step can stop it; nothing is installed unless every check before it passed):
   1. refuse while an offload runs, refuse on a source install (no <support>/install.json: updates are for the app download only);
   2. download ONLY the two files named exactly `2T5-DIT-plus-<version>-macos-arm64.dmg` and `SHA256SUMS.txt` of the update_asset_url / update_sums_url the daily check stored, over HTTPS,
-     and follow redirects only to GitHub hosts; size caps; a fixed generic User-Agent;
-  3. SHA-256 of the dmg must equal its line in SHA256SUMS.txt (bad hash = nothing installed);
+     from exactly https://github.com/<this repository>/releases/download/<the offered tag>/<that name> (no user, port, query, fragment, '..' or escape), following at most two redirects and
+     only to objects.githubusercontent.com or release-assets.githubusercontent.com; size caps; a fixed generic User-Agent;
+  3. SHA-256 of the dmg must equal its line in SHA256SUMS.txt, a checksum published with the SAME release (bad hash = nothing installed). This proves the download is the file the release
+     lists and that it arrived whole. It does NOT prove who published the release: a checksum served from the same place can be changed together with the file. Update only from this project's own releases;
   4. mount the dmg headless (`hdiutil attach -nobrowse -readonly`, never opens a window), copy the .app out, detach;
-  5. `codesign --verify --deep --strict` on the copy; when the installed app carries a real developer identity, the new one must carry the SAME team (ad hoc signing has no identity to compare);
+  5. `codesign --verify --deep --strict` on the copy: the app bundle is intact (nothing in it was changed after it was signed). When the installed app carries a real developer identity, the new
+     one must carry the SAME team; an ad hoc or self-signed app has no team, so that comparison does not run for it and the signature says nothing about who made the app;
   6. the new runtime's MANIFEST version must be the version being installed;
   7. move the old app aside (never deleted) to <support>/removed/app-<old>-<stamp>/, put the new app, `installer.install` (old runtime renamed aside, plist rewritten with every DIT_* key of the old one kept, reloaded by its own label);
   8. health check for 30 s: ok, version equal, a database schema version (the service migrated its database on start);
@@ -41,16 +44,35 @@ def host_ok(url):
     return u.scheme == "https" and (h == "github.com" or h.endswith(".githubusercontent.com"))
 
 
+REDIRECT_HOSTS = ("objects.githubusercontent.com", "release-assets.githubusercontent.com")      # where GitHub serves the files of a release after github.com's own redirect
+MAX_REDIRECTS = 2
+
+
+def redirect_ok(url):
+    """A redirect target: https, one of the two exact release file hosts, no user, password or port."""
+    try:
+        u = urllib.parse.urlparse(url or "")
+        return u.scheme == "https" and (u.hostname or "").lower() in REDIRECT_HOSTS and u.netloc.lower() == (u.hostname or "").lower() and not u.username and not u.password
+    except ValueError:
+        return False
+
+
 class _GithubOnly(urllib.request.HTTPRedirectHandler):
+    """Follows at most MAX_REDIRECTS redirects, and only to REDIRECT_HOSTS (the first request goes to github.com itself)."""
+    def __init__(self):
+        super().__init__()
+        self.hops = 0
+
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if not host_ok(newurl):
-            raise UpdateError("redirect_refused", "the download was redirected away from GitHub: refused")
+        self.hops += 1
+        if self.hops > MAX_REDIRECTS or not redirect_ok(newurl):
+            raise UpdateError("redirect_refused", "the download was redirected away from GitHub's release files: refused")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def _download(url, dest, cap):
     """Stream `url` to `dest` (via dest.part), at most `cap` bytes. Private to this module: the click route is the only way here."""
-    if not host_ok(url):
+    if not updates._github_path(url, r"/[^/]+/[^/]+/releases/download/[^/]+/[^/]+"):
         raise UpdateError("bad_url", "the update address is not a GitHub download address")
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     n = 0
@@ -157,9 +179,8 @@ def preflight(store, current_version, *, busy=lambda: False, home=None, label=in
     if not app_path or not os.path.isdir(app_path):
         raise UpdateError("app_missing", "the installed app was not found at %s" % app_path)
     name = updates.DMG % ver
-    pin = "https://github.com/%s/releases/download/" % updates.REPO      # the install step itself accepts only this repository's own release downloads
-    if not (host_ok(dmg_url) and host_ok(sums_url) and dmg_url.startswith(pin) and sums_url.startswith(pin)
-            and dmg_url.rsplit("/", 1)[-1] == name and sums_url.rsplit("/", 1)[-1] == updates.SUMS):
+    # the install step itself accepts only this repository's own release downloads of the offered tag: the exact shape https://github.com/<repo>/releases/download/<tag>/<asset name>
+    if not (updates.asset_url_ok(dmg_url, tag, name) and updates.asset_url_ok(sums_url, tag, updates.SUMS)):
         raise UpdateError("no_asset", "this release has no installer for this Mac (expected %s and %s)" % (name, updates.SUMS))
     return p, app_path, port, ver, name, dmg_url, sums_url
 

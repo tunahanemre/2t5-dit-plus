@@ -15,7 +15,7 @@ Keys: update_check, update_last_check, update_etag, update_seen_tag, update_late
 This module never downloads an installer and never imports dit.selfupdate: the download exists only behind the click route.
 """
 from __future__ import annotations
-import json, os, re, threading, time, urllib.error, urllib.request
+import json, os, re, threading, time, urllib.error, urllib.parse, urllib.request
 
 REPO = "tunahanemre/2t5-dit-plus"                 # the ONE constant to change when the repository is created or renamed
 API = "https://api.github.com/repos/%s/releases?per_page=5"
@@ -77,14 +77,42 @@ def pick(releases, current_version):
     return best[1] if best else None
 
 
+def _github_path(url, pattern):
+    """The re.Match of `pattern` on the PATH of a plain github.com https address, else None: https, host exactly github.com, no user, password, port, query, fragment or parameters,
+    no '..', '//' or percent-escape anywhere in the path."""
+    try:
+        if not isinstance(url, str) or not url or len(url) > 400 or any(c in url for c in " \t\r\n\\"):
+            return None
+        u = urllib.parse.urlparse(url)
+        if u.scheme != "https" or u.netloc.lower() != "github.com" or u.username or u.password or u.port is not None or u.query or u.fragment or u.params:
+            return None
+    except ValueError:
+        return None
+    if "%" in u.path or "//" in u.path or ".." in u.path.split("/"):
+        return None
+    return re.fullmatch(pattern, u.path)
+
+
+def asset_url_ok(url, tag, name, repo=REPO):
+    """True only for https://github.com/<repo>/releases/download/<tag>/<name>: this repository, the offered tag and the exact asset name, nothing else."""
+    m = _github_path(url, r"/%s/releases/download/([^/]+)/([^/]+)" % re.escape(repo))
+    return bool(m) and m.group(1) == str(tag) and m.group(2) == name
+
+
+def release_page_ok(url, tag, repo=REPO):
+    """True only for https://github.com/<repo>/releases/tag/<tag>."""
+    m = _github_path(url, r"/%s/releases/tag/([^/]+)" % re.escape(repo))
+    return bool(m) and m.group(1) == str(tag)
+
+
 def assets_of(release, repo=REPO):
-    """-> (dmg_url, sums_url): the two files of the release named exactly like the version, served from this repository's own release downloads; '' when missing."""
-    ver = str(release.get("tag_name", "")).lstrip("vV")
+    """-> (dmg_url, sums_url): the two files of the release named exactly like the version, served from this repository's own release downloads under the release's own tag; '' when missing."""
+    tag = str(release.get("tag_name", ""))
+    ver = tag.lstrip("vV")
     want = {DMG % ver: "", SUMS: ""}
-    pre = "https://github.com/%s/releases/download/" % repo
     for a in release.get("assets") or []:
         n, u = (a or {}).get("name"), str((a or {}).get("browser_download_url") or "")
-        if n in want and u.startswith(pre):
+        if n in want and asset_url_ok(u, tag, n, repo):
             want[n] = u
     return want[DMG % ver], want[SUMS]
 
@@ -143,7 +171,7 @@ def check(store, current_version, *, busy=lambda: False, fetch=_fetch, now=time.
             if rel:
                 store.set("update_latest_tag", str(rel["tag_name"])[:40])
                 u = str(rel.get("html_url") or "")
-                store.set("update_latest_url", u if u.startswith("https://github.com/") else "")
+                store.set("update_latest_url", u if release_page_ok(u, str(rel["tag_name"]), repo) else "")
                 dmg, sums = assets_of(rel, repo)
                 store.set("update_asset_url", dmg)
                 store.set("update_sums_url", sums)
