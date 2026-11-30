@@ -83,8 +83,8 @@ def decode_coded(path, timeout=900):
         return None
     if r.returncode != 0 or len(r.stdout) < 4 * ch or len(r.stdout) > MAX_DECODE_BYTES:
         return None                                              # (a duration that was not declared and ran past the budget ends here)
-    x = np.frombuffer(r.stdout[:len(r.stdout) // (4 * ch) * 4 * ch], "<f4").reshape(-1, ch)
-    return x[coded_skip(path):].astype(np.float32), rate
+    x = np.frombuffer(memoryview(r.stdout)[:len(r.stdout) // (4 * ch) * 4 * ch], "<f4").reshape(-1, ch)      # a view of the one decoded buffer: no slice copy
+    return x[coded_skip(path):].astype(np.float32, copy=False), rate                                    # float32 already (little-endian host): no second copy
 
 
 def is_sound_name(rel):

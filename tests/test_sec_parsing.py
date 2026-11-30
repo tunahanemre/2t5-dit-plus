@@ -127,6 +127,19 @@ def test_a_small_coded_file_that_declares_a_long_duration_is_refused(tmp_path, m
     assert got is not None and got[1] == 16000 and 31000 <= len(got[0]) <= 32100 and got[0].shape[1] == 1
 
 
+def test_decode_coded_returns_exactly_the_decoded_samples_without_extra_copies(tmp_path):
+    ff = _ffmpeg()
+    for ch, name in ((1, "m.flac"), (2, "s.flac")):
+        p = tmp_path / name
+        subprocess.run([ff, "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=16000", "-ac", str(ch), "-t", "1.5", str(p)], check=True, timeout=60)
+        raw = subprocess.run([ff, "-v", "error", "-nostdin", "-i", str(p), "-vn", "-map", "0:a:0", "-ac", str(ch), "-ar", "16000", "-f", "f32le", "-"], capture_output=True, timeout=60, check=True).stdout
+        want = np.frombuffer(raw[:len(raw) // (4 * ch) * 4 * ch], "<f4").reshape(-1, ch)[soundqc.coded_skip(str(p)):].astype(np.float32)      # the previous way: slice copy + astype copy
+        got, rate = soundqc.decode_coded(str(p))
+        assert rate == 16000 and got.dtype == np.float32 and got.shape == want.shape and got.shape[1] == ch
+        assert np.array_equal(got, want)
+        assert got.base is not None                                                  # a view of the decoded buffer, not a fresh copy of it
+
+
 def test_decode_ffmpeg_never_holds_more_than_the_budget_and_clamps_the_rate(tmp_path, monkeypatch):
     ff = _ffmpeg()
     p = tmp_path / "five.wav"
