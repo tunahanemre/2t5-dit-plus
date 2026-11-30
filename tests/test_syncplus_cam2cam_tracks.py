@@ -178,3 +178,63 @@ def test_a_list_dropped_on_a_track_the_person_chose_goes_there(spf):
     add(spf, files, target={"track_id": "video|Camera 1"})
     t = _tracks(spf.session)
     assert list(t) == ["Camera 1"] and len(t["Camera 1"]) == 6, t                          # their track, their choice: nothing is split
+
+
+# ------------------------------------------------------------------------------------------------ the same names whichever way the files came
+def _lab_name(session):
+    return sorted((t["label"], t["name"], tuple(sorted(b["name"] for b in t["clips"]))) for t in synclanes.lanes(session)["tracks"]["video"] if t["clips"])
+
+
+def _proxy_camera_set(sp):
+    x = S.speech(260, R, 351)
+    _vid(sp, "00-R-BMC6KPRO/Proxies", "A003_C002.mov", x, 0, 80, 1, tags=BRAW_PROXY)           # only the proxies of the BMC camera: their folder is 'Proxies'
+    _vid(sp, "00-R-BMC6KPRO/Proxies", "A003_C003.mov", x, 100, 40, 2, tags=BRAW_PROXY)
+    _vid(sp, "02-R-IP16PRO-422", "A001_C048.mov", x, 60, 80, 3, tags=IPHONE, gain=0.3)
+    _vid(sp, "03-R-XT4", "DSCF7597.MOV", x, 30, 80, 5, tags=XT4, gain=0.4)
+    return sorted(os.path.join(dp, f) for dp, _d, fs in os.walk(sp.media) for f in fs if f.lower().endswith(".mov"))
+
+
+def test_each_camera_track_has_the_same_label_and_name_as_a_list_and_as_folders(spf):
+    files = _proxy_camera_set(spf)
+    s1 = spf.session
+    add(spf, files)
+    s2 = syncplus.new_session("folders")["id"]
+    spf.session = s2
+    add(spf, [os.path.join(spf.media, d) for d in sorted(os.listdir(spf.media))])
+    a, b = _lab_name(s1), _lab_name(s2)
+    assert a == b, (a, b)
+    assert [(l, n) for l, n, _c in a] == [("00-R-BMC6KPRO", "00-R-BMC6KPRO"), ("02-R-IP16PRO-422", "02-R-IP16PRO-422"), ("03-R-XT4", "03-R-XT4")], a       # the camera's folder (Proxies belongs to its camera), never 'Camera 1' for a camera
+    assert not [t for t in synclanes.lanes(s1)["tracks"]["video"] if t["label"] == "Camera 1" or t["name"] == "Camera 1"]
+
+
+def test_a_proxies_folder_dropped_alone_is_called_by_its_camera_folder(spf):
+    _proxy_camera_set(spf)
+    add(spf, [os.path.join(spf.media, "00-R-BMC6KPRO", "Proxies")])
+    assert [(t["label"], t["name"]) for t in synclanes.lanes(spf.session)["tracks"]["video"] if t["clips"]] == [("00-R-BMC6KPRO", "00-R-BMC6KPRO")]
+
+
+def test_clips_that_share_no_folder_are_called_by_the_camera_identity(spf):
+    x = S.speech(200, R, 361)
+    _vid(spf, "CARD_1", "S1.mov", x, 0, 60, 1, tags=BRAW)                                     # one body, two folders: no folder name can speak for it
+    _vid(spf, "CARD_2", "S2.mov", x, 80, 60, 2, tags=BRAW)
+    _vid(spf, "OTHER", "P1.mov", x, 30, 60, 3, tags=XT4, gain=0.4)
+    files = sorted(os.path.join(dp, f) for dp, _d, fs in os.walk(spf.media) for f in fs if f.lower().endswith(".mov"))
+    add(spf, files)
+    got = {t["name"]: sorted(b["name"] for b in t["clips"]) for t in synclanes.lanes(spf.session)["tracks"]["video"] if t["clips"]}
+    assert got == {"OTHER": ["P1.mov"], "Blackmagic Design Pocket Cinema": ["S1.mov", "S2.mov"]}, got              # the body's label, cut to the 31 characters a track name holds
+
+
+def test_camera_n_only_when_nothing_is_known():
+    c = lambda card, lab: {"m": {"camera": {"label": lab}, "technical": {}}, "card": card, "rel": "x.mov", "root": "/m/" + card}
+    assert synclanes._camera_name([c("A", "Camera 1")], [[c("A", "Camera 1")]]) == "A"
+    assert synclanes._camera_name([c("", "Blackmagic X 1234")], []) == "Blackmagic X 1234"
+    assert synclanes._camera_name([c("", "Camera 3")], []) is None                              # no folder, no body: the track will be 'Camera N'
+    two = [[c("CARD", "A cam")], [c("CARD", "B cam")]]
+    assert [synclanes._camera_name(g, two) for g in two] == ["CARD A cam", "CARD B cam"]       # two cameras in one folder
+
+
+def test_a_track_the_person_named_is_not_taken_over(spf):
+    files = _proxy_camera_set(spf)
+    synclanes.track_action(spf.session, {"action": "rename", "track": "video|Camera 1", "name": "Wide"}, "sp")
+    add(spf, files)
+    assert [t["name"] for t in synclanes.lanes(spf.session)["tracks"]["video"]] == ["Wide", "00-R-BMC6KPRO", "02-R-IP16PRO-422", "03-R-XT4"]

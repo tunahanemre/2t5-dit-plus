@@ -152,7 +152,7 @@ def test_a_sound_folder_of_two_recorders_shows_two_distinct_track_names(spf):
     six_cams(spf)
     add(spf, [os.path.join(spf.media, "SOUND")])                                                   # the folder itself: two recorders in it
     snd = [(t["label"], t["name"], sorted(b["name"] for b in t["clips"])) for t in synclanes.lanes(spf.session)["tracks"]["sound"]]
-    assert snd == [("Sound 1", "SOUND Rec 1", ["S001.WAV"]), ("SOUND Rec 2", "SOUND Rec 2", ["S002.WAV"])], snd      # the NAME the page shows, not only the label
+    assert snd == [("SOUND Rec 1", "SOUND Rec 1", ["S001.WAV"]), ("SOUND Rec 2", "SOUND Rec 2", ["S002.WAV"])], snd      # the NAME the page shows, not only the label
     synclanes.track_action(spf.session, {"action": "rename", "track": "sound|SOUND Rec 2", "name": "Lavs"}, "sp")
     assert [t["name"] for t in synclanes.lanes(spf.session)["tracks"]["sound"]] == ["SOUND Rec 1", "Lavs"]           # a rename still wins
 
@@ -185,7 +185,7 @@ def test_a_real_drag_still_locks_and_release_unlocks(spf):
     six_cams(spf)
     add(spf, [os.path.join(spf.media, "CARD_A")])
     a1 = next(c for c in avsync.load_clips(spf.session) if c["name"] == "A001C001.mov")
-    synclanes.track_action(spf.session, {"action": "assign", "clips": [{"job_id": a1["job_id"], "rel": a1["rel"]}], "track": "video|Camera 1"}, "sp")        # a drag / Move to
+    synclanes.track_action(spf.session, {"action": "assign", "clips": [{"job_id": a1["job_id"], "rel": a1["rel"]}], "track": "video|CARD_A"}, "sp")        # a drag / Move to
     f = flags(spf)
     assert f["A001C001.mov"] is True and f["A001C002.mov"] is False
     synclanes.track_action(spf.session, {"action": "release", "clips": [{"job_id": a1["job_id"], "rel": a1["rel"]}]}, "sp")

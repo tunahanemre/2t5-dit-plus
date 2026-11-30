@@ -662,9 +662,42 @@ def _warnings(video_tracks, ident=None, followers=None):
 
 
 def _track_base(c):
-    """The name a camera's track gets when it is made from a dropped file list: the camera's folder (what a dropped folder's track is called)."""
+    """The camera's folder a clip came from (a Proxies / dailies / lrv folder is its camera's, so the folder above it)."""
     card, sub = multicam.camera_folder(c)
-    return sub or card or "Camera"
+    return sub or card or ""
+
+
+def _root_name(root):
+    """The name of a dropped folder; a camera's own Proxies / dailies / lrv folder dropped alone is called by the camera folder above it."""
+    r = root.rstrip("/")
+    base = os.path.basename(r) or root
+    if base.casefold() in multicam._SIDECAR_DIRS:
+        return os.path.basename(os.path.dirname(r)) or base
+    return base
+
+
+def _camera_name(group, groups):
+    """The one name of a camera's track, the same whichever way its files came (a dropped folder, a file list): the camera's folder when its clips share one; else the camera's identity label
+    (its body: 'Blackmagic Design Pocket Cinema Camera 6K Pro 65ca'); None when nothing is known (the track is then 'Camera N'). `group` = the camera's clips, `groups` = every camera's
+    clips of this drop: two cameras in one folder are '<folder> <model>'."""
+    def folder(cl):
+        return {"" if re.fullmatch(r"Camera \d+", _track_base(c)) else _track_base(c) for c in cl}          # a generic 'Camera N' is no folder name
+    def ident(cl):
+        for c in cl:
+            lab = ((c["m"].get("camera") or {}).get("label") or "").strip()
+            if lab and not re.fullmatch(r"Camera \d+", lab):
+                return lab
+        return ""
+    fs, label = folder(group), ident(group)
+    base = next(iter(fs)) if len(fs) == 1 and next(iter(fs)) else label
+    if not base:
+        return None
+    if any(g is not group and folder(g) == fs and fs == {base} for g in groups):
+        mk, md, _s = multicam.body_of(group[0]["m"].get("technical") or {})
+        suffix = label if label and label != base else (md or mk)
+        if suffix:
+            base = "%s %s" % (base[:max(1, 31 - len(suffix))], suffix)
+    return base[:31]
 
 
 def _identity(clips):
@@ -981,19 +1014,30 @@ def track_action(pid, body, ctx="sp"):
         if kind not in ("video", "sound"):
             raise ValueError("kind is video or sound")
         dt = _empty_default(pid, m0, kind, body.get("except_clips")) if (body.get("take_default") and body.get("name")) else None
-        if dt:                                                                                 # a folder takes over the empty starting track instead of leaving it empty: renamed, moved, ONE undo step
-            lab = dt["label"]
-            nm = names.validate(_unique_name(pid, kind, body.get("name"), m0, skip=lab))
-            scope, ref = ("angle", names.cam_ref(lab)) if kind == "video" else ("recorder_label", lab)
-            after.append({"op": "name", "scope": scope, "ref": ref, "ch": 0, "name": nm})
-            before.insert(0, {"op": "name", "scope": scope, "ref": ref, "ch": 0, "name": ""})
-            at = body.get("after_track")
-            if at and at == "%s|%s" % (kind, lab):
-                at = None                                                                       # dropped on / under the very track that is taken over: it stays where it is
-            inv_, red_ = _move_ops(pid, kind, lab, at, None if (body.get("after_track") and not at) else body.get("pos"))
-            after.extend(red_)
-            before[:0] = inv_
-            msg, extra = "Added %s." % nm, {"track": {"id": "%s|%s" % (kind, lab), "kind": kind, "label": lab, "name": nm}, "took_default": True}
+        if dt:                                                                                 # a folder takes over the empty starting track instead of leaving it empty: ONE undo step
+            old = dt["label"]
+            new = names.validate(_unique_name(pid, kind, body.get("name"), m0, skip=old))
+            if new == old:                                                                      # the folder is called what the starting track is called: it simply stays
+                lab = old
+                inv_, red_ = _move_ops(pid, kind, lab, None if body.get("after_track") == "%s|%s" % (kind, lab) else body.get("after_track"), body.get("pos"))
+                after.extend(red_)
+                before[:0] = inv_
+            else:
+                # the track is the folder's / the camera's own, called by that name AND known by it (id and label), the same whichever way the files came (a dropped folder, a file list):
+                # the empty starting track steps aside (hidden, its place is taken) instead of being renamed and keeping "Camera 1" as its id
+                lab = new
+                at = body.get("after_track")
+                pos = body.get("pos")
+                order = [t["label"] for t in m0["tracks"][kind]]
+                if not at and pos is None:
+                    pos = order.index(old) if old in order else None
+                elif at == "%s|%s" % (kind, old):
+                    at, pos = None, (order.index(old) if old in order else None)
+                inv_, red_ = _insert_track(pid, kind, lab, at, pos, apply=False)
+                after.extend(red_)
+                before[:0] = inv_
+                lane_op(kind, old, on=False)
+            msg, extra = "Added %s." % lab, {"track": {"id": "%s|%s" % (kind, lab), "kind": kind, "label": lab, "name": lab}, "took_default": True}
         elif body.get("name") or body.get("after_track") or body.get("pos") is not None:      # a named track and/or one at a chosen place (the folder drop calls this shape)
             lab = _unique_name(pid, kind, body.get("name"), m0) if body.get("name") else _new_label(pid, kind, _all_labels(m0, kind))
             inv_, red_ = _insert_track(pid, kind, lab, body.get("after_track"), body.get("pos"), apply=False)
@@ -1305,7 +1349,7 @@ def after_add(pid, batch):
     def new_named(root, kind, ks):
         """The folder's track(s) of one kind: ONE track named after the folder when it holds one device; one track per device when it holds several (cameras never share a track from a drop):
         '<folder> <camera label>' for picture, '<folder> Rec 1', '<folder> Rec 2' for sound."""
-        base = os.path.basename(root.rstrip("/")) or root
+        base = _root_name(root)
         gl = groups_of(ks, kind)
         if len(gl) <= 1:
             return new_track(base, kind, ks)
@@ -1341,17 +1385,13 @@ def after_add(pid, batch):
         if len(groups) < 2 and not have:                              # one camera and no camera track made yet: nothing to split
             return
         todo = list(groups.items())
-        for i, g in sorted(todo, key=lambda ig: _track_base(by_key[(ig[1][0]["job_id"], ig[1][0]["rel"])])):
+        cl = {i: [by_key[(k["job_id"], k["rel"])] for k in g] for i, g in todo}
+        named = {i: _camera_name(cl[i], list(cl.values())) for i, _g in todo}
+        for i, g in sorted(todo, key=lambda ig: (named[ig[0]] is None, str(named[ig[0]]).casefold())):
             if len(have.get(i, ())) == 1:
                 act({"action": "assign", "clips": refs_of(g), "track": "video|%s" % next(iter(have[i])), "_soft": True})
                 continue
-            first = by_key[(g[0]["job_id"], g[0]["rel"])]
-            base = _track_base(first)
-            same = [j for j, _g in todo if j != i and _track_base(by_key[(_g[0]["job_id"], _g[0]["rel"])]) == base]
-            if same:                                                  # two cameras in one folder: the folder and the body
-                mk, md, _s = multicam.body_of(first["m"].get("technical") or {})
-                base = "%s %s" % (base[:max(1, 31 - len(md or mk or "Camera"))], md or mk or "Camera")
-            new_track(_unique_name(pid, "video", base[:31]), "video", g, ignore=vk)
+            new_track(_unique_name(pid, "video", named[i]) if named[i] else None, "video", g, ignore=vk)
 
     try:
         if keys and tid in ("auto", None, ""):
