@@ -27,7 +27,7 @@ def test_a_strangers_defaults_hold_no_name_rules_and_nothing_breaks(tmp_path):
     assert got["sent"] == [] and got["re"] == "" and got["hosts"] == [".local", ".ts.net"] and got["cloud"] == [] and got["wh"] == "" and got["alias"] == {}
     assert "Application Support/2T5-DIT/secrets/dit-telegram.env" in got["sec"] and "Application Support/2T5-DIT/secrets/dit-repl.env" in got["repl"]
     assert got["card"] is None and got["nb"] is None                     # the empty pattern must NOT match everything (re.match('', x) would)
-    assert got["ts"] is True and got["lo"] is True and got["short"] is True and got["loc"] is True
+    assert got["ts"] is True and got["lo"] is True and got["short"] is False and got["loc"] is False
     assert got["gd"] is True                                             # Google Drive is refused on every Mac
     assert got["comfy"] in (None, "the file is not there", "ffprobe is missing")      # no studio folder name is special
 

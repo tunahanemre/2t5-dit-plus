@@ -85,7 +85,7 @@ def test_the_same_protections_hold_with_the_env_loaded(tmp_path):
                     " 'exc': guard.legacy_excluded_name('STUDIO-SYS-01 1'), 'dc': guard.is_drive_copy('STUDIO-SYS-02 1')}))" % str(root))
     assert got["arch1"] == "named drive 2T5-STORE" and got["arch2"].startswith("named drive 4TEX01") and got["arch3"] is None
     assert got["marker"] == "carries the marker .system-vault-id" and got["sent"] == ".system-vault-id" and got["name_blocked"] == "named drive 2T5-X"
-    assert got["host_ts"] is True and got["host_other"] is False and got["host_local"] is True
+    assert got["host_ts"] is True and got["host_other"] is False and got["host_local"] is False
     assert got["gd"] is True and got["plain_drive"] is False
     assert "Google Drive path" in got["comfy"]["error"]
     assert got["off"] == "A001" and got["sys"] is True and got["exc"] is True and got["dc"] is True

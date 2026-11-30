@@ -76,8 +76,10 @@ def on_google_drive(path):
     """True when any folder of the path is a Google Drive mirror mount (Google names them after the account, under ~/Library/CloudStorage, or a symlink to one). Such a path is never written to or read in bulk."""
     return any(c.startswith("GoogleDrive") for c in str(path).split(os.sep))
 def host_name_ok(h):
-    """The tail of a host-name check shared by the page and the keeper address: localhost, a single-label name (MagicDNS short / Bonjour), or a configured ending (.local always)."""
-    return h == "localhost" or "." not in h or h.endswith(HOST_SUFFIXES)
+    """A NAME another machine may be reached by (the keeper address, a group member's address): localhost, a tailnet (MagicDNS) name, or an ending the launch file adds.
+    Never a single-label name and never a bare .local name: those are anyone's to claim on a network. (Which Host a page request may carry is decided by server._host_ok, from this Mac's own names.)"""
+    h = (h or "").strip().lower().rstrip(".")
+    return bool(h) and (h == "localhost" or h.endswith(tuple(s for s in HOST_SUFFIXES if s != ".local")))
 def never_card_name(*names):
     """True when any of the names matches the configured archive-drive pattern. No pattern = no name rule (never a match, unlike re.match('', x))."""
     import re

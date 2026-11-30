@@ -74,7 +74,8 @@ def test_privileged_posts_need_the_page_token(w, srv, monkeypatch):
     assert req(pa, "POST", "/api/settings", {"make_proxies": False}, ck)[0] == 200
     assert req(pa, "POST", "/api/settings", {"make_proxies": False}, {"Cookie": "dit_page_%d=wrong" % pa})[0] == 403
     assert req(pa, "POST", "/api/settings", {"make_proxies": False}, {"Cookie": "dit_page_1=tok123"})[0] == 403       # another port's cookie is not this server's
-    assert req(pa, "POST", "/api/project", {"name": "2026-11-ACME-X", "client": "ACME"})[0] == 200                  # ordinary actions are unchanged
+    assert req(pa, "POST", "/api/project", {"name": "2026-11-ACME-X", "client": "ACME"})[0] == 403                  # creating a project is the window's click too
+    assert req(pa, "POST", "/api/project", {"name": "2026-11-ACME-X", "client": "ACME"}, ck)[0] == 200
 
 
 def test_page_hands_out_the_token_on_loopback_only(w, srv, monkeypatch):

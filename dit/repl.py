@@ -156,7 +156,7 @@ def check_token(headers):
         raise AuthError("replication is not set up on this machine (no token)")
     got = (headers.get("Authorization") or "")
     import hmac
-    if not got.startswith("Bearer ") or not hmac.compare_digest(got[7:].strip(), tok):
+    if not got.startswith("Bearer ") or not hmac.compare_digest(got[7:].strip().encode("utf-8", "replace"), str(tok).encode("utf-8", "replace")):
         raise AuthError("bad token")
 
 

@@ -1455,7 +1455,7 @@ def check_token(f, session, token, used):
         return "token_used"
     if time.time() - issued > TOKEN_TTL_S or issued > time.time() + 5:
         return "token_expired"
-    if not hmac.compare_digest(mac, _mac(f, session, issued, nonce)[:40]):
+    if not hmac.compare_digest(str(mac).encode("utf-8", "replace"), str(_mac(f, session, issued, nonce)[:40]).encode("utf-8", "replace")):
         return "changed"
     return None
 
@@ -1935,7 +1935,7 @@ class Controller:
         with self.lock:
             if s.state != "armed" or not s.armed:
                 raise FormatError(409, "stale", TEXT["stale"], state=s.state)
-            if s.armed["used"] or not hmac.compare_digest(str(body.get("armed_id") or ""), s.armed["id"]):
+            if s.armed["used"] or not hmac.compare_digest(str(body.get("armed_id") or "").encode("utf-8", "replace"), str(s.armed["id"]).encode("utf-8", "replace")):
                 raise FormatError(409, "stale", TEXT["stale"])
             now = time.monotonic()
             if now < s.armed["at"] + s.armed["countdown"]:

@@ -334,7 +334,7 @@ def test_join_request_accepts_an_int_in_range(gdb, good):
 
 @pytest.mark.parametrize("url,ok", [
     ("100.64.0.2:2560", True), ("http://100.64.0.103:2560", True), ("http://100.127.255.254:2560/", True), ("http://192.168.1.20:2560", True), ("http://10.0.0.5:2560", True),
-    ("http://172.16.4.4:2560", True), ("http://127.0.0.1:2560", True), ("http://mac-mini:2560", True), ("http://mini.local:2560", True), ("http://mini.tailnet-example.ts.net:2560", True),
+    ("http://172.16.4.4:2560", True), ("http://127.0.0.1:2560", True), ("http://mac-mini:2560", False), ("http://mini.local:2560", False), ("http://mini.tailnet-example.ts.net:2560", True),
     ("http://evil.example.com:2560", False), ("http://8.8.8.8:2560", False), ("http://100.128.0.1:2560", False), ("http://1.2.3.4:80", False),
     ("https://100.64.0.2:2560", False), ("ftp://100.64.0.2:2560", False), ("file:///etc/passwd", False), ("javascript:alert(1)", False),
     ("http://100.64.0.2", False), ("http://100.64.0.2:abc", False), ("http://100.64.0.2:99999", False), ("http://100.64.0.2:0", False),

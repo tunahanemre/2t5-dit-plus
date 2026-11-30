@@ -292,7 +292,7 @@ def join_request(code, uuid, name, url=None, now=None, want_slot=None, code_id=N
     wk = row["wrap_key"] or (wrap_key_of(code) if code else None)
     if wk is None:
         raise Refused("that code was made by an older version: ask for a new one")
-    if not code and not hmac.compare_digest(str(proof or ""), join_proof(wk, uuid)):
+    if not code and not hmac.compare_digest(str(proof or "").encode("utf-8", "replace"), str(join_proof(wk, uuid)).encode("utf-8", "replace")):
         audit.log("group_join_refused", reason="bad proof", name=name); raise Refused("that code is not valid")
     if row["used_at"] is not None:
         audit.log("group_join_refused", reason="code already used", name=name); raise Refused("that code was already used")
@@ -462,7 +462,7 @@ def verify_ex(headers, method, path, body=b"", now=None, allow_old_epoch=False):
             raise Refused("no key for this member yet")
     if not key:
         raise Refused("the group key was rotated and this Mac's key is too old: join again with a new code")
-    if not hmac.compare_digest(hmac.new(bytes.fromhex(key), _msg(method, path, ts, nonce, body, slot, to), hashlib.sha256).hexdigest(), sig):
+    if not hmac.compare_digest(hmac.new(bytes.fromhex(key), _msg(method, path, ts, nonce, body, slot, to), hashlib.sha256).hexdigest().encode(), str(sig or "").encode("utf-8", "replace")):
         raise Refused("bad signature")
     with _nonce_lock:
         if nonce in _nonces:

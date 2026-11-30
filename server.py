@@ -48,23 +48,72 @@ def _live():
 
 
 
-def _host_ok(host):
-    """Only this machine's own names are served: an IP literal, localhost, a single-label name (MagicDNS short / Bonjour), *.local and any ending the launch file adds (DIT_HOST_SUFFIXES).
-    A rebinding page can only bring a name of its own with dots in it."""
-    if not host:
-        return True
-    h = host.strip().lower()
+_OWN = {"t": 0.0, "v": frozenset()}
+
+
+def _tailnet_self_names():
+    """This Mac's own tailnet names (short name and MagicDNS FQDN) from the Tailscale CLI; empty when there is none."""
+    import json as _json
+    for exe in ("/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale"):
+        if os.path.exists(exe):
+            try:
+                out = subprocess.run([exe, "status", "--json"], capture_output=True, text=True, timeout=3, stdin=subprocess.DEVNULL, env={**os.environ, "TAILSCALE_BE_CLI": "1"}).stdout
+                me = (_json.loads(out) or {}).get("Self") or {}
+                return {str(me.get("DNSName") or "").strip().lower().rstrip("."), str(me.get("HostName") or "").strip().lower()} - {""}
+            except Exception:
+                return set()
+    return set()
+
+
+def own_names():
+    """The exact host names THIS Mac answers to (lower case, no trailing dot): its host name (full and short), its Bonjour name (<LocalHostName>.local), its tailnet short name and MagicDNS name.
+    Exact names only, never a wildcard: a page on a name of its own cannot be one of these. Kept 5 minutes."""
+    if time.time() - _OWN["t"] < 300 and _OWN["t"]:
+        return _OWN["v"]
+    names_ = set()
+    try:
+        hn = socket.gethostname().strip().lower().rstrip(".")
+        if hn:
+            names_.update({hn, hn.split(".")[0]})
+    except Exception:
+        pass
+    try:
+        ln = phone.local_name()
+        if ln:
+            names_.add(ln.strip().lower().rstrip("."))
+    except Exception:
+        pass
+    names_ |= _tailnet_self_names()
+    names_ |= {x.strip().lower().rstrip(".") for x in os.environ.get("DIT_OWN_HOSTS", "").split(",") if x.strip()}      # a launch file may name more
+    _OWN.update(t=time.time(), v=frozenset(names_))
+    return _OWN["v"]
+
+
+def _host_name_of(host):
+    h = (host or "").strip().lower()
     if h.startswith("["):
         h = h[1:h.find("]")] if "]" in h else h
     elif h.count(":") == 1:
         h = h.rsplit(":", 1)[0]
+    return h.rstrip(".") if not h.startswith("[") else h
+
+
+def _host_ok(host, strict=False):
+    """Only this machine's own names are served: an IP literal, localhost, this Mac's exact own names (own_names()) and the endings the launch file adds (DIT_HOST_SUFFIXES, except .local).
+    A rebinding page can only bring a name of its own, so any other *.local, single-label or *.ts.net name is refused. strict: a Host header must be present (the window credential)."""
+    if not host:
+        return not strict
+    h = _host_name_of(host)
     if not h:
         return False
     try:
         import ipaddress; ipaddress.ip_address(h.strip("[]")); return True
     except ValueError:
         pass
-    return config.host_name_ok(h)
+    if h == "localhost" or h in own_names():
+        return True
+    extra = tuple(s for s in config.HOST_SUFFIXES if s not in (".local", ".ts.net"))
+    return bool(extra) and h.endswith(extra)
 
 
 
@@ -178,7 +227,7 @@ OWNER_SETTINGS = {"telegram_mode", "nudge_on", "nudge_state", "drive_format_enab
                   "assets_url", "group_rotate", "group_rotate_days", "phone_lan", "phone_stale_hours", "phone_start_over",
                   "clearance_verify_max_hours", "day_close_requires_clearance", "decode_budget_min", "gap_alert_after_min", "timecode_mode", "sync_multicam", "media_mode",
                   "locate_model_dir", "locate_worker_python", "locate_worker_cmd", "braw_runtime_dir"}      # card-safety knobs and the ones that change deliverables: this Mac's own window only
-_PAGE_PATH = re.compile(r"^/api/((project|report)/\d+/(delete|restore)|collections/\d+/(hide|restore)|job/\d+/discard-duplicate|job/\d+/(dismiss|undismiss|start-over)|mac/\d+/act|drives/k[0-9a-f]+/copy-again)$")
+_PAGE_PATH = re.compile(r"^/api/((project|report)/\d+/(delete|restore)|collections/\d+/(hide|restore)|job/\d+/discard-duplicate|job/\d+/(dismiss|undismiss|start-over|cancel)|mac/\d+/act|drives/k[0-9a-f]+/copy-again)$")
 # What goes into client deliverables (track names, multicam groups, hand sync): window-only on this Mac's own address, never over the tailnet even with remote actions on,
 # refused on a fenced machine (not an owner path, so the fence check below still applies).
 _LOCAL_WRITE = re.compile(r"^/api/(fs/(mkdir|rename)|foldertree/(project/\d+(/full|/legacy)?|templates(/[^/]+/hide)?)|camera/\d+/slug|job/\d+/choose|names|relink/(search|apply|undo|find-moved|search/[0-9a-f]+/cancel)|mc/(regroup|split|nudge|rename|release)|sync/(pair|unpair|nudge|release|track|ops)|locate/(settings(/default)?|analyze|run|start|setup|fix|pause|resume|stop|schedule|report/refresh))$")
@@ -188,7 +237,8 @@ _DRIVE_LOCAL = re.compile(r"^/api/drives/(?:k[0-9a-f]+|d(?::|%3A)\d+)/(choose|fo
 _DECODE = threading.BoundedSemaphore(2)                    # at most two footage decodes at once for the GET routes (frames, audio previews, slate images)
 
 
-_PAGE_EXACT = {"/api/settings", "/api/node/name", "/api/volume/eject", "/api/phone/eject", "/api/index/forget", "/api/index/restore", "/api/report/logo", "/api/report/logo/drop", "/api/fs/choose"}      # index forget/restore and the logo store are the person's clicks, not an agent's: they need the page cookie too (sec-2). eject = door verb drive.eject (privileged). The other privileged verbs: report/project delete+restore (_PAGE_PATH), group.* (OWNER_POST), drive_copy.lock/unlock (a setting, so /api/settings); card.clearance has no page route (door only)
+_PAGE_EXACT = {"/api/settings", "/api/node/name", "/api/volume/eject", "/api/phone/eject", "/api/index/forget", "/api/index/restore", "/api/report/logo", "/api/report/logo/drop", "/api/fs/choose",
+               "/api/project", "/api/drive/assign", "/api/drive/unassign", "/api/drive/prepare", "/api/project-root/migrate", "/api/project-root/undo", "/api/luts", "/api/export", "/api/export/nle"}      # index forget/restore and the logo store are the person's clicks, not an agent's: they need the page cookie too (sec-2). eject = door verb drive.eject (privileged). The other privileged verbs: report/project delete+restore (_PAGE_PATH), group.* (OWNER_POST), drive_copy.lock/unlock (a setting, so /api/settings); card.clearance has no page route (door only)
 
 
 _SP_STATIC_NO = {"index.html", "calc.html", "standalone.html"}          # DIT+'s own pages are not served by SYNC+'s private service
@@ -658,6 +708,8 @@ def _window_credential(q, body, h):
     origin = h.headers.get("Origin")
     if origin and urllib.parse.urlparse(origin).netloc != h.headers.get("Host"):
         return 403, {"error": "cross-origin request refused", "code": "window_agent"}
+    if not _host_ok(h.headers.get("Host"), strict=True):
+        return 403, {"error": "the window credential is only given on one of this Mac's own names", "code": "window_agent"}
     if PAGE_TOKEN is None: return {"token": "", "off": True}
     return 200, {"token": PAGE_TOKEN}, "application/json", [("Set-Cookie", "dit_page_%d=%s; Path=/; HttpOnly; SameSite=Strict" % (h.server.server_address[1], PAGE_TOKEN))]
 
@@ -1554,10 +1606,10 @@ def _project_root_status(q, body, h):
 
 @route("POST", "/api/project-root/migrate")
 def _project_root_migrate(q, body, h):
-    """move the old layout to <drive>/<project>/{00-ASSETs/05-PROXIES, 01-DOCs/DIT-REPORTs} (same-volume renames only; a taken name stops that project). Body {"dry_run": true} only plans.
+    """move the old layout to <drive>/<project>/{00-ASSETs/05-PROXIES, 01-DOCs/DIT-REPORTs} (same-volume renames only; a taken name stops that project). The call only plans unless the body says {"dry_run": false}.
     Refused while an offload runs. Human only."""
     _human_only(h)
-    dry = bool((body or {}).get("dry_run"))
+    dry = (body or {}).get("dry_run", True) is not False         # a plan unless the body says dry_run: false
     if HUB.running and not dry:
         return 409, {"error": "an offload is running: wait until it is finished"}
     try:
