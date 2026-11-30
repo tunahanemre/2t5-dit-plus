@@ -21,7 +21,7 @@ For working DoPs and DITs. MIT licence. English only.
 Two small apps made from the same code, each its own download and its own app (you do not need DIT+ to use them):
 
 - **2T5 Player+** plays camera files straight from a folder or the Finder: ProRes, H.264, HEVC, Blackmagic RAW and, with the maker's decoder, RED and ARRIRAW. Frames, sound, and exports. It only reads your files and has no offload, no card formatting and no network service.
-- **2T5 Sync+** matches separate sound recordings to clips (timecode, clapper and waveform) and shows the result on lanes, with undo. It works on your files in place and writes nothing next to them.
+- **2T5 Sync+** matches separate sound recordings to clips (timecode, clapper and waveform) and shows the result on lanes, with undo. It can also line up the clips of different cameras with each other by their sound alone, with no recorder; a clip it cannot place says why, and sound that repeats exactly is marked ambiguous and never guessed. It works on your files in place and writes nothing next to them.
 
 Install them the same way as DIT+: open the disk image, drag the app to Applications, and confirm the first start (see Install above).
 
@@ -42,12 +42,11 @@ Install them the same way as DIT+: open the disk image, drag the app to Applicat
 1. Download `2T5-DIT-plus-<version>-macos-arm64.dmg` from the [Releases page](../../releases) (every 0.x release is marked pre-release). Check it before you open it: `shasum -a 256 <file>` must match `SHA256SUMS.txt` on the same page, and the SHA-256 listed on the product page. Nothing in the app proves who published a download, so take it only from this project's own Releases page.
 2. Open the disk image and drag **2T5 DIT+** into your **Applications** folder. Do not run it from Downloads.
 3. Open it. macOS says it cannot verify the app. This app is free and is not notarized by Apple (that needs a paid developer account), so macOS stops it once:
-   1. macOS says "2T5 DIT+" Not Opened, with the buttons **Done** and **Move to Bin**. Click **Done**.
-   2. Open **System Settings**, then **Privacy & Security**. Scroll down to the message about "2T5 DIT+" being blocked and click **Open Anyway**.
-   3. Confirm with your password or Touch ID, then open the app again and click **Open**.
+   - **macOS 14:** Control-click the app, choose **Open**, then click **Open** again.
+   - **macOS 15 and later** (Control-click no longer works there): open the app once. macOS says "2T5 DIT+" Not Opened, with the buttons **Done** and **Move to Bin**. Click **Done**. Then open **System Settings**, then **Privacy & Security**, scroll down to the message about "2T5 DIT+" being blocked and click **Open Anyway**. Confirm with your password or Touch ID, then open the app again and click **Open**.
 4. You only do this once. After that the app opens normally.
 
-On macOS 14 you can instead Control-click the app, choose Open, then Open again. On macOS 15 and later that shortcut does not work.
+The same applies to **Player+** and **Sync+**, which come as their own disk images on the same Releases page. DIT+ is signed ad hoc; Player+ and Sync+ carry the studio's own signing identity. None of the three is notarized by Apple, so each needs the first-open step above.
 Prefer Terminal? `xattr -dr com.apple.quarantine "/Applications/2T5 DIT+.app"` and then open the app.
 
 The wording of the macOS buttons can differ a little between versions.
