@@ -9,7 +9,7 @@ import types
 import pytest
 from format_rig import FIXED_MTIME_NS
 from helpers import tree_hash
-from dit import audit, choice, config, db, driveformat as df
+from dit import audit, choice, config, db, notify, driveformat as df
 from test_format_drive import rig, ev, codes, refused_first, uniq  # noqa: F401
 from test_format_routes import Web  # noqa: F401
 
@@ -276,9 +276,10 @@ def test_a_cleared_card_is_formatted_audited_and_announced(rig):
     for r in rows:
         assert r["volume"] == c.name and r["uuid"] == c.uuid and r["clips"] == 3 and r["who"] == "Tester Ann" and r["jobs"] == [c.jid] and r["card_label"] == ["CARD1"]
         assert len(r["copy_drives"]) == 2 and all(n.startswith("B") for n in r["copy_drives"]) and r["host"]
-    # one Telegram line through the app's existing path (an alert row that the notify loop sends)
+    # one alert row. Telegram carries only completions and big fails by default (notify.tg_tier: 'card_formatted' is bell-only), so the row is 'off' for Telegram here and is sent only in the 'everything' mode
     al = db.q("SELECT * FROM alert WHERE kind='card_formatted'")
-    assert len(al) == 1 and al[0]["tg_state"] in ("pending", "sent") and c.name in al[0]["text"] and "3 clips" in al[0]["text"] and "Tester Ann" in al[0]["text"]
+    assert notify.tg_tier("card_formatted", "warn") == "bell" and notify.wants_telegram("card_formatted", "warn", "everything")
+    assert len(al) == 1 and al[0]["tg_state"] == "off" and c.name in al[0]["text"] and "3 clips" in al[0]["text"] and "Tester Ann" in al[0]["text"]
     assert not db.q("SELECT 1 FROM alert WHERE kind='drive_formatted'")
 
 
