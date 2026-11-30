@@ -94,7 +94,7 @@ def latin(text, bold=False):
 def safe_href(h):
     """A link target a report may carry: this server's own path ('/...' but not '//host'), an in-page anchor ('#...') or an http(s) address. Anything else (javascript:, data:, file: ...) -> '' (no link)."""
     s = str(h or "").strip()
-    if not s or any(ord(c) < 32 for c in s):
+    if not s or any(ord(c) < 32 for c in s) or "\\" in s:          # a browser reads "/\evil.com" as "//evil.com"
         return ""
     if (s.startswith("/") and not s.startswith("//")) or s.startswith("#") or s.lower().startswith(("http://", "https://")):
         return s

@@ -169,7 +169,8 @@ def test_a_paired_phone_and_the_tailnet_keep_the_full_state(monkeypatch):
 
 
 @pytest.mark.parametrize("href,ok", [("/api/report/3", True), ("#sec1", True), ("https://example.com/x", True), ("http://example.com", True),
-                                      ("javascript:alert(1)", False), ("JaVaScRiPt:alert(1)", False), ("data:text/html,x", False), ("//evil.com/x", False), ("file:///etc/passwd", False), ("", False), (None, False), ("/a\nb", False)])
+                                      ("javascript:alert(1)", False), ("JaVaScRiPt:alert(1)", False), ("data:text/html,x", False), ("//evil.com/x", False), ("file:///etc/passwd", False), ("", False), (None, False), ("/a\nb", False),
+                                      ("/\\evil.com", False), ("/a\\b", False), ("https://example.com\\@evil.com", False), ("#a\\b", False)])
 def test_report_links_allow_only_local_anchor_and_http_targets(href, ok):
     assert bool(doclook.safe_href(href)) is ok
 
