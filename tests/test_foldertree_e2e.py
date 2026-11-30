@@ -329,7 +329,8 @@ def test_the_job_report_has_a_source_card_section_with_the_serial_labeled_by_its
     p = db.q("SELECT path FROM report WHERE level='card' AND fmt='html'")[0]["path"]
     p = p if os.path.isabs(p) else os.path.join(config.DATA, p)
     body = open(p).read()
-    assert "Source card" in body and "Card serial (registered)" in body and "CAMA_A001" in body and "No serial could be read from this card or its reader." in body
+    # since the 2026-11-11 report restyle the card facts are ONE block headed "Camera and card" (the older "Source card" section is gone); the serial is still labeled by its kind
+    assert "Camera and card" in body and "Source card" not in body and "Card serial (registered)" in body and "CAMA_A001" in body and "No serial could be read from this card or its reader." in body
     assert "smart" not in body.lower()
 
 
