@@ -51,6 +51,20 @@ func dataDir() string {
 	return filepath.Join(os.Getenv("HOME"), "Library", "Application Support", "2T5 SYNC+")
 }
 
+// dataMarker is the file the app writes into its own data folder when it uses it. "Remove data" in a folder that came from SYNCPLUS_DIR deletes only a folder that carries it.
+const dataMarker = ".2t5-app-data"
+
+func writeDataMarker(dir string) {
+	if f, err := os.OpenFile(filepath.Join(dir, dataMarker), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); err == nil {
+		f.Close()
+	}
+}
+
+func hasDataMarker(dir string) bool {
+	st, err := os.Lstat(filepath.Join(dir, dataMarker))
+	return err == nil && st.Mode().IsRegular()
+}
+
 // Child is one private service process.
 type Child struct {
 	Dir    string // the SYNC+ data folder
@@ -371,6 +385,7 @@ func (c *Child) Start(wait time.Duration) error {
 		return err
 	}
 	_ = os.Chmod(c.Dir, 0o700)
+	writeDataMarker(c.Dir)
 	_ = os.MkdirAll(filepath.Join(c.Dir, "logs"), 0o700)
 	c.ReapStale()
 	c.removeFiles() // anything left now belongs to no live child

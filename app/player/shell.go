@@ -43,12 +43,62 @@ type Svc struct {
 	debounce time.Duration
 	waitSound []string // sound files dropped while no clip was open: attached to the next clip that opens
 	grants  map[string]time.Time // paths the USER just chose in a native dialog: the page may hand exactly these to the service once
+	revealable map[string]bool   // every path the user chose or opened in this session (kept, not used up): the only places Reveal may show in Finder, with what lies inside them
+}
+
+// noteRevealable remembers paths the user chose in a dialog or opened from Finder, for Reveal.
+func (s *Svc) noteRevealable(paths ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.revealable == nil {
+		s.revealable = map[string]bool{}
+	}
+	for _, p := range paths {
+		if p != "" && filepath.IsAbs(p) {
+			s.revealable[filepath.Clean(p)] = true
+		}
+	}
+}
+
+// CanReveal: the path is absolute, exists, and is a path the user chose or opened, or lies inside one (an export written into the folder he chose).
+func (s *Svc) CanReveal(p string) bool {
+	if s == nil || p == "" || !filepath.IsAbs(p) || strings.ContainsAny(p, "\x00\r\n") {
+		return false
+	}
+	c := filepath.Clean(p)
+	if _, err := os.Lstat(c); err != nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for r := range s.revealable {
+		if c == r || strings.HasPrefix(c, strings.TrimRight(r, "/")+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// revealArgv is the command that shows a file in Finder: `--` ends the options, so a path can never be read as one.
+func revealArgv(p string) []string { return []string{"/usr/bin/open", "-R", "--", filepath.Clean(p)} }
+
+// openURLArgv: the command that opens an address in the browser, only for a plain https address with a host (no user name, no control characters).
+func openURLArgv(raw string) ([]string, bool) {
+	if len(raw) < 12 || len(raw) > 2000 || strings.ContainsAny(raw, " \t\r\n\x00") {
+		return nil, false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+		return nil, false
+	}
+	return []string{"/usr/bin/open", "--", u.String()}, true
 }
 
 const grantTTL = 10 * time.Minute
 
 // Grant records paths chosen by the user in a native dialog (PickFiles, PickSounds ...). The page then sends them back (POST /open, POST /{id}/sound {path}).
 func (s *Svc) Grant(paths ...string) {
+	s.noteRevealable(paths...)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.grants == nil {
@@ -275,6 +325,7 @@ func (s *Svc) call(method, path string, body any) (int, []byte, error) {
 // Queue adds paths from Finder (double-click, Open With, Dock drop) or a drop on the window. They are collected for a moment and sent in ONE open call, so ten files
 // opened together become one playlist, not ten calls and not ten windows.
 func (s *Svc) Queue(paths ...string) {
+	s.noteRevealable(paths...)
 	s.mu.Lock()
 	s.pending = append(s.pending, paths...)
 	if s.timer != nil {

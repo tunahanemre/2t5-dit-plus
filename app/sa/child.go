@@ -68,6 +68,24 @@ func (sp Spec) DataDir() string {
 	return filepath.Join(os.Getenv("HOME"), "Library", "Application Support", sp.Folder)
 }
 
+// DataMarker is the file the app writes into its own data folder when it uses it. "Remove data" in a folder that came from the test override (the spec's DirEnv) deletes only a folder that
+// carries it: a mistyped or hostile override can never point the delete at a folder the app did not make.
+const DataMarker = ".2t5-app-data"
+
+// WriteMarker puts DataMarker into dir (kept if it is there already).
+func WriteMarker(dir string) {
+	f, err := os.OpenFile(filepath.Join(dir, DataMarker), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err == nil {
+		f.Close()
+	}
+}
+
+// HasMarker reports whether dir carries DataMarker as a regular file (a link or a folder of that name does not count).
+func HasMarker(dir string) bool {
+	st, err := os.Lstat(filepath.Join(dir, DataMarker))
+	return err == nil && st.Mode().IsRegular()
+}
+
 // GuardFile is the one file, shared by all 2T5 apps on this Mac, that names the drives to keep out of reach. It sits OUTSIDE any app folder (Remove data never touches it) and is parsed
 // as data (KEY=VALUE lines), never sourced. A Mac without it gets empty lists.
 func GuardFile() string {
@@ -386,6 +404,7 @@ func (c *Child) Start(wait time.Duration) error {
 		return err
 	}
 	_ = os.Chmod(c.Dir, 0o700)
+	WriteMarker(c.Dir)
 	_ = os.MkdirAll(filepath.Join(c.Dir, "logs"), 0o700)
 	c.ReapStale()
 	c.removeFiles() // anything left now belongs to no live child

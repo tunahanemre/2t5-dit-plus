@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"2t5-dit-app/sa"
@@ -85,23 +84,28 @@ func (n *Shell) PickLutFolder() string {
 	return p
 }
 
-// Reveal shows a file in Finder.
+// Reveal shows a file in Finder: only an absolute path that exists and that the user chose or opened (or that lies inside one), and `--` ends the options of `open`.
 func (n *Shell) Reveal(path string) {
+	if !n.sh.CanReveal(path) {
+		return
+	}
 	if os.Getenv("DIT_NO_GUI_OPEN") != "" { // tests/sandboxes: never pop Finder on his screen (2026-11-08)
 		return
 	}
-	_ = exec.Command("/usr/bin/open", "-R", path).Start()
+	a := revealArgv(path)
+	_ = exec.Command(a[0], a[1:]...).Start()
 }
 
-// OpenURL opens an https page in the default browser: the Player's "get the decoder" links do nothing in a webview otherwise.
+// OpenURL opens an https page in the default browser: the Player's "get the decoder" links do nothing in a webview otherwise. Only a parsed https address with a host.
 func (n *Shell) OpenURL(u string) map[string]any {
-	if !strings.HasPrefix(u, "https://") || len(u) < 12 {
+	a, ok := openURLArgv(u)
+	if !ok {
 		return map[string]any{"ok": false, "error": "this address is not allowed"}
 	}
 	if os.Getenv("DIT_NO_GUI_OPEN") != "" { // tests/sandboxes: never open a browser on his screen (2026-11-08)
 		return map[string]any{"ok": true, "skipped": "DIT_NO_GUI_OPEN"}
 	}
-	_ = exec.Command("/usr/bin/open", u).Start()
+	_ = exec.Command(a[0], a[1:]...).Start()
 	return map[string]any{"ok": true, "action": "external"}
 }
 

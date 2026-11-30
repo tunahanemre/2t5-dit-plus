@@ -332,6 +332,9 @@ func (s *Svc) RemoveData() ([]string, error) {
 	if os.Getenv("SYNCPLUS_DIR") == "" && filepath.Base(clean) != "2T5 SYNC+" {
 		return nil, fmt.Errorf("refusing to remove %q: not the SYNC+ folder", dir)
 	}
+	if os.Getenv("SYNCPLUS_DIR") != "" && !hasDataMarker(clean) {
+		return nil, fmt.Errorf("refusing to remove %q: the folder given by SYNCPLUS_DIR does not carry the marker this app writes into its own folder", dir)
+	}
 	s.child.Stop()
 	ents, err := os.ReadDir(clean)
 	if err != nil {
