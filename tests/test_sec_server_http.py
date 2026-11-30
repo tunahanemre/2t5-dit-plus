@@ -1,5 +1,5 @@
 """Server hardening: the minimal state for an unpaired phone, frame headers, a clean 400 for a bad body, the cap on open event streams, safe report links."""
-import http.client, json, threading
+import http.client, json, threading, time
 from http.server import ThreadingHTTPServer
 from types import SimpleNamespace
 import pytest
@@ -118,6 +118,9 @@ def test_open_event_streams_are_capped_per_source_and_in_all(web, monkeypatch):
     gate.set()
     for t in ths: t.join(10)
     assert out == [200, 200]
+    deadline = time.time() + 5                                                  # the client has its 200 before the server's finally frees the slot: wait for the release
+    while time.time() < deadline and (server._STREAMS["total"] or server._STREAMS["by"]):
+        time.sleep(0.02)
     assert server._STREAMS["total"] == 0 and server._STREAMS["by"] == {}      # every slot given back
 
 
