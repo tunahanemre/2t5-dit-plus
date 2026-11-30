@@ -305,7 +305,9 @@ def sound_env(a, path):
         n = len(m) // d * d
         if n:
             parts.append(m[:n].reshape(-1, d).mean(axis=1).astype(np.float32))
-        pos += len(b)                                          # always advances. `blk` is a multiple of d, so only the LAST block can end inside a bin: that tail (under 1 ms) is dropped, like `_env` does for the camera side, so bin i is still exactly frames i*d .. (i+1)*d
+        # always advances, by the frames the whole bins consumed: a read the size cap made short can end inside a bin, and the next read then starts at that bin, so no bin loses its tail. Only the LAST
+        # block may end inside a bin: that tail (under 1 ms) is dropped, like `_env` does for the camera side, so bin i is still exactly frames i*d .. (i+1)*d
+        pos += (n if n and pos + len(b) < info["frames"] else len(b))
     env =np.concatenate(parts) if parts else np.zeros(0, np.float32)
     with _lock:
         if len(_env_cache) > 12:

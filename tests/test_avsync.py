@@ -311,6 +311,20 @@ def test_sound_env_finishes_and_keeps_the_time_base_when_the_last_block_is_under
         assert abs(float(env[0]) - (np.abs(pcm[:48]) + np.abs(pcm2[:48])).mean() / 2) < 1e-4
 
 
+def test_sound_env_with_a_small_read_cap_equals_the_uncapped_envelope(tmp_path, monkeypatch):
+    """A read the size cap makes short ends inside a bin: the next read starts at that bin, so the bin count and every value match the uncapped read."""
+    from dit import soundqc
+    frames = R * 4 + 29
+    x = S.speech(frames / R + 1, R, 77)[:frames]
+    p = S.write_wav(str(tmp_path / "cap.wav"), np.stack([x, x * 0.5], axis=1), R, 16)
+    want = _within(30, lambda: avsync.sound_env({"m": {"sound": {"rate": R}, "checksum": {"value": "cap-full"}}}, p))
+    assert len(want) == frames // 48
+    monkeypatch.setattr(soundqc, "READ_CAP", 4 * 1001)                               # 1001 frames per read: not a multiple of the 48-frame bin
+    got = _within(30, lambda: avsync.sound_env({"m": {"sound": {"rate": R}, "checksum": {"value": "cap-small"}}}, p))
+    assert len(got) == len(want)
+    assert np.allclose(got, want, atol=1e-6)
+
+
 def test_a_clip_longer_than_its_wav_uses_the_overlap_and_a_tiny_wav_says_too_short(tmp_path, monkeypatch):
     """The GoPro chapter shape: an 18.72 s clip against an 18.688 s WAV that starts 96 ms after the picture. It used to return None (no result at all)."""
     x = S.speech(20, R, 41)
