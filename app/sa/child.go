@@ -69,8 +69,12 @@ func (sp Spec) DataDir() string {
 }
 
 // DataMarker is the file the app writes into its own data folder when it uses it. "Remove data" in a folder that came from the test override (the spec's DirEnv) deletes only a folder that
-// carries it: a mistyped or hostile override can never point the delete at a folder the app did not make.
+// carries it. The marker is written into an override folder only when that folder did not exist, is empty, or already carries it (PrepareDataDir); a non-empty folder the app did not make is
+// refused at start. So the guarantee is: the delete can only reach a folder this app created or was started in while it was empty, never one that already held someone else's files.
 const DataMarker = ".2t5-app-data"
+
+// ErrForeignDataDir is returned when the data folder override points at a folder that holds files and was not made by this app.
+var ErrForeignDataDir = errors.New("the data folder override points at a folder that is not empty and was not made by this app")
 
 // WriteMarker puts DataMarker into dir (kept if it is there already).
 func WriteMarker(dir string) {
@@ -78,6 +82,28 @@ func WriteMarker(dir string) {
 	if err == nil {
 		f.Close()
 	}
+}
+
+// PrepareDataDir makes the data folder ready and marks it. Without an override it creates the folder (0700) and marks it. With an override (override=true) it marks the folder only if it did not
+// exist, is empty, or already carries the marker; a folder that holds anything else is refused with ErrForeignDataDir and left exactly as it was (no mode change, no marker).
+func PrepareDataDir(dir string, override bool) error {
+	if override {
+		if _, err := os.Lstat(dir); err == nil && !HasMarker(dir) {
+			ents, rerr := os.ReadDir(dir)
+			if rerr != nil {
+				return rerr
+			}
+			if len(ents) > 0 {
+				return ErrForeignDataDir
+			}
+		}
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	_ = os.Chmod(dir, 0o700)
+	WriteMarker(dir)
+	return nil
 }
 
 // HasMarker reports whether dir carries DataMarker as a regular file (a link or a folder of that name does not count).
@@ -400,11 +426,9 @@ func (c *Child) Start(wait time.Duration) error {
 	if c.Python == "" || !isFile(c.Python) || !isFile(c.Server) {
 		return ErrNoRuntime
 	}
-	if err := os.MkdirAll(c.Dir, 0o700); err != nil {
+	if err := PrepareDataDir(c.Dir, c.Spec.DirEnv != "" && os.Getenv(c.Spec.DirEnv) != ""); err != nil {
 		return err
 	}
-	_ = os.Chmod(c.Dir, 0o700)
-	WriteMarker(c.Dir)
 	_ = os.MkdirAll(filepath.Join(c.Dir, "logs"), 0o700)
 	c.ReapStale()
 	c.removeFiles() // anything left now belongs to no live child

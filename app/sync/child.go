@@ -51,13 +51,39 @@ func dataDir() string {
 	return filepath.Join(os.Getenv("HOME"), "Library", "Application Support", "2T5 SYNC+")
 }
 
-// dataMarker is the file the app writes into its own data folder when it uses it. "Remove data" in a folder that came from SYNCPLUS_DIR deletes only a folder that carries it.
+// dataMarker is the file the app writes into its own data folder when it uses it. "Remove data" in a folder that came from SYNCPLUS_DIR deletes only a folder that carries it. With the
+// override, the marker is written only into a folder that did not exist, is empty, or already carries it (prepareDataDir); a non-empty folder the app did not make is refused at start.
+// So the delete can only reach a folder this app created or was started in while it was empty, never one that already held someone else's files.
 const dataMarker = ".2t5-app-data"
+
+// errForeignDataDir is returned when SYNCPLUS_DIR points at a folder that holds files and was not made by this app.
+var errForeignDataDir = errors.New("the data folder override points at a folder that is not empty and was not made by this app")
 
 func writeDataMarker(dir string) {
 	if f, err := os.OpenFile(filepath.Join(dir, dataMarker), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); err == nil {
 		f.Close()
 	}
+}
+
+// prepareDataDir creates (0700) and marks the data folder. With the override it refuses a folder that holds anything and carries no marker, and then changes nothing in it.
+func prepareDataDir(dir string, override bool) error {
+	if override {
+		if _, err := os.Lstat(dir); err == nil && !hasDataMarker(dir) {
+			ents, rerr := os.ReadDir(dir)
+			if rerr != nil {
+				return rerr
+			}
+			if len(ents) > 0 {
+				return errForeignDataDir
+			}
+		}
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	_ = os.Chmod(dir, 0o700)
+	writeDataMarker(dir)
+	return nil
 }
 
 func hasDataMarker(dir string) bool {
@@ -381,11 +407,9 @@ func (c *Child) Start(wait time.Duration) error {
 	if _, err := os.Stat(c.Server); err != nil {
 		return ErrNotSetUp
 	}
-	if err := os.MkdirAll(c.Dir, 0o700); err != nil {
+	if err := prepareDataDir(c.Dir, os.Getenv("SYNCPLUS_DIR") != ""); err != nil {
 		return err
 	}
-	_ = os.Chmod(c.Dir, 0o700)
-	writeDataMarker(c.Dir)
 	_ = os.MkdirAll(filepath.Join(c.Dir, "logs"), 0o700)
 	c.ReapStale()
 	c.removeFiles() // anything left now belongs to no live child
