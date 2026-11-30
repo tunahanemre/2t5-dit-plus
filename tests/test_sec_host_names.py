@@ -79,6 +79,19 @@ def test_the_real_own_names_work(web):
         assert st == 200, good
 
 
+def test_a_port_that_is_not_a_port_number_is_refused(web, monkeypatch):
+    monkeypatch.setattr(server, "own_names", lambda: frozenset({"studio-mac", "localhost"}))
+    for bad in ("127.0.0.1:user@example.com", "localhost:evil.com", "localhost:", "localhost:80x", "localhost:-1", "localhost:+80", "localhost:65536", "localhost:８０",
+                "studio-mac:1_0", "[::1]x", "[::1]:evil", "[::1]:99999", "[::1]@evil.com"):
+        assert server._host_ok(bad) is False, bad
+    w = web(server.Handler)
+    for bad in ("127.0.0.1:user@example.com", "localhost:evil.com"):
+        st, _ = w.call("GET", "/api/health", host=bad)
+        assert st == 403, bad
+    for good in ("localhost:0", "localhost:65535", "127.0.0.1:2560", "[::1]:2560", "[::1]", "studio-mac:80", "::1"):
+        assert server._host_ok(good) is True, good
+
+
 def test_the_window_credential_needs_an_own_name_and_a_host_header(web):
     w = web(server.Handler)
     ok = w.call("GET", "/api/window", headers={"X-DIT-Window": "1"})

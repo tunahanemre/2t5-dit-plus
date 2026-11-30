@@ -66,7 +66,7 @@ def test_the_report_page_csp_keeps_frame_ancestors():
 def test_a_bad_content_length_is_one_fixed_sentence(web):
     s = web()
     checked = 0
-    for bad in ("12abc", "-5", "1e3", "0x10", "é"):
+    for bad in ("12abc", "-5", "1e3", "0x10", "é", "1_0", "+5"):
         try:
             st, _r, b = _req(s, "POST", "/api/phone/pair/cancel", headers={"X-DIT-Page": TOKEN, "Content-Length": bad.encode("latin-1", "replace").decode("latin-1")}, raw=b"")
         except Exception:
@@ -75,6 +75,16 @@ def test_a_bad_content_length_is_one_fixed_sentence(web):
         assert "invalid literal" not in b.decode()
         checked += 1
     assert checked >= 4
+
+
+def test_a_content_length_that_is_not_plain_ascii_digits_is_refused():
+    for bad in ("1_0", "+5", "-0", "１２", "١٢", "1 2", "0x10", "1.0"):
+        h = SimpleNamespace(headers={"Content-Length": bad}, path="/api/anything", _chunked=lambda: False)
+        with pytest.raises(ValueError) as e:
+            server.Handler._body_read(h)
+        assert str(e.value) == "the Content-Length is not a number", bad
+    h = SimpleNamespace(headers={"Content-Length": "2"}, path="/api/anything", _chunked=lambda: False, rfile=__import__("io").BytesIO(b"{}"))
+    assert server.Handler._body_read(h) == {}
 
 
 def test_a_deeply_nested_or_broken_body_is_a_clean_400_not_a_500(web):

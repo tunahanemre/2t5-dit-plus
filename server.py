@@ -90,12 +90,24 @@ def own_names():
 
 
 def _host_name_of(host):
+    """The host name of a Host header, or "" when the header is not a plain host[:port] (anything after the colon that is not a port number 0-65535 in ASCII digits, junk after a bracketed address)."""
     h = (host or "").strip().lower()
+
+    def port_ok(p):
+        return p.isascii() and p.isdigit() and int(p) <= 65535
     if h.startswith("["):
-        h = h[1:h.find("]")] if "]" in h else h
-    elif h.count(":") == 1:
-        h = h.rsplit(":", 1)[0]
-    return h.rstrip(".") if not h.startswith("[") else h
+        end = h.find("]")
+        if end < 0:
+            return h
+        rest = h[end + 1:]
+        if rest and not (rest.startswith(":") and port_ok(rest[1:])):
+            return ""
+        return h[1:end]
+    if h.count(":") == 1:
+        h, p = h.rsplit(":", 1)
+        if not port_ok(p):
+            return ""
+    return h.rstrip(".")
 
 
 def _host_ok(host, strict=False):
@@ -398,11 +410,10 @@ class Handler(BaseHTTPRequestHandler):
         return j
 
     def _body_read(self):
-        try:
-            n = int((self.headers.get("Content-Length") or "0").strip() or 0)
-        except (ValueError, UnicodeError):
-            raise ValueError("the Content-Length is not a number") from None          # a fixed sentence: nothing of Python's own error text goes back
-        if n < 0: raise ValueError("the Content-Length is not a number")
+        cl = (self.headers.get("Content-Length") or "0").strip() or "0"
+        if not (cl.isascii() and cl.isdigit()):                                        # ASCII digits only: no sign, no underscore, no full-width digits
+            raise ValueError("the Content-Length is not a number")                   # a fixed sentence: nothing of Python's own error text goes back
+        n = int(cl)
         _p = urllib.parse.urlparse(self.path).path
         _lim = 20_000_000 if _p == "/api/luts" else 3_000_000 if _p == "/api/report/logo" else 2_000_000      # a 2 MB logo is 2.7 MB as base64
         if n > _lim: raise ValueError("body too large")
