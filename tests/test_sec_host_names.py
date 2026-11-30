@@ -79,6 +79,26 @@ def test_the_real_own_names_work(web):
         assert st == 200, good
 
 
+def test_an_empty_tailscale_answer_is_cached_for_seconds_not_minutes(monkeypatch):
+    clock = {"now": 1000.0}
+    answers = [set(), {"studio-mac.tailnet-example.ts.net", "studio-mac"}]
+    calls = []
+    monkeypatch.setattr(server.time, "time", lambda: clock["now"])
+    monkeypatch.setattr(server, "_tailnet_self_names", lambda: calls.append(1) or answers[min(len(calls) - 1, 1)])
+    monkeypatch.setattr(server.phone, "local_name", lambda: "")
+    monkeypatch.setattr(server.socket, "gethostname", lambda: "box.local")
+    monkeypatch.setitem(server._OWN, "t", 0.0)
+    assert "studio-mac.tailnet-example.ts.net" not in server.own_names()          # Tailscale was not up yet: empty answer
+    clock["now"] += 10
+    server.own_names(); assert len(calls) == 1                              # still the cached answer inside 15 s
+    clock["now"] += 10                                                      # 20 s later: asked again
+    assert "studio-mac.tailnet-example.ts.net" in server.own_names() and len(calls) == 2
+    clock["now"] += 200                                                     # a real answer stays for the full 5 minutes
+    server.own_names(); assert len(calls) == 2
+    clock["now"] += 200
+    server.own_names(); assert len(calls) == 3
+
+
 def test_a_port_that_is_not_a_port_number_is_refused(web, monkeypatch):
     monkeypatch.setattr(server, "own_names", lambda: frozenset({"studio-mac", "localhost"}))
     for bad in ("127.0.0.1:user@example.com", "localhost:evil.com", "localhost:", "localhost:80x", "localhost:-1", "localhost:+80", "localhost:65536", "localhost:８０",

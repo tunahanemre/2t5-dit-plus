@@ -67,8 +67,9 @@ def _tailnet_self_names():
 
 def own_names():
     """The exact host names THIS Mac answers to (lower case, no trailing dot): its host name (full and short), its Bonjour name (<LocalHostName>.local), its tailnet short name and MagicDNS name.
-    Exact names only, never a wildcard: a page on a name of its own cannot be one of these. Kept 5 minutes."""
-    if time.time() - _OWN["t"] < 300 and _OWN["t"]:
+    Exact names only, never a wildcard: a page on a name of its own cannot be one of these. Kept 5 minutes; when the Tailscale lookup came back empty (not running yet, slow, failed) only 15 seconds,
+    so the tailnet name works soon after Tailscale is up."""
+    if _OWN["t"] and time.time() - _OWN["t"] < _OWN.get("ttl", 300):
         return _OWN["v"]
     names_ = set()
     try:
@@ -83,9 +84,10 @@ def own_names():
             names_.add(ln.strip().lower().rstrip("."))
     except Exception:
         pass
-    names_ |= _tailnet_self_names()
+    ts = _tailnet_self_names()
+    names_ |= ts
     names_ |= {x.strip().lower().rstrip(".") for x in os.environ.get("DIT_OWN_HOSTS", "").split(",") if x.strip()}      # a launch file may name more
-    _OWN.update(t=time.time(), v=frozenset(names_))
+    _OWN.update(t=time.time(), v=frozenset(names_), ttl=300 if ts else 15)
     return _OWN["v"]
 
 
