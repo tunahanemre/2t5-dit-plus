@@ -95,17 +95,30 @@ def test_h2_all_destinations_lost_mid_file_never_stores_a_partial_source_hash(w,
 
     new_project(w); drive(w, "DRV_A", "A")
     n = card(w, "CAMA_A001", clips=1, size_kb=9000); projects.add_card(w.pid, w.cams["Cam A"], "A01", "Ayse", volume_name=n)
-    real_open = builtins.open
-    monkeypatch.setattr(engine, "open", lambda p, mode="r", *a, **k: (Bad(real_open(p, mode, *a, **k)) if str(p).endswith(".partial") and "w" in mode else real_open(p, mode, *a, **k)), raising=False)
+    # the engine opens a .partial with os.open(..., O_NOFOLLOW) + os.fdopen (a planted symlink is refused, never followed): the failing write is injected at those two calls
+    real_os_open, real_fdopen, partial_fds = os.open, os.fdopen, set()
+    def os_open(p, *a, **k):
+        fd = real_os_open(p, *a, **k)
+        if str(p).endswith(".partial"):
+            partial_fds.add(fd)
+        return fd
+    def fdopen(fd, mode="r", *a, **k):
+        f = real_fdopen(fd, mode, *a, **k)
+        return Bad(f) if fd in partial_fds and "w" in mode else f
+    monkeypatch.setattr(os, "open", os_open)
+    monkeypatch.setattr(os, "fdopen", fdopen)
     plug(w, n)
     wait_for(lambda: (x := db.q("SELECT * FROM job")) and x[0]["state"] not in ("queued", "running") and x[0], 90, what="job ends")
     mp = [m for m, v in w.hub.vols.items() if v.get("kind") == "card"][0]
+    assert partial_fds, "the failing write was never injected: the engine no longer opens a .partial through os.open"
     for r in db.q("SELECT rel,size,src_hash FROM job_file"):
         assert r["src_hash"] is None, "a partial read must not be stored as the source hash: %s" % r["rel"]
 
 
-def test_h3_requests_with_a_foreign_host_name_are_refused(w):
+def test_h3_requests_with_a_foreign_host_name_are_refused(w, monkeypatch):
     import http.client, server
+    # only THIS Mac's own names are served (server.own_names(), from its host name, Bonjour name and tailnet name), so the test pins its own names instead of reading the Mac it runs on
+    monkeypatch.setattr(server, "own_names", lambda: {"studio-mac", "studio-mac.local", "studio-mac.tailnet-example.ts.net"})
     server.HUB = w.hub
     server.IDX = __import__("dit.diskindex", fromlist=["x"]).DiskIndex()
     a = server.serve("127.0.0.1", 0, server.Handler)
@@ -119,7 +132,8 @@ def test_h3_requests_with_a_foreign_host_name_are_refused(w):
         assert call("127.0.0.1:%d" % port) == 200 and call("localhost:%d" % port) == 200 and call("[::1]:%d" % port) == 200
         assert call("evil.example:%d" % port) == 403                                   # GET: a rebound name cannot read reports or state
         assert call("evil.example:%d" % port, "POST", "/api/settings", "{}") == 403   # POST: Origin == Host no longer passes
-        assert call("studio-mac:%d" % port) == 200 and call("mini.tailnet-example.ts.net:%d" % port) == 200
+        assert call("Studio-Mac:%d" % port) == 200 and call("studio-mac.tailnet-example.ts.net:%d" % port) == 200      # the Mac's own names, any case
+        assert call("other-mac.tailnet-example.ts.net:%d" % port) == 403 and call("other-mac.local:%d" % port) == 403      # any OTHER tailnet or .local name is refused
     finally:
         a.shutdown()
 
