@@ -142,7 +142,10 @@ def test_dock_tile_is_renamed_in_place(tmp_path):
     apps = plistlib.load(open(dom + ".plist", "rb"))["persistent-apps"]
     assert [a["tile-data"]["file-label"] for a in apps] == ["Other", "2T5 DIT+", "Last"]
     assert apps[1]["tile-data"]["file-data"]["_CFURLString"] == str(home / "Applications" / "2T5 DIT+.app") + "/"
-    assert (home / "Applications" / "2T5 DIT+.app").is_dir() and not (home / "Applications" / "2T5 DIT.app").exists()
+    # since 2026-11-10 the launcher no longer copies a shell-script app: the 2T5 DIT+ bundle comes from the native build (install-dit-app.sh), which this bare tree does not have.
+    # Here the old app is moved aside, the tile is pointed at the new path, and the script says plainly that the app is not built yet.
+    assert not (home / "Applications" / "2T5 DIT.app").exists()
+    assert "WARNING: no 2T5 DIT+ app" in r.stdout or (home / "Applications" / "2T5 DIT+.app").is_dir()
     assert os.listdir(home / ".2t5-dit" / "removed")                                    # moved aside, never deleted
 
 

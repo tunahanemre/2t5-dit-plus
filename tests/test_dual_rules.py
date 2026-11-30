@@ -82,7 +82,9 @@ def test_recovery_sub_range_until_first_contact_settles_then_normal_range(macs):
     assert pid >= (1 << 40) + (1 << 39), pid          # an earlier install can never have used this part
     node.update(recovering=False)
     p2 = proj("2026-11-NORM")
-    assert (1 << 40) <= p2 < (1 << 40) + (1 << 39)
+    # since 2026-11-10 an id is NEVER reused or lowered (db._with_id: above the largest id present and the id_hwm mark), so the first normal id continues above the recovery row
+    # inside the same slot range, instead of dropping back to the start of the slot
+    assert (1 << 40) <= p2 < (2 << 40) and p2 > pid
 
 
 def test_reseed_and_serving_only_include_rows_this_mac_authored(macs):

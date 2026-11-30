@@ -64,7 +64,8 @@ def test_empty_drive_has_no_default(ask):
     w = ask
     m = _vol(w, "FRESH", uuid="U-E1")
     v = _plug(w, m)
-    assert v["kind"] == "needs_choice" and v["suggestion"] is None and "Choose" in v["sug_why"]
+    # an empty drive has no suggestion and no explanation text (choice.suggest returns (None, "")); it shows its facts and the role buttons
+    assert v["kind"] == "needs_choice" and v["suggestion"] is None and not v["sug_why"]
     assert w.hub.pending_drives()[0]["suggestion"] is None
 
 

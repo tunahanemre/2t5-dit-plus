@@ -55,9 +55,10 @@ def test_limbo_card_with_card_start_ask_is_handed_to_the_start_button(w):
     plug(w, n)
     v = wait_for(lambda: _card_vol(w), 40, what="card seen")
     time.sleep(2)
+    v = _card_vol(w)             # the start path replaces the volume's dict while it settles: always work on the hub's live one, never on the first handle
     for k in ("awaiting_copy", "no_target", "pending_project", "waiting_project"):
         v.pop(k, None)
     w.hub.LIMBO_S = 0
     w.hub.resume_waiting_cards(); w.hub.resume_waiting_cards()
-    assert v.get("awaiting_copy") and db.q("SELECT id FROM job") == []
+    assert _card_vol(w).get("awaiting_copy") and db.q("SELECT id FROM job") == []
 
