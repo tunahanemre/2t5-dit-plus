@@ -996,6 +996,14 @@ class Hub:
         return None
 
     def _on_card(self, v, start=True, explicit=False):
+        try:
+            return self._on_card_run(v, start, explicit)
+        finally:
+            vv = self.vols.get(v.get("mount")) if isinstance(v, dict) else None
+            if isinstance(vv, dict):
+                vv.pop("pending_project", None)               # whatever happened above (a hostile file, an error): the card is never left "Identifying" for good
+
+    def _on_card_run(self, v, start=True, explicit=False):
         """A card the user has said is a card. start=False (card_start 'ask'): protect it (read-only remount, at INSERT, so macOS adds nothing to it) and wait for 'Copy this card';
         no job, no copy. A card already mounted when the server started is not touched at all until the user clicks Copy."""
         booted_done = None

@@ -11,13 +11,16 @@ try:
 except ImportError:
     np = None
 MAX_BINS = 4000
+MAX_CELLS = 1_000_000                                       # channels x bins held at once
 OVER_BINS = 2400                                            # the cached whole-file overview
 
 
 def _bins(path, info, f0, f1, n):
     """-> (lo, hi) float lists per channel for frames f0..f1 in n bins. Blocks of 2^18 frames, never the whole file in memory."""
     fm = info["format"]; ch = fm["channels"]
-    n = max(1, min(int(n), MAX_BINS, max(1, f1 - f0)))
+    if not 1 <= ch <= 256:
+        raise ValueError("this sound cannot be drawn here")
+    n = max(1, min(int(n), MAX_BINS, max(1, f1 - f0), MAX_CELLS // ch))      # never more than MAX_CELLS min/max cells, whatever the header says
     edges = np.linspace(f0, f1, n + 1).astype(np.int64)
     lo = np.full((ch, n), np.inf, np.float32); hi = np.full((ch, n), -np.inf, np.float32)
     pos = f0

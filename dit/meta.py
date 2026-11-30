@@ -257,7 +257,7 @@ def body_tags(tags):
         return ""
     out = {"body_make": first(_BODY_MAKE), "body_model": first(_BODY_MODEL), "body_serial": first(_BODY_SERIAL), "body_uuid": first(_BODY_UUID)}
     if not (out["body_make"] and out["body_model"]):
-        mt = _COMMENT_CAMERA.match(str(tags.get("comment") or ""))
+        mt = _COMMENT_CAMERA.match(str(tags.get("comment") or "").strip()[:256])        # a maker's comment is one short line: the cap keeps a hostile tag (tens of KB of blanks) from stalling the match
         if mt:
             out["body_make"], out["body_model"] = out["body_make"] or mt.group(1), out["body_model"] or mt.group(2)
     return {k: v for k, v in out.items() if v}

@@ -20,6 +20,11 @@ def db_of(x):
     return round(20 * math.log10(x), 2) if x and x > 1e-9 else -120.0
 
 
+MAX_DECODE_BYTES = 2 * 1024 ** 3     # the most float32 a whole-file decode may hold in memory: 5 hours of 16 kHz mono is 1.1 GB, a 3 hour 48 kHz mono recording fits. Beyond it the file is refused (decode_coded) or cut at it (decode_ffmpeg)
+READ_CAP = 128 * 1024 ** 2           # the most raw bytes read_block takes in one call (about 4 minutes of 256 channels at 24 bit / 48 kHz)
+MAX_RATE = 384000                   # the highest sample rate a decode is asked for, whatever a file header claims
+
+
 CODED_EXT = {".mp3", ".m4a", ".aac", ".flac", ".aif", ".aiff", ".caf"}            # sound files that are not RIFF waves: ffmpeg decodes them, bwf.py cannot read them
 
 
@@ -57,17 +62,27 @@ def decode_coded(path, timeout=900):
     if not ff or not fp or not HAVE_NP:
         return None
     try:
-        pr = subprocess.run(power.bg([fp, "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=sample_rate,channels", "-of", "csv=p=0", path]), capture_output=True, timeout=60)
-        rate, ch = [int(x) for x in pr.stdout.decode().strip().split(",")[:2]]
-    except (ValueError, subprocess.TimeoutExpired, OSError):
+        pr = subprocess.run(power.bg([fp, "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=sample_rate,channels:format=duration", "-of", "csv=p=0", path]), capture_output=True, timeout=60)
+        lines = pr.stdout.decode().strip().splitlines()
+        rate, ch = [int(x) for x in lines[0].strip().split(",")[:2]]
+    except (ValueError, IndexError, subprocess.TimeoutExpired, OSError):
         return None
+    if not 1 <= rate <= MAX_RATE or ch < 1:
+        return None                                              # a header that claims an absurd sample rate is not decoded
     ch = 1 if ch <= 1 else 2
     try:
-        r = subprocess.run(power.bg([ff, "-v", "error", "-nostdin", "-i", path, "-vn", "-map", "0:a:0", "-ac", str(ch), "-ar", str(rate), "-f", "f32le", "-"]), capture_output=True, timeout=timeout)
+        dur = float(lines[1].strip()) if len(lines) > 1 else None
+    except ValueError:
+        dur = None                                               # "N/A": the decode below is capped instead
+    cap_s = MAX_DECODE_BYTES / (4.0 * rate * ch)
+    if dur is not None and dur > cap_s:
+        return None                                              # a file that says it is longer than the budget is refused, not decoded (a 51 KB flac can declare hours: ~450x its size)
+    try:
+        r = subprocess.run(power.bg([ff, "-v", "error", "-nostdin", "-i", path, "-vn", "-map", "0:a:0", "-ac", str(ch), "-ar", str(rate), "-t", "%.3f" % (cap_s + 1.0), "-f", "f32le", "-"]), capture_output=True, timeout=timeout)
     except (subprocess.TimeoutExpired, OSError):
         return None
-    if r.returncode != 0 or len(r.stdout) < 4 * ch:
-        return None
+    if r.returncode != 0 or len(r.stdout) < 4 * ch or len(r.stdout) > MAX_DECODE_BYTES:
+        return None                                              # (a duration that was not declared and ran past the budget ends here)
     x = np.frombuffer(r.stdout[:len(r.stdout) // (4 * ch) * 4 * ch], "<f4").reshape(-1, ch)
     return x[coded_skip(path):].astype(np.float32), rate
 
@@ -83,7 +98,9 @@ def read_block(path, info, start, count):
     fm = info["format"]
     ch, bits, tag = fm["channels"], fm["bits"], fm["tag"]
     ba = fm["block"] or ch * bits // 8
-    count = max(0, min(count, info["frames"] - start))
+    if not 1 <= ch <= 256 or ba < 1:
+        return None
+    count = max(0, min(count, info["frames"] - start, READ_CAP // ba))           # a wide file never multiplies one read beyond the cap (every caller loops on what it got)
     if count == 0:
         return np.zeros((0, ch), np.float32)
     with open(path, "rb") as f:
@@ -233,6 +250,11 @@ def decode_ffmpeg(path, rate, mono=True, start=None, dur=None, timeout=300, trac
     ff = meta.tool("ffmpeg")
     if not ff or not HAVE_NP:
         return None
+    rate = min(int(rate), MAX_RATE)
+    if rate < 1:
+        return None
+    cap_s = MAX_DECODE_BYTES / (4.0 * rate * (1 if mono else 2))          # the output is held whole in memory: never more than the budget, whatever the file says
+    dur = min(dur, cap_s) if dur else cap_s
     cmd = _ff_cmd(ff, path, rate, mono, start, dur, tracks)
     try:
         with drive_slot(path):

@@ -14,6 +14,7 @@ WILD = re.compile(r"\b(wild(\s*track)?|wt|w/t|ws)\b", re.I)
 FALSE = re.compile(r"\bfalse\s*start\b|\bfs\b", re.I)
 NOGOOD = re.compile(r"\bno\s*good\b|\bng\b", re.I)
 MAX_META = 8 * 1024 * 1024
+MAX_CHANNELS = 256                      # a header that claims more channels than any recorder has is refused
 
 
 def _txt(b):
@@ -180,6 +181,12 @@ def read(path):
     if data is None:
         out["error"] = "no data chunk"
         return out
+    if not 1 <= fmt["channels"] <= MAX_CHANNELS:
+        out["error"] = "not a usable WAVE: %d channels" % fmt["channels"]                  # a header that claims thousands of channels is hostile or damaged
+        return out
+    if fmt["tag"] in (1, 3) and fmt["bits"] and fmt["block"] and fmt["block"] != fmt["channels"] * ((fmt["bits"] + 7) // 8):
+        out["error"] = "not a usable WAVE: the block size does not match channels x bits"
+        return out
     ba = fmt["block"] or max(1, fmt["channels"] * fmt["bits"] // 8)
     avail = max(0, size - data["offset"])
     declared = data["declared"]
@@ -192,7 +199,10 @@ def read(path):
         problems.append("the data chunk says 0 bytes but the file holds audio: the recording was not closed properly")
         actual = avail
     elif declared > avail:
-        problems.append("truncated: the header promises %.1f s but only %.1f s is in the file" % (declared / ba / fmt["rate"], avail / ba / fmt["rate"]))
+        if fmt["rate"]:
+            problems.append("truncated: the header promises %.1f s but only %.1f s is in the file" % (declared / ba / fmt["rate"], avail / ba / fmt["rate"]))
+        else:
+            problems.append("truncated: the header promises %d bytes of sound but only %d are in the file (the sample rate in the header is 0)" % (declared, avail))
     if actual % ba:
         problems.append("the audio ends in the middle of a sample frame (%d stray bytes)" % (actual % ba))
         actual -= actual % ba

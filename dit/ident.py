@@ -77,9 +77,57 @@ FORMAT_RULES = [
 for _r in FORMAT_RULES:
     _r["verified"] = _verified(_r["evidence"])
 
-SONY_DEVICE = re.compile(r'<Device\b([^>]*)/?>', re.I)
 ATTR = re.compile(r'(\w+)="([^"]*)"')
-SONY_LENS = re.compile(r'<LensUnitMetaData\b[^>]*>(.*?)</LensUnitMetaData>', re.I | re.S)
+SIDECAR_MAX = 65536                      # a Sony sidecar is a few KB: only the first 64 KB of a file is ever read for identification
+_TAG_MAX = 2000                          # an opening tag longer than this is not one
+
+
+def _tag_at(low, name, start=0):
+    """The first well-formed `<name ...>` of `low` (lower-cased bytes): -> (index after '>', attribute bytes) or None.
+    Plain find() calls, no regex: the cost is linear in the file however hostile it is (a file of '<Device ' repeated used to take seconds)."""
+    key = b"<" + name
+    i = low.find(key, start)
+    while i != -1:
+        j = i + len(key)
+        nxt = low[j:j + 1]
+        if nxt and not (nxt.isalnum() or nxt == b"_"):
+            e = low.find(b">", j, j + _TAG_MAX)
+            if e != -1:
+                return e + 1, j, e
+        i = low.find(key, i + 1)
+    return None
+
+
+def sony_device(raw):
+    """-> the attribute text of the first <Device ...> tag in the sidecar bytes, else None."""
+    raw = raw[:SIDECAR_MAX]
+    t = _tag_at(raw.lower(), b"device")
+    if not t:
+        return None
+    _after, a, b = t
+    return raw[a:b].decode("utf-8", "ignore").rstrip("/")
+
+
+def sony_lens(raw):
+    """-> the text between <LensUnitMetaData ...> and </LensUnitMetaData> (first block, at most 20 KB), else None."""
+    raw = raw[:SIDECAR_MAX]
+    low = raw.lower()
+    t = _tag_at(low, b"lensunitmetadata")
+    if not t:
+        return None
+    after = t[0]
+    end = low.find(b"</lensunitmetadata>", after)
+    if end == -1:
+        return None
+    return raw[after:min(end, after + 20000)].decode("utf-8", "ignore")
+
+
+def _read_bytes(p, n=SIDECAR_MAX):
+    try:
+        with open(p, "rb") as f:
+            return f.read(n)
+    except OSError:
+        return b""
 
 
 def _read(p, n=200000):
@@ -137,17 +185,17 @@ def read_evidence(mount, max_clips=3):
         b = os.path.basename(f).upper()
         if b.endswith("M01.XML") or b == "MEDIAPRO.XML":
             ev["sidecars"].append(os.path.relpath(f, mount))
-            txt = _read(f)
-            m = SONY_DEVICE.search(txt)
-            if m:
-                a = dict(ATTR.findall(m.group(1)))
+            txt = _read_bytes(f)
+            dev = sony_device(txt)
+            if dev is not None:
+                a = dict(ATTR.findall(dev))
                 ev["model"] = ev["model"] or a.get("modelName")
                 ev["serial"] = ev["serial"] or a.get("serialNo")
                 add("sidecar", "model", a.get("modelName"), os.path.relpath(f, mount))
                 add("sidecar", "serial", a.get("serialNo"), os.path.relpath(f, mount))
-            lm = SONY_LENS.search(txt)
-            if lm:
-                add("sidecar", "lens", " ".join(re.findall(r'value="([^"]+)"', lm.group(1))[:3]), os.path.relpath(f, mount))
+            lm = sony_lens(txt)
+            if lm is not None:
+                add("sidecar", "lens", " ".join(re.findall(r'value="([^"]+)"', lm)[:3]), os.path.relpath(f, mount))
     for f in files:
         b = os.path.basename(f)
         up = b.upper()
@@ -177,7 +225,10 @@ def read_evidence(mount, max_clips=3):
     seen = 0
     for f in files:
         if os.path.splitext(f)[1].lower() in (".wav", ".bwf") and not os.path.basename(f).startswith("._"):
-            r = bwf.read(f).get("recorder") or {}
+            try:
+                r = bwf.read(f).get("recorder") or {}
+            except Exception:                                  # one hostile or damaged file must not stop the card from being identified
+                r = {}
             if r.get("make") or r.get("model") or r.get("serial"):
                 label = " ".join(x for x in (r.get("make"), r.get("model")) if x)
                 add("clip-meta", "recorder", label, os.path.relpath(f, mount))
