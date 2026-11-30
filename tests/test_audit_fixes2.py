@@ -54,7 +54,8 @@ def test_n2_the_volume_uuid_is_asked_every_time_not_cached_by_device_number(monk
     seq = iter(["AAAAAAAA-0000-0000-0000-000000000001", "BBBBBBBB-0000-0000-0000-000000000002"])
     class R:
         def __init__(self): self.stdout = plistlib.dumps({"VolumeUUID": next(seq)})
-    monkeypatch.setattr(subprocess, "run", lambda *a, **k: R())
+    from dit import sysguard
+    monkeypatch.setattr(sysguard, "run", lambda *a, **k: R())          # since the test-mode volume gateway guard asks diskutil through sysguard.run, never subprocess.run directly
     assert guard.volume_uuid("/tmp") != guard.volume_uuid("/tmp")                                  # same device number, two different volumes
 
 
