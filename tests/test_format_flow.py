@@ -479,6 +479,14 @@ def test_the_new_empty_drive_asks_once_with_a_formatted_today_note(rig):
     pub, done, new = rig.format(mp, fs="ExFAT")
     assert done["state"] == "done"
     nm = done["new_mount"]
+    # On macOS 26 an exFAT volume erased under a private mount root keeps its mount path (no unmount/mount event for the watcher), and the review's 6 s hold grace can still be running when this
+    # 0.3 s-countdown test finishes, so the app's own attach-after-format is held. A real Format has a 5 s countdown floor after the click and is never inside that grace. Let the hold end, then
+    # attach once, as the watcher would.
+    wait_for(lambda: not rig.w.hub.format_held(nm), 20, what="the review hold grace to end")
+    from dit import volumes
+    wait_for(lambda: (volumes.probe(nm) or {}).get("volume_name") == done["result"]["new_name"], 30, what="the new name to be visible at the mount")
+    if not any(p.get("mount") == nm for p in rig.w.hub.pending_drives()):      # the app's own attach already asked (a slow run): a second attach would find the note spent
+        rig.w.hub._attach(nm)
     wait_for(lambda: any(p.get("mount") == nm for p in rig.w.hub.pending_drives()), 90, what="the new drive asks once")
     item = [p for p in rig.w.hub.pending_drives() if p.get("mount") == nm][0]
     assert item["why"].startswith("Formatted by DIT+ today") and item["suggestion"] is None                         # never silently asked about as a card, never a default

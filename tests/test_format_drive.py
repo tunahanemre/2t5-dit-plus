@@ -298,12 +298,15 @@ def test_the_disk_utility_row_lists_a_disk_with_no_mounted_volume(rig):
     import plistlib
     ents = plistlib.loads(r.stdout.encode())["system-entities"]
     whole = [e["dev-entry"] for e in ents if e["dev-entry"].count("s") == 1 or e["dev-entry"][-1].isdigit() and "s" not in e["dev-entry"].split("disk")[-1]][0]
+    from dit import sysguard
+    sysguard.register_unmounted_image(whole, img)             # the test layer only knows images a test registered (a -nomount attach is not seen by itself)
     try:
         rows = rig.fmt.disk_utility_rows()
         assert [x for x in rows if x["disk"] == whole.replace("/dev/", "")], rows
         assert rows[0]["text"] == "A new drive macOS cannot write to. Initialize it in Disk Utility, then come back."
         assert "button" not in rows[0]
     finally:
+        sysguard.unregister_unmounted_image(whole)
         sh("hdiutil", "detach", whole, "-force", check=False)
 
 

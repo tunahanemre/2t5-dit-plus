@@ -296,6 +296,13 @@ def register_attached(mount, dev_entry=None, image=None):
         wt = _real(["diskutil", "info", whole])
         rec["wtext"] = wt.stdout.decode("utf-8", "replace") if wt.returncode == 0 else ""
         rec["wlist"] = _plist_of(["diskutil", "list", "-plist", whole])
+    pw = _whole(((info.get("APFSPhysicalStores") or [{}])[0] or {}).get("APFSPhysicalStore"))
+    if pw and pw != whole:                                       # an APFS image: the volume sits in a synthesized container (disk5), the image itself is another disk (disk4): the code under test asks about both
+        rec["pwhole"] = pw
+        rec["pwinfo"] = _plist_of(["diskutil", "info", "-plist", pw])
+        pt = _real(["diskutil", "info", pw])
+        rec["pwtext"] = pt.stdout.decode("utf-8", "replace") if pt.returncode == 0 else ""
+        rec["pwlist"] = _plist_of(["diskutil", "list", "-plist", pw])
     _write(rec)
     _log("register", "%s %s" % (mount, rec["device"]))
     return rec
@@ -350,6 +357,9 @@ def _find(target):
         for r in recs:
             if t == r.get("whole"):
                 return r, "whole"
+        for r in recs:
+            if t == r.get("pwhole"):                     # the disk image under an APFS container
+                return r, "pwhole"
         for r in recs:                                   # another partition of a registered image
             if _whole(t) == r.get("whole"):
                 return r, "part"
@@ -515,7 +525,9 @@ def _fake_diskutil(argv, timeout):
             if rec is None:
                 _log("fake-miss", "info %s" % t)
                 return _done(argv, 1, b"", b"Could not find disk: %s\n" % t.encode())
-            if kind == "whole":
+            if kind == "pwhole":
+                d, txt = rec.get("pwinfo") or {}, rec.get("pwtext") or ""
+            elif kind == "whole":
                 d, txt = rec.get("winfo") or {}, rec.get("wtext") or ""
             elif kind == "part" and t.replace("/dev/", "") in (rec.get("parts") or {}):
                 d, txt = dict(rec["parts"][t.replace("/dev/", "")]), ""
@@ -540,6 +552,9 @@ def _fake_diskutil(argv, timeout):
                         if r.get("stale") and not os.path.ismount(r.get("mount", "")):
                             r = _refresh_stale_by_device(r) or r      # the post-erase check lists the disk first: it must see the new volume name
                         disks = _live_list(r).get("AllDisksAndPartitions", [])
+                        break
+                    if r.get("pwhole") == w:
+                        disks = (r.get("pwlist") or {}).get("AllDisksAndPartitions", [])
                         break
                 else:
                     return _done(argv, 1, b"", b"Could not find disk: %s\n" % wanted[0].encode())
