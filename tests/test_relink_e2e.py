@@ -26,6 +26,7 @@ def _rig(w):
     j = _done(w)
     assert j["state"] == "done", j
     wait_for(lambda: db.one("SELECT COUNT(*) n FROM clip WHERE job_id=?", (j["id"],))["n"] >= 3, 60, what="clip rows")
+    wait_for(lambda: j["id"] not in w.hub.running, 120, what="the job to leave the running set (its reports and thumbnails are still being written to the drives until then)")
     return a, b, j
 
 
@@ -96,7 +97,11 @@ def test_unplugged_drives_reason_and_a_known_drive_back_at_another_mount_path(w)
     # drive A comes back under ANOTHER name and mount path (the volume UUID is the same)
     new = os.path.join(w.imgs.vols, "STUDIO-ARCHIVE-A-RENAMED")
     os.makedirs(new)
-    sh("hdiutil", "attach", "-nobrowse", "-mountpoint", new, img_a)
+    import plistlib
+    from dit import sysguard
+    r = sh("hdiutil", "attach", "-nobrowse", "-mountpoint", new, "-plist", img_a)
+    ent = [e for e in plistlib.loads(r.stdout.encode())["system-entities"] if e.get("mount-point")][0]
+    sysguard.register_attached(ent["mount-point"], ent["dev-entry"], img_a)       # test mode: the Hub sees only the volumes the test registered itself, as Imgs.attach does
     try:
         wait_for(lambda: avsync.media_path(j["id"], rels[0]) is not None, 60, what="automatic relink of the returned drive")
         assert avsync.media_path(j["id"], rels[0]).startswith(os.path.realpath(new))
