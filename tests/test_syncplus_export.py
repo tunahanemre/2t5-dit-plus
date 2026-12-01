@@ -158,6 +158,7 @@ def test_export_folder_guard(loaded, monkeypatch):
     assert "Google Drive" in syncexport.folder_check(sp.session, "/Users/x/Library/CloudStorage/GoogleDriveACCOUNT/My Drive/y")
     # excluded / system / drive-copy volumes, whether or not they are mounted
     monkeypatch.setattr(syncexport.config, "VOLUMES", "/Volumes")      # test mode points the volumes folder at a private empty one; an excluded NAME is refused from the text of the path, no drive is touched
+    monkeypatch.setitem(guard._REG["names"], guard._norm("STUDIO-SYS-01"), ("off_limits", False))      # a drive is excluded because its role is Off limits / Ignore (the role registry, no longer a built-in name list)
     for v in ("STUDIO-SYS-02", "STUDIO-SYS-01", "STUDIO-VAULT-A", "ARCH05"):
         assert "excluded" in (syncexport.folder_check(sp.session, "/Volumes/%s/out" % v) or ""), v
     # a camera card
