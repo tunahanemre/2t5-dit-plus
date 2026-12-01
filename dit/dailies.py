@@ -950,7 +950,10 @@ def verify_output(out, facts, preset, expect_tc, expect_frames, expect_audio):
            "fps": {"ok": bool(got_fps) and abs(float(got_fps) - float(want_fps)) < 1e-4 * float(want_fps), "want": str(want_fps), "got": str(got_fps)},
            "tc": {"ok": _tcnorm(expect_tc) == got_tc, "want": _tcnorm(expect_tc), "got": got_tc},
            "frames": {"ok": expect_frames is None or got_frames == expect_frames, "want": expect_frames, "got": got_frames},
-           "reel": {"ok": got_reel == facts["reel"] or preset["codec"] == "player" or out.lower().endswith(".mxf"), "want": facts["reel"], "got": got_reel, **({"note": "MXF carries the tape name in the ALE"} if out.lower().endswith(".mxf") else {})}}
+           "reel": {"ok": got_reel == facts["reel"] or preset["codec"] == "player" or out.lower().endswith(".mxf") or (expect_tc is None and got_tc is None and got_reel is None),
+                    "want": facts["reel"], "got": got_reel,
+                    **({"note": "MXF carries the tape name in the ALE"} if out.lower().endswith(".mxf") else {}),
+                    **({"note": "no timecode track, so the mov has no place for a reel tag (ffmpeg writes reel_name only with a tmcd track); the name is the file name"} if expect_tc is None and got_reel is None else {})}}
     if expect_audio is not None:
         chk["audio"] = {"ok": len(aud) >= expect_audio, "want": expect_audio, "got": len(aud), "channels": [int(a.get("channels") or 0) for a in aud]}
     return {"ok": all(c["ok"] for c in chk.values()), "checks": chk, "w": v.get("width"), "h": v.get("height"), "codec": v.get("codec_name"), "profile": v.get("profile")}

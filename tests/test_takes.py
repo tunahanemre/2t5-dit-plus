@@ -53,6 +53,27 @@ def test_without_timecode_only_a_piece_at_the_4gb_limit_is_joined_and_it_says_so
     assert len(takes.group([F("CLIP/C0001.MP4", 3.2e9), F("CLIP/C0002.MP4", 1e9)])) == 2      # 3.2 GB without timecode proof: separate
 
 
+def FJ(rel, size, dur, date):
+    return {"rel": rel, "size": int(size), "tech": {"timecode": None, "tc_out": None, "duration": dur, "fps": 25, "date": date}}
+
+
+def test_fujifilm_xt20_4gb_split_is_one_take_by_the_file_end_time():
+    """BREK finding 4 (synthetic, the numbers of the real X-T20 files): creation_time is stamped when a file CLOSES, so 0623 closes its own 70 s after 0622 closed."""
+    a = FJ("DCIM/100_FUJI/DSCF0621.MOV", 3.61e9, 300.0, "2017-03-02T19:20:00.000000Z")                        # under the limit: never a split piece
+    b = FJ("DCIM/100_FUJI/DSCF0622.MOV", 4131249984, 320.0, "2017-03-02T19:29:22.000000Z")
+    c = FJ("DCIM/100_FUJI/DSCF0623.MOV", 905403584, 70.0, "2017-03-02T19:30:32.000000Z")
+    ts = takes.group([a, b, c])
+    assert [t["members"] for t in ts] == [["DCIM/100_FUJI/DSCF0621.MOV"], ["DCIM/100_FUJI/DSCF0622.MOV", "DCIM/100_FUJI/DSCF0623.MOV"]]
+    assert ts[1]["kind"] == "split" and "creation time" in ts[1]["basis"] and ts[1]["note"] == ""
+    far = FJ("DCIM/100_FUJI/DSCF0623.MOV", 905403584, 70.0, "2017-03-02T21:00:00.000000Z")                    # same number, hours later: a new clip
+    assert len(takes.group([b, far])) == 2
+    assert len(takes.group([b, dict(c, rel="DCIM/101_FUJI/DSCF0623.MOV")])) == 2                              # another folder: not joined
+    assert len(takes.group([FJ("DCIM/100_FUJI/DSCF0622.MOV", 2.0e9, 320.0, "2017-03-02T19:29:22.000000Z"), c])) == 2   # previous file far below the limit
+    nodate = lambda f: dict(f, tech=dict(f["tech"], date=None))
+    ts = takes.group([nodate(b), nodate(c)])                                                                    # no time at all: size and number only, and it says so
+    assert len(ts) == 1 and "only" in ts[0]["basis"] and "check" in ts[0]["note"]
+
+
 def test_canon_6_hour_limit_and_exfat_big_files_stay_separate_clips():
     six = F("CONTENTS/CLIPS001/A001C001_261101AB_CANON.MXF", 40e9, "10:00:00:00", "15:59:59:24", 6 * 3600 - 1)         # over 4 GiB: cannot be a FAT32 piece
     nxt = F("CONTENTS/CLIPS001/A001C002_261101AC_CANON.MXF", 40e9, "16:00:00:00", "21:59:59:24", 6 * 3600 - 1)

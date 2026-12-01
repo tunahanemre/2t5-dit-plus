@@ -2001,6 +2001,9 @@ class Hub:
         bad = []
         if cam.get("body_serial") and serials and any(ident.norm(s) != ident.norm(cam["body_serial"]) for s in serials):
             bad.append("clips carry serial %s but %s is %s" % (", ".join(sorted(serials)), cam["label"], cam["body_serial"]))
+        bodies = {(" ".join(x for x in (r["technical"].get("body_make"), r["technical"].get("body_model")) if x)) for r in recs if r["technical"].get("body_model")}
+        if bodies:
+            models = bodies               # the body the header names is the camera; the `camera` string can be the ENCODER ("AVC Coding") or only the maker, so it is not compared when a body model is there
         if cam.get("model") and not self.model_agrees(cam, models):
             bad.append("clips say %s but %s is %s" % (", ".join(sorted(models)), cam["label"], cam["model"]))
         if bad:

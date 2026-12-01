@@ -83,6 +83,27 @@ def test_disk_images_are_ignored_by_default(ask, monkeypatch):
         db.set_setting("allow_disk_images", False)       # the test database lives for the whole run: left on, every later format test said "This is a disk image, not a drive" (night run 2026-11-21: 120 failures)
 
 
+def test_blackmagic_clips_straight_in_the_root_are_a_card(tmp_path):
+    """BREK finding 2 (synthetic names): a Pocket 6K / Cloud-proxy card keeps its ProRes .mov clips in the root, no folder: it is a card (it used to be an unknown drive)."""
+    card = tmp_path / "BMD6K_B01"; card.mkdir()
+    for n in ("2T5-BMD6KPRO014_01250337_C001.mov", "2T5-BMD6KPRO014_01250403_C003.mov"):
+        (card / n).write_bytes(b"x")
+    (card / "._2T5-BMD6KPRO014_01250337_C001.mov").write_bytes(b"x")                    # the Mac's AppleDouble sidecar is not a visible entry
+    assert volumes.camera_family(str(card), 64 * 10**9) == "Blackmagic clips at the root"
+    braw = tmp_path / "braw"; braw.mkdir(); (braw / "A001_11011530_C001.braw").write_bytes(b"x")
+    assert volumes.camera_family(str(braw), 64 * 10**9)
+    assert volumes.camera_family(str(card), 4 * 10**12) is None                          # a 4 TB drive with the same files is a drive, not a card
+    work = tmp_path / "work"; work.mkdir()
+    for n in ("interview.mov", "grade_v2.mov"):
+        (work / n).write_bytes(b"x")
+    assert volumes.camera_family(str(work), 64 * 10**9) is None                          # ordinary .mov files on a stick: not a card
+    mixed = tmp_path / "mixed"; mixed.mkdir()
+    (mixed / "A_C001.mov").write_bytes(b"x"); (mixed / "taxes.pdf").write_bytes(b"x")
+    assert volumes.camera_family(str(mixed), 64 * 10**9) is None                          # anything else in the root: not a card
+    folder = tmp_path / "folder"; (folder / "Weddings").mkdir(parents=True); (folder / "A_C001.mov").write_bytes(b"x")
+    assert volumes.camera_family(str(folder), 64 * 10**9) is None
+
+
 def test_weak_folder_names_on_a_big_or_mixed_drive_are_not_a_card(tmp_path):
     big = tmp_path / "big"; (big / "DCIM" / "100CANON").mkdir(parents=True); (big / "Weddings").mkdir()
     assert volumes.camera_family(str(big), 4 * 10**12) is None

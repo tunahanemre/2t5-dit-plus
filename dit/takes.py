@@ -31,6 +31,7 @@ CANON_MP4 = re.compile(r"^MVI_(\d{4})\.MP4$", re.I)
 DJI = re.compile(r"^DJI_(\d{4})\.(MP4|MOV)$", re.I)                       # DJI splits at the 4 GB file limit into the next number (DJI manuals)
 DJI_SIDE = re.compile(r"^DJI_(\d{4})\.(SRT|LRF)$", re.I)
 PANA = re.compile(r"^P(\d{7})\.(MOV|MP4)$", re.I)                         # Panasonic LUMIX on FAT32: consecutive numbers at 4 GB
+FUJI = re.compile(r"^DSCF(\d{4})\.(MOV|MP4)$", re.I)                      # Fujifilm X (X-T20 ...): DSCF0622.MOV, splits at about 4 GB into the next number; creation_time is stamped when the file CLOSES
 RED_SEG = re.compile(r"^(?P<base>.+)_(?P<seg>\d{3})\.R3D$", re.I)         # RED: <clip>_001.R3D, _002.R3D ... inside the clip's .RDC folder
 TIME_TOL_S = 3.0                                                           # creation-time sanity: a chapter starts where the previous one ended, give or take this
 
@@ -47,9 +48,11 @@ def _frames(tc, fps):
 
 
 def _num(name):
-    for rx in (SONY, CANON_MXF, CANON_MP4, DJI, PANA):
+    for rx in (SONY, CANON_MXF, CANON_MP4, DJI, PANA, FUJI):
         m = rx.match(name)
         if m:
+            if rx is FUJI:
+                return ("fuji", "", int(m.group(1)))
             if rx is DJI:
                 return ("dji", "", int(m.group(1)))
             if rx is PANA:
@@ -82,6 +85,12 @@ def _continues(prev, cur):
         if abs(f_in - f_out) <= 1 and size >= SPLIT_MIN_TC:
             return True, "timecode continues from the previous file"
         return False, ""
+    if a[0] == "fuji":                                                  # no timecode; creation_time is the moment the file closed: the next file closes one of ITS OWN durations after the previous one
+        a_t, b_t, d_cur = _ts(pt.get("date")), _ts(ct.get("date")), ct.get("duration")
+        if a_t is not None and b_t is not None and d_cur:
+            if abs((b_t - a_t) - float(d_cur)) <= TIME_TOL_S and size >= SPLIT_MIN_TC:
+                return True, "creation time continues from the previous file (Fujifilm stamps the end of a file)"
+            return False, ""
     gap = _time_gap(prev, cur)                                          # no timecode (DJI, Panasonic, phones): the creation times prove it instead
     if gap is not None:
         if abs(gap) <= TIME_TOL_S and size >= SPLIT_MIN_TC:

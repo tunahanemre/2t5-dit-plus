@@ -104,6 +104,20 @@ def test_serial_is_learnt_from_the_clips_when_the_camera_has_none(w):
     assert db.q("SELECT 1 FROM alert WHERE kind='camera_mismatch'")
 
 
+def test_camera_check_uses_the_body_model_not_the_encoder_string(w):
+    """BREK finding 3: the clips' `camera` string was the ENCODER ("AVC Coding") or the maker alone; the body the header names (body_make + body_model) decides."""
+    pid = new_project(w, cams=(("Cam A", "Fujifilm", "X-T20", "", "Ayse"), ("Cam B", "Blackmagic Design", "Pocket Cinema Camera 6K Pro", "", "Ben")))
+    def run(label, tech):
+        jid = db.run("INSERT INTO job(project_id,day_id,state,created,camera_id,identity,source_name) VALUES(?,?,?,?,?,?,?)", (pid, 1, "done", db.now(), w.cams[label], "resolved", "X" + label))
+        w.hub._camera_agreement(jid, [{"technical": tech}])
+        return db.q("SELECT * FROM alert WHERE kind='camera_mismatch' AND job_id=?", (jid,))
+    assert not run("Cam A", {"camera": "AVC Coding", "body_make": "FUJIFILM", "body_model": "X-T20"})
+    assert not run("Cam B", {"camera": "Blackmagic Design", "body_make": "Blackmagic Design", "body_model": "Blackmagic Pocket Cinema Camera 6K Pro"})
+    bad = run("Cam A", {"camera": "AVC Coding", "body_make": "Canon", "body_model": "EOS R5"})              # a different body is still caught
+    assert bad and "Canon EOS R5" in bad[0]["text"]
+    assert run("Cam A", {"camera": "Canon EOS R5"})                                                         # no body model in the file: the old comparison still works
+
+
 def test_hfs_plus_card_remounts_read_only_and_locks_nothing_on_the_source(w):
     """A Blackmagic HFS+ card: remount read-only works, the source cannot be written or chmod'ed (the 0444 lock is for COPIES on our drives)."""
     w.imgs.make("BMDHFS", 24, "Journaled HFS+")
