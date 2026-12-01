@@ -157,6 +157,7 @@ def test_export_folder_guard(loaded, monkeypatch):
     assert "iCloud" in syncexport.folder_check(sp.session, "/Users/x/Library/Mobile Documents/com~apple~CloudDocs/x")
     assert "Google Drive" in syncexport.folder_check(sp.session, "/Users/x/Library/CloudStorage/GoogleDriveACCOUNT/My Drive/y")
     # excluded / system / drive-copy volumes, whether or not they are mounted
+    monkeypatch.setattr(syncexport.config, "VOLUMES", "/Volumes")      # test mode points the volumes folder at a private empty one; an excluded NAME is refused from the text of the path, no drive is touched
     for v in ("STUDIO-SYS-02", "STUDIO-SYS-01", "STUDIO-VAULT-A", "ARCH05"):
         assert "excluded" in (syncexport.folder_check(sp.session, "/Volumes/%s/out" % v) or ""), v
     # a camera card

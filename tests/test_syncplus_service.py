@@ -114,7 +114,8 @@ def test_boot_assertion_refuses_a_state_path_outside_the_folder(sp, monkeypatch)
         syncplus.assert_fenced()                                    # the Player's folder is never the SYNC+ folder
 
 
-def test_lanes_and_track_routes_over_http(svc, sp):
+def test_lanes_and_track_routes_over_http(svc, sp, monkeypatch):
+    monkeypatch.setattr(config, "VOLUMES", "/Volumes")     # test mode points the volumes folder at a private empty one; the off-limits answer is decided from the text of the path, no drive is touched
     make_set(sp)
     pid = sp.session
     code, b = call(svc.port, "POST", "/api/sp/add", {"session": pid, "paths": [sp.media], "target": "auto"}, svc.token)

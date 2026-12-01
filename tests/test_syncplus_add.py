@@ -5,7 +5,9 @@ from sp_rig import sp, add, make_set, sweep, tree, wait_batch  # noqa: F401
 from dit import db, syncplus, synclanes, avsync, names, slate
 
 
-def test_roots_are_refused_with_plain_reasons(sp):
+def test_roots_are_refused_with_plain_reasons(sp, monkeypatch):
+    from dit import config
+    monkeypatch.setattr(config, "VOLUMES", "/Volumes")       # test mode points the volumes folder at a private empty one; the off-limits decision is made from the TEXT of the path, the drive is never touched
     home = os.path.expanduser("~")
     for p in ("/", "/Volumes", home):
         with pytest.raises(syncplus.Refused) as e:
@@ -22,7 +24,8 @@ def test_roots_are_refused_with_plain_reasons(sp):
 
 def test_no_drive_is_off_limits_by_default_in_the_product():
     """The product has NO built-in drive name: on a stranger's Mac (DIT_OFF_LIMITS_VOLUMES unset) nothing is refused by name; the maintainer's launch file sets the variable."""
-    env = {k: v for k, v in os.environ.items() if k != "DIT_OFF_LIMITS_VOLUMES"}
+    # the child is a stranger's Mac: no test mode (which points the volumes folder at a private empty one) and no off-limits list; it only decides from the TEXT of a path and never touches a drive
+    env = {k: v for k, v in os.environ.items() if k not in ("DIT_OFF_LIMITS_VOLUMES", "DIT_TEST_MODE", "DIT_TEST_FAKE_DIR", "DIT_VOLUMES")}
     code = "import sys; sys.path.insert(0, %r); from dit import config, syncplus; print(config.OFF_LIMITS_VOLUMES, syncplus.off_limits('/Volumes/A001/x'))" % os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     r = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=60)
     assert r.stdout.strip() == "() None", r.stdout + r.stderr
