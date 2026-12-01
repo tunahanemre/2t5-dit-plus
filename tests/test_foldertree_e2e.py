@@ -257,6 +257,7 @@ def test_a_resumed_or_retried_job_keeps_its_path_and_its_roll_number(w):
     drive(w, "DRV_A", "A"); drive(w, "DRV_B", "B")
     j = offload(w, "CAMA_A001", "4201234", 1)
     before = (j["layout_json"], j["roll_no"], db.one("SELECT rel_dir FROM job_dest WHERE job_id=? AND role='A'", (j["id"],))["rel_dir"])
+    wait_for(lambda: j["id"] not in w.hub.running, 120, what="the finished job to leave the running set (its reports and thumbnails are still being made; a retry under a running job is refused: F18)")
     w.hub.retry(j["id"])
     time.sleep(1.5)
     j2 = jobs()[0]

@@ -268,16 +268,20 @@ def _brute(vids, dates, trust=True):
     for a in vids:
         fa, sc = multicam._facts(a), []
         for b in vids:
-            if a is b or multicam._norm_label(multicam.angle_of(a)) == multicam._norm_label(multicam.angle_of(b)) or not multicam._same_window(a, b, dates):
+            if a is b or multicam._cam_id(a) == multicam._cam_id(b) or not multicam._same_window(a, b, dates):
                 continue
             c = multicam._cheap_f(fa, multicam._facts(b), trust)
             if c:
                 sc.append((c, b))
-        if not sc:
-            near = [b for b in vids if b is not a and multicam._norm_label(multicam.angle_of(a)) != multicam._norm_label(multicam.angle_of(b)) and a["day_id"] == b["day_id"] and b["m"]["technical"].get("audio")]
-            sc = [(1, b) for b in near[:3]] if a["m"]["technical"].get("audio") else []
         sc.sort(key=lambda t: (-t[0], t[1]["job_id"], t[1]["rel"]))
-        out[a["key"]] = sc[:multicam.MAX_PER_CLIP]
+        sc = sc[:multicam.MAX_PER_CLIP]
+        if a["m"]["technical"].get("audio"):
+            # camera against camera works on SOUND (Sync+ camera against camera, 2026-11): every clip of every OTHER camera that has audio is a candidate with score 1,
+            # whatever its date, timecode or shoot day, after the clips that already have cheap evidence
+            have = {b["key"] for _s, b in sc}
+            sc += sorted(((1, b) for b in vids if b is not a and multicam._cam_id(b) != multicam._cam_id(a) and b["m"]["technical"].get("audio") and b["key"] not in have),
+                         key=lambda t: (t[1]["job_id"], t[1]["rel"]))
+        out[a["key"]] = sc
     return out
 
 

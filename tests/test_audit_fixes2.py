@@ -25,6 +25,7 @@ def test_n1_a_card_returning_to_an_mhl_error_job_with_a_new_clip_gets_it_copied_
     monkeypatch.setattr(chain.mhl, "write_generation", real)
     wait_for(lambda: db.one("SELECT state FROM job WHERE id=1")["state"] in ("mhl_error", "done", "attention"), 60, what="settled")
     if db.one("SELECT state FROM job WHERE id=1")["state"] == "mhl_error":
+        wait_for(lambda: 1 not in w.hub.running, 120, what="the settled job to leave the running set (a retry under a running job is refused: F18)")
         w.hub.retry(1)
     wait_for(lambda: db.one("SELECT state FROM job WHERE id=1")["state"] == "done", 90, what="done")
     for r, mp in (("A", a), ("B", b)):

@@ -1,8 +1,8 @@
 """Round 4 group 9: offload guard rails (free-space reserve, partial / duplicate switches, MHL error state with Retry, per-job log, MHL never empty)."""
-import os, time
+import json, os, time
 from conftest import new_project, drive, card, plug
 from helpers import wait_for
-from dit import db, projects, mhl, joblog
+from dit import db, projects, mhl, joblog, choice, dupcard
 
 FINAL = ("done", "failed", "one_copy", "attention", "blocked", "mhl_error")
 
@@ -32,13 +32,24 @@ def test_free_space_reserve_per_destination(w):
 
 
 def test_duplicate_and_partial_switches(w):
-    new_project(w); drive(w, "DRV_A", "A"); drive(w, "DRV_B", "B")
+    new_project(w); dr_a = drive(w, "DRV_A", "A"); dr_b = drive(w, "DRV_B", "B")
     n = card(w, "CAMA_A001"); reg(w, n); plug(w, n)
     j1 = job_in(w, 1, ("done",))
     nfiles = db.one("SELECT COUNT(*) c FROM job_file WHERE job_id=?", (j1["id"],))["c"]
     # all files known + duplicates off: blocked, says why
     db.set_setting("allow_duplicates", False)
-    w.imgs.detach(n); time.sleep(1.5); plug(w, n)
+    # since the SAME card plugged again in the SAME project is held ("already copied") and no second job starts by itself; a second full job for it exists only through the typed
+    # "Copy again", and that job is an intended copy. The duplicate switch guards a second full job WITHOUT that recorded reason (what the old click made, tests/test_already_copied.py
+    # make_duplicate): make that job, then run it again with duplicates off.
+    w.imgs.detach(n); time.sleep(2.5); mp = plug(w, n)
+    wait_for(lambda: w.hub.vols.get(mp, {}).get("already_copied"), 90, what="the card held as already copied")
+    w.hub.copy_again(w.hub.vols[mp].get("drive_key") or choice.make_key(w.hub.vols[mp]), mp, "test: a second full job")
+    j2 = job_in(w, 2, ("done",))
+    gj = json.loads(j2["guess_json"]); gj.pop(dupcard.GUESS_AGAIN); db.run("UPDATE job SET guess_json=? WHERE id=?", (json.dumps(gj), j2["id"]))
+    db.run("DELETE FROM job_file WHERE job_id=?", (j2["id"],)); db.run("DELETE FROM job_file_dest WHERE job_id=?", (j2["id"],))
+    wait_for(lambda: j2["id"] not in w.hub.running, 120, what="the finished job to leave the running set (a retry under a running job is refused: F18)")
+    db.run("UPDATE job SET state='failed' WHERE id=?", (j2["id"],)); db.run("UPDATE job_dest SET state='failed' WHERE job_id=?", (j2["id"],))      # as if its copy never finished: Retry runs it again
+    w.hub.retry(j2["id"])
     j2 = job_in(w, 2, ("blocked",))
     assert "duplicate card" in j2["reason"] and ("job %d" % j1["id"]) in j2["reason"]
     # some files known, partial off: blocked with the other message; partial on: only the new files are copied

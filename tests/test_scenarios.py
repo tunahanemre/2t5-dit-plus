@@ -151,9 +151,15 @@ def test_card_untouched_read_only_and_no_delete_calls(w, monkeypatch):
             flipped["n"] += 1
             with open(path, "r+b") as f: f.seek(10); f.write(b"\xAA\xBB")
     w.hub.hooks["after_copy"] = flip
-    def boom(*a, **k): raise AssertionError("a delete/replace call was made: %s" % (a,))
+    fake_dir = os.path.realpath(os.environ["DIT_TEST_FAKE_DIR"])               # the test rig's own volume registry (sysguard, test mode): the rig writes and removes ITS records there when it attaches an image; never the card, never a copy
+    def guarded(real):
+        def call(*a, **k):
+            if a and all(os.path.realpath(str(p)).startswith(fake_dir + os.sep) for p in a[:2] if isinstance(p, (str, bytes, os.PathLike))):
+                return real(*a, **k)
+            raise AssertionError("a delete/replace call was made: %s" % (a,))
+        return call
     for mod, name in ((os, "remove"), (os, "unlink"), (os, "rmdir"), (os, "removedirs"), (os, "replace"), (shutil, "rmtree"), (os, "truncate")):
-        monkeypatch.setattr(mod, name, boom)
+        monkeypatch.setattr(mod, name, guarded(getattr(mod, name)))
     mp = plug(w, n)
     time.sleep(3)
     before = tree_listing(mp)

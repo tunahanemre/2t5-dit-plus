@@ -337,7 +337,7 @@ def test_a_bad_alert_on_an_unsettled_job_of_a_deleted_project_reaches_page_door_
     dead = _project("2026-11-ZZZ-DEAD-T", deleted=True)
     j = _job(dead, "FAILED-ONE", state="failed")
     j_settled = _job(dead, "FINE-ONE")
-    bad = notify.alert("verify_failed", "verify failed", card_key="F", level="bad", dedupe="b1", job_id=j)          # telegram queued
+    bad = notify.alert("verification_failed", "verify failed", card_key="F", level="bad", dedupe="b1", job_id=j)          # telegram queued (the real kind: a bad 'verification_failed' is a big fail, notify.TG_FAILS_IF_BAD; the old name 'verify_failed' is bell-only)
     bad_settled_job = notify.alert("verify_failed", "bad on a done job", card_key="G", level="bad", dedupe="b2", job_id=j_settled, telegram=False)
     st = api.state(w.hub)
     row = [a for a in st["alerts"] if a["id"] == bad]

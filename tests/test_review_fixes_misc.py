@@ -35,6 +35,7 @@ def test_one_camera_still_counts_up(w):
 def test_copy_click_on_a_waiting_card_starts_it_even_with_an_older_active_job(w, monkeypatch):
     started = []
     hub = w.hub
+    new_project(w)                  # a Copy click needs an active project (chain.copy_card: "No project is set ... Nothing was copied")
     v = {"drive_key": "k1", "kind": "card", "name": "CARD", "mount": "/x/CARD", "awaiting_copy": True}
     hub.vols["/x/CARD"] = v
     monkeypatch.setattr(hub, "card_awaiting", lambda vv: bool(vv.get("awaiting_copy")))
