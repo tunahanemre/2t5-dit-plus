@@ -143,6 +143,30 @@ def test_unproven_destinations_refused(w):
     assert guard.prove(os.path.join(mp, "missing-mount")) == "not mounted"
 
 
+def _spy_unless_in(fake_dir):
+    """The no-delete spy: a delete / replace call is refused unless it names at least one path and EVERY path it names lies inside fake_dir (the rig's own registry)."""
+    def guarded(real):
+        def call(*a, **k):
+            paths = [p for p in a[:2] if isinstance(p, (str, bytes, os.PathLike))]
+            if paths and all(os.path.realpath(os.fsdecode(p)).startswith(fake_dir + os.sep) for p in paths):
+                return real(*a, **k)
+            raise AssertionError("a delete/replace call was made: %s" % (a,))
+        return call
+    return guarded
+
+
+def test_the_no_delete_spy_refuses_a_call_with_no_path_or_a_path_outside(tmp_path):
+    inside = tmp_path / "fake"; inside.mkdir()
+    spy = _spy_unless_in(str(inside.resolve()))
+    done = []
+    ok = spy(lambda *a, **k: done.append(a))
+    ok(str(inside / "a.plist.tmp"), str(inside / "a.plist")); assert len(done) == 1             # both inside: through
+    for args in ((7,), (7, 8), (), (str(tmp_path / "card" / "C0001.MP4"),), (str(inside / "a"), str(tmp_path / "x")), (str(tmp_path / "x"), str(inside / "a"))):
+        with pytest.raises(AssertionError):
+            ok(*args)
+    assert len(done) == 1                                                                         # nothing else went through
+
+
 def test_card_untouched_read_only_and_no_delete_calls(w, monkeypatch):
     new_project(w); a = drive(w, "DRV_A", "A"); b = drive(w, "DRV_B", "B"); n = card(w, "CAMA_A001"); reg(w, n)
     flipped = {"n": 0}
@@ -152,12 +176,7 @@ def test_card_untouched_read_only_and_no_delete_calls(w, monkeypatch):
             with open(path, "r+b") as f: f.seek(10); f.write(b"\xAA\xBB")
     w.hub.hooks["after_copy"] = flip
     fake_dir = os.path.realpath(os.environ["DIT_TEST_FAKE_DIR"])               # the test rig's own volume registry (sysguard, test mode): the rig writes and removes ITS records there when it attaches an image; never the card, never a copy
-    def guarded(real):
-        def call(*a, **k):
-            if a and all(os.path.realpath(str(p)).startswith(fake_dir + os.sep) for p in a[:2] if isinstance(p, (str, bytes, os.PathLike))):
-                return real(*a, **k)
-            raise AssertionError("a delete/replace call was made: %s" % (a,))
-        return call
+    guarded = _spy_unless_in(fake_dir)
     for mod, name in ((os, "remove"), (os, "unlink"), (os, "rmdir"), (os, "removedirs"), (os, "replace"), (shutil, "rmtree"), (os, "truncate")):
         monkeypatch.setattr(mod, name, guarded(getattr(mod, name)))
     mp = plug(w, n)
