@@ -679,6 +679,23 @@ def _do_batch(b):
         by_name[(os.path.basename(rel), size)].append((f["dur"], f["tc"], _drive_of(root)))
         date = f["date"] or time.strftime("%Y-%m-%d", time.localtime(mt / 1e9))
         groups.setdefault((root, date if (f["date"] or mt) else "Undated"), []).append(item)
+    # A camera's own WAV (GoPro RAW audio: the same name as its picture, in the same folder) belongs to its picture: it is registered in the SAME job, whatever day its own date says
+    # (a WAV carries no date of its own, so it would otherwise fall on its file's modified day, and a picture recorded late in the evening UTC is a day apart). avsync pairs them by (job, folder, name).
+    pic_group = {}
+    for gk, its in groups.items():
+        for it in its:
+            if os.path.splitext(it[1])[1].lower() in VIDEO_EXT:
+                pic_group[(it[0],) + avsync._stem_key({"rel": it[1], "job_id": 0})[1:]] = gk
+    for gk in list(groups):
+        for it in list(groups[gk]):
+            if os.path.splitext(it[1])[1].lower() in VIDEO_EXT:
+                continue
+            tgt = pic_group.get((it[0],) + avsync._stem_key({"rel": it[1], "job_id": 0})[1:])
+            if tgt is not None and tgt != gk:
+                groups[gk].remove(it)
+                groups[tgt].append(it)
+        if not groups[gk]:
+            del groups[gk]
     if n_dail:
         b.warnings.append("Matched %d file%s as dailies of existing clips." % (n_dail, "" if n_dail == 1 else "s"))
     b.state = "matching"
