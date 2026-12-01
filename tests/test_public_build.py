@@ -46,6 +46,9 @@ def _shipped_files():
 
 def test_the_shipped_paths_hold_none_of_the_studios_names():
     pf = os.path.join(ROOT, "packaging", "leak-patterns.txt")
+    if os.path.isfile(os.path.join(ROOT, "scripts", "history-rewrite.py")):
+        pytest.skip("this is the maintainer's SOURCE tree: the studio's names in its comments and strings are removed by scripts/history-rewrite.py, and the history leak gate "
+                    "(packaging/leak-gate-history.py, tests/test_leak_gate_history.py) runs on that rewrite's OUTPUT; the scan below can only pass on the rewritten tree")
     if not os.path.isfile(pf):
         pytest.skip("the maintainer pattern file is not part of the public tree (the build falls back to the neutral built-in patterns)")
     pats = [l.rstrip("\n") for l in open(pf) if l.strip() and not l.startswith("#")]
