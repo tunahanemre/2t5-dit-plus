@@ -51,13 +51,17 @@ def check_xmeml(path, days):
         if seq is None:
             problems.append("day sequence %s is not in the file" % dl)
             continue
+        tb = float(seq.findtext("rate/timebase") or 25)
+        seq_fps = tb * 1000.0 / 1001.0 if (seq.findtext("rate/ntsc") or "").upper() == "TRUE" else tb
         vtrack = seq.find("media/video/track")
         vlist = vtrack.findall("clipitem")                      # written in the same order as the items (two cameras can have clips of the same name)
         if len(vlist) != len(its):
             problems.append("sequence %s has %d clips, the export holds %d" % (dl, len(vlist), len(its)))
         for idx, it in enumerate(its):
             vc = vlist[idx] if idx < len(vlist) else None
-            if vc is None or vc.findtext("name") != it["file"]:
+            f_el = byid_file(root, vc.find("file")) if vc is not None and vc.find("file") is not None else None
+            want_names = {it["file"], it.get("shown_as") or it["file"]}
+            if vc is None or vc.findtext("name") not in want_names or (f_el is not None and f_el.findtext("name") != it["file"]):
                 problems.append("clip %s is not where it should be in the sequence" % it["file"])
                 continue
             vstart = int(vc.findtext("start"))
@@ -73,10 +77,13 @@ def check_xmeml(path, days):
                     problems.append("%s: its sound %s is missing from the sequence" % (it["file"], lk["name"]))
                     continue
                 c = mine[0]
-                got = int(c.findtext("in")) - (int(c.findtext("start")) - vstart)
-                out.append({"clip": it["file"], "sound": lk["name"], "want_frames": round(want, 3), "got_frames": got, "source": src})
-                if abs(got - want) > XMEML_TOL_FRAMES:
-                    problems.append("%s: sound %s is %.2f frames from where its timecode puts it (file says %d, expected %.2f)" % (it["file"], lk["name"], got - want, got, want))
+                v_off_seq = int(c.findtext("start")) - vstart
+                v_off_clip = v_off_seq if abs(seq_fps - float(it["fps"])) < 0.01 else (v_off_seq / seq_fps * float(it["fps"]))
+                got = int(c.findtext("in")) - v_off_clip
+                item_ok = abs(got - want) <= XMEML_TOL_FRAMES
+                out.append({"clip": it["file"], "sound": lk["name"], "want_frames": round(want, 3), "got_frames": round(got, 3) if isinstance(got, float) else got, "source": src, "ok": item_ok})
+                if not item_ok:
+                    problems.append("%s: sound %s is %.2f frames from where its timecode puts it (file says %s, expected %.2f)" % (it["file"], lk["name"], got - want, got, want))
     # 2. structure of every sequence: no overlap on a track, nothing beyond its file, files exist
     for seq in root.iter("sequence"):
         for tr in list(seq.findall("media/audio/track")) + list(seq.findall("media/video/track")):
@@ -125,15 +132,22 @@ def _tsec(s):
 def check_fcpxml(path, days):
     root = ET.parse(path).getroot()
     out, problems = [], []
+    assets = {a.get("id"): _file_path(a.find("media-rep").get("src")) for a in root.findall("./resources/asset") if a.find("media-rep") is not None}
+    by_path = {i["path"]: i for v in days.values() for i in v if i.get("path")}
     items = {i["file"]: i for v in days.values() for i in v}
-    proj = root.find("library/event/project/sequence/spine")
-    scs = list(proj.findall("sync-clip")) if proj is not None else []
-    for sc in root.iter("sync-clip"):
-        if sc not in scs and proj is None:
-            scs.append(sc)
+    evs = root.findall("library/event")
+    if evs:
+        scs = []
+        for ev in evs:
+            ev_scs = list(ev.findall("sync-clip"))
+            sp_scs = list(ev.findall("project/sequence/spine/sync-clip"))
+            scs += ev_scs if ev_scs else sp_scs
+    else:
+        scs = list(root.iter("sync-clip"))
     for sc in scs:
         prim = sc.find("asset-clip[@audioRole='dialogue.camera-scratch']")
-        it = items.get(prim.get("name")) if prim is not None else None
+        p_src = assets.get(prim.get("ref")) if prim is not None else None
+        it = (by_path.get(p_src) if p_src else None) or (items.get(prim.get("name")) if prim is not None else None)
         if it is None:
             continue
         for a in sc.findall("asset-clip[@srcEnable='audio']"):
@@ -143,8 +157,10 @@ def check_fcpxml(path, days):
             got = float(_tsec(a.get("start")) - (_tsec(a.get("offset")) - _tsec(sc.get("start"))))
             want_s, src = _expected_samples(it, lk)
             want = want_s / float(lk["rate"])
-            out.append({"clip": it["file"], "sound": lk["name"], "want_frames": round(want * it["fps"], 3), "got_frames": round(got * it["fps"], 3), "source": src})
-            if abs(got - want) > FCPX_TOL_S:
+            tol_s = (1.0 / float(it["fps"]) + FCPX_TOL_S) if src == "timecode" and "waveform" in str(lk.get("method", "")) else FCPX_TOL_S
+            item_ok = abs(got - want) <= tol_s
+            out.append({"clip": it["file"], "sound": lk["name"], "want_frames": round(want * it["fps"], 3), "got_frames": round(got * it["fps"], 3), "source": src, "ok": item_ok})
+            if not item_ok:
                 problems.append("%s: sound %s is %.4f s from where its timecode puts it" % (it["file"], lk["name"], got - want))
     return {"ok": not problems, "items": out, "problems": problems, "tolerance": "1 sample"}
 

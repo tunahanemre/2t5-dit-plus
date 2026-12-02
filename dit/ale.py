@@ -147,8 +147,8 @@ def _cell(col, d, o):
     if col == "File path": return d["copy"]
     if col == "Drive": return (d["copy"].split("/")[2] if d["copy"].startswith("/Volumes/") else "")
     if col == "File Size": return str(c["size"] or "")
-    if col == "Resource count": return str(d["ncopies"] + 1)
-    if col == "Resource summary": return "%d file resources (card + %d cop%s)" % (d["ncopies"] + 1, d["ncopies"], "y" if d["ncopies"] == 1 else "ies")
+    if col == "Resource count": return "1" if d.get("dc_copy") else str(d["ncopies"] + 1)
+    if col == "Resource summary": return "1 file resource (drift-corrected copy)" if d.get("dc_copy") else "%d file resources (card + %d cop%s)" % (d["ncopies"] + 1, d["ncopies"], "y" if d["ncopies"] == 1 else "ies")
     if col == "ASC_SOP": return "(1.0000 1.0000 1.0000)(0.0000 0.0000 0.0000)(1.0000 1.0000 1.0000)"
     if col == "ASC_SAT": return "1.0000"
     if col == "Production": return (db.get_setting("report_header", {}) or {}).get("production") or ""
@@ -193,11 +193,33 @@ def _mc_cell(col, d):
     if col == "Angle": return names.angle(bk, pid, m["angle_default"])
     if col == "Multicam Group": return names.group_name(bk, gid, g["name_default"])
     fps = d["t"].get("fps") or g["fps"]
-    return "%.2f" % (m["start_samples"] / multicam.G_RATE * float(fps))
+    mc_sync = (d.get("sync_item") or {}).get("mc")
+    st_smp = mc_sync["start_samples"] if (mc_sync and mc_sync.get("gid") == gid and mc_sync.get("start_samples") is not None) else m["start_samples"]
+    return "%.2f" % (st_smp / multicam.G_RATE * float(fps))
 
 
 def _sync_cell(col, d):
     """The sound-sync columns of a VIDEO clip: the first linked sound file (Sound TC is the sound's timecode at the clip's first frame, at the clip's rate)."""
+    if d.get("sync_item") is not None:
+        it = d["sync_item"]
+        lks = [l for l in it["links"] if not l.get("piece")] or list(it["links"])
+        if not lks:
+            return ""
+        lk0 = lks[0]
+        if col == "Sound File": return " + ".join(l["name"] for l in lks)
+        if col == "Sync Method": return lk0.get("method") or ""
+        if col == "Sync Offset": return " + ".join("%.2f" % (l.get("offset_frames") or 0) for l in lks)
+        if col == "Sync Confidence": return "%.2f" % (lk0.get("confidence") or 0)
+        if col == "Sync Lane": return str(lk0.get("lane") or "")
+        if col == "Sync Drift":
+            if any(l.get("drift_corrected") for l in lks) and all(l.get("drift_corrected") or not l.get("drift_frames") for l in lks):
+                return "0.00"
+            return "" if lk0.get("drift_frames") is None else "%.2f" % lk0["drift_frames"]
+        if lk0.get("a_start_s") is None or not it.get("fps"):
+            return ""
+        from . import tc as tcm
+        sec = float(lk0["a_start_s"]) + float(lk0["a_at_v0"]) / float(lk0["rate"] or 48000)
+        return tcm.seconds_to_label(max(sec, 0.0), it["fps"], it["drop"])
     lk = ((d["c"].get("link") or {}).get("links") or [None])[0]
     if not lk:
         return ""
@@ -225,6 +247,63 @@ def _dur_tc(t):
         return ""
 
 
+def _apply_sync_days(rows, sync_days):
+    """When nle.run passes drift-corrected `days`, update video rows to reference the corrected copies and replace/augment sound rows with the corrected WAV files."""
+    from . import tc as tcm
+    v_items = {it["key"]: it for v in sync_days.values() for it in v}
+    if not any(lk.get("drift_corrected") for it in v_items.values() for lk in it["links"]):
+        return rows
+    still_raw = {}
+    dc_by_path = {}
+    for it in v_items.values():
+        for lk in it["links"]:
+            if lk.get("piece"):
+                continue
+            skey = (lk.get("job_id"), lk.get("rel"))
+            if lk.get("drift_corrected"):
+                ent = dc_by_path.setdefault(lk["path"], {"lk": lk, "skey": skey, "items": []})
+                ent["items"].append(it)
+            else:
+                still_raw.setdefault(skey, []).append((it, lk))
+    out = []
+    for r in rows:
+        rk = (r["j"]["id"], r["c"]["rel"])
+        if rk in v_items and not r["m"].get("sound"):
+            out.append({**r, "sync_item": v_items[rk]})
+            continue
+        if r["m"].get("sound"):
+            my_copies = [dc for dc in dc_by_path.values() if dc["skey"] == rk]
+            if not my_copies:
+                out.append(r)
+                continue
+            if rk in still_raw:
+                keep_v = {(it["key"][0], it["key"][1]) for it, _ in still_raw[rk]}
+                orig_links = [l for l in ((r["c"].get("link") or {}).get("links") or []) if (l["other"]["job_id"], l["other"]["rel"]) in keep_v]
+                out.append({**r, "c": {**r["c"], "link": {**(r["c"].get("link") or {}), "links": orig_links}}})
+            for dc in my_copies:
+                lk, it0 = dc["lk"], dc["items"][0]
+                p, fname = lk["path"], lk["name"]
+                stem = os.path.splitext(fname)[0]
+                fps_c = float(it0["fps"] or 25.0)
+                start_tc = tcm.seconds_to_label(lk["a_start_s"], fps_c, it0["drop"]) if lk.get("a_start_s") is not None else ""
+                end_tc = tcm.seconds_to_label(lk["a_start_s"] + lk["a_dur"], fps_c, it0["drop"]) if lk.get("a_start_s") is not None else ""
+                bits_out = 16 if int(lk.get("bits") or 24) <= 16 else 24
+                rate, ch = int(lk["rate"]), int(lk.get("channels") or 1)
+                sz = os.path.getsize(p) if os.path.exists(p) else 0
+                t_dc = {"fps": fps_c, "codec": "pcm_s%dle" % bits_out, "duration": lk["a_dur"], "timecode": start_tc, "tc_out": end_tc, "audio": "Linear PCM",
+                        "audio_text": "%d ch, Linear PCM, %d Hz" % (ch, rate), "audio_tracks": ch, "reel": lk.get("tape") or ""}
+                s_orig = r["m"].get("sound") or {}
+                m_dc = {**r["m"], "technical": t_dc, "sound": {**s_orig, "rate": rate, "channels": ch, "bits": bits_out, "duration": lk["a_dur"], "start_seconds": lk.get("a_start_s")}}
+                c_dc = {**r["c"], "name": fname, "size": sz, "hash": "", "tech": t_dc, "meta": m_dc,
+                        "link": {"state": "matched", "links": [{"other": {"job_id": x["key"][0], "rel": x["key"][1], "name": x["file"]}, "method": lk.get("method"),
+                                                                "offset_frames": lk.get("offset_frames"), "offset_samples": lk.get("a_at_v0"), "confidence": lk.get("confidence"),
+                                                                "lane": lk.get("lane"), "drift_frames": 0.0, "drift_corrected": True, "rate": rate} for x in dc["items"]]}}
+                out.append({**r, "c": c_dc, "t": t_dc, "m": m_dc, "copy": p, "name": stem, "fps": fps_c, "ncopies": 0, "dc_copy": True})
+            continue
+        out.append(r)
+    return out
+
+
 def build(job_ids, opts=None):
     """-> (bytes, warnings). opts: groups, project_fps ('auto' or a number), allow_mixed_fps, copy (A/B/D/source), match, scene_take, name."""
     o = dict(opts or {})
@@ -233,6 +312,8 @@ def build(job_ids, opts=None):
     if "general" not in groups:
         groups.insert(0, "general")                            # always
     rows = clip_dicts(job_ids, o)
+    if o.get("sync_days"):
+        rows = _apply_sync_days(rows, o["sync_days"])
     if o.get("unsynced_to_end"):                                   # the export option: clips with no sound / picture linked go last, synced clips keep their order
         rows.sort(key=lambda r: not ((r["c"].get("link") or {}).get("links")))
     fps, vf, warn = header_rate(rows, o.get("project_fps", "auto"), bool(o.get("allow_mixed_fps")))

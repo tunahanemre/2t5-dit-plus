@@ -272,7 +272,8 @@ def export_groups(days, clips, opts):
             for m in sorted(mem, key=lambda m: (m["start_samples"], m["vjob"], m["vrel"])):
                 it = items[(m["vjob"], m["vrel"])]
                 st = m["start_samples"] - base
-                angles.append({"angle": it["angle"], "item": it, "start_samples": st, "start_frames": int(round(st / GRATE * fps)), "dur_frames": int(round(it["dur"] * fps)), "key": it["key"]})
+                angles.append({"angle": it["angle"], "item": it, "start_samples": st, "start_frames": int(round(st / GRATE * fps)), "dur_frames": int(round(it["dur"] * fps)), "key": it["key"],
+                               "edges": m.get("edges") or []})
             span_s = max(a["start_samples"] / GRATE + a["item"]["dur"] for a in angles)
             sound = []
             for s in g["sound"]:
@@ -287,7 +288,7 @@ def export_groups(days, clips, opts):
                               "a_dur": float(snd.get("duration") or 0), "a_start_s": snd.get("start_seconds"), "ch_names": nm, "ch_on": ch_on})
             gname = names.group_name(bk, gid, g["name_default"]) if opts["names"] else g["name_default"]
             for a in angles:
-                a["item"]["mc"] = {"gid": gid, "group": gname, "angle": a["angle"], "offset_frames": a["start_frames"]}
+                a["item"]["mc"] = {"gid": gid, "group": gname, "angle": a["angle"], "offset_frames": a["start_frames"], "start_samples": a["start_samples"]}
             out.append({"gid": gid, "name": gname, "fps": fps, "span_s": round(span_s, 3), "angles": angles, "sound": sound, "no_recorder": not sound, "anchor": g["anchor"],
                         "span_frames": int(round(span_s * fps)), "day": next((dl for dl, v in days.items() if any(i["key"] == angles[0]["key"] for i in v)), "")})
     return out
@@ -937,15 +938,15 @@ def run(spec):
     warns = []
     stem = re.sub(r"[^\w .,()+-]+", "_", info["label"]).strip(" .") or "export"
     stem = export._safe(stem) if hasattr(export, "_safe") else stem
+    groups_all = info.get("groups") or []
     drift_rows = []
     if opts["drift"] == "correct":
-        drift_rows = syncdrift.apply(days, folder, stem, warns)
+        drift_rows = syncdrift.apply(days, folder, stem, warns, groups=groups_all)
         done = [r for r in drift_rows if r["corrected"]]
         if done:
             warns.append("Drift was corrected on %d of %d drifting clips: the recorder's sound was resampled onto each camera's clock and saved as new files in the folder '%s' beside this export (the recorder files are untouched; the export points at the copies)." % (len(done), len(drift_rows), os.path.basename(os.path.dirname(done[0]["file"]))))
     elif any(lk.get("drift_ppm") is not None for v in days.values() for i in v for lk in i["links"]):
-        drift_rows = syncdrift.apply(days, folder, stem, warns)           # nothing planned: reports the measured drift as not corrected
-    groups_all = info.get("groups") or []
+        drift_rows = syncdrift.apply(days, folder, stem, warns, groups=groups_all)           # nothing planned: reports the measured drift as not corrected
     mode = opts["multicam"]
     flavor_fcpx = target == "fcpx" or (target == "resolve" and spec.get("resolve_flavor") == "fcpxml")
     g_fcpx = groups_all if (flavor_fcpx and mode in ("auto", "fcpx")) else []
@@ -999,9 +1000,18 @@ def run(spec):
     elif target == "avid":
         data, w = ale.build(export.scope_jobs(spec["scope"])[0], {"groups": ["general", "slate", "format", "user", "objects", "audio", "file", "sync", "sound", "production"], "match": "source_file",
                                                                     **({"only": {int(k): set(v) for k, v in (_only(spec["scope"]) or {}).items()}} if spec["scope"].get("kind") == "clip" else {}),
-                                                                    "unsynced_to_end": bool(opts["unsynced_to_end"])})
+                                                                    "unsynced_to_end": bool(opts["unsynced_to_end"]), "sync_days": days})
         files.append(export._write(folder, "%s.ale" % stem, data))
         warns += w
+        if any(r["corrected"] for r in drift_rows):
+            syn_tc = any(lk.get("dc_synthetic_tc") for v in days.values() for i in v for lk in i["links"] if lk.get("drift_corrected"))
+            raw_no_tc = [i["file"] for v in days.values() for i in v for lk in i["links"] if not lk.get("piece") and not lk.get("drift_corrected") and lk.get("a_start_s") is None]
+            msg = ("ALE is a bin metadata log (not an assembled sequence) with whole-frame Sound TC: link or import the video files and the corrected WAV copies, merge the ALE, and run Avid AutoSync by Sound TC "
+                   "(each corrected WAV copy embeds matching BWF timecode%s; because each drifting camera has its own resampled WAV copy, use the companion AAF or the Multicam Group / Angle Offset columns to group cameras)."
+                   % ("; where a sound file had no timecode, a non-overlapping Sound TC starting at 01:00:00:00 was assigned per clip" if syn_tc else ""))
+            if raw_no_tc:
+                msg += " Uncorrected links to untimed audio (%s) keep no source timecode because originals are never modified; their frame offset is in Sync Offset and placed in the AAF." % ", ".join(raw_no_tc[:5])
+            warns.append(msg)
         try:
             import aaf2  # noqa: F401
         except ImportError:
@@ -1028,7 +1038,7 @@ def run(spec):
     db.set_setting("nle_names_version", {**last, **nv})
     audit.log("nle_export", target=target, scope=spec["scope"], files=files, names_version=nv, multicam=len(groups_all), checks_ok=checks["ok"])
     return {"files": files, "warnings": warns, "folder": folder, "clips": sum(len(v) for v in days.values()), "days": list(days), "groups": len(groups_all), "names_version": nv,
-            "names_stale": {"count": stale, "since": last}, "drift": drift_rows, "checks": {"ok": checks["ok"], "items": checks["items"], "tolerance": checks["tolerance"]}, "options": opts}
+            "names_stale": {"count": stale, "since": last}, "drift": drift_rows, "checks": {"ok": checks["ok"], "items": checks["items"], "problems": checks["problems"], "tolerance": checks["tolerance"]}, "options": opts}
 
 
 def _only(scope):
