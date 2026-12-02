@@ -11,10 +11,10 @@ from __future__ import annotations
 import os, re, json, unicodedata, urllib.parse
 from fractions import Fraction
 import xml.etree.ElementTree as ET
-from . import db, config, avsync, slate as slatem, tc as tcm, export, audit, ale, bwf, names, multicam, syncmedia
+from . import db, config, avsync, slate as slatem, tc as tcm, export, audit, ale, bwf, names, multicam, syncmedia, syncdrift
 
 TARGETS = {"fcpx": "Final Cut Pro (FCPXML)", "premiere": "Premiere Pro (FCP7 XML)", "resolve": "DaVinci Resolve (FCP7 XML)", "avid": "Avid (ALE + AAF)", "edl": "EDL (CMX3600)"}
-OPTIONS = {"multicam": ("auto", "off", "tracks", "fcpx"), "names": (True, False), "drift": ("segments", "off"), "not_placed": ("end", "omit"), "track_attr": (False, True), "channels_on": ("default", "all"),
+OPTIONS = {"multicam": ("auto", "off", "tracks", "fcpx"), "names": (True, False), "drift": ("segments", "off", "correct"), "not_placed": ("end", "omit"), "track_attr": (False, True), "channels_on": ("default", "all"),
            "media": ("raw", "dailies"), "omit_camera_sound": (False, True), "one_per_rate": (False, True), "unsynced_to_end": (False, True)}
 SEQ_START = "01:00:00:00"                         # every sequence (day and group) starts at one hour; clip source timecodes are untouched (spec 11.2)
 TRACK_NAME_ATTR = "MZ.TrackName"                  # THE carrier of a track name in xmeml. Premiere and Resolve read it (unverified until a real import / the PluralEyes reference): change it HERE only
@@ -176,12 +176,18 @@ def collect(scope, opts=None):
             base = {**lk, "path": _path(ac, ac["m"]), "name": ac["name"], "channels": s.get("channels") or 1, "bits": s.get("bits") or 24, "rate": s.get("rate") or lk["rate"],
                     "a_dur": float(s.get("duration") or 0), "a_start_s": s.get("start_seconds"), "track_names": ch_names, "ch_names": ch_names, "ch_on": ch_on, "ixml": s.get("ixml") or {},
                     "tape": (s.get("ixml") or {}).get("tape"), "job_id": ac["job_id"], "rel": ac["rel"]}
-            if opts["drift"] == "segments" and lk.get("drift_flag"):
+            if opts["drift"] == "correct":
+                geo = syncdrift.plan(base, fps)                           # a resampled copy of the sound is written at export time (syncdrift.apply); nothing is decoded here
+                if geo:
+                    base.update(dc_geo=geo, dc_src=base["path"])
+                links.append(base)
+            elif opts["drift"] == "segments" and lk.get("drift_flag"):
                 pieces = drift_pieces({"fps": fps}, base, ac, avsync.media_path(ac["job_id"], ac["rel"]))
                 if len(pieces) > 1:
                     drifted.append("%s (%d pieces)" % (c["name"], len(pieces)))
                 links += pieces
             else:
+                base["dc_off"] = True                                     # drift (if any) is reported in the result as not corrected
                 links.append(base)
         ix = (links[0].get("ixml") or {}) if links else {}
         ca_n = names.camera_names(c["job_id"], m) if opts["names"] else list(t.get("audio_names") or [])
@@ -929,6 +935,16 @@ def run(spec):
     if not days:
         raise ValueError("no synced clips in that scope yet" + (" (%d video clip(s) have no sound linked)" % len(skipped) if skipped else ""))
     warns = []
+    stem = re.sub(r"[^\w .,()+-]+", "_", info["label"]).strip(" .") or "export"
+    stem = export._safe(stem) if hasattr(export, "_safe") else stem
+    drift_rows = []
+    if opts["drift"] == "correct":
+        drift_rows = syncdrift.apply(days, folder, stem, warns)
+        done = [r for r in drift_rows if r["corrected"]]
+        if done:
+            warns.append("Drift was corrected on %d of %d drifting clips: the recorder's sound was resampled onto each camera's clock and saved as new files in the folder '%s' beside this export (the recorder files are untouched; the export points at the copies)." % (len(done), len(drift_rows), os.path.basename(os.path.dirname(done[0]["file"]))))
+    elif any(lk.get("drift_ppm") is not None for v in days.values() for i in v for lk in i["links"]):
+        drift_rows = syncdrift.apply(days, folder, stem, warns)           # nothing planned: reports the measured drift as not corrected
     groups_all = info.get("groups") or []
     mode = opts["multicam"]
     flavor_fcpx = target == "fcpx" or (target == "resolve" and spec.get("resolve_flavor") == "fcpxml")
@@ -967,8 +983,6 @@ def run(spec):
     drift = [i["name"] for v in days.values() for i in v for lk in i["links"] if lk.get("drift_flag") and not lk.get("piece")]
     if drift:
         warns.append("drift over 1 frame on: %s (the offset is exact at the start of the clip only)" % ", ".join(drift[:5]))
-    stem = re.sub(r"[^\w .,()+-]+", "_", info["label"]).strip(" .") or "export"
-    stem = export._safe(stem) if hasattr(export, "_safe") else stem
     files = []
     reel_map = {}
     if target == "fcpx":
@@ -1014,7 +1028,7 @@ def run(spec):
     db.set_setting("nle_names_version", {**last, **nv})
     audit.log("nle_export", target=target, scope=spec["scope"], files=files, names_version=nv, multicam=len(groups_all), checks_ok=checks["ok"])
     return {"files": files, "warnings": warns, "folder": folder, "clips": sum(len(v) for v in days.values()), "days": list(days), "groups": len(groups_all), "names_version": nv,
-            "names_stale": {"count": stale, "since": last}, "checks": {"ok": checks["ok"], "items": checks["items"], "tolerance": checks["tolerance"]}, "options": opts}
+            "names_stale": {"count": stale, "since": last}, "drift": drift_rows, "checks": {"ok": checks["ok"], "items": checks["items"], "tolerance": checks["tolerance"]}, "options": opts}
 
 
 def _only(scope):

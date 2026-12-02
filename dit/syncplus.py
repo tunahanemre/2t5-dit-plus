@@ -593,6 +593,7 @@ def _run_batch(b):
         if b.state != "error":
             b.state = "done"
             b.message = _end_message(b)
+        avsync.kick()                                          # the worker may have deferred the waveform work while this add was reading: wake it now that the whole pool is in
 
 
 def _do_batch(b):
@@ -827,6 +828,7 @@ def refresh(session):
                 log.exception("refresh")
                 b.error, b.state, b.message = "Refresh failed: %s" % type(e).__name__, "error", "Refresh failed: %s" % type(e).__name__
             b.finished = True
+            avsync.kick()
             if b.state != "error":
                 b.state = "done"
     threading.Thread(target=go, daemon=True, name="sp-refresh").start()
@@ -836,8 +838,13 @@ def refresh(session):
 # ---------------------------------------------------------------------------------------------------------------- the minimal hub the sync worker needs
 class StubHub:
     live = True
-    running: dict = {}
     vols: dict = {}
+
+    @property
+    def running(self):
+        """Truthy while an add or a refresh is still reading files: the sync worker then holds the waveform work (the sweep defers it) instead of matching the first clips against a pool that
+        has only some of the files in it (the clips of the first folder were matched against an empty pool, and the first waveform pass ran while the rest was still registering)."""
+        return {b.id: True for b in list(BATCHES.values()) if not b.finished}
 
 
 def start_worker():

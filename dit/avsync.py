@@ -395,8 +395,9 @@ WIN_Z = 5.5                    # a stretch counts when its peak stands this far 
 WIN_CANDS = 5                  # whole-clip peaks the stretches are tried at (a song with exact repeats can hide the true shift below the third peak)
 ALT_MARGIN, AMBIG_MARGIN, RATIO_CLEAR = 0.25, 0.25, 1.5    # ties go to the whole-clip winner: another shift needs this much more of the stretches (share) to beat it; two shifts whose shares differ by less are near-equal, and then the answer is "ambiguous: check" unless the whole-clip winner leads its runner-up by this ratio
 WIN_LO, WIN_HI = 0.30, 0.55   # confidence 0 when this share of the stretches (or less) agree, 1 when this share or more do; 0.5 (MATCH_MIN) is a share of 0.425
-WIN_BAND_S = 0.06              # stretches whose answers lie within this much of each other agree (a take's clock drift over minutes is under 40 ms)
+WIN_BAND_S = 0.03              # stretches whose answers lie within this much of each other agree (drift beyond this is handled by the line fit, see _line_inliers). Was 0.06: the stretches of a LOOPED song at a wrong repeat scattered 50 ms and passed, the true ones sat within 4 ms (BREK, DSCF0623)
 WIN_PRE_NCC = 0.15             # the stretches are only tried when the whole-clip search found at least this much correlation at its best shift
+WIN_PRE_NCC_LONG, WIN_PRE_LONG_S = 0.08, 40.0      # ... or this much over an overlap of at least this many seconds (wrong pairs measured on the BREK set peak at ncc 0.07-0.13 but only where the overlap is the 20 s minimum)
 WIN_PAD_S = 0.2
 DRIFT_PAD_S = 0.4
 DRIFT_MIN_OVERLAP_S = 40.0
@@ -559,13 +560,19 @@ def camera_env(v, vpath, rate):
     return out
 
 
-def _grid(dur):
-    """Evenly spaced stretches of a clip, [(start s, seconds)]: the same ones for every recorder it is tried against, so the camera is decoded once."""
+def _grid_range(lo, hi):
+    """Evenly spaced stretches of the camera time span [lo, hi) seconds, [(start s, seconds)]."""
+    dur = hi - lo
     n = min(WIN_MAX, max(3, int(dur // (WIN_S * 1.2))))            # at least three stretches (the rule needs three that agree), up to WIN_MAX of WIN_S seconds
     w = min(WIN_S, dur / (n * 1.1))
     if w < 4.0:
-        return []                                                  # a clip under about 13 s has no room for three stretches that carry enough sound
-    return [(float(s), float(w)) for s in np.linspace(0.3, dur - w - 0.3, n)]
+        return []                                                  # a span under about 13 s has no room for three stretches that carry enough sound
+    return [(float(s), float(w)) for s in np.linspace(lo + 0.3, hi - w - 0.3, n)]
+
+
+def _grid(dur):
+    """Evenly spaced stretches of a clip, [(start s, seconds)]: the same ones for every recorder it is tried against, so the camera is decoded once."""
+    return _grid_range(0.0, dur)
 
 
 def _feat(e):
@@ -704,12 +711,51 @@ def _agree(info, apath, rate, off, spans, wins):
             j += 1
         if i - j + 1 > len(inb):
             inb = srt[j:i + 1]
+    lin, slope = _line_inliers(good, rate)                     # a camera whose clock runs a few hundred ppm off the master drifts 0.1-0.2 s over a song: its stretches agree on a LINE, not on one offset
+    if len(lin) >= LINE_NEED and len(lin) > len(inb):
+        inb = lin
+    else:
+        slope = 0.0
     need = 3                                                   # three agreeing stretches at least, and so at least three stretches that fit inside the sound file (one or two prove nothing: a wrong shift with a tiny overlap showed a single lucky peak)
     total = max(n, sum(1 for w in wins if w is not None))      # the share is of ALL the stretches of the clip, not of those that happen to fit at this shift: a wrong shift with a small overlap must not win on a few lucky stretches
     conf = 0.0
     if n >= 3 and len(inb) >= need:
         conf = max(0.0, min(1.0, (len(inb) / float(total) - WIN_LO) / (WIN_HI - WIN_LO)))
-    return {"n": n, "total": total, "good": good, "inb": inb, "conf": round(conf, 3), "rows": rows}
+    return {"n": n, "total": total, "good": good, "inb": inb, "conf": round(conf, 3), "rows": rows, "slope": slope}
+
+
+LINE_TOL_S = 0.012          # the stretches of a true shift sit within this of one line (measured on the BREK live set: 1-10 ms); the repeats of a looped song scatter 30-50 ms
+LINE_NEED = 5               # a line has two free numbers and a stretch's answer is one, so five that fit it are three more than the line itself uses: as convincing as three at one offset. (Four fitted a wrong repeat of a looped song on the BREK set.)
+DRIFT_MAX_PPM = 1500        # a camera clock or a master at another speed by more than this is not a clock difference
+LINE_SPREAD_S = 20.0        # the two stretches that define the line are at least this far apart in the clip
+
+
+def _line_inliers(good, rate):
+    """The largest group of stretch answers (mid time s, offset samples, z, start) that lie on one straight line offset = a + k t with |k| under DRIFT_MAX_PPM, within LINE_TOL_S:
+    a camera and a master that run at slightly different speeds drift apart steadily. -> (group, k samples per second). The line is refitted on its inliers once."""
+    g = sorted(good, key=lambda r: r[0])
+    tol, best, bk = LINE_TOL_S * rate, [], 0.0
+    kmax = DRIFT_MAX_PPM * 1e-6 * rate
+    for i in range(len(g)):
+        for j in range(i + 1, len(g)):
+            dt = g[j][0] - g[i][0]
+            if dt < LINE_SPREAD_S:
+                continue
+            k = (g[j][1] - g[i][1]) / dt
+            if abs(k) > kmax:
+                continue
+            inl = [r for r in g if abs(r[1] - (g[i][1] + k * (r[0] - g[i][0]))) <= tol]
+            if len(inl) > len(best):
+                best, bk = inl, k
+    if len(best) >= 3:
+        t = np.array([r[0] for r in best]); o = np.array([r[1] for r in best], np.float64)
+        if np.ptp(t) > 1.0:
+            k, c = [float(q) for q in np.polyfit(t, o, 1)]
+            if abs(k) <= kmax:
+                inl = [r for r in g if abs(r[1] - (c + k * r[0])) <= tol]
+                if len(inl) >= len(best):
+                    best, bk = inl, float(k)
+    return best, bk
 
 
 def _choose(cs, rate, ratio):
@@ -727,16 +773,30 @@ def _choose(cs, rate, ratio):
     return pick, amb
 
 
-def _rescue(res, fps, info, apath, rate, L, r, dec, d, bps, spans, wins, conf_c, ratio, floor=0.10, strict=False):
+def _rescue(res, fps, info, apath, rate, L, r, dec, d, bps, spans, wins, conf_c, ratio, floor=0.10, strict=False, regrid=None, cdur=None):
     """The whole-clip curve says 'a decent peak, but the runner-up is close' (a song heard through a room microphone). Try the five best shifts: each one is checked by aligning the
     evenly spaced stretches of the camera on their own; the share of ALL stretches that agree is its score, and `_choose` keeps the whole-clip winner on a tie. Writes the offset, confidence, drift and the counts into `res` and returns True when the
     stretches raise the confidence above the whole-clip one."""
     cs = []
-    for lag_i, ncc_i in [c for c in _top_peaks(L, r, WIN_CANDS, int(bps * 1.0) // dec + 1) if c[1] >= max(floor, 0.5 * float(np.nanmax(r)))]:
-        ag = _agree(info, apath, rate, lag_i * dec * d, spans, wins)
+    peaks = [c for c in _top_peaks(L, r, WIN_CANDS, int(bps * 1.0) // dec + 1) if c[1] >= max(floor, 0.5 * float(np.nanmax(r)))]
+    # The stretches belong INSIDE the overlap of the two files at the shift being tried. A grid spread over the whole clip puts most of its stretches where the sound file does not
+    # reach when the clip is much longer than the file (a 12 minute proxy against a 4 minute song: 3 of 12 stretches inside, and three that agree were never reachable) and a share
+    # of ALL stretches punishes a true shift for the head and tail the recorder never heard. `regrid` cuts them per candidate shift from the one decode of the camera.
+    grids = regrid([lag_i * dec * d for lag_i, _n in peaks]) if (regrid and peaks) else None
+    for k, (lag_i, ncc_i) in enumerate(peaks):
+        sp_k, wn_k = grids[k] if grids and grids[k] else (spans, wins)
+        ag = _agree(info, apath, rate, lag_i * dec * d, sp_k, wn_k)
         cs.append({"off": lag_i * dec * d, "ncc": ncc_i, "ag": ag, "share": (len(ag["inb"]) / float(ag["total"])) if ag["n"] >= 3 else 0.0, "conf": ag["conf"]})
     if not cs:
         return False
+    if grids:
+        # Every shift is scored against the SAME number of stretches: the most any of them could hold. Each shift's own grid sits inside its own overlap, so a shift whose overlap is tiny (the
+        # master's last 40 s against a 150 s clip) would otherwise hold 3 of 3 and tie a true shift that holds 8 of 8: a wrong shift with a small overlap must not win on a few lucky stretches.
+        D = max(c["ag"]["total"] for c in cs)
+        for c in cs:
+            a_ = c["ag"]
+            c["share"] = (len(a_["inb"]) / float(D)) if a_["n"] >= 3 else 0.0
+            c["conf"] = round(max(0.0, min(1.0, (c["share"] - WIN_LO) / (WIN_HI - WIN_LO))), 3) if (a_["n"] >= 3 and len(a_["inb"]) >= 3) else 0.0
     pick, amb = _choose(cs, rate, ratio)
     if strict and not amb:                                         # camera against camera: material that repeats EXACTLY (a sampled loop, a looped backing track) fits at every repeat. Another shift at which at least two stretches
         for c in cs:                                               # fit and nearly all of those that fit agree is not luck: the clips cannot say which repeat they are on, so nothing is placed
@@ -767,6 +827,18 @@ def _rescue(res, fps, info, apath, rate, L, r, dec, d, bps, spans, wins, conf_c,
         drift = int(np.median([g[1] for g in tail])) - a_head
         res.update(drift_samples=int(drift), drift_t_s=round(t_t, 3), drift_frames=round(drift / rate * fps, 3), drift_flag=abs(drift / rate * fps) > DRIFT_FRAMES,
                    drift_ppm=round(drift / ((t_t - t_h) * rate) * 1e6, 1))
+    inl = sorted(ag["inb"], key=lambda g: g[0])
+    if len(inl) >= 3 and inl[-1][0] - inl[0][0] >= LINE_SPREAD_S:
+        # one offset for the whole take: the straight line through the stretches, read in the MIDDLE of the overlap (a take that drifts is wrong by the drift at one end and right at the other
+        # when it is placed by its head; the middle splits it, which is also where a person puts the sync mark).
+        k, c = [float(q) for q in np.polyfit([g[0] for g in inl], [g[1] for g in inl], 1)]      # plain floats: these go straight into the result row's JSON
+        if abs(k) <= DRIFT_MAX_PPM * 1e-6 * rate:
+            lo_t = max(0.0, -off_i / float(rate))
+            hi_t = min(cdur, (info["frames"] - off_i) / float(rate)) if cdur else inl[-1][0]
+            t_mid = (lo_t + hi_t) / 2.0
+            res.update(a_at_v0=int(round(c + k * t_mid)), drift_ppm=round(k / rate * 1e6, 1), anchor_s=round(t_mid, 3))
+            if "drift_samples" in res:
+                res.update(drift_samples=int(round(k * (t_t - t_h))), drift_frames=round(k * (t_t - t_h) / rate * fps, 3), drift_flag=abs(k * (t_t - t_h) / rate * fps) > DRIFT_FRAMES)
     return True
 
 
@@ -823,8 +895,23 @@ def wave_align(v, vpath, a, apath, want_drift=True, x=None):
            "drift_frames": None, "drift_flag": False, "overlap_s": None, "audio_tracks": ("mix of %d mono tracks" % _audio_tracks(v)) if _audio_tracks(v) else None}
     t0, t1 = max(0.0, -off / rate), min(cdur, (info["frames"] - off) / rate)
     res["overlap_s"] = round(max(0.0, t1 - t0), 1)
-    if conf_c < MATCH_MIN and ncc >= (x["pre_ncc"] if x and "pre_ncc" in x else WIN_PRE_NCC) and t1 - t0 >= 3.0 and any(w is not None for w in gwins):
-        ag = _rescue(res, (v["m"].get("technical") or {}).get("fps") or 25, info, apath, rate, Lc, rc, dec, d, bps, gspans, gwins, conf_c, ratio, (x["floor"] if x and "floor" in x else 0.10), bool(x))       # a correlation that is decent but not alone at its height: music, a repeating beat
+    regrid = None
+    if not x:
+        def regrid(offs):
+            """Per shift, the stretches inside the overlap of clip and sound file at that shift -> [(spans, wins) or None], all cut from ONE pass over the camera audio."""
+            per, flat = [], []
+            for o in offs:
+                lo_s, hi_s = max(0.0, -o / rate) + WIN_PAD_S, min(cdur, (info["frames"] - o) / rate) - WIN_PAD_S
+                sp = _grid_range(lo_s, hi_s) if hi_s - lo_s >= 3.0 * 4.0 else []
+                per.append((len(flat), len(sp)))
+                flat += sp
+            got = _cam_windows(v, vpath, rate, flat) if flat else []
+            return [((flat[a:a + n], got[a:a + n]) if n else None) for a, n in per]
+    pre_ok = ncc >= (x["pre_ncc"] if x and "pre_ncc" in x else WIN_PRE_NCC)
+    if not pre_ok and not x and ncc >= WIN_PRE_NCC_LONG and t1 - t0 >= WIN_PRE_LONG_S:           # a LONG overlap with a weak but real envelope match (a song heard through a noisy room): the stretches decide
+        pre_ok = True
+    if conf_c < MATCH_MIN and pre_ok and t1 - t0 >= 3.0 and any(w is not None for w in gwins):
+        ag = _rescue(res, (v["m"].get("technical") or {}).get("fps") or 25, info, apath, rate, Lc, rc, dec, d, bps, gspans, gwins, conf_c, ratio, (x["floor"] if x and "floor" in x else 0.10), bool(x), regrid, cdur)       # a correlation that is decent but not alone at its height: music, a repeating beat
         if ag:
             return res
     if conf_c <= 0.0 or t1 - t0 < 3.0:
@@ -869,6 +956,10 @@ def wave_align(v, vpath, a, apath, want_drift=True, x=None):
             drift = fb[0] - fa[0]
             res.update(drift_samples=int(drift), drift_t_s=round(t_b, 3), drift_frames=round(drift / rate * fps, 3), drift_flag=abs(drift / rate * fps) > DRIFT_FRAMES,
                        drift_ppm=round(drift / ((t_b - t_a) * rate) * 1e6, 1))     # measured between the two windows: the change of the offset per camera second; negative = the camera's clock runs fast against the recorder
+            if abs(drift / rate * fps) > 0.2:                          # a drifting take is placed by the MIDDLE of its overlap (placed by its head it is wrong by the whole drift at the far end)
+                c_a, c_b = t_a + w_a / bps / 2.0, t_b + w_b / bps / 2.0
+                res["a_at_v0"] = int(round(fa[0] + (fb[0] - fa[0]) / (c_b - c_a) * ((t0 + t1) / 2.0 - c_a)))
+                res["anchor_s"] = round((t0 + t1) / 2.0, 3)
         else:
             res["drift_note"] = "end of the take could not be matched, drift unknown"
     elif want_drift and res["conf"] > 0.0:
@@ -1124,7 +1215,7 @@ def evaluate(v, pool, audio_ok=True, camwav=None, fam=None):
         tco = ev.get("tc_offset")
         s = a["m"]["sound"]
         if wv and wv.get("conf", 0) >= MATCH_MIN and "a_at_v0" in wv:
-            off = wv["a_at_v0"]; extra = {k: wv.get(k) for k in ("z", "z_fine", "ncc", "ratio", "drift_frames", "drift_flag", "drift_note", "drift_samples", "drift_t_s", "drift_ppm", "window_start_s", "overlap_s", "audio_tracks")}
+            off = wv["a_at_v0"]; extra = {k: wv.get(k) for k in ("z", "z_fine", "ncc", "ratio", "drift_frames", "drift_flag", "drift_note", "drift_samples", "drift_t_s", "drift_ppm", "anchor_s", "window_start_s", "overlap_s", "audio_tracks")}
             if tco is not None:
                 extra["tc_error_s"] = round((tco - off) / s["rate"], 4)          # how far the camera / recorder timecodes were from the truth the waveform found (health model, D1)
             if tco is not None and abs(off - tco) <= max(1, s["rate"] / _fps_of(v)):
@@ -1327,7 +1418,8 @@ def link_index(eff=None):
             ak = (lk["ajob"], lk["arel"])
             base = {"pair": pair_id(k, ak), "group": group_id(ak), "method": lk.get("method"), "confidence": lk.get("confidence"), "offset_frames": lk.get("offset_frames"),
                     "offset_samples": lk.get("a_at_v0"), "lane": lk.get("lane", 1), "seq": lk.get("seq", 1), "gap_s": lk.get("gap_before_s"), "seg": lk.get("seg"),
-                    "drift_frames": lk.get("drift_frames"), "drift_ppm": lk.get("drift_ppm"), "drift_flag": bool(lk.get("drift_flag")), "locked": e["locked"], "notes": lk.get("notes") or [], "rate": lk.get("rate"), "fps": lk.get("fps"), "no_evidence": bool(lk.get("no_evidence")),
+                    "drift_frames": lk.get("drift_frames"), "drift_ppm": lk.get("drift_ppm"), "drift_flag": bool(lk.get("drift_flag")), "locked": e["locked"],
+                    "drift_over": (round(float(lk["drift_ppm"]) * 1e-6 * (lk["seg"][1] - lk["seg"][0]) * float(lk.get("fps") or 25), 2) if (lk.get("drift_ppm") is not None and lk.get("seg")) else None), "notes": lk.get("notes") or [], "rate": lk.get("rate"), "fps": lk.get("fps"), "no_evidence": bool(lk.get("no_evidence")),
                     "fam": lk.get("fam"), "fam_idx": lk.get("fam_idx", 0), "recorder": lk.get("recorder")}
             vl.append({**base, "other": {"job_id": ak[0], "rel": ak[1], "name": lk.get("aname") or os.path.basename(ak[1]), "kind": "sound"}})
             sound.setdefault(ak, {"state": "matched", "locked": False, "links": [], "cands": []})
@@ -1413,7 +1505,14 @@ def sweep(project_id=None, audio_ok=True, limit=50, clips=None):
             put("auto", v["key"], "unmatched", [], [], sg)
             done += 1
             continue
-        state, links, cands, pending = evaluate(v, pool, audio_ok, cw, fam)
+        try:
+            state, links, cands, pending = evaluate(v, pool, audio_ok, cw, fam)
+        except Exception as ex:
+            # ONE clip that raises must not stop the sweep for every clip after it (the worker retried the same clip every 15 s and the ones behind it never got a result row at all)
+            log.exception("sync of %s", v["rel"])
+            put("auto", v["key"], "unmatched", [], [], sg, note="wave: error (%s)" % type(ex).__name__)
+            done += 1
+            continue
         if e and not pending and (e["state"], [(l["ajob"], l["arel"], l["a_at_v0"], l["method"]) for l in e["links"]]) == (state, [(l["ajob"], l["arel"], l["a_at_v0"], l["method"]) for l in links]):
             put("auto", v["key"], state, links, cands, sg, note="unchanged")
         else:
