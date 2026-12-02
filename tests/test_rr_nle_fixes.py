@@ -51,7 +51,7 @@ def test_two_sound_files_with_one_reel_name_get_different_reels_in_the_edl():
 def test_preview_keeps_a_comma_inside_a_file_name(sp, monkeypatch):
     seen = {}
 
-    def stop(scope, opts):
+    def stop(scope, opts, sync_plus=False):
         seen.update(scope)
         raise RuntimeError("stop")
     monkeypatch.setattr(syncexport.nle, "collect", stop)
