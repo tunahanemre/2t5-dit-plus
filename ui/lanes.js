@@ -207,7 +207,7 @@ const DITLanes = (() => {
         h('button', { type: 'button', class: 'btn ln-b', 'data-act': 'addtrack', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, 'Add track ', ico(ICON.chev)),
         seg('', 'History', cell('undo', 'Undo', { disabled: true }), cell('redo', 'Redo', { disabled: true })),
         sw('media', 'Media', [['dailies', 'Dailies', { class: 'ln-c ln-dly' }], ['raw', 'RAW']]),
-        sw('mc', 'Multicam', [['auto', 'Auto'], ['off', 'Off']]),
+        sp ? null : sw('mc', 'Multicam', [['auto', 'Auto'], ['off', 'Off']]),
         sp ? null : seg('', 'Sync', cell('sync', 'Sync', { title: 'Sync the clips now' }), cell('syncopt', ico(ICON.chev), { 'aria-label': 'Sync options', title: 'Sync options: let Sync reorder clips, per camera and sound tracks', 'aria-haspopup': 'menu', 'aria-expanded': 'false' })),
         h('div', { class: 'ln-seg', 'data-seg': 'zoom' }, h('span', { class: 'ln-gl', text: 'Zoom' }), cell('zout', '\u2212', { 'aria-label': 'Zoom out', title: 'Zoom out (Cmd-minus, Cmd-scroll, pinch)' }), cell('fit', 'Fit', { 'aria-label': 'Fit the whole session', 'aria-pressed': 'false', title: 'Fit the whole session (Shift-Z, Cmd-0)' }), cell('zin', '+', { 'aria-label': 'Zoom in', title: 'Zoom in (Cmd-plus, Cmd-scroll, pinch)' })),        h('button', { type: 'button', class: 'btn ln-b', 'data-act': 'selmenu', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, 'More ', ico(ICON.chev)),
         h('span', { class: 'ln-grow' }), sp ? h('button', { type: 'button', class: 'btn pri ln-b', 'data-act': 'export', text: 'Export' }) : null);
@@ -391,7 +391,7 @@ const DITLanes = (() => {
       const none = !(d.dailies_count > 0);
       setSw('media', none ? 'raw' : (d.media_mode === 'dailies' ? 'dailies' : 'raw'), { dailies: none });
       const dly = $('.ln-dly', E.tb); dly.title = none ? 'No dailies yet. SYNC+ plays and links the RAW files until dailies are dropped in or made in DIT+.' : 'Play and link dailies where a clip has them';
-      setSw('mc', d.multicam === 'off' ? 'off' : 'auto');
+      if (!sp) setSw('mc', d.multicam === 'off' ? 'off' : 'auto');
       const u = $('[data-act=undo]', E.tb), r = $('[data-act=redo]', E.tb), lab = d.undo && d.undo.label;
       u.disabled = !canUndo(); r.disabled = !canRedo();
       u.title = canUndo() ? 'Undo' + (lab ? ': ' + lab : '') + (sp ? '' : '. ' + T.undoWin) : 'Nothing to undo';
@@ -528,18 +528,20 @@ const DITLanes = (() => {
       };
       E.inner.append(sec('CAMERAS', 'video')); cams.forEach(put);
       E.inner.append(sec('SOUND', 'sound')); y += ROWH.sec; snds.forEach(put);
-      /* multicam groups: a thin box around the members, an editable name */
-      const gl = h('div', { class: 'ln-groups', style: `left:${HDR}px` }); const gro = new Map();
-      cams.forEach((t) => { info.get(t.id).items.forEach((it) => { if (it.c.group) { const g = gro.get(it.c.group) || { x0: 1e9, x1: 0, y0: 1e9, y1: 0 }; const gg = geo.get(t.id); g.x0 = Math.min(g.x0, it.x); g.x1 = Math.max(g.x1, it.x + it.w); g.y0 = Math.min(g.y0, gg.y); g.y1 = Math.max(g.y1, gg.y + gg.h); gro.set(it.c.group, g); } }); });
-      gro.forEach((g, gid) => {
-        const meta = (st.d.groups || []).find((x) => x.gid === gid) || { gid, name: gid };
-        /* a filled BAND, no border: 6 px clear of its blocks on every side, over the row lines (so no divider shows through) and under the blocks, never left of the lanes area (the layer clips it) */
-        const bl = Math.max(0, g.x0 - 6);
-        gl.append(h('div', { class: 'ln-grp', 'data-gid': gid, style: `left:${bl}px;top:${g.y0 - 3}px;width:${g.x1 + 6 - bl}px;height:${g.y1 - g.y0 + 6}px` }));
-        /* the name is a small complete-box chip in the CAMERAS row, its left edge exactly the band's */
-        gl.append(h('button', { type: 'button', class: 'ln-gn', 'data-gname': gid, 'data-gid': gid, title: 'Rename the group', text: meta.name || gid, tabindex: '-1', style: `left:${bl}px` }));
-      });
-      E.inner.append(gl);
+      if (!sp) {
+        /* multicam groups: a thin box around the members, an editable name */
+        const gl = h('div', { class: 'ln-groups', style: `left:${HDR}px` }); const gro = new Map();
+        cams.forEach((t) => { info.get(t.id).items.forEach((it) => { if (it.c.group) { const g = gro.get(it.c.group) || { x0: 1e9, x1: 0, y0: 1e9, y1: 0 }; const gg = geo.get(t.id); g.x0 = Math.min(g.x0, it.x); g.x1 = Math.max(g.x1, it.x + it.w); g.y0 = Math.min(g.y0, gg.y); g.y1 = Math.max(g.y1, gg.y + gg.h); gro.set(it.c.group, g); } }); });
+        gro.forEach((g, gid) => {
+          const meta = (st.d.groups || []).find((x) => x.gid === gid) || { gid, name: gid };
+          /* a filled BAND, no border: 6 px clear of its blocks on every side, over the row lines (so no divider shows through) and under the blocks, never left of the lanes area (the layer clips it) */
+          const bl = Math.max(0, g.x0 - 6);
+          gl.append(h('div', { class: 'ln-grp', 'data-gid': gid, style: `left:${bl}px;top:${g.y0 - 3}px;width:${g.x1 + 6 - bl}px;height:${g.y1 - g.y0 + 6}px` }));
+          /* the name is a small complete-box chip in the CAMERAS row, its left edge exactly the band's */
+          gl.append(h('button', { type: 'button', class: 'ln-gn', 'data-gname': gid, 'data-gid': gid, title: 'Rename the group', text: meta.name || gid, tabindex: '-1', style: `left:${bl}px` }));
+        });
+        E.inner.append(gl);
+      }
       if (!st.order) E.inner.append(h('div', { class: 'ln-ph', hidden: st.ph == null, 'aria-hidden': 'true', style: st.ph == null ? '' : `left:${HDR + Math.round((st.ph - st.origin) * st.scale) + LPAD}px` }));
       E.inner.style.minWidth = (HDR + W) + 'px'; groupHi();
     }
@@ -943,7 +945,7 @@ const DITLanes = (() => {
       if (c.bound) hold.append(h('button', { type: 'button', class: 'btn', 'data-unbind': c.key, text: 'Unbind' }));
       if (c.is_dailies) hold.append(h('button', { type: 'button', class: 'btn', 'data-picture': c.key, text: 'Treat as picture' }));
       if (sp && c.kind === 'video' && st.d.clips.some((x) => x.kind === 'video' && x.key !== c.key)) hold.append(h('button', { type: 'button', class: 'btn', 'data-dly': c.key, text: 'Treat as dailies of...' }));
-      if (c.group) hold.append(h('button', { type: 'button', class: 'btn', 'data-split': c.key, text: 'Split out of group' }), h('button', { type: 'button', class: 'btn', 'data-grel': c.group, text: 'Release to automatic' }));
+      if (!sp && c.group) hold.append(h('button', { type: 'button', class: 'btn', 'data-split': c.key, text: 'Split out of group' }), h('button', { type: 'button', class: 'btn', 'data-grel': c.group, text: 'Release to automatic' }));
       if (hold.children.length) bd.append(sect('Placement', c.hand ? h('p', { class: 'dwr-n' }, ico(ICON.lock), 'Placed by hand') : null, c.bound ? h('p', { class: 'dwr-n', text: 'Bound to ' + ((trk(c.bound) || {}).name || '') }) : null, hold));
       if (c.kind === 'video' && c.link) {
         const nu = h('div', { class: 'dwr-act' }, h('button', { type: 'button', class: 'btn', 'data-nudge': '-1', 'aria-label': 'Nudge the sound one frame earlier', text: '−1 fr' }), h('button', { type: 'button', class: 'btn', 'data-nudge': '1', 'aria-label': 'Nudge the sound one frame later', text: '+1 fr' }));
@@ -1019,8 +1021,10 @@ const DITLanes = (() => {
         { label: 'Details', id: 'details', disabled: !one, act: () => one && openClip(one.key, anchor) },
         { label: 'Move to...', id: 'move', disabled: !ks.length, act: () => setTimeout(() => moveMenu(anchor, ks), 0) },
         '-',
-        { label: 'Group selected clips', id: 'group', disabled: sc.filter((c) => c.kind === 'video').length < 2, act: () => act({ op: 'group', clips: sc.filter((c) => c.kind === 'video').map((c) => c.key) }, { msg: 'Grouped ' + pl(sc.filter((c) => c.kind === 'video').length, 'clip') + '.' }) },
-        { label: 'Split out of group', id: 'split', disabled: !sc.some((c) => c.group), act: () => act({ op: 'split', clip: (sc.find((c) => c.group) || {}).key }, { msg: 'Out of the group.' }) },
+        ...(!sp ? [
+          { label: 'Group selected clips', id: 'group', disabled: sc.filter((c) => c.kind === 'video').length < 2, act: () => act({ op: 'group', clips: sc.filter((c) => c.kind === 'video').map((c) => c.key) }, { msg: 'Grouped ' + pl(sc.filter((c) => c.kind === 'video').length, 'clip') + '.' }) },
+          { label: 'Split out of group', id: 'split', disabled: !sc.some((c) => c.group), act: () => act({ op: 'split', clip: (sc.find((c) => c.group) || {}).key }, { msg: 'Out of the group.' }) },
+        ] : []),
         { label: 'Release to automatic', id: 'release', disabled: !sc.some((c) => c.hand), act: () => { const hh = sc.filter((c) => c.hand); return act({ op: 'release', clips: hh.map((c) => c.key) }, { msg: 'Released to automatic.', inv: restore(hh.map((c) => ({ key: c.key, track: c.track }))), label: 'Released' }); } },
         '-',
         { label: 'Sort clips without a track', id: 'sort', act: () => act({ op: 'sort' }, { msg: 'Sorted the clips without a track.' }) },

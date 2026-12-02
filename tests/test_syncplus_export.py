@@ -49,21 +49,16 @@ def test_resolve_export_files_track_names_start_tc_and_markers(loaded):
     assert names_ == ["%s - Resolve.xml" % stem], names_                     # plain export: the timeline file only
     root, p = xml_of(st)
     seqs = root.findall(".//sequence")
-    assert len(seqs) >= 2                                                  # a day sequence and a group sequence
-    for sq in seqs:
-        assert sq.findtext("./timecode/string") == "01:00:00:00" and sq.findtext("./timecode/frame") == str(25 * 3600)
-    # a track name on EVERY track, video AND audio
-    vt = root.findall(".//sequence/media/video/track")
-    at = root.findall(".//sequence/media/audio/track")
+    assert len(seqs) == 1                                                  # one stacked sequence for the session, no multicam group sequences
+    sq = seqs[0]
+    assert "(multicam)" not in (sq.findtext("name") or "") and not str(sq.get("id") or "").startswith("seq-mc-")
+    assert sq.findtext("./timecode/string") == "01:00:00:00" and sq.findtext("./timecode/frame") == str(25 * 3600)
+    # a track name on EVERY track, video AND audio; one video track per camera
+    vt = sq.findall("./media/video/track")
+    at = sq.findall("./media/audio/track")
     assert vt and at and all(t.get("MZ.TrackName") for t in vt + at), [t.attrib for t in vt + at]
-    grp = next(sq for sq in seqs if "(multicam)" in sq.findtext("name"))
-    assert sorted(t.get("MZ.TrackName") for t in grp.findall("./media/video/track")) == ["A cam", "B cam"]
-    assert {t.get("MZ.TrackName") for t in grp.findall("./media/audio/track")} >= {"Boom", "Lav1", "Lav2", "Mix"}
-    # the SYNC marker: on every angle clip and on the sequence
-    for ci in grp.findall("./media/video/track/clipitem"):
-        mk = ci.find("marker")
-        assert mk is not None and mk.findtext("name") == "SYNC"
-    assert any(mk.findtext("name") == "SYNC" for mk in grp.findall("./marker"))
+    assert sorted(t.get("MZ.TrackName") for t in vt) == ["A cam", "B cam"]
+    assert {t.get("MZ.TrackName") for t in at} >= {"Boom", "Lav1", "Lav2", "Mix"}
     # the originals are untouched and nothing else was made beside them
     assert md5s(sp.media) == before
     # the track names stay inside the XML (MZ.TrackName); no script file is written
@@ -279,3 +274,118 @@ def test_dailies_none_yet_and_there_is_no_dailies_maker(loaded):
     assert not [p for p in paths if "dailies" in p and "treat" not in p]  # the only dailies route attaches a file; nothing makes one
     import inspect
     assert "make_dailies" not in inspect.getsource(syncroutes) and "proxy.request" not in inspect.getsource(syncroutes)
+
+
+def test_three_cameras_over_one_song_export_one_stacked_sequence_and_no_multicam(sp, monkeypatch):
+    """3 cameras over one shared song export as 1 sequence with 3 stacked camera video tracks aligned vertically to the song, each clip's sound linked under it,
+    and zero multicam elements in FCP7 XML, FCPXML, Avid ALE/AAF, and EDL."""
+    from fractions import Fraction
+    from test_nle import DTD
+    monkeypatch.setenv("DIT_SYNC_TRACKS", "fixed")
+    sp.session = syncplus.new_session("Test session")["id"]
+    song = S.speech(26, R, 301)
+    S.write_wav(os.path.join(sp.media, "SOUND", "SONG.WAV"), np.stack([song, song * 0.9], axis=1), R, 24,
+                tc_samples=S.tc_samples_of("10:00:00:00", 25), originator="Sound Devices", originator_ref="USSDVDSN301",
+                ixml={"SCENE": "1", "TAPE": "S01", "USER": {"SERIAL": "SN301"}, "TIMECODE_RATE": "25/1"}, tracks=["MixL", "MixR"], date="2026-11-07", time="10:00:00")
+    # 3 cameras starting at 2s, 5s, 7s into SONG.WAV (even with bogus/different camera dates and unjammed timecodes)
+    S.make_video(os.path.join(sp.media, "CAM_A", "CAMA.mov"), mic(song[2 * R:18 * R], 11), R, 25, "01:10:00:00", "2020-01-02T01:10:00Z")
+    S.make_video(os.path.join(sp.media, "CAM_B", "CAMB.mov"), mic(song[5 * R:20 * R], 12), R, 25, "05:22:00:00", "2024-06-10T05:22:00Z")
+    S.make_video(os.path.join(sp.media, "CAM_C", "CAMC.mov"), mic(song[7 * R:21 * R], 13), R, 25, "09:45:00:00", "2026-11-07T09:45:00Z")
+    add(sp, [os.path.join(sp.media, d) for d in ("SOUND", "CAM_A", "CAM_B", "CAM_C")])
+    sweep(sp.session)
+
+    # 1. Resolve FCP7 XML
+    st_xml = run_export(sp, "resolve")
+    assert st_xml["state"] == "done" and st_xml["recheck"] == "Sound offsets re-checked to the frame: all match.", st_xml
+    xroot, xp = xml_of(st_xml, ".xml")
+    xtxt = open(xp, encoding="utf-8").read()
+    assert "seq-mc-" not in xtxt and "(multicam)" not in xtxt
+    seqs = xroot.findall("./project/children/sequence")
+    assert len(seqs) == 1
+    seq = seqs[0]
+    vtracks = seq.findall("./media/video/track")
+    assert len(vtracks) == 3, [t.attrib for t in vtracks]
+    by_tname = {t.get("MZ.TrackName"): t.findall("clipitem") for t in vtracks}
+    assert set(by_tname) == {"CAM_A", "CAM_B", "CAM_C"}
+    assert all(len(cis) == 1 for cis in by_tname.values())
+    st_a = int(by_tname["CAM_A"][0].findtext("start"))
+    st_b = int(by_tname["CAM_B"][0].findtext("start"))
+    st_c = int(by_tname["CAM_C"][0].findtext("start"))
+    assert st_a == 0 and abs((st_b - st_a) - 75) <= 1 and abs((st_c - st_a) - 125) <= 1, (st_a, st_b, st_c)
+
+    # 2. Final Cut Pro FCPXML 1.10
+    st_fcpx = run_export(sp, "fcpx")
+    assert st_fcpx["state"] == "done" and st_fcpx["recheck"] == "Sound offsets re-checked to the frame: all match.", st_fcpx
+    froot, fp = xml_of(st_fcpx, ".fcpxml")
+    ftxt = open(fp, encoding="utf-8").read()
+    for forbidden in ("<multicam", "<mc-angle", "<mc-clip"):
+        assert forbidden not in ftxt, forbidden
+    if os.path.exists(DTD):
+        from lxml import etree
+        dtd = etree.DTD(open(DTD))
+        doc = etree.fromstring(re.sub(rb"<!DOCTYPE[^>]*>", b"", open(fp, "rb").read()))
+        assert dtd.validate(doc), dtd.error_log.filter_from_errors()[:5]
+    projs = froot.findall("./library/event/project")
+    assert len(projs) == 1
+    tl_scs = projs[0].findall("./sequence/spine//sync-clip")
+    assert len(tl_scs) == 3
+    lanes = {sc.get("lane"): sc for sc in tl_scs}
+    assert set(lanes) == {"1", "2", "3"}, [sc.attrib for sc in tl_scs]
+    tsec = lambda s: Fraction(0) if s in (None, "", "0s") else (Fraction(s[:-1]) if "/" in s else Fraction(int(s[:-1])))
+    offs = sorted(float(tsec(sc.get("offset"))) for sc in tl_scs)
+    assert abs(offs[0] - 0.0) < 0.05 and abs(offs[1] - 3.0) <= 0.05 and abs(offs[2] - 5.0) <= 0.05, offs
+
+    # 3. Avid ALE + AAF
+    st_avid = run_export(sp, "avid")
+    assert st_avid["state"] == "done", st_avid
+    ale_p = next(f["path"] for f in st_avid["files"] if f["path"].endswith(".ale"))
+    ale_lines = open(ale_p, encoding="utf-8").read().splitlines()
+    ale_cols = ale_lines[ale_lines.index("Column") + 1].split("\t")
+    for forbidden_col in ("Angle", "Multicam Group", "Angle Offset"):
+        assert forbidden_col not in ale_cols, ale_cols
+    aaf_files = [f["path"] for f in st_avid["files"] if f["path"].endswith(".aaf")]
+    if aaf_files:
+        import aaf2
+        with aaf2.open(aaf_files[0], "r") as af:
+            comps = list(af.content.compositionmobs())
+            assert len(comps) == 1
+            pslots = [sl for sl in comps[0].slots if str(sl.media_kind).lower() == "picture"]
+            assert len(pslots) == 3, [(sl.name, sl.media_kind) for sl in comps[0].slots]
+
+    # 4. EDL + UI wording check
+    st_edl = run_export(sp, "edl")
+    assert st_edl["state"] == "done", st_edl
+    edl_p = next(f["path"] for f in st_edl["files"] if f["path"].endswith(".edl"))
+    assert "MULTICAM" not in open(edl_p, encoding="utf-8").read()
+    pv = syncexport.preview(sp.session, {"target": "resolve"})
+    assert "multicam" not in pv and not any("multicam" in (w.get("text") or "").lower() for w in pv["warnings"]), pv
+    root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    sp_js = open(os.path.join(root_dir, "ui", "sync-plus.js"), encoding="utf-8").read()
+    assert "multicam" not in sp_js.lower()
+
+
+def test_same_camera_overlapping_clips_never_collide_on_one_track(sp):
+    """Overlapping clips assigned to the same camera track spill onto an extra video track for that camera so no track ever holds colliding clips."""
+    song = S.speech(24, R, 302)
+    S.write_wav(os.path.join(sp.media, "SOUND", "SONG.WAV"), np.stack([song, song], axis=1), R, 24,
+                tc_samples=S.tc_samples_of("10:00:00:00", 25), originator="Sound Devices", originator_ref="USSDVDSN302",
+                ixml={"SCENE": "1", "TAPE": "S02", "USER": {"SERIAL": "SN302"}, "TIMECODE_RATE": "25/1"}, tracks=["MixL", "MixR"], date="2026-11-07", time="10:00:00")
+    S.make_video(os.path.join(sp.media, "CAM_A", "CAMA1.mov"), mic(song[2 * R:14 * R], 21), R, 25, "10:00:02:00", "2026-11-07T10:00:02Z")
+    S.make_video(os.path.join(sp.media, "CAM_A", "CAMA2.mov"), mic(song[8 * R:20 * R], 22), R, 25, "10:00:08:00", "2026-11-07T10:00:08Z")
+    S.make_video(os.path.join(sp.media, "CAM_B", "CAMB1.mov"), mic(song[4 * R:18 * R], 23), R, 25, "10:00:04:00", "2026-11-07T10:00:04Z")
+    add(sp, sp.media)
+    # Force both CAMA1 and CAMA2 onto the same camera track 'video|CAM_A' even though their synced spans [2..14s] and [8..20s] overlap
+    va = [c for c in avsync.load_clips(sp.session) if c["name"] in ("CAMA1.mov", "CAMA2.mov")]
+    synclanes.track_action(sp.session, {"action": "assign", "clips": [{"job_id": c["job_id"], "rel": c["rel"]} for c in va], "track": "video|CAM_A"}, "sp")
+    sweep(sp.session)
+
+    st = run_export(sp, "resolve")
+    assert st["state"] == "done" and st["recheck"] == "Sound offsets re-checked to the frame: all match.", st
+    xroot, _ = xml_of(st, ".xml")
+    seq = xroot.find("./project/children/sequence")
+    vtracks = seq.findall("./media/video/track")
+    assert len(vtracks) == 3, [t.get("MZ.TrackName") for t in vtracks]
+    for tr in vtracks + seq.findall("./media/audio/track"):
+        cis = sorted(tr.findall("clipitem"), key=lambda c: int(c.findtext("start")))
+        for a, b in zip(cis, cis[1:]):
+            assert int(b.findtext("start")) >= int(a.findtext("end")), (tr.get("MZ.TrackName"), a.findtext("name"), b.findtext("name"))

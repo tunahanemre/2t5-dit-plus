@@ -221,7 +221,7 @@ def run_export(sp_, target, **kw):
 def clip_order(path):
     root = ET.parse(path).getroot()
     seq = root.find(".//sequence")
-    return [c.findtext("name") for c in seq.findall("./media/video/track/clipitem")]
+    return [c.findtext("name") for c in sorted(seq.findall("./media/video/track/clipitem"), key=lambda c: int(c.findtext("start")))]
 
 
 @pytest.fixture

@@ -214,6 +214,12 @@ def _angle_start_vs_sound(lk, geo):
     return snd_t - t_sync
 
 
+def start_vs_sound(lk, geo=None):
+    """Seconds from sample 0 of the sound (`geo` copy when given, else original recorder file) to the camera clip's first frame, evaluated at the midpoint of the matched overlap:
+    where a clip sits against the sound it shares with the other cameras in the stacked Sync+ export. Read before `apply` replaces the link with a corrected copy."""
+    return _angle_start_vs_sound(lk, geo)
+
+
 def _plan_group(g, grate):
     """Plan angle and sound placements for one multicam group `g` when at least one group sound carries `dc_geo`: map every angle's sync point onto the timeline of the sound copy
     the group uses, normalize the earliest angle to sample 0, and widen `dc_geo` when the group span reaches beyond the reference angle's overlap."""

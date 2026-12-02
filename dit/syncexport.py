@@ -94,7 +94,7 @@ def _scope(pid, body):
 
 
 def _opts(body):
-    keys = ("multicam", "names", "drift", "not_placed", "track_attr", "channels_on", "media", "omit_camera_sound", "one_per_rate", "unsynced_to_end")
+    keys = ("names", "drift", "not_placed", "track_attr", "channels_on", "media", "omit_camera_sound", "one_per_rate", "unsynced_to_end")
     o = {k: body[k] for k in keys if k in body}
     o.setdefault("track_attr", True)                              # on by default in SYNC+ (spec 7.1)
     o.setdefault("drift", "correct")                              # like PluralEyes' Correct Drift, a drifting take stays in sync over its whole overlap
@@ -111,7 +111,7 @@ def preview(pid, q):
     body = {**{k: v for k, v in q.items()}, "clips": cl or None}
     scope = _scope(pid, {k: v for k, v in body.items() if v})
     opts = nle.clean_options(_opts(q))
-    days, skipped, info = nle.collect(scope, opts)
+    days, skipped, info = nle.collect(scope, opts, sync_plus=True)
     items = [i for v in days.values() for i in v]
     stem = _stem(pid)
     flavor = "fcpxml" if (q.get("resolve_flavor") == "fcpxml") else "xml"
@@ -135,7 +135,7 @@ def preview(pid, q):
     from . import synclanes
     lm = synclanes.model(pid)
     if lm["no_track"]:
-        w("no_track", "%d clips have no track. They are exported after the angles, in a track named No track." % len(lm["no_track"]), len(lm["no_track"]))
+        w("no_track", "%d clips have no track. They are exported after the camera tracks, in a track named No track." % len(lm["no_track"]), len(lm["no_track"]))
     off = [b for t in lm["tracks"]["video"] + lm["tracks"]["sound"] for b in t["clips"] if b["offline"]] + [b for b in lm["no_track"] if b["offline"]]
     ch = [b for t in lm["tracks"]["video"] + lm["tracks"]["sound"] for b in t["clips"] if b["changed"]]
     if off:
@@ -183,7 +183,7 @@ def start(pid, body):
     if free is not None and free < 1.2 * (8 << 20):                       # the output is a few MB; the check exists mainly for the boot disk
         raise ValueError("There is not enough free space in that folder's drive.")
     spec = {"target": target, "scope": _scope(pid, body), "folder": folder, "resolve_flavor": body.get("resolve_flavor") or "xmeml",
-            "path_prefix": body.get("path_prefix") or None, **_opts(body)}
+            "path_prefix": body.get("path_prefix") or None, "sync_plus": True, **_opts(body)}
     jid = "x" + secrets.token_hex(6)
     job = {"id": jid, "state": "running", "pct": 0.0, "files": [], "warnings": [], "recheck": "", "relink_note": "", "cancel": False, "pid": pid}
     with _lock:

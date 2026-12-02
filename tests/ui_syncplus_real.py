@@ -111,10 +111,8 @@ try:
     pg.evaluate("(i) => document.querySelector('[data-rv=\"' + i + '\"]').focus()", "h:" + new["id"]); pg.keyboard.press("Delete"); pg.wait_for_timeout(1000)
     ok("real-remove-track", new["id"] not in [t["id"] for t in D()["tracks"]], [t["id"] for t in D()["tracks"]])
     ok("real-remove-sentence", pg.locator(".ln-st").inner_text().startswith("Removed track") and "Your files are not touched." in pg.locator(".ln-st").inner_text(), pg.locator(".ln-st").inner_text())
-    # settings
-    pg.locator("[data-sw=mc] button[data-v=off]").click(); pg.wait_for_timeout(900)
-    ok("real-multicam-off", D()["multicam"] == "off", D()["multicam"])
-    pg.locator("[data-sw=mc] button[data-v=auto]").click(); pg.wait_for_timeout(900)
+    # no multicam UI controls in Sync+
+    ok("real-no-multicam-ui", pg.locator("[data-sw=mc], .ln-grp, .ln-gn").count() == 0)
     # the clip drawer on the sound file: channel names from the iXML
     snd = [c for c in D()["clips"] if c["kind"] == "sound"][0]
     pg.locator("[data-key='%s']" % snd["key"]).dblclick(); pg.wait_for_timeout(600)
