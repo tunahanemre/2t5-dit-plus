@@ -15,7 +15,7 @@ try:
 except Exception:                                   # pragma: no cover - numpy is a hard requirement of the sync code anyway
     np = None
     HAVE_NP = False
-from . import meta, power
+from . import meta, power, soundqc
 
 THRESHOLD_FRAMES = 0.3          # a take that slips less than this over its overlap is left alone (a copy would only cost disk)
 PAD_S = 1.0                     # the copy reaches this far beyond the overlap on each side, so a trim in the editor still has sound
@@ -131,6 +131,8 @@ def render(src, lk, geo, out_path, chunk=1 << 17):
     n_out = geo["n_out"]
     if n_out < 1:
         return False, "nothing of the sound lies inside the take"
+    skip = soundqc.coded_skip(src) if soundqc.is_coded_name(src) else 0      # the match read a coded master (mp3, aac) with its decoder delay dropped: the same samples here
+    geo = {**geo, "p0": geo["p0"] + skip}
     first = int(np.floor(geo["p0"])) - TAPS
     start = max(0, first)
     rd = _reader(ff, src, rate, ch, start)

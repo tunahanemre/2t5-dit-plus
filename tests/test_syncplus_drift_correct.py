@@ -99,6 +99,21 @@ def test_the_copy_is_the_masters_waveform_resampled_not_just_shifted(tmp_path):
     assert len(cp) == geo["n_out"] and err < 6e-4, err                                  # 16-bit quantisation is 9e-6 rms: this is the interpolation
 
 
+def test_an_mp3_master_is_read_with_its_decoder_delay_dropped_like_the_match_reads_it(tmp_path):
+    """The match reads an mp3 with the encoder delay (1105 samples, 0.6 frame) dropped; the copy must start from the same sample or every corrected clip would sit 0.6 frame off (found on the BREK masters)."""
+    x = S.speech(120, R, 72)
+    wav = S.write_wav(str(tmp_path / "m.wav"), x, R, 16)
+    mp3 = str(tmp_path / "m.mp3")
+    subprocess.run([_ffmpeg(), "-v", "error", "-y", "-i", wav, "-c:a", "libmp3lame", "-b:a", "192k", mp3], check=True)
+    lk = _link(R, len(x) / float(R), 600.0, 12 * R, 50.0, [0.0, 100.0])
+    geo = syncdrift.plan(lk, FPS)
+    a, b = str(tmp_path / "from_wav.wav"), str(tmp_path / "from_mp3.wav")
+    assert syncdrift.render(wav, lk, geo, a)[0] and syncdrift.render(mp3, lk, geo, b)[0]
+    ca, cb = _read16(a)[:, 0], _read16(b)[:, 0]
+    for t in (4.0, 60.0, 90.0):
+        assert abs(_delay_s(ca, cb, t, 6.0)) * FPS < 0.1, (t, _delay_s(ca, cb, t, 6.0) * FPS)
+
+
 def test_what_is_not_corrected(tmp_path):
     base = _link(R, 300.0, 500.0, 0, 100.0, [0.0, 200.0])
     assert syncdrift.plan(base, FPS) is not None
