@@ -198,29 +198,120 @@ def _free(folder, name):
     return p
 
 
+def _angle_start_vs_sound(lk, geo):
+    """Seconds from sample 0 of the group sound (`geo` copy when corrected, else original master) to the angle's first frame, mapping the angle's sync point onto that file's timeline."""
+    rate = float(lk["rate"])
+    anch = _anchor(lk)
+    if lk.get("drift_ppm") is not None and lk.get("seg"):
+        lo, hi = float(lk["seg"][0]), float(lk["seg"][1])
+        t_sync = 0.5 * (lo + hi)
+        kk = float(lk["drift_ppm"]) * 1e-6
+        p_sync = rate * (1.0 + kk) * t_sync + float(lk["a_at_v0"]) - rate * kk * anch
+    else:
+        t_sync = anch
+        p_sync = rate * t_sync + float(lk["a_at_v0"])
+    snd_t = ((p_sync - geo["p0"]) / (rate * geo["step"])) if geo is not None else (p_sync / rate)
+    return snd_t - t_sync
+
+
+def _plan_group(g, grate):
+    """Plan angle and sound placements for one multicam group `g` when at least one group sound carries `dc_geo`: map every angle's sync point onto the timeline of the sound copy
+    the group uses, normalize the earliest angle to sample 0, and widen `dc_geo` when the group span reaches beyond the reference angle's overlap."""
+    s_plans = []
+    for s_idx, s in enumerate(g.get("sound") or ()):
+        skey = (s["ajob"], s["arel"])
+        cands = [(a, idx, lk) for a in g.get("angles") or () for idx, lk in enumerate(a["item"]["links"])
+                 if not lk.get("piece") and (lk.get("job_id"), lk.get("rel")) == skey]
+        if not cands:
+            continue
+        a_ref, idx_ref, lk_ref = max(cands, key=lambda t: (bool(t[2].get("dc_geo")), float(t[2].get("confidence") or 0),
+                                                           float(t[2]["seg"][1]) - float(t[2]["seg"][0]), -t[0]["start_samples"]))
+        s_plans.append({"s_idx": s_idx, "s": s, "skey": skey, "a_ref": a_ref, "idx_ref": idx_ref, "lk_ref": lk_ref, "cands": cands})
+    if not any(p["lk_ref"].get("dc_geo") is not None for p in s_plans):
+        return None
+    anchor_key = tuple(g["anchor"]["key"]) if (g.get("anchor") or {}).get("kind") == "recorder" else None
+    s_plans.sort(key=lambda p: (
+        p["skey"] == anchor_key,
+        p["lk_ref"].get("dc_geo") is not None,
+        len(p["cands"]),
+        float(p["lk_ref"].get("confidence") or 0),
+        float(p["lk_ref"]["seg"][1]) - float(p["lk_ref"]["seg"][0]),
+        -p["s"]["at_samples"],
+    ), reverse=True)
+    p0 = s_plans[0]
+    geo0 = p0["lk_ref"].get("dc_geo")
+    placed_a = {p0["a_ref"]["key"]: p0["a_ref"]["start_samples"] / grate}
+    tau0 = placed_a[p0["a_ref"]["key"]] - _angle_start_vs_sound(p0["lk_ref"], geo0)
+    placed_s = {p0["s_idx"]: tau0}
+    for a, _i, lk in p0["cands"]:
+        placed_a.setdefault(a["key"], tau0 + _angle_start_vs_sound(lk, geo0))
+    old_a = {a["key"]: a["start_samples"] / grate for a in g["angles"]}
+    edge_adj = {a["key"]: [] for a in g["angles"]}
+    for a in g["angles"]:
+        for ed in a.get("edges") or ():
+            wk = tuple(ed["with"])
+            if wk in edge_adj:
+                edge_adj[a["key"]].append((wk, float(ed["samples"]) / grate, float(ed.get("conf") or 0)))
+    progressed = True
+    while progressed:
+        progressed = False
+        for p in s_plans:
+            if p["s_idx"] in placed_s:
+                continue
+            geo_p = p["lk_ref"].get("dc_geo")
+            shared = [(a, lk) for a, _i, lk in p["cands"] if a["key"] in placed_a]
+            if not shared:
+                continue
+            a_br, lk_br = max(shared, key=lambda t: (t[0]["key"] == p["a_ref"]["key"], float(t[1].get("confidence") or 0), float(t[1]["seg"][1]) - float(t[1]["seg"][0])))
+            tau_p = placed_a[a_br["key"]] - _angle_start_vs_sound(lk_br, geo_p)
+            placed_s[p["s_idx"]] = tau_p
+            progressed = True
+            for a, _i, lk in p["cands"]:
+                if a["key"] not in placed_a:
+                    placed_a[a["key"]] = tau_p + _angle_start_vs_sound(lk, geo_p)
+        if len(placed_a) < len(g["angles"]) and not progressed:
+            best_step = None
+            for ak in list(placed_a):
+                for bk, d_s, conf in edge_adj.get(ak, ()):
+                    if bk not in placed_a:
+                        cand_step = (conf, ak, bk, placed_a[ak] + d_s)
+                        if best_step is None or cand_step[0] > best_step[0]:
+                            best_step = cand_step
+            if best_step is not None:
+                placed_a[best_step[2]] = best_step[3]
+                progressed = True
+    if len(placed_a) < len(g["angles"]):
+        ref_k = min(placed_a, key=lambda k: old_a[k])
+        for a in g["angles"]:
+            if a["key"] not in placed_a:
+                placed_a[a["key"]] = placed_a[ref_k] + (old_a[a["key"]] - old_a[ref_k])
+    for p in s_plans:
+        if p["s_idx"] not in placed_s:
+            placed_s[p["s_idx"]] = placed_a[p["a_ref"]["key"]] - _angle_start_vs_sound(p["lk_ref"], p["lk_ref"].get("dc_geo"))
+    raw_starts = {k: int(round(t_s * grate)) for k, t_s in placed_a.items()}
+    base_samples = min(raw_starts.values())
+    new_starts = {k: st - base_samples for k, st in raw_starts.items()}
+    span_s = max(new_starts[a["key"]] / grate + a["item"]["dur"] for a in g["angles"])
+    for p in s_plans:
+        lk_ref = p["lk_ref"]
+        if lk_ref.get("dc_geo") is not None:
+            ref_st = new_starts[p["a_ref"]["key"]]
+            g_lo = -float(ref_st) / grate
+            g_hi = float(span_s) - float(ref_st) / grate
+            lo, hi = float(lk_ref["seg"][0]), float(lk_ref["seg"][1])
+            if g_lo < lo or g_hi > hi:
+                lk_ref["dc_geo"] = geometry({**lk_ref, "seg": [min(lo, g_lo), max(hi, g_hi)]})
+    return {"g": g, "s_plans": s_plans, "new_starts": new_starts, "placed_s": placed_s, "base_samples": base_samples, "span_s": span_s}
+
+
 def apply(days, folder, stem, warns, log=None, groups=None):
     """For every link that carries a plan (set by nle.collect when the option is `correct`): write the corrected copy into `<folder>/<stem> - drift corrected sound/` and make the link point at it.
-    Multicam group sound entries in `groups` are pointed at the same corrected copies (widened to cover the group span when needed).
+    Multicam group sound entries and angles in `groups` are placed on the corrected copies' timeline (widened to cover the group span when needed).
     A copy that could not be written leaves the link as it was (the offset of the middle of the take), with a warning. -> [{clip, sound, ppm, frames_over, corrected, file?, why?}] for the result."""
     rows, sub, made = [], os.path.join(folder, _safe(stem) + FOLDER_NAME_SUFFIX), {}
     grate = 48000.0
     items_by_key = {it["key"]: it for v in days.values() for it in v}
-    mc_targets = []
-    for g in groups or ():
-        for s in g.get("sound") or ():
-            cands = [(a, idx, lk) for a in g.get("angles") or () for idx, lk in enumerate(a["item"]["links"])
-                     if not lk.get("piece") and (lk.get("job_id"), lk.get("rel")) == (s["ajob"], s["arel"])]
-            if not cands:
-                continue
-            a, idx, lk = max(cands, key=lambda t: (bool(t[2].get("dc_geo")), float(t[2].get("confidence") or 0),
-                                                   float(t[2]["seg"][1]) - float(t[2]["seg"][0]), -t[0]["start_samples"]))
-            if lk.get("dc_geo") is not None:
-                g_lo = -float(a["start_samples"]) / grate
-                g_hi = float(g["span_s"]) - float(a["start_samples"]) / grate
-                lo, hi = float(lk["seg"][0]), float(lk["seg"][1])
-                if g_lo < lo or g_hi > hi:
-                    lk["dc_geo"] = geometry({**lk, "seg": [min(lo, g_lo), max(hi, g_hi)]})
-                mc_targets.append((s, a["item"]["key"], idx, a["start_samples"]))
+    mc_groups = [gp for g in (groups or ()) for gp in (_plan_group(g, grate),) if gp is not None]
     syn_cursor = 3600.0                                                        # 01:00:00:00 base for untimed or negative-TC links so every copy has a valid BWF timecode
     for v in days.values():
         for it in v:
@@ -275,12 +366,30 @@ def apply(days, folder, stem, warns, log=None, groups=None):
                     it["links"][i] = new
                     row.update(corrected=True, file=p)
                 rows.append(row)
-    for s, vkey, idx, start_samples in mc_targets:
-        it = items_by_key.get(vkey)
-        if not it or idx >= len(it["links"]):
+    for gp in mc_groups:
+        g = gp["g"]
+        if not any((items_by_key.get(p["a_ref"]["item"]["key"]) or {"links": []})["links"][p["idx_ref"]].get("drift_corrected")
+                   for p in gp["s_plans"] if p["a_ref"]["item"]["key"] in items_by_key and p["idx_ref"] < len(items_by_key[p["a_ref"]["item"]["key"]]["links"])):
             continue
-        new = it["links"][idx]
-        if new.get("drift_corrected"):
-            s.update(path=new["path"], name=new["name"], a_dur=new["a_dur"], a_start_s=new.get("a_start_s"),
-                     at_samples=int(start_samples - round(new["a_at_v0"] * grate / float(new["rate"]))), drift_corrected=True)
+        fps_g = float(g["fps"])
+        for a in g["angles"]:
+            st = gp["new_starts"][a["key"]]
+            a["start_samples"] = st
+            a["start_frames"] = int(round(st / grate * fps_g))
+            if a["item"].get("mc") and a["item"]["mc"].get("gid") == g["gid"]:
+                a["item"]["mc"]["offset_frames"] = a["start_frames"]
+                a["item"]["mc"]["start_samples"] = st
+        g["angles"].sort(key=lambda a: (a["start_samples"], a["key"][0], a["key"][1]))
+        g["span_s"] = round(gp["span_s"], 3)
+        g["span_frames"] = int(round(g["span_s"] * fps_g))
+        for p in gp["s_plans"]:
+            s = p["s"]
+            it = items_by_key.get(p["a_ref"]["item"]["key"])
+            ref_st = gp["new_starts"][p["a_ref"]["key"]]
+            if it and p["idx_ref"] < len(it["links"]) and it["links"][p["idx_ref"]].get("drift_corrected"):
+                new = it["links"][p["idx_ref"]]
+                s.update(path=new["path"], name=new["name"], a_dur=new["a_dur"], a_start_s=new.get("a_start_s"),
+                         at_samples=int(ref_st - round(new["a_at_v0"] * grate / float(new["rate"]))), drift_corrected=True)
+            else:
+                s["at_samples"] = int(round(gp["placed_s"][p["s_idx"]] * grate)) - gp["base_samples"]
     return rows

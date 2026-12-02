@@ -255,7 +255,14 @@ def bwf_bits(path):
 def _read_pcm(path):
     from dit import bwf, soundqc
     i = bwf.read(path)
-    return soundqc.read_block(path, i, 0, i["frames"])
+    out, pos, step = [], 0, 48000 * 60
+    while pos < i["frames"]:
+        blk = soundqc.read_block(path, i, pos, min(step, i["frames"] - pos))
+        if blk is None or not len(blk):
+            break
+        out.append(blk)
+        pos += len(blk)
+    return np.concatenate(out, axis=0)
 
 
 def test_avid_ale_references_drift_corrected_copies_with_matching_sound_tc_and_bext(lite, tmp_path, monkeypatch):
@@ -357,4 +364,85 @@ def test_xmeml_and_fcpxml_recheck_pass_when_camera_tracks_rename_angles(lite, mo
             assert r["checks"]["ok"], (target, drift, r["checks"], r["warnings"])
             assert len(r["checks"]["items"]) == 2, (target, drift, r["checks"]["items"])
             assert not any("not where it should be" in w for w in r["warnings"]), r["warnings"]
+
+
+def test_multicam_group_places_corrected_and_late_uncorrected_angles_on_the_group_copy_timeline(lite, monkeypatch):
+    """In a multicam group whose sound is resampled onto CAMA's clock (-500 ppm), both CAMB (corrected onto its own -420 ppm copy, covering the early half of the song)
+    and TAIL (an uncorrected 30 s clip sitting late in the song) must have their sync points mapped onto CAMA's corrected copy timeline in FCPXML and FCP7 XML."""
+    import xml.etree.ElementTree as ET
+    import urllib.parse
+    from fractions import Fraction
+    from dit import multicam
+    monkeypatch.setattr(__import__("dit.config", fromlist=["x"]), "VOLUMES", "/nonexistent-volumes-root")
+    x = S.speech(280, R, 97)
+    wav_card(lite, "SND", x, "10:00:00:00", ch=1)
+    cam_a = _drifting_camera(mic(x, 41), -500e-6, 5.0, 260.0)
+    cam_b = _drifting_camera(mic(x, 42), -420e-6, 5.0, 120.0)
+    cam_tail = _drifting_camera(mic(x, 43), -50e-6, 230.0, 30.0)
+    for nm, sig in (("CAMA", cam_a), ("CAMB", cam_b), ("CAMTAIL", cam_tail)):
+        S.make_video(os.path.join(lite.root, nm, nm + ".mov"), sig, R, 25, None, "2026-11-07T10:00:00Z")
+        S.make_job(os.path.join(lite.root, nm), nm, [nm + ".mov"])
+    avsync.sweep()
+    multicam.sweep(audio_ok=True, force=True)
+    pid = db.one("SELECT id FROM project")["id"]
+    out = os.path.join(lite.root, "out_mc_angles")
+    os.makedirs(out)
+
+    def _tsec(s):
+        s = (s or "0s").rstrip("s")
+        return Fraction(s) if "/" in s else Fraction(int(s))
+
+    rf = nle.run({"target": "fcpx", "scope": {"kind": "project", "id": pid}, "folder": out, "drift": "correct"})
+    assert rf["groups"] == 1 and rf["checks"]["ok"], (rf["groups"], rf["checks"], rf["warnings"])
+    dc_by_clip = {d["clip"]: d for d in rf["drift"]}
+    assert dc_by_clip["CAMA.mov"]["corrected"] and dc_by_clip["CAMB.mov"]["corrected"] and not dc_by_clip.get("CAMTAIL.mov", {}).get("corrected")
+
+    froot = ET.parse(rf["files"][0]).getroot()
+    fassets = {a.get("id"): urllib.parse.unquote(urllib.parse.urlparse(a.find("media-rep").get("src")).path)
+               for a in froot.findall("./resources/asset") if a.find("media-rep") is not None}
+    mc_el = froot.find(".//multicam")
+    snd_ac = next(a for a in mc_el.findall("mc-angle") if (a.get("name") or "").startswith("Sound")).find(".//asset-clip")
+    mc_apath = fassets[snd_ac.get("ref")]
+    assert "dc CAMA" in os.path.basename(mc_apath), mc_apath
+    s_at_g0 = _tsec(snd_ac.get("start")) - _tsec(snd_ac.get("offset"))
+    cp_pcm = _read_pcm(mc_apath)[:, 0]
+
+    v_offs = {}
+    for ang in mc_el.findall("mc-angle"):
+        if not (ang.get("name") or "").startswith("Sound"):
+            ac = ang.find("asset-clip")
+            v_offs[ac.get("name")] = float(s_at_g0 + _tsec(ac.get("offset")))
+
+    fcpx_errs = {}
+    for clip_nm, cam_pcm, t_head, t_tail in (
+        ("CAMA.mov", cam_a, 5.0, 248.0),
+        ("CAMB.mov", cam_b, 5.0, 110.0),
+        ("CAMTAIL.mov", cam_tail, 3.0, 21.0),
+    ):
+        sig0 = -v_offs[clip_nm]
+        fcpx_errs[clip_nm] = (_delay_s(cam_pcm, cp_pcm, t_head, sig0=sig0) * FPS, _delay_s(cam_pcm, cp_pcm, t_tail, sig0=sig0) * FPS)
+    assert all(abs(e) < 0.25 for e in fcpx_errs["CAMA.mov"]), fcpx_errs
+    assert all(abs(e) < 0.35 for e in fcpx_errs["CAMB.mov"]) and all(abs(e) < 0.35 for e in fcpx_errs["CAMTAIL.mov"]), fcpx_errs
+
+    rx = nle.run({"target": "resolve", "scope": {"kind": "project", "id": pid}, "folder": out, "drift": "correct"})
+    assert rx["groups"] == 1 and rx["checks"]["ok"], (rx["groups"], rx["checks"], rx["warnings"])
+    xroot = ET.parse(rx["files"][0]).getroot()
+    xfmap = {f.get("id"): urllib.parse.unquote(urllib.parse.urlparse(f.findtext("pathurl")).path) for f in xroot.iter("file") if f.findtext("pathurl")}
+    mc_seq = next(s for s in xroot.findall(".//sequence") if "(multicam)" in (s.findtext("name") or ""))
+    mc_aud = next(ci for ci in mc_seq.findall("./media/audio/track/clipitem") if "(camera scratch)" not in (ci.findtext("name") or ""))
+    cp_xml_pcm = _read_pcm(xfmap[mc_aud.find("file").get("id")])[:, 0]
+    aud_s0, aud_in = int(mc_aud.findtext("start")), int(mc_aud.findtext("in"))
+    xv_starts = {xfmap[vc.find("file").get("id")].rsplit("/", 1)[-1]: int(vc.findtext("start"))
+                 for vc in mc_seq.findall("./media/video/track/clipitem")}
+    xml_errs = {}
+    for clip_nm, cam_pcm, t_head, t_tail in (
+        ("CAMA.mov", cam_a, 5.0, 248.0),
+        ("CAMB.mov", cam_b, 5.0, 110.0),
+        ("CAMTAIL.mov", cam_tail, 3.0, 21.0),
+    ):
+        got_fr = aud_in - (aud_s0 - xv_starts[clip_nm])
+        sig0 = -got_fr / FPS
+        xml_errs[clip_nm] = (_delay_s(cam_pcm, cp_xml_pcm, t_head, sig0=sig0) * FPS, _delay_s(cam_pcm, cp_xml_pcm, t_tail, sig0=sig0) * FPS)
+    assert all(abs(e) < 0.85 for vs in xml_errs.values() for e in vs), xml_errs
+
 

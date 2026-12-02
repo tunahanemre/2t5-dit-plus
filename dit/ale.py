@@ -193,7 +193,9 @@ def _mc_cell(col, d):
     if col == "Angle": return names.angle(bk, pid, m["angle_default"])
     if col == "Multicam Group": return names.group_name(bk, gid, g["name_default"])
     fps = d["t"].get("fps") or g["fps"]
-    return "%.2f" % (m["start_samples"] / multicam.G_RATE * float(fps))
+    mc_sync = (d.get("sync_item") or {}).get("mc")
+    st_smp = mc_sync["start_samples"] if (mc_sync and mc_sync.get("gid") == gid and mc_sync.get("start_samples") is not None) else m["start_samples"]
+    return "%.2f" % (st_smp / multicam.G_RATE * float(fps))
 
 
 def _sync_cell(col, d):

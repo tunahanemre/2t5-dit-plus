@@ -272,7 +272,8 @@ def export_groups(days, clips, opts):
             for m in sorted(mem, key=lambda m: (m["start_samples"], m["vjob"], m["vrel"])):
                 it = items[(m["vjob"], m["vrel"])]
                 st = m["start_samples"] - base
-                angles.append({"angle": it["angle"], "item": it, "start_samples": st, "start_frames": int(round(st / GRATE * fps)), "dur_frames": int(round(it["dur"] * fps)), "key": it["key"]})
+                angles.append({"angle": it["angle"], "item": it, "start_samples": st, "start_frames": int(round(st / GRATE * fps)), "dur_frames": int(round(it["dur"] * fps)), "key": it["key"],
+                               "edges": m.get("edges") or []})
             span_s = max(a["start_samples"] / GRATE + a["item"]["dur"] for a in angles)
             sound = []
             for s in g["sound"]:
@@ -287,7 +288,7 @@ def export_groups(days, clips, opts):
                               "a_dur": float(snd.get("duration") or 0), "a_start_s": snd.get("start_seconds"), "ch_names": nm, "ch_on": ch_on})
             gname = names.group_name(bk, gid, g["name_default"]) if opts["names"] else g["name_default"]
             for a in angles:
-                a["item"]["mc"] = {"gid": gid, "group": gname, "angle": a["angle"], "offset_frames": a["start_frames"]}
+                a["item"]["mc"] = {"gid": gid, "group": gname, "angle": a["angle"], "offset_frames": a["start_frames"], "start_samples": a["start_samples"]}
             out.append({"gid": gid, "name": gname, "fps": fps, "span_s": round(span_s, 3), "angles": angles, "sound": sound, "no_recorder": not sound, "anchor": g["anchor"],
                         "span_frames": int(round(span_s * fps)), "day": next((dl for dl, v in days.items() if any(i["key"] == angles[0]["key"] for i in v)), "")})
     return out
