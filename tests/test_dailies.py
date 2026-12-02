@@ -73,6 +73,29 @@ def test_avid_preset_is_dnxhr_mxf_with_an_ale(pj):
     assert db.one("SELECT state FROM pjob WHERE id=?", (pid,))["state"] == "done"
 
 
+def test_clip_without_source_timecode_passes_its_own_check(pj):
+    """BREK finding 1: a camera with no timecode (Fuji X-T20) gets a daily with no tmcd track, so no reel_name tag can exist; that is not a failed check."""
+    rel = "DCIM/100_FUJI/DSCF0622.MOV"
+    jid = pj.add("XT20", {rel: dict(fps=25, dur=2.0, tc=None, audio="pcm", a_ch=2)})
+    pid = create_job(preset(codec="h264"), [(jid, rel)])
+    assert drain(pj.worker()) == 1
+    c = outs(pid)[0]
+    assert c["state"] == "done", c["reason"]
+    v = json.loads(c["verify_json"])
+    assert v["ok"] and v["checks"]["tc"]["want"] is None and v["checks"]["tc"]["got"] is None, v
+    assert v["checks"]["reel"]["ok"] and v["checks"]["reel"]["got"] is None and v["checks"]["reel"]["note"], v
+
+
+def test_missing_reel_tag_still_fails_when_a_timecode_was_expected(tmp_path):
+    """The relaxed reel check applies only with no timecode: a daily meant to carry TC and a reel but carrying neither still fails."""
+    from fractions import Fraction
+    out = str(tmp_path / "A001.mov")
+    M.make_numbered(out, fps=25, dur=1.0, tc=None)
+    facts = {"stem": "A001", "ratio": Fraction(25), "reel": "A001R"}
+    ver = dailies.verify_output(out, facts, preset(codec="h264"), "10:00:00:00", None, None)
+    assert not ver["checks"]["tc"]["ok"] and not ver["checks"]["reel"]["ok"]
+
+
 def test_gopro_chapters_stay_one_to_one_for_relink(pj):
     jid = pj.add("CARDG", {"DCIM/100GOPRO/GH010009.MP4": dict(fps=25, dur=2.0, tc="10:00:00:00", offset=0), "DCIM/100GOPRO/GH020009.MP4": dict(fps=25, dur=1.0, tc="10:00:02:00", offset=100)})
     files = expand_selection(clip_ids=[proxy.clip_id(jid, "DCIM/100GOPRO/GH020009.MP4")])         # asking for ONE chapter lists the whole take, one entry per file

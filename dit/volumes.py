@@ -90,6 +90,9 @@ def probe(mount):
     }
 
 
+BMD_ROOT_CLIP_RE = re.compile(r"_C\d{3,4}(_\d+)?\.(mov|braw)$", re.I)      # Blackmagic clip names end in the clip counter: A001_11011530_C001.braw, Name_1_2023-01-06_1523_C0001.braw, 2T5-BMD6KPRO014_01250337_C001.mov
+
+
 def camera_family(mount, capacity=None):
     """Positive evidence of a camera or recorder CARD LAYOUT at the root, else None. Hotfix 2026-11-08: never from media found deep inside a big drive (an archive drive with a
     sound bank three levels down was read as a recorder card and remounted read-only under a running ingest). A card's root is small: more than CARD_ROOT_MAX visible
@@ -109,6 +112,8 @@ def camera_family(mount, capacity=None):
     for n in visible:
         if CAMERA_NAME_RE.search(n):
             return "RED / ARRI roll folder"
+    if visible and all(BMD_ROOT_CLIP_RE.search(n) and os.path.isfile(os.path.join(mount, n)) for n in visible) and _weak_marker_fits(mount, visible, capacity):
+        return "Blackmagic clips at the root"      # a Pocket / URSA card (or a Cloud proxy card) with its ProRes .mov / .braw clips straight in the root, no folder: every visible entry is a Blackmagic-named clip
     return sound_family(mount, depth=config.SOUND_CARD_DEPTH)
 
 
