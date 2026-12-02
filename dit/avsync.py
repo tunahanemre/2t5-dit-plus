@@ -1215,7 +1215,7 @@ def evaluate(v, pool, audio_ok=True, camwav=None, fam=None):
         tco = ev.get("tc_offset")
         s = a["m"]["sound"]
         if wv and wv.get("conf", 0) >= MATCH_MIN and "a_at_v0" in wv:
-            off = wv["a_at_v0"]; extra = {k: wv.get(k) for k in ("z", "z_fine", "ncc", "ratio", "drift_frames", "drift_flag", "drift_note", "drift_samples", "drift_t_s", "drift_ppm", "window_start_s", "overlap_s", "audio_tracks")}
+            off = wv["a_at_v0"]; extra = {k: wv.get(k) for k in ("z", "z_fine", "ncc", "ratio", "drift_frames", "drift_flag", "drift_note", "drift_samples", "drift_t_s", "drift_ppm", "anchor_s", "window_start_s", "overlap_s", "audio_tracks")}
             if tco is not None:
                 extra["tc_error_s"] = round((tco - off) / s["rate"], 4)          # how far the camera / recorder timecodes were from the truth the waveform found (health model, D1)
             if tco is not None and abs(off - tco) <= max(1, s["rate"] / _fps_of(v)):
@@ -1418,7 +1418,8 @@ def link_index(eff=None):
             ak = (lk["ajob"], lk["arel"])
             base = {"pair": pair_id(k, ak), "group": group_id(ak), "method": lk.get("method"), "confidence": lk.get("confidence"), "offset_frames": lk.get("offset_frames"),
                     "offset_samples": lk.get("a_at_v0"), "lane": lk.get("lane", 1), "seq": lk.get("seq", 1), "gap_s": lk.get("gap_before_s"), "seg": lk.get("seg"),
-                    "drift_frames": lk.get("drift_frames"), "drift_ppm": lk.get("drift_ppm"), "drift_flag": bool(lk.get("drift_flag")), "locked": e["locked"], "notes": lk.get("notes") or [], "rate": lk.get("rate"), "fps": lk.get("fps"), "no_evidence": bool(lk.get("no_evidence")),
+                    "drift_frames": lk.get("drift_frames"), "drift_ppm": lk.get("drift_ppm"), "drift_flag": bool(lk.get("drift_flag")), "locked": e["locked"],
+                    "drift_over": (round(float(lk["drift_ppm"]) * 1e-6 * (lk["seg"][1] - lk["seg"][0]) * float(lk.get("fps") or 25), 2) if (lk.get("drift_ppm") is not None and lk.get("seg")) else None), "notes": lk.get("notes") or [], "rate": lk.get("rate"), "fps": lk.get("fps"), "no_evidence": bool(lk.get("no_evidence")),
                     "fam": lk.get("fam"), "fam_idx": lk.get("fam_idx", 0), "recorder": lk.get("recorder")}
             vl.append({**base, "other": {"job_id": ak[0], "rel": ak[1], "name": lk.get("aname") or os.path.basename(ak[1]), "kind": "sound"}})
             sound.setdefault(ak, {"state": "matched", "locked": False, "links": [], "cands": []})

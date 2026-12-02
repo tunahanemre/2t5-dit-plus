@@ -38,11 +38,12 @@
   /* ---------- the ONE sound-status line ---------- */
   const linkOf = (c) => c.link && c.link.links && c.link.links[0];
   const pctn = (x) => (x == null ? '' : ' ' + Math.round(+x * 100) + '%');
+  const dtxt = (L) => { const x = (L || []).find((y) => y.drift_flag); return x && x.drift_ppm != null ? ' by ' + (+x.drift_ppm).toFixed(0) + ' ppm (' + Math.abs(+x.drift_frames || 0).toFixed(1) + ' frames over the clip)' : ''; };
   function sstat(c) {
     const lk = c.link || {}, l = linkOf(c), n = ((lk.links || []).length) - 1;
     if (l) {
       const drift = (lk.links || []).some((x) => x.drift_flag);
-      return { id: drift ? 'drift' : 'ok', pc: pcl(l.group), text: `${drift ? 'Check drift' : 'Synced'} · ${base(l.other.name)}${pctn(l.confidence)}${n > 0 ? ' +' + n : ''}`, title: drift ? 'A sound file drifts by more than one frame against this clip.' : '' };
+      return { id: drift ? 'drift' : 'ok', pc: pcl(l.group), text: `${drift ? 'Check drift' : 'Synced'} · ${base(l.other.name)}${pctn(l.confidence)}${n > 0 ? ' +' + n : ''}`, title: drift ? 'A sound file drifts against this clip' + dtxt(lk.links) + '. In the Export, Correct drift resamples the sound onto the camera clock (a new file; the original is never changed). Not corrected until you export that way.' : '' };
     }
     if (c.kind === 'sound') return lk.state === 'candidates' ? { id: 'cand', text: 'Possible video match' } : { id: 'none', text: 'Not linked to a video' };
     if (lk.state === 'candidates') return { id: 'cand', text: 'Possible sound match' };

@@ -278,7 +278,7 @@
         sec('Order', h('label', { class: 'ex-chk' }, h('input', { type: 'checkbox', 'data-xopt': 'unsyncedEnd', checked: X.unsyncedEnd }), h('span', { text: 'Move unsynced clips to the end of the timeline' }))),
         sec('Where', h('div', { class: 'ex-f' }), tl.length ? h('p', { class: 'ex-wr', 'data-writes': '', text: 'Writes: ' + tl.join(' + ') }) : null),
         sec('Sound', h('div', { class: 'ex-opts' },
-          h('button', { type: 'button', class: 'ex-o', 'data-opt': 'drift', 'aria-pressed': String(X.drift), text: 'Cut drift into pieces' }),
+          h('button', { type: 'button', class: 'ex-o', 'data-opt': 'drift', 'aria-pressed': String(X.drift), text: 'Correct drift (new sound copy beside the export)' }),
           h('button', { type: 'button', class: 'ex-o', 'data-opt': 'omit', 'aria-pressed': String(X.omit), text: 'Leave out camera sound' }),
           pv.mixed || pv.can_split_by_rate ? h('button', { type: 'button', class: 'ex-o', 'data-opt': 'perRate', 'aria-pressed': String(X.perRate), text: 'One sequence per frame rate' }) : null)),
         sec('Track names', h('ul', { class: 'ex-tn' }, d.tracks.slice().sort((a, b) => (a.kind === b.kind ? (a.pos || 0) - (b.pos || 0) : a.kind === 'video' ? -1 : 1)).map((t) => h('li', null, h('span', { class: 'nm', text: t.name }), h('span', { class: 'xm', text: 'in the XML' })))),
@@ -317,7 +317,7 @@
     async function run() {
       if (!X.folder.trim()) { ui.hint.textContent = 'Choose a folder first.'; ui.hint.classList.add('bad'); ui.folder.focus(); return; }
       const d = P.lanes.state().d, body = { target: X.target, scope: X.scope, clips: X.scope === 'selected' ? [...P.lanes.state().sel] : undefined, folder: X.folder.trim(), media: d.media_mode, multicam: d.multicam, track_attr: true,
-        omit_camera_sound: X.omit, drift: X.drift ? 'segments' : 'off', one_per_rate: X.perRate, unsynced_to_end: X.unsyncedEnd, resolve_flavor: X.target === 'resolve' ? X.flavor : undefined };
+        omit_camera_sound: X.omit, drift: X.drift ? 'correct' : 'off', one_per_rate: X.perRate, unsynced_to_end: X.unsyncedEnd, resolve_flavor: X.target === 'resolve' ? X.flavor : undefined };
       let r; try { r = await SPW.exportStart(body); } catch (e) { ui.hint.textContent = e.message || 'Could not export there.'; ui.hint.classList.add('bad'); ui.folder.focus(); return; }
       if (r.error) { ui.hint.textContent = r.error; ui.hint.classList.add('bad'); return; }
       X.run = r.export || r.id; foot('run'); poll();
@@ -340,6 +340,7 @@
       if (j.state === 'error' || j.state === 'failed') { bd.append(sec('Result', h('p', { class: 'dwr-n bad', role: 'alert', text: 'The export did not finish: ' + (j.error || 'unknown error') }))); return; }
       bd.append(sec('Result', h('ul', { class: 'ex-files' }, (j.files || []).map((f) => h('li', null, h('span', { class: 'nm', text: f.name }), h('button', { type: 'button', class: 'btn', 'data-reveal': f.path || '', text: 'Show in Finder' })))),
         h('p', { class: 'dwr-n', text: j.recheck || 'Sound offsets re-checked to the frame: all match.' }),
+        (j.drift || []).length ? h('div', { class: 'dwr-n' }, [h('p', { text: 'Drift: ' + j.drift.filter((d) => d.corrected).length + ' of ' + j.drift.length + ' clips corrected' }), ...j.drift.map((d) => h('p', { text: d.clip + ' · ' + d.ppm + ' ppm · ' + d.frames_over + ' fr over the take · corrected: ' + (d.corrected ? 'yes' : 'no' + (d.why ? ' (' + d.why + ')' : '')) }))]) : null,
         (j.warnings || []).map((m) => h('p', { class: 'dwr-n', text: m })),
         h('p', { class: 'dwr-n', text: j.relink_note || 'The project file points at your media where it is now. If you move the media, relink it in Resolve, Premiere or Avid.' })));
       const first = $('[data-reveal]', bd) || $('[data-x]', ft); if (first) first.focus();

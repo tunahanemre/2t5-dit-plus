@@ -498,7 +498,7 @@ def model(pid, day_id=None, roster=False):
         for lk in (info or {}).get("links", []):
             o = lk["other"]
             links.append({"key": "%d|%s" % (o["job_id"], o["rel"]), "name": o["name"], "method": lk.get("method"), "confidence": lk.get("confidence"), "offset_frames": lk.get("offset_frames"),
-                          "offset_samples": lk.get("offset_samples"), "drift_frames": lk.get("drift_frames"), "drift_ppm": lk.get("drift_ppm"), "pair": lk.get("pair"), "lane": lk.get("lane"), "locked": bool(lk.get("locked")) or str(lk.get("method") or "").startswith("camera-wav")})
+                          "offset_samples": lk.get("offset_samples"), "drift_frames": lk.get("drift_frames"), "drift_ppm": lk.get("drift_ppm"), "drift_over": lk.get("drift_over"), "pair": lk.get("pair"), "lane": lk.get("lane"), "locked": bool(lk.get("locked")) or str(lk.get("method") or "").startswith("camera-wav")})
         cam_only = bool(links) and all(str(l.get("method") or "").startswith("camera-wav") for l in links)       # the camera's own audio, paired by name: synced and locked, not analysed
         # state
         if kind == "video":

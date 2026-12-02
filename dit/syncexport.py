@@ -97,6 +97,7 @@ def _opts(body):
     keys = ("multicam", "names", "drift", "not_placed", "track_attr", "channels_on", "media", "omit_camera_sound", "one_per_rate", "unsynced_to_end")
     o = {k: body[k] for k in keys if k in body}
     o.setdefault("track_attr", True)                              # on by default in SYNC+ (spec 7.1)
+    o.setdefault("drift", "correct")                              # like PluralEyes' Correct Drift, a drifting take stays in sync over its whole overlap
     o.setdefault("media", db.get_setting("media_mode", "raw"))
     return o
 
@@ -127,7 +128,9 @@ def preview(pid, q):
     if len(rate_n) > 1:
         w("mixed_rates", "Clips have different frame rates (%s). The sequence uses the most common rate. Use One sequence per frame rate to keep each." % ", ".join("%g" % r for r in sorted(rate_n)), len(rate_n))
     drifting = [i for i in items for lk in i["links"] if lk.get("drift_flag")]
-    if drifting:
+    if drifting and opts["drift"] == "correct":
+        w("drift", "Drift over a frame on %s: each gets a drift-corrected copy of the recorder sound, saved in a new folder beside the export (the recorder files are not touched)." % ", ".join(sorted({i["file"] for i in drifting})[:4]), len(drifting))
+    elif drifting:
         w("drift", "Drift over a frame was corrected as separate pieces of sound: %s. Delete the cuts to undo it." % ", ".join(sorted({i["file"] for i in drifting})[:4]), len(drifting))
     from . import synclanes
     lm = synclanes.model(pid)
@@ -207,6 +210,7 @@ def _run(job, spec):
         job["recheck"] = "Sound offsets re-checked to the frame: all match." if ck.get("ok") else "Sound offsets re-checked to the frame: %d to look at." % (len(bad) or 1)
         job["relink_note"] = "The project file points at your media where it is now. If you move the media, relink it in Resolve, Premiere or Avid."
         job["names_stale"] = res.get("names_stale")
+        job["drift"] = res.get("drift") or []
         if job["state"] == "running":
             job["state"] = "done"
     except (ValueError, KeyError) as e:

@@ -17,8 +17,8 @@ FCPX_TOL_S = 2.0 / 48000
 
 def _expected_samples(item, lk):
     """-> (samples, source). From the camera's timecode and the file's bext start when the link rests on timecode; else the stored offset."""
-    if lk.get("piece"):
-        return lk["a_at_v0"], "row"                                  # a drift piece carries its own measured slip
+    if lk.get("piece") or lk.get("drift_corrected"):
+        return lk["a_at_v0"], "row"                                  # a drift piece carries its own measured slip; a corrected copy is a new file with its own constant offset
     if "timecode" in str(lk.get("method", "")) and lk.get("a_start_s") is not None and item.get("tc"):
         try:
             vs = tcm.label_to_seconds(item["tc"], item["fps"])
