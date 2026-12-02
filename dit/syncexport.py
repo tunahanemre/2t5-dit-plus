@@ -207,7 +207,8 @@ def _run(job, spec):
         job["warnings"] += res["warnings"]
         ck = res.get("checks") or {}
         bad = [i for i in (ck.get("items") or []) if not i.get("ok", True)] if isinstance(ck.get("items"), list) else []
-        job["recheck"] = "Sound offsets re-checked to the frame: all match." if ck.get("ok") else "Sound offsets re-checked to the frame: %d to look at." % (len(bad) or 1)
+        n_bad = len(bad) or len(ck.get("problems") or []) or 1
+        job["recheck"] = "Sound offsets re-checked to the frame: all match." if ck.get("ok") else "Sound offsets re-checked to the frame: %d to look at." % n_bad
         job["relink_note"] = "The project file points at your media where it is now. If you move the media, relink it in Resolve, Premiere or Avid."
         job["names_stale"] = res.get("names_stale")
         job["drift"] = res.get("drift") or []

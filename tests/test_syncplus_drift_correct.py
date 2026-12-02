@@ -176,3 +176,185 @@ def test_the_export_writes_the_copy_beside_the_export_and_points_the_file_at_it(
     assert r["checks"]["ok"], r["checks"]
     off = nle.run({"target": "premiere", "scope": {"kind": "project", "id": pid}, "folder": out, "drift": "off"})
     assert off["drift"] and off["drift"][0]["corrected"] is False and off["drift"][0]["why"] == "off"
+
+
+def test_multicam_group_sequences_use_the_drift_corrected_copies_in_xmeml_and_fcpxml(lite, monkeypatch):
+    """Multicam group exports (both FCP7 XML group sequences and FCPXML <multicam> clips) must reference the drift-corrected WAV copies, cover the full group span even when one
+    angle starts earlier than the other, and pick a corrected angle over a short uncorrected tail clip that happens to have an earlier job id."""
+    import xml.etree.ElementTree as ET
+    import urllib.parse
+    from dit import multicam
+    from test_nle import DTD
+    monkeypatch.setattr(__import__("dit.config", fromlist=["x"]), "VOLUMES", "/nonexistent-volumes-root")
+    dur_master = 170
+    x = S.speech(dur_master, R, 81)
+    eps = 500e-6
+    # Job 1: short 20 s tail clip (drift over 20 s at 500 ppm is 0.25 frame < 0.3 frame threshold -> uncorrected, confidence 1.0, earliest job id!)
+    cam_tail = mic(sl(x, 140.0, 20.0), 11)
+    cam_tail = np.interp(np.arange(len(cam_tail)) * (1 + eps), np.arange(len(cam_tail)), cam_tail).astype(np.float32)
+    S.make_video(os.path.join(lite.root, "CAMTAIL", "TAIL.mov"), cam_tail, R, 25, "10:02:20:00", "2026-11-07T10:02:20Z")
+    S.make_job(os.path.join(lite.root, "CAMTAIL"), "CAMTAIL", ["TAIL.mov"])
+    wj, wr = wav_card(lite, "SND", x, "10:00:00:00")
+    # Job 3 & 4: two full-length cameras; CAMB starts 8 s earlier than CAMA so CAMA's own overlap alone would miss CAMB's first 8 s
+    cam_b = mic(sl(x, 4.0, 150.0), 12)
+    cam_b = np.interp(np.arange(len(cam_b)) * (1 + eps), np.arange(len(cam_b)), cam_b).astype(np.float32)
+    cam_a = mic(sl(x, 12.0, 145.0), 13)
+    cam_a = np.interp(np.arange(len(cam_a)) * (1 + eps), np.arange(len(cam_a)), cam_a).astype(np.float32)
+    S.make_video(os.path.join(lite.root, "CAMB", "CAMB.mov"), cam_b, R, 25, "10:00:04:00", "2026-11-07T10:00:04Z")
+    S.make_job(os.path.join(lite.root, "CAMB"), "CAMB", ["CAMB.mov"])
+    S.make_video(os.path.join(lite.root, "CAMA", "CAMA.mov"), cam_a, R, 25, "10:00:12:00", "2026-11-07T10:00:12Z")
+    S.make_job(os.path.join(lite.root, "CAMA"), "CAMA", ["CAMA.mov"])
+    avsync.sweep()
+    multicam.sweep(audio_ok=True, force=True)
+    pid = db.one("SELECT id FROM project")["id"]
+    out = os.path.join(lite.root, "out_mc")
+    os.makedirs(out)
+
+    rx = nle.run({"target": "premiere", "scope": {"kind": "project", "id": pid}, "folder": out, "drift": "correct"})
+    assert rx["groups"] == 1 and rx["checks"]["ok"], (rx["groups"], rx["checks"], rx["warnings"])
+    dc_files = {r["file"] for r in rx["drift"] if r["corrected"]}
+    assert len(dc_files) == 2                                                          # CAMA and CAMB corrected; CAMTAIL (< 0.3 frame) left alone
+    root = ET.parse(rx["files"][0]).getroot()
+    fmap = {f.get("id"): urllib.parse.unquote(urllib.parse.urlparse(f.findtext("pathurl")).path) for f in root.iter("file") if f.findtext("pathurl")}
+    mc_seq = next(s for s in root.findall(".//sequence") if "(multicam)" in (s.findtext("name") or ""))
+    mc_aud = [ci for ci in mc_seq.findall("./media/audio/track/clipitem") if "(camera scratch)" not in (ci.findtext("name") or "")]
+    assert mc_aud, "no recorder audio in multicam sequence"
+    mc_paths = {fmap[ci.find("file").get("id")] for ci in mc_aud}
+    assert mc_paths <= dc_files, (mc_paths, dc_files)                                  # multicam sequence points at the shared drift-corrected WAV copy, never SSND.WAV
+    assert int(mc_aud[0].findtext("start")) == 0                                       # covers the group from frame 0 (CAMB's start)
+    # Verify actual audio alignment at both start and end of CAMB in the multicam sequence
+    cp_path = next(iter(mc_paths))
+    cp_pcm = _read16(cp_path)[:, 0] if bwf_bits(cp_path) <= 16 else _read_pcm(cp_path)[:, 0]
+    src_in_fr = int(mc_aud[0].findtext("in"))
+    sig0 = -src_in_fr / FPS
+    assert abs(_delay_s(cam_b, cp_pcm, 5.0, sig0=sig0)) * FPS < 1.0
+    assert abs(_delay_s(cam_b, cp_pcm, 140.0, sig0=sig0)) * FPS < 1.0
+
+    rf = nle.run({"target": "fcpx", "scope": {"kind": "project", "id": pid}, "folder": out, "drift": "correct"})
+    assert rf["groups"] == 1 and rf["checks"]["ok"], (rf["groups"], rf["checks"], rf["warnings"])
+    if os.path.exists(DTD):
+        import re as _re
+        from lxml import etree
+        dtd = etree.DTD(open(DTD))
+        doc = etree.fromstring(_re.sub(rb"<!DOCTYPE[^>]*>", b"", open(rf["files"][0], "rb").read()))
+        assert dtd.validate(doc), dtd.error_log.filter_from_errors()[:5]
+    froot = ET.parse(rf["files"][0]).getroot()
+    assets = {a.get("id"): urllib.parse.unquote(urllib.parse.urlparse(a.find("media-rep").get("src")).path) for a in froot.findall("./resources/asset") if a.find("media-rep") is not None}
+    mc_el = froot.find(".//multicam")
+    snd_ang = next(a for a in mc_el.findall("mc-angle") if (a.get("name") or "").startswith("Sound"))
+    ac_list = list(snd_ang.iter("asset-clip"))
+    assert ac_list and all(" - drift corrected sound/" in assets[a.get("ref")] for a in ac_list), [assets.get(a.get("ref")) for a in ac_list]
+
+
+def bwf_bits(path):
+    from dit import bwf
+    i = bwf.read(path)
+    return (i.get("format") or {}).get("bits") or 16
+
+
+def _read_pcm(path):
+    from dit import bwf, soundqc
+    i = bwf.read(path)
+    return soundqc.read_block(path, i, 0, i["frames"])
+
+
+def test_avid_ale_references_drift_corrected_copies_with_matching_sound_tc_and_bext(lite, tmp_path, monkeypatch):
+    """Avid ALE export with drift=correct references the drift-corrected WAV copies (both on video rows and as sound rows in the ALE), embeds matching BWF bext timecode in each
+    copy, preserves real BWF Sound TC when present, and stamps valid non-overlapping synthetic Sound TC when a camera spans multiple untimed MP3 songs at negative offsets."""
+    from dit import bwf, tc as tcm
+    monkeypatch.setattr(__import__("dit.config", fromlist=["x"]), "VOLUMES", "/nonexistent-volumes-root")
+    ff = _ffmpeg()
+    # 1) Untimed camera spanning two untimed MP3 masters (negative a_at_v0, no BWF timecode on masters)
+    s1, s2 = S.speech(95, R, 91), S.speech(100, R, 92)
+    snd_dir = os.path.join(lite.root, "MP3S")
+    os.makedirs(snd_dir, exist_ok=True)
+    for nm, sig in (("song1.mp3", s1), ("song2.mp3", s2)):
+        w = S.write_wav(str(tmp_path / (nm + ".wav")), np.stack([sig, sig * 0.9], axis=1), R, 16)
+        subprocess.run([ff, "-v", "error", "-y", "-i", w, "-c:a", "libmp3lame", "-b:a", "192k", os.path.join(snd_dir, nm)], check=True)
+    S.make_job(snd_dir, "MP3S", ["song1.mp3", "song2.mp3"])
+    full = mic(np.concatenate([S.speech(6, R, 90) * 0.1, s1, S.speech(6, R, 93) * 0.1, s2]), 21, gain=0.8)
+    eps = 350e-6
+    cam_mp3 = np.interp(np.arange(len(full)) * (1 + eps), np.arange(len(full)), full).astype(np.float32)
+    cam_card(lite, "CAMMP3", cam_mp3, None, creation="2026-11-07T20:00:00Z")
+    # 2) Timed camera against a BWF WAV recorder with real 10:00:00:00 timecode
+    xbwf = S.speech(140, R, 94)
+    wav_card(lite, "SNDBWF", xbwf, "10:00:00:00")
+    cam_bwf_raw = mic(sl(xbwf, 5.0, 120.0), 22)
+    cam_bwf = np.interp(np.arange(len(cam_bwf_raw)) * (1 + 500e-6), np.arange(len(cam_bwf_raw)), cam_bwf_raw).astype(np.float32)
+    S.make_video(os.path.join(lite.root, "CAMBWF", "BWFCLIP.mov"), cam_bwf, R, 25, "10:00:05:00", "2026-11-07T10:00:05Z")
+    S.make_job(os.path.join(lite.root, "CAMBWF"), "CAMBWF", ["BWFCLIP.mov"])
+
+    avsync.sweep()
+    eff = avsync.effective_all()
+    pid = db.one("SELECT id FROM project")["id"]
+    out = os.path.join(lite.root, "out_avid")
+    os.makedirs(out)
+
+    r = nle.run({"target": "avid", "scope": {"kind": "project", "id": pid}, "folder": out, "drift": "correct"})
+    dc_files = [d["file"] for d in r["drift"] if d["corrected"]]
+    assert len(dc_files) == 3, (r["drift"], {k: [(l["aname"], l.get("drift_ppm"), l.get("drift_frames")) for l in v["links"]] for k, v in eff.items()}, {k: v["cands"] for k, v in eff.items()})
+    ale_p = next(f for f in r["files"] if f.endswith(".ale"))
+    lines = open(ale_p, encoding="utf-8").read().splitlines()
+    cols = lines[lines.index("Column") + 1].split("\t")
+    rows = [dict(zip(cols, ln.split("\t"))) for ln in lines[lines.index("Data") + 1:] if ln.strip()]
+    vrows = {rw["Source File"]: rw for rw in rows if rw["Tracks"].startswith("V")}
+    srows = [rw for rw in rows if not rw["Tracks"].startswith("V")]
+    assert set(vrows) == {"CLIP.mov", "BWFCLIP.mov"} and len(srows) == 3, rows
+    # Untimed MP3 camera row: references both corrected WAV copies, zero residual drift, synthetic >= 01:00:00:00 Sound TC
+    vr_mp3 = vrows["CLIP.mov"]
+    mp3_copies = [cp for cp in dc_files if "CLIP.wav" in os.path.basename(cp) and "BWFCLIP" not in os.path.basename(cp)]
+    assert len(mp3_copies) == 2
+    for cp in mp3_copies:
+        assert os.path.basename(cp) in vr_mp3["Sound File"], vr_mp3["Sound File"]
+    assert vr_mp3["Sync Drift"] == "0.00" and vr_mp3["Sound TC"], vr_mp3
+    v_mp3_tc_s = tcm.label_to_seconds(vr_mp3["Sound TC"], FPS)
+    assert v_mp3_tc_s is not None and v_mp3_tc_s >= 3600.0
+    # Timed BWF camera row: preserves the real 10:00:05:xx recorder timecode
+    vr_bwf = vrows["BWFCLIP.mov"]
+    bwf_copy = next(cp for cp in dc_files if "BWFCLIP.wav" in os.path.basename(cp))
+    assert os.path.basename(bwf_copy) in vr_bwf["Sound File"] and vr_bwf["Sync Drift"] == "0.00"
+    v_bwf_tc_s = tcm.label_to_seconds(vr_bwf["Sound TC"], FPS)
+    assert v_bwf_tc_s is not None and abs(v_bwf_tc_s - (10 * 3600 + 5.0)) < 0.2, vr_bwf["Sound TC"]
+    # Each corrected WAV copy has its own ALE row, matching BWF bext time_reference, and frame-exact AutoSync alignment against its camera
+    for sr in srows:
+        cp = sr["File path"]
+        assert cp in dc_files and sr["Source File"] == os.path.basename(cp) and sr["Filetype"] == "WAV"
+        bi = bwf.read(cp)
+        assert bi["tc_samples"] is not None
+        s_tc_s = tcm.label_to_seconds(sr["Start"], FPS)
+        assert abs(bi["start_seconds"] - s_tc_s) <= 0.5 / FPS, (bi["start_seconds"], sr["Start"])
+        cp_pcm = _read_pcm(cp)[:, 0]
+        cam_ref, v_tc_s = (cam_bwf, v_bwf_tc_s) if cp == bwf_copy else (cam_mp3, v_mp3_tc_s)
+        sig0 = s_tc_s - v_tc_s                                                         # where sample 0 of the copy lands in camera time when Avid AutoSyncs by Sound TC
+        at_head = max(0.0, sig0) + 5.0
+        at_tail = sig0 + len(cp_pcm) / float(R) - 10.0
+        assert abs(_delay_s(cam_ref, cp_pcm, at_head, sig0=sig0)) * FPS < 1.0
+        assert abs(_delay_s(cam_ref, cp_pcm, at_tail, sig0=sig0)) * FPS < 1.0
+    assert any("ALE" in w for w in r["warnings"]), r["warnings"]
+
+
+def test_xmeml_and_fcpxml_recheck_pass_when_camera_tracks_rename_angles(lite, monkeypatch):
+    """When a camera's angle name differs from its default label (as happens on every multi-camera folder drop in Sync+, producing '<angle> | <file>' clipitem names across multiple
+    shooting days), the XML and FCPXML re-checks must match every clip and verify every sound offset across all days instead of reporting 'clip ... is not where it should be in the sequence'."""
+    from dit import names
+    monkeypatch.setattr(__import__("dit.config", fromlist=["x"]), "VOLUMES", "/nonexistent-volumes-root")
+    x = S.speech(60, R, 95)
+    wav_card(lite, "SND1", x, "10:00:00:00")
+    S.make_video(os.path.join(lite.root, "CAMA", "CLIPA.mov"), mic(sl(x, 5.0, 30.0), 31), R, 25, "10:00:05:00", "2026-11-07T10:00:05Z")
+    S.make_job(os.path.join(lite.root, "CAMA"), "CAMA", ["CLIPA.mov"], day_date="2026-11-07")
+    S.make_video(os.path.join(lite.root, "CAMB", "CLIPB.mov"), mic(sl(x, 8.0, 30.0), 32), R, 25, "10:00:08:00", "2026-11-08T10:00:08Z")
+    S.make_job(os.path.join(lite.root, "CAMB"), "CAMB", ["CLIPB.mov"], day_date="2026-11-08")
+    avsync.sweep()
+    pid = db.one("SELECT id FROM project")["id"]
+    names.set_name(pid, "angle", names.cam_ref("CAMA"), 0, "copy Cam A")
+    names.set_name(pid, "angle", names.cam_ref("CAMB"), 0, "copy Cam B")
+    out = os.path.join(lite.root, "out_recheck")
+    os.makedirs(out)
+
+    for target in ("resolve", "fcpx"):
+        for drift in ("off", "correct"):
+            r = nle.run({"target": target, "scope": {"kind": "project", "id": pid}, "folder": out, "drift": drift})
+            assert r["checks"]["ok"], (target, drift, r["checks"], r["warnings"])
+            assert len(r["checks"]["items"]) == 2, (target, drift, r["checks"]["items"])
+            assert not any("not where it should be" in w for w in r["warnings"]), r["warnings"]
+

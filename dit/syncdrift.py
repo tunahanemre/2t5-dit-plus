@@ -8,7 +8,7 @@ constant offset, which is what every editing format can carry. The recorder file
 Master sample played at camera time t:  P(t) = (rate + k) t + a_at_v0 - k anchor_s.  Output sample n (camera time n / rate) is the master read at P(n / rate), by a windowed-sinc
 (Kaiser) interpolation, 32 taps, 2048 phases: the error is far below a millisecond and the audio stays in the recorder's channel layout, rate and bit depth."""
 from __future__ import annotations
-import os, re, subprocess
+import math, os, re, subprocess
 try:
     import numpy as np
     HAVE_NP = True
@@ -70,12 +70,17 @@ def geometry(lk):
     return {"n0": n0, "n_out": n_out, "p0": p0, "step": 1.0 + kk, "ppm": float(lk["drift_ppm"]), "anchor_s": anchor}
 
 
-def corrected_link(lk, geo):
+def corrected_link(lk, geo, a_start_s=None):
     """The link as it reads for the copy: the copy's first sample sits at camera sample n0, so the offset is -n0 and it is a constant. The copy's timecode label follows the master's."""
     rate = float(lk["rate"])
-    out = {**lk, "a_at_v0": -int(geo["n0"]), "offset_frames": round(-geo["n0"] / rate * float(lk.get("fps") or 25), 3), "a_dur": geo["n_out"] / rate, "drift_corrected": True, "drift_flag": False,
-           "drift_samples": 0, "drift_frames": 0.0, "drift_ppm_removed": geo["ppm"]}
-    if lk.get("a_start_s") is not None:
+    lo = max(float(lk["seg"][0]), geo["n0"] / rate)
+    hi = min(float(lk["seg"][1]), (geo["n0"] + geo["n_out"]) / rate)
+    seg = [round(lo, 6), round(max(lo, hi), 6)] if hi > lo else list(lk["seg"])
+    out = {**lk, "seg": seg, "a_at_v0": -int(geo["n0"]), "offset_frames": round(-geo["n0"] / rate * float(lk.get("fps") or 25), 3), "a_dur": geo["n_out"] / rate,
+           "drift_corrected": True, "drift_flag": False, "drift_samples": 0, "drift_frames": 0.0, "drift_ppm_removed": geo["ppm"]}
+    if a_start_s is not None:
+        out["a_start_s"] = float(a_start_s)
+    elif lk.get("a_start_s") is not None:
         out["a_start_s"] = float(lk["a_start_s"]) + max(0.0, geo["p0"]) / rate
     return out
 
@@ -120,7 +125,7 @@ def _reader(ff, path, rate, ch, start_sample):
     return subprocess.Popen(power.bg(cmd), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 
 
-def render(src, lk, geo, out_path, chunk=1 << 17):
+def render(src, lk, geo, out_path, chunk=1 << 17, tc_samples=None):
     """Write the corrected copy of `src` to `out_path` (a new file; ffmpeg -n never overwrites). -> (ok, why)."""
     ff = meta.tool("ffmpeg")
     if not ff or not HAVE_NP:
@@ -135,8 +140,9 @@ def render(src, lk, geo, out_path, chunk=1 << 17):
     geo = {**geo, "p0": geo["p0"] + skip}
     first = int(np.floor(geo["p0"])) - TAPS
     start = max(0, first)
+    bext = ["-write_bext", "1", "-metadata", "time_reference=%d" % max(0, int(tc_samples))] if tc_samples is not None else []
     rd = _reader(ff, src, rate, ch, start)
-    wr = subprocess.Popen(power.bg([ff, "-v", "error", "-nostdin", "-n", "-f", "f32le", "-ar", str(rate), "-ac", str(ch), "-i", "-", "-c:a", codec, "-rf64", "auto", out_path]),
+    wr = subprocess.Popen(power.bg([ff, "-v", "error", "-nostdin", "-n", "-f", "f32le", "-ar", str(rate), "-ac", str(ch), "-i", "-", "-c:a", codec, *bext, "-rf64", "auto", out_path]),
                           stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
     buf = np.zeros((0, ch), np.float32)
     buf0 = start
@@ -192,12 +198,42 @@ def _free(folder, name):
     return p
 
 
-def apply(days, folder, stem, warns, log=None):
+def apply(days, folder, stem, warns, log=None, groups=None):
     """For every link that carries a plan (set by nle.collect when the option is `correct`): write the corrected copy into `<folder>/<stem> - drift corrected sound/` and make the link point at it.
+    Multicam group sound entries in `groups` are pointed at the same corrected copies (widened to cover the group span when needed).
     A copy that could not be written leaves the link as it was (the offset of the middle of the take), with a warning. -> [{clip, sound, ppm, frames_over, corrected, file?, why?}] for the result."""
     rows, sub, made = [], os.path.join(folder, _safe(stem) + FOLDER_NAME_SUFFIX), {}
+    grate = 48000.0
+    items_by_key = {it["key"]: it for v in days.values() for it in v}
+    mc_targets = []
+    for g in groups or ():
+        for s in g.get("sound") or ():
+            cands = [(a, idx, lk) for a in g.get("angles") or () for idx, lk in enumerate(a["item"]["links"])
+                     if not lk.get("piece") and (lk.get("job_id"), lk.get("rel")) == (s["ajob"], s["arel"])]
+            if not cands:
+                continue
+            a, idx, lk = max(cands, key=lambda t: (bool(t[2].get("dc_geo")), float(t[2].get("confidence") or 0),
+                                                   float(t[2]["seg"][1]) - float(t[2]["seg"][0]), -t[0]["start_samples"]))
+            if lk.get("dc_geo") is not None:
+                g_lo = -float(a["start_samples"]) / grate
+                g_hi = float(g["span_s"]) - float(a["start_samples"]) / grate
+                lo, hi = float(lk["seg"][0]), float(lk["seg"][1])
+                if g_lo < lo or g_hi > hi:
+                    lk["dc_geo"] = geometry({**lk, "seg": [min(lo, g_lo), max(hi, g_hi)]})
+                mc_targets.append((s, a["item"]["key"], idx, a["start_samples"]))
+    syn_cursor = 3600.0                                                        # 01:00:00:00 base for untimed or negative-TC links so every copy has a valid BWF timecode
     for v in days.values():
         for it in v:
+            planned = [(i, lk, lk["dc_geo"]) for i, lk in enumerate(it["links"]) if not lk.get("piece") and lk.get("dc_geo") is not None]
+            need_syn = any(lk.get("a_start_s") is None or (float(lk["a_start_s"]) + (max(0.0, g_["p0"]) - g_["n0"]) / float(lk["rate"])) < 0.0 for _, lk, g_ in planned)
+            v0_tc_s = None
+            if planned and need_syn:
+                min_off = min(g_["n0"] / float(lk["rate"]) for _, lk, g_ in planned)
+                max_end = max((g_["n0"] + g_["n_out"]) / float(lk["rate"]) for _, lk, g_ in planned)
+                v0_tc_s = math.ceil(max(syn_cursor, -min_off + 60.0) / 60.0) * 60.0
+                syn_cursor = (math.ceil((v0_tc_s + max(float(it.get("dur") or 0.0), max_end) + 60.0) / 60.0) * 60.0)
+                if syn_cursor >= 82800.0:
+                    syn_cursor = 3600.0
             for i, lk in enumerate(it["links"]):
                 if lk.get("piece"):
                     continue
@@ -211,7 +247,13 @@ def apply(days, folder, stem, warns, log=None):
                     row["why"] = "off" if lk.get("dc_off") else ("under %.1f frame" % THRESHOLD_FRAMES)
                     rows.append(row)
                     continue
-                key = (src, round(geo["ppm"], 3), geo["n0"], geo["n_out"])
+                rate = float(lk["rate"])
+                if v0_tc_s is not None:
+                    copy_start_s = v0_tc_s + geo["n0"] / rate
+                else:
+                    copy_start_s = float(lk["a_start_s"]) + max(0.0, geo["p0"]) / rate
+                tc_samples = max(0, int(round(copy_start_s * rate)))
+                key = (src, round(geo["ppm"], 3), geo["n0"], geo["n_out"], tc_samples)
                 if key not in made:
                     if not os.path.isdir(sub):
                         os.makedirs(sub, exist_ok=True)
@@ -221,16 +263,24 @@ def apply(days, folder, stem, warns, log=None):
                                 f.write("2T5 SYNC+ export folder\n")
                     nm = "%s dc %s.wav" % (_safe(os.path.splitext(lk.get("name") or "sound")[0]), _safe(os.path.splitext(it["file"])[0]))
                     p = _free(sub, nm)
-                    ok, why = render(src, lk, geo, p)
+                    ok, why = render(src, lk, geo, p, tc_samples=tc_samples)
                     made[key] = (p, None if ok else why)
                 p, why = made[key]
                 if why:
                     row["why"] = why
                     warns.append("Drift copy of %s for %s could not be written (%s): it is placed by the middle of the take." % (lk.get("name"), it["file"], why))
                 else:
-                    new = corrected_link(lk, geo)
-                    new.update(path=p, name=os.path.basename(p), dc_src=src)
+                    new = corrected_link(lk, geo, a_start_s=tc_samples / rate)
+                    new.update(path=p, name=os.path.basename(p), dc_src=src, dc_synthetic_tc=(v0_tc_s is not None))
                     it["links"][i] = new
                     row.update(corrected=True, file=p)
                 rows.append(row)
+    for s, vkey, idx, start_samples in mc_targets:
+        it = items_by_key.get(vkey)
+        if not it or idx >= len(it["links"]):
+            continue
+        new = it["links"][idx]
+        if new.get("drift_corrected"):
+            s.update(path=new["path"], name=new["name"], a_dur=new["a_dur"], a_start_s=new.get("a_start_s"),
+                     at_samples=int(start_samples - round(new["a_at_v0"] * grate / float(new["rate"]))), drift_corrected=True)
     return rows
