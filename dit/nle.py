@@ -1,5 +1,8 @@
 """Export the synced clips to an editing system: video + the external sound aligned (every linked sound file on its own lane, sequential files end to end), the camera's scratch
 audio kept but disabled/muted, scene / shot / take / notes carried as metadata. One bin (event / folder) and ONE sequence per shooting day; a sync clip per video clip inside it.
+The Sync+ export (spec `sync_plus`) stacks the cameras instead: one video track per camera (a second track for a camera only where two of its clips overlap), every clip at its
+place against the sound it shares with the others, its own sound linked under it; clips that share a sound file sit in one sequence (the day most of them belong to), blocks of
+clips follow one another, and no multicam group, clip or group sequence is written.
 
   fcpx      Final Cut Pro      FCPXML 1.10: <sync-clip> per clip (validated against Apple's DTD), sample-accurate audio offsets
   premiere  Premiere Pro       FCP7 XML (xmeml v5): bin per day, sequence per day, a disabled camera track, one track per sound channel; offsets rounded to frames
@@ -135,8 +138,9 @@ def drift_pieces(item, lk, ac, apath):
     return out
 
 
-def collect(scope, opts=None):
-    """-> ({day label: [item]}, skipped names, meta). item = one synced video clip with its sound links, times in frames of the clip's own rate."""
+def collect(scope, opts=None, sync_plus=False):
+    """-> ({day label: [item]}, skipped names, meta). item = one synced video clip with its sound links, times in frames of the clip's own rate.
+    sync_plus: clips that share a sound file are filed under one day, and no multicam groups are gathered."""
     opts = opts or clean_options({})
     jobs, label = export.scope_jobs(scope)
     only = None
@@ -147,6 +151,24 @@ def collect(scope, opts=None):
     days, skipped, unpaired = {}, [], []
     renamed = False
     drifted = []
+    lane_map, cam_edges = {}, {}
+    if sync_plus:
+        from . import synclanes
+        for pid in sorted({names._project_of(j) for j in jobs} - {None}):
+            lm = synclanes.model(pid)
+            for tr in lm["tracks"]["video"]:
+                for b in tr["clips"]:
+                    lane_map[(b["job_id"], b["rel"])] = (tr["name"] if opts["names"] else tr["label"], tr["pos"])
+            for b in lm["no_track"]:
+                lane_map[(b["job_id"], b["rel"])] = ("No track", 10 ** 6)
+            groups_mc, _mo, _sg = multicam.index(pid)
+            for g in groups_mc.values():
+                by_m = {(m["vjob"], m["vrel"]): m for m in g["members"]}
+                for k_m, m in by_m.items():
+                    for ed in m.get("edges") or ():
+                        wk = tuple(ed["with"])
+                        if wk in by_m:
+                            cam_edges.setdefault(k_m, []).append((wk, float(by_m[wk]["start_samples"] - m["start_samples"]) / GRATE, float(ed.get("conf") or 0)))
     for k, c in sorted(clips.items(), key=lambda kv: (kv[0][0], kv[0][1])):
         if c["kind"] != "video" or c["job_id"] not in jobs or (only is not None and k not in only):
             continue
@@ -191,14 +213,18 @@ def collect(scope, opts=None):
                 links.append(base)
         ix = (links[0].get("ixml") or {}) if links else {}
         ca_n = names.camera_names(c["job_id"], m) if opts["names"] else list(t.get("audio_names") or [])
+        angle_val = names.angle(bk, c["project_id"], names.angle_of(m, c["card"])) if opts["names"] else names.angle_of(m, c["card"])
+        track_pos = None
+        if sync_plus and k in lane_map:
+            angle_val, track_pos = lane_map[k]
         item = {"key": k, "name": os.path.splitext(c["name"])[0], "file": c["name"], "path": _path(c, m), "fps": fps, "w": t.get("width"), "h": t.get("height"), "dur": dur,
                 "dur_frames": int(round(dur * fps)), "tc": label_tc, "drop": drop, "tc_frames": tcm.label_to_frames(label_tc, fps, drop) or 0, "has_audio": bool(t.get("audio")),
                 "audio_ch": int(t.get("audio_channels") or 1), "audio_rate": int(t.get("audio_rate") or 48000), "project_id": c["project_id"], "ca_names": ca_n,
-                "angle": names.angle(bk, c["project_id"], names.angle_of(m, c["card"])) if opts["names"] else names.angle_of(m, c["card"]),
+                "angle": angle_val, "track_pos": track_pos, "cam_edges": cam_edges.get(k) or [],
                 "scene": slatem.get(m, "scene") or ix.get("scene") or "", "shot": slatem.get(m, "shot") or "", "take": slatem.get(m, "take") or ix.get("take") or "",
                 "notes": "; ".join(x for x in (slatem.get(m, "caption"), slatem.get(m, "comment"), ix.get("note")) if x), "circled": slatem.circled(m, ix.get("circled")),
                 "camera": (m.get("camera") or {}).get("label") or "", "roll": m.get("roll") or "", "reel": t.get("reel") or "", "tape": ix.get("tape") or "", "links": links,
-                "card": c["card"], "day": c["day_date"]}
+                "card": (multicam.camera_folder(c)[1] or c["card"]) if sync_plus else c["card"], "day": c["day_date"]}
         try:
             from . import locate_report
             item["keywords"] = locate_report.clip_keywords(c["job_id"], c["rel"])
@@ -215,10 +241,12 @@ def collect(scope, opts=None):
         d = db.one("SELECT sd.n, sd.date FROM job j JOIN shoot_day sd ON sd.id=j.day_id WHERE j.id=?", (c["job_id"],))
         item["day_label"] = "D%02d %s" % (d["n"], d["date"]) if d else "Day"
         days.setdefault(item["day_label"], []).append(item)
+    if sync_plus:
+        days = _days_by_shared_sound(days)
     for v in days.values():
         v.sort(key=lambda i: (i["card"] or "", i["camera"], i["tc_frames"], i["name"]))
         if opts["unsynced_to_end"]:                                   # the export option: clips with no sound linked go after the last synced clip, in their order; synced clips keep their order
-            v.sort(key=lambda i: not i["links"])
+            v.sort(key=lambda i: not (i["links"] or i.get("cam_edges")))
     if opts["one_per_rate"]:                                          # "One sequence per frame rate": a day with several rates becomes one sequence per rate
         nd = {}
         for dl, items in days.items():
@@ -226,7 +254,7 @@ def collect(scope, opts=None):
             for i in items:
                 nd.setdefault(("%s @ %s fps" % (dl, ("%g" % i["fps"]))) if many else dl, []).append(i)
         days = nd
-    groups = export_groups(days, clips, opts) if opts["multicam"] != "off" else []
+    groups = export_groups(days, clips, opts) if (opts["multicam"] != "off" and not sync_plus) else []
     return days, skipped, {"label": label, "unpaired": unpaired, "groups": groups, "renamed": renamed, "drifted": drifted}
 
 
@@ -294,6 +322,193 @@ def export_groups(days, clips, opts):
     return out
 
 
+# ------------------------------------------------------------------------------------------------------------------------------ stacked layout (Sync+)
+def _skey(lk):
+    """The sound file a link points at, as it was before any drift-corrected copy replaced it (the copy keeps the recorder file's job and rel)."""
+    if lk.get("job_id") is not None and lk.get("rel") is not None:
+        return ("f", lk["job_id"], lk["rel"])
+    return ("p", lk.get("dc_src") or lk.get("path"))
+
+
+def _blocks(items):
+    """The items in blocks of clips that share a sound file (or camera-to-camera audio sync), directly or through another clip, in the order of their first item."""
+    parent = list(range(len(items)))
+    by_key = {it["key"]: k for k, it in enumerate(items)}
+
+    def root(k):
+        while parent[k] != k:
+            parent[k] = parent[parent[k]]
+            k = parent[k]
+        return k
+    first = {}
+    for k, it in enumerate(items):
+        for lk in it["links"]:
+            s = _skey(lk)
+            if s in first:
+                a, b = root(first[s]), root(k)
+                if a != b:
+                    parent[max(a, b)] = min(a, b)
+            else:
+                first[s] = k
+        for wk, _ds, _cf in it.get("cam_edges") or ():
+            if wk in by_key:
+                a, b = root(by_key[wk]), root(k)
+                if a != b:
+                    parent[max(a, b)] = min(a, b)
+    out = {}
+    for k, it in enumerate(items):
+        out.setdefault(root(k), []).append(it)
+    return [out[r] for r in sorted(out)]
+
+
+def _days_by_shared_sound(days):
+    """Clips that share a sound file go into ONE sequence even when their cameras were filed under different days (a camera with a wrong clock): the day most of them belong to
+    (a tie: the day listed first)."""
+    order = list(days)
+    items = [i for v in days.values() for i in v]
+    target = {}
+    for b in _blocks(items):
+        count = {}
+        for it in b:
+            count[it["day_label"]] = count.get(it["day_label"], 0) + 1
+        dl = max(order, key=lambda d: (count.get(d, 0), -order.index(d)))
+        for it in b:
+            target[id(it)] = dl
+    out = {}
+    for dl in order:
+        mine = [it for it in items if target[id(it)] == dl]
+        if mine:
+            for it in mine:
+                it["day_label"] = dl
+            out[dl] = mine
+    return out
+
+
+def _start_vs_sound(lk, geo=None):
+    """Seconds from the first sample of the sound (`geo` reference copy when planned, else recorder file) to the clip's first frame."""
+    if lk.get("piece"):
+        return float(lk["a_at_v0"]) / float(lk["rate"])
+    return syncdrift.start_vs_sound(lk, geo)
+
+
+def _place_block(block):
+    """{id(item): seconds from the block's first frame}: every clip at its place against the sound files it shares with the others (or camera-to-camera edges when no recorder sound is
+    shared). For each shared sound, sync points are mapped onto the best reference camera's timeline when drift correction is planned, so early, full-length, and late clips line up
+    vertically across the whole song. Strongest shared-sound links are followed first."""
+    if len(block) == 1:
+        return {id(block[0]): 0.0}
+    s_cands = {}
+    for it in block:
+        for lk in it["links"]:
+            if not lk.get("piece"):
+                s_cands.setdefault(_skey(lk), []).append((it, lk))
+    s_geo = {}
+    s_ncam = {}
+    for s, cands in s_cands.items():
+        s_ncam[s] = len({id(it) for it, _ in cands})
+        _, lk_ref = max(cands, key=lambda t: (bool(t[1].get("dc_geo")), float(t[1].get("confidence") or 0), float(t[1]["seg"][1]) - float(t[1]["seg"][0])))
+        s_geo[s] = lk_ref.get("dc_geo")
+    edges = {}
+    by_key = {it["key"]: it for it in block}
+    cam_adj = {}
+    for it in block:
+        best = {}
+        for lk in it["links"]:
+            s = _skey(lk)
+            w = (0 if lk.get("piece") else 1, float(lk.get("confidence") or 0), float(lk["seg"][1]) - float(lk["seg"][0]))
+            if s not in best or w > best[s][0]:
+                best[s] = (w, lk)
+        edges[id(it)] = {s: ((2, s_ncam.get(s, 1), 1 if s_geo.get(s) is not None else 0, w[1], w[2]), _start_vs_sound(lk, s_geo.get(s)))
+                         for s, (w, lk) in best.items()}
+        for wk, d_s, conf in it.get("cam_edges") or ():
+            if wk in by_key:
+                cam_adj.setdefault(id(it), []).append((id(by_key[wk]), d_s, (1, 0, 0, conf, 0.0)))
+    pos, snd = {id(block[0]): 0.0}, {}
+    while len(pos) < len(block):
+        cand = None
+        for it in block:
+            u = id(it)
+            for s, (w, sv) in edges[u].items():
+                if u in pos and s not in snd:
+                    c = (w, "s", s, pos[u] - sv)
+                elif u not in pos and s in snd:
+                    c = (w, "v", u, snd[s] + sv)
+                else:
+                    continue
+                if cand is None or c[0] > cand[0]:
+                    cand = c
+            if u in pos:
+                for v_id, d_s, w in cam_adj.get(u, ()):
+                    if v_id not in pos:
+                        c = (w, "v", v_id, pos[u] + d_s)
+                        if cand is None or c[0] > cand[0]:
+                            cand = c
+        if cand is None:                                                                     # cannot happen inside one block; a safe end anyway
+            for it in block:
+                pos.setdefault(id(it), 0.0)
+            break
+        (snd if cand[1] == "s" else pos)[cand[2]] = cand[3]
+    base = min(pos.values())
+    return {k: v - base for k, v in pos.items()}
+
+
+def stack_layout(days):
+    """Where every clip sits in its day's stacked sequence (Sync+). -> {day: {fps, tracks: [name], track: {id(item): index}, start_s: {id(item): s}, start: {id(item): sequence
+    frame}, length: {id(item): sequence frames}, frames}}. One video track per camera (its angle name), in the camera lane order (or first appearance); a camera gets a second (third ...)
+    track only where two of its clips overlap. Blocks of clips that share a sound file follow one another. Read the links BEFORE drift correction replaces them."""
+    out = {}
+    for dl, items in days.items():
+        fps = seq_rate(items)
+        start_s, cursor = {}, 0.0
+        for b in _blocks(items):
+            rel = _place_block(b)
+            for it in b:
+                start_s[id(it)] = cursor + rel[id(it)]
+            cursor = max(start_s[id(it)] + it["dur_frames"] / float(it["fps"]) for it in b)
+        start = {id(it): int(round(start_s[id(it)] * fps)) for it in items}
+        length = {id(it): max(1, int(round(it["dur_frames"] / float(it["fps"]) * fps))) for it in items}
+        cam_ord = {}
+        for idx, it in enumerate(items):
+            tp = it.get("track_pos")
+            rk = (0, tp, idx) if tp is not None else (1, idx, idx)
+            if it["angle"] not in cam_ord or rk < cam_ord[it["angle"]]:
+                cam_ord[it["angle"]] = rk
+        cams = sorted(cam_ord, key=lambda c: cam_ord[c])
+        tracks, track = [], {}
+        for cam in cams:
+            subs = []                                                                        # [end frame, track index] per track of this camera
+            for it in sorted((it for it in items if it["angle"] == cam), key=lambda it: start[id(it)]):
+                sub = next((s for s in subs if s[0] <= start[id(it)]), None)
+                if sub is None:
+                    nm = str(cam or "Camera")
+                    sub = [0, len(tracks)]
+                    tracks.append(nm if not subs else "%s %d" % (nm, len(subs) + 1))
+                    subs.append(sub)
+                sub[0] = start[id(it)] + length[id(it)]
+                track[id(it)] = sub[1]
+        out[dl] = {"fps": fps, "tracks": tracks, "track": track, "start_s": start_s, "start": start, "length": length,
+                   "frames": max(start[id(it)] + length[id(it)] for it in items)}
+    return out
+
+
+def _seq_layout(days):
+    """The day sequence of the DIT+ export: ONE picture track (named for its camera when there is only one), the clips end to end in their order."""
+    out = {}
+    for dl, items in days.items():
+        fps = seq_rate(items)
+        angles = []
+        for i in items:
+            if i["angle"] not in angles:
+                angles.append(i["angle"])
+        start, length, pos = {}, {}, 0
+        for i in items:
+            length[id(i)] = max(1, int(round(i["dur_frames"] / float(i["fps"]) * fps)))          # a clip's length in SEQUENCE frames (equal to dur_frames at the sequence rate)
+            start[id(i)] = pos
+            pos += length[id(i)]
+        out[dl] = {"fps": fps, "tracks": [angles[0] if len(angles) == 1 else "Picture"], "track": {id(i): 0 for i in items}, "start": start, "length": length, "frames": pos}
+    return out
+
+
 def sound_tc_label(item, lk):
     """Timecode of the sound at the clip's first frame, written at the clip's frame rate: the 'Sound TC' Avid wants."""
     if lk.get("a_start_s") is None:
@@ -329,7 +544,8 @@ def _role(name):
     return "dialogue." + (re.sub(r"[^\w '-]", "", str(name or "")).strip() or "track")      # a role path: "." splits sub-roles and "," separates roles, so those two are dropped here (the full name is on the clip and the angle)
 
 
-def fcpxml(days, title="2T5 DIT+", groups=None):
+def fcpxml(days, title="2T5 DIT+", groups=None, layout=None):
+    """`layout` (stack_layout, Sync+): each day's project stacks the cameras as connected lanes over an empty storyline, and `groups` is not used."""
     groups = groups or []
     root = ET.Element("fcpxml", version="1.10")
     res = ET.SubElement(root, "resources")
@@ -377,11 +593,14 @@ def fcpxml(days, title="2T5 DIT+", groups=None):
     def note_of(i):
         return " · ".join(x for x in (("Angle " + i["angle"]) if i.get("angle_renamed") else "", ("Scene " + i["scene"]) if i["scene"] else "", ("Shot " + i["shot"]) if i["shot"] else "", ("Take " + i["take"]) if i["take"] else "", "CIRCLED" if i["circled"] else "", i["notes"]) if x)
 
-    def sync_clip(parent, i, offset_fr):
+    def sync_clip(parent, i, offset_fr, lane=None, offset_s=None):
+        """`offset_fr`: frames of the clip's rate on the parent's timeline, or `offset_s` (seconds, a Fraction); `lane`: the stacked track above the primary storyline."""
         fd = _fd(i["fps"])
         start = Fraction(i["tc_frames"]) * fd
-        sc = ET.SubElement(parent, "sync-clip", name=("%s | %s" % (i["angle"], i["name"])) if i.get("angle_renamed") else i["name"], offset=_t(Fraction(offset_fr) * fd), start=_t(start), duration=_t(Fraction(i["dur_frames"]) * fd), tcStart=_t(start),
-                           tcFormat="DF" if i["drop"] else "NDF")
+        sc = ET.SubElement(parent, "sync-clip", name=("%s | %s" % (i["angle"], i["name"])) if i.get("angle_renamed") else i["name"], offset=_t(offset_s if offset_s is not None else Fraction(offset_fr) * fd),
+                           start=_t(start), duration=_t(Fraction(i["dur_frames"]) * fd), tcStart=_t(start), tcFormat="DF" if i["drop"] else "NDF")
+        if lane is not None:
+            sc.set("lane", str(lane))
         nt = note_of(i)
         if nt:
             ET.SubElement(sc, "note").text = nt
@@ -466,6 +685,18 @@ def fcpxml(days, title="2T5 DIT+", groups=None):
         ev = ET.SubElement(lib, "event", name=dl)
         for i in items:                                                                      # the bin: every synced clip
             sync_clip(ev, i, 0)
+        if layout is not None:                                                               # Sync+: the cameras stacked, each clip at its place against the shared sound
+            lay = layout[dl]
+            proj = ET.SubElement(ev, "project", name=dl + " sequence")
+            first = next(i for i in items if i["fps"] == seq_rate(items))
+            sfd = _fd(first["fps"])
+            tot = max(Fraction(lay["start"][id(i)]) * sfd + Fraction(i["dur_frames"]) * _fd(i["fps"]) for i in items)
+            seq = ET.SubElement(proj, "sequence", format=fmt(first), duration=_t(tot), tcStart=_t(Fraction(tcm.label_to_frames(SEQ_START, first["fps"], first["drop"] and tcm.nominal(first["fps"]) in (30, 60)) or 0) * sfd),
+                                tcFormat="DF" if first["drop"] else "NDF", audioLayout="stereo", audioRate="48k")
+            gap = ET.SubElement(ET.SubElement(seq, "spine"), "gap", name="Gap", offset="0s", start="0s", duration=_t(tot))     # an empty storyline: every camera is a connected lane above it
+            for i in sorted(items, key=lambda i: (lay["track"][id(i)], lay["start"][id(i)])):
+                sync_clip(gap, i, 0, lane=lay["track"][id(i)] + 1, offset_s=Fraction(lay["start"][id(i)]) * sfd)
+            continue
         dgroups = [g for g in groups if g["day"] == dl]
         built = [(g,) + mc_media(g) for g in dgroups]
         for g, mid, ids, sids in built:                                                      # the bin: every multicam clip
@@ -535,10 +766,10 @@ def _seq_tc(sq, fps, drop):
     _tcel(sq, fps, tcm.frames_to_label(n, fps, d), d, n)
 
 
-def xmeml(days, title="2T5 DIT+", groups=None, track_attr=False, opts=None):
+def xmeml(days, title="2T5 DIT+", groups=None, track_attr=False, opts=None, layout=None):
     opts = opts or {}
     omit_cam = bool(opts.get("omit_camera_sound"))
-    groups = groups or []
+    groups = [] if layout is not None else (groups or [])
     root = ET.Element("xmeml", version="5")
     prj = ET.SubElement(root, "project")
     ET.SubElement(prj, "name").text = title
@@ -585,7 +816,8 @@ def xmeml(days, title="2T5 DIT+", groups=None, track_attr=False, opts=None):
             ET.SubElement(cm, "mastercomment3").text = "Objects (AI-estimated): " + ", ".join(i["keywords"])
 
     for dl, items in days.items():
-        fps = seq_rate(items)                                                       # the most common rate of the day, not the first clip's
+        lay = layout[dl] if layout is not None else None
+        fps = lay["fps"] if lay is not None else seq_rate(items)                    # the most common rate of the day, not the first clip's
         # master clips in the day's bin (video file with its own camera audio)
         bin_ = ET.SubElement(kids, "bin")
         ET.SubElement(bin_, "name").text = dl
@@ -593,7 +825,7 @@ def xmeml(days, title="2T5 DIT+", groups=None, track_attr=False, opts=None):
         sq = ET.SubElement(kids, "sequence", id="seq-%s" % re.sub(r"\W", "", dl))
         ET.SubElement(sq, "name").text = dl + " sequence"
         dseq = {id(i): max(1, int(round(i["dur_frames"] / float(i["fps"]) * fps))) for i in items}          # a clip's length in SEQUENCE frames (equal to dur_frames at the sequence rate)
-        tot = sum(dseq.values())
+        tot = lay["frames"] if lay is not None else sum(dseq.values())
         ET.SubElement(sq, "duration").text = str(tot)
         _rate(sq, fps)
         _seq_tc(sq, fps, items[0]["drop"])
@@ -603,6 +835,90 @@ def xmeml(days, title="2T5 DIT+", groups=None, track_attr=False, opts=None):
         _rate(vf, fps)
         ET.SubElement(vf, "width").text = str(items[0]["w"] or 1920)
         ET.SubElement(vf, "height").text = str(items[0]["h"] or 1080)
+        if lay is not None:
+            ntr = len(lay["tracks"])
+            vtracks = [_track_el(vid, nm, track_attr) for nm in lay["tracks"]]      # one picture track per camera, named for it, stacked
+            aud = ET.SubElement(media, "audio")
+            ET.SubElement(aud, "numOutputChannels").text = "2"
+            ET.SubElement(ET.SubElement(aud, "format"), "samplecharacteristics").append(_leaf("depth", "24"))
+            on_tr = [sorted((i for i in items if lay["track"][id(i)] == t), key=lambda i: lay["start"][id(i)]) for t in range(ntr)]
+            tracks = []
+            cid = [0]
+            for t in range(ntr):
+                si = len(tracks)
+                tracks.append(_track_el(aud, "Camera scratch" if ntr == 1 else "%s scratch" % lay["tracks"][t], track_attr))
+                tracks[si].set("MZ.TrackTargeted", "0")
+                a_subs = {}                                                         # key -> [[end_frame, base_track_idx, nch], ...]
+                for idx, i in enumerate(on_tr[t]):
+                    d = i["dur_frames"]
+                    ds = lay["length"][id(i)]
+                    pos = lay["start"][id(i)]
+                    cid[0] += 1
+                    vclip = ET.SubElement(vtracks[t], "clipitem", id="clipitem-%d" % cid[0])
+                    ET.SubElement(vclip, "name").text = i.get("shown_as") or i["file"]
+                    ET.SubElement(vclip, "enabled").text = "TRUE"
+                    ET.SubElement(vclip, "duration").text = str(d)
+                    _rate(vclip, i["fps"])
+                    ET.SubElement(vclip, "start").text = str(pos)
+                    ET.SubElement(vclip, "end").text = str(pos + ds)
+                    ET.SubElement(vclip, "in").text = "0"
+                    ET.SubElement(vclip, "out").text = str(d)
+                    file_el(vclip, "v:" + i["path"], i["file"], i["path"], i["fps"], "video", frames=d, tc=i["tc"], drop=i["drop"], tcf=i["tc_frames"], w=i["w"], h=i["h"],
+                            channels=(i["audio_ch"] if i["has_audio"] else 0), bits=16, rate=i["audio_rate"], reel=i.get("reel") or i.get("roll") or None)
+                    logging(vclip, i)
+                    vid_cid = cid[0]
+                    if i["has_audio"] and not (omit_cam and not i.get("scratch_only")):
+                        cid[0] += 1
+                        sc = ET.SubElement(tracks[si], "clipitem", id="clipitem-%d" % cid[0])
+                        ET.SubElement(sc, "name").text = i["file"] + " (camera scratch)"
+                        ET.SubElement(sc, "enabled").text = "TRUE" if (i.get("scratch_only") and i.get("link_mode") != "dailies") else "FALSE"
+                        ET.SubElement(sc, "duration").text = str(d)
+                        _rate(sc, i["fps"])
+                        for tag, v in (("start", pos), ("end", pos + ds), ("in", 0), ("out", d)):
+                            ET.SubElement(sc, tag).text = str(v)
+                        file_el(sc, "v:" + i["path"], i["file"], i["path"], i["fps"], "video", frames=d)
+                        st = ET.SubElement(sc, "sourcetrack")
+                        ET.SubElement(st, "mediatype").text = "audio"
+                        ET.SubElement(st, "trackindex").text = "1"
+                    for lk in i["links"]:
+                        lo, hi = lk["seg"]
+                        s0 = pos + int(round(lo * fps))
+                        n = max(1, int(round(hi * fps)) - int(round(lo * fps)))
+                        n_src = max(1, int(round(hi * i["fps"])) - int(round(lo * i["fps"])))
+                        src_in = int(round((lo + lk["a_at_v0"] / lk["rate"]) * i["fps"]))
+                        afr = int(round(lk["a_dur"] * i["fps"]))
+                        akey = (lk.get("lane", 1), lk.get("fam_idx", 0))
+                        subs = a_subs.setdefault(akey, [])
+                        sub = next((sb for sb in subs if sb[0] <= s0 and sb[2] >= lk["channels"]), None)
+                        if sub is None:
+                            bidx = len(tracks)
+                            for ch in range(1, lk["channels"] + 1):
+                                nm_t = lk["ch_names"][ch - 1] if len(lk.get("ch_names") or []) >= ch else "Tr%d" % ch
+                                tracks.append(_track_el(aud, nm_t, track_attr))
+                            sub = [0, bidx, lk["channels"]]
+                            subs.append(sub)
+                        sub[0] = s0 + n
+                        for ch in range(1, lk["channels"] + 1):
+                            cid[0] += 1
+                            ci = ET.SubElement(tracks[sub[1] + ch - 1], "clipitem", id="clipitem-%d" % cid[0])
+                            nm = lk["ch_names"][ch - 1] if len(lk.get("ch_names") or []) >= ch else "Tr%d" % ch
+                            ET.SubElement(ci, "name").text = "%s %s" % (lk["name"], nm)
+                            ET.SubElement(ci, "enabled").text = "TRUE" if (lk["ch_on"][ch - 1] if len(lk.get("ch_on") or []) >= ch else True) else "FALSE"
+                            ET.SubElement(ci, "duration").text = str(afr)
+                            _rate(ci, i["fps"])
+                            for tag, v in (("start", s0), ("end", s0 + n), ("in", src_in), ("out", src_in + n_src)):
+                                ET.SubElement(ci, tag).text = str(v)
+                            file_el(ci, "a:" + lk["path"], lk["name"], lk["path"], i["fps"], "audio", frames=afr, tc=sound_tc_label(i, {**lk, "a_at_v0": 0}) or None, drop=i["drop"], tcf=0,
+                                    channels=lk["channels"], bits=lk["bits"], rate=lk["rate"])
+                            st = ET.SubElement(ci, "sourcetrack")
+                            ET.SubElement(st, "mediatype").text = "audio"
+                            ET.SubElement(st, "trackindex").text = str(ch)
+                            lg = ET.SubElement(ci, "link")
+                            ET.SubElement(lg, "linkclipref").text = "clipitem-%d" % vid_cid
+                            ET.SubElement(lg, "mediatype").text = "video"
+                            ET.SubElement(lg, "trackindex").text = str(t + 1)
+                            ET.SubElement(lg, "clipindex").text = str(idx + 1)
+            continue
         angles_in_day = []
         for i in items:
             if i["angle"] not in angles_in_day:
@@ -851,14 +1167,84 @@ def edl(days, title="2T5 DIT+", reelmap=None):
 
 
 # ------------------------------------------------------------------------------------------------------------------------------ AAF (best effort, pyaaf2)
-def aaf(days, path):
-    """A linked-media AAF (composition with a video slot and one audio slot per sound channel, source clips pointing at the files by URL). pyaaf2 only; returns True/False."""
+def aaf(days, path, layout=None):
+    """A linked-media AAF (composition with a video slot and one audio slot per sound channel, source clips pointing at the files by URL; when `layout` is given, one picture slot
+    per stacked camera track with each clip at its synced position). pyaaf2 only; returns True/False."""
     try:
         import aaf2
     except ImportError:
         return False
     with aaf2.open(path, "w") as f:
         for dl, items in days.items():
+            if layout is not None:
+                lay = layout[dl]
+                fps = lay["fps"]
+                rate = Fraction(tcm.exact(fps)).limit_denominator(1001)
+                comp = f.create.CompositionMob(_xml_text(dl + " sequence"))
+                f.content.mobs.append(comp)
+                for t, tname in enumerate(lay["tracks"]):
+                    vslot = comp.create_picture_slot(rate)
+                    try:
+                        vslot.name = _xml_text(tname)
+                    except Exception:
+                        pass
+                    vseq = f.create.Sequence(media_kind="picture")
+                    vslot.segment = vseq
+                    vfilled = 0
+                    aslots = {}
+                    for i in sorted((i for i in items if lay["track"][id(i)] == t), key=lambda i: lay["start"][id(i)]):
+                        pos = lay["start"][id(i)]
+                        mm = f.create.MasterMob(_xml_text(i["name"]))
+                        sm = f.create.SourceMob(_xml_text(i["file"]))
+                        f.content.mobs.append(mm)
+                        f.content.mobs.append(sm)
+                        desc = f.create.ImportDescriptor()
+                        loc = f.create.NetworkLocator()
+                        loc["URLString"].value = _url(i["path"])
+                        desc["Locator"].append(loc)
+                        sm.descriptor = desc
+                        sm.create_picture_slot(rate)
+                        sm.slots[0].segment.length = i["dur_frames"]
+                        ms = mm.create_picture_slot(rate)
+                        ms.segment = f.create.SourceClip(media_kind="picture", length=i["dur_frames"], start=0, mob_id=sm.mob_id, slot_id=sm.slots[0].slot_id)
+                        if pos > vfilled:
+                            vseq.components.append(f.create.Filler("picture", pos - vfilled))
+                        vseq.components.append(f.create.SourceClip(media_kind="picture", length=lay["length"][id(i)], start=0, mob_id=mm.mob_id, slot_id=ms.slot_id))
+                        vfilled = pos + lay["length"][id(i)]
+                        for lk in i["links"]:
+                            lo, hi = lk["seg"]
+                            start_f = pos + int(round(lo * fps))
+                            n = max(1, int(round(hi * fps)) - int(round(lo * fps)))
+                            src_in = int(round((lo + lk["a_at_v0"] / lk["rate"]) * fps))
+                            for ch in range(1, lk["channels"] + 1):
+                                key = (lk.get("lane", 1), lk.get("fam_idx", 0), ch)
+                                subs = aslots.setdefault(key, [])
+                                sub = next((sb for sb in subs if sb[1] <= start_f), None)
+                                if sub is None:
+                                    sl = comp.create_sound_slot(rate)
+                                    try:
+                                        sl.name = _xml_text((lk.get("ch_names") or [])[ch - 1])
+                                    except Exception:
+                                        pass
+                                    seq = f.create.Sequence(media_kind="sound")
+                                    sl.segment = seq
+                                    sub = [seq, 0]
+                                    subs.append(sub)
+                                seq, filled = sub
+                                if start_f > filled:
+                                    seq.components.append(f.create.Filler("sound", start_f - filled))
+                                smob = f.create.SourceMob(_xml_text(lk["name"]))
+                                f.content.mobs.append(smob)
+                                d2 = f.create.ImportDescriptor()
+                                l2 = f.create.NetworkLocator()
+                                l2["URLString"].value = _url(lk["path"])
+                                d2["Locator"].append(l2)
+                                smob.descriptor = d2
+                                smob.create_sound_slot(rate)
+                                smob.slots[0].segment.length = int(round(lk["a_dur"] * fps))
+                                seq.components.append(f.create.SourceClip(media_kind="sound", length=n, start=max(0, src_in), mob_id=smob.mob_id, slot_id=smob.slots[0].slot_id))
+                                sub[1] = start_f + n
+                continue
             fps = items[0]["fps"]
             rate = Fraction(tcm.exact(fps)).limit_denominator(1001)
             comp = f.create.CompositionMob(_xml_text(dl + " sequence"))
@@ -930,7 +1316,8 @@ def run(spec):
     if why:
         raise ValueError(why)
     opts = clean_options(spec)
-    days, skipped, info = collect(spec["scope"], opts)
+    sync_plus = bool(spec.get("sync_plus"))
+    days, skipped, info = collect(spec["scope"], opts, sync_plus=sync_plus)
     if spec.get("path_prefix"):
         _rewrite_prefix(days, info.get("groups") or [], spec["path_prefix"])
     if not days:
@@ -938,6 +1325,7 @@ def run(spec):
     warns = []
     stem = re.sub(r"[^\w .,()+-]+", "_", info["label"]).strip(" .") or "export"
     stem = export._safe(stem) if hasattr(export, "_safe") else stem
+    layout = stack_layout(days) if sync_plus else None
     groups_all = info.get("groups") or []
     drift_rows = []
     if opts["drift"] == "correct":
@@ -987,12 +1375,12 @@ def run(spec):
     files = []
     reel_map = {}
     if target == "fcpx":
-        files.append(export._write(folder, "%s - Final Cut Pro.fcpxml" % stem, fcpxml(days, groups=g_fcpx)))
+        files.append(export._write(folder, "%s - Final Cut Pro.fcpxml" % stem, fcpxml(days, groups=g_fcpx, layout=layout)))
     elif target in ("premiere", "resolve"):
         if target == "resolve" and spec.get("resolve_flavor") == "fcpxml":
-            files.append(export._write(folder, "%s - Resolve.fcpxml" % stem, fcpxml(days, groups=g_fcpx)))
+            files.append(export._write(folder, "%s - Resolve.fcpxml" % stem, fcpxml(days, groups=g_fcpx, layout=layout)))
         else:
-            files.append(export._write(folder, "%s - %s.xml" % (stem, "Premiere" if target == "premiere" else "Resolve"), xmeml(days, groups=g_tracks, track_attr=bool(opts["track_attr"]), opts=opts)))
+            files.append(export._write(folder, "%s - %s.xml" % (stem, "Premiere" if target == "premiere" else "Resolve"), xmeml(days, groups=g_tracks, track_attr=bool(opts["track_attr"]), opts=opts, layout=layout)))
         warns.append("FCP7 XML carries whole frames: a sub-frame sound offset is rounded to the nearest frame (the Final Cut Pro export keeps the exact sample)")
     elif target == "edl":
         files.append(export._write(folder, "%s.edl" % stem, edl(days, reelmap=reel_map)))
@@ -1000,15 +1388,16 @@ def run(spec):
     elif target == "avid":
         data, w = ale.build(export.scope_jobs(spec["scope"])[0], {"groups": ["general", "slate", "format", "user", "objects", "audio", "file", "sync", "sound", "production"], "match": "source_file",
                                                                     **({"only": {int(k): set(v) for k, v in (_only(spec["scope"]) or {}).items()}} if spec["scope"].get("kind") == "clip" else {}),
-                                                                    "unsynced_to_end": bool(opts["unsynced_to_end"]), "sync_days": days})
+                                                                    "unsynced_to_end": bool(opts["unsynced_to_end"]), "sync_days": days, "sync_plus": sync_plus})
         files.append(export._write(folder, "%s.ale" % stem, data))
         warns += w
         if any(r["corrected"] for r in drift_rows):
             syn_tc = any(lk.get("dc_synthetic_tc") for v in days.values() for i in v for lk in i["links"] if lk.get("drift_corrected"))
             raw_no_tc = [i["file"] for v in days.values() for i in v for lk in i["links"] if not lk.get("piece") and not lk.get("drift_corrected") and lk.get("a_start_s") is None]
+            grp_tail = "where the cameras are stacked on their own tracks, to line the cameras up" if sync_plus else "or the Multicam Group / Angle Offset columns to group cameras"
             msg = ("ALE is a bin metadata log (not an assembled sequence) with whole-frame Sound TC: link or import the video files and the corrected WAV copies, merge the ALE, and run Avid AutoSync by Sound TC "
-                   "(each corrected WAV copy embeds matching BWF timecode%s; because each drifting camera has its own resampled WAV copy, use the companion AAF or the Multicam Group / Angle Offset columns to group cameras)."
-                   % ("; where a sound file had no timecode, a non-overlapping Sound TC starting at 01:00:00:00 was assigned per clip" if syn_tc else ""))
+                   "(each corrected WAV copy embeds matching BWF timecode%s; because each drifting camera has its own resampled WAV copy, use the companion AAF, %s)."
+                   % ("; where a sound file had no timecode, a non-overlapping Sound TC starting at 01:00:00:00 was assigned per clip" if syn_tc else "", grp_tail))
             if raw_no_tc:
                 msg += " Uncorrected links to untimed audio (%s) keep no source timecode because originals are never modified; their frame offset is in Sync Offset and placed in the AAF." % ", ".join(raw_no_tc[:5])
             warns.append(msg)
@@ -1019,7 +1408,7 @@ def run(spec):
         else:
             target_p = export._write(folder, "%s.aaf" % stem, b"")          # a free name in the folder; pyaaf2 then fills it (the package never deletes anything)
             try:
-                aaf(days, target_p)
+                aaf(days, target_p, layout=layout)
                 files.append(target_p)
                 warns.append("AAF: linked media written with pyaaf2; it has NOT been imported into Avid Media Composer, so treat it as untested until it is")
             except Exception as e:

@@ -53,17 +53,39 @@ def check_xmeml(path, days):
             continue
         tb = float(seq.findtext("rate/timebase") or 25)
         seq_fps = tb * 1000.0 / 1001.0 if (seq.findtext("rate/ntsc") or "").upper() == "TRUE" else tb
-        vtrack = seq.find("media/video/track")
-        vlist = vtrack.findall("clipitem")                      # written in the same order as the items (two cameras can have clips of the same name)
+        vlist = list(seq.findall("media/video/track/clipitem"))
         if len(vlist) != len(its):
             problems.append("sequence %s has %d clips, the export holds %d" % (dl, len(vlist), len(its)))
+        used_vc = set()
         for idx, it in enumerate(its):
-            vc = vlist[idx] if idx < len(vlist) else None
-            f_el = byid_file(root, vc.find("file")) if vc is not None and vc.find("file") is not None else None
             want_names = {it["file"], it.get("shown_as") or it["file"]}
+            vc = None
+            if idx < len(vlist) and id(vlist[idx]) not in used_vc:
+                cand = vlist[idx]
+                cf = byid_file(root, cand.find("file")) if cand.find("file") is not None else None
+                cpath = _file_path(cf.findtext("pathurl")) if cf is not None else None
+                if cand.findtext("name") in want_names and (cf is None or cf.findtext("name") == it["file"]) and (not cpath or not it.get("path") or cpath == it["path"]):
+                    vc = cand
+            if vc is None:
+                for match_path in (True, False):
+                    for cand in vlist:
+                        if id(cand) in used_vc or cand.findtext("name") not in want_names:
+                            continue
+                        cf = byid_file(root, cand.find("file")) if cand.find("file") is not None else None
+                        cpath = _file_path(cf.findtext("pathurl")) if cf is not None else None
+                        if match_path and cpath and it.get("path") and cpath == it["path"]:
+                            vc = cand
+                            break
+                        if not match_path and cf is not None and cf.findtext("name") == it["file"]:
+                            vc = cand
+                            break
+                    if vc is not None:
+                        break
+            f_el = byid_file(root, vc.find("file")) if vc is not None and vc.find("file") is not None else None
             if vc is None or vc.findtext("name") not in want_names or (f_el is not None and f_el.findtext("name") != it["file"]):
                 problems.append("clip %s is not where it should be in the sequence" % it["file"])
                 continue
+            used_vc.add(id(vc))
             vstart = int(vc.findtext("start"))
             vid = vc.get("id")
             linked = [c for c in seq.findall("media/audio/track/clipitem") if (c.findtext("link/linkclipref") or "") == vid]
@@ -140,8 +162,20 @@ def check_fcpxml(path, days):
         scs = []
         for ev in evs:
             ev_scs = list(ev.findall("sync-clip"))
-            sp_scs = list(ev.findall("project/sequence/spine/sync-clip"))
-            scs += ev_scs if ev_scs else sp_scs
+            sp_scs = list(ev.findall("project/sequence/spine/sync-clip")) + list(ev.findall("project/sequence/spine/gap/sync-clip"))
+            scs += sp_scs if (sp_scs and len(sp_scs) >= len(ev_scs)) else (ev_scs or sp_scs)
+            for gap in ev.findall("project/sequence/spine/gap"):
+                by_lane = {}
+                for gsc in gap.findall("sync-clip"):
+                    by_lane.setdefault(gsc.get("lane") or "0", []).append(gsc)
+                for ln, lscs in by_lane.items():
+                    prev_end, prev_nm = None, None
+                    for gsc in sorted(lscs, key=lambda x: _tsec(x.get("offset"))):
+                        s0 = _tsec(gsc.get("offset"))
+                        e0 = s0 + _tsec(gsc.get("duration"))
+                        if prev_end is not None and s0 < prev_end:
+                            problems.append("lane %s: %s overlaps %s on one track" % (ln, gsc.get("name"), prev_nm))
+                        prev_end, prev_nm = e0, gsc.get("name")
     else:
         scs = list(root.iter("sync-clip"))
     for sc in scs:

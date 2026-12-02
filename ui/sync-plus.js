@@ -316,7 +316,7 @@
     });
     async function run() {
       if (!X.folder.trim()) { ui.hint.textContent = 'Choose a folder first.'; ui.hint.classList.add('bad'); ui.folder.focus(); return; }
-      const d = P.lanes.state().d, body = { target: X.target, scope: X.scope, clips: X.scope === 'selected' ? [...P.lanes.state().sel] : undefined, folder: X.folder.trim(), media: d.media_mode, multicam: d.multicam, track_attr: true,
+      const d = P.lanes.state().d, body = { target: X.target, scope: X.scope, clips: X.scope === 'selected' ? [...P.lanes.state().sel] : undefined, folder: X.folder.trim(), media: d.media_mode, track_attr: true,
         omit_camera_sound: X.omit, drift: X.drift ? 'correct' : 'off', one_per_rate: X.perRate, unsynced_to_end: X.unsyncedEnd, resolve_flavor: X.target === 'resolve' ? X.flavor : undefined };
       let r; try { r = await SPW.exportStart(body); } catch (e) { ui.hint.textContent = e.message || 'Could not export there.'; ui.hint.classList.add('bad'); ui.folder.focus(); return; }
       if (r.error) { ui.hint.textContent = r.error; ui.hint.classList.add('bad'); return; }

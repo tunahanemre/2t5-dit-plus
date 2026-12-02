@@ -318,6 +318,8 @@ def build(job_ids, opts=None):
         rows.sort(key=lambda r: not ((r["c"].get("link") or {}).get("links")))
     fps, vf, warn = header_rate(rows, o.get("project_fps", "auto"), bool(o.get("allow_mixed_fps")))
     cols = [c for g in groups for c in GROUP_COLS[g]]
+    if o.get("sync_plus"):                                         # the Sync+ export stacks the cameras on tracks: no multicam group columns
+        cols = [c for c in cols if c not in ("Angle", "Multicam Group", "Angle Offset")]
     o2 = {**o, "match": o.get("match") if o.get("match") in MATCH else "source_file"}
     for r in rows:
         if not r["copy"]:
