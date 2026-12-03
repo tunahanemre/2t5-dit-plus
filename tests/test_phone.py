@@ -463,8 +463,11 @@ def test_s12_the_lan_listener_is_off_by_default_binds_one_address_and_closes_at_
     if not ip:
         pytest.skip("this Mac has no private network address")
     monkeypatch.setattr(server, "PORT", 0)
+    # http.server's bind asks DNS for the name of the address it binds (socket.getfqdn). On a private address a hosted runner has no reverse DNS and that
+    # lookup outlasts the 10 s the helper waits; this test is about which address is bound, not about DNS, so the name lookup answers at once.
+    monkeypatch.setattr(socket, "getfqdn", lambda name="": name or "localhost")
     server.lan_sync(force=True)
-    assert server.LAN["srv"] is None and db.get_setting("phone_lan") is False                                    # off by default: no listener exists
+    assert server.LAN["srv"] is None and db.get_setting("phone_lan") is False                                 # off by default: no listener exists
     assert call(pa, "POST", "/api/settings", {"phone_lan": True})[0] == 200
     s = server.LAN["srv"]
     assert s is not None and s.server_address[0] == ip and s.server_address[0] not in ("0.0.0.0", "", "::") and server.LAN["why"] == "listening"

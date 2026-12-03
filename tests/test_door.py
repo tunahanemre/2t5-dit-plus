@@ -110,3 +110,14 @@ def test_eject_is_refused_while_a_copy_runs_and_works_after(w, srv, monkeypatch)
     assert calls == [b]
     assert code == 200, (code, j)
     wait_for(lambda: b not in w.hub.vols, 30, what="gone")
+
+
+def test_read_live_and_read_projects_answer_directly_and_over_http(w, srv):
+    """read() once assigned a local called `live`, which hid the imported live module in the whole function: read 'live' raised UnboundLocalError (HTTP 500 every time)."""
+    pa, pb = srv
+    assert isinstance(door.read(w.hub, "live", {}), dict)
+    assert "projects" in door.read(w.hub, "projects", {})
+    code, j = call(pa, "GET", "/api/door/read/live")
+    assert code == 200, (code, j)
+    code, j = call(pa, "GET", "/api/door/read/projects")
+    assert code == 200 and "projects" in j, (code, j)

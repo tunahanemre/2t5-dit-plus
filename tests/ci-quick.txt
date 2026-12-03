@@ -1,4 +1,4 @@
-# The quick list the hosted CI runs (the files that pass on a bare clone of this repository without ffmpeg and without an external volume).
+# The quick list the hosted CI runs (the files that pass on a bare clone of this repository without an external volume; CI installs ffmpeg and poppler first, the tests call them).
 # The full suite runs every night on the maintainers' Mac. One file name per line; add a file here only after it passes on a clean clone.
 test_public_gate.py
 test_selfupdate.py

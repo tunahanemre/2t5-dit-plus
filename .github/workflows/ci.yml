@@ -27,10 +27,15 @@ jobs:
         run: |
           if git ls-files | grep -E '\.(db|sqlite|env|pem|p12)$'; then echo "forbidden file type"; exit 1; fi
           python3 scripts/public-gate.py
+      - name: Tools the tests call (ffmpeg makes the test clips, poppler reads the test PDF; the app itself ships its own ffmpeg and needs neither)
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_ANALYTICS: "1"
+        run: brew install ffmpeg poppler
       - name: Quick Python tests (the list in tests/ci-quick.txt; the full suite runs every night on the maintainers' Mac)
         run: |
           python -m pip install -r requirements.lock pytest
-          python -m pytest -q -p no:cacheprovider $(grep -v '^#' tests/ci-quick.txt | sed 's#^#tests/#')
+          python -m pytest -q -p no:cacheprovider --durations=10 -o faulthandler_timeout=9 $(grep -v '^#' tests/ci-quick.txt | sed 's#^#tests/#')
       - name: Go tests
         run: |
           cd app

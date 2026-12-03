@@ -169,8 +169,12 @@ def test_bearer_pair_roster_codes_and_odd_names_over_a_real_sync(two):
         wait_for(lambda: b.get("/api/node/macs")[1]["macs"][0]["pending_for"] == [], 30, what="confirmed")
     code, r, _ = b.post("/api/node/name", {"name": "y" * 33})
     assert code == 400
-    code, r, _ = b.post("/api/node/name", {"name": a.get("/api/node/macs")[1]["macs"][0]["name"]})
-    assert code == 409                                                       # best-effort duplicate check
+    # a's own name is the macOS Computer Name of the machine running the test (any length, any text), so give a a known name first
+    code, r, _ = a.post("/api/node/name", {"name": "Alpha Mac"})
+    assert code == 200 and r["display_name"] == "Alpha Mac", r
+    wait_for(lambda: b.get("/api/node/macs")[1]["macs"][1]["name"] == "Alpha Mac", 30, what="b sees Alpha Mac")
+    code, r, _ = b.post("/api/node/name", {"name": "alpha mac"})
+    assert code == 409                                                     # best-effort duplicate check
     b.kill()
     wait_for(lambda: a.get("/api/node/macs")[1]["macs"][1]["code"] == "away", 60, what="away")
     m = a.get("/api/node/macs")[1]["macs"][1]
