@@ -1,6 +1,6 @@
 """A stand-in for the SYNC+ service, for the Go tests. Honors the scrubbed env, writes sync-plus.pid/.port/.token, serves /api/health, exits when DIT_PARENT_PID dies.
 Mode is read from <DIT_STANDALONE_DIR>/fake-mode: "" (good) | "old" (no sync_only: an older server) | "badnonce" | "immortal" (ignores the parent) ."""
-import json, os, secrets, sys, threading, time
+import json, os, secrets, socketserver, sys, threading, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 d = os.environ["DIT_STANDALONE_DIR"]
@@ -52,7 +52,14 @@ class H(BaseHTTPRequestHandler):
         self._send(200, {"ok": True, "batch": "b1"})
 
 
-srv = HTTPServer(("127.0.0.1", port), H)
+class Quick(HTTPServer):
+    """Like the real service: no reverse DNS lookup on bind (HTTPServer.server_bind calls socket.getfqdn, 35 s on a hosted runner)."""
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = str(self.server_address[0]), self.server_address[1]
+
+
+srv = Quick(("127.0.0.1", port), H)
 with open(os.path.join(d, "sync-plus.token"), "w") as f:
     f.write(token)
 os.chmod(os.path.join(d, "sync-plus.token"), 0o600)

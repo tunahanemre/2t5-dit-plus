@@ -2,7 +2,7 @@
 """2T5 DIT server. Binds 127.0.0.1:PORT (actions allowed) and, when the machine has one, its tailnet address (read-only; a paired phone with
 remote_actions on may do its short list of buttons). Never 0.0.0.0, never Funnel. There is NO delete route and no handler for DELETE/PUT/PATCH."""
 from __future__ import annotations
-import hashlib, json, logging, mimetypes, os, re, socket, subprocess, sys, threading, time, urllib.parse, uuid
+import hashlib, json, logging, mimetypes, os, re, socket, socketserver, subprocess, sys, threading, time, urllib.parse, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -3099,7 +3099,15 @@ def _rreseed(q, body, h):
     return {"ok": True, "archived": names, "restarting": True}
 
 
-def serve(host, port, handler, cls=ThreadingHTTPServer):
+class QuickServer(ThreadingHTTPServer):
+    """http.server's HTTPServer.server_bind also calls socket.getfqdn(host), a reverse DNS lookup for a name this app never uses. On a network with a slow resolver
+    that made every start of the service, and switching the local-network listener on, wait for it (35 s measured on a hosted runner, for 127.0.0.1)."""
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = str(self.server_address[0]), self.server_address[1]
+
+
+def serve(host, port, handler, cls=QuickServer):
     srv = cls((host, port), handler)
     srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True, name="http-%s" % host).start()
@@ -3374,7 +3382,7 @@ class LanHandler(RO):
     lan = True
 
 
-class LanServer(ThreadingHTTPServer):
+class LanServer(QuickServer):
     """Refuses a connection whose source is not a private address of this Mac's network at accept time, and can cut every open connection when the switch goes off or the address changes."""
     daemon_threads = True
 

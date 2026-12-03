@@ -24,3 +24,4 @@ test_sec_review_fixes.py
 test_live.py
 test_phone.py
 test_phone_dual.py
+test_serve_no_dns.py
